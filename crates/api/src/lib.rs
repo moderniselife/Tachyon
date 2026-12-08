@@ -6,6 +6,7 @@
 pub mod admin;
 pub mod ai;
 mod admin_queries;
+mod versions;
 mod analysis;
 pub mod art;
 pub mod auth;

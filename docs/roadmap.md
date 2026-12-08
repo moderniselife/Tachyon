@@ -17,7 +17,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ SchroDrive file events → Tachyon within seconds (SchroDrive v0.14.7 webhook, path_map)
 - ⬜ NATS JetStream event bus (`tachyon.files.<source>`), durable replay
 - ✅ Scheduled re-sync of every source (reconcile_hours); ⬜ incremental by folder change time
-- ⬜ Merge duplicates: every copy is a version under one item; version picker in all clients
+- ✅ Merge duplicates: every copy is a version under one item (quality score, label, edition; `fileId` on play; one Jellyfin MediaSource per version); ⬜ version picker in the native clients
 - ⬜ Unsure matches go to a review queue (fix-match UI)
 - ✅ Trigger-maintained playable flag + partial indexes: every page 5–35 ms at 420k files (search 140 ms)
 
@@ -28,7 +28,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Every free source: TVDB, OMDb (IMDb/RT/Metacritic ratings), fanart.tv (logos, clearart, banners), AniList/AniDB/Kitsu (anime absolute numbering), Trakt, Wikidata, MusicBrainz/Cover Art Archive, Open Library
 - ⬜ Locked fields, NFO import, manual edit
 - ⬜ Auto-analysis like Plex/Silo, but in parallel: probe streams/chapters, loudness, intro/credits fingerprints, thumbnails, without ever blocking Play
-- ⬜ Organisation better than Plex and Silo: confidence-scored matching with a review queue, version merging with quality-aware picking, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files, edition detection (Director's Cut, IMAX, Extended), duplicate reports
+- ⬜ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ⬜ remembered preferred edition per profile, confidence-scored matching with a review queue, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files
 - ✅ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable
 
 ## Phase 3 — Streaming and transcoding 🔨

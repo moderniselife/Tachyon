@@ -402,3 +402,50 @@ async fn playable_flag_follows_files() {
     assert!(!flag(show).await, "deleted");
     db.finish().await;
 }
+
+#[tokio::test]
+async fn quality_view_scores_from_probe_then_name_and_keeps_playable_flag() {
+    let db = db!();
+    let c = &db.cat;
+    let src = c.upsert_source("s", SourceKind::Local, &json!({})).await.unwrap();
+    let movie = c.upsert_movie(&NewTitle::new("Heat")).await.unwrap();
+    let add = |path: &'static str, release: serde_json::Value| {
+        let c = c.clone();
+        async move {
+            let f = c.upsert_file(src, path, 1_000_000, None, None, &release).await.unwrap();
+            c.attach_file_to_title(f, movie).await.unwrap();
+            f
+        }
+    };
+    let remux = add("a.mkv", json!({"source": "Remux", "resolution": 2160, "hdr": ["DolbyVision", "Hdr10"], "video_codec": "H265", "audio": {"codec": "DtsHdMa", "channels": "7.1", "atmos": false}})).await;
+    let cam = add("b.mkv", json!({"source": "Cam", "resolution": 1080})).await;
+    let bare = add("c.mkv", json!({})).await;
+    let web = add("d.mkv", json!({"source": "WebDl", "resolution": 1080, "edition": "Extended"})).await;
+    // the playable flag still follows the files
+    let playable: bool = sqlx::query_scalar("SELECT playable FROM titles WHERE id = $1").bind(movie.0).fetch_one(c.pool()).await.unwrap();
+    assert!(playable);
+
+    let v = versions(c.pool(), &[movie.0]).await.unwrap().remove(&movie.0).unwrap();
+    let order: Vec<i64> = v.iter().map(|x| x.file_id).collect();
+    assert_eq!(order, vec![remux.0, web.0, bare.0, cam.0], "remux > web-dl > unknown > cam: {v:?}");
+    let r = &v[0];
+    assert_eq!((r.tier, r.hdr.as_deref(), r.vcodec.as_deref(), r.src.as_deref(), r.channels, r.acodec.as_deref()), (Some(2160), Some("dv"), Some("hevc"), Some("remux"), Some(8), Some("dtshdma")));
+    assert_eq!(r.label(), "4K Dolby Vision · Remux · 7.1");
+    assert_eq!(v[1].edition.as_deref(), Some("Extended"));
+    assert!(v[3].score < 0, "a cam copy scores below zero");
+
+    // a probe overrides the name: the "cam 1080p" is really a 4K HDR10 stream
+    let vs = StreamInfo { idx: 0, kind: StreamKind::Video, codec: Some("hevc".into()), language: None, channels: None, bitrate: None, width: Some(3840), height: Some(1600), hdr: Some("hdr10".into()), is_default: true };
+    let before = v[3].score;
+    c.record_probe(cam, 600_000, "mkv", &[vs]).await.unwrap();
+    let after = versions(c.pool(), &[movie.0]).await.unwrap().remove(&movie.0).unwrap();
+    let cam_now = after.iter().find(|x| x.file_id == cam.0).unwrap();
+    assert_eq!((cam_now.tier, cam_now.hdr.as_deref()), (Some(2160), Some("hdr10")), "scope 3840x1600 is still 4K");
+    assert!(cam_now.score > before);
+
+    // a missing file is not a version
+    sqlx::query("UPDATE files SET state = 'missing' WHERE id = $1").bind(web.0).execute(c.pool()).await.unwrap();
+    assert_eq!(versions(c.pool(), &[movie.0]).await.unwrap()[&movie.0].len(), 3);
+    assert_eq!(multi_version(c.pool()).await.unwrap().len(), 3);
+    db.finish().await;
+}

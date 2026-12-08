@@ -324,12 +324,14 @@ impl Q<'_> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows: Vec<BestFile> = sqlx::query_as(
-            "SELECT DISTINCT ON (f.title_id) f.title_id, f.id AS file_id, f.path, s.name AS source, f.duration_ms, f.container
-             FROM files f JOIN sources s ON s.id = f.source_id
-             WHERE f.title_id = ANY($1) AND f.state = 'available'
-             ORDER BY f.title_id, (s.health = 'down'), f.size DESC, f.id",
-        )
+        // Healthy source, then quality score, then size (see tachyon_catalog::quality)
+        let rows: Vec<BestFile> = sqlx::query_as(&format!(
+            "SELECT DISTINCT ON (q.title_id) q.title_id, q.file_id, q.path, s.name AS source, q.duration_ms, q.container
+             FROM file_quality q JOIN sources s ON s.id = q.source_id
+             WHERE q.title_id = ANY($1) AND q.state = 'available'
+             ORDER BY {}",
+            tachyon_catalog::PICK_ORDER
+        ))
         .bind(ids)
         .fetch_all(self.pool)
         .await?;
@@ -580,7 +582,13 @@ impl Q<'_> {
             }
         };
         let (in_watchlist, favorite, user_rating) = self.user_state(id, profile).await?;
+        let versions = if matches!(card.kind, Kind::Movie | Kind::Episode) {
+            VersionDto::list(&tachyon_catalog::versions(self.pool, &[id.0]).await?.remove(&id.0).unwrap_or_default())
+        } else {
+            Vec::new()
+        };
         Ok(TitleDetail {
+            versions,
             in_watchlist,
             favorite,
             user_rating,
@@ -792,9 +800,10 @@ impl Q<'_> {
         session_id: &str,
         req: Option<tachyon_playback::PlayRequest>,
     ) -> Result<PlaySession, ApiError> {
-        use tachyon_playback::{media, Method};
-        let best = self.best_files(&[target.0]).await?;
-        let file = best.get(&target.0).ok_or_else(|| ApiError::not_found("no available file"))?;
+        use tachyon_playback::Method;
+        let versions = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).unwrap_or_default();
+        let chosen = self.choose_version(&versions, req.as_ref()).await?;
+        let file = &BestFile { title_id: target.0, file_id: chosen.file_id, path: chosen.path.clone(), source: chosen.source.clone(), duration_ms: chosen.duration_ms, container: chosen.container.clone() };
         let mut cards = self.cards(&[target.0], profile).await?;
         let title = cards.pop().ok_or_else(|| ApiError::not_found("no such title"))?;
         let (position, played) = match &title {
@@ -870,6 +879,8 @@ impl Q<'_> {
             tracks,
             video,
             source_label: format!("{} · {}", file.source, if ready { "indexed" } else { "cold" }),
+            file_id: file.file_id.to_string(),
+            versions: if versions.len() > 1 { VersionDto::list(&versions) } else { Vec::new() },
             next,
             method: "direct".into(),
             hls_url: None,
@@ -885,30 +896,7 @@ impl Q<'_> {
             return Ok(out);
         };
         // Describe the file to the decision engine
-        let mut info = media::MediaInfo {
-            container: tachyon_playback::profile::norm_container(container_name.as_deref().unwrap_or(&ext)),
-            duration_ms: duration,
-            ..Default::default()
-        };
-        for s in &streams {
-            let codec = s.2.clone().unwrap_or_default();
-            match s.1.as_str() {
-                "video" if info.video.is_none() => {
-                    info.video = Some(media::VideoStream { index: s.0, codec, width: s.5, height: s.6, bitrate_kbps: s.4.map(|b| b / 1000), hdr: s.9.clone() })
-                }
-                "audio" => info.audio.push(media::AudioStream {
-                    index: s.0,
-                    codec,
-                    language: s.3.clone(),
-                    title: None,
-                    channels: s.8,
-                    bitrate_kbps: s.4.map(|b| b / 1000),
-                    default: s.7,
-                }),
-                "subtitle" => info.subs.push(media::SubStream { index: s.0, codec, language: s.3.clone(), title: None, default: s.7, forced: false }),
-                _ => {}
-            }
-        }
+        let info = media_info(container_name.as_deref().unwrap_or(&ext), duration, &streams);
         let request = req.unwrap_or_default();
         let started = pb
             .start(tachyon_playback::StartRequest { id: session_id.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms })
@@ -953,6 +941,32 @@ impl Q<'_> {
             out.container = "other".into();
         }
         Ok(out)
+    }
+
+    /// The version to play: the one asked for (`fileId`), else healthy source, then one the
+    /// client's profile direct-plays, then score, then size.
+    async fn choose_version<'v>(&self, versions: &'v [tachyon_catalog::Version], req: Option<&tachyon_playback::PlayRequest>) -> Result<&'v tachyon_catalog::Version, ApiError> {
+        if versions.is_empty() {
+            return Err(ApiError::not_found("no available file"));
+        }
+        if let Some(id) = req.and_then(|r| r.file_id) {
+            return versions.iter().find(|v| v.file_id == id).ok_or_else(|| ApiError::not_found("no such version of this title"));
+        }
+        let profile = req.and_then(|r| r.profile.as_ref());
+        let mut direct: HashMap<i64, bool> = HashMap::new();
+        if let (Some(profile), true) = (profile, versions.len() > 1) {
+            for v in versions {
+                let streams = self.track_rows(v.file_id).await?;
+                // not probed yet: nothing known against it
+                let ok = streams.is_empty() || {
+                    let ext = v.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                    let info = media_info(v.container.as_deref().unwrap_or(&ext), v.duration_ms, &streams);
+                    tachyon_playback::decide(&info, profile, &tachyon_playback::Selection::default()).method == tachyon_playback::Method::Direct
+                };
+                direct.insert(v.file_id, ok);
+            }
+        }
+        Ok(tachyon_catalog::pick(versions, |v| direct.get(&v.file_id).copied().unwrap_or(true)).expect("not empty"))
     }
 
     async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {
@@ -1015,6 +1029,32 @@ pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
         }
     }
     eps.iter().find(|e| e.2 != Some(true)).or(eps.first()).map(|e| e.0)
+}
+
+/// Describes a probed file to the decision engine.
+fn media_info(container: &str, duration_ms: Option<i64>, streams: &[TrackRow]) -> tachyon_playback::media::MediaInfo {
+    use tachyon_playback::media;
+    let mut info = media::MediaInfo { container: tachyon_playback::profile::norm_container(container), duration_ms, ..Default::default() };
+    for s in streams {
+        let codec = s.2.clone().unwrap_or_default();
+        match s.1.as_str() {
+            "video" if info.video.is_none() => {
+                info.video = Some(media::VideoStream { index: s.0, codec, width: s.5, height: s.6, bitrate_kbps: s.4.map(|b| b / 1000), hdr: s.9.clone() })
+            }
+            "audio" => info.audio.push(media::AudioStream {
+                index: s.0,
+                codec,
+                language: s.3.clone(),
+                title: None,
+                channels: s.8,
+                bitrate_kbps: s.4.map(|b| b / 1000),
+                default: s.7,
+            }),
+            "subtitle" => info.subs.push(media::SubStream { index: s.0, codec, language: s.3.clone(), title: None, default: s.7, forced: false }),
+            _ => {}
+        }
+    }
+    info
 }
 
 pub fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_catalog::StreamInfo {

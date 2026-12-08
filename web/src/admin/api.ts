@@ -5,7 +5,7 @@ import type { TitleCard } from '../api/types';
 import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
-  NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
+  DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
 } from './types';
 
 export const POLL_MS = 5000;
@@ -141,3 +141,7 @@ export function usePreview(kind: string, rules: CollectionRules, titleIds: strin
 
 export const useBadgeConfig = () => useQuery({ queryKey: ['admin', 'badges'], queryFn: ({ signal }) => api.get<{ config: BadgeConfig; defaults: BadgeConfig }>('/admin/badges', undefined, signal) });
 export const useSaveBadges = () => useAct((c: BadgeConfig) => api.put<BadgeConfig>('/admin/badges', c), [['admin', 'badges'], ['libraries'], ['home']], 'Badge rules saved.');
+
+/** Titles with redundant copies and the space they use (read-only). */
+export const useDuplicates = (offset: number, limit = 25) =>
+  useQuery({ queryKey: ['admin', 'duplicates', offset, limit], queryFn: ({ signal }) => api.get<DuplicateReport>('/admin/duplicates', { offset, limit }, signal), staleTime: 30_000, placeholderData: (prev) => prev });

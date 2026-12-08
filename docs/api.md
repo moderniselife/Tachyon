@@ -139,6 +139,7 @@ interface TitleDetail extends TitleCard {
   favorite: boolean;
   userRating: number | null;     // this profile's 1..10
   rating: number | null;         // community rating (TMDB)
+  versions: Version[];           // movies and episodes: every available copy, best first (see "Versions"); [] otherwise
 }
 
 interface PlaySession {
@@ -153,6 +154,8 @@ interface PlaySession {
   tracks: { index: number; type: "video" | "audio" | "subtitle"; codec: string; language: string | null; title: string | null; default: boolean }[];
   video: { codec: string; width: number | null; height: number | null; bitrateKbps: number | null } | null;
   sourceLabel: string;           // "WebDAV · indexed"
+  fileId: string;                // the version being played
+  versions: Version[];           // all versions when the title has more than one; [] otherwise
   next: EpisodeCard | null;      // warmed in the background when playback starts
   method: "direct" | "remux" | "transcode";
   hlsUrl: string | null;         // HLS master playlist when method != "direct" (and then equal to url)
@@ -285,6 +288,59 @@ the first 40 hex characters of the SHA-256 of the original image. Fetch them lik
 - `filter`: `all` (default), `unwatched`, `in-progress`, `binge-ready`, `returning`.
 - `sort`: `added` (default, newest first), `title`, `year`, `released`.
 
+## Versions, editions and picking
+
+Every available file of a movie or episode is a *version*. Tachyon scores each one in SQL (the
+`file_quality` view, migration 0900) from the probe results (streams) and falls back to the parsed
+release name for whatever was not probed yet:
+
+| Part | Points |
+| --- | --- |
+| Resolution (4K / 1080p / 720p / 576p / 480p / unknown) | 400 / 300 / 200 / 120 / 100 / 150 |
+| HDR (Dolby Vision / HDR10+ / HDR10 / HDR / HLG) | 60 / 55 / 50 / 45 / 35 |
+| Video codec (AV1 / HEVC / VP9 / H.264 / VC-1) | 30 / 25 / 15 / 10 / 5 |
+| Release type (Remux / Blu-ray / WEB-DL / WEBRip / HDTV / DVD / SDTV / unknown) | 150 / 120 / 100 / 80 / 60 / 50 / 30 / 70 |
+| Screener / Telecine / Telesync / CAM | -200 / -300 / -400 / -500 |
+| Bitrate (size / duration) | 1 per Mbit/s, at most 60 |
+| Audio channels (7.1+ / 5.1 / 3+ / stereo) | 20 / 15 / 8 / 5; lossless (TrueHD, DTS-HD MA, DTS:X, FLAC, PCM) +10; Atmos / DTS:X +15 |
+
+Which version plays when the client does not name one (the play endpoint, `files_for` of the Jellyfin
+API and every "ready" or "tags" lookup use the same order):
+
+1. a file on a source that is not `down`;
+2. when the request carries a capability `profile`: a file that direct-plays on it, before a higher
+   scored file that would need a remux or transcode;
+3. the higher score;
+4. the bigger file.
+
+`POST /titles/{id}/play` with `fileId` plays exactly that version (`404` when it is not an available
+file of that title, `400` for a non-numeric id).
+
+```ts
+interface Version {
+  fileId: string;                // pass to POST /titles/{id}/play
+  label: string;                 // "4K HDR10 · Remux · Atmos", or "Director's Cut · 1080p · Blu-ray · 5.1"
+  edition: string | null;        // Director's Cut, Extended, IMAX, Theatrical, Final Cut, Remastered, ...
+  source: string | null;         // release type: remux, bluray, webdl, webrip, hdtv, dvd, cam, ...
+  storage: string;               // name of the Tachyon source holding the file
+  size: number;                  // bytes
+  score: number;                 // higher is better; can be negative (CAM)
+  resolution: number | null;     // 2160, 1080, 720, 576, 480
+  hdr: string | null;            // dv, hdr10+, hdr10, hdr, hlg
+  videoCodec: string | null;
+  audioChannels: number | null;
+  atmos: boolean;
+  bitrateKbps: number | null;
+  preferred: boolean;            // the version played by default
+}
+```
+
+Editions come from the release name or any folder above the file (`Movie (2010) {edition-Director's
+Cut}`, `Movie.2010.EXTENDED.1080p...`); the web app groups the picker by edition.
+
+Jellyfin API: `MediaSources` has one entry per version, in the same order, and `Name` is the same
+label (the file name when nothing is known about the file). The first source carries the item id.
+
 ## Playback: profiles, HLS and subtitles
 
 Browsers can't direct-play most of a real library (MKV, HEVC, AC-3/E-AC-3/DTS/TrueHD audio, PGS
@@ -306,6 +362,7 @@ interface PlayRequest {
   audioIndex?: number;           // a tracks[].index of type audio
   subtitleIndex?: number;        // the subtitle the client will show (tracks[] or subtitles[] index)
   startMs?: number;              // overrides the saved position
+  fileId?: string | number;      // play this version (Version.fileId) instead of the best one
 }
 ```
 
@@ -595,6 +652,7 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | `GET /admin/tasks`, `POST /admin/tasks/{id}/run` | Scheduled tasks (re-sync, indexer, health checks, library refresh, ...) with last/next run and result. "Run now" returns `409` for a task that is already running or cannot be run by hand. |
 | `GET /admin/logs?level=&q=&after=&limit=` | The last 5,000 server log lines (ring buffer fed by a tracing layer), filtered by minimum level and text; `after` is a sequence number for polling. |
 | `GET /admin/logs/stream?level=&q=&token=` | Server-sent events: one `log` event per new line (JSON `LogLine`). |
+| `GET /admin/duplicates?offset=&limit=` | Read-only duplicate report: titles with redundant copies, i.e. a file of the same edition for which another copy has a higher score and is the same or better in resolution, HDR, release type, codec, bitrate and audio. `{titles, redundantFiles, reclaimableBytes, offset, limit, items}`, items sorted by space used (`limit` 1..200, default 50). Each item is `{titleId, kind, title, showTitle, code, year, reclaimableBytes, copies}`; every copy is a `Version` plus `path`, `redundant` and `keptBy` (the `fileId` that makes it redundant). Nothing is deleted. |
 | `GET /admin/about` | Version, license, OS/arch, uptime, database version, cache dir, log buffer fill. |
 
 Public (no token): `GET /auth/invite/{code}` returns `{valid, expiresAt, serverName}` (`404` for an invalid, expired or used-up code, or when invites are off), and `POST /auth/invite/{code}` with `{username, password}` creates the account with the invite's library access, redeems one use atomically, and returns the same body as `POST /auth/login`.

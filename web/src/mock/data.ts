@@ -1,4 +1,4 @@
-import type { Art, Badge, ClientProfile, EpisodeCard, Hero, HomeData, Library, PlayMethod, PlayRequest, PlaySession, ServerStatus, TitleCard, TitleDetail } from '../api/types';
+import type { Art, Badge, ClientProfile, EpisodeCard, Hero, HomeData, Library, PlayMethod, PlayRequest, PlaySession, ServerStatus, TitleCard, TitleDetail, Version } from '../api/types';
 import { API_BASE } from '../api/client';
 
 type LibId = 'shows' | 'movies' | 'anime';
@@ -358,6 +358,20 @@ export function episodesOf(def: Def, s: number): EpisodeCard[] {
   return Array.from({ length: n }, (_, i) => epCard(def, s, i + 1));
 }
 
+/** Mock copies of a title: movies get three (one an edition), the rest are single-file. */
+export function versionsOf(def: Def): Version[] {
+  if (def.kind !== 'movie') return [];
+  const mk = (n: number, label: string, edition: string | null, source: string, size: number, score: number, resolution: number, preferred: boolean): Version => ({
+    fileId: `${def.id}-f${n}`, label, edition, source, storage: n === 3 ? 'nas-local' : 'seedbox-a', size, score, resolution, hdr: resolution === 2160 ? 'hdr10' : null, videoCodec: resolution === 2160 ? 'hevc' : 'h264',
+    audioChannels: n === 1 ? 8 : 6, atmos: n === 1, bitrateKbps: Math.round((size * 8) / 7200 / 1000), preferred,
+  });
+  return [
+    mk(1, '4K HDR10 · Remux · Atmos', null, 'remux', 58_200_000_000, 905, 2160, true),
+    mk(2, '1080p · WEB-DL · 5.1', null, 'webdl', 6_400_000_000, 560, 1080, false),
+    mk(3, "Director's Cut · 1080p · Blu-ray · 5.1", "Director's Cut", 'bluray', 14_900_000_000, 520, 1080, false),
+  ];
+}
+
 export function detail(def: Def): TitleDetail {
   const eps = def.seasons.reduce((a, b) => a + b, 0);
   const readyCount = def.kind === 'movie' ? 1 : def.ready ? eps - Math.floor(eps / 7) : 0;
@@ -374,6 +388,7 @@ export function detail(def: Def): TitleDetail {
     tags: def.tags,
     next: nextCard(def),
     seasons: def.absolute ? [] : seasonCards(def),
+    versions: versionsOf(def),
   };
 }
 
@@ -473,6 +488,8 @@ export function play(id: string, req?: PlayRequest): PlaySession | null {
     ],
     video: { codec: 'hevc', width: 1920, height: 1080, bitrateKbps: 4100 },
     sourceLabel: 'WebDAV · indexed',
+    fileId: (versionsOf(def).find((v) => v.fileId === req?.fileId) ?? versionsOf(def)[0])?.fileId,
+    versions: versionsOf(def).length > 1 ? versionsOf(def) : undefined,
     next: nxt ? epCard(def, nxt.s, nxt.e) : null,
     // The mock has one plain video file: it reports the decision a real server would make,
     // but there is no HLS to play, so hlsUrl stays null and the file plays as it is.

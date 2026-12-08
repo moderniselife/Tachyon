@@ -887,3 +887,40 @@ async fn library_access_and_parental_limits_apply() {
     assert_eq!(t.call("GET", &format!("/Items/{}", g(s.episodes[0][0])), None).await.status, StatusCode::NOT_FOUND);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn media_sources_are_ordered_by_quality_and_named() {
+    let mut t = t!();
+    t.user().await;
+    let s = t.seed().await;
+    t.login().await;
+    let near = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+    let c = &t.cat;
+    let mut files = Vec::new();
+    // added smallest-quality first, so insertion order and size order both disagree with quality
+    for (path, size, release) in [
+        ("movies/The Matrix 720p.mkv", 9_000_000_000i64, json!({"source": "WebRip", "resolution": 720})),
+        ("movies/The Matrix 4K.mkv", 2_000_000_000, json!({"source": "Remux", "resolution": 2160, "hdr": ["Hdr10"], "audio": {"codec": "TrueHd", "channels": "7.1", "atmos": true}})),
+        ("movies/The Matrix Directors Cut.mkv", 1_000_000_000, json!({"source": "BluRay", "resolution": 1080, "edition": "Director's Cut"})),
+    ] {
+        let f = c.upsert_file(near, path, size, None, None, &release).await.unwrap();
+        c.attach_file_to_title(f, TitleId(s.movie)).await.unwrap();
+        files.push(f);
+    }
+    let v = t.call("POST", &format!("/Items/{}/PlaybackInfo", g(s.movie)), Some(json!({}))).await.json();
+    let srcs = v["MediaSources"].as_array().unwrap();
+    let names: Vec<&str> = srcs.iter().map(|m| m["Name"].as_str().unwrap()).collect();
+    assert_eq!(names[0], "4K HDR10 \u{b7} Remux \u{b7} Atmos", "{names:?}");
+    assert_eq!(names[1], "Director's Cut \u{b7} 1080p \u{b7} Blu-ray", "{names:?}");
+    // the seeded file has no release name but was probed (1080p, 5.1): the probe fills the label in
+    assert_eq!(names[2], "1080p \u{b7} 5.1", "{names:?}");
+    assert_eq!(names[3], "720p \u{b7} WEBRip", "{names:?}");
+    assert_eq!(names.len(), 4);
+    assert_eq!(srcs[0]["Id"], g(s.movie), "the best version is the item's own source id");
+    assert_eq!(srcs[0]["Size"], 2_000_000_000i64);
+    // the item agrees: first source is the default, count matches
+    let item = t.get(&format!("/Items/{}?fields=MediaSources", g(s.movie))).await;
+    assert_eq!(item["MediaSources"][0]["Name"], names[0]);
+    assert_eq!(item["MediaSourceCount"], 4);
+    t.finish().await;
+}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
-import type { EpisodeCard, TitleCard } from '../api/types';
+import type { EpisodeCard, TitleCard, Version } from '../api/types';
 import { Art } from '../components/Art';
 import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
@@ -11,6 +11,7 @@ import { RecapCard } from '../components/Recap';
 import { Skel } from '../components/Skeleton';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
 import { usePageTitle } from '../lib/usePageTitle';
+import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
 
 const PAGE = 100;
 
@@ -74,6 +75,28 @@ function Stars({ value, onRate }: { value: number | null | undefined; onRate: (r
   );
 }
 
+/** Which copy to play when a movie or episode has more than one (grouped by edition). */
+function VersionPicker({ versions, value, onChange }: { versions: Version[]; value: string; onChange: (fileId: string) => void }) {
+  const groups = groupByEdition(versions);
+  const grouped = groups.length > 1;
+  return (
+    <label className="version-pick">
+      <span>Version</span>
+      <select className="focusable" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Version to play">
+        {groups.map((g) =>
+          grouped ? (
+            <optgroup key={g.edition ?? ''} label={editionName(g.edition)}>
+              {g.versions.map((v) => <option key={v.fileId} value={v.fileId}>{versionText(v)}</option>)}
+            </optgroup>
+          ) : (
+            g.versions.map((v) => <option key={v.fileId} value={v.fileId}>{versionText(v)}</option>)
+          ),
+        )}
+      </select>
+    </label>
+  );
+}
+
 function PlaylistMenu({ titleId }: { titleId: string }) {
   const { data } = usePlaylists();
   const { add, create } = usePlaylistActions();
@@ -108,6 +131,7 @@ export default function Title() {
   const [shown, setShown] = useState(PAGE);
   const [startOverride, setStartOverride] = useState<number | null>(null);
   const [watched, setWatched] = useState<boolean | null>(null);
+  const [pickedFile, setPickedFile] = useState<string | null>(null);
 
   // Default to the season holding the next-up episode.
   const defaultSeason = useMemo(() => {
@@ -156,6 +180,9 @@ export default function Title() {
   }
 
   const isMovie = t.kind === 'movie';
+  const versions = t.versions ?? [];
+  const multi = versions.length > 1;
+  const fileId = multi ? (versions.some((v) => v.fileId === pickedFile) ? pickedFile : defaultVersion(versions)?.fileId) ?? null : null;
   const isWatched = watched ?? (isMovie && (t.progress ?? 0) >= 0.95);
   const next = t.next;
   const playId = next?.id ?? t.id;
@@ -202,8 +229,9 @@ export default function Title() {
         {t.overview && <p className="tp-overview">{t.overview}</p>}
         <div className="tp-actions">
           {t.playable && (
-            <PlayLink id={playId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
+            <PlayLink id={playId} fileId={t.kind === 'show' ? null : fileId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
           )}
+          {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
           {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
           <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
             {isWatched && <IconCheck size={20} />}

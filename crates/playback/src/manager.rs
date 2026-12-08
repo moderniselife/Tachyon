@@ -31,6 +31,8 @@ use crate::vtt;
 
 /// Subtitle indexes of sidecar files start here (embedded ones keep their stream index).
 pub const SIDECAR_BASE: i32 = 1000;
+/// Subtitles downloaded for a file (OpenSubtitles) are numbered from 2000.
+pub const DOWNLOADED_BASE: i32 = 2000;
 
 /// What the manager needs from the media server.
 #[async_trait]
@@ -122,6 +124,7 @@ pub struct Sidecar {
 #[derive(Debug, Clone, PartialEq)]
 enum SubOrigin {
     Embedded(i32),
+    Downloaded(PathBuf),
     Sidecar(String),
 }
 
@@ -353,6 +356,18 @@ impl PlaybackService {
                 forced: sc.name.forced,
                 default: false,
                 origin: SubOrigin::Sidecar(sc.path),
+            });
+        }
+        for (k, (file, lang, label)) in self.downloaded(source, path).await.into_iter().enumerate() {
+            out.push(SubtitleEntry {
+                index: DOWNLOADED_BASE + k as i32,
+                language: Some(lang),
+                title: Some(if label.is_empty() { "Downloaded".into() } else { label }),
+                codec: "vtt".into(),
+                external: true,
+                forced: false,
+                default: false,
+                origin: SubOrigin::Downloaded(file),
             });
         }
         out
@@ -671,6 +686,47 @@ impl PlaybackService {
                 Ok(vtt::to_vtt(&decode_text(&bytes)))
             }
             SubOrigin::Embedded(stream) => self.embedded_vtt(&s, *stream).await,
+            SubOrigin::Downloaded(p) => tokio::fs::read_to_string(p).await.map_err(|e| FetchError::Failed(e.to_string())),
+        }
+    }
+
+    fn downloaded_dir(&self, source: &str, path: &str) -> PathBuf {
+        let h = hex::encode(&Sha256::digest(format!("{source}\0{path}").as_bytes())[..12]);
+        self.cfg.transcode_dir.join("downloaded-subs").join(h)
+    }
+
+    /// Stores a subtitle downloaded for a file (SRT, ASS or VTT text) as WebVTT. `language` is a
+    /// language code, `label` a short description (provider and release). Returns the file.
+    pub async fn save_downloaded(&self, source: &str, path: &str, language: &str, label: &str, text: &str) -> std::io::Result<PathBuf> {
+        let dir = self.downloaded_dir(source, path);
+        tokio::fs::create_dir_all(&dir).await?;
+        let clean = |s: &str, n: usize| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(n).collect::<String>();
+        let file = dir.join(format!("{}.{}.vtt", clean(language, 8), clean(label, 80)));
+        let tmp = file.with_extension("tmp");
+        tokio::fs::write(&tmp, vtt::to_vtt(text)).await?;
+        tokio::fs::rename(&tmp, &file).await?;
+        Ok(file)
+    }
+
+    /// Downloaded subtitles of a file: `(file, language, label)`, in name order.
+    pub async fn downloaded(&self, source: &str, path: &str) -> Vec<(PathBuf, String, String)> {
+        let Ok(mut rd) = tokio::fs::read_dir(self.downloaded_dir(source, path)).await else { return vec![] };
+        let mut out = Vec::new();
+        while let Ok(Some(e)) = rd.next_entry().await {
+            let p = e.path();
+            let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".vtt")).map(str::to_owned) else { continue };
+            let (lang, label) = name.split_once('.').unwrap_or((name.as_str(), ""));
+            out.push((p.clone(), lang.to_string(), label.replace('_', " ").trim().to_string()));
+        }
+        out.sort();
+        out
+    }
+
+    /// Removes a downloaded subtitle by its position in [`Self::downloaded`].
+    pub async fn remove_downloaded(&self, source: &str, path: &str, n: usize) -> bool {
+        match self.downloaded(source, path).await.get(n) {
+            Some((p, _, _)) => tokio::fs::remove_file(p).await.is_ok(),
+            None => false,
         }
     }
 

@@ -630,3 +630,80 @@ async fn parental_limits_and_profile_pins() {
     assert_eq!(s, StatusCode::NO_CONTENT, "the adult profile can");
     t.finish().await;
 }
+
+/// A stand-in OpenSubtitles: key check, search, login, download link, the file itself.
+async fn fake_os(headers: axum::http::HeaderMap, method: axum::http::Method, uri: axum::http::Uri, body: String) -> (StatusCode, String) {
+    let port = headers.get("host").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+    if uri.path() == "/files/sub.srt" {
+        return (StatusCode::OK, "1\n00:00:01,000 --> 00:00:02,500\nHello there\n".into());
+    }
+    if headers.get("api-key").and_then(|v| v.to_str().ok()) != Some("osk") {
+        return (StatusCode::FORBIDDEN, json!({"message": "bad key"}).to_string());
+    }
+    let v = match (method.as_str(), uri.path()) {
+        ("GET", "/api/v1/subtitles") => {
+            let q = uri.query().unwrap_or("");
+            assert_eq!(q, "languages=en&query=Subtitle+Film", "parameters sorted, the title name when no ids");
+            json!({"data": [{"attributes": {"language": "en", "release": "Subtitle.Film.1080p", "download_count": 12, "files": [{"file_id": 42}]}}]})
+        }
+        ("POST", "/api/v1/login") => {
+            assert!(body.contains("\"username\":\"me\""));
+            json!({"token": "jwt"})
+        }
+        ("POST", "/api/v1/download") => {
+            assert_eq!(headers.get("authorization").and_then(|v| v.to_str().ok()), Some("Bearer jwt"));
+            json!({"link": format!("http://{port}/files/sub.srt"), "file_name": "Subtitle.Film.1080p.srt", "remaining": 19})
+        }
+        _ => return (StatusCode::NOT_FOUND, "{}".into()),
+    };
+    (StatusCode::OK, v.to_string())
+}
+
+#[tokio::test]
+async fn opensubtitles_search_and_download_become_tracks() {
+    let dir = std::env::temp_dir().join(format!("tachyon-api-os-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = tachyon_playback::PlaybackConfig::new(tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"), "ffprobe".into(), dir.join("t"));
+    let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(FakeBackend));
+    let mut t = match T::with(Some(pb.clone())).await {
+        Some(t) => t,
+        None => return,
+    };
+    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    t.token = Some(v["token"].as_str().unwrap().to_owned());
+    let c = t.cat.clone();
+    let src = c.upsert_source("local", SourceKind::Local, &json!({})).await.unwrap();
+    let lib = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let m = c.upsert_movie(&NewTitle { library_id: Some(lib), ..NewTitle::new("Subtitle Film") }).await.unwrap();
+    let f = c.upsert_file(src, "movies/Subtitle Film.mp4", 1_000, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f, m).await.unwrap();
+    c.record_probe(f, 600_000, "mp4", &[stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")]).await.unwrap();
+
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, axum::Router::new().fallback(fake_os)).await.unwrap() });
+
+    assert_eq!(t.call("GET", &format!("/titles/{}/subtitles/search", m.0), None).await.0, StatusCode::NOT_FOUND, "off until set up");
+    let (s, v) = t.call("PUT", "/admin/subtitles/config", Some(json!({"enabled": true, "apiKey": "osk", "username": "me", "password": "pw", "baseUrl": base}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((v["hasKey"].as_bool(), v["hasPassword"].as_bool()), (Some(true), Some(true)));
+    assert!(!v.to_string().contains("osk") && !v.to_string().contains("\"pw\""));
+
+    let (s, hits) = t.call("GET", &format!("/titles/{}/subtitles/search?lang=en", m.0), None).await;
+    assert_eq!(s, StatusCode::OK, "{hits}");
+    assert_eq!(hits["items"][0]["osFileId"], 42);
+    let (s, d) = t.call("POST", &format!("/titles/{}/subtitles/download", m.0), Some(json!({"osFileId": 42, "language": "en"}))).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    assert_eq!(d["remaining"], 19);
+
+    // The download is a track of the file from now on.
+    let (s, p) = t.call("POST", &format!("/titles/{}/play", m.0), Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let sub = p["subtitles"].as_array().unwrap().iter().find(|x| x["index"] == 2000).expect("downloaded track listed").clone();
+    assert_eq!((sub["language"].as_str(), sub["external"].as_bool()), (Some("en"), Some(true)));
+    let res = t.app.clone().oneshot(Request::builder().uri(sub["url"].as_str().unwrap()).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let vtt = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(vtt.starts_with("WEBVTT") && vtt.contains("00:00:01.000 --> 00:00:02.500") && vtt.contains("Hello there"), "{vtt}");
+    t.finish().await;
+}

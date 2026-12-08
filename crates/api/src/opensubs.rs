@@ -1,0 +1,385 @@
+//! Subtitle search and download from OpenSubtitles.com (REST API v1). An admin saves an API key
+//! (free from opensubtitles.com/consumers) and, for more than 5 downloads a day, an account.
+//! Downloads are stored as WebVTT next to the playback cache and show up as subtitle tracks of
+//! that file (index 2000+).
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::admin::AdminAuthed;
+use crate::{parse_id, ApiError, ApiState, Authed};
+
+const KEY: &str = "opensubtitles";
+const DEFAULT_BASE: &str = "https://api.opensubtitles.com";
+const UA: &str = concat!("Tachyon v", env!("CARGO_PKG_VERSION"));
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    enabled: bool,
+    api_key: String,
+    username: String,
+    password: String,
+    /// For tests and mirrors.
+    base_url: String,
+}
+
+impl Settings {
+    fn base(&self) -> &str {
+        if self.base_url.is_empty() { DEFAULT_BASE } else { self.base_url.trim_end_matches('/') }
+    }
+}
+
+async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(KEY).fetch_optional(pool).await?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+}
+
+fn public(s: &Settings) -> Value {
+    json!({ "enabled": s.enabled, "hasKey": !s.api_key.is_empty(), "username": s.username, "hasPassword": !s.password.is_empty() })
+}
+
+/// The login token, kept for 23 hours (OpenSubtitles tokens last 24).
+static TOKEN: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+
+fn client() -> Result<reqwest::Client, ApiError> {
+    reqwest::Client::builder().timeout(Duration::from_secs(20)).user_agent(UA).build().map_err(|e| ApiError::internal(&e.to_string()))
+}
+
+async fn call(s: &Settings, method: reqwest::Method, path: &str, query: &[(&str, String)], body: Option<Value>, token: Option<&str>) -> Result<Value, ApiError> {
+    let mut req = client()?.request(method, format!("{}/api/v1{path}", s.base())).header("Api-Key", &s.api_key).header("Accept", "application/json").query(query);
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    if let Some(b) = body {
+        req = req.header(reqwest::header::CONTENT_TYPE, "application/json").body(b.to_string());
+    }
+    let res = req.send().await.map_err(|e| ApiError::bad_gateway(&format!("OpenSubtitles is unreachable: {}", e.without_url())))?;
+    let status = res.status();
+    let bytes = res.bytes().await.map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = v.get("message").or_else(|| v.get("errors").and_then(|e| e.get(0))).and_then(Value::as_str).unwrap_or("").to_string();
+        return Err(match status.as_u16() {
+            401 | 403 => ApiError::bad_gateway(if msg.is_empty() { "OpenSubtitles refused the API key or login" } else { &msg }),
+            406 | 429 => ApiError::unavailable(if msg.is_empty() { "the OpenSubtitles download quota is used up for today" } else { &msg }),
+            _ => ApiError::bad_gateway(&format!("OpenSubtitles answered {status}{}", if msg.is_empty() { String::new() } else { format!(": {msg}") })),
+        });
+    }
+    Ok(v)
+}
+
+async fn login(s: &Settings) -> Result<Option<String>, ApiError> {
+    if s.username.is_empty() || s.password.is_empty() {
+        return Ok(None);
+    }
+    if let Some((user, tok, at)) = TOKEN.lock().unwrap().clone() {
+        if user == s.username && at.elapsed() < Duration::from_secs(23 * 3600) {
+            return Ok(Some(tok));
+        }
+    }
+    let v = call(s, reqwest::Method::POST, "/login", &[], Some(json!({ "username": s.username, "password": s.password })), None).await?;
+    let tok = v.get("token").and_then(Value::as_str).ok_or_else(|| ApiError::bad_gateway("OpenSubtitles login gave no token"))?.to_string();
+    *TOKEN.lock().unwrap() = Some((s.username.clone(), tok.clone(), Instant::now()));
+    Ok(Some(tok))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    /// OpenSubtitles file id: pass to download.
+    pub os_file_id: i64,
+    pub language: String,
+    pub release: String,
+    pub downloads: i64,
+    pub hearing_impaired: bool,
+    pub machine_translated: bool,
+    pub ai_translated: bool,
+    pub trusted: bool,
+    pub fps: Option<f64>,
+}
+
+/// Search results as hits, most downloaded first; trusted and human-made first on ties.
+pub fn hits_from(v: &Value) -> Vec<Hit> {
+    let mut out: Vec<Hit> = v
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let a = d.get("attributes")?;
+            let file = a.get("files").and_then(Value::as_array).and_then(|f| f.first())?;
+            Some(Hit {
+                os_file_id: file.get("file_id").and_then(Value::as_i64)?,
+                language: a.get("language").and_then(Value::as_str).unwrap_or("").to_string(),
+                release: a.get("release").and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| file.get("file_name").and_then(Value::as_str)).unwrap_or("").to_string(),
+                downloads: a.get("download_count").and_then(Value::as_i64).unwrap_or(0),
+                hearing_impaired: a.get("hearing_impaired").and_then(Value::as_bool).unwrap_or(false),
+                machine_translated: a.get("machine_translated").and_then(Value::as_bool).unwrap_or(false),
+                ai_translated: a.get("ai_translated").and_then(Value::as_bool).unwrap_or(false),
+                trusted: a.get("from_trusted").and_then(Value::as_bool).unwrap_or(false),
+                fps: a.get("fps").and_then(Value::as_f64).filter(|f| *f > 0.0),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        (a.machine_translated || a.ai_translated)
+            .cmp(&(b.machine_translated || b.ai_translated))
+            .then(b.trusted.cmp(&a.trusted))
+            .then(b.downloads.cmp(&a.downloads))
+    });
+    out
+}
+
+pub(crate) fn router() -> Router<ApiState> {
+    Router::new()
+        .route("/subtitles/status", get(status))
+        .route("/titles/:id/subtitles/search", get(search))
+        .route("/titles/:id/subtitles/download", post(download))
+}
+
+pub(crate) fn admin_router() -> Router<ApiState> {
+    Router::new().route("/subtitles/config", get(admin_config).put(admin_put)).route("/subtitles/test", post(admin_test))
+}
+
+fn ready(s: &Settings) -> bool {
+    s.enabled && !s.api_key.is_empty()
+}
+
+async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<Value>, ApiError> {
+    let s = settings(state.catalog.pool()).await?;
+    Ok(Json(json!({ "enabled": ready(&s) && state.hooks.playback().is_some() })))
+}
+
+async fn configured(state: &ApiState) -> Result<Settings, ApiError> {
+    let s = settings(state.catalog.pool()).await?;
+    if !ready(&s) {
+        return Err(ApiError::not_found("subtitle downloads are not set up on this server"));
+    }
+    Ok(s)
+}
+
+#[derive(Deserialize)]
+struct SearchQ {
+    /// Comma-separated ISO 639-1 codes, e.g. `en,fr`.
+    lang: Option<String>,
+}
+
+/// What OpenSubtitles needs to find a title: TMDB/IMDb ids, and for episodes the show's ids plus
+/// season and episode numbers.
+async fn lookup(pool: &PgPool, id: i64) -> Result<Vec<(&'static str, String)>, ApiError> {
+    type Row = (String, Option<i64>, Option<String>, Option<i32>, Option<i64>, Option<String>, Option<i32>, String, Option<i32>);
+    let r: Option<Row> = sqlx::query_as(
+        "SELECT t.kind, t.tmdb_id, t.metadata->>'imdbId', t.episode_number, sh.tmdb_id, sh.metadata->>'imdbId', se.season_number, coalesce(sh.name, t.name), coalesce(t.year, sh.year)
+         FROM titles t LEFT JOIN titles se ON se.id = t.parent_id AND t.kind = 'episode' LEFT JOIN titles sh ON sh.id = se.parent_id
+         WHERE t.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((kind, tmdb, imdb, ep, show_tmdb, show_imdb, season, name, year)) = r else { return Err(ApiError::not_found("no such title")) };
+    let imdb_num = |s: Option<String>| s.map(|s| s.trim_start_matches("tt").trim_start_matches('0').to_string()).filter(|s| !s.is_empty());
+    let mut q: Vec<(&'static str, String)> = Vec::new();
+    match kind.as_str() {
+        "movie" => {
+            if let Some(t) = tmdb {
+                q.push(("tmdb_id", t.to_string()));
+            } else if let Some(i) = imdb_num(imdb) {
+                q.push(("imdb_id", i));
+            } else {
+                q.push(("query", name));
+                if let Some(y) = year {
+                    q.push(("year", y.to_string()));
+                }
+            }
+        }
+        "episode" => {
+            let (Some(s), Some(e)) = (season, ep) else { return Err(ApiError::bad_request("this episode has no season or episode number")) };
+            if let Some(t) = show_tmdb {
+                q.push(("parent_tmdb_id", t.to_string()));
+            } else if let Some(i) = imdb_num(show_imdb) {
+                q.push(("parent_imdb_id", i));
+            } else {
+                q.push(("query", name));
+            }
+            q.push(("season_number", s.to_string()));
+            q.push(("episode_number", e.to_string()));
+        }
+        _ => return Err(ApiError::bad_request("subtitles are searched for films and episodes")),
+    }
+    Ok(q)
+}
+
+fn langs(raw: Option<&str>) -> Result<String, ApiError> {
+    let l: Vec<String> = raw.unwrap_or("en").split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+    if l.is_empty() || l.iter().any(|c| !(2..=5).contains(&c.len()) || !c.chars().all(|ch| ch.is_ascii_alphabetic() || ch == '-')) {
+        return Err(ApiError::bad_request("lang must be language codes like en or pt-br"));
+    }
+    let mut l = l;
+    l.sort();
+    l.dedup();
+    Ok(l.join(","))
+}
+
+async fn search(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Query(q): Query<SearchQ>) -> Result<Json<Value>, ApiError> {
+    let s = configured(&state).await?;
+    let tid = parse_id(&id)?;
+    state.qa(&a).await?.check_title(tid).await?;
+    let mut query = lookup(state.catalog.pool(), tid.0).await?;
+    query.push(("languages", langs(q.lang.as_deref())?));
+    // The API wants its parameters in alphabetical order (it redirects otherwise).
+    query.sort_by(|x, y| x.0.cmp(y.0));
+    let v = call(&s, reqwest::Method::GET, "/subtitles", &query, None, None).await?;
+    Ok(Json(json!({ "items": hits_from(&v) })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadBody {
+    os_file_id: i64,
+    language: String,
+    /// The version (Tachyon file) the subtitle is for; default the title's best copy.
+    file_id: Option<String>,
+    /// A short label shown in track menus; default the release name.
+    label: Option<String>,
+}
+
+async fn download(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<DownloadBody>) -> Result<Json<Value>, ApiError> {
+    let s = configured(&state).await?;
+    let tid = parse_id(&id)?;
+    state.qa(&a).await?.check_title(tid).await?;
+    let pb = state.hooks.playback().ok_or_else(|| ApiError::unavailable("playback is not set up on this server"))?;
+    let lang = langs(Some(&b.language))?;
+    if lang.contains(',') {
+        return Err(ApiError::bad_request("language must be one code"));
+    }
+    let file_id: Option<i64> = match b.file_id.as_deref() {
+        Some(f) => Some(f.parse().map_err(|_| ApiError::bad_request("fileId must be a number"))?),
+        None => None,
+    };
+    let target: Option<(String, String)> = sqlx::query_as(
+        "SELECT s.name, q.path FROM file_quality q JOIN sources s ON s.id = q.source_id
+         WHERE q.title_id = $1 AND q.state = 'available' AND ($2::bigint IS NULL OR q.file_id = $2)
+         ORDER BY (s.health = 'down'), q.score DESC, q.size DESC LIMIT 1",
+    )
+    .bind(tid.0)
+    .bind(file_id)
+    .fetch_optional(state.catalog.pool())
+    .await?;
+    let (source, path) = target.ok_or_else(|| ApiError::not_found("no such version of this title"))?;
+    let token = login(&s).await?;
+    let v = call(&s, reqwest::Method::POST, "/download", &[], Some(json!({ "file_id": b.os_file_id, "sub_format": "srt" })), token.as_deref()).await?;
+    let link = v.get("link").and_then(Value::as_str).ok_or_else(|| ApiError::bad_gateway("OpenSubtitles gave no download link"))?;
+    let res = client()?.get(link).send().await.map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
+    if !res.status().is_success() {
+        return Err(ApiError::bad_gateway(&format!("the subtitle download answered {}", res.status())));
+    }
+    let bytes = res.bytes().await.map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
+    if bytes.len() > 4 << 20 {
+        return Err(ApiError::bad_gateway("the subtitle file is too big"));
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let label = b.label.clone().or_else(|| v.get("file_name").and_then(Value::as_str).map(str::to_owned)).unwrap_or_else(|| format!("OpenSubtitles {}", b.os_file_id));
+    let label = format!("OS {}", label.trim_end_matches(".srt"));
+    pb.save_downloaded(&source, &path, &lang, &label, &text).await.map_err(|e| ApiError::internal(&e.to_string()))?;
+    Ok(Json(json!({ "saved": true, "remaining": v.get("remaining"), "resetTime": v.get("reset_time_utc") })))
+}
+
+async fn admin_config(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(public(&settings(state.catalog.pool()).await?)))
+}
+
+/// `{enabled?, apiKey?, username?, password?}`; empty strings clear, missing keys keep.
+fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
+    let mut s = cur.clone();
+    if let Some(v) = b.get("enabled") {
+        s.enabled = v.as_bool().ok_or_else(|| ApiError::bad_request("enabled must be true or false"))?;
+    }
+    for (k, slot) in [("apiKey", &mut s.api_key), ("username", &mut s.username), ("password", &mut s.password)] {
+        if let Some(v) = b.get(k) {
+            *slot = v.as_str().ok_or_else(|| ApiError::bad_request(&format!("{k} must be text")))?.trim().to_string();
+        }
+    }
+    if let Some(v) = b.get("baseUrl") {
+        s.base_url = v.as_str().unwrap_or("").trim().to_string();
+    }
+    Ok(s)
+}
+
+async fn admin_put(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let s = merged(&settings(pool).await?, &b)?;
+    sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()")
+        .bind(KEY)
+        .bind(serde_json::to_value(&s).unwrap_or_default())
+        .execute(pool)
+        .await?;
+    *TOKEN.lock().unwrap() = None;
+    Ok(Json(public(&s)))
+}
+
+/// Checks the key (`/infos/formats`) and, when an account is set, the login and its quota.
+async fn admin_test(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+    let s = merged(&settings(state.catalog.pool()).await?, &b)?;
+    if s.api_key.is_empty() {
+        return Err(ApiError::bad_request("set the API key first"));
+    }
+    if let Err(e) = call(&s, reqwest::Method::GET, "/infos/formats", &[], None, None).await {
+        return Ok(Json(json!({ "ok": false, "error": e.message })));
+    }
+    if s.username.is_empty() {
+        return Ok(Json(json!({ "ok": true, "account": false })));
+    }
+    *TOKEN.lock().unwrap() = None;
+    match login(&s).await {
+        Ok(Some(t)) => {
+            let info = call(&s, reqwest::Method::GET, "/infos/user", &[], None, Some(&t)).await.ok();
+            Ok(Json(json!({ "ok": true, "account": true, "remaining": info.as_ref().and_then(|i| i.pointer("/data/remaining_downloads")) })))
+        }
+        Ok(None) => Ok(Json(json!({ "ok": true, "account": false }))),
+        Err(e) => Ok(Json(json!({ "ok": false, "error": e.message }))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hits_are_ranked_and_parsed() {
+        let v = json!({"data": [
+            {"attributes": {"language": "en", "release": "Mt", "download_count": 900, "machine_translated": true, "files": [{"file_id": 1}]}},
+            {"attributes": {"language": "en", "release": "Good.BluRay", "download_count": 50, "from_trusted": true, "fps": 23.976, "files": [{"file_id": 2, "file_name": "x.srt"}]}},
+            {"attributes": {"language": "en", "release": "", "download_count": 400, "files": [{"file_id": 3, "file_name": "Named.srt"}]}},
+            {"attributes": {"language": "en", "files": []}}
+        ]});
+        let h = hits_from(&v);
+        assert_eq!(h.iter().map(|h| h.os_file_id).collect::<Vec<_>>(), [2, 3, 1]);
+        assert_eq!(h[1].release, "Named.srt");
+        assert_eq!(h[0].fps, Some(23.976));
+    }
+
+    #[test]
+    fn languages_are_checked() {
+        assert_eq!(langs(None).unwrap(), "en");
+        assert_eq!(langs(Some("fr, EN,en")).unwrap(), "en,fr");
+        assert_eq!(langs(Some("pt-br")).unwrap(), "pt-br");
+        assert!(langs(Some("e")).is_err());
+        assert!(langs(Some("en;drop")).is_err());
+    }
+
+    #[test]
+    fn secrets_stay_out_of_the_public_view() {
+        let s = Settings { enabled: true, api_key: "k".into(), username: "u".into(), password: "p".into(), base_url: String::new() };
+        let p = public(&s).to_string();
+        assert!(!p.contains("\"k\"") && !p.contains("\"p\""));
+        assert_eq!(merged(&s, &json!({"password": ""})).unwrap().password, "");
+    }
+}

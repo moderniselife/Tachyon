@@ -952,3 +952,17 @@ An admin connects it; the API key is write-only. Profiles with a rating limit ca
 | `DELETE /requests/{id}` | Removes a request (yours, or any as admin); one still waiting for approval is withdrawn in Seerr too. |
 | `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, url, hasKey}`; `PUT` takes `{enabled?, url?, apiKey?}` (an empty `apiKey` clears it). |
 | `POST /admin/requests/test` | Tries `{url?, apiKey?}` (falling back to the saved ones): `{ok, version?, error?}`. |
+
+## Subtitle downloads (OpenSubtitles)
+
+An admin saves an OpenSubtitles.com API key (and, for more than 5 downloads a day, an account).
+Downloads are stored as WebVTT for one file and appear in that file's `PlaySession.subtitles`
+from index 2000 (`external: true`, title `OS <release>`).
+
+| Route | |
+|---|---|
+| `GET /subtitles/status` | `{enabled}`. |
+| `GET /titles/{id}/subtitles/search?lang=en,fr` | Films and episodes (by TMDB/IMDb ids, else name and year): `{items: [{osFileId, language, release, downloads, hearingImpaired, machineTranslated, aiTranslated, trusted, fps}]}`, human-made and trusted first, then most downloaded. `404` when not set up. |
+| `POST /titles/{id}/subtitles/download` | `{osFileId, language, fileId?, label?}`: downloads for that version (default the best copy). Returns `{saved, remaining, resetTime}`. Start a new play session to see the track. `503` when the day's quota is used up. |
+| `GET /admin/subtitles/config`, `PUT /admin/subtitles/config` | `{enabled, hasKey, username, hasPassword}`; `PUT` takes `{enabled?, apiKey?, username?, password?}` (empty strings clear). |
+| `POST /admin/subtitles/test` | `{ok, account, remaining?, error?}`. |

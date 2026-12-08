@@ -23,6 +23,6 @@ pub mod subs;
 pub mod vtt;
 
 pub use decision::{decide, AudioPlan, Decision, Method, Selection, VideoCodecOut, VideoPlan};
-pub use manager::{Backend, FetchError, PlaybackConfig, PlaybackService, Sidecar, StartError, StartRequest, Started, SubtitleEntry, SIDECAR_BASE};
+pub use manager::{Backend, FetchError, PlaybackConfig, PlaybackService, Sidecar, StartError, StartRequest, Started, SubtitleEntry, DOWNLOADED_BASE, SIDECAR_BASE};
 pub use media::{AudioStream, MediaInfo, SubStream, VideoStream};
 pub use profile::{ClientProfile, PlayRequest};

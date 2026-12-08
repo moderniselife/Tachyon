@@ -619,6 +619,18 @@ async fn parental_limits_and_profile_pins() {
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
     let (s, v) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    // five more wrong PINs lock the profile, even for the right PIN, until the lock passes
+    for _ in 0..5 {
+        let (s, _) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "1111"}))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+    let (s, locked) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{locked}");
+    let (s, v) = {
+        tokio::time::sleep(std::time::Duration::from_millis(5200)).await;
+        t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await
+    };
+    assert_eq!(s, StatusCode::OK, "after the 5 s lock: {v}");
     // the kid can't lift their own limit, even on an admin account, or change the adult PIN
     t.token = Some(kid_token.clone());
     let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": null}))).await;

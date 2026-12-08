@@ -44,12 +44,20 @@ async fn switch_profile(State(st): State<ApiState>, a: Authed, Json(b): Json<Swi
     let row: Option<(i64, Option<String>)> = sqlx::query_as("SELECT user_id, pin_hash FROM profiles WHERE id = $1").bind(id).fetch_optional(st.catalog.pool()).await?;
     let Some((user, hash)) = row.filter(|r| r.0 == a.user) else { return Err(ApiError::not_found("no such profile")) };
     if let Some(hash) = hash {
+        // Wrong PINs lock the profile out (per account, from any address: parallel or
+        // distributed guessing gains nothing), on top of a one-second cost per miss.
+        let (key, who) = (format!("account:{user}"), format!("profile:{id}"));
+        let now = std::time::Instant::now();
+        if let Err(wait) = st.login_limiter.check(&key, &who, now) {
+            return Err(ApiError::too_many_requests(&format!("too many wrong PINs; try again in {wait} seconds"), wait));
+        }
         let ok = b.pin.as_deref().is_some_and(|p| auth::verify_password(p, &hash));
         if !ok {
-            // a wrong PIN costs a second, so guessing 10,000 PINs takes hours
+            st.login_limiter.failure(&key, &who, now);
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             return Err(ApiError::forbidden("wrong PIN"));
         }
+        st.login_limiter.success(&key, &who);
     }
     let (user_dto, profiles) = st.q().user_with_profiles(user).await?;
     let token = st.tokens.issue(user, id, chrono::Utc::now().timestamp());

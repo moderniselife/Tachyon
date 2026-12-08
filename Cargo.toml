@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/source-client", "crates/container", "crates/index-cache", "crates/server", "crates/catalog", "crates/jellyfin-api"]
+members = ["crates/source-client", "crates/container", "crates/index-cache", "crates/server", "crates/catalog", "crates/jellyfin-api", "crates/release-parser"]
 
 [workspace.package]
 version = "0.1.0"

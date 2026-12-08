@@ -20,6 +20,7 @@ import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
 import Requests from './pages/Requests';
 import AlbumPage from './pages/media/AlbumPage';
+import MusicPlaylistPage from './pages/media/MusicPlaylists';
 import ArtistPage from './pages/media/ArtistPage';
 import AudiobookPage from './pages/media/AudiobookPage';
 import BookPage from './pages/media/BookPage';
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="library/:id" element={<Library />} />
           <Route path="title/:id" element={<Title />} />
           <Route path="album/:id" element={<AlbumPage />} />
+          <Route path="music/playlist/:id" element={<MusicPlaylistPage />} />
           <Route path="artist/:id" element={<ArtistPage />} />
           <Route path="book/:id" element={<BookPage />} />
           <Route path="listen/:id" element={<AudiobookPage />} />

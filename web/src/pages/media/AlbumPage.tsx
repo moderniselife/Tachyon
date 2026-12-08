@@ -6,6 +6,7 @@ import { IconBack, IconPlay, IconPlus, IconShuffle } from '../../components/Icon
 import { fmtClock, fmtDuration } from '../../lib/format';
 import { useMusicPlayer } from '../../lib/musicPlayer';
 import { usePageTitle } from '../../lib/usePageTitle';
+import { AddToPlaylist, AddToPlaylistButton } from './MusicPlaylists';
 
 export default function AlbumPage() {
   const { id = '' } = useParams();
@@ -40,6 +41,7 @@ export default function AlbumPage() {
             <button type="button" className="btn btn-primary focusable" onClick={() => void player.play({ albumId: album.id })}><IconPlay size={16} />Play</button>
             <button type="button" className="btn focusable" onClick={() => void player.play({ albumId: album.id, shuffle: true })}><IconShuffle size={16} />Shuffle</button>
             <button type="button" className="btn focusable" onClick={() => void player.addToQueue({ albumId: album.id }, 'last')}><IconPlus size={16} />Add to queue</button>
+            <AddToPlaylistButton trackIds={album.tracks.map((t) => t.id)} />
           </div>
         </div>
       </div>
@@ -63,6 +65,7 @@ export default function AlbumPage() {
                 <span className="track-time">
                   {t.durationMs ? fmtClock(t.durationMs) : ''}
                   <button type="button" className="mp-btn track-add focusable" aria-label={`Play ${t.title} next`} onClick={() => void player.addToQueue({ trackIds: [t.id] }, 'next')}><IconPlus size={16} /></button>
+                  <AddToPlaylist trackIds={[t.id]} label={`Add ${t.title} to a playlist`} />
                 </span>
               </li>
             </Fragment>

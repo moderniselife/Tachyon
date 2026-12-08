@@ -144,6 +144,11 @@ impl T {
         serde_json::from_slice(&r.body).unwrap()
     }
 
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let r = self.call_raw(method, path, body, &self.token, &[]).await;
+        (r.status, serde_json::from_slice(&r.body).unwrap_or(Value::Null))
+    }
+
     async fn status(&self, path: &str, token: &str) -> StatusCode {
         self.call_raw("GET", path, None, token, &[]).await.status
     }
@@ -332,6 +337,34 @@ async fn music_photos_and_books_end_to_end() {
         let _ = t.get(&format!("/music/tracks/{loose}/lyrics")).await;
         let _ = t.get(&format!("/music/tracks/{second_id}/lyrics")).await;
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), before, "hits and misses are cached");
+
+        // ---- music playlists
+        let (s, pl) = t.call("POST", "/music/playlists", Some(json!({"name": "  Road trip ", "trackIds": [second_id, first_id]}))).await;
+        assert_eq!(s, StatusCode::OK, "{pl}");
+        let pl_id = pl["id"].as_str().unwrap().to_string();
+        assert_eq!((pl["name"].as_str(), pl["trackCount"].as_i64()), (Some("Road trip"), Some(2)));
+        assert_eq!(pl["covers"].as_array().unwrap().len(), 1, "one album cover");
+        let (s, pl) = t.call("POST", &format!("/music/playlists/{pl_id}/tracks"), Some(json!({"trackIds": [loose], "position": 1}))).await;
+        assert_eq!(s, StatusCode::OK, "{pl}");
+        let titles = |v: &Value| v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(titles(&pl), ["Second", "Loose Track", "First"]);
+        let items: Vec<String> = pl["items"].as_array().unwrap().iter().map(|i| i["itemId"].as_str().unwrap().to_string()).collect();
+        let (s, pl) = t.call("PUT", &format!("/music/playlists/{pl_id}/order"), Some(json!({"itemIds": [items[2], items[0], items[1]]}))).await;
+        assert_eq!(s, StatusCode::OK, "{pl}");
+        assert_eq!(titles(&pl), ["First", "Second", "Loose Track"]);
+        let (s, _) = t.call("PUT", &format!("/music/playlists/{pl_id}/order"), Some(json!({"itemIds": [items[0]]}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "must list every entry");
+        let (s, q) = t.call("POST", "/music/queue", Some(json!({"playlistId": pl_id}))).await;
+        assert_eq!(s, StatusCode::OK, "{q}");
+        assert_eq!(q["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect::<Vec<_>>(), ["First", "Second", "Loose Track"]);
+        let r = t.call_raw("DELETE", &format!("/music/playlists/{pl_id}/tracks/{}", items[1]), None, &t.token, &[]).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT);
+        assert_eq!(t.get("/music/playlists").await["items"][0]["trackCount"], 2);
+        let r = t.call_raw("PATCH", &format!("/music/playlists/{pl_id}"), Some(json!({"name": ""})), &t.token, &[]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        let r = t.call_raw("DELETE", &format!("/music/playlists/{pl_id}"), None, &t.token, &[]).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT);
+        assert_eq!(t.status(&format!("/music/playlists/{pl_id}"), &t.token).await, StatusCode::NOT_FOUND);
 
         let artists = t.get("/music/artists").await;
         let names: Vec<&str> = artists["items"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();

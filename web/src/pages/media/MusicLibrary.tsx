@@ -8,6 +8,7 @@ import { useMusicPlayer } from '../../lib/musicPlayer';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { AlbumTile, ArtistTile, SquareSkeleton } from './MediaCards';
 import { MusicResults, musicHits } from './MusicResults';
+import { PlaylistsTab } from './MusicPlaylists';
 import { useInfiniteSentinel } from './useInfiniteSentinel';
 
 const SORTS = [
@@ -20,7 +21,7 @@ const SORTS = [
 export default function MusicLibrary({ lib }: { lib: Library }) {
   usePageTitle(lib.name);
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'artists' ? 'artists' : 'albums';
+  const tab = params.get('tab') === 'artists' ? 'artists' : params.get('tab') === 'playlists' ? 'playlists' : 'albums';
   const sort = SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'title';
   const [q, setQ] = useState('');
   const searching = q.trim().length > 1;
@@ -51,6 +52,7 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
         <div className="chips" role="group" aria-label="Browse by">
           <button type="button" className={`chip focusable ${tab === 'albums' ? 'is-on' : ''}`} aria-pressed={tab === 'albums'} onClick={() => setParam('tab', 'albums', 'albums')}>Albums</button>
           <button type="button" className={`chip focusable ${tab === 'artists' ? 'is-on' : ''}`} aria-pressed={tab === 'artists'} onClick={() => setParam('tab', 'artists', 'albums')}>Artists</button>
+          <button type="button" className={`chip focusable ${tab === 'playlists' ? 'is-on' : ''}`} aria-pressed={tab === 'playlists'} onClick={() => setParam('tab', 'playlists', 'albums')}>Playlists</button>
           <button type="button" className="chip focusable" onClick={() => void player.play({ libraryId: lib.id, shuffle: true })}><IconPlay size={12} /> Shuffle all</button>
           {tab === 'albums' && (
             <Menu
@@ -66,7 +68,9 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
         </div>
       </header>
 
-      {searching ? (
+      {tab === 'playlists' && !searching ? (
+        <PlaylistsTab />
+      ) : searching ? (
         <div aria-busy={results.isFetching}>
           {results.data && musicHits(results.data) === 0 && <p className="empty">Nothing matches “{q.trim()}”.</p>}
           {results.data && <MusicResults data={results.data} />}

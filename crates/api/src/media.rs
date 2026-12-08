@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use futures::StreamExt;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use tachyon_catalog::ProfileId;
 use tachyon_metadata::ArtError;
@@ -45,6 +45,11 @@ pub fn routes() -> Router<ApiState> {
         .route("/music/tracks/:id/lyrics", get(track_lyrics))
         .route("/music/search", get(music_search))
         .route("/music/queue", post(music_queue))
+        .route("/music/playlists", get(mpl_list).post(mpl_create))
+        .route("/music/playlists/:id", get(mpl_get).patch(mpl_update).delete(mpl_delete))
+        .route("/music/playlists/:id/tracks", post(mpl_add))
+        .route("/music/playlists/:id/tracks/:item", axum::routing::delete(mpl_remove))
+        .route("/music/playlists/:id/order", put(mpl_order))
         .route("/photos", get(photos))
         .route("/photos/months", get(photo_months))
         .route("/photos/days", get(photo_days))
@@ -641,7 +646,14 @@ fn transcode_target(profile: &AudioProfile, caps_opus: bool) -> &'static str {
 async fn music_queue(State(state): State<ApiState>, a: Authed, Json(req): Json<QueueRequest>) -> Result<Json<Queue>, ApiError> {
     let c = ctx(&state, &a).await?;
     let limit = req.limit.unwrap_or(500).clamp(1, 2000) as i64;
-    let mut ids: Vec<i64> = if let Some(album) = &req.album_id {
+    let mut ids: Vec<i64> = if let Some(pl) = &req.playlist_id {
+        let pl = mpl_owned(&c, pl).await?;
+        sqlx::query_scalar("SELECT file_id FROM music_playlist_items WHERE playlist_id = $1 ORDER BY position, id LIMIT $2")
+            .bind(pl)
+            .bind(limit)
+            .fetch_all(&c.pool)
+            .await?
+    } else if let Some(album) = &req.album_id {
         sqlx::query_scalar(&format!("SELECT t.file_id{TRACK_FROM} WHERE t.album_id = $1 ORDER BY t.disc, t.track NULLS LAST, f.path LIMIT $2"))
             .bind(pid(album, "no such album")?)
             .bind(limit)
@@ -664,7 +676,7 @@ async fn music_queue(State(state): State<ApiState>, a: Authed, Json(req): Json<Q
             .fetch_all(&c.pool)
             .await?
     } else {
-        return Err(ApiError::bad_request("give albumId, artistId, trackIds or libraryId"));
+        return Err(ApiError::bad_request("give albumId, artistId, playlistId, trackIds or libraryId"));
     };
     let mut rows = c.tracks_by_ids(&ids).await?;
     ids = rows.iter().map(|r| r.file_id).collect();
@@ -1285,4 +1297,247 @@ async fn delete_progress(State(state): State<ApiState>, a: Authed, Path(id): Pat
     let r = book_row(&c, &id).await?;
     sqlx::query("DELETE FROM book_progress WHERE profile_id = $1 AND book_id = $2").bind(c.profile.0).bind(r.id).execute(&c.pool).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- music playlists ----------------------------------------------------------------------
+
+/// A playlist id of the caller's profile (others' answer 404).
+async fn mpl_owned(c: &Ctx, id: &str) -> Result<i64, ApiError> {
+    let id = pid(id, "no such playlist")?;
+    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM music_playlists WHERE id = $1 AND profile_id = $2)")
+        .bind(id)
+        .bind(c.profile.0)
+        .fetch_one(&c.pool)
+        .await?;
+    if !ok {
+        return Err(ApiError::not_found("no such playlist"));
+    }
+    Ok(id)
+}
+
+#[derive(sqlx::FromRow)]
+struct MplRow {
+    id: i64,
+    name: String,
+    description: Option<String>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl Ctx {
+    /// Cards for playlists, counting only tracks the caller may see.
+    async fn mpl_cards(&self, rows: Vec<MplRow>) -> Result<Vec<MusicPlaylistCard>, ApiError> {
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            let ids: Vec<i64> = sqlx::query_scalar("SELECT file_id FROM music_playlist_items WHERE playlist_id = $1 ORDER BY position, id")
+                .bind(r.id)
+                .fetch_all(&self.pool)
+                .await?;
+            let tracks = self.tracks_by_ids(&ids).await?;
+            let mut covers: Vec<String> = Vec::new();
+            for t in &tracks {
+                if let Some(k) = &t.art_key {
+                    let u = format!("/api/v1/art/{k}");
+                    if !covers.contains(&u) {
+                        covers.push(u);
+                    }
+                }
+                if covers.len() == 4 {
+                    break;
+                }
+            }
+            out.push(MusicPlaylistCard {
+                id: r.id.to_string(),
+                name: r.name,
+                description: r.description,
+                track_count: tracks.len() as i64,
+                duration_ms: tracks.iter().filter_map(|t| t.duration_ms).sum(),
+                covers,
+                updated_at: r.updated_at,
+            });
+        }
+        Ok(out)
+    }
+}
+
+async fn mpl_list(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let rows: Vec<MplRow> = sqlx::query_as("SELECT id, name, description, updated_at FROM music_playlists WHERE profile_id = $1 ORDER BY updated_at DESC LIMIT 500")
+        .bind(c.profile.0)
+        .fetch_all(&c.pool)
+        .await?;
+    Ok(Json(json!({ "items": c.mpl_cards(rows).await? })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MplCreate {
+    name: String,
+    description: Option<String>,
+    #[serde(default)]
+    track_ids: Vec<String>,
+}
+
+fn mpl_name(n: &str) -> Result<String, ApiError> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 120 {
+        return Err(ApiError::bad_request("a playlist needs a name of 1 to 120 characters"));
+    }
+    Ok(n.to_string())
+}
+
+/// Track ids the caller may see, in order (unknown or hidden ones are an error).
+async fn mpl_tracks(c: &Ctx, ids: &[String]) -> Result<Vec<i64>, ApiError> {
+    if ids.len() > 2000 {
+        return Err(ApiError::bad_request("at most 2000 tracks at once"));
+    }
+    let ids: Vec<i64> = ids.iter().map(|s| pid(s, "no such track")).collect::<Result<_, _>>()?;
+    let found = c.tracks_by_ids(&ids).await?;
+    if found.len() != ids.len() {
+        return Err(ApiError::not_found("no such track"));
+    }
+    Ok(ids)
+}
+
+async fn mpl_insert(c: &Ctx, pl: i64, ids: &[i64], at: Option<i32>) -> Result<(), ApiError> {
+    let mut tx = c.pool.begin().await?;
+    let len: i64 = sqlx::query_scalar("SELECT count(*) FROM music_playlist_items WHERE playlist_id = $1").bind(pl).fetch_one(&mut *tx).await?;
+    if len + ids.len() as i64 > 10_000 {
+        return Err(ApiError::bad_request("a playlist holds at most 10000 tracks"));
+    }
+    let at = at.map(|p| p.clamp(0, len as i32)).unwrap_or(len as i32);
+    // Renumber densely, leaving a gap for the new tracks.
+    sqlx::query(
+        "UPDATE music_playlist_items i SET position = CASE WHEN o.rn - 1 < $2 THEN o.rn - 1 ELSE o.rn - 1 + $3 END
+         FROM (SELECT id, row_number() OVER (ORDER BY position, id) AS rn FROM music_playlist_items WHERE playlist_id = $1) o WHERE o.id = i.id",
+    )
+    .bind(pl)
+    .bind(at as i64)
+    .bind(ids.len() as i64)
+    .execute(&mut *tx)
+    .await?;
+    for (k, f) in ids.iter().enumerate() {
+        sqlx::query("INSERT INTO music_playlist_items (playlist_id, file_id, position) VALUES ($1, $2, $3)").bind(pl).bind(f).bind(at + k as i32).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1").bind(pl).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn mpl_create(State(state): State<ApiState>, a: Authed, Json(b): Json<MplCreate>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let name = mpl_name(&b.name)?;
+    let ids = mpl_tracks(&c, &b.track_ids).await?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO music_playlists (profile_id, name, description) VALUES ($1, $2, $3) RETURNING id")
+        .bind(c.profile.0)
+        .bind(&name)
+        .bind(b.description.as_deref().map(str::trim).filter(|d| !d.is_empty()))
+        .fetch_one(&c.pool)
+        .await?;
+    if !ids.is_empty() {
+        mpl_insert(&c, id, &ids, None).await?;
+    }
+    Ok(Json(mpl_detail(&c, id).await?))
+}
+
+async fn mpl_detail(c: &Ctx, id: i64) -> Result<MusicPlaylistDetail, ApiError> {
+    let row: MplRow = sqlx::query_as("SELECT id, name, description, updated_at FROM music_playlists WHERE id = $1").bind(id).fetch_one(&c.pool).await?;
+    let entries: Vec<(i64, i64)> = sqlx::query_as("SELECT id, file_id FROM music_playlist_items WHERE playlist_id = $1 ORDER BY position, id").bind(id).fetch_all(&c.pool).await?;
+    let ids: Vec<i64> = entries.iter().map(|e| e.1).collect();
+    let tracks: std::collections::HashMap<i64, TrackDto> = c.tracks_by_ids(&ids).await?.iter().map(|t| (t.file_id, t.dto())).collect();
+    let items = entries
+        .iter()
+        .filter_map(|(item, f)| tracks.get(f).map(|t| MusicPlaylistItem { item_id: item.to_string(), track: t.clone() }))
+        .collect();
+    let card = c.mpl_cards(vec![row]).await?.pop().expect("one row in, one card out");
+    Ok(MusicPlaylistDetail { card, items })
+}
+
+async fn mpl_get(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let id = mpl_owned(&c, &id).await?;
+    Ok(Json(mpl_detail(&c, id).await?))
+}
+
+#[derive(Deserialize)]
+struct MplPatch {
+    name: Option<String>,
+    description: Option<String>,
+}
+
+async fn mpl_update(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<MplPatch>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let id = mpl_owned(&c, &id).await?;
+    if let Some(n) = &b.name {
+        sqlx::query("UPDATE music_playlists SET name = $2, updated_at = now() WHERE id = $1").bind(id).bind(mpl_name(n)?).execute(&c.pool).await?;
+    }
+    if let Some(d) = &b.description {
+        let d = Some(d.trim()).filter(|d| !d.is_empty());
+        sqlx::query("UPDATE music_playlists SET description = $2, updated_at = now() WHERE id = $1").bind(id).bind(d).execute(&c.pool).await?;
+    }
+    Ok(Json(mpl_detail(&c, id).await?))
+}
+
+async fn mpl_delete(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let id = mpl_owned(&c, &id).await?;
+    sqlx::query("DELETE FROM music_playlists WHERE id = $1").bind(id).execute(&c.pool).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MplAdd {
+    track_ids: Vec<String>,
+    /// Insert before this position (0-based); default the end.
+    position: Option<i32>,
+}
+
+async fn mpl_add(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<MplAdd>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let id = mpl_owned(&c, &id).await?;
+    if b.track_ids.is_empty() {
+        return Err(ApiError::bad_request("give trackIds"));
+    }
+    let ids = mpl_tracks(&c, &b.track_ids).await?;
+    mpl_insert(&c, id, &ids, b.position).await?;
+    Ok(Json(mpl_detail(&c, id).await?))
+}
+
+async fn mpl_remove(State(state): State<ApiState>, a: Authed, Path((id, item)): Path<(String, String)>) -> Result<StatusCode, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let id = mpl_owned(&c, &id).await?;
+    let item = pid(&item, "no such playlist entry")?;
+    let n = sqlx::query("DELETE FROM music_playlist_items WHERE id = $1 AND playlist_id = $2").bind(item).bind(id).execute(&c.pool).await?.rows_affected();
+    if n == 0 {
+        return Err(ApiError::not_found("no such playlist entry"));
+    }
+    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1").bind(id).execute(&c.pool).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MplOrder {
+    /// Every entry id of the playlist, in the new order.
+    item_ids: Vec<String>,
+}
+
+async fn mpl_order(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<MplOrder>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let id = mpl_owned(&c, &id).await?;
+    let want: Vec<i64> = b.item_ids.iter().map(|s| pid(s, "no such playlist entry")).collect::<Result<_, _>>()?;
+    let mut have: Vec<i64> = sqlx::query_scalar("SELECT id FROM music_playlist_items WHERE playlist_id = $1").bind(id).fetch_all(&c.pool).await?;
+    let mut sorted = want.clone();
+    sorted.sort_unstable();
+    have.sort_unstable();
+    if sorted != have {
+        return Err(ApiError::bad_request("itemIds must list every entry of the playlist exactly once"));
+    }
+    let mut tx = c.pool.begin().await?;
+    for (pos, item) in want.iter().enumerate() {
+        sqlx::query("UPDATE music_playlist_items SET position = $2 WHERE id = $1").bind(item).bind(pos as i32).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(mpl_detail(&c, id).await?))
 }

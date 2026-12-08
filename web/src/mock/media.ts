@@ -78,7 +78,8 @@ const page = <T,>(items: T[], q: URLSearchParams) => {
 
 function queueOf(req: QueueRequest): { items: QueueItem[]; index: number } | null {
   let list: MTrack[] = [];
-  if (req.albumId) list = albums.find((a) => a.id === req.albumId)?.tracks as MTrack[] ?? [];
+  if (req.playlistId) list = mockPlaylistTracks(req.playlistId).map((i) => tracksById.get(i)).filter((t): t is MTrack => !!t);
+  else if (req.albumId) list = albums.find((a) => a.id === req.albumId)?.tracks as MTrack[] ?? [];
   else if (req.artistId) list = albums.filter((a) => a.artistId === req.artistId).flatMap((a) => a.tracks as MTrack[]);
   else if (req.trackIds) list = req.trackIds.map((i) => tracksById.get(i)).filter((t): t is MTrack => !!t);
   else if (req.libraryId) list = albums.flatMap((a) => a.tracks as MTrack[]);
@@ -328,6 +329,10 @@ export function handleMedia(method: string, path: string, q: URLSearchParams, bo
       tracks: [...tracksById.values()].filter((t) => t.title.toLowerCase().includes(s)).slice(0, 20).map(({ dur: _d, ...t }) => t),
     });
   }
+  if (path.startsWith('/music/playlists')) {
+    const r = handleMusicPlaylists(method, path, body, tracksById as unknown as Map<string, Record<string, unknown>>);
+    if (r) return r;
+  }
   if (method === 'POST' && path === '/music/queue') {
     const r = queueOf((body ?? {}) as QueueRequest);
     return r ? ok(r) : { status: 400, body: { error: { code: 'bad_request', message: 'Say what to queue' } } };
@@ -404,3 +409,44 @@ export function handleMedia(method: string, path: string, q: URLSearchParams, bo
   return null;
 }
 
+
+// ---- music playlists (mock) ----
+type MockPl = { id: string; name: string; description: string | null; items: { itemId: string; trackId: string }[]; updatedAt: string };
+const mockPls: MockPl[] = [];
+let mockPlSeq = 1;
+export function handleMusicPlaylists(method: string, path: string, body: unknown, tracks: Map<string, Record<string, unknown>>): Response | null {
+  const js = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+  const card = (p: MockPl) => {
+    const ts = p.items.map((i) => tracks.get(i.trackId)).filter(Boolean) as Record<string, unknown>[];
+    return { id: p.id, name: p.name, description: p.description, trackCount: ts.length, durationMs: ts.reduce((n, t) => n + Number(t.durationMs ?? 0), 0), covers: [], updatedAt: p.updatedAt };
+  };
+  const detail = (p: MockPl) => ({
+    ...card(p),
+    items: p.items.flatMap((i) => {
+      const t = tracks.get(i.trackId);
+      if (!t) return [];
+      const { dur: _d, ...rest } = t;
+      return [{ ...rest, itemId: i.itemId }];
+    }),
+  });
+  if (path === '/music/playlists' && method === 'GET') return js({ items: mockPls.map(card) });
+  if (path === '/music/playlists' && method === 'POST') {
+    const b = body as { name: string; trackIds?: string[] };
+    const p: MockPl = { id: `mp${mockPlSeq++}`, name: b.name, description: null, items: (b.trackIds ?? []).map((t) => ({ itemId: `i${mockPlSeq++}`, trackId: t })), updatedAt: new Date().toISOString() };
+    mockPls.unshift(p);
+    return js(detail(p));
+  }
+  const m = /^\/music\/playlists\/([^/]+)(?:\/(tracks|order)(?:\/([^/]+))?)?$/.exec(path);
+  if (!m) return null;
+  const p = mockPls.find((x) => x.id === m[1]);
+  if (!p) return js({ error: { code: 'not_found', message: 'no such playlist' } }, 404);
+  p.updatedAt = new Date().toISOString();
+  if (!m[2] && method === 'GET') return js(detail(p));
+  if (!m[2] && method === 'PATCH') { const b = body as { name?: string }; if (b.name) p.name = b.name; return js(detail(p)); }
+  if (!m[2] && method === 'DELETE') { mockPls.splice(mockPls.indexOf(p), 1); return new Response(null, { status: 204 }); }
+  if (m[2] === 'tracks' && method === 'POST') { for (const t of (body as { trackIds: string[] }).trackIds) p.items.push({ itemId: `i${mockPlSeq++}`, trackId: t }); return js(detail(p)); }
+  if (m[2] === 'tracks' && method === 'DELETE') { p.items = p.items.filter((i) => i.itemId !== m[3]); return new Response(null, { status: 204 }); }
+  if (m[2] === 'order' && method === 'PUT') { const order = (body as { itemIds: string[] }).itemIds; p.items = order.map((id) => p.items.find((i) => i.itemId === id)!).filter(Boolean); return js(detail(p)); }
+  return null;
+}
+export const mockPlaylistTracks = (id: string): string[] => mockPls.find((p) => p.id === id)?.items.map((i) => i.trackId) ?? [];

@@ -545,6 +545,11 @@ interface QueueItem extends TrackDto {
 | `GET /music/tracks?library=&genre=&q=` | Tracks, paged (by artist, album, disc, track). |
 | `GET /music/tracks/{id}` | `TrackDto` plus `lyrics`, `replayGain`, `gapless`, `mbid`, `path`. |
 | `GET /music/tracks/{id}/lyrics` | `{ synced: [{ms, text}] \| null, plain, source, instrumental }`. Tries the embedded tag (LRC in a tag counts as synced), a sidecar `.lrc`/`.txt` next to the file, then [LRCLIB](https://lrclib.net) (free, no key). Results and misses are cached; a miss is retried online after 30 days. Switch online lookups off with the `lyrics` setting `{"online": false}` (`lrclibUrl` points at a mirror). `source` is `embedded`, `sidecar`, `lrclib` or null. |
+| `GET /music/playlists`, `POST /music/playlists` | The profile's music playlists: `{items: [{id, name, description, trackCount, durationMs, covers: [artUrl ≤4], updatedAt}]}`. `POST {name, description?, trackIds?}` returns the playlist with `items`. |
+| `GET /music/playlists/{id}`, `PATCH`, `DELETE` | A playlist with `items: [TrackDto + itemId]` (a track may appear twice). `PATCH {name?, description?}`. Other profiles' playlists answer `404`. |
+| `POST /music/playlists/{id}/tracks` | `{trackIds, position?}` inserts before `position` (default the end). Unknown or hidden tracks are `404`. |
+| `DELETE /music/playlists/{id}/tracks/{itemId}`, `PUT /music/playlists/{id}/order` | Remove an entry; reorder with `{itemIds}` listing every entry once. |
+| `POST /music/queue` with `playlistId` | Queues a playlist (with `shuffle`, `startTrackId`). |
 | `GET /music/search?q=` | `{artists, albums, tracks}` matched by fuzzy name (trigram similarity), best first. |
 | `GET /music/tracks/{id}/stream` | The audio. Direct: the original file, `Range`-capable (`206`, `Accept-Ranges`). With `?codec=opus` or `?codec=aac` (and optional `bitrate=` kbps, default 160): ffmpeg re-encodes to Ogg Opus or fragmented MP4 AAC and streams it; the response is not range-seekable, so pass `?start=<seconds>` to begin later. `503` when ffmpeg is not set up or four transcodes are already running. |
 | `POST /music/queue` | Build a play queue (below). |

@@ -382,6 +382,7 @@ export interface MusicQueue {
 
 export interface QueueRequest {
   albumId?: string;
+  playlistId?: string;
   artistId?: string;
   trackIds?: string[];
   libraryId?: string;
@@ -509,4 +510,22 @@ export interface SeriesCard {
   count: number;
   author: string | null;
   art: Art;
+}
+
+export interface MusicPlaylistCard {
+  id: string;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  durationMs: number;
+  covers: string[];
+  updatedAt: string;
+}
+
+export interface MusicPlaylistItem extends TrackDto {
+  itemId: string;
+}
+
+export interface MusicPlaylistDetail extends MusicPlaylistCard {
+  items: MusicPlaylistItem[];
 }

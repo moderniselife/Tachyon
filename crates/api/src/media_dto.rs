@@ -141,6 +141,7 @@ pub struct Queue {
 #[serde(rename_all = "camelCase")]
 pub struct QueueRequest {
     pub album_id: Option<String>,
+    pub playlist_id: Option<String>,
     pub artist_id: Option<String>,
     pub track_ids: Option<Vec<String>>,
     pub library_id: Option<String>,
@@ -319,4 +320,34 @@ pub struct ProgressPut {
     pub percent: f32,
     #[serde(default)]
     pub finished: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistCard {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub track_count: i64,
+    pub duration_ms: i64,
+    /// Up to four album covers for a mosaic.
+    pub covers: Vec<String>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistItem {
+    /// The playlist entry (a track can be in a playlist twice).
+    pub item_id: String,
+    #[serde(flatten)]
+    pub track: TrackDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistDetail {
+    #[serde(flatten)]
+    pub card: MusicPlaylistCard,
+    pub items: Vec<MusicPlaylistItem>,
 }

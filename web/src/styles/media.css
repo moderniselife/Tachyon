@@ -216,3 +216,11 @@
 .lyrics-lines button:hover, .lyrics-lines button:focus-visible { background: rgba(255, 255, 255, 0.06); }
 .lyrics-plain { margin: 0; padding: 16px 18px 24px; overflow-y: auto; white-space: pre-wrap; font: inherit; font-size: 16px; line-height: 1.6; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .lyrics-lines button { transition: none; } .lyrics-lines .is-current button { transform: none; } }
+
+.mpl-cover { display: grid; width: 100%; height: 100%; aspect-ratio: 1; overflow: hidden; background: linear-gradient(135deg, #1b2233, #10141f); color: var(--muted); place-items: center; border-radius: inherit; }
+.mpl-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mpl-cover.is-mosaic { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.mpl-new { display: flex; gap: 10px; max-width: 460px; margin-bottom: 18px; }
+.mpl-new .pl-input { flex: 1; }
+.mpl-row-actions { display: flex; gap: 2px; }
+.mpl-rename { font-size: 28px; font-weight: 700; width: 100%; max-width: 560px; }

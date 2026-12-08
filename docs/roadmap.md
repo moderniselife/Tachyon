@@ -15,7 +15,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Client API v1, auth, profiles, first-run setup; LAN serving with token-gated streams
 - ✅ Web app from the approved design (home, libraries, title pages, search, player, TV mode)
 - ✅ SchroDrive file events → Tachyon within seconds (SchroDrive v0.14.7 webhook, path_map)
-- ✅ NATS JetStream event intake (`[nats]` config, `tachyon.files.<source>`, durable pull consumer, replay after downtime, same path_map as the webhook); ⬜ tested against a live NATS server
+- ✅ NATS JetStream event intake (`[nats]` config, `tachyon.files.<source>`, durable pull consumer, replay after downtime, same path_map as the webhook); ✅ running live on the home server (NATS 2 with JetStream on localhost; SchroDrive 0.14.8 publishes on `tachyon.files.schrodrive` with `TACHYON_NATS_URL`)
 - ✅ Scheduled re-sync of every source (reconcile_hours), paced so it waits while streams need the source, and a folder that can't be listed only protects its own files (the rest of the source is still cleaned up). Skipping unchanged folders by change time is left out on purpose: a WebDAV folder's time doesn't change when something deeper changes, so live changes come from SchroDrive's events instead
 - ✅ Merge duplicates: every copy is a version under one item (quality score, label, edition; `fileId` on play; one Jellyfin MediaSource per version); version picker in web and native clients
 - ✅ Unsure matches go to a review queue: automatic matches are confidence-scored, and unmatched or unsure titles are listed in the admin Review page (Needs a match) with one-click Fix match (TMDB search, re-match that keeps locked fields and a show's seasons and episodes)
@@ -54,7 +54,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
 - ✅ Built-in Tautulli: play history, stats, now playing (admin panel)
 - ✅ Invites, per-user library access, profiles, profile PINs, parental rating limits (US/AU/UK/EU ratings), enforced in both the Tachyon API and the Jellyfin API (views, items, playback, streams)
-- ✅ Watchlist, playlists, ratings (done); requests via Seerr (done: search, request, status, admin setup; limited profiles can't request); ✅ SchroDrive *arr bridge: Seerr → Radarr/Sonarr → SchroDrive's qBittorrent bridge → debrid → mount, and SchroDrive's file events bring new files straight into Tachyon (no extra code needed)
+- ✅ Watchlist, playlists, ratings (done); ✅ native requests with no Seerr, Radarr or Sonarr (TMDB search, approval, release picking, SchroDrive/Prowlarr/Jackett indexers, SchroDrive or qBittorrent-API clients, retries with other releases); requests via Seerr as the other mode (search, request, status, admin setup; limited profiles can't request); ✅ SchroDrive *arr bridge: Seerr → Radarr/Sonarr → SchroDrive's qBittorrent bridge → debrid → mount, and SchroDrive's file events bring new files straight into Tachyon (no extra code needed)
 - ✅ Trakt scrobbling and sync: per-profile linking (device code), scrobble start/pause/stop from both APIs through a retrying queue, watched history both ways and optional watchlist import every 12 h
 - ✅ Trickplay thumbnails, intro/credits detection with skip buttons
 - ✅ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers

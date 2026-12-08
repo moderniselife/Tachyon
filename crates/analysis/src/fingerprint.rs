@@ -152,12 +152,12 @@ pub fn spectral(pcm: &[f32]) -> Fingerprint {
 
 /// Little-endian `f32` samples as ffmpeg writes with `-f f32le`.
 pub fn pcm_from_f32le(bytes: &[u8]) -> Vec<f32> {
-    bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
 }
 
 /// Raw chromaprint output: 32-bit values.
 pub fn from_chromaprint(bytes: &[u8]) -> Fingerprint {
-    Fingerprint { frames: bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(), frame_ms: CHROMAPRINT_FRAME_MS }
+    Fingerprint { frames: bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(), frame_ms: CHROMAPRINT_FRAME_MS }
 }
 
 // ---- reading audio with ffmpeg ------------------------------------------------------------

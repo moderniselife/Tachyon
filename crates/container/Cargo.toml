@@ -9,7 +9,6 @@ anyhow.workspace = true
 bytes.workspace = true
 async-trait.workspace = true
 serde.workspace = true
-tracing.workspace = true
 futures.workspace = true
 
 [dev-dependencies]

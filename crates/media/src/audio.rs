@@ -93,8 +93,7 @@ pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
     reader.seek(SeekFrom::Start(0))?;
 
     let mut m = AudioMeta { codec: codec_name(file_type).to_string(), ..Default::default() };
-    let tag: Option<Tag>;
-    if file_type == FileType::Mp4 {
+    let tag: Option<Tag> = if file_type == FileType::Mp4 {
         let f = Mp4File::read_from(&mut reader, opts).map_err(|e| MediaError::Unreadable(e.to_string()))?;
         let p = f.properties();
         m.codec = match p.codec() {
@@ -109,7 +108,7 @@ pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
         m.sample_rate = Some(p.sample_rate()).filter(|b| *b > 0);
         m.channels = Some(p.channels()).filter(|b| *b > 0);
         m.bit_depth = p.bit_depth();
-        tag = f.ilst().cloned().map(Tag::from);
+        f.ilst().cloned().map(Tag::from)
     } else {
         let tagged = lofty::probe::Probe::with_file_type(&mut reader, file_type)
             .options(opts)
@@ -121,8 +120,8 @@ pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
         m.sample_rate = p.sample_rate().filter(|b| *b > 0);
         m.channels = p.channels().filter(|b| *b > 0);
         m.bit_depth = p.bit_depth();
-        tag = tagged.primary_tag().or_else(|| tagged.first_tag()).cloned();
-    }
+        tagged.primary_tag().or_else(|| tagged.first_tag()).cloned()
+    };
 
     if let Some(tag) = tag {
         m.title = tag.title().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());

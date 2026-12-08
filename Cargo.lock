@@ -2452,7 +2452,6 @@ dependencies = [
  "anyhow",
  "tempfile",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2519,7 +2518,6 @@ dependencies = [
  "futures",
  "serde",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2693,7 +2691,6 @@ name = "tachyon-source"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "bytes",
  "futures",
  "percent-encoding",

@@ -41,7 +41,7 @@ pub fn ffmpeg_args(url: &str, stream: Option<i32>, start: f64, len: f64, out: &s
 /// Whether a 16-bit PCM WAV has no audible signal (whisper invents text for silence).
 pub fn is_silent(wav: &[u8]) -> bool {
     let pcm = wav.get(44..).unwrap_or(&[]);
-    let loudest = pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs()).max().unwrap_or(0);
+    let loudest = pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs()).max().unwrap_or(0);
     loudest < 120
 }
 

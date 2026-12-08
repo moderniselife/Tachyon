@@ -9,7 +9,6 @@ description = "Tachyon media analysis: trickplay thumbnail sheets, audio fingerp
 [dependencies]
 anyhow.workspace = true
 tokio = { workspace = true, features = ["process", "time", "io-util", "fs"] }
-tracing.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

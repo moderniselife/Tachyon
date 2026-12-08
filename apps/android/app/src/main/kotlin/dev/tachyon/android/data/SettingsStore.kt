@@ -55,6 +55,14 @@ class SettingsStore(private val context: Context) {
         it.remove(K.profile)
     }
 
+    /** POST /auth/profile result: the profile-bound token replaces the stored one. */
+    suspend fun setProfileSession(res: LoginResponse, profileId: String) = context.dataStore.edit {
+        it[K.token] = res.token
+        it[K.user] = TachyonJson.encodeToString(User.serializer(), res.user)
+        it[K.profiles] = TachyonJson.encodeToString(ListSerializer(Profile.serializer()), res.profiles)
+        it[K.profile] = profileId
+    }
+
     suspend fun refreshAccount(res: LoginResponse) = context.dataStore.edit {
         it[K.user] = TachyonJson.encodeToString(User.serializer(), res.user)
         it[K.profiles] = TachyonJson.encodeToString(ListSerializer(Profile.serializer()), res.profiles)

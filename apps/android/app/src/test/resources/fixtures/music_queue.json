@@ -1,0 +1,63 @@
+{
+ "items": [
+  {
+   "id": "t1",
+   "title": "Intro",
+   "artist": "Band",
+   "albumArtist": "Band",
+   "artistId": "ar1",
+   "album": "Debut",
+   "albumId": "al1",
+   "disc": 1,
+   "track": 1,
+   "durationMs": 180000,
+   "codec": "flac",
+   "art": "/api/v1/art/cover",
+   "url": "/api/v1/music/tracks/t1/stream",
+   "mime": "audio/flac",
+   "method": "direct",
+   "continuesToNext": true,
+   "replayGain": {
+    "trackGain": -6.5,
+    "trackPeak": 0.98,
+    "albumGain": -7.0,
+    "albumPeak": 0.99
+   },
+   "gapless": {
+    "encoderDelay": 576,
+    "encoderPadding": 1100,
+    "sampleRate": 44100
+   }
+  },
+  {
+   "id": "t2",
+   "title": "Outro",
+   "artist": "Band",
+   "albumArtist": "Band",
+   "artistId": "ar1",
+   "album": "Debut",
+   "albumId": "al1",
+   "disc": 1,
+   "track": 1,
+   "durationMs": 180000,
+   "codec": "flac",
+   "art": "/api/v1/art/cover",
+   "url": "/api/v1/music/tracks/t2/stream",
+   "mime": "audio/flac",
+   "method": "direct",
+   "continuesToNext": false,
+   "replayGain": {
+    "trackGain": -6.5,
+    "trackPeak": 0.98,
+    "albumGain": -7.0,
+    "albumPeak": 0.99
+   },
+   "gapless": {
+    "encoderDelay": 576,
+    "encoderPadding": 1100,
+    "sampleRate": 44100
+   }
+  }
+ ],
+ "index": 0
+}

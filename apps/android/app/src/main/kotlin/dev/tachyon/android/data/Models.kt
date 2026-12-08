@@ -107,6 +107,10 @@ data class TitleDetail(
     val tags: List<String> = emptyList(),
     val next: EpisodeCard? = null,
     val seasons: List<TitleCard> = emptyList(),
+    val inWatchlist: Boolean = false,
+    val favorite: Boolean = false,
+    val userRating: Int? = null,
+    val rating: Double? = null,
 )
 
 @Serializable
@@ -133,17 +137,6 @@ data class VideoInfo(
     val bitrateKbps: Int? = null,
 )
 
-/** External/side-car subtitle offered by the server (future; absent today). */
-@Serializable
-data class SubtitleRef(
-    val url: String,
-    val format: String? = null, // srt | vtt | ass
-    val mime: String? = null,
-    val language: String? = null,
-    val title: String? = null,
-    val default: Boolean = false,
-)
-
 @Serializable
 data class PlaySession(
     val id: String,
@@ -158,10 +151,45 @@ data class PlaySession(
     val video: VideoInfo? = null,
     val sourceLabel: String = "",
     val next: EpisodeCard? = null,
-    // Future transcode/remux decision fields (server may omit them today).
-    val method: String? = null, // direct | remux | transcode
+    val method: String = "direct", // direct | remux | transcode
     val hlsUrl: String? = null,
-    val subtitles: List<SubtitleRef> = emptyList(),
+    val reasons: List<String> = emptyList(),
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val markers: Markers? = null,
+    val trickplay: TrickplayManifest? = null,
+) {
+    /** The URL to hand the player: HLS whenever the server did not choose direct play. */
+    val playbackUrl: String get() = if (method != "direct" && !hlsUrl.isNullOrBlank()) hlsUrl else url
+    val isHls: Boolean get() = method != "direct" && !hlsUrl.isNullOrBlank()
+}
+
+/** Millisecond positions; each field is absent when unknown. */
+@Serializable
+data class Markers(val introStartMs: Long? = null, val introEndMs: Long? = null, val creditsStartMs: Long? = null)
+
+/** One thumbnail every [intervalMs], row by row in [columns] x [rows] sheets. */
+@Serializable
+data class TrickplayManifest(
+    val intervalMs: Long,
+    val tileWidth: Int,
+    val tileHeight: Int,
+    val columns: Int,
+    val rows: Int,
+    val thumbCount: Int,
+    val sheetCount: Int,
+    val sheetUrl: String,
+)
+
+@Serializable
+data class SubtitleTrack(
+    val index: Int,
+    val language: String? = null,
+    val title: String? = null,
+    val codec: String = "",
+    val url: String,
+    val external: Boolean = false,
+    val forced: Boolean = false,
+    val default: Boolean = false,
 )
 
 @Serializable
@@ -182,7 +210,7 @@ data class ServerStatus(
 data class User(val id: String, val name: String, val admin: Boolean = false)
 
 @Serializable
-data class Profile(val id: String, val name: String, val color: String? = null)
+data class Profile(val id: String, val name: String, val color: String? = null, val hasPin: Boolean = false, val maxRating: String? = null)
 
 @Serializable
 data class LoginResponse(val token: String, val user: User, val profiles: List<Profile> = emptyList())
@@ -213,13 +241,21 @@ data class DeviceProfile(
     val videoCodecs: List<String>,
     val audioCodecs: List<String>,
     val maxHeight: Int,
-    val hdr: List<String>,
+    val hdr: Boolean,
     val subtitles: List<String>,
     val hls: Boolean,
 )
 
 @Serializable
-data class PlayRequest(val profile: DeviceProfile)
+data class PlayRequest(
+    val profile: DeviceProfile,
+    val audioIndex: Int? = null,
+    val subtitleIndex: Int? = null,
+    val startMs: Long? = null,
+)
+
+@Serializable
+data class ProfileSelect(val profileId: String, val pin: String? = null)
 
 object LibraryFilters {
     val all = listOf("all" to "All", "unwatched" to "Unwatched", "in-progress" to "In progress", "binge-ready" to "Binge ready", "returning" to "Returning")

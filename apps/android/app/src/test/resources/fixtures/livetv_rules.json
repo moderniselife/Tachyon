@@ -1,0 +1,17 @@
+{
+ "items": [
+  {
+   "id": "ru1",
+   "kind": "series",
+   "title": "Sunrise",
+   "keyword": null,
+   "channelId": null,
+   "newOnly": false,
+   "padBeforeSecs": 60,
+   "padAfterSecs": 180,
+   "keepLast": 5,
+   "enabled": true,
+   "createdAt": "2026-12-08T01:00:00Z"
+  }
+ ]
+}

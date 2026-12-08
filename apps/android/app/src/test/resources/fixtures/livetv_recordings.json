@@ -1,0 +1,29 @@
+{
+ "items": [
+  {
+   "id": "r1",
+   "ruleId": null,
+   "channelId": "ch1",
+   "programmeId": "p2",
+   "channelName": "Channel 10",
+   "title": "Sunrise",
+   "subtitle": null,
+   "description": null,
+   "episodeNum": "S02E05",
+   "icon": null,
+   "isNew": true,
+   "start": "2026-12-09T08:00:00Z",
+   "stop": "2026-12-09T09:00:00Z",
+   "padBeforeSecs": 60,
+   "padAfterSecs": 180,
+   "state": "recorded",
+   "detail": null,
+   "filePath": "Sunrise/Season 02/Sunrise - S02E05.mkv",
+   "sizeBytes": 123456,
+   "titleId": "e9",
+   "startedAt": "2026-12-09T07:59:00Z",
+   "finishedAt": "2026-12-09T09:03:00Z",
+   "createdAt": "2026-12-08T01:00:00Z"
+  }
+ ]
+}

@@ -27,14 +27,17 @@ import dev.tachyon.android.data.TitleLogic
 import dev.tachyon.android.util.Format
 
 @Composable
-fun TitleScreen(vm: TitleVm, onPlay: (String) -> Unit, onBack: () -> Unit) {
+fun TitleScreen(vm: TitleVm, actions: TitleActionsVm, onPlay: (String) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
     LoadView(vm.detail, onRetry = { vm.refresh() }) { d ->
-        TitleBody(vm, d, onPlay, onBack)
+        LaunchedEffect(d) { actions.sync(d) }
+        TitleBody(vm, actions, d, onPlay, onShuffle, onBack)
     }
 }
 
 @Composable
-private fun TitleBody(vm: TitleVm, d: TitleDetail, onPlay: (String) -> Unit, onBack: () -> Unit) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPlay: (String) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
+    var picker by remember { mutableStateOf(false) }
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     val focus = remember { FocusRequester() }
@@ -70,12 +73,19 @@ private fun TitleBody(vm: TitleVm, d: TitleDetail, onPlay: (String) -> Unit, onB
                 if (d.readyCount != null && d.episodeCount != null && d.readyCount > 0) {
                     Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
                 }
-                Row(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (picker) PlaylistPicker(actions, onDismiss = { picker = false })
+                actions.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
+                FlowRow(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (playTarget != null && d.playable) {
                         TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget) }, Modifier.focusRequester(focus), primary = true)
                     }
                     if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { vm.toggleWatched(d.id, !watched) })
                     else TButton("Mark all watched", { vm.toggleWatched(d.id, true) })
+                    val onList = actions.inWatchlist == true
+                    TButton(if (onList) "On watchlist" else "Add to watchlist", { actions.toggleWatchlist() }, selected = onList)
+                    TButton(if (actions.favorite == true) "Favourited" else "Favourite", { actions.toggleFavorite() }, selected = actions.favorite == true)
+                    if (d.kind == "show") TButton("Shuffle", { onShuffle(d.id) })
+                    TButton("Add to playlist", { actions.loadPlaylists(); actions.message = null; picker = true })
                 }
             }
         }
@@ -117,5 +127,23 @@ fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier
             color = if (ep.watched) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
             modifier = Modifier.tvClickable(999f, tv, onToggle).clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun PlaylistPicker(actions: TitleActionsVm, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    TDialog("Add to playlist", onDismiss) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(actions.playlists, key = { it.id }) { p ->
+                Text(p.name + "  ·  ${p.count}", fontSize = 14.sp, modifier = Modifier.fillMaxWidth().tvClickable(10f, LocalIsTv.current) { actions.addToPlaylist(p.id); onDismiss() }
+                    .clip(RoundedCornerShape(10.dp)).background(TColors.Fill).padding(12.dp))
+            }
+        }
+        TTextField(name, { name = it }, "New playlist")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TButton("Create", { actions.createPlaylist(name); onDismiss() }, primary = true, enabled = name.isNotBlank())
+            TButton("Cancel", onDismiss)
+        }
     }
 }

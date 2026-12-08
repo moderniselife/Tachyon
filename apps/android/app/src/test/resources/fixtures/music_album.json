@@ -1,0 +1,62 @@
+{
+ "id": "al1",
+ "title": "Debut",
+ "artist": "Band",
+ "artistId": "ar1",
+ "year": 2001,
+ "genre": "Rock",
+ "compilation": false,
+ "trackCount": 2,
+ "durationMs": 360000,
+ "art": {
+  "poster": "/api/v1/art/abc",
+  "backdrop": null,
+  "thumb": null,
+  "bg": "#E8DCC4",
+  "ink": "#222222"
+ },
+ "meta": "2001 \u00b7 2 tracks",
+ "discs": 1,
+ "tracks": [
+  {
+   "id": "t1",
+   "title": "Intro",
+   "artist": "Band",
+   "albumArtist": "Band",
+   "artistId": "ar1",
+   "album": "Debut",
+   "albumId": "al1",
+   "disc": 1,
+   "track": 1,
+   "durationMs": 180000,
+   "codec": "flac",
+   "bitrateKbps": 900,
+   "sampleRate": 44100,
+   "channels": 2,
+   "bitDepth": 16,
+   "year": 2001,
+   "genre": "Rock",
+   "art": "/api/v1/art/cover"
+  },
+  {
+   "id": "t2",
+   "title": "Outro",
+   "artist": "Band",
+   "albumArtist": "Band",
+   "artistId": "ar1",
+   "album": "Debut",
+   "albumId": "al1",
+   "disc": 1,
+   "track": 2,
+   "durationMs": 180000,
+   "codec": "flac",
+   "bitrateKbps": 900,
+   "sampleRate": 44100,
+   "channels": 2,
+   "bitDepth": 16,
+   "year": 2001,
+   "genre": "Rock",
+   "art": "/api/v1/art/cover"
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "id": "ls1",
+ "live": true,
+ "channel": {
+  "id": "ch1",
+  "tunerId": "t1",
+  "tunerName": "10 Play",
+  "number": "10",
+  "name": "Channel 10",
+  "logo": null,
+  "hd": true,
+  "groupTitle": null,
+  "enabled": true,
+  "favourite": false
+ },
+ "now": {
+  "id": "p1",
+  "channelId": "ch1",
+  "start": "2026-12-09T07:30:00Z",
+  "stop": "2026-12-09T08:00:00Z",
+  "title": "News",
+  "subtitle": null,
+  "description": null,
+  "episodeNum": null,
+  "categories": [
+   "News"
+  ],
+  "icon": null,
+  "isNew": false,
+  "isPremiere": false,
+  "recordingId": null,
+  "recordingState": null
+ },
+ "next": null,
+ "url": "/api/v1/livetv/hls/ls1/index.m3u8",
+ "hlsUrl": "/api/v1/livetv/hls/ls1/index.m3u8",
+ "mime": "application/vnd.apple.mpegurl",
+ "method": "remux",
+ "reasons": [],
+ "startMs": 0,
+ "durationMs": null
+}

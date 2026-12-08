@@ -1,0 +1,16 @@
+{
+ "enabled": true,
+ "canPlay": true,
+ "canRecord": true,
+ "tuners": [
+  {
+   "id": "t1",
+   "name": "10 Play",
+   "tunerCount": 2,
+   "inUse": 0,
+   "recordings": 0,
+   "enabled": true,
+   "channels": 24
+  }
+ ]
+}

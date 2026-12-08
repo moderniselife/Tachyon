@@ -1,0 +1,35 @@
+{
+ "items": [
+  {
+   "id": "ph1",
+   "takenAt": "2024-05-17T10:00:00Z",
+   "takenExif": true,
+   "width": 4000,
+   "height": 3000,
+   "folder": "Trip",
+   "name": "IMG_1.jpg",
+   "thumb": "/api/v1/photos/ph1/thumb"
+  },
+  {
+   "id": "ph2",
+   "takenAt": "2024-05-02T10:00:00Z",
+   "takenExif": true,
+   "width": 3000,
+   "height": 4000,
+   "folder": "Trip",
+   "name": "IMG_2.jpg",
+   "thumb": "/api/v1/photos/ph2/thumb"
+  },
+  {
+   "id": "ph3",
+   "takenAt": "2024-04-30T10:00:00Z",
+   "takenExif": false,
+   "width": null,
+   "height": null,
+   "folder": "",
+   "name": "IMG_3.jpg",
+   "thumb": "/api/v1/photos/ph3/thumb"
+  }
+ ],
+ "nextCursor": "n"
+}

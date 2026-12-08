@@ -81,6 +81,8 @@ class ApiClient(
     private suspend fun <T> post(path: String, ser: KSerializer<T>, body: String? = null): T =
         call("POST", path, emptyMap(), body) { json.decodeFromString(ser, it) }
 
+    private suspend fun putUnit(path: String, body: String? = null) = call("PUT", path, emptyMap(), body) { }
+
     private suspend fun postUnit(path: String, body: String? = null) = call("POST", path, emptyMap(), body) { }
 
     // ---- auth ----
@@ -90,6 +92,10 @@ class ApiClient(
     suspend fun setup(username: String, password: String) =
         post("/auth/setup", LoginResponse.serializer(), json.encodeToString(Credentials.serializer(), Credentials(username, password)))
     suspend fun me() = get("/auth/me", LoginResponse.serializer())
+
+    /** Switch profile: returns a token bound to [profileId]; a PIN-protected one needs [pin] (403 otherwise). */
+    suspend fun selectProfile(profileId: String, pin: String?) =
+        post("/auth/profile", LoginResponse.serializer(), json.encodeToString(ProfileSelect.serializer(), ProfileSelect(profileId, pin?.takeIf { it.isNotEmpty() })))
 
     // ---- browsing ----
     suspend fun home() = get("/home", HomeData.serializer())
@@ -105,14 +111,78 @@ class ApiClient(
     suspend fun status() = get("/status", ServerStatus.serializer())
 
     // ---- playback ----
-    suspend fun play(id: String, profile: DeviceProfile) =
-        post("/titles/$id/play", PlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile)))
+    suspend fun play(id: String, profile: DeviceProfile, audioIndex: Int? = null, subtitleIndex: Int? = null, startMs: Long? = null) =
+        post("/titles/$id/play", PlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile, audioIndex, subtitleIndex, startMs)))
     suspend fun progress(sessionId: String, positionMs: Long, paused: Boolean) =
         postUnit("/sessions/$sessionId/progress", json.encodeToString(ProgressBody.serializer(), ProgressBody(positionMs, paused)))
     suspend fun stop(sessionId: String, positionMs: Long) =
         postUnit("/sessions/$sessionId/stop", json.encodeToString(StopBody.serializer(), StopBody(positionMs)))
     suspend fun setWatched(id: String, watched: Boolean) =
         if (watched) postUnit("/titles/$id/watched") else call("DELETE", "/titles/$id/watched") { }
+
+    // ---- watchlist, favourites, collections, playlists, queues ----
+    suspend fun marks() = get("/marks", Marks.serializer())
+    suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
+    suspend fun setWatchlist(id: String, on: Boolean) = if (on) putUnit("/titles/$id/watchlist") else call("DELETE", "/titles/$id/watchlist") { }
+    suspend fun setFavorite(id: String, on: Boolean) = if (on) putUnit("/titles/$id/favorite") else call("DELETE", "/titles/$id/favorite") { }
+    suspend fun collections() = get("/collections", ListSerializer(CollectionSummary.serializer()))
+    suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())
+    suspend fun collectionTitles(id: String, cursor: String?) =
+        get("/collections/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
+    suspend fun playlists() = get("/playlists", ListSerializer(PlaylistSummary.serializer()))
+    suspend fun playlist(id: String) = get("/playlists/$id", PlaylistDetail.serializer())
+    suspend fun createPlaylist(name: String, titleIds: List<String>? = null) =
+        post("/playlists", PlaylistSummary.serializer(), json.encodeToString(CreatePlaylist.serializer(), CreatePlaylist(name, null, titleIds)))
+    suspend fun addToPlaylist(id: String, titleIds: List<String>) =
+        postUnit("/playlists/$id/items", json.encodeToString(TitleIdsBody.serializer(), TitleIdsBody(titleIds)))
+    suspend fun removeFromPlaylist(id: String, itemId: String) = call("DELETE", "/playlists/$id/items/$itemId") { }
+    suspend fun deletePlaylist(id: String) = call("DELETE", "/playlists/$id") { }
+    suspend fun createQueue(req: QueueRequest) =
+        post("/queues", PlayQueue.serializer(), json.encodeToString(QueueRequest.serializer(), req))
+    suspend fun queue(id: String) = get("/queues/$id", PlayQueue.serializer())
+    suspend fun queueNext(id: String) = post("/queues/$id/next", QueueStep.serializer())
+    suspend fun queuePrevious(id: String) = post("/queues/$id/previous", QueueStep.serializer())
+
+    // ---- Live TV and DVR ----
+    suspend fun liveStatus() = get("/livetv/status", LiveStatus.serializer())
+    suspend fun liveChannels(nowNext: Boolean = true) = get("/livetv/channels", ChannelList.serializer(), mapOf("nowNext" to nowNext.toString())).items
+    suspend fun setChannelFavourite(id: String, on: Boolean) =
+        if (on) call("PUT", "/livetv/channels/$id/favourite", body = "{}") { } else call("DELETE", "/livetv/channels/$id/favourite") { }
+    suspend fun liveGuide(startIso: String?, endIso: String?) =
+        get("/livetv/guide", Guide.serializer(), mapOf("start" to startIso, "end" to endIso))
+    suspend fun livePlay(channelId: String, profile: DeviceProfile) =
+        post("/livetv/channels/$channelId/play", LivePlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile)))
+    suspend fun liveStop(sessionId: String) = postUnit("/livetv/sessions/$sessionId/stop")
+    suspend fun recordings(state: String? = null) = get("/livetv/recordings", RecordingList.serializer(), mapOf("state" to state)).items
+    suspend fun record(programmeId: String) =
+        post("/livetv/recordings", Recording.serializer(), json.encodeToString(RecordProgramme.serializer(), RecordProgramme(programmeId)))
+    suspend fun deleteRecording(id: String) = call("DELETE", "/livetv/recordings/$id") { }
+    suspend fun rules() = get("/livetv/rules", RuleList.serializer()).items
+    suspend fun recordSeries(programmeId: String) =
+        post("/livetv/rules", Rule.serializer(), json.encodeToString(RuleFromProgramme.serializer(), RuleFromProgramme(programmeId)))
+    suspend fun deleteRule(id: String) = call("DELETE", "/livetv/rules/$id") { }
+
+    // ---- music ----
+    suspend fun artists(library: String?, cursor: String?) =
+        get("/music/artists", Page.serializer(ArtistCard.serializer()), mapOf("library" to library, "cursor" to cursor, "limit" to "100"))
+    suspend fun artist(id: String) = get("/music/artists/$id", ArtistDetail.serializer())
+    suspend fun albums(library: String?, sort: String, cursor: String?) =
+        get("/music/albums", Page.serializer(AlbumCard.serializer()), mapOf("library" to library, "sort" to sort, "cursor" to cursor, "limit" to "100"))
+    suspend fun album(id: String) = get("/music/albums/$id", AlbumDetail.serializer())
+    suspend fun musicQueue(req: MusicQueueRequest) =
+        post("/music/queue", MusicQueue.serializer(), json.encodeToString(MusicQueueRequest.serializer(), req))
+
+    // ---- photos ----
+    suspend fun photos(library: String?, cursor: String?) =
+        get("/photos", Page.serializer(PhotoCard.serializer()), mapOf("library" to library, "cursor" to cursor, "limit" to "120"))
+
+    // ---- books ----
+    suspend fun books(library: String?, kind: String?, cursor: String?) =
+        get("/books", Page.serializer(BookCard.serializer()), mapOf("library" to library, "kind" to kind, "cursor" to cursor, "limit" to "100"))
+    suspend fun booksContinue(library: String?) = get("/books/continue", Page.serializer(BookCard.serializer()), mapOf("library" to library)).items
+    suspend fun book(id: String) = get("/books/$id", BookDetail.serializer())
+    suspend fun saveBookProgress(id: String, positionMs: Long, percent: Double, finished: Boolean? = null) =
+        call("PUT", "/books/$id/progress", body = json.encodeToString(BookProgressBody.serializer(), BookProgressBody(positionMs.toString(), percent, finished))) { }
 
     companion object {
         fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()

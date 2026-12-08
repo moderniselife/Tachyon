@@ -1,0 +1,65 @@
+{
+ "start": "2026-12-09T06:30:00Z",
+ "end": "2026-12-09T12:30:00Z",
+ "channels": [
+  {
+   "channelId": "ch1",
+   "programmes": [
+    {
+     "id": "p0",
+     "channelId": "ch1",
+     "start": "2026-12-09T06:00:00Z",
+     "stop": "2026-12-09T07:30:00Z",
+     "title": "Early",
+     "subtitle": null,
+     "description": null,
+     "episodeNum": null,
+     "categories": [
+      "News"
+     ],
+     "icon": null,
+     "isNew": false,
+     "isPremiere": false,
+     "recordingId": null,
+     "recordingState": null
+    },
+    {
+     "id": "p1",
+     "channelId": "ch1",
+     "start": "2026-12-09T07:30:00Z",
+     "stop": "2026-12-09T08:00:00Z",
+     "title": "News",
+     "subtitle": null,
+     "description": null,
+     "episodeNum": null,
+     "categories": [
+      "News"
+     ],
+     "icon": null,
+     "isNew": false,
+     "isPremiere": false,
+     "recordingId": null,
+     "recordingState": null
+    },
+    {
+     "id": "p2",
+     "channelId": "ch1",
+     "start": "2026-12-09T08:00:00Z",
+     "stop": "2026-12-09T13:00:00Z",
+     "title": "Long",
+     "subtitle": null,
+     "description": null,
+     "episodeNum": null,
+     "categories": [
+      "News"
+     ],
+     "icon": null,
+     "isNew": false,
+     "isPremiere": false,
+     "recordingId": null,
+     "recordingState": null
+    }
+   ]
+  }
+ ]
+}

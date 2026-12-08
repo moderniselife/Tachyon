@@ -1428,14 +1428,15 @@ dependencies = [
 ]
 
 [[package]]
-<<<<<<< HEAD
 name = "redox_syscall"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags",
-=======
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1445,7 +1446,6 @@ dependencies = [
  "memchr",
  "regex-automata",
  "regex-syntax",
->>>>>>> feat/release-parser
 ]
 
 [[package]]
@@ -2103,21 +2103,21 @@ dependencies = [
 ]
 
 [[package]]
-<<<<<<< HEAD
 name = "tachyon-jellyfin-api"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
  "thiserror",
-=======
+]
+
+[[package]]
 name = "tachyon-release-parser"
 version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
  "serde_json",
->>>>>>> feat/release-parser
 ]
 
 [[package]]

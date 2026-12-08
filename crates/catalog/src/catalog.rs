@@ -209,6 +209,7 @@ impl Catalog {
     pub async fn record_chapters(&self, file: FileId, chapters: &[(i64, i64, Option<String>)]) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("DELETE FROM file_chapters WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO chapter_checks (file_id) VALUES ($1) ON CONFLICT (file_id) DO UPDATE SET checked_at = now()").bind(file).execute(&mut *tx).await?;
         for (i, (start, end, title)) in chapters.iter().enumerate() {
             sqlx::query("INSERT INTO file_chapters (file_id, idx, start_ms, end_ms, title) VALUES ($1, $2, $3, $4, $5)")
                 .bind(file)

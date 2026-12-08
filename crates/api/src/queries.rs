@@ -926,6 +926,20 @@ impl Q<'_> {
         if out.markers.is_none() {
             out.markers = crate::dto::markers_from_chapters(&out.chapters);
         }
+        // Files probed before chapters were recorded: read them once, in the background.
+        if out.chapters.is_empty() {
+            if let Some(pb) = playback.clone() {
+                let checked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chapter_checks WHERE file_id = $1)").bind(file.file_id).fetch_one(self.pool).await?;
+                if !checked {
+                    let (pool, fid, source, path) = (self.pool.clone(), file.file_id, file.source.clone(), file.path.clone());
+                    tokio::spawn(async move {
+                        if let Ok(p) = pb.probe(&source, &path).await {
+                            let _ = tachyon_catalog::Catalog::from_pool(pool).record_chapters(tachyon_catalog::FileId(fid), &crate::chapter_rows(&p)).await;
+                        }
+                    });
+                }
+            }
+        }
         let Some(pb) = playback else {
             if req.as_ref().is_some_and(|r| r.profile.is_some()) {
                 out.reasons.push("transcoding is not set up on this server, so the file is sent as it is".into());

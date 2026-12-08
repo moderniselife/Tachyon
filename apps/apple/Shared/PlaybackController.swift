@@ -179,7 +179,9 @@ final class PlaybackController {
 
     private func attach(url: URL) {
         let item = AVPlayerItem(url: url)
+        #if os(tvOS)
         item.navigationMarkerGroups = ChapterMarkers.groups(session?.chapters ?? [], durationMs: session?.durationMs)
+        #endif
         player.replaceCurrentItem(with: item)
 
         item.publisher(for: \.status)
@@ -536,7 +538,8 @@ final class PlaybackController {
     }
 }
 
-/// Chapter marks for AVPlayerItem: tvOS shows them in the native player; harmless elsewhere.
+#if os(tvOS)
+/// Chapter marks for AVPlayerItem: the native tvOS player shows them (AVNavigationMarkersGroup is tvOS only).
 enum ChapterMarkers {
     static func groups(_ chapters: [Chapter], durationMs: Int?) -> [AVNavigationMarkersGroup] {
         guard chapters.count > 1 else { return [] }
@@ -553,3 +556,4 @@ enum ChapterMarkers {
         return [AVNavigationMarkersGroup(title: nil, timedNavigationMarkers: timed)]
     }
 }
+#endif

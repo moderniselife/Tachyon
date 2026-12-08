@@ -30,6 +30,7 @@ PAGES = [
     ("native-apps", HERE / "src/native-apps.md", "Native apps", "Use it"),
     ("ai", HERE / "src/ai.md", "AI features", "Use it"),
     ("live-tv", HERE / "src/live-tv.md", "Live TV and DVR", "Use it"),
+    ("workers", HERE / "src/workers.md", "Transcode workers", "Use it"),
     ("casting", HERE / "src/casting.md", "Casting", "Use it"),
     ("trakt", HERE / "src/trakt.md", "Trakt", "Use it"),
     ("troubleshooting", HERE / "src/troubleshooting.md", "Troubleshooting", "Help"),

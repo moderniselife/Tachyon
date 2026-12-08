@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmtAccess, fmtCount, fmtPercent, fmtRelative, fmtSchedule, fmtUptime, fmtWatch, healthTone, parseLines, pct, ruleSummary } from './format';
+import { fmtHeartbeat, hwLabel, videoEncoders, fmtAccess, fmtCount, fmtPercent, fmtRelative, fmtSchedule, fmtUptime, fmtWatch, healthTone, parseLines, pct, ruleSummary } from './format';
 
 describe('admin formatters', () => {
   it('formats uptime at each magnitude', () => {
@@ -62,5 +62,22 @@ describe('admin formatters', () => {
     expect(healthTone('degraded')).toBe('warn');
     expect(healthTone('down')).toBe('bad');
     expect(healthTone('unknown')).toBe('muted');
+  });
+});
+
+describe('transcode worker formatters', () => {
+  it('formats heartbeat age', () => {
+    expect(fmtHeartbeat(0.4)).toBe('just now');
+    expect(fmtHeartbeat(7.2)).toBe('7 s ago');
+    expect(fmtHeartbeat(300)).toBe('5 min ago');
+    expect(fmtHeartbeat(7200)).toBe('2 h ago');
+    expect(fmtHeartbeat(-1)).toBe('—');
+  });
+
+  it('names hardware paths and lists the useful encoders', () => {
+    expect(hwLabel('nvenc')).toBe('NVENC (NVIDIA)');
+    expect(hwLabel('none')).toBe('Software (CPU)');
+    expect(hwLabel('weird')).toBe('weird');
+    expect(videoEncoders(['aac', 'libx264', 'hevc_nvenc', 'h264_nvenc', 'libx265', 'mpeg4'])).toEqual(['h264_nvenc', 'hevc_nvenc', 'libx264', 'libx265']);
   });
 });

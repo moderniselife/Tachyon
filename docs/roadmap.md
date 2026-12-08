@@ -40,7 +40,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Priority indexer: on-play, next-up episodes, new arrivals, then everything while idle
 - ✅ Background probe of indexed files; on-demand probe on Play
 - ✅ Bandwidth/quality selection; remote access limits (`remote_max_bitrate_kbps`, Phase 9)
-- ⬜ Stateless GPU transcode workers on other machines
+- ✅ Stateless GPU transcode workers on other machines: `tachyon worker` registers, long-polls for jobs and uploads segments; the server schedules by encoder and free slots and falls back to a local ffmpeg when a worker dies (tested with software ffmpeg; ⬜ NVENC/VAAPI/QSV on a real GPU)
 
 ## Phase 4 — Sources layer: SchroDrive grown up 🔨  (gate: Plex can stop streaming)
 - ✅ Link cache in Tachyon: HTTP sources that redirect file reads (SchroDrive's bridge, debrid WebDAVs) are read straight from the CDN link for `link_cache_secs` (default 30 min), falling back to the source when a link fails; no SchroDrive change needed since its bridge already answers with 302s

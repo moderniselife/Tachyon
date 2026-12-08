@@ -32,6 +32,7 @@ mod sysinfo;
 pub mod ops;
 pub mod remote;
 pub mod update;
+mod workers;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -277,7 +278,12 @@ pub fn playback_router<S>(svc: Arc<PlaybackService>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    Router::new().route("/hls/:session/:file", get(hls_file)).route("/subtitles/:session/:file", get(subtitle_file)).with_state(svc)
+    let hub = svc.workers().cloned();
+    let r = Router::new().route("/hls/:session/:file", get(hls_file)).route("/subtitles/:session/:file", get(subtitle_file)).with_state(svc);
+    match hub {
+        Some(h) => r.merge(workers::router(h)),
+        None => r,
+    }
 }
 
 pub(crate) fn fetch_err(e: FetchError) -> ApiError {
@@ -348,6 +354,7 @@ where
         let claims = state
             .tokens
             .verify(&token, chrono::Utc::now().timestamp())
+            .filter(|c| c.user >= 0)
             .ok_or_else(|| ApiError::unauthorized("invalid or expired token"))?;
         let mut profile = claims.profile;
         if let Some(p) = parts.headers.get("x-tachyon-profile").and_then(|v| v.to_str().ok()) {

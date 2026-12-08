@@ -60,6 +60,14 @@ impl Tokens {
         format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
     }
 
+    /// A token that only opens `/stream` (user -1: no account has it): handed to transcode
+    /// workers so they can read a file for a while.
+    pub fn issue_stream(&self, now: i64, ttl_secs: i64) -> String {
+        let body = format!("-1.-1.{}", now + ttl_secs);
+        let sig = URL_SAFE_NO_PAD.encode(self.sign(&body));
+        format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
+    }
+
     pub fn verify(&self, token: &str, now: i64) -> Option<Claims> {
         let (body64, sig64) = token.split_once('.')?;
         let body = String::from_utf8(URL_SAFE_NO_PAD.decode(body64).ok()?).ok()?;
@@ -87,6 +95,14 @@ mod tests {
         assert!(verify_password("hunter2", &h));
         assert!(!verify_password("hunter3", &h));
         assert!(!verify_password("x", "not a hash"));
+    }
+
+    #[test]
+    fn stream_tokens_verify_but_belong_to_no_account() {
+        let t = Tokens::new(b"k".to_vec(), 100);
+        let tok = t.issue_stream(1000, 7200);
+        assert_eq!(t.verify(&tok, 5000), Some(Claims { user: -1, profile: -1, expires: 8200 }));
+        assert_eq!(t.verify(&tok, 8200), None);
     }
 
     #[test]

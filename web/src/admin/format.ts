@@ -131,3 +131,23 @@ export function parseLines(text: string): string[] {
 export function initials(name: string): string {
   return name.trim().slice(0, 1).toUpperCase() || '?';
 }
+
+/** "3 s ago" style age for a heartbeat given as seconds since it arrived. */
+export function fmtHeartbeat(agoSecs: number): string {
+  if (!Number.isFinite(agoSecs) || agoSecs < 0) return '—';
+  if (agoSecs < 1.5) return 'just now';
+  if (agoSecs < 90) return `${Math.round(agoSecs)} s ago`;
+  if (agoSecs < 5400) return `${Math.round(agoSecs / 60)} min ago`;
+  return `${Math.round(agoSecs / 3600)} h ago`;
+}
+
+/** Hardware path of a worker for display. */
+export function hwLabel(hw: string): string {
+  return { none: 'Software (CPU)', vaapi: 'VAAPI', qsv: 'Quick Sync', nvenc: 'NVENC (NVIDIA)' }[hw] ?? hw;
+}
+
+/** The video encoders of a worker worth showing: hardware ones first, then x264/x265. */
+export function videoEncoders(encoders: string[]): string[] {
+  const wanted = encoders.filter((e) => /^(h264|hevc)_(nvenc|vaapi|qsv)$|^libx26[45]$/.test(e));
+  return wanted.sort((a, b) => Number(/^lib/.test(a)) - Number(/^lib/.test(b)) || a.localeCompare(b));
+}

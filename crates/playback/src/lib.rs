@@ -7,6 +7,7 @@
 //! - [`vtt`] and [`subs`]: subtitles to WebVTT; sidecar discovery.
 //! - [`probe`]: ffprobe output → track info.
 //! - [`live`]: ffmpeg arguments for live MPEG-TS to sliding-window HLS fMP4 (Live TV).
+//! - [`worker`]: the hub for remote transcode workers (registration, jobs, uploaded segments).
 //! - [`manager`]: the transcode manager (sessions, ffmpeg processes, limits, cleanup).
 
 pub mod decision;
@@ -21,6 +22,7 @@ pub mod probe;
 pub mod profile;
 pub mod subs;
 pub mod vtt;
+pub mod worker;
 
 pub use decision::{decide, AudioPlan, Decision, Method, Selection, VideoCodecOut, VideoPlan};
 pub use manager::{Backend, FetchError, PlaybackConfig, PlaybackService, Sidecar, StartError, StartRequest, Started, SubtitleEntry, DOWNLOADED_BASE, SIDECAR_BASE};

@@ -18,6 +18,17 @@ pub enum Hwaccel {
     Nvenc,
 }
 
+impl Hwaccel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Vaapi => "vaapi",
+            Self::Qsv => "qsv",
+            Self::Nvenc => "nvenc",
+        }
+    }
+}
+
 impl FromStr for Hwaccel {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
@@ -41,6 +52,24 @@ pub struct FfmpegCaps {
 impl FfmpegCaps {
     pub fn new(filters: &[&str], encoders: &[&str]) -> Self {
         Self { filters: filters.iter().map(|s| s.to_string()).collect(), encoders: encoders.iter().map(|s| s.to_string()).collect() }
+    }
+
+    pub fn from_names(filters: impl IntoIterator<Item = String>, encoders: impl IntoIterator<Item = String>) -> Self {
+        Self { filters: filters.into_iter().collect(), encoders: encoders.into_iter().collect() }
+    }
+
+    /// Sorted names of the filters (a remote worker reports them when it registers).
+    pub fn filter_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.filters.iter().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// Sorted names of the encoders.
+    pub fn encoder_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.encoders.iter().cloned().collect();
+        v.sort();
+        v
     }
 
     /// Everything we may use (for tests).

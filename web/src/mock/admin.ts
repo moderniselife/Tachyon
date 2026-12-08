@@ -1,7 +1,7 @@
 // Realistic, mutable admin data for `npm run dev:mock`. Mirrors /api/v1/admin/*.
 import type {
   About, ActivityStats, AdminLibrary, DuplicateCopy, DuplicateItem, DuplicateReport, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
-  LogLevel, LogLine, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SettingItem, SettingValue, SourceInput, SyncJob, TaskInfo, UpdateInfo,
+  LogLevel, LogLine, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SettingItem, SettingValue, SourceInput, SyncJob, TaskInfo, TranscodeWorker, UpdateInfo, WorkersResponse,
 } from '../admin/types';
 
 const T0 = Date.now();
@@ -47,6 +47,21 @@ let invites: Invite[] = [
   { code: 'Q3HDN8VZ5RAE', note: null, libraries: null, maxUses: 5, uses: 5, expiresAt: ahead(86400), createdAt: ago(86400 * 5), createdBy: 'joe', status: 'used', path: '/invite/Q3HDN8VZ5RAE', url: null },
   { code: 'W9XC4PLE2TGJ', note: 'Book club', libraries: ['1'], maxUses: 3, uses: 1, expiresAt: ago(3600), createdAt: ago(86400 * 9), createdBy: 'joe', status: 'expired', path: '/invite/W9XC4PLE2TGJ', url: null },
 ];
+
+// ---- transcode workers -----------------------------------------------------------------------
+const workers = (): WorkersResponse => {
+  const t = (Date.now() - T0) / 1000;
+  const list: TranscodeWorker[] = [
+    {
+      id: 'w1', name: 'gpu-box', hwaccel: 'nvenc', encoders: ['aac', 'ac3', 'h264_nvenc', 'hevc_nvenc', 'libx264', 'libx265'], slots: 4, slotsInUse: 1, online: true,
+      lastHeartbeatAgoSecs: Math.round((t % 5) * 10) / 10, connectedSecs: 3 * 86400 + Math.round(t), version: '0.1.0',
+      jobs: [{ id: 'j1', session: 'a2', firstSegment: 412, segmentsUploaded: 38 + Math.floor(t / 4) % 20, runningSecs: 300 + Math.round(t) }],
+    },
+    { id: 'w2', name: 'nas-cpu', hwaccel: 'none', encoders: ['aac', 'ac3', 'libx264', 'libx265'], slots: 2, slotsInUse: 0, online: true, lastHeartbeatAgoSecs: Math.round(((t + 2) % 5) * 10) / 10, connectedSecs: 7200 + Math.round(t), version: '0.1.0', jobs: [] },
+    { id: 'w3', name: 'laptop', hwaccel: 'vaapi', encoders: ['aac', 'h264_vaapi', 'libx264'], slots: 1, slotsInUse: 0, online: false, lastHeartbeatAgoSecs: 340, connectedSecs: 86400, version: '0.1.0', jobs: [] },
+  ];
+  return { enabled: true, workers: list };
+};
 
 // ---- sessions and history --------------------------------------------------------------------
 const sessionBase: Omit<AdminSession, 'positionMs' | 'lastSeenSecs'>[] = [
@@ -330,6 +345,7 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
 
   if (method === 'GET' && p === '/dashboard') return ok(dashboard());
   if (method === 'GET' && p === '/sessions') return ok({ sessions: sessions() });
+  if (method === 'GET' && p === '/workers') return ok(workers());
   if (method === 'GET' && p === '/activity/stats') return ok(stats(Number(q.get('days')) || 30));
   if (method === 'GET' && p === '/activity/history') {
     const text = (q.get('q') ?? '').toLowerCase();

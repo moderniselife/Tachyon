@@ -28,6 +28,7 @@ use crate::probe::{run_ffprobe, ProbeResult};
 use crate::profile::{ClientProfile, PlayRequest};
 use crate::subs::{self, SidecarName};
 use crate::vtt;
+use crate::worker::{remote_input_url, JobStatus, WorkerHub, WorkerSettings};
 
 /// Subtitle indexes of sidecar files start here (embedded ones keep their stream index).
 pub const SIDECAR_BASE: i32 = 1000;
@@ -50,6 +51,11 @@ pub trait Backend: Send + Sync + 'static {
     async fn prepare(&self, _source: &str, _path: &str) -> Option<u64> {
         None
     }
+    /// A short-lived signed token that lets a remote transcode worker read `/stream`
+    /// (None: the stream needs no token).
+    fn stream_token(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -67,11 +73,13 @@ pub struct PlaybackConfig {
     pub ahead_segments: usize,
     /// How long a segment request waits for ffmpeg.
     pub wait_secs: u64,
+    /// Remote transcode workers; None: every transcode runs here.
+    pub workers: Option<WorkerSettings>,
 }
 
 impl PlaybackConfig {
     pub fn new(ffmpeg: FfmpegConfig, ffprobe_path: String, transcode_dir: PathBuf) -> Self {
-        Self { ffmpeg, ffprobe_path, transcode_dir, max_transcodes: 4, idle_secs: 60, session_ttl_secs: 1800, ahead_segments: 15, wait_secs: 60 }
+        Self { ffmpeg, ffprobe_path, transcode_dir, max_transcodes: 4, idle_secs: 60, session_ttl_secs: 1800, ahead_segments: 15, wait_secs: 60, workers: None }
     }
 }
 
@@ -159,6 +167,8 @@ pub struct Started {
 
 struct RunState {
     child: Option<Child>,
+    /// The job a remote worker is running instead of a local `child`.
+    remote: Option<String>,
     first: usize,
     failures: u32,
 }
@@ -209,6 +219,21 @@ pub struct PlaybackService {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     dir_cache: Mutex<HashMap<(String, String), DirListing>>,
     extract_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    hub: Option<Arc<WorkerHub>>,
+}
+
+/// Highest segment number with a finished file (`N.m4s`) or a complete raw one in the folder.
+fn read_dir_max_done(dir: &Path) -> Option<usize> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            match name.strip_suffix(".m4s") {
+                Some(n) => n.parse::<usize>().ok(),
+                None => name.strip_prefix("raw_")?.strip_suffix(".mp4")?.parse::<usize>().ok(),
+            }
+        })
+        .max()
 }
 
 fn read_dir_max_index(dir: &Path) -> Option<usize> {
@@ -246,7 +271,8 @@ impl PlaybackService {
         let _ = std::fs::remove_dir_all(cfg.transcode_dir.join("sessions"));
         let _ = std::fs::create_dir_all(cfg.transcode_dir.join("sessions"));
         let _ = std::fs::create_dir_all(cfg.transcode_dir.join("subs"));
-        let svc = Arc::new(Self { cfg, backend, sessions: Default::default(), dir_cache: Default::default(), extract_locks: Default::default() });
+        let hub = cfg.workers.clone().map(WorkerHub::new);
+        let svc = Arc::new(Self { cfg, backend, sessions: Default::default(), dir_cache: Default::default(), extract_locks: Default::default(), hub });
         let weak: Weak<Self> = Arc::downgrade(&svc);
         tokio::spawn(async move {
             loop {
@@ -260,6 +286,11 @@ impl PlaybackService {
 
     pub fn config(&self) -> &PlaybackConfig {
         &self.cfg
+    }
+
+    /// The remote transcode worker hub, when `worker_key` is set.
+    pub fn workers(&self) -> Option<&Arc<WorkerHub>> {
+        self.hub.as_ref()
     }
 
     /// The URL ffmpeg reads a file from (this server's own `/stream`, no token needed).
@@ -400,7 +431,8 @@ impl PlaybackService {
                 plan = SegmentPlan::grid(dur_s);
             }
             if decision.method == Method::Transcode {
-                let n = self.cfg.max_transcodes;
+                // workers add their slots to the limit
+                let n = self.cfg.max_transcodes + self.hub.as_ref().map_or(0, |h| h.total_slots());
                 if self.transcodes_in_use() >= n {
                     return Err(StartError::Busy(n));
                 }
@@ -438,7 +470,7 @@ impl PlaybackService {
             decision: decision.clone(),
             last_seen: Mutex::new(Instant::now()),
             last_segment: AtomicUsize::new(0),
-            run: AsyncMutex::new(RunState { child: None, first: 0, failures: 0 }),
+            run: AsyncMutex::new(RunState { child: None, remote: None, first: 0, failures: 0 }),
             init: OnceCell::new(),
             tracks: OnceCell::new(),
             stopped: AtomicBool::new(false),
@@ -457,7 +489,7 @@ impl PlaybackService {
     async fn close(&self, s: &Session) {
         s.stopped.store(true, Ordering::Relaxed);
         let mut run = s.run.lock().await;
-        kill(&mut run).await;
+        self.kill_run(&mut run).await;
         drop(run);
         let _ = tokio::fs::remove_dir_all(&s.dir).await;
     }
@@ -475,18 +507,19 @@ impl PlaybackService {
                 continue;
             }
             let Ok(mut run) = s.run.try_lock() else { continue };
-            let running = match run.child.as_mut() {
-                Some(c) => matches!(c.try_wait(), Ok(None)),
-                None => false,
-            };
+            let running = run.remote.is_some()
+                || match run.child.as_mut() {
+                    Some(c) => matches!(c.try_wait(), Ok(None)),
+                    None => false,
+                };
             if running {
                 let ahead = read_dir_max_index(&s.dir).unwrap_or(0).saturating_sub(s.last_segment.load(Ordering::Relaxed));
                 if s.idle() > Duration::from_secs(self.cfg.idle_secs) {
                     tracing::info!(session = %s.id, "client stopped fetching: stopping ffmpeg");
-                    kill(&mut run).await;
+                    self.kill_run(&mut run).await;
                 } else if ahead > self.cfg.ahead_segments {
                     tracing::debug!(session = %s.id, ahead, "ffmpeg is far ahead: pausing it");
-                    kill(&mut run).await;
+                    self.kill_run(&mut run).await;
                 }
             }
             drop(run);
@@ -525,7 +558,39 @@ impl PlaybackService {
         Ok(hls::media_playlist(&s.plan))
     }
 
-    /// Makes sure an ffmpeg run is producing segment `n`.
+    /// Whether this session's next run goes to a remote worker.
+    fn wants_worker(&self, s: &Session) -> bool {
+        let Some(hub) = &self.hub else { return false };
+        s.decision.method == Method::Transcode && matches!(s.decision.video, crate::decision::VideoPlan::Encode { .. }) && (hub.prefer() || self.transcodes_in_use() > self.cfg.max_transcodes)
+    }
+
+    /// Hands the run to a worker. None: no worker can take it right now.
+    fn start_remote(&self, s: &Session, from: usize) -> Option<String> {
+        let hub = self.hub.as_ref()?;
+        if !self.wants_worker(s) {
+            return None;
+        }
+        let token = self.backend.stream_token();
+        let job = hub.schedule(&s.decision, &s.id, &s.dir, from, |t| {
+            let url = remote_input_url(&s.input_url, &t.server_url, token.as_deref());
+            // the output pattern is relative: the worker runs ffmpeg in its own scratch folder
+            let job = Job { input_url: &url, first_segment: from, plan: &s.plan, decision: &s.decision, source: s.facts, out_dir: Path::new("") };
+            build_args(&t.ffmpeg, &job)
+        })?;
+        tracing::info!(session = %s.id, segment = from, job = %job, "transcode runs on a worker");
+        Some(job)
+    }
+
+    /// Stops the local ffmpeg and tells a worker to stop its job.
+    async fn kill_run(&self, run: &mut RunState) {
+        if let (Some(job), Some(hub)) = (run.remote.take(), &self.hub) {
+            // the record stays for a while, so late uploads get "gone" and the worker stops
+            hub.cancel(&job);
+        }
+        kill(run).await;
+    }
+
+    /// Makes sure an ffmpeg run (local, or a job on a worker) is producing segment `n`.
     async fn ensure_run(&self, s: &Arc<Session>, n: usize) -> Result<(), FetchError> {
         let mut run = s.run.lock().await;
         let mut exited_ok = false;
@@ -538,10 +603,36 @@ impl PlaybackService {
                 }
             }
         }
+        let mut remote_running = false;
+        let mut lost = false;
+        if let (Some(job), Some(hub)) = (run.remote.clone(), &self.hub) {
+            match hub.status(&job) {
+                JobStatus::Running => remote_running = true,
+                JobStatus::Finished => {
+                    exited_ok = true;
+                    run.remote = None;
+                    hub.forget(&job);
+                }
+                JobStatus::Failed(e) => {
+                    tracing::warn!(session = %s.id, "worker ffmpeg failed: {e}; running it here");
+                    let _ = std::fs::write(s.dir.join("ffmpeg.log"), &e);
+                    run.remote = None;
+                    run.failures += 1;
+                    lost = true;
+                    hub.forget(&job);
+                }
+                JobStatus::Lost => {
+                    run.remote = None;
+                    lost = true;
+                    hub.forget(&job);
+                }
+            }
+        }
         let newest = read_dir_max_index(&s.dir);
         let covered = n >= run.first && newest.is_none_or(|m| n <= m + 3);
         match run.child {
             Some(_) if covered => return Ok(()),
+            None if remote_running && covered => return Ok(()),
             None if exited_ok && n >= run.first && s.raw(n).exists() => return Ok(()),
             _ => {}
         }
@@ -549,18 +640,34 @@ impl PlaybackService {
             let log = tokio::fs::read_to_string(s.dir.join("ffmpeg.log")).await.unwrap_or_default();
             return Err(FetchError::Failed(format!("ffmpeg keeps failing: {}", log.lines().last().unwrap_or("no output"))));
         }
-        kill(&mut run).await;
-        if let Ok(rd) = std::fs::read_dir(&s.dir) {
-            for e in rd.flatten() {
-                if e.file_name().to_string_lossy().starts_with("raw_") {
-                    let _ = std::fs::remove_file(e.path());
+        self.kill_run(&mut run).await;
+        // A worker that was lost keeps what it uploaded: carry on here from the next segment
+        // that is missing, instead of from `n`.
+        let resume = lost && n >= run.first && read_dir_max_done(&s.dir).is_none_or(|m| n <= m + 3);
+        let from = if resume { read_dir_max_done(&s.dir).map_or(run.first, |m| m + 1) } else { n };
+        if from >= s.plan.len() {
+            return Ok(());
+        }
+        if !resume {
+            if let Ok(rd) = std::fs::read_dir(&s.dir) {
+                for e in rd.flatten() {
+                    if e.file_name().to_string_lossy().starts_with("raw_") {
+                        let _ = std::fs::remove_file(e.path());
+                    }
                 }
             }
         }
-        let job = Job { input_url: &s.input_url, first_segment: n, plan: &s.plan, decision: &s.decision, source: s.facts, out_dir: &s.dir };
+        if !lost {
+            if let Some(job) = self.start_remote(s, from) {
+                run.remote = Some(job);
+                run.first = from;
+                return Ok(());
+            }
+        }
+        let job = Job { input_url: &s.input_url, first_segment: from, plan: &s.plan, decision: &s.decision, source: s.facts, out_dir: &s.dir };
         let args = build_args(&self.cfg.ffmpeg, &job);
         let log = std::fs::File::create(s.dir.join("ffmpeg.log")).map_err(|e| FetchError::Failed(e.to_string()))?;
-        tracing::info!(session = %s.id, segment = n, method = ?s.decision.method, "starting ffmpeg");
+        tracing::info!(session = %s.id, segment = from, method = ?s.decision.method, "starting ffmpeg");
         let child = Command::new(&self.cfg.ffmpeg.path)
             .args(&args)
             .stdin(std::process::Stdio::null())
@@ -570,7 +677,7 @@ impl PlaybackService {
             .spawn()
             .map_err(|e| FetchError::Failed(format!("cannot run {}: {e}", self.cfg.ffmpeg.path)))?;
         run.child = Some(child);
-        run.first = n;
+        run.first = if resume { run.first.min(from) } else { from };
         Ok(())
     }
 

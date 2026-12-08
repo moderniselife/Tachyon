@@ -8,8 +8,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use tachyon_api::auth::Tokens;
 use tachyon_catalog::Catalog;
 use tachyon_playback::ffmpeg::{FfmpegCaps, FfmpegConfig, Hwaccel};
+use tachyon_playback::worker::WorkerSettings;
 use tachyon_playback::{Backend, PlaybackConfig, PlaybackService};
 use tachyon_source::SourceKind;
 
@@ -41,6 +43,31 @@ pub struct PlaybackSettings {
     /// Files probed per minute by the background worker (0 = off).
     #[serde(default = "default_probe_per_minute")]
     pub probe_per_minute: u32,
+    /// Secret that `tachyon worker` processes on other machines authenticate with. Setting it
+    /// turns remote transcode workers on; absent or empty = off.
+    #[serde(default)]
+    pub worker_key: Option<String>,
+    /// Give transcodes to a worker whenever one can take them (false: only when the local
+    /// `max_transcodes` is reached).
+    #[serde(default = "default_true")]
+    pub prefer_workers: bool,
+    /// A worker silent for this many seconds is dead and its jobs run here instead.
+    #[serde(default = "default_worker_dead_secs")]
+    pub worker_dead_secs: u64,
+    /// A worker job that uploads no segment for this many seconds (twice that before its
+    /// first one) is taken back.
+    #[serde(default = "default_worker_stall_secs")]
+    pub worker_stall_secs: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_worker_dead_secs() -> u64 {
+    15
+}
+fn default_worker_stall_secs() -> u64 {
+    15
 }
 
 fn default_ffmpeg() -> String {
@@ -66,6 +93,10 @@ impl Default for PlaybackSettings {
             hwaccel_device: None,
             max_transcodes: default_max_transcodes(),
             probe_per_minute: default_probe_per_minute(),
+            worker_key: None,
+            prefer_workers: true,
+            worker_dead_secs: default_worker_dead_secs(),
+            worker_stall_secs: default_worker_stall_secs(),
         }
     }
 }
@@ -86,7 +117,8 @@ pub fn ffprobe_for(ffmpeg: &str, explicit: Option<&str>) -> String {
 }
 
 /// Builds the transcode manager; None when ffmpeg can't be run.
-pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::path::Path, port: u16) -> Option<Arc<PlaybackService>> {
+/// `tokens` signs the stream tokens remote workers read files with.
+pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::path::Path, port: u16, tokens: Option<Tokens>) -> Option<Arc<PlaybackService>> {
     let hwaccel: Hwaccel = match settings.hwaccel.parse() {
         Ok(h) => h,
         Err(e) => {
@@ -106,8 +138,12 @@ pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::
     let dir = settings.transcode_dir.clone().unwrap_or_else(|| cache_dir.join("transcode"));
     let mut cfg = PlaybackConfig::new(ffmpeg, ffprobe_for(&settings.ffmpeg_path, settings.ffprobe_path.as_deref()), dir);
     cfg.max_transcodes = settings.max_transcodes.max(1);
+    cfg.workers = worker_settings(settings);
+    if cfg.workers.is_some() {
+        tracing::info!(prefer = settings.prefer_workers, "remote transcode workers enabled (tachyon worker --server ... --key ...)");
+    }
     tracing::info!(hwaccel = ?hwaccel, max_transcodes = cfg.max_transcodes, dir = %cfg.transcode_dir.display(), "ffmpeg playback enabled");
-    Some(PlaybackService::new(cfg, Arc::new(LoopbackBackend { app, port })))
+    Some(PlaybackService::new(cfg, Arc::new(LoopbackBackend { app, port, tokens })))
 }
 
 /// Reads go through this server's own `/stream`, so ffmpeg and ffprobe use the read-ahead and
@@ -115,6 +151,20 @@ pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::
 pub struct LoopbackBackend {
     pub app: Arc<App>,
     pub port: u16,
+    pub tokens: Option<Tokens>,
+}
+
+/// How long a token handed to a transcode worker stays valid.
+const WORKER_TOKEN_SECS: i64 = 2 * 3600;
+
+/// The hub settings from the config; None without a `worker_key`.
+pub fn worker_settings(s: &PlaybackSettings) -> Option<WorkerSettings> {
+    let key = s.worker_key.as_deref().map(str::trim).filter(|k| !k.is_empty())?;
+    let mut w = WorkerSettings::new(key);
+    w.prefer = s.prefer_workers;
+    w.dead_after = Duration::from_secs(s.worker_dead_secs.max(2));
+    w.stall_after = Duration::from_secs(s.worker_stall_secs.max(2));
+    Some(w)
 }
 
 #[async_trait]
@@ -122,6 +172,11 @@ impl Backend for LoopbackBackend {
     fn loopback_url(&self, source: &str, path: &str) -> String {
         let enc: Vec<String> = path.trim_start_matches('/').split('/').map(|s| utf8_percent_encode(s, SEG).to_string()).collect();
         format!("http://127.0.0.1:{}/stream/{}/{}", self.port, utf8_percent_encode(source, SEG), enc.join("/"))
+    }
+
+    fn stream_token(&self) -> Option<String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        self.tokens.as_ref().map(|t| t.issue_stream(now, WORKER_TOKEN_SECS))
     }
 
     async fn keyframes(&self, source: &str, path: &str) -> Option<Vec<f64>> {

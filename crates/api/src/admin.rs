@@ -567,6 +567,7 @@ pub fn router() -> Router<ApiState> {
         .route("/invites", get(invites).post(create_invite))
         .route("/invites/:code", delete(delete_invite))
         .route("/settings", get(get_settings).put(put_settings))
+        .route("/workers", get(workers))
         .route("/tasks", get(tasks))
         .route("/tasks/:id/run", post(run_task))
         .route("/logs", get(logs))
@@ -685,6 +686,12 @@ async fn dashboard(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<V
         "recentPlays": recent_plays,
         "recentAdditions": aq::recent_additions(pool, 10).await?,
     })))
+}
+
+/// Remote transcode workers: capabilities, slots in use, last heartbeat.
+async fn workers(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+    let hub = st.hooks.playback().and_then(|p| p.workers().cloned());
+    Json(json!({ "enabled": hub.is_some(), "workers": hub.map(|h| h.list()).unwrap_or_default() }))
 }
 
 async fn sessions(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {

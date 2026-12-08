@@ -3,12 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import type { SubtitlesConfig, SubtitlesConfigInput, SubtitlesTest } from '../../api/subtitles';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { errorMessage, useAct, useSessions, useSettings, useStats } from '../api';
+import { errorMessage, useAct, useSessions, useSettings, useStats, useWorkers } from '../api';
 import { Donut } from '../charts';
-import { fmtCount, methodLabel } from '../format';
-import { Async, Card, Field, PageHeader, Pill, Stat, Toggle } from '../ui';
+import { fmtCount, fmtHeartbeat, fmtUptime, hwLabel, methodLabel, videoEncoders } from '../format';
+import { Async, Card, Empty, Field, PageHeader, Pill, Stat, Toggle } from '../ui';
 import { SettingsForm } from './Settings';
-import type { Method } from '../types';
+import type { Method, WorkersResponse } from '../types';
 
 const COLOR: Record<Method, string> = { direct: '#5EEAD4', remux: '#7C9CFF', transcode: '#F0B35A' };
 
@@ -44,8 +44,77 @@ export default function Playback() {
           <Async q={settings}>{(d) => <SettingsForm data={d} groups={['playback']} title="Transcoding limits" />}</Async>
         </div>
         <div className="ad-span-3">
+          <WorkersCard />
+        </div>
+        <div className="ad-span-3">
           <OpenSubtitlesCard />
         </div>
+      </div>
+    </>
+  );
+}
+
+/** Remote transcode workers (`tachyon worker`): what they can do, how busy they are, if they are alive. */
+function WorkersCard() {
+  const q = useWorkers();
+  return (
+    <Card title="Transcode workers">
+      <Async q={q}>{(d) => <WorkersBody data={d} />}</Async>
+    </Card>
+  );
+}
+
+function WorkersBody({ data }: { data: WorkersResponse }) {
+  if (!data.enabled) {
+    return (
+      <Empty>
+        Transcode workers are off. Set <code>worker_key</code> in the server config, then run <code>tachyon worker --server URL --key KEY</code> on a machine with a GPU.
+      </Empty>
+    );
+  }
+  if (data.workers.length === 0) {
+    return (
+      <Empty>
+        No workers have registered yet. On another machine run <code>tachyon worker --server URL --key KEY --hwaccel nvenc</code>.
+      </Empty>
+    );
+  }
+  const slots = data.workers.filter((w) => w.online).reduce((n, w) => n + w.slots, 0);
+  const used = data.workers.filter((w) => w.online).reduce((n, w) => n + w.slotsInUse, 0);
+  return (
+    <>
+      <p className="ad-muted">{`${used} of ${slots} worker slots in use. Transcodes go to a worker when one has a free slot and the right encoder; if it stops responding, the server finishes the job itself.`}</p>
+      <div className="ad-table-wrap">
+        <table className="ad-table ad-table-tight">
+          <caption className="sr-only">Transcode workers</caption>
+          <thead>
+            <tr>
+              <th scope="col">Worker</th>
+              <th scope="col">Acceleration</th>
+              <th scope="col">Encoders</th>
+              <th scope="col" className="is-r">Slots</th>
+              <th scope="col">Last heartbeat</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.workers.map((w) => (
+              <tr key={w.id}>
+                <td>
+                  <strong>{w.name}</strong>
+                  <div className="ad-muted">{`connected ${fmtUptime(w.connectedSecs)}${w.version ? ` · v${w.version}` : ''}`}</div>
+                </td>
+                <td>{hwLabel(w.hwaccel)}</td>
+                <td>{videoEncoders(w.encoders).join(', ') || '—'}</td>
+                <td className="is-r">{`${w.slotsInUse} / ${w.slots}`}</td>
+                <td>{fmtHeartbeat(w.lastHeartbeatAgoSecs)}</td>
+                <td>
+                  <Pill tone={w.online ? (w.slotsInUse > 0 ? 'warn' : 'ok') : 'bad'}>{w.online ? (w.slotsInUse > 0 ? 'Transcoding' : 'Idle') : 'Offline'}</Pill>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </>
   );

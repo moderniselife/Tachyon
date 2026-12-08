@@ -1,5 +1,5 @@
 import XCTest
-@testable import TachyonKit
+import TachyonKit
 
 // JSON shaped exactly like docs/api.md ("Versions, editions and picking", "Profiles: PINs and rating limits").
 private enum Fx {

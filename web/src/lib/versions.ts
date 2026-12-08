@@ -26,3 +26,12 @@ export function editionName(e: string | null): string {
 export function groupByEdition(versions: Version[]): { edition: string | null; versions: Version[] }[] {
   return editionsOf(versions).map((edition) => ({ edition, versions: versions.filter((v) => v.edition === edition) }));
 }
+
+/** The version to fall back to when `current` stops playing: the best one (list order) not yet
+ *  tried, preferring the same edition. `undefined` when there is none left. */
+export function failoverVersion(versions: Version[] | undefined, current: string, tried: ReadonlySet<string>): Version | undefined {
+  if (!versions || versions.length < 2) return undefined;
+  const cur = versions.find((v) => v.fileId === current);
+  const left = versions.filter((v) => v.fileId !== current && !tried.has(v.fileId));
+  return left.find((v) => (v.edition ?? null) === (cur?.edition ?? null)) ?? left[0];
+}

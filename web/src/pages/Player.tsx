@@ -25,7 +25,7 @@ import { isBackKey } from '../lib/focus';
 import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
 import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
 import { defaultSubtitleLanguage, pickDownloadedTrack } from '../lib/subtitles';
-import { editionName, groupByEdition, versionText } from '../lib/versions';
+import { editionName, failoverVersion, groupByEdition, versionText } from '../lib/versions';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -223,6 +223,9 @@ function PlayerInner({ id }: { id: string }) {
   const [session, setSession] = useState<PlaySession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Versions that already failed in this visit, so failover never loops.
+  const failedVersions = useRef<Set<string>>(new Set());
   const [pos, setPos] = useState(0);
   const [preview, setPreview] = useState<number | null>(null);
   const [dur, setDur] = useState(0);
@@ -335,6 +338,31 @@ function PlayerInner({ id }: { id: string }) {
     switchTo(wanted.current.audio, wanted.current.sub);
   }, [switchTo, setSearch]);
 
+  // A stream that dies mid-play switches to another release of the same title at the same
+  // position (same edition first), instead of stopping.
+  const streamFailed = useCallback((why: string) => {
+    const s = sessionRef.current;
+    if (s?.fileId) {
+      failedVersions.current.add(s.fileId);
+      const next = failoverVersion(s.versions, s.fileId, failedVersions.current);
+      if (next) {
+        const from = s.versions?.find((x) => x.fileId === s.fileId);
+        setNotice(`${from ? versionText(from) : 'This copy'} stopped playing, so Tachyon switched to ${versionText(next)}.`);
+        switchVersion(next.fileId);
+        return;
+      }
+    }
+    setMediaError(why);
+  }, [switchVersion]);
+  const streamFailedRef = useRef(streamFailed);
+  streamFailedRef.current = streamFailed;
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 8000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
   // ---- HLS (remux and transcode): hls.js where the browser can't do it natively ----
   useEffect(() => {
     const v = videoRef.current;
@@ -363,7 +391,7 @@ function PlayerInner({ id }: { id: string }) {
           recovered = true;
           h.recoverMediaError();
         } else {
-          setMediaError(`The stream stopped: ${d.details}. The server may be out of transcode slots or ffmpeg failed.`);
+          streamFailedRef.current(`The stream stopped: ${d.details}. The server may be out of transcode slots or ffmpeg failed.`);
         }
       });
       h.loadSource(url);
@@ -889,7 +917,14 @@ function PlayerInner({ id }: { id: string }) {
           onSeeked={() => { if (castingRef.current) return; syncBuffered(); report(pausedRef.current); }}
           onEnded={() => { if (castingRef.current) return; setEnded(true); setPaused(true); stop(); }}
           onVolumeChange={(e) => !castingRef.current && setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
-          onError={() => setMediaError(usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.")}
+          onError={() => {
+            const v = videoRef.current;
+            // A decode/format error before anything played is the browser, not the copy: no failover.
+            const played = !!v && v.currentTime > 1;
+            const why = usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.";
+            if (played || v?.error?.code === 2) streamFailed(why);
+            else setMediaError(why);
+          }}
         >
           {gen.subtitles.map((t) => (
             <track key={`${session.id}-${t.index}-${gen.version(t.index)}`} kind="subtitles" src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
@@ -911,6 +946,7 @@ function PlayerInner({ id }: { id: string }) {
         </div>
       )}
       {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
+      {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
     </>
   );

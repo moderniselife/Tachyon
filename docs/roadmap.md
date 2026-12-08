@@ -46,7 +46,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ SchroDrive resolve API (URL, headers, expiry) and link cache in Tachyon
 - ✅ Per-source connection budgets, source-wide 429/503 back-off honouring Retry-After, bytes-per-day counter; ⬜ pooled accounts
 - ✅ Circuit breakers, live health (TTFB p50/p95, error rate) stored every minute and used to pick copies
-- ✅ Failover to an identical copy (same title and size) on another source when a source fails; ⬜ mid-stream switch to a different release
+- ✅ Failover to an identical copy (same title and size) on another source when a source fails; web player switches to another release of the same title at the same position when a stream dies (same edition first); ⬜ the same in native apps and server-side for Jellyfin clients
 - ⬜ Compatibility matrix: Jellyfin Web, Infuse, Swiftfin, Findroid, Jellyfin Android TV, Moonfin
 
 ## Phase 5 — Jellyfin compatibility and Plex parity 🔨

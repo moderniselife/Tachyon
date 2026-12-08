@@ -1,0 +1,26 @@
+[
+ {
+  "id": "c1",
+  "name": "Marvel",
+  "description": null,
+  "kind": "tmdb",
+  "pinned": true,
+  "count": 23,
+  "art": [
+   {
+    "poster": "/api/v1/art/abc",
+    "backdrop": null,
+    "thumb": null,
+    "bg": "#E8DCC4",
+    "ink": "#222222"
+   },
+   {
+    "poster": "/api/v1/art/abc",
+    "backdrop": null,
+    "thumb": null,
+    "bg": "#E8DCC4",
+    "ink": "#222222"
+   }
+  ]
+ }
+]

@@ -1,0 +1,122 @@
+{
+ "id": "s2",
+ "title": {
+  "id": "e2",
+  "kind": "episode",
+  "title": "Second",
+  "year": 2019,
+  "badge": null,
+  "art": {
+   "poster": "/api/v1/art/abc",
+   "backdrop": null,
+   "thumb": null,
+   "bg": "#E8DCC4",
+   "ink": "#222222"
+  },
+  "meta": "2019 \u00b7 2h 11m",
+  "progress": null,
+  "playable": true,
+  "showId": "t",
+  "showTitle": "Show",
+  "seasonNumber": 1,
+  "episodeNumber": 2,
+  "absoluteNumber": null,
+  "code": "S01 E02",
+  "durationMs": 1500000,
+  "positionMs": null,
+  "watched": false,
+  "ready": true,
+  "overview": null
+ },
+ "url": "/api/v1/hls/s2/master.m3u8",
+ "mime": "application/vnd.apple.mpegurl",
+ "container": "mkv",
+ "startMs": 0,
+ "durationMs": 1500000,
+ "ready": true,
+ "tracks": [
+  {
+   "index": 0,
+   "type": "video",
+   "codec": "hevc",
+   "language": null,
+   "title": null,
+   "default": true
+  },
+  {
+   "index": 1,
+   "type": "audio",
+   "codec": "truehd",
+   "language": "eng",
+   "title": null,
+   "default": true
+  },
+  {
+   "index": 2,
+   "type": "audio",
+   "codec": "ac3",
+   "language": "fre",
+   "title": null,
+   "default": false
+  },
+  {
+   "index": 3,
+   "type": "subtitle",
+   "codec": "hdmv_pgs_subtitle",
+   "language": "eng",
+   "title": null,
+   "default": false
+  }
+ ],
+ "video": {
+  "codec": "hevc",
+  "width": 3840,
+  "height": 2160,
+  "bitrateKbps": 40000
+ },
+ "sourceLabel": "WebDAV \u00b7 indexed",
+ "next": null,
+ "method": "transcode",
+ "hlsUrl": "/api/v1/hls/s2/master.m3u8",
+ "reasons": [
+  "video codec hevc is not supported by the client",
+  "HDR needs tone-mapping to SDR for this client"
+ ],
+ "subtitles": [
+  {
+   "index": 4,
+   "language": "eng",
+   "title": "SDH",
+   "codec": "subrip",
+   "url": "/api/v1/subtitles/s2/4.vtt",
+   "external": false,
+   "forced": false,
+   "default": true
+  },
+  {
+   "index": 1000,
+   "language": "fre",
+   "title": "Forced",
+   "codec": "srt",
+   "url": "/api/v1/subtitles/s2/1000.vtt",
+   "external": true,
+   "forced": true,
+   "default": false
+  }
+ ],
+ "markers": {
+  "introStartMs": 30000,
+  "introEndMs": 95000,
+  "creditsStartMs": 1420000
+ },
+ "trickplay": {
+  "intervalMs": 10000,
+  "tileWidth": 160,
+  "tileHeight": 90,
+  "columns": 10,
+  "rows": 10,
+  "thumbCount": 150,
+  "sheetCount": 2,
+  "sheetUrl": "/api/v1/titles/e2/trickplay/{n}.jpg"
+ }
+}

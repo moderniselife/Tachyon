@@ -1,0 +1,22 @@
+{
+ "token": "tok.p2",
+ "user": {
+  "id": "u1",
+  "name": "joe",
+  "admin": true
+ },
+ "profiles": [
+  {
+   "id": "p1",
+   "name": "Joe",
+   "hasPin": true,
+   "maxRating": null
+  },
+  {
+   "id": "p2",
+   "name": "Kid",
+   "hasPin": false,
+   "maxRating": "PG"
+  }
+ ]
+}

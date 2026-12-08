@@ -29,6 +29,8 @@ class AppContainer(context: Context) {
 
     val api = ApiClient(conn = { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") })
 
+    val audio = dev.tachyon.android.audio.AudioHub(context.applicationContext, scope, api) { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") }
+
     init {
         scope.launch { store.flow.collect { _settings.value = it } }
         api.onUnauthorized = { scope.launch { store.signOut() } }

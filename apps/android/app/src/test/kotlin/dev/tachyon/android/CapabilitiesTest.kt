@@ -6,19 +6,19 @@ import org.junit.Test
 
 class CapabilitiesTest {
     @Test fun mapsMimeTypesToCodecNames() {
-        val p = Capabilities.build(setOf("video/avc", "video/hevc", "video/av01", "audio/ac3", "audio/eac3", "audio/vnd.dts", "AUDIO/OPUS"), 2160, listOf("hdr10", "dolby-vision"))
+        val p = Capabilities.build(setOf("video/avc", "video/hevc", "video/av01", "audio/ac3", "audio/eac3", "audio/vnd.dts", "AUDIO/OPUS"), 2160, true)
         assertTrue(p.videoCodecs.containsAll(listOf("h264", "hevc", "av1")))
         assertFalse("vp9" in p.videoCodecs)
         assertTrue(p.audioCodecs.containsAll(listOf("aac", "ac3", "eac3", "dts", "opus")))
         assertEquals(listOf("mkv", "mp4", "webm", "ts"), p.containers)
         assertEquals(2160, p.maxHeight)
-        assertEquals(listOf("hdr10", "dolby-vision"), p.hdr)
+        assertTrue(p.hdr)
         assertEquals(listOf("srt", "ass", "vtt", "pgs"), p.subtitles)
         assertTrue(p.hls)
     }
 
     @Test fun alwaysIncludesBaseline() {
-        val p = Capabilities.build(emptySet(), 1080, emptyList())
+        val p = Capabilities.build(emptySet(), 1080, false)
         assertEquals(listOf("h264"), p.videoCodecs)
         assertTrue("aac" in p.audioCodecs)
     }

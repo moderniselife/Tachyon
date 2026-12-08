@@ -1,0 +1,27 @@
+{
+ "items": [
+  {
+   "id": "b1",
+   "kind": "audiobook",
+   "title": "Dune",
+   "author": "Frank Herbert",
+   "series": null,
+   "seriesIndex": null,
+   "format": "m4b",
+   "year": 1965,
+   "pages": null,
+   "durationMs": 3600000,
+   "art": {
+    "poster": "/api/v1/art/abc",
+    "backdrop": null,
+    "thumb": null,
+    "bg": "#E8DCC4",
+    "ink": "#222222"
+   },
+   "meta": "1h",
+   "progress": 0.25,
+   "finished": false
+  }
+ ],
+ "nextCursor": null
+}

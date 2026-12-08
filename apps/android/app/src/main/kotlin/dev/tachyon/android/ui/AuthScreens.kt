@@ -1,6 +1,13 @@
 package dev.tachyon.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -113,7 +120,16 @@ fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null) {
+fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCancel: (() -> Unit)? = null, onDone: () -> Unit = {}) {
+    val vm: PinVm = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = VmFactory { PinVm({ id, pin -> app.api.selectProfile(id, pin) }, { res, p -> app.store.setProfileSession(res, p.id) }) },
+    )
+    LaunchedEffect(vm.done) { if (vm.done) onDone() }
+    if (vm.target?.hasPin == true) PinPad(vm) else ProfilePicker(settings, onPick = vm::pick, onCancel = onCancel, error = vm.error, busy = vm.busy)
+}
+
+@Composable
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false) {
     val tv = LocalIsTv.current
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
@@ -125,15 +141,68 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                 items(settings.profiles.size) { i ->
                     val p = settings.profiles[i]
                     Column(
-                        Modifier.then(if (i == 0) Modifier.focusRequester(first) else Modifier).tvClickable(16f, tv) { onPick(p) }.padding(8.dp),
+                        Modifier.then(if (i == 0) Modifier.focusRequester(first) else Modifier).tvClickable(16f, tv) { if (!busy) onPick(p) }.padding(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Avatar(p.name, if (tv) 72.dp else 80.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
                         Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        if (p.hasPin) Text("PIN", color = TColors.Dim, fontSize = 11.sp, letterSpacing = 1.sp)
                     }
                 }
             }
+            error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
             if (onCancel != null) TButton("Cancel", onCancel)
+        }
+    }
+}
+
+/** PIN entry for a protected profile: touch keypad, D-pad focusable keys, and hardware number keys. */
+@Composable
+fun PinPad(vm: PinVm) {
+    val tv = LocalIsTv.current
+    val accent = LocalAccent.current
+    val p = vm.target ?: return
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    BackHandler { vm.cancel() }
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val k = e.nativeKeyEvent.keyCode
+            when {
+                k in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 -> { vm.digit('0' + (k - android.view.KeyEvent.KEYCODE_0)); true }
+                k in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 -> { vm.digit('0' + (k - android.view.KeyEvent.KEYCODE_NUMPAD_0)); true }
+                k == android.view.KeyEvent.KEYCODE_DEL -> { vm.backspace(); true }
+                else -> false
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Avatar(p.name, 64.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
+            Text("Enter PIN for ${p.name}", style = MaterialTheme.typography.headlineMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                val n = maxOf(PinVm.MIN_LEN, vm.digits.length)
+                repeat(n) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < vm.digits.length) accent else TColors.Fill)) }
+            }
+            Text(vm.error ?: " ", color = Color(0xFFFF8A80), fontSize = 14.sp, modifier = Modifier.height(20.dp))
+            val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                keys.chunked(3).forEachIndexed { r, row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEachIndexed { c, k ->
+                            Box(
+                                Modifier.size(width = if (tv) 64.dp else 72.dp, height = if (tv) 48.dp else 56.dp)
+                                    .then(if (r == 0 && c == 0) Modifier.focusRequester(first) else Modifier)
+                                    .tvClickable(12f, tv) { when (k) { "<" -> vm.backspace(); "OK" -> vm.submit(); else -> vm.digit(k[0]) } }
+                                    .clip(RoundedCornerShape(12.dp)).background(if (k == "OK") TColors.Text else TColors.Fill),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(k, color = if (k == "OK") TColors.Ground else TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp) }
+                        }
+                    }
+                }
+            }
+            TButton("Back", { vm.cancel() })
         }
     }
 }

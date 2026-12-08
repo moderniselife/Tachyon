@@ -50,9 +50,15 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import dev.tachyon.android.data.Load
-import dev.tachyon.android.data.PlaySession
-import dev.tachyon.android.data.PlaybackLogic
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
+import dev.tachyon.android.data.*
 import dev.tachyon.android.util.Format
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
@@ -72,7 +78,9 @@ fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit) {
     }
 }
 
-private data class TrackOption(val label: String, val group: Tracks.Group?, val index: Int, val selected: Boolean)
+private data class MenuOption(val label: String, val selected: Boolean, val onSelect: () -> Unit)
+
+private enum class Skip { None, Intro, Credits }
 
 private enum class Menu { None, Audio, Subs }
 
@@ -104,21 +112,19 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     // ---- the player ----
     val player = remember {
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
-            val src = session.hlsUrl ?: session.url
+            val src = session.playbackUrl
             val uri = Urls.media(media.base, src, media.token) ?: src
-            val subs = session.subtitles.mapNotNull { s ->
-                val u = Urls.media(media.base, s.url, media.token) ?: return@mapNotNull null
-                val mime = s.mime ?: when (s.format?.lowercase()) {
-                    "srt" -> MimeTypes.APPLICATION_SUBRIP
-                    "vtt" -> MimeTypes.TEXT_VTT
-                    "ass", "ssa" -> MimeTypes.TEXT_SSA
-                    else -> MimeTypes.APPLICATION_SUBRIP
-                }
-                MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(u)).setMimeType(mime).setLanguage(s.language).setLabel(s.title ?: s.language)
-                    .setSelectionFlags(if (s.default) C.SELECTION_FLAG_DEFAULT else 0).build()
+            val subs = session.subtitles.mapNotNull { t ->
+                val u = Urls.media(media.base, t.url, media.token) ?: return@mapNotNull null
+                // The server always serves text subtitles as WebVTT, whatever the source codec was.
+                var flags = 0
+                if (t.default) flags = flags or C.SELECTION_FLAG_DEFAULT
+                if (t.forced) flags = flags or C.SELECTION_FLAG_FORCED
+                MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(u)).setMimeType(MimeTypes.TEXT_VTT)
+                    .setId("sub-${t.index}").setLanguage(t.language).setLabel(subtitleLabel(t)).setSelectionFlags(flags).build()
             }
             val item = MediaItem.Builder().setUri(uri).setMediaId(session.id).setSubtitleConfigurations(subs).apply {
-                if (session.hlsUrl != null) setMimeType(MimeTypes.APPLICATION_M3U8)
+                if (session.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
                 else if (session.mime.startsWith("video/")) setMimeType(session.mime)
             }.build()
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
@@ -182,9 +188,15 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     // pause also reports immediately so other devices see it
     LaunchedEffect(playing) { if (!playing && position > 0 && !ended) vm.report(session.id, player.currentPosition, true) }
 
-    val next = session.next
-    val promptNext = next != null && !nextDismissed && (ended || PlaybackLogic.shouldPromptNext(position, duration, true))
-    fun playNext() { val n = next ?: return; stopAndLeave { vm.load(n.id) } }
+    val next = vm.nextCard
+    val markers = session.markers
+    val promptNext = next != null && !nextDismissed && (ended || MarkerLogic.promptNext(markers, position, duration, true))
+    val skip = when {
+        MarkerLogic.introActive(markers, position) -> Skip.Intro
+        next == null && MarkerLogic.creditsActive(markers, position, duration) -> Skip.Credits
+        else -> Skip.None
+    }
+    fun playNext() { stopAndLeave { vm.advance() } }
     LaunchedEffect(ended, next?.id) {
         if (ended && next != null && !nextDismissed) {
             for (i in PlaybackLogic.COUNTDOWN_SECONDS downTo 1) { countdown = i; delay(1000) }
@@ -196,9 +208,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
-    LaunchedEffect(controls, menu) {
+    val skipFocus = remember { FocusRequester() }
+    LaunchedEffect(controls, menu, skip) {
         if (menu != Menu.None) return@LaunchedEffect
-        runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
+        runCatching { if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
     }
 
     fun seekBy(d: Long) { player.seekTo(PlaybackLogic.seek(player.currentPosition, d, duration)); position = player.currentPosition; poke() }
@@ -276,17 +289,32 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 RoundControl("+10", { seekBy(10_000) }, 56.dp)
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (tv) 40.dp else 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Scrubber(position, duration, accent, onSeek = { p -> player.seekTo(p); position = p; poke() }, onNudge = { d -> seekBy(d) })
+                Scrubber(position, duration, accent, session.trickplay, onSeek = { p -> player.seekTo(p); position = p; poke() }, onNudge = { d -> seekBy(d) })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("${Format.clock(position)} / ${Format.clock(duration)}", color = TColors.Muted2, fontSize = 13.sp)
                     Spacer(Modifier.weight(1f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (vm.hasPrevious) TButton("Previous", { stopAndLeave { vm.back() } })
                         TButton("Audio", { menu = Menu.Audio; poke() })
                         TButton("Subtitles", { menu = Menu.Subs; poke() })
                         if (next != null) TButton("Next", { playNext() })
                     }
                 }
             }
+        }
+
+        // ---- skip intro / skip credits ----
+        if (skip != Skip.None && menu == Menu.None && error == null) {
+            TButton(
+                if (skip == Skip.Intro) "Skip intro" else "Skip credits",
+                {
+                    val target = if (skip == Skip.Intro) markers?.introEndMs else MarkerLogic.creditsSkipTarget(duration)
+                    if (target != null) { player.seekTo(target); position = target }
+                    poke()
+                },
+                Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).focusRequester(skipFocus),
+                primary = true,
+            )
         }
 
         // ---- next episode card ----
@@ -296,10 +324,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     .clip(RoundedCornerShape(14.dp)).background(TColors.Surface.copy(alpha = 0.95f)).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (countdown > 0) "Next episode in $countdown" else "Up next", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (countdown > 0) "Next in $countdown" else if (vm.inQueue) "Up next in queue" else "Next episode", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(listOfNotNull(next.code, next.title).joinToString("  "), fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TButton("Play now", { playNext() }, primary = true)
+                    TButton(if (vm.inQueue) "Play next" else "Next episode", { playNext() }, primary = true, modifier = if (skip == Skip.None) Modifier.focusRequester(skipFocus) else Modifier)
                     TButton("Dismiss", { nextDismissed = true; countdown = -1 })
                 }
             }
@@ -307,7 +335,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
         // ---- track menus ----
         if (menu != Menu.None) {
-            val opts = remember(tracks, menu) { trackOptions(tracks, menu == Menu.Subs) }
+            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex) {
+                if (menu == Menu.Subs) subtitleOptions(player, tracks, session, vm) else audioOptions(player, tracks, session, vm, position)
+            }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 Column(
                     Modifier.padding(24.dp).width(340.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(16.dp)).background(TColors.Surface).padding(12.dp)
@@ -322,9 +352,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                             val o = opts[i]
                             Row(
                                 Modifier.fillMaxWidth().then(if (o.selected || (i == 0 && opts.none { it.selected })) Modifier.focusRequester(first) else Modifier)
-                                    .tvClickable(10f, tv) {
-                                        selectTrack(player, o, menu == Menu.Subs); menu = Menu.None; poke()
-                                    }
+                                    .tvClickable(10f, tv) { menu = Menu.None; o.onSelect(); poke() }
                                     .clip(RoundedCornerShape(10.dp)).background(if (o.selected) accent.copy(alpha = 0.2f) else TColors.Fill).padding(horizontal = 12.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -348,22 +376,30 @@ private fun RoundControl(label: String, onClick: () -> Unit, size: androidx.comp
     ) { Text(label, color = if (primary) TColors.Ground else TColors.Text, fontWeight = FontWeight.Bold, fontSize = if (primary) 20.sp else 15.sp) }
 }
 
-/** Touch scrub (tap/drag) and D-pad scrub (Left/Right while focused). */
+/**
+ * Touch scrub (tap/drag) and D-pad scrub (Left/Right while focused). While a scrub is pending the
+ * trickplay thumbnail for that time floats above the bar; the seek is committed when the scrub settles.
+ */
 @Composable
-private fun Scrubber(position: Long, duration: Long, accent: Color, onSeek: (Long) -> Unit, onNudge: (Long) -> Unit) {
+private fun Scrubber(position: Long, duration: Long, accent: Color, trick: TrickplayManifest?, onSeek: (Long) -> Unit, onNudge: (Long) -> Unit) {
     val tv = LocalIsTv.current
     var width by remember { mutableIntStateOf(1) }
     var focused by remember { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
-    val frac = drag ?: PlaybackLogic.fraction(position, duration)
+    var pending by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(pending) { pending?.let { p -> delay(700); onSeek(p); pending = null } }
+    val scrubMs: Long? = drag?.let { (it * duration).toLong() } ?: pending
+    val frac = if (scrubMs != null && duration > 0) PlaybackLogic.fraction(scrubMs, duration) else PlaybackLogic.fraction(position, duration)
+    val density = androidx.compose.ui.platform.LocalDensity.current
     Box(
         Modifier.fillMaxWidth().height(28.dp)
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown && focused) when (e.key) {
-                    Key.DirectionLeft -> { onNudge(-10_000); true }
-                    Key.DirectionRight -> { onNudge(10_000); true }
+                    Key.DirectionLeft -> { pending = PlaybackLogic.seek(pending ?: position, -10_000, duration); true }
+                    Key.DirectionRight -> { pending = PlaybackLogic.seek(pending ?: position, 10_000, duration); true }
+                    Key.DirectionCenter, Key.Enter -> { pending?.let { p -> onSeek(p); pending = null }; true }
                     else -> false
                 } else false
             }
@@ -383,36 +419,101 @@ private fun Scrubber(position: Long, duration: Long, accent: Color, onSeek: (Lon
         val h = if (focused) 8.dp else 4.dp
         Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color(0x40FFFFFF)))
         Box(Modifier.fillMaxWidth(frac).height(h).clip(CircleShape).background(accent))
-        val thumb = if (focused || drag != null) 18.dp else 12.dp
-        Box(Modifier.offset(x = with(androidx.compose.ui.platform.LocalDensity.current) { (width * frac).toDp() - thumb / 2 }).size(thumb).clip(CircleShape).background(TColors.Text))
+        val thumb = if (focused || scrubMs != null) 18.dp else 12.dp
+        Box(Modifier.offset(x = with(density) { (width * frac).toDp() - thumb / 2 }).size(thumb).clip(CircleShape).background(TColors.Text))
+        if (scrubMs != null) {
+            val previewW = 160.dp
+            val tile = trick?.let { TrickplayLogic.tile(it, scrubMs) }
+            val previewH = if (trick != null && trick.tileWidth > 0) previewW * trick.tileHeight / trick.tileWidth else 0.dp
+            val x = with(density) { (width * frac).toDp() - previewW / 2 }.coerceIn(0.dp, with(density) { width.toDp() } - previewW)
+            Column(
+                Modifier.offset(x = x, y = -(previewH + 34.dp)).width(previewW),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (trick != null && tile != null) TrickThumb(trick, tile, Modifier.size(previewW, previewH))
+                Text(Format.clock(scrubMs), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000)).padding(horizontal = 8.dp, vertical = 2.dp))
+            }
+        }
     }
-    if (tv && focused) Text("Left / Right to seek 10 s", color = TColors.Dim, fontSize = 11.sp)
+    if (tv && focused && pending == null) Text("Left / Right to seek 10 s", color = TColors.Dim, fontSize = 11.sp)
 }
 
-private fun trackOptions(tracks: Tracks, subs: Boolean): List<TrackOption> {
-    val type = if (subs) C.TRACK_TYPE_TEXT else C.TRACK_TYPE_AUDIO
-    val out = mutableListOf<TrackOption>()
+/** One tile cut from a trickplay sheet; sheets are fetched once through Coil and kept for the session. */
+@Composable
+private fun TrickThumb(m: TrickplayManifest, tile: TrickTile, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val media = LocalMedia.current
+    val sheets = remember(m.sheetUrl) { mutableStateMapOf<Int, androidx.compose.ui.graphics.ImageBitmap>() }
+    LaunchedEffect(tile.sheet, m.sheetUrl) {
+        if (tile.sheet in sheets) return@LaunchedEffect
+        val url = Urls.media(media.base, TrickplayLogic.sheetUrl(m, tile.sheet), media.token) ?: return@LaunchedEffect
+        val res = SingletonImageLoader.get(ctx).execute(ImageRequest.Builder(ctx).data(url).allowHardware(false).build())
+        (res as? SuccessResult)?.image?.toBitmap()?.let { sheets[tile.sheet] = it.asImageBitmap() }
+    }
+    val bmp = sheets[tile.sheet]
+    androidx.compose.foundation.Canvas(modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF111111))) {
+        if (bmp != null) drawImage(bmp, srcOffset = IntOffset(tile.x, tile.y), srcSize = IntSize(tile.w, tile.h), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+    }
+}
+
+private fun subtitleLabel(t: SubtitleTrack): String {
+    val lang = TrackLabels.label(t.language, null, null, null, "")
+    val extras = listOfNotNull(t.title?.takeIf { it.isNotBlank() && !it.equals(lang, true) }, if (t.forced && t.title?.contains("forced", true) != true) "Forced" else null)
+    return (listOf(lang.ifBlank { "Subtitle ${t.index}" }) + extras).joinToString(" · ")
+}
+
+private fun trackLabel(t: PlayTrack, fallback: String): String =
+    TrackLabels.label(t.language, t.title, null, null, fallback).let { l -> if (t.codec.isNotBlank()) "$l · ${t.codec.uppercase()}" else l }
+
+/** Subtitles: Off, every text track ExoPlayer exposes (sideloaded WebVTT and embedded), then image tracks that need burn-in. */
+private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm): List<MenuOption> {
+    val out = mutableListOf<MenuOption>()
     var anySelected = false
-    tracks.groups.filter { it.type == type }.forEach { g ->
+    val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+    val textOpts = mutableListOf<MenuOption>()
+    groups.forEach { g ->
         for (i in 0 until g.length) {
             if (!g.isTrackSupported(i)) continue
             val f = g.getTrackFormat(i)
-            val sel = g.isTrackSelected(i)
+            val sel = g.isTrackSelected(i) && vm.subtitleIndex == null
             anySelected = anySelected || sel
-            out += TrackOption(TrackLabels.label(f.language, f.label, if (subs) f.sampleMimeType else f.sampleMimeType, f.channelCount.takeIf { !subs }, if (subs) "Subtitle ${out.size + 1}" else "Track ${out.size + 1}"), g, i, sel)
+            textOpts += MenuOption(TrackLabels.label(f.language, f.label, null, null, "Subtitle ${textOpts.size + 1}"), sel) {
+                if (vm.subtitleIndex != null) vm.reload(subtitleIndex = null, startMs = player.currentPosition)
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+            }
         }
     }
-    if (subs) out.add(0, TrackOption("Off", null, -1, !anySelected))
+    out += MenuOption("Off", !anySelected && vm.subtitleIndex == null) {
+        if (vm.subtitleIndex != null) vm.reload(subtitleIndex = null, startMs = player.currentPosition)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+    }
+    out += textOpts
+    val textIdx = session.subtitles.map { it.index }.toSet()
+    session.tracks.filter { it.type == "subtitle" && it.index !in textIdx }.forEach { t ->
+        out += MenuOption(trackLabel(t, "Subtitle ${t.index}") + " (burned in)", vm.subtitleIndex == t.index) {
+            vm.reload(subtitleIndex = t.index, startMs = player.currentPosition)
+        }
+    }
     return out
 }
 
-private fun selectTrack(player: ExoPlayer, o: TrackOption, subs: Boolean) {
-    val b = player.trackSelectionParameters.buildUpon()
-    if (subs) {
-        if (o.group == null) b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        else b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.index))
-    } else if (o.group != null) {
-        b.setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.index))
+/** Audio: the file's tracks from the server (switching needs a new play call with audioIndex), else ExoPlayer's own. */
+private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {
+    val audio = session.tracks.filter { it.type == "audio" }
+    if (audio.size > 1 || (audio.isNotEmpty() && session.isHls)) {
+        val current = vm.audioIndex ?: (audio.firstOrNull { it.default } ?: audio.first()).index
+        return audio.mapIndexed { n, t -> MenuOption(trackLabel(t, "Track ${n + 1}"), t.index == current) { if (t.index != current) vm.reload(audioIndex = t.index, startMs = position) } }
     }
-    player.trackSelectionParameters = b.build()
+    val out = mutableListOf<MenuOption>()
+    tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g ->
+        for (i in 0 until g.length) {
+            if (!g.isTrackSupported(i)) continue
+            val f = g.getTrackFormat(i)
+            out += MenuOption(TrackLabels.label(f.language, f.label, f.sampleMimeType, f.channelCount, "Track ${out.size + 1}"), g.isTrackSelected(i)) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+            }
+        }
+    }
+    return out
 }

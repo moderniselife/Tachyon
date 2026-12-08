@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -25,10 +26,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.tachyon.android.AppContainer
-import dev.tachyon.android.data.Library
-import dev.tachyon.android.data.Load
-import dev.tachyon.android.data.Settings
-import dev.tachyon.android.data.TitleCard
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import dev.tachyon.android.data.*
 import kotlinx.coroutines.launch
 
 @Composable
@@ -50,10 +51,7 @@ fun TachyonRoot(app: AppContainer) {
                         val scope = rememberCoroutineScope()
                         LoginScreen(vm, s.serverUrl) { scope.launch { app.store.clearServer() } }
                     }
-                    s.profileId == null && s.profiles.size > 1 -> {
-                        val scope = rememberCoroutineScope()
-                        ProfilePicker(s, onPick = { p -> scope.launch { app.store.setProfile(p.id) } })
-                    }
+                    s.profileId == null && s.profiles.size > 1 -> ProfileGate(app, s)
                     else -> MainNav(app, s)
                 }
             }
@@ -69,113 +67,298 @@ private object Routes {
     const val SEARCH = "search"
     const val SETTINGS = "settings"
     const val PROFILES = "profiles"
+    const val MORE = "more"
+    const val WATCHLIST = "watchlist"
+    const val COLLECTIONS = "collections"
+    const val COLLECTION = "collection/{id}"
+    const val PLAYLISTS = "playlists"
+    const val PLAYLIST = "playlist/{id}"
+    const val LIVE = "live"
+    const val RECORDINGS = "recordings"
+    const val LIVEPLAY = "liveplay/{id}"
+    const val MUSIC = "music/{id}"
+    const val ALBUM = "album/{id}"
+    const val ARTIST = "artist/{id}"
+    const val NOWPLAYING = "nowplaying"
+    const val PHOTOS = "photos/{id}"
+    const val BOOKS = "books/{id}"
+    const val BOOK = "book/{id}"
+    const val READER = "reader/{id}"
     const val LIBRARY = "library/{id}"
     const val TITLE = "title/{id}"
-    const val PLAYER = "player/{id}"
+    const val PLAYER = "player/{id}?queue={queue}"
     fun library(id: String) = "library/$id"
     fun title(id: String) = "title/$id"
-    fun player(id: String) = "player/$id"
+    fun player(id: String, queue: String? = null) = "player/$id" + (queue?.let { "?queue=$it" } ?: "")
+    fun collection(id: String) = "collection/$id"
+    fun playlist(id: String) = "playlist/$id"
+    fun music(id: String) = "music/$id"
+    fun album(id: String) = "album/$id"
+    fun artist(id: String) = "artist/$id"
+    fun photos(id: String) = "photos/$id"
+    fun books(id: String) = "books/$id"
+    fun liveplay(id: String) = "liveplay/$id"
+    fun forLibrary(l: Library): String = when (l.kind) {
+        "music" -> music(l.id)
+        "photos" -> photos(l.id)
+        "books" -> books(l.id)
+        "live" -> LIVE
+        else -> library(l.id)
+    }
 }
+
+private val VIDEO_KINDS = setOf("movies", "shows", "anime")
+
+private fun NavBackStackEntry.arg(name: String) = arguments?.getString(name).orEmpty()
+private val idArg = listOf(navArgument("id") { type = NavType.StringType })
 
 @Composable
 private fun MainNav(app: AppContainer, settings: Settings) {
     val nav = rememberNavController()
-    val tv = LocalIsTv.current
+    val scope = rememberCoroutineScope()
     // Everything is keyed to the active profile so lists and progress reload when it changes.
     key(settings.profileId) {
-        val libsVm: LibrariesVm = viewModel(key = "libs-${settings.profileId}", factory = VmFactory { LibrariesVm(app) })
-        val libs = (libsVm.state as? Load.Ok)?.value.orEmpty()
+        val featuresVm: FeaturesVm = viewModel(key = "features-${settings.profileId}", factory = VmFactory { FeaturesVm(app) })
+        val libs = (featuresVm.libraries as? Load.Ok)?.value.orEmpty()
+        val features = Features(libs, featuresVm.liveEnabled)
         val me: ProfilesVm = viewModel(factory = VmFactory { ProfilesVm(app) })
         LaunchedEffect(settings.token) { me.refresh() }
 
+        fun playQueue(req: QueueRequest) {
+            scope.launch {
+                val q = app.startQueue(req)
+                val item = q?.items?.getOrNull(q.index)
+                if (q != null && item != null) nav.navigate(Routes.player(item.id, q.id))
+            }
+        }
+        fun playMusic(req: MusicQueueRequest) {
+            scope.launch {
+                runCatching { app.api.musicQueue(req.copy(profile = MusicProfile(AudioQueueLogic.DIRECT_CODECS))) }.onSuccess { q ->
+                    app.audio.playTracks(q.items, AudioQueueLogic.startIndex(q, req.startTrackId))
+                }
+            }
+        }
+        val musicActions = MusicActions(
+            playAlbum = { id, shuffle, start -> playMusic(MusicQueueRequest(albumId = id, shuffle = shuffle.takeIf { it }, startTrackId = start)) },
+            playArtist = { id, shuffle -> playMusic(MusicQueueRequest(artistId = id, shuffle = shuffle.takeIf { it })) },
+            openAlbum = { nav.navigate(Routes.album(it)) },
+            openArtist = { nav.navigate(Routes.artist(it)) },
+        )
         val open: (TitleCard) -> Unit = { c ->
             if (c.isEpisode && c.playable) nav.navigate(Routes.player(c.id)) else nav.navigate(Routes.title(c.id))
+        }
+        val shell: @Composable (String, @Composable (@Composable () -> Unit) -> Unit) -> Unit = { route, content ->
+            Shell(route, nav, features, settings, app.audio, content)
         }
         NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.fillMaxSize()) {
             composable(Routes.HOME) {
                 val vm: HomeVm = viewModel(factory = VmFactory { HomeVm(app) })
                 var first by remember { mutableStateOf(true) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
-                Shell(Routes.HOME, nav, libs, settings) { header ->
+                shell(Routes.HOME) { header ->
                     HomeScreen(vm, HomeActions({ nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) }), header)
                 }
             }
-            composable(Routes.LIBRARY, listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                val id = e.arguments?.getString("id").orEmpty()
+            composable(Routes.LIBRARY, idArg) { e ->
+                val id = e.arg("id")
                 val vm: LibraryVm = viewModel(key = "lib-$id", factory = VmFactory { LibraryVm(app, id) })
-                Shell(Routes.library(id), nav, libs, settings) { _ ->
-                    LibraryScreen(vm, libs, id, onSwitch = { nav.navigate(Routes.library(it)) { popUpTo(Routes.HOME) } }, onOpen = open)
+                shell(Routes.library(id)) { _ ->
+                    LibraryScreen(vm, features.video, id, onSwitch = { nav.navigate(Routes.library(it)) { popUpTo(Routes.HOME) } }, onOpen = open)
                 }
             }
             composable(Routes.SEARCH) {
                 val vm: SearchVm = viewModel(factory = VmFactory { SearchVm(app) })
-                Shell(Routes.SEARCH, nav, libs, settings) { _ -> SearchScreen(vm, open) }
+                shell(Routes.SEARCH) { _ -> SearchScreen(vm, open) }
             }
+            composable(Routes.MORE) { shell(Routes.MORE) { header -> MoreScreen(features, header) { nav.navigate(it) } } }
             composable(Routes.SETTINGS) {
                 val vm: SettingsVm = viewModel(factory = VmFactory { SettingsVm(app) })
-                Shell(Routes.SETTINGS, nav, libs, settings) { _ -> SettingsScreen(vm, settings) { nav.navigate(Routes.PROFILES) } }
+                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, settings) { nav.navigate(Routes.PROFILES) } }
             }
             composable(Routes.PROFILES) {
-                val vm: SettingsVm = viewModel(factory = VmFactory { SettingsVm(app) })
-                ProfilePicker(settings, onPick = { p -> vm.selectProfile(p.id) }, onCancel = { nav.popBackStack() })
+                ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })
             }
-            composable(Routes.TITLE, listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                val id = e.arguments?.getString("id").orEmpty()
+            composable(Routes.WATCHLIST) {
+                val vm: PagedListVm<TitleCard> = viewModel(key = "watchlist", factory = VmFactory { PagedListVm { c -> app.api.watchlist(c) } })
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reload() }
+                shell(Routes.WATCHLIST) { _ -> WatchlistScreen(vm, open) }
+            }
+            composable(Routes.COLLECTIONS) {
+                val vm: LoadVm<List<CollectionSummary>> = viewModel(key = "collections", factory = VmFactory { LoadVm { app.api.collections() } })
+                shell(Routes.COLLECTIONS) { _ -> CollectionsScreen(vm) { nav.navigate(Routes.collection(it.id)) } }
+            }
+            composable(Routes.COLLECTION, idArg) { e ->
+                val id = e.arg("id")
+                val info: LoadVm<CollectionSummary> = viewModel(key = "coll-info-$id", factory = VmFactory { LoadVm { app.api.collection(id) } })
+                val vm: PagedListVm<TitleCard> = viewModel(key = "coll-$id", factory = VmFactory { PagedListVm { c -> app.api.collectionTitles(id, c) } })
+                CollectionScreen(info.state, vm, onPlay = { shuffle -> playQueue(QueueState.request(collectionId = id, shuffle = shuffle)) }, onOpen = open)
+            }
+            composable(Routes.PLAYLISTS) {
+                val vm: LoadVm<List<PlaylistSummary>> = viewModel(key = "playlists", factory = VmFactory { LoadVm { app.api.playlists() } })
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+                shell(Routes.PLAYLISTS) { _ ->
+                    PlaylistsScreen(vm, onOpen = { nav.navigate(Routes.playlist(it.id)) }, onCreate = { name -> vm.mutate({ app.api.createPlaylist(name) }) })
+                }
+            }
+            composable(Routes.PLAYLIST, idArg) { e ->
+                val id = e.arg("id")
+                val vm: LoadVm<PlaylistDetail> = viewModel(key = "playlist-$id", factory = VmFactory { LoadVm { app.api.playlist(id) } })
+                PlaylistScreen(
+                    vm,
+                    onPlay = { shuffle, start -> playQueue(QueueState.request(playlistId = id, shuffle = shuffle, startItemId = start)) },
+                    onRemove = { item -> vm.mutate({ app.api.removeFromPlaylist(id, item) }) },
+                    onDelete = { scope.launch { runCatching { app.api.deletePlaylist(id) }; nav.popBackStack() } },
+                    onOpen = open,
+                )
+            }
+            composable(Routes.LIVE) {
+                LiveHome(app, LiveTab.Channels, features, shell, nav)
+            }
+            composable(Routes.RECORDINGS) {
+                LiveHome(app, LiveTab.Recordings, features, shell, nav)
+            }
+            composable(Routes.LIVEPLAY, idArg) { e ->
+                val id = e.arg("id")
+                val vm: LivePlayerVm = viewModel(key = "liveplay-$id", factory = VmFactory { LivePlayerVm(app, id) })
+                LivePlayerScreen(vm, vm.channels, onExit = { nav.popBackStack() })
+            }
+            composable(Routes.MUSIC, idArg) { e ->
+                val id = e.arg("id")
+                val albums: PagedListVm<AlbumCard> = viewModel(key = "albums-$id", factory = VmFactory { PagedListVm { c -> app.api.albums(id, "title", c) } })
+                val artists: PagedListVm<ArtistCard> = viewModel(key = "artists-$id", factory = VmFactory { PagedListVm { c -> app.api.artists(id, c) } })
+                shell(Routes.music(id)) { _ -> MusicScreen(albums, artists, musicActions) }
+            }
+            composable(Routes.ALBUM, idArg) { e ->
+                val id = e.arg("id")
+                val vm: LoadVm<AlbumDetail> = viewModel(key = "album-$id", factory = VmFactory { LoadVm { app.api.album(id) } })
+                BackedScreen(app.audio, nav) { AlbumScreen(vm, musicActions) }
+            }
+            composable(Routes.ARTIST, idArg) { e ->
+                val id = e.arg("id")
+                val vm: LoadVm<ArtistDetail> = viewModel(key = "artist-$id", factory = VmFactory { LoadVm { app.api.artist(id) } })
+                BackedScreen(app.audio, nav) { ArtistScreen(vm, musicActions) }
+            }
+            composable(Routes.NOWPLAYING) { NowPlayingScreen(app.audio, onClose = { nav.popBackStack() }) }
+            composable(Routes.PHOTOS, idArg) { e ->
+                val id = e.arg("id")
+                val vm: PagedListVm<PhotoCard> = viewModel(key = "photos-$id", factory = VmFactory { PagedListVm { c -> app.api.photos(id, c) } })
+                var viewer by remember { mutableStateOf<Int?>(null) }
+                viewer?.let { PhotoViewer(vm, it) { viewer = null } } ?: shell(Routes.photos(id)) { _ -> PhotosScreen(vm) { viewer = it } }
+            }
+            composable(Routes.BOOKS, idArg) { e ->
+                val id = e.arg("id")
+                shell(Routes.books(id)) { _ -> BooksScreen(app, id) { nav.navigate(Routes.BOOK.replace("{id}", it.id)) } }
+            }
+            composable(Routes.BOOK, idArg) { e ->
+                val id = e.arg("id")
+                val vm: BookVm = viewModel(key = "book-$id", factory = VmFactory { BookVm(app, id) })
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+                BackedScreen(app.audio, nav) { BookScreen(vm, onListen = { nav.navigate(Routes.NOWPLAYING) }, onRead = { nav.navigate(Routes.READER.replace("{id}", id)) }) }
+            }
+            composable(Routes.READER, idArg) { e ->
+                ReaderWebScreen(settings.serverUrl.orEmpty(), settings.token, settings.profileId, e.arg("id")) { nav.popBackStack() }
+            }
+            composable(Routes.TITLE, idArg) { e ->
+                val id = e.arg("id")
                 val vm: TitleVm = viewModel(key = "title-$id", factory = VmFactory { TitleVm(app, id) })
+                val actions: TitleActionsVm = viewModel(key = "title-actions-$id", factory = VmFactory { TitleActionsVm(app, id) })
                 var first by remember { mutableStateOf(true) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
-                TitleScreen(vm, onPlay = { nav.navigate(Routes.player(it)) }, onBack = { nav.popBackStack() })
+                TitleScreen(vm, actions, onPlay = { nav.navigate(Routes.player(it)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onBack = { nav.popBackStack() })
             }
-            composable(Routes.PLAYER, listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                val id = e.arguments?.getString("id").orEmpty()
-                val vm: PlayerVm = viewModel(key = "play-$id", factory = VmFactory { PlayerVm(app, id) })
+            composable(
+                Routes.PLAYER,
+                listOf(navArgument("id") { type = NavType.StringType }, navArgument("queue") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { e ->
+                val id = e.arg("id")
+                val queue = e.arguments?.getString("queue")
+                val vm: PlayerVm = viewModel(key = "play-$id-$queue", factory = VmFactory { PlayerVm(app, id, queue) })
                 PlayerScreen(vm, onExit = { nav.popBackStack() })
             }
         }
     }
 }
 
+@Composable
+private fun LiveHome(app: AppContainer, tab: LiveTab, features: Features, shell: @Composable (String, @Composable (@Composable () -> Unit) -> Unit) -> Unit, nav: NavHostController) {
+    val channels: ChannelsVm = viewModel(factory = VmFactory { ChannelsVm(app) })
+    val guide: GuideVm = viewModel(factory = VmFactory { GuideVm(app) })
+    val recordings: RecordingsVm = viewModel(factory = VmFactory { RecordingsVm(app) })
+    var first by remember { mutableStateOf(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else { recordings.refresh(); channels.refresh() } }
+    shell(if (tab == LiveTab.Recordings) Routes.RECORDINGS else Routes.LIVE) { _ ->
+        LiveTvScreen(tab, channels, guide, recordings, onWatch = { nav.navigate(Routes.liveplay(it)) }, onPlayRecording = { nav.navigate(Routes.player(it)) })
+    }
+}
+
+/** A detail screen with the mini player under it so music keeps its controls on screen. */
+@Composable
+private fun BackedScreen(hub: dev.tachyon.android.audio.AudioHub, nav: NavHostController, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) { content() }
+        MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
+    }
+}
+
+/** What the server offers; navigation entries come from this. */
+data class Features(val libraries: List<Library>, val liveEnabled: Boolean) {
+    val video get() = libraries.filter { it.kind in VIDEO_KINDS }
+    val music get() = libraries.filter { it.kind == "music" }
+    val photos get() = libraries.filter { it.kind == "photos" }
+    val books get() = libraries.filter { it.kind == "books" }
+}
+
 private data class NavItem(val label: String, val route: String, val match: (String) -> Boolean)
 
-/** Phone: bottom navigation. TV: top navigation. */
+private fun tvItems(f: Features): List<NavItem> = buildList {
+    add(NavItem("Home", Routes.HOME) { it == Routes.HOME })
+    f.video.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
+    add(NavItem("Watchlist", Routes.WATCHLIST) { it == Routes.WATCHLIST })
+    add(NavItem("Collections", Routes.COLLECTIONS) { it == Routes.COLLECTIONS })
+    add(NavItem("Playlists", Routes.PLAYLISTS) { it == Routes.PLAYLISTS })
+    if (f.liveEnabled) { add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE }); add(NavItem("Recordings", Routes.RECORDINGS) { it == Routes.RECORDINGS }) }
+    f.music.forEach { l -> add(NavItem(l.name, Routes.music(l.id)) { r -> r == Routes.music(l.id) }) }
+    f.photos.forEach { l -> add(NavItem(l.name, Routes.photos(l.id)) { r -> r == Routes.photos(l.id) }) }
+    f.books.forEach { l -> add(NavItem(l.name, Routes.books(l.id)) { r -> r == Routes.books(l.id) }) }
+    add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
+    add(NavItem("Settings", Routes.SETTINGS) { it == Routes.SETTINGS })
+}
+
+/** Phone: bottom navigation (Home, Library, Search, Live, Music, More). TV: top navigation. */
 @Composable
 private fun Shell(
     current: String,
     nav: NavHostController,
-    libs: List<Library>,
+    features: Features,
     settings: Settings,
+    hub: dev.tachyon.android.audio.AudioHub,
     content: @Composable (header: @Composable () -> Unit) -> Unit,
 ) {
     val tv = LocalIsTv.current
-    val firstLib = libs.firstOrNull()
     fun go(route: String) {
         if (route == current) return
         nav.navigate(route) { popUpTo(Routes.HOME) { saveState = false }; launchSingleTop = true }
     }
     if (tv) {
-        val items = buildList {
-            add(NavItem("Home", Routes.HOME) { it == Routes.HOME })
-            libs.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
-            add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
-            add(NavItem("Settings", Routes.SETTINGS) { it == Routes.SETTINGS })
-        }
+        val items = tvItems(features)
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Logo()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    items.forEach { it2 ->
+                LazyRow(Modifier.weight(1f).focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
+                    items(items.size) { i ->
+                        val it2 = items[i]
                         val sel = it2.match(current)
                         Text(
-                            it2.label, color = if (sel) TColors.Text else TColors.Muted, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+                            it2.label, color = if (sel) TColors.Text else TColors.Muted, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1,
                             modifier = Modifier.tvClickable(10f, true) { go(it2.route) }.padding(horizontal = 12.dp, vertical = 6.dp)
                                 .then(if (sel) Modifier.background(LocalAccent.current.copy(alpha = 0.18f), RoundedCornerShape(8.dp)).padding(horizontal = 2.dp) else Modifier),
                         )
                     }
                 }
-                Spacer(Modifier.weight(1f))
                 Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 34.dp, Modifier.tvClickable(999f, true) { nav.navigate(Routes.PROFILES) })
             }
             Box(Modifier.weight(1f)) { content { } }
+            MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -187,17 +370,23 @@ private fun Shell(
                     }
                 }
             }
+            MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
             val accent = LocalAccent.current
-            Row(Modifier.fillMaxWidth().background(TColors.Surface3).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                listOf(
-                    Triple("Home", Routes.HOME, current == Routes.HOME),
-                    Triple("Library", firstLib?.let { Routes.library(it.id) } ?: Routes.HOME, current.startsWith("library/")),
-                    Triple("Search", Routes.SEARCH, current == Routes.SEARCH),
-                    Triple("Settings", Routes.SETTINGS, current == Routes.SETTINGS),
-                ).forEach { (label, route, sel) ->
+            val firstVideo = features.video.firstOrNull()
+            val moreRoutes = setOf(Routes.MORE, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS)
+            val bar = buildList {
+                add(Triple("Home", Routes.HOME, current == Routes.HOME))
+                if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
+                add(Triple("Search", Routes.SEARCH, current == Routes.SEARCH))
+                if (features.liveEnabled) add(Triple("Live", Routes.LIVE, current == Routes.LIVE))
+                features.music.firstOrNull()?.let { add(Triple("Music", Routes.music(it.id), current.startsWith("music/"))) }
+                add(Triple("More", Routes.MORE, current in moreRoutes || current.startsWith("photos/") || current.startsWith("books/")))
+            }
+            Row(Modifier.fillMaxWidth().background(TColors.Surface3).padding(horizontal = 4.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
+                bar.forEach { (label, route, sel) ->
                     val color = if (sel) accent else TColors.Dim
                     Column(
-                        Modifier.width(72.dp).tvClickable(10f, false) { go(route) }.padding(vertical = 4.dp),
+                        Modifier.weight(1f).tvClickable(10f, false) { go(route) }.padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(if (sel) accent.copy(alpha = 0.25f) else Color.Transparent).border2(color))
@@ -205,6 +394,28 @@ private fun Shell(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Phone destinations that do not fit in the bottom bar. */
+@Composable
+private fun MoreScreen(f: Features, header: @Composable () -> Unit, go: (String) -> Unit) {
+    val pad = screenPad()
+    val rows = buildList {
+        add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
+        f.video.drop(1).forEach { add(it.name to Routes.library(it.id)) }
+        if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)
+        f.music.drop(1).forEach { add(it.name to Routes.music(it.id)) }
+        f.photos.forEach { add(it.name to Routes.photos(it.id)) }
+        f.books.forEach { add(it.name to Routes.books(it.id)) }
+        add("Settings" to Routes.SETTINGS)
+    }
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { header() }
+        items(rows.size) { i ->
+            val (label, route) = rows[i]
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = pad).fillMaxWidth().tvClickable(12f, false) { go(route) }.clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(16.dp))
         }
     }
 }

@@ -39,17 +39,21 @@ class ModelsTest {
         assertEquals(3, s.tracks.size)
         assertEquals("subtitle", s.tracks[2].type)
         assertEquals(1080, s.video?.height)
-        assertNull(s.next); assertNull(s.hlsUrl); assertNull(s.method); assertTrue(s.subtitles.isEmpty())
+        assertNull(s.next); assertNull(s.hlsUrl); assertEquals("direct", s.method); assertTrue(s.subtitles.isEmpty()); assertNull(s.markers); assertNull(s.trickplay)
+        assertEquals("/stream/src/a/b.mkv?token=xyz", s.playbackUrl); assertFalse(s.isHls)
     }
 
-    @Test fun playSessionFutureFields() {
-        val s = json.decodeFromString(PlaySession.serializer(), fixture("play_future.json"))
-        assertEquals("remux", s.method)
-        assertEquals("/hls/s2/master.m3u8", s.hlsUrl)
-        assertEquals("vtt", s.subtitles.single().format)
-        assertTrue(s.subtitles.single().default)
-        assertNull(s.durationMs)
-        assertEquals("#000000", s.title.art.bg)
+    @Test fun playSessionHlsDecodes() {
+        val s = json.decodeFromString(PlaySession.serializer(), fixture("play_hls.json"))
+        assertEquals("transcode", s.method)
+        assertTrue(s.isHls)
+        assertEquals("/api/v1/hls/s2/master.m3u8", s.playbackUrl)
+        assertEquals(2, s.reasons.size)
+        assertEquals(listOf(4, 1000), s.subtitles.map { it.index })
+        assertTrue(s.subtitles[0].default); assertTrue(s.subtitles[1].forced); assertTrue(s.subtitles[1].external)
+        assertEquals(30000L, s.markers?.introStartMs); assertEquals(1420000L, s.markers?.creditsStartMs)
+        assertEquals(2, s.trickplay?.sheetCount)
+        assertEquals("e2", s.title.id)
     }
 
     @Test fun titleDetailAndPage() {
@@ -70,7 +74,7 @@ class ModelsTest {
     }
 
     @Test fun requestBodyShape() {
-        val p = Capabilities.build(setOf("video/hevc", "audio/ac3", "video/avc"), 2160, listOf("hdr10"))
+        val p = Capabilities.build(setOf("video/hevc", "audio/ac3", "video/avc"), 2160, true)
         val txt = json.encodeToString(PlayRequest.serializer(), PlayRequest(p))
         val root = kotlinx.serialization.json.Json.parseToJsonElement(txt).let { it as kotlinx.serialization.json.JsonObject }
         val prof = root["profile"] as kotlinx.serialization.json.JsonObject

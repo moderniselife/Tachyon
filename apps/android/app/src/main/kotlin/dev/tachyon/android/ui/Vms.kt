@@ -223,17 +223,62 @@ class ProfilesVm(private val app: AppContainer) : ViewModel() {
 
 // ---- player ----
 
-class PlayerVm(private val app: AppContainer, startId: String) : ViewModel() {
+class PlayerVm(private val app: AppContainer, startId: String, private val queueId: String? = null) : ViewModel() {
     var session by mutableStateOf<Load<PlaySession>>(Load.Loading)
     var currentId = startId
         private set
+    /** Server play queue (playlist / collection / show), when this player was started from one. */
+    var queue by mutableStateOf<QueueState?>(null)
+        private set
+    /** Audio track picked by the viewer (a tracks[].index); null = the file's default. */
+    var audioIndex by mutableStateOf<Int?>(null); private set
+    /** Image subtitle picked for burn-in; null = none (text subtitles are client-side). */
+    var subtitleIndex by mutableStateOf<Int?>(null); private set
 
-    init { load(startId) }
+    val inQueue: Boolean get() = queue != null
+    val nextCard: TitleCard? get() = queue?.upcoming ?: (session as? Load.Ok)?.value?.next?.takeIf { queue == null }
+    val hasPrevious: Boolean get() = queue?.hasPrevious == true
 
-    fun load(id: String) {
+    init {
+        if (queueId != null) viewModelScope.launch { runCatching { app.api.queue(queueId) }.getOrNull()?.let { q ->
+            // align the mirror with the item being played, in case the queue moved on another device
+            queue = QueueState(q.copy(index = q.items.indexOfFirst { it.id == startId }.takeIf { it >= 0 } ?: q.index))
+        } }
+        load(startId)
+    }
+
+    fun load(id: String, audio: Int? = null, subtitle: Int? = null, startMs: Long? = null) {
+        if (id != currentId) { audioIndex = null; subtitleIndex = null }
         currentId = id
+        if (audio != null) audioIndex = audio
+        if (subtitle != null) subtitleIndex = subtitle
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.play(id, app.deviceProfile) } }
+        viewModelScope.launch { session = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs) } }
+    }
+
+    /** New play call for the same title with a different audio track or burned-in subtitle, resuming at [startMs]. */
+    fun reload(audioIndex: Int? = this.audioIndex, subtitleIndex: Int? = null, startMs: Long) {
+        this.audioIndex = audioIndex; this.subtitleIndex = subtitleIndex
+        session = Load.Loading
+        viewModelScope.launch { session = loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs) } }
+    }
+
+    /** Next entry of the queue, or the next episode the server prepared. */
+    fun advance() {
+        val q = queue
+        if (q == null) { nextCard?.let { load(it.id) }; return }
+        viewModelScope.launch {
+            val step = runCatching { app.api.queueNext(q.id) }.getOrNull()
+            q.apply(step ?: return@launch)?.let { load(it.id) }
+        }
+    }
+
+    fun back() {
+        val q = queue ?: return
+        viewModelScope.launch {
+            val step = runCatching { app.api.queuePrevious(q.id) }.getOrNull()
+            q.apply(step ?: return@launch)?.let { load(it.id) }
+        }
     }
 
     // Fire-and-forget on the app scope so the final stop survives the screen leaving.

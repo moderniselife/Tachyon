@@ -45,7 +45,7 @@ class ApiClientTest {
 
     @Test fun playPostsCapabilityProfile() = runBlocking {
         server.enqueue(ok(fixture("play.json")))
-        val s = api.play("e1", Capabilities.build(setOf("video/hevc"), 1080, emptyList()))
+        val s = api.play("e1", Capabilities.build(setOf("video/hevc"), 1080, false))
         assertEquals("s1", s.id)
         val r = server.takeRequest()
         assertEquals("POST", r.method)
@@ -112,5 +112,70 @@ class ApiClientTest {
         assertEquals("/api/v1/search?q=one%20piece", server.takeRequest().path)
         server.enqueue(ok("[]"))
         assertTrue(api.children("t1").isEmpty())
+    }
+}
+
+class ApiClientV2Test {
+    private lateinit var server: MockWebServer
+    private lateinit var api: ApiClient
+
+    @Before fun setUp() {
+        server = MockWebServer().also { it.start() }
+        val c = Conn(server.url("/").toString().trimEnd('/'), "tok", "p2")
+        api = ApiClient(conn = { c })
+    }
+    @After fun tearDown() { server.shutdown() }
+    private fun ok(body: String) = MockResponse().setBody(body).setHeader("Content-Type", "application/json")
+
+    @Test fun selectProfilePostsPin() = runBlocking {
+        server.enqueue(ok(fixture("profile_login.json")))
+        val r = api.selectProfile("p1", "1234")
+        assertEquals("tok.p2", r.token)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/api/v1/auth/profile", req.path)
+        assertEquals("{\"profileId\":\"p1\",\"pin\":\"1234\"}", req.body.readUtf8())
+    }
+
+    @Test fun wrongPinIs403ApiException() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"code":"forbidden","message":"wrong pin"}}"""))
+        try { api.selectProfile("p1", "0000"); fail() } catch (e: ApiException) { assertEquals(403, e.status) }
+        Unit
+    }
+
+    @Test fun playSendsAudioAndStart() = runBlocking {
+        server.enqueue(ok(fixture("play_hls.json")))
+        val s = api.play("e2", Capabilities.build(emptySet(), 1080, false), audioIndex = 2, startMs = 90000)
+        assertTrue(s.isHls)
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("\"audioIndex\":2") && body.contains("\"startMs\":90000"))
+    }
+
+    @Test fun watchlistAndQueueRoutes() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(ok(fixture("queue.json")))
+        server.enqueue(ok(fixture("queue_step.json")))
+        api.setWatchlist("m1", true); api.setWatchlist("m1", false)
+        val q = api.createQueue(QueueState.request(playlistId = "pl1", shuffle = true))
+        assertEquals("q1", q.id)
+        assertEquals("e2", api.queueNext("q1").item?.id)
+        assertEquals("PUT", server.takeRequest().method)
+        assertEquals("DELETE", server.takeRequest().method)
+        val qr = server.takeRequest(); assertEquals("/api/v1/queues", qr.path)
+        assertEquals("/api/v1/queues/q1/next", server.takeRequest().path)
+    }
+
+    @Test fun liveTvRoutes() = runBlocking {
+        server.enqueue(ok(fixture("livetv_channels.json")))
+        server.enqueue(ok(fixture("livetv_play.json")))
+        server.enqueue(MockResponse().setResponseCode(201).setBody(fixture("livetv_recordings.json").let { it.substring(it.indexOf('{', 1), it.lastIndexOf('}', it.length - 3) + 1) }))
+        assertEquals(2, api.liveChannels().size)
+        assertEquals("/api/v1/livetv/channels?nowNext=true", server.takeRequest().path)
+        val s = api.livePlay("ch1", Capabilities.build(emptySet(), 1080, false))
+        assertEquals("ls1", s.id)
+        assertEquals("/api/v1/livetv/channels/ch1/play", server.takeRequest().path)
+        api.record("p2")
+        val r = server.takeRequest()
+        assertEquals("/api/v1/livetv/recordings", r.path); assertEquals("{\"programmeId\":\"p2\"}", r.body.readUtf8())
     }
 }

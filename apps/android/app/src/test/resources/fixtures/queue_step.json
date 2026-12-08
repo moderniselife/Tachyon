@@ -1,0 +1,32 @@
+{
+ "index": 1,
+ "count": 2,
+ "item": {
+  "id": "e2",
+  "kind": "episode",
+  "title": "Second",
+  "year": 2019,
+  "badge": null,
+  "art": {
+   "poster": "/api/v1/art/abc",
+   "backdrop": null,
+   "thumb": null,
+   "bg": "#E8DCC4",
+   "ink": "#222222"
+  },
+  "meta": "2019 \u00b7 2h 11m",
+  "progress": null,
+  "playable": true,
+  "showId": "t",
+  "showTitle": "Show",
+  "seasonNumber": 1,
+  "episodeNumber": 2,
+  "absoluteNumber": null,
+  "code": "S01 E02",
+  "durationMs": 1500000,
+  "positionMs": null,
+  "watched": false,
+  "ready": true,
+  "overview": null
+ }
+}

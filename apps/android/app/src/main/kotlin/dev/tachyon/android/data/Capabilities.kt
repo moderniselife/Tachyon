@@ -29,7 +29,7 @@ object Capabilities {
     )
 
     /** Pure so it can be unit-tested: [decoderMimes] are the MIME types the device can decode. */
-    fun build(decoderMimes: Set<String>, maxHeight: Int, hdr: List<String>): DeviceProfile {
+    fun build(decoderMimes: Set<String>, maxHeight: Int, hdr: Boolean): DeviceProfile {
         val lower = decoderMimes.map { it.lowercase() }.toSet()
         // H.264 + AAC are mandatory on every Android device even if enumeration comes back empty.
         val video = (videoMimes.filterKeys { it in lower }.values.toSet() + "h264").toList()
@@ -53,17 +53,7 @@ object Capabilities {
                 .toSet()
         }.getOrDefault(emptySet())
         val height = runCatching { display?.mode?.physicalHeight ?: 1080 }.getOrDefault(1080).coerceAtLeast(480)
-        val hdr = runCatching {
-            display?.hdrCapabilities?.supportedHdrTypes?.toList()?.mapNotNull {
-                when (it) {
-                    Display.HdrCapabilities.HDR_TYPE_HDR10 -> "hdr10"
-                    Display.HdrCapabilities.HDR_TYPE_HLG -> "hlg"
-                    Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "dolby-vision"
-                    Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "hdr10+"
-                    else -> null
-                }
-            }
-        }.getOrNull().orEmpty()
+        val hdr = runCatching { display?.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true }.getOrDefault(false)
         return build(mimes, height, hdr)
     }
 }

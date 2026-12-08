@@ -1,0 +1,372 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.media3.common.util.UnstableApi::class)
+
+package dev.tachyon.android.ui
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
+import dev.tachyon.android.data.*
+import dev.tachyon.android.util.Urls
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", Locale.getDefault())
+private fun clock(ms: Long) = timeFmt.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+private fun dayClock(ms: Long) = dayFmt.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+private fun span(p: Programme): String = listOfNotNull(Iso.ms(p.start)?.let(::clock), Iso.ms(p.stop)?.let(::clock)).joinToString(" - ")
+
+enum class LiveTab(val label: String) { Channels("Channels"), Guide("Guide"), Recordings("Recordings") }
+
+@Composable
+fun LiveTvScreen(
+    initial: LiveTab,
+    channelsVm: ChannelsVm,
+    guideVm: GuideVm,
+    recordingsVm: RecordingsVm,
+    onWatch: (String) -> Unit,
+    onPlayRecording: (String) -> Unit,
+) {
+    var tab by remember { mutableStateOf(initial) }
+    val pad = screenPad()
+    Column(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal = pad).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ScreenTitle("Live TV", Modifier.padding(end = 12.dp))
+            LiveTab.entries.forEach { t -> Chip(t.label, tab == t) { tab = t } }
+        }
+        Box(Modifier.weight(1f)) {
+            when (tab) {
+                LiveTab.Channels -> ChannelsTab(channelsVm, onWatch)
+                LiveTab.Guide -> GuideTab(guideVm, onWatch)
+                LiveTab.Recordings -> RecordingsTab(recordingsVm, onPlayRecording)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelLogo(c: Channel, modifier: Modifier = Modifier) {
+    val media = LocalMedia.current
+    val url = Urls.media(media.base, c.logo, media.token)
+    Box(modifier.clip(RoundedCornerShape(8.dp)).background(TColors.Surface2), contentAlignment = Alignment.Center) {
+        if (url != null) AsyncImage(url, null, Modifier.fillMaxSize().padding(4.dp))
+        else Text(c.number, color = TColors.Muted2, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun ChannelsTab(vm: ChannelsVm, onWatch: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = screenPad()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(vm.state is Load.Ok) { if (tv) runCatching { focus.requestFocus() } }
+    // keep now/next fresh while the list is open
+    LaunchedEffect(Unit) { while (true) { delay(60_000); vm.refresh() } }
+    LoadView(vm.state, vm::refresh) { list ->
+        if (list.isEmpty()) Text("No channels yet. Add a tuner on your server.", color = TColors.Muted, modifier = Modifier.padding(pad))
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list, key = { it.id }) { c ->
+                val now = System.currentTimeMillis()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).then(if (c.id == list.first().id) Modifier.focusRequester(focus) else Modifier)
+                            .tvClickable(12f, tv) { onWatch(c.id) }.clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChannelLogo(c, Modifier.size(if (tv) 52.dp else 56.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${c.number}  ${c.name}" + if (c.hd) "  HD" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            c.now?.let { n ->
+                                Text("Now: ${n.title}", fontSize = 13.sp, color = TColors.Muted2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                ProgressBar(GuideLayout.progress(n, now), Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(2.dp)), 3.dp)
+                            } ?: Text("No guide data", fontSize = 13.sp, color = TColors.Dim)
+                            c.next?.let { n -> Text("Next: ${n.title}  ${Iso.ms(n.start)?.let(::clock) ?: ""}", fontSize = 12.sp, color = TColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                    Text(if (c.favourite) "Fav" else "+Fav", color = if (c.favourite) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
+                        modifier = Modifier.tvClickable(999f, tv) { vm.toggleFavourite(c) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+// ---- guide grid ----
+
+private val LABEL_W = 112.dp
+private val ROW_H = 58.dp
+
+@Composable
+private fun GuideTab(vm: GuideVm, onWatch: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = screenPad()
+    var selected by remember { mutableStateOf<Pair<Channel, Programme>?>(null) }
+    selected?.let { (ch, p) -> ProgrammeDialog(ch, p, vm, onWatch) { selected = null } }
+    val chs = vm.channels
+    val g = vm.guide
+    when {
+        chs is Load.Err -> ErrorView(chs.message, vm::refresh)
+        g is Load.Err -> ErrorView(g.message, vm::refresh)
+        chs !is Load.Ok || g !is Load.Ok -> Spinner()
+        else -> {
+            val layout = vm.layout
+            val byChannel = remember(g.value) { g.value.channels.associate { it.channelId to it.programmes } }
+            val scroll = rememberScrollState()
+            val density = LocalDensity.current
+            val dpm = if (tv) 5f else 4f
+            val l = remember(layout, dpm) { GuideLayout(layout.startMs, layout.endMs, dpm) }
+            val now = System.currentTimeMillis()
+            LaunchedEffect(l) { l.nowX(now)?.let { x -> scroll.scrollTo(with(density) { (x - 20f).coerceAtLeast(0f).dp.roundToPx() }) } }
+            val first = remember { FocusRequester() }
+            LaunchedEffect(Unit) { if (tv) runCatching { first.requestFocus() } }
+            if (chs.value.isEmpty()) Text("No channels yet.", color = TColors.Muted, modifier = Modifier.padding(pad))
+            LazyColumn(Modifier.fillMaxSize().padding(start = pad.coerceAtMost(24.dp))) {
+                stickyHeader {
+                    Row(Modifier.background(TColors.Ground)) {
+                        Spacer(Modifier.width(LABEL_W))
+                        Box(Modifier.horizontalScroll(scroll).width(l.totalWidth.dp).height(28.dp)) {
+                            l.ticks().forEach { (t, x) -> Text(clock(t), color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.offset(x = x.dp).padding(start = 4.dp, top = 6.dp)) }
+                        }
+                    }
+                }
+                items(chs.value, key = { it.id }) { ch ->
+                    val cells = remember(byChannel[ch.id], l) { l.cells(byChannel[ch.id].orEmpty()) }
+                    Row(Modifier.fillMaxWidth().height(ROW_H).padding(vertical = 2.dp)) {
+                        Row(
+                            Modifier.width(LABEL_W - 4.dp).fillMaxHeight().tvClickable(8f, tv) { onWatch(ch.id) }.clip(RoundedCornerShape(8.dp)).background(TColors.Surface).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(ch.number, color = LocalAccent.current, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(ch.name, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        val accent = LocalAccent.current
+                        Box(
+                            Modifier.horizontalScroll(scroll).width(l.totalWidth.dp).fillMaxHeight().focusGroup().drawBehind {
+                                l.nowX(now)?.let { x -> val px = x.dp.toPx(); drawLine(accent, Offset(px, 0f), Offset(px, size.height), strokeWidth = 2.dp.toPx()) }
+                            },
+                        ) {
+                            cells.forEachIndexed { i, cell ->
+                                val p = cell.programme
+                                val airing = Iso.ms(p.start)?.let { it <= now } == true && Iso.ms(p.stop)?.let { it > now } == true
+                                Column(
+                                    Modifier.offset(x = cell.x.dp).width(cell.width.dp).fillMaxHeight()
+                                        .then(if (ch.id == chs.value.first().id && i == 0) Modifier.focusRequester(first) else Modifier)
+                                        .tvClickable(8f, tv) { selected = ch to p }
+                                        .clip(RoundedCornerShape(8.dp)).background(if (airing) accent.copy(alpha = 0.18f) else TColors.Surface2).padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text((if (p.recordingId != null) "REC  " else "") + p.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(span(p), fontSize = 11.sp, color = TColors.Muted, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgrammeDialog(ch: Channel, p: Programme, vm: GuideVm, onWatch: (String) -> Unit, onDismiss: () -> Unit) {
+    val now = System.currentTimeMillis()
+    val airing = Iso.ms(p.start)?.let { it <= now } == true && Iso.ms(p.stop)?.let { it > now } == true
+    TDialog(p.title, onDismiss) {
+        Text("${ch.number} ${ch.name}  ·  ${Iso.ms(p.start)?.let(::dayClock) ?: ""} - ${Iso.ms(p.stop)?.let(::clock) ?: ""}", color = TColors.Muted, fontSize = 13.sp)
+        listOfNotNull(p.episodeNum, p.subtitle).takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  "), color = TColors.Muted2, fontSize = 14.sp) }
+        p.description?.let { Text(it, color = TColors.Muted2, fontSize = 13.sp, maxLines = 6, overflow = TextOverflow.Ellipsis) }
+        p.recordingState?.let { Text("Recording: $it", color = LocalAccent.current, fontSize = 13.sp) }
+        vm.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TButton(if (airing) "Watch live" else "Watch channel", { onDismiss(); onWatch(ch.id) }, Modifier.focusRequester(first), primary = true)
+        }
+        if (p.recordingId == null && Iso.ms(p.stop)?.let { it > now } == true) Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TButton("Record", { vm.record(p, false) })
+            TButton("Record series", { vm.record(p, true) })
+        }
+        TButton("Close", onDismiss)
+    }
+}
+
+// ---- recordings ----
+
+@Composable
+private fun RecordingsTab(vm: RecordingsVm, onPlay: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = screenPad()
+    LoadView(vm.recordings, vm::refresh) { list ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (list.isEmpty()) item { Text("No recordings. Pick a programme in the guide and choose Record or Record series.", color = TColors.Muted) }
+            items(list, key = { it.id }) { r ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.weight(1f).then(if (r.state == "recorded" && r.titleId != null) Modifier.tvClickable(12f, tv) { onPlay(r.titleId) } else Modifier.focusable())
+                            .clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(listOfNotNull(r.title, r.episodeNum).joinToString("  "), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${r.channelName}  ·  ${Iso.ms(r.start)?.let(::dayClock) ?: ""}", color = TColors.Muted, fontSize = 12.sp)
+                        val stateColor = when (r.state) { "recording" -> Color(0xFFFF6B6B); "conflict", "failed" -> Color(0xFFFFB454); "recorded" -> LocalAccent.current; else -> TColors.Muted2 }
+                        Text(r.state.replaceFirstChar { it.uppercase() } + (r.detail?.let { " - $it" } ?: "") + if (r.state == "recorded" && r.titleId != null) "  ·  tap to play" else "", color = stateColor, fontSize = 12.sp)
+                    }
+                    Text(if (r.state == "recorded") "Delete" else "Cancel", color = TColors.Muted, fontSize = 12.sp,
+                        modifier = Modifier.tvClickable(999f, tv) { vm.delete(r) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
+                }
+            }
+            if (vm.rules.isNotEmpty()) {
+                item { Text("Series rules", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 12.dp)) }
+                items(vm.rules, key = { "rule-${it.id}" }) { r ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text((r.title ?: r.keyword ?: "Rule") + if (r.newOnly) "  (new only)" else "", Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(12.dp), fontSize = 14.sp)
+                        Text("Remove", color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.tvClickable(999f, tv) { vm.deleteRule(r) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- live player ----
+
+@Composable
+fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Unit) {
+    when (val s = vm.session) {
+        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { Spinner() }
+        is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(s.message, color = TColors.Muted2)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Try again", { vm.start(vm.channelId) }, primary = true); TButton("Back", onExit) }
+            }
+        }
+        is Load.Ok -> key(s.value.id) { LiveContent(vm, s.value, channels, onExit) }
+    }
+}
+
+@Composable
+private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: List<Channel>, onExit: () -> Unit) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val media = LocalMedia.current
+    val tv = LocalIsTv.current
+    DisposableEffect(Unit) {
+        val activity = context as? Activity
+        val ctl = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+        ctl?.hide(WindowInsetsCompat.Type.systemBars())
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false; ctl?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    val player = remember {
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
+            val uri = Urls.media(media.base, session.hlsUrl, media.token) ?: session.hlsUrl
+            setMediaItem(MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+            playWhenReady = true; prepare()
+        }
+    }
+    var error by remember { mutableStateOf<String?>(null) }
+    var buffering by remember { mutableStateOf(true) }
+    var overlay by remember { mutableStateOf(true) }
+    var last by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    DisposableEffect(player) {
+        val l = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
+            override fun onPlayerError(e: PlaybackException) { error = e.localizedMessage ?: "Playback failed" }
+        }
+        player.addListener(l)
+        onDispose { vm.stop(session.id); player.removeListener(l); player.release() }
+    }
+    LaunchedEffect(overlay, last) { if (overlay) { delay(5000); if (System.currentTimeMillis() - last >= 4900) overlay = false } }
+    val idx = channels.indexOfFirst { it.id == session.channel.id }
+    fun zap(d: Int) {
+        if (channels.isEmpty()) return
+        val n = channels[((if (idx < 0) 0 else idx) + d).mod(channels.size)]
+        vm.start(n.id)
+    }
+    val root = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { root.requestFocus() } }
+    BackHandler { if (overlay && tv) overlay = false else onExit() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            last = System.currentTimeMillis()
+            when (e.key) {
+                Key.ChannelUp, Key.DirectionUp -> { if (overlay || e.key == Key.ChannelUp) zap(-1) else overlay = true; true }
+                Key.ChannelDown, Key.DirectionDown -> { if (overlay || e.key == Key.ChannelDown) zap(1) else overlay = true; true }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { overlay = !overlay; true }
+                Key.MediaPlayPause -> { if (player.isPlaying) player.pause() else player.play(); true }
+                else -> false
+            }
+        }.androidTap { overlay = !overlay; last = System.currentTimeMillis() },
+    ) {
+        AndroidView(factory = { ctx -> PlayerView(ctx).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; this.player = player; isFocusable = false } }, modifier = Modifier.fillMaxSize())
+        if (buffering && error == null) Spinner()
+        error?.let { msg ->
+            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Can't play this channel", fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                Text(msg, color = TColors.Muted2, fontSize = 14.sp, maxLines = 4)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Retry", { vm.start(session.channel.id) }, primary = true); TButton("Back", onExit) }
+            }
+        }
+        if (overlay && error == null) {
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD000000)))).padding(horizontal = if (tv) 48.dp else 24.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("${session.channel.number}  ${session.channel.name}", fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                session.now?.let { Text("${it.title}  ·  ${span(it)}", fontSize = 15.sp) }
+                session.next?.let { Text("Next: ${it.title}  ${Iso.ms(it.start)?.let(::clock) ?: ""}", color = TColors.Muted2, fontSize = 13.sp) }
+                if (session.method == "transcode") Text("Transcoding", color = TColors.Dim, fontSize = 11.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TButton("Channel -", { zap(-1) }); TButton("Channel +", { zap(1) }); TButton("Back", onExit)
+                }
+                if (tv) Text("Up / Down changes channel", color = TColors.Dim, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+private fun Modifier.androidTap(onTap: () -> Unit): Modifier = this.pointerInput(Unit) { detectTapGestures { onTap() } }

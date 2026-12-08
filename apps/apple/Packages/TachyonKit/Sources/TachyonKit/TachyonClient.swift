@@ -210,6 +210,63 @@ public final class TachyonClient: @unchecked Sendable {
         try await send("POST", "/sessions/\(Self.segment(sessionId))/stop", body: try JSONEncoder().encode(ProgressBody(positionMs: positionMs, paused: nil)))
     }
 
+    // MARK: OpenSubtitles
+
+    public func subtitlesEnabled() async throws -> Bool {
+        let s: SubtitlesStatus = try await get("/subtitles/status")
+        return s.enabled
+    }
+
+    /// `GET /preferences`: the profile's preferred subtitle language, nil when unset.
+    public func preferredSubtitleLanguage() async throws -> String? {
+        let p: SubtitlePreferences = try await get("/preferences")
+        return p.subtitleLanguage
+    }
+
+    public func searchSubtitles(titleId: String, language: String) async throws -> [SubtitleHit] {
+        let r: SubtitleSearchResponse = try await get("/titles/\(Self.segment(titleId))/subtitles/search", query: ["lang": language])
+        return r.items
+    }
+
+    private struct SubtitleDownloadBody: Encodable {
+        let osFileId: Int
+        let language: String
+        let fileId: String?
+    }
+
+    @discardableResult
+    public func downloadSubtitle(titleId: String, osFileId: Int, language: String, fileId: String?) async throws -> SubtitleDownload {
+        try await post("/titles/\(Self.segment(titleId))/subtitles/download", body: SubtitleDownloadBody(osFileId: osFileId, language: language, fileId: fileId))
+    }
+
+    // MARK: Requests (Seerr)
+
+    public func requestsStatus() async throws -> RequestsStatus { try await get("/requests/status") }
+
+    public func requestSearch(_ q: String) async throws -> [RequestHit] {
+        let r: RequestSearchResponse = try await get("/requests/search", query: ["q": q])
+        return r.items
+    }
+
+    private struct CreateRequestBody: Encodable {
+        let mediaType: String
+        let tmdbId: Int
+    }
+
+    @discardableResult
+    public func createRequest(mediaType: String, tmdbId: Int) async throws -> CreatedRequest {
+        try await post("/requests", body: CreateRequestBody(mediaType: mediaType, tmdbId: tmdbId))
+    }
+
+    public func myRequests() async throws -> [MediaRequest] {
+        let r: MediaRequestsResponse = try await get("/requests")
+        return r.items
+    }
+
+    public func cancelRequest(id: String) async throws {
+        try await send("DELETE", "/requests/\(Self.segment(id))")
+    }
+
     static func segment(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
     }

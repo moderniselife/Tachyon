@@ -1,6 +1,7 @@
 package dev.tachyon.android.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -19,6 +20,10 @@ data class Settings(
     val accent: Long = ACCENTS[0],
     val user: User? = null,
     val profiles: List<Profile> = emptyList(),
+    /** Turn loud titles down to a common level (PlaySession.loudness). */
+    val evenOutVolume: Boolean = true,
+    /** Show the Google Cast button in the phone player. */
+    val showCast: Boolean = true,
 ) {
     val signedIn get() = !serverUrl.isNullOrBlank() && !token.isNullOrBlank()
     val profile get() = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull()
@@ -33,6 +38,8 @@ class SettingsStore(private val context: Context) {
         val accent = stringPreferencesKey("accent")
         val user = stringPreferencesKey("user")
         val profiles = stringPreferencesKey("profiles")
+        val evenOut = booleanPreferencesKey("even_out_volume")
+        val showCast = booleanPreferencesKey("show_cast")
     }
 
     val flow: Flow<Settings> = context.dataStore.data.map { p ->
@@ -43,6 +50,8 @@ class SettingsStore(private val context: Context) {
             accent = p[K.accent]?.toLongOrNull() ?: ACCENTS[0],
             user = p[K.user]?.let { runCatching { TachyonJson.decodeFromString(User.serializer(), it) }.getOrNull() },
             profiles = p[K.profiles]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(Profile.serializer()), it) }.getOrNull() }.orEmpty(),
+            evenOutVolume = p[K.evenOut] ?: true,
+            showCast = p[K.showCast] ?: true,
         )
     }
 
@@ -70,6 +79,8 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setProfile(id: String) = context.dataStore.edit { it[K.profile] = id }
     suspend fun setAccent(argb: Long) = context.dataStore.edit { it[K.accent] = argb.toString() }
+    suspend fun setEvenOutVolume(on: Boolean) = context.dataStore.edit { it[K.evenOut] = on }
+    suspend fun setShowCast(on: Boolean) = context.dataStore.edit { it[K.showCast] = on }
 
     suspend fun signOut() = context.dataStore.edit {
         it.remove(K.token); it.remove(K.profile); it.remove(K.user); it.remove(K.profiles)

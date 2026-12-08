@@ -284,6 +284,8 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         userRating = try c.decodeIfPresent(Int.self, forKey: .userRating)
         rating = try c.decodeIfPresent(Double.self, forKey: .rating)
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
+        chapters = ((try? c.decodeIfPresent([Chapter].self, forKey: .chapters)) ?? nil) ?? []
+        loudness = (try? c.decodeIfPresent(Loudness.self, forKey: .loudness)) ?? nil
     }
 
     public var id: String { card.id }
@@ -373,10 +375,14 @@ public struct PlaySession: Decodable, Hashable, Sendable {
     public let fileId: String?
     /// All versions of the title when there is more than one.
     public let versions: [Version]
+    /// Chapters of the file being played, in order.
+    public let chapters: [Chapter]
+    /// Measured loudness and the levelling gain, once the server has measured the file.
+    public let loudness: Loudness?
 
     private enum Keys: String, CodingKey {
         case id, title, url, mime, container, startMs, durationMs, ready, tracks, video, sourceLabel, next
-        case method, hlsUrl, subtitles, reasons, markers, trickplay, fileId, versions
+        case method, hlsUrl, subtitles, reasons, markers, trickplay, fileId, versions, chapters, loudness
     }
 
     public init(from decoder: Decoder) throws {

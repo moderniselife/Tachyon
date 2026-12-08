@@ -47,10 +47,19 @@ struct SearchView: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, Metrics.gutter)
                 } else if results.isEmpty && !searching {
-                    Text("No results for \u{201C}\(query)\u{201D}.")
-                        .bodyText(Metrics.pick(15, tv: 24))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, Metrics.gutter)
+                    VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 20)) {
+                        Text("No results for \u{201C}\(query)\u{201D}.")
+                            .bodyText(Metrics.pick(15, tv: 24))
+                            .foregroundStyle(Palette.muted)
+                        if app.requestsEnabled {
+                            NavigationLink(value: Route.requests(query.trimmingCharacters(in: .whitespacesAndNewlines))) {
+                                Label("Request it", systemImage: "tray.and.arrow.down")
+                            }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .accessibilityHint("Ask for this title through Seerr")
+                        }
+                    }
+                    .padding(.horizontal, Metrics.gutter)
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
                         ForEach(results) { item in

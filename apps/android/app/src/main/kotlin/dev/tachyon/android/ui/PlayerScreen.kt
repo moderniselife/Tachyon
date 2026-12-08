@@ -64,6 +64,7 @@ import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
 import dev.tachyon.android.util.Versions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit) {
@@ -83,7 +84,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val onSe
 
 private enum class Skip { None, Intro, Credits }
 
-private enum class Menu { None, Audio, Subs, Version }
+private enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit) {
@@ -129,6 +130,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 else if (session.mime.startsWith("video/")) setMimeType(session.mime)
             }.build()
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
+            volume = LoudnessLogic.factor(session.loudness, vm.evenOutVolume)
             playWhenReady = true
             prepare()
         }
@@ -147,8 +149,24 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var countdown by remember { mutableIntStateOf(-1) }
     var nextDismissed by remember { mutableStateOf(false) }
 
+    // ---- Google Cast (phone only, behind the "Show cast button" setting) ----
+    val castEnabled = vm.showCast
+    val cast = vm.cast
+    val scope = rememberCoroutineScope()
+    var castSession by remember { mutableStateOf<PlaySession?>(null) }
+    var castTracks by remember { mutableStateOf<List<CastLogic.TextTrack>>(emptyList()) }
+    var castActive by remember { mutableStateOf<Int?>(null) }
+    var castError by remember { mutableStateOf<String?>(null) }
+    var lastCastPos by remember { mutableLongStateOf(0L) }
+    val casting = castSession != null
+
+    fun curPos(): Long = if (castSession != null) lastCastPos else player.currentPosition
     fun poke() { lastInteraction = System.currentTimeMillis(); controls = true }
-    fun stopAndLeave(after: () -> Unit) { vm.stop(session.id, player.currentPosition); after() }
+    fun stopAndLeave(after: () -> Unit) { vm.stop(session.id, curPos()); after() }
+    fun seekTo(ms: Long) {
+        if (castSession != null) { cast.seek(ms); lastCastPos = ms } else player.seekTo(ms)
+        position = ms
+    }
 
     DisposableEffect(player) {
         val l = object : Player.Listener {
@@ -164,16 +182,75 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         player.addListener(l)
         onDispose {
             // Final position goes to the server even when the screen is torn down.
-            vm.stop(session.id, player.currentPosition)
+            val cs = castSession
+            if (cs != null) vm.stop(cs.id, lastCastPos)
+            vm.stop(session.id, if (cs != null) lastCastPos else player.currentPosition)
             player.removeListener(l)
             player.release()
+        }
+    }
+
+    DisposableEffect(castEnabled) {
+        if (castEnabled) cast.start()
+        onDispose { if (castEnabled) cast.stop(endSession = castSession != null) }
+    }
+
+    fun startCast() {
+        val origin = vm.serverUrl
+        if (CastLogic.isLocalOrigin(origin)) {
+            castError = "The Chromecast can't reach this server address. Use the server's network address instead of localhost."
+            cast.disconnect(); return
+        }
+        val pos = player.currentPosition
+        scope.launch {
+            try {
+                val cs = vm.castSession(pos, CastLogic.deviceSupportsUhd(cast.deviceModel))
+                val tracks = CastLogic.tracks(cs.subtitles, origin)
+                val poster = Urls.media(media.base, session.title.art.poster, media.token)
+                val ok = cast.load(CastLogic.source(cs, origin, media.token), tracks, emptyList(), titleHeading(session), titleSubheading(session), poster, pos)
+                if (ok) { player.pause(); lastCastPos = pos; castActive = null; castTracks = tracks; castSession = cs } else cast.disconnect()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                castError = e.message ?: "Could not start casting."
+                cast.disconnect()
+            }
+        }
+    }
+    fun endCast() {
+        val cs = castSession ?: return
+        val p = lastCastPos
+        castSession = null; castTracks = emptyList(); castActive = null
+        vm.stop(cs.id, p)
+        player.seekTo(p); position = p; player.play()
+    }
+    LaunchedEffect(cast.connected, castEnabled) {
+        if (!castEnabled) return@LaunchedEffect
+        if (cast.connected && castSession == null) startCast() else if (!cast.connected && castSession != null) endCast()
+    }
+
+    // a subtitle just downloaded: select it as soon as the restarted session exposes its tracks
+    LaunchedEffect(tracks) {
+        val want = vm.pendingSubtitle ?: return@LaunchedEffect
+        for (g in tracks.groups) {
+            if (g.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until g.length) {
+                if (g.getTrackFormat(i).id?.endsWith("sub-$want") == true) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                    vm.pendingSubtitle = null
+                    return@LaunchedEffect
+                }
+            }
         }
     }
 
     // position poll + auto-hide
     LaunchedEffect(player) {
         while (true) {
-            position = player.currentPosition
+            if (castSession != null) {
+                lastCastPos = cast.position; position = lastCastPos; playing = cast.playing; ended = cast.ended
+            } else position = player.currentPosition
             if (player.duration > 0) duration = player.duration
             if (controls && playing && menu == Menu.None && System.currentTimeMillis() - lastInteraction > 4000) controls = false
             delay(250)
@@ -183,11 +260,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     LaunchedEffect(player) {
         while (true) {
             delay(PlaybackLogic.PROGRESS_INTERVAL_MS)
-            vm.report(session.id, player.currentPosition, !player.isPlaying)
+            val cs = castSession
+            if (cs != null) vm.report(cs.id, lastCastPos, !cast.playing) else vm.report(session.id, player.currentPosition, !player.isPlaying)
         }
     }
     // pause also reports immediately so other devices see it
-    LaunchedEffect(playing) { if (!playing && position > 0 && !ended) vm.report(session.id, player.currentPosition, true) }
+    LaunchedEffect(playing) { if (!playing && position > 0 && !ended && castSession == null) vm.report(session.id, player.currentPosition, true) }
 
     val next = vm.nextCard
     val markers = session.markers
@@ -215,8 +293,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         runCatching { if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
     }
 
-    fun seekBy(d: Long) { player.seekTo(PlaybackLogic.seek(player.currentPosition, d, duration)); position = player.currentPosition; poke() }
-    fun togglePlay() { if (player.isPlaying) player.pause() else { if (ended) player.seekTo(0); player.play() }; poke() }
+    fun seekBy(d: Long) { seekTo(PlaybackLogic.seek(curPos(), d, duration)); poke() }
+    fun togglePlay() {
+        if (castSession != null) cast.togglePlay()
+        else if (player.isPlaying) player.pause() else { if (ended) player.seekTo(0); player.play() }
+        poke()
+    }
 
     BackHandler {
         when {
@@ -226,9 +308,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
     }
 
-    val title = session.title
-    val heading = if (title.isEpisode) (title.showTitle ?: title.title) else title.title
-    val subheading = if (title.isEpisode) listOfNotNull(title.code, title.title.takeIf { it != heading }).joinToString("  ") else null
+    val heading = titleHeading(session)
+    val subheading = titleSubheading(session)
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).focusable()
@@ -277,6 +358,18 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
 
+        castError?.let { msg ->
+            Text(
+                msg, color = TColors.Text, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp, start = 24.dp, end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xE6000000)).padding(12.dp)
+                    .pointerInput(Unit) { detectTapGestures { castError = null } },
+            )
+            LaunchedEffect(msg) { delay(6000); castError = null }
+        }
+        if (casting) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Casting to ${cast.deviceName ?: "your Chromecast"}", color = TColors.Muted2, fontFamily = SpaceGrotesk, fontSize = 18.sp)
+        }
+
         // ---- controls ----
         if (controls && error == null) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent, Color(0xCC000000)))))
@@ -290,15 +383,17 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 RoundControl("+10", { seekBy(10_000) }, 56.dp)
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (tv) 40.dp else 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Scrubber(position, duration, accent, session.trickplay, onSeek = { p -> player.seekTo(p); position = p; poke() }, onNudge = { d -> seekBy(d) })
+                Scrubber(position, duration, accent, session.trickplay, session.chapters, onSeek = { p -> seekTo(p); poke() }, onNudge = { d -> seekBy(d) })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("${Format.clock(position)} / ${Format.clock(duration)}", color = TColors.Muted2, fontSize = 13.sp)
                     Spacer(Modifier.weight(1f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (vm.hasPrevious) TButton("Previous", { stopAndLeave { vm.back() } })
-                        TButton("Audio", { menu = Menu.Audio; poke() })
+                        if (!casting) TButton("Audio", { menu = Menu.Audio; poke() })
                         TButton("Subtitles", { menu = Menu.Subs; poke() })
-                        if (session.versions.size > 1) TButton("Version", { menu = Menu.Version; poke() })
+                        if (session.chapters.size > 1) TButton("Chapters", { menu = Menu.Chapters; poke() })
+                        if (session.versions.size > 1 && !casting) TButton("Version", { menu = Menu.Version; poke() })
+                        if (castEnabled) TButton(if (casting) "Casting: ${cast.deviceName ?: "device"}" else "Cast", { menu = Menu.Cast; poke() }, selected = casting)
                         if (next != null) TButton("Next", { playNext() })
                     }
                 }
@@ -311,7 +406,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 if (skip == Skip.Intro) "Skip intro" else "Skip credits",
                 {
                     val target = if (skip == Skip.Intro) markers?.introEndMs else MarkerLogic.creditsSkipTarget(duration)
-                    if (target != null) { player.seekTo(target); position = target }
+                    if (target != null) seekTo(target)
                     poke()
                 },
                 Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).focusRequester(skipFocus),
@@ -336,9 +431,19 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
 
         // ---- track menus ----
-        if (menu != Menu.None) {
-            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId) {
-                if (menu == Menu.Subs) subtitleOptions(player, tracks, session, vm) else if (menu == Menu.Version) versionOptions(session, vm, position) else audioOptions(player, tracks, session, vm, position)
+        if (menu == Menu.Find) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
+                FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
+            }
+        } else if (menu != Menu.None) {
+            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled) {
+                when (menu) {
+                    Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm) { menu = Menu.Find }
+                    Menu.Version -> versionOptions(session, vm, position)
+                    Menu.Chapters -> chapterOptions(session.chapters, position) { seekTo(it) }
+                    Menu.Cast -> castOptions(cast)
+                    else -> audioOptions(player, tracks, session, vm, position)
+                }
             }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 Column(
@@ -346,7 +451,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
                     val first = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -383,7 +488,7 @@ private fun RoundControl(label: String, onClick: () -> Unit, size: androidx.comp
  * trickplay thumbnail for that time floats above the bar; the seek is committed when the scrub settles.
  */
 @Composable
-private fun Scrubber(position: Long, duration: Long, accent: Color, trick: TrickplayManifest?, onSeek: (Long) -> Unit, onNudge: (Long) -> Unit) {
+private fun Scrubber(position: Long, duration: Long, accent: Color, trick: TrickplayManifest?, chapters: List<Chapter>, onSeek: (Long) -> Unit, onNudge: (Long) -> Unit) {
     val tv = LocalIsTv.current
     var width by remember { mutableIntStateOf(1) }
     var focused by remember { mutableStateOf(false) }
@@ -421,6 +526,9 @@ private fun Scrubber(position: Long, duration: Long, accent: Color, trick: Trick
         val h = if (focused) 8.dp else 4.dp
         Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color(0x40FFFFFF)))
         Box(Modifier.fillMaxWidth(frac).height(h).clip(CircleShape).background(accent))
+        ChapterLogic.ticks(chapters, duration).forEach { t ->
+            Box(Modifier.offset { IntOffset((width * t).toInt() - 1, 0) }.width(2.dp).height(h + 4.dp).background(Color(0xCC000000)))
+        }
         val thumb = if (focused || scrubMs != null) 18.dp else 12.dp
         Box(Modifier.offset(x = with(density) { (width * frac).toDp() - thumb / 2 }).size(thumb).clip(CircleShape).background(TColors.Text))
         if (scrubMs != null) {
@@ -433,7 +541,7 @@ private fun Scrubber(position: Long, duration: Long, accent: Color, trick: Trick
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (trick != null && tile != null) TrickThumb(trick, tile, Modifier.size(previewW, previewH))
-                Text(Format.clock(scrubMs), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000)).padding(horizontal = 8.dp, vertical = 2.dp))
+                Text(listOfNotNull(ChapterLogic.labelAt(chapters, scrubMs), Format.clock(scrubMs)).joinToString(" \u00b7 "), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000)).padding(horizontal = 8.dp, vertical = 2.dp))
             }
         }
     }
@@ -468,7 +576,7 @@ private fun trackLabel(t: PlayTrack, fallback: String): String =
     TrackLabels.label(t.language, t.title, null, null, fallback).let { l -> if (t.codec.isNotBlank()) "$l · ${t.codec.uppercase()}" else l }
 
 /** Subtitles: Off, every text track ExoPlayer exposes (sideloaded WebVTT and embedded), then image tracks that need burn-in. */
-private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm): List<MenuOption> {
+private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, onFind: () -> Unit): List<MenuOption> {
     val out = mutableListOf<MenuOption>()
     var anySelected = false
     val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -497,8 +605,33 @@ private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySess
             vm.reload(subtitleIndex = t.index, startMs = player.currentPosition)
         }
     }
+    if (vm.subtitlesEnabled) out += MenuOption("Find subtitles\u2026", false, onFind)
     return out
 }
+
+private fun titleHeading(session: PlaySession): String = session.title.let { if (it.isEpisode) (it.showTitle ?: it.title) else it.title }
+
+private fun titleSubheading(session: PlaySession): String? = session.title.let { t ->
+    if (t.isEpisode) listOfNotNull(t.code, t.title.takeIf { it != titleHeading(session) }).joinToString("  ") else null
+}
+
+/** Chapters, each with its start time; the one playing is marked. Choosing one seeks there. */
+private fun chapterOptions(chapters: List<Chapter>, position: Long, seek: (Long) -> Unit): List<MenuOption> {
+    val now = ChapterLogic.at(chapters, position)
+    return chapters.mapIndexed { i, c -> MenuOption("${ChapterLogic.name(c, i)} \u00b7 ${Format.clock(c.startMs)}", i == now) { seek(c.startMs) } }
+}
+
+private fun castOptions(cast: dev.tachyon.android.cast.CastController): List<MenuOption> = buildList {
+    if (!cast.available) { add(MenuOption("Google Cast isn't available on this device", false) { }); return@buildList }
+    cast.routes.forEach { r -> add(MenuOption(r.name, cast.connected && cast.deviceName == r.name) { cast.selectRoute(r.id) }) }
+    if (cast.routes.isEmpty() && !cast.connected) add(MenuOption("Looking for devices on your network\u2026", false) { })
+    if (cast.connected) add(MenuOption("Stop casting", false) { cast.disconnect() })
+}
+
+/** Subtitles on the receiver: Off plus every WebVTT track of the cast session. */
+private fun castSubtitleOptions(tracks: List<CastLogic.TextTrack>, active: Int?, cast: dev.tachyon.android.cast.CastController, set: (Int?) -> Unit): List<MenuOption> =
+    listOf(MenuOption("Off", active == null) { cast.setActiveTracks(emptyList()); set(null) }) +
+        tracks.map { t -> MenuOption(t.name, active == t.trackId) { cast.setActiveTracks(listOf(t.trackId)); set(t.trackId) } }
 
 /** Audio: the file's tracks from the server (switching needs a new play call with audioIndex), else ExoPlayer's own. */
 private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import AVKit
 import TachyonKit
 
 /// iPhone and iPad player: AVPlayerLayer with a custom controls overlay.
@@ -13,6 +14,7 @@ struct PlayerScreen: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
+    @State private var showFind = false
 
     var body: some View {
         ZStack {
@@ -55,6 +57,13 @@ struct PlayerScreen: View {
         .onDisappear {
             hideTask?.cancel()
             controller.stop()
+        }
+        .sheet(isPresented: $showFind) {
+            FindSubtitlesView(controller: controller) { showFind = false }
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+                .presentationDetents([.medium, .large])
         }
     }
 
@@ -123,7 +132,23 @@ struct PlayerScreen: View {
                 }
                 .accessibilityLabel("Audio track")
             }
-            if !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty {
+            if controller.chapters.count > 1 {
+                Menu {
+                    let now = ChapterLogic.index(at: Int(controller.currentSeconds * 1000), in: controller.chapters)
+                    ForEach(Array(controller.chapters.enumerated()), id: \.offset) { i, c in
+                        Button {
+                            controller.seek(toSeconds: Double(c.startMs) / 1000)
+                            scheduleHide()
+                        } label: {
+                            Label("\(ChapterLogic.name(c, index: i)) \u{00B7} \(Format.timecode(ms: c.startMs))", systemImage: now == i ? "checkmark" : "")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "list.bullet.rectangle").frame(width: 44, height: 44).foregroundStyle(.white)
+                }
+                .accessibilityLabel("Chapters")
+            }
+            if !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty || controller.subtitlesEnabled {
                 Menu {
                     Button {
                         controller.selectSubtitle(nil)
@@ -148,10 +173,23 @@ struct PlayerScreen: View {
                             }
                         }
                     }
+                    if controller.subtitlesEnabled {
+                        Divider()
+                        Button {
+                            showFind = true
+                        } label: {
+                            Label("Find subtitles\u{2026}", systemImage: "magnifyingglass")
+                        }
+                    }
                 } label: {
                     Image(systemName: "captions.bubble").frame(width: 44, height: 44).foregroundStyle(.white)
                 }
                 .accessibilityLabel("Subtitles")
+            }
+            if app.showCastButton {
+                AirPlayButton()
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("AirPlay")
             }
         }
     }
@@ -192,9 +230,22 @@ struct PlayerScreen: View {
     private var scrubber: some View {
         let duration = max(controller.durationSeconds, 1)
         return VStack(spacing: 2) {
-            if scrubbing, let manifest = controller.trickplay {
-                TrickplayPreview(manifest: manifest, positionMs: Int(scrubValue * 1000))
-                    .padding(.bottom, 6)
+            if scrubbing {
+                let ms = Int(scrubValue * 1000)
+                let chapter = ChapterLogic.label(at: ms, in: controller.chapters)
+                if let manifest = controller.trickplay {
+                    TrickplayPreview(manifest: manifest, positionMs: ms, chapter: chapter)
+                        .padding(.bottom, 6)
+                } else {
+                    Text([chapter, Format.timecode(ms: ms)].compactMap { $0 }.joined(separator: " \u{00B7} "))
+                        .bodyText(12, weight: 600, style: .caption1)
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.6), in: Capsule())
+                        .padding(.bottom, 6)
+                }
             }
             Slider(
                 value: Binding(
@@ -211,6 +262,7 @@ struct PlayerScreen: View {
                 }
             )
             .tint(app.accentColor)
+            .overlay { chapterTicks(duration: duration) }
             .accessibilityLabel("Playback position")
             .accessibilityValue("\(Format.timecode(ms: Int(controller.currentSeconds * 1000))) of \(Format.timecode(ms: Int(duration * 1000)))")
             HStack {
@@ -223,6 +275,22 @@ struct PlayerScreen: View {
             .monospacedDigit()
             .accessibilityHidden(true)
         }
+    }
+
+    /// Chapter starts as thin marks over the slider track (the track is inset by about the thumb radius).
+    private func chapterTicks(duration: Double) -> some View {
+        GeometryReader { geo in
+            let inset: CGFloat = 14
+            let width = max(0, geo.size.width - inset * 2)
+            ForEach(Array(ChapterLogic.ticks(controller.chapters, durationMs: Int(duration * 1000)).enumerated()), id: \.offset) { _, t in
+                Rectangle()
+                    .fill(Color.black.opacity(0.7))
+                    .frame(width: 2, height: 8)
+                    .position(x: inset + width * CGFloat(t), y: geo.size.height / 2)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var skipButton: some View {
@@ -290,6 +358,19 @@ struct PlayerScreen: View {
     }
 }
 
+/// AirPlay route picker (the system button); the player allows external playback.
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .white
+        v.activeTintColor = .white
+        v.prioritizesVideoDevices = true
+        return v
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
 final class PlayerUIView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -317,6 +398,7 @@ struct TrickplayPreview: View {
     @Environment(AppModel.self) private var app
     let manifest: TrickplayManifest
     let positionMs: Int
+    var chapter: String?
     @State private var sheets: [Int: UIImage] = [:]
 
     var body: some View {
@@ -331,7 +413,9 @@ struct TrickplayPreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
         .overlay(alignment: .bottom) {
-            Text(Format.timecode(ms: positionMs))
+            Text([chapter, Format.timecode(ms: positionMs)].compactMap { $0 }.joined(separator: " \u{00B7} "))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .bodyText(11, weight: 600, style: .caption2)
                 .monospacedDigit()
                 .foregroundStyle(.white)

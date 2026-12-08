@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /** Manual DI: one store, one API client, one settings snapshot. */
-class AppContainer(context: Context) {
+class AppContainer(private val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val store = SettingsStore(context)
 
@@ -40,6 +40,9 @@ class AppContainer(context: Context) {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
         dev.tachyon.android.data.Capabilities.detect(dm.getDisplay(android.view.Display.DEFAULT_DISPLAY))
     }
+
+    /** Google Cast sender (phones only); initialised on first use. */
+    val cast by lazy { dev.tachyon.android.cast.CastController(context.applicationContext) }
 
     val isTv: Boolean = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
         ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||

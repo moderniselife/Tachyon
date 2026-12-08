@@ -53,6 +53,12 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
             }
         }
         item {
+            Group("Playback") {
+                ToggleRow("Even out volume", "Turn loud titles down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
+                if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)
+            }
+        }
+        item {
             Group("Account") {
                 Text("${settings.user?.name ?: "Signed in"}  ·  profile ${settings.profile?.name ?: "-"}", color = TColors.Muted2)
                 Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -127,5 +133,17 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     ) {
         Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
         content()
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, hint: String, on: Boolean, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().focusGroup(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, fontWeight = FontWeight.SemiBold)
+            Text(hint, color = TColors.Muted2, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        TButton(if (on) "On" else "Off", { set(!on) }, selected = on)
     }
 }

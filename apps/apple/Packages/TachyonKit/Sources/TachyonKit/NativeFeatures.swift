@@ -1,0 +1,347 @@
+import Foundation
+
+// MARK: - Chapters and loudness (PlaySession.chapters / PlaySession.loudness)
+
+public struct Chapter: Decodable, Hashable, Sendable {
+    public let startMs: Int
+    public let endMs: Int?
+    public let title: String?
+
+    public init(startMs: Int, endMs: Int? = nil, title: String? = nil) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.title = title
+    }
+}
+
+public struct Loudness: Decodable, Hashable, Sendable {
+    public let integratedLufs: Double
+    public let truePeakDb: Double
+    public let gainDb: Double
+
+    public init(integratedLufs: Double, truePeakDb: Double, gainDb: Double) {
+        self.integratedLufs = integratedLufs
+        self.truePeakDb = truePeakDb
+        self.gainDb = gainDb
+    }
+}
+
+/// Same rules as web/src/lib/chapters.ts.
+public enum ChapterLogic {
+    /// Index of the chapter playing at `ms`, or nil.
+    public static func index(at ms: Int, in chapters: [Chapter]) -> Int? {
+        for i in chapters.indices.reversed() where chapters[i].startMs <= ms { return i }
+        return nil
+    }
+
+    /// A chapter's name, numbered when it has none.
+    public static func name(_ c: Chapter, index i: Int) -> String {
+        let t = (c.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "Chapter \(i + 1)" : t
+    }
+
+    /// Name of the chapter at `ms` for the scrub tooltip, or nil without chapters.
+    public static func label(at ms: Int, in chapters: [Chapter]) -> String? {
+        guard let i = index(at: ms, in: chapters) else { return nil }
+        return name(chapters[i], index: i)
+    }
+
+    /// Tick positions (0...1 of the duration) for chapter starts, skipping the first at 0.
+    public static func ticks(_ chapters: [Chapter], durationMs: Int) -> [Double] {
+        guard !chapters.isEmpty, durationMs > 0 else { return [] }
+        return chapters.map { Double($0.startMs) / Double(durationMs) }.filter { $0 > 0.005 && $0 < 0.995 }
+    }
+}
+
+/// The volume factor (0...1) that levels a title: loud titles are turned down, quiet ones are left alone.
+public enum LoudnessLogic {
+    public static func factor(_ l: Loudness?, enabled: Bool) -> Float {
+        guard enabled, let l, l.gainDb < 0 else { return 1 }
+        return Float(min(1, max(0.05, pow(10, l.gainDb / 20))))
+    }
+}
+
+// MARK: - OpenSubtitles
+
+public struct SubtitleHit: Decodable, Hashable, Identifiable, Sendable {
+    public let osFileId: Int
+    public let language: String
+    public let release: String
+    public let downloads: Int
+    public let hearingImpaired: Bool
+    public let machineTranslated: Bool
+    public let aiTranslated: Bool
+    public let trusted: Bool
+    public let fps: Double?
+
+    public var id: Int { osFileId }
+
+    public init(osFileId: Int, language: String = "", release: String = "", downloads: Int = 0, hearingImpaired: Bool = false,
+                machineTranslated: Bool = false, aiTranslated: Bool = false, trusted: Bool = false, fps: Double? = nil) {
+        self.osFileId = osFileId
+        self.language = language
+        self.release = release
+        self.downloads = downloads
+        self.hearingImpaired = hearingImpaired
+        self.machineTranslated = machineTranslated
+        self.aiTranslated = aiTranslated
+        self.trusted = trusted
+        self.fps = fps
+    }
+
+    private enum Keys: String, CodingKey {
+        case osFileId, language, release, downloads, hearingImpaired, machineTranslated, aiTranslated, trusted, fps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        osFileId = try c.decode(Int.self, forKey: .osFileId)
+        language = try c.decodeIfPresent(String.self, forKey: .language) ?? ""
+        release = try c.decodeIfPresent(String.self, forKey: .release) ?? ""
+        downloads = try c.decodeIfPresent(Int.self, forKey: .downloads) ?? 0
+        hearingImpaired = try c.decodeIfPresent(Bool.self, forKey: .hearingImpaired) ?? false
+        machineTranslated = try c.decodeIfPresent(Bool.self, forKey: .machineTranslated) ?? false
+        aiTranslated = try c.decodeIfPresent(Bool.self, forKey: .aiTranslated) ?? false
+        trusted = try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? false
+        fps = try c.decodeIfPresent(Double.self, forKey: .fps)
+    }
+}
+
+public struct SubtitleSearchResponse: Decodable, Sendable {
+    public let items: [SubtitleHit]
+}
+
+public struct SubtitlesStatus: Decodable, Sendable {
+    public let enabled: Bool
+}
+
+public struct SubtitlePreferences: Decodable, Sendable {
+    public let subtitleLanguage: String?
+}
+
+/// `POST /titles/{id}/subtitles/download` result.
+public struct SubtitleDownload: Decodable, Sendable {
+    public let remaining: Int?
+
+    private enum Keys: String, CodingKey { case remaining }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        remaining = try? c.decodeIfPresent(Int.self, forKey: .remaining)
+    }
+}
+
+/// Same rules as web/src/lib/subtitles.ts.
+public enum SubtitleLogic {
+    public static let languages: [(code: String, name: String)] = [
+        ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("it", "Italian"), ("pt", "Portuguese"),
+        ("nl", "Dutch"), ("sv", "Swedish"), ("ru", "Russian"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"),
+    ]
+
+    /// The language to search first: the profile's preferred subtitle language, else the device language, else English.
+    public static func defaultLanguage(preferred: String?, device: String?) -> String {
+        let p = (preferred ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !p.isEmpty { return p }
+        var d = (device ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cut = d.firstIndex(where: { $0 == "-" || $0 == "_" }) { d = String(d[d.startIndex..<cut]) }
+        return (2...3).contains(d.count) ? d : "en"
+    }
+
+    /// The language list with `code` first when it is not one of the usual ones.
+    public static func options(including code: String) -> [(code: String, name: String)] {
+        if languages.contains(where: { $0.code == code }) { return languages }
+        var out: [(code: String, name: String)] = [(code: code, name: code.uppercased())]
+        out.append(contentsOf: languages)
+        return out
+    }
+
+    public static func languageName(_ code: String) -> String {
+        languages.first(where: { $0.code == code })?.name ?? code.uppercased()
+    }
+
+    /// Badges for a result, trusted first; machine and AI translations are flagged.
+    public static func badges(_ h: SubtitleHit) -> [String] {
+        var out: [String] = []
+        if h.trusted { out.append("Trusted uploader") }
+        if h.hearingImpaired { out.append("Hearing impaired") }
+        if h.machineTranslated { out.append("Machine translated") }
+        if h.aiTranslated { out.append("AI translated") }
+        return out
+    }
+
+    public static func title(_ h: SubtitleHit) -> String {
+        let t = h.release.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "Unnamed release" : t
+    }
+
+    /// `1 download`, `12,400 downloads`, with the frame rate when the uploader gave one.
+    public static func meta(_ h: SubtitleHit) -> String {
+        let digits = String(h.downloads)
+        var grouped = ""
+        for (i, ch) in digits.reversed().enumerated() {
+            if i > 0, i % 3 == 0 { grouped.append(",") }
+            grouped.append(ch)
+        }
+        let count = "\(String(grouped.reversed())) download\(h.downloads == 1 ? "" : "s")"
+        guard let fps = h.fps, fps > 0 else { return count }
+        var s = String(format: "%.3f", fps)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return "\(count) \u{00B7} \(s) fps"
+    }
+
+    /// OpenSubtitles tracks the server adds to a session: index from 2000, title `OS <release>`.
+    public static func isOpenSubtitlesTrack(_ t: SubtitleTrack) -> Bool {
+        (t.index ?? 0) >= 2000 && (t.title ?? "").hasPrefix("OS ")
+    }
+
+    /// The track a download added: an OpenSubtitles track not in the session before (the newest, if several).
+    public static func pickDownloaded(before: [Int], after: [SubtitleTrack]) -> SubtitleTrack? {
+        let known = Set(before)
+        return after.last(where: { isOpenSubtitlesTrack($0) && !known.contains($0.index ?? -1) })
+    }
+
+    /// Text for a failed search or download. A 503 is the day's download quota running out.
+    public static func errorMessage(_ error: Error) -> String {
+        if let e = error as? ApiError {
+            if e.status == 503 { return e.message.isEmpty ? "The daily OpenSubtitles download limit is used up. Try again tomorrow." : e.message }
+            if e.status == 404 { return "Subtitle search is not set up on this server." }
+        }
+        return error.localizedDescription
+    }
+}
+
+// MARK: - Requests (Seerr)
+
+public struct RequestsStatus: Decodable, Hashable, Sendable {
+    public let enabled: Bool
+    public let canRequest: Bool
+
+    public init(enabled: Bool, canRequest: Bool) {
+        self.enabled = enabled
+        self.canRequest = canRequest
+    }
+
+    public static let disabled = RequestsStatus(enabled: false, canRequest: false)
+}
+
+public struct RequestHit: Decodable, Hashable, Identifiable, Sendable {
+    /// "movie" or "tv".
+    public let mediaType: String
+    public let tmdbId: Int
+    public let title: String
+    public let year: Int?
+    public let overview: String?
+    public let poster: String?
+    /// Seerr's view: none, pending, processing, partial, available.
+    public let status: String
+    /// Set when this library already has the title.
+    public let titleId: String?
+
+    public var id: String { "\(mediaType)-\(tmdbId)" }
+
+    public init(mediaType: String, tmdbId: Int, title: String, year: Int? = nil, overview: String? = nil, poster: String? = nil, status: String = "none", titleId: String? = nil) {
+        self.mediaType = mediaType
+        self.tmdbId = tmdbId
+        self.title = title
+        self.year = year
+        self.overview = overview
+        self.poster = poster
+        self.status = status
+        self.titleId = titleId
+    }
+
+    private enum Keys: String, CodingKey { case mediaType, tmdbId, title, year, overview, poster, status, titleId }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType) ?? "movie"
+        tmdbId = try c.decode(Int.self, forKey: .tmdbId)
+        title = try c.decode(String.self, forKey: .title)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        poster = try c.decodeIfPresent(String.self, forKey: .poster)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "none"
+        titleId = try c.decodeIfPresent(String.self, forKey: .titleId)
+    }
+}
+
+public struct RequestSearchResponse: Decodable, Sendable {
+    public let items: [RequestHit]
+}
+
+public struct MediaRequest: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let user: String
+    public let mediaType: String
+    public let tmdbId: Int
+    public let title: String
+    public let year: Int?
+    public let poster: String?
+    public let seasons: [Int]?
+    /// pending, approved, declined, failed, available.
+    public let status: String
+    public let createdAt: String
+    public let titleId: String?
+
+    private enum Keys: String, CodingKey { case id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType) ?? "movie"
+        tmdbId = try c.decodeIfPresent(Int.self, forKey: .tmdbId) ?? 0
+        title = try c.decode(String.self, forKey: .title)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        poster = try c.decodeIfPresent(String.self, forKey: .poster)
+        seasons = try c.decodeIfPresent([Int].self, forKey: .seasons)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        titleId = try c.decodeIfPresent(String.self, forKey: .titleId)
+    }
+}
+
+public struct MediaRequestsResponse: Decodable, Sendable {
+    public let items: [MediaRequest]
+}
+
+public struct CreatedRequest: Decodable, Sendable {
+    public let id: String
+    public let title: String
+    public let status: String
+}
+
+public enum RequestLogic {
+    /// Labels for Seerr's status (search hits) and the request status (your requests).
+    public static func statusLabel(_ status: String) -> String {
+        switch status {
+        case "none": return "Not requested"
+        case "pending": return "Requested"
+        case "processing": return "Downloading"
+        case "partial": return "Partly available"
+        case "available": return "Available"
+        case "approved": return "Approved"
+        case "declined": return "Declined"
+        case "failed": return "Failed"
+        default: return status.prefix(1).uppercased() + String(status.dropFirst())
+        }
+    }
+
+    public static func kindLabel(_ mediaType: String) -> String { mediaType == "tv" ? "Series" : "Film" }
+
+    /// `2019 · Series`
+    public static func meta(year: Int?, mediaType: String) -> String {
+        ((year.map { [String($0)] } ?? []) + [kindLabel(mediaType)]).joined(separator: " \u{00B7} ")
+    }
+
+    /// Whether a search hit can still be requested by this profile.
+    public static func canRequest(_ h: RequestHit, allowed: Bool) -> Bool {
+        allowed && h.titleId == nil && h.status == "none"
+    }
+
+    public static func requestLabel(_ h: RequestHit) -> String { h.mediaType == "tv" ? "Request all seasons" : "Request" }
+
+    /// The Requests section exists only when the server says it is on.
+    public static func visible(_ s: RequestsStatus?) -> Bool { s?.enabled == true }
+}

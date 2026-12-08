@@ -128,6 +128,20 @@ class ApiClient(
     suspend fun setWatched(id: String, watched: Boolean) =
         if (watched) postUnit("/titles/$id/watched") else call("DELETE", "/titles/$id/watched") { }
 
+    // ---- OpenSubtitles, preferences, requests ----
+    suspend fun subtitlesStatus() = get("/subtitles/status", SubtitlesStatus.serializer()).enabled
+    suspend fun preferences() = get("/preferences", Preferences.serializer())
+    suspend fun searchSubtitles(titleId: String, lang: String) =
+        get("/titles/$titleId/subtitles/search", SubtitleHits.serializer(), mapOf("lang" to lang)).items
+    suspend fun downloadSubtitle(titleId: String, osFileId: Long, language: String, fileId: String?) =
+        post("/titles/$titleId/subtitles/download", SubtitleDownload.serializer(), json.encodeToString(SubtitleDownloadBody.serializer(), SubtitleDownloadBody(osFileId, language, fileId)))
+    suspend fun requestsStatus() = get("/requests/status", RequestsStatus.serializer())
+    suspend fun requestSearch(q: String) = get("/requests/search", RequestHits.serializer(), mapOf("q" to q)).items
+    suspend fun createRequest(mediaType: String, tmdbId: Long) =
+        post("/requests", CreatedRequest.serializer(), json.encodeToString(CreateRequestBody.serializer(), CreateRequestBody(mediaType, tmdbId)))
+    suspend fun myRequests() = get("/requests", MediaRequests.serializer()).items
+    suspend fun cancelRequest(id: String) = call("DELETE", "/requests/$id") { }
+
     // ---- watchlist, favourites, collections, playlists, queues ----
     suspend fun marks() = get("/marks", Marks.serializer())
     suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))

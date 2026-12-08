@@ -66,6 +66,8 @@ private object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val REQUESTS = "requests"
+    const val REQUESTS_ROUTE = "requests?q={q}"
     const val PROFILES = "profiles"
     const val MORE = "more"
     const val WATCHLIST = "watchlist"
@@ -123,7 +125,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
     key(settings.profileId) {
         val featuresVm: FeaturesVm = viewModel(key = "features-${settings.profileId}", factory = VmFactory { FeaturesVm(app) })
         val libs = (featuresVm.libraries as? Load.Ok)?.value.orEmpty()
-        val features = Features(libs, featuresVm.liveEnabled)
+        val features = Features(libs, featuresVm.liveEnabled, featuresVm.requestsEnabled)
         val me: ProfilesVm = viewModel(factory = VmFactory { ProfilesVm(app) })
         LaunchedEffect(settings.token) { me.refresh() }
 
@@ -171,7 +173,12 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             }
             composable(Routes.SEARCH) {
                 val vm: SearchVm = viewModel(factory = VmFactory { SearchVm(app) })
-                shell(Routes.SEARCH) { _ -> SearchScreen(vm, open) }
+                shell(Routes.SEARCH) { _ -> SearchScreen(vm, open, if (features.requestsEnabled) ({ q -> nav.navigate("${Routes.REQUESTS}?q=" + android.net.Uri.encode(q)) }) else null) }
+            }
+            composable(Routes.REQUESTS_ROUTE, listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                val q = e.arguments?.getString("q").orEmpty()
+                val vm: RequestsVm = viewModel(key = "requests-$q", factory = VmFactory { RequestsVm(app, q) })
+                shell(Routes.REQUESTS) { _ -> RequestsScreen(vm) { nav.navigate(Routes.title(it)) } }
             }
             composable(Routes.MORE) { shell(Routes.MORE) { header -> MoreScreen(features, header) { nav.navigate(it) } } }
             composable(Routes.SETTINGS) {
@@ -316,7 +323,7 @@ private fun BackedScreen(hub: dev.tachyon.android.audio.AudioHub, nav: NavHostCo
 }
 
 /** What the server offers; navigation entries come from this. */
-data class Features(val libraries: List<Library>, val liveEnabled: Boolean) {
+data class Features(val libraries: List<Library>, val liveEnabled: Boolean, val requestsEnabled: Boolean = false) {
     val video get() = libraries.filter { it.kind in VIDEO_KINDS }
     val music get() = libraries.filter { it.kind == "music" }
     val photos get() = libraries.filter { it.kind == "photos" }
@@ -336,6 +343,7 @@ private fun tvItems(f: Features): List<NavItem> = buildList {
     f.photos.forEach { l -> add(NavItem(l.name, Routes.photos(l.id)) { r -> r == Routes.photos(l.id) }) }
     f.books.forEach { l -> add(NavItem(l.name, Routes.books(l.id)) { r -> r == Routes.books(l.id) }) }
     add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
+    if (f.requestsEnabled) add(NavItem("Requests", Routes.REQUESTS) { it == Routes.REQUESTS })
     add(NavItem("Settings", Routes.SETTINGS) { it == Routes.SETTINGS })
 }
 
@@ -388,7 +396,7 @@ private fun Shell(
             MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
             val accent = LocalAccent.current
             val firstVideo = features.video.firstOrNull()
-            val moreRoutes = setOf(Routes.MORE, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS)
+            val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS)
             val bar = buildList {
                 add(Triple("Home", Routes.HOME, current == Routes.HOME))
                 if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
@@ -424,6 +432,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, go: (String)
         f.music.drop(1).forEach { add(it.name to Routes.music(it.id)) }
         f.photos.forEach { add(it.name to Routes.photos(it.id)) }
         f.books.forEach { add(it.name to Routes.books(it.id)) }
+        if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
         add("Settings" to Routes.SETTINGS)
     }
     androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

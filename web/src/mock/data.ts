@@ -1,4 +1,4 @@
-import type { Art, Badge, EpisodeCard, Hero, HomeData, Library, PlaySession, ServerStatus, TitleCard, TitleDetail } from '../api/types';
+import type { Art, Badge, ClientProfile, EpisodeCard, Hero, HomeData, Library, PlayMethod, PlayRequest, PlaySession, ServerStatus, TitleCard, TitleDetail } from '../api/types';
 
 type LibId = 'shows' | 'movies' | 'anime';
 
@@ -416,7 +416,22 @@ export function mediaUrl(): string {
 const sessions = new Map<string, { titleId: string; def: Def; s: number; e: number; movie: boolean }>();
 let sessionSeq = 1;
 
-export function play(id: string): PlaySession | null {
+/** What the mock says about how a title would play for a client profile (the file is always HEVC + AC-3/AAC in MKV). */
+export function mockDecision(profile: ClientProfile | undefined, audioIndex?: number, subtitleIndex?: number): { method: PlayMethod; reasons: string[] } {
+  if (!profile) return { method: 'direct', reasons: [] };
+  const has = (list: string[], v: string) => list.length === 0 || list.includes(v);
+  const hard: string[] = [];
+  const soft: string[] = [];
+  if (!has(profile.videoCodecs, 'hevc')) hard.push('video codec hevc is not supported by the client');
+  if (subtitleIndex === 6 && !profile.subtitles.includes('pgs')) hard.push('PGS subtitles must be burned in');
+  if (!has(profile.containers, 'mkv')) soft.push('container mkv is not supported by the client');
+  if (audioIndex !== undefined && audioIndex !== 1) soft.push(`audio track ${audioIndex} selected`);
+  if (hard.length) return { method: 'transcode', reasons: [...hard, ...soft] };
+  if (soft.length) return { method: 'remux', reasons: soft };
+  return { method: 'direct', reasons: [] };
+}
+
+export function play(id: string, req?: PlayRequest): PlaySession | null {
   let def: Def | undefined;
   let s = 1;
   let e = 1;
@@ -441,8 +456,10 @@ export function play(id: string): PlaySession | null {
   const nxt = movie ? null : advance(def, s, e);
   const anime = def.lib === 'anime';
   const title = movie ? card(def) : epCard(def, s, e);
+  const decision = mockDecision(req?.profile, req?.audioIndex, req?.subtitleIndex);
+  const vtt = (text: string) => `data:text/vtt;charset=utf-8,${encodeURIComponent(`WEBVTT\n\n00:00:01.000 --> 00:00:30.000\n${text}\n`)}`;
   return {
-    id: sid, title, url: mediaUrl(), mime: 'video/mp4', container: 'mp4', startMs, durationMs,
+    id: sid, title, url: mediaUrl(), mime: 'video/mp4', container: 'mp4', startMs: req?.startMs ?? startMs, durationMs,
     ready: movie ? true : (title as EpisodeCard).ready,
     tracks: [
       { index: 0, type: 'video', codec: 'hevc', language: null, title: null, default: true },
@@ -451,10 +468,22 @@ export function play(id: string): PlaySession | null {
       { index: 3, type: 'subtitle', codec: 'subrip', language: 'eng', title: 'English', default: anime },
       { index: 4, type: 'subtitle', codec: 'ass', language: 'eng', title: 'English (signs & songs)', default: false },
       { index: 5, type: 'subtitle', codec: 'subrip', language: 'spa', title: 'Spanish', default: false },
+      { index: 6, type: 'subtitle', codec: 'pgs', language: 'eng', title: 'English (picture)', default: false },
     ],
     video: { codec: 'hevc', width: 1920, height: 1080, bitrateKbps: 4100 },
     sourceLabel: 'WebDAV · indexed',
     next: nxt ? epCard(def, nxt.s, nxt.e) : null,
+    // The mock has one plain video file: it reports the decision a real server would make,
+    // but there is no HLS to play, so hlsUrl stays null and the file plays as it is.
+    method: decision.method,
+    hlsUrl: null,
+    reasons: decision.reasons,
+    subtitles: [
+      { index: 3, language: 'eng', title: 'English', codec: 'subrip', url: vtt('English subtitle (mock)'), external: false, forced: false, default: anime },
+      { index: 4, language: 'eng', title: 'English (signs & songs)', codec: 'ass', url: vtt('Signs and songs (mock)'), external: false, forced: false, default: false },
+      { index: 5, language: 'spa', title: 'Spanish', codec: 'subrip', url: vtt('Subtitulo en espanol (mock)'), external: false, forced: false, default: false },
+      { index: 1000, language: 'eng', title: null, codec: 'srt', url: vtt('Sidecar file subtitle (mock)'), external: true, forced: false, default: false },
+    ],
   };
 }
 

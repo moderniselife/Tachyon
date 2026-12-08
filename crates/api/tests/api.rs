@@ -17,10 +17,13 @@ use tower::ServiceExt;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
-struct Hooks;
+struct Hooks(Option<Arc<tachyon_playback::PlaybackService>>);
 impl MediaHooks for Hooks {
     fn is_ready(&self, _source: &str, path: &str) -> bool {
         path.contains("E01") || path.contains("E02")
+    }
+    fn playback(&self) -> Option<Arc<tachyon_playback::PlaybackService>> {
+        self.0.clone()
     }
 }
 
@@ -34,6 +37,10 @@ struct T {
 
 impl T {
     async fn new() -> Option<Self> {
+        Self::with(None).await
+    }
+
+    async fn with(playback: Option<Arc<tachyon_playback::PlaybackService>>) -> Option<Self> {
         let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
             Ok(u) if !u.is_empty() => u,
             _ => {
@@ -54,7 +61,7 @@ impl T {
         let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks));
+        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks(playback)));
         let app = Router::new().nest("/api/v1", router(state));
         Some(Self { app, cat, admin, name, token: None })
     }
@@ -281,4 +288,188 @@ async fn browse_play_and_resume() {
         .unwrap();
     assert_eq!(t.app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
     t.finish().await;
+}
+
+// ---- playback decisions ----
+
+struct FakeBackend;
+
+#[async_trait::async_trait]
+impl tachyon_playback::Backend for FakeBackend {
+    fn loopback_url(&self, source: &str, path: &str) -> String {
+        format!("http://127.0.0.1:9/stream/{source}/{path}")
+    }
+    async fn keyframes(&self, _source: &str, _path: &str) -> Option<Vec<f64>> {
+        Some((0..400).map(|i| i as f64 * 2.0).collect())
+    }
+    async fn list_dir(&self, _source: &str, dir: &str) -> Option<Vec<String>> {
+        dir.contains("Subbed").then(|| vec!["Subbed Film (2020).mkv".into(), "Subbed Film (2020).en.srt".into(), "poster.jpg".into()])
+    }
+    async fn fetch(&self, _s: &str, _p: &str, _m: usize) -> anyhow::Result<bytes::Bytes> {
+        Ok(bytes::Bytes::from_static(b"1\n00:00:01,000 --> 00:00:02,000\nhi\n"))
+    }
+}
+
+fn stream(idx: i32, kind: StreamKind, codec: &str) -> StreamInfo {
+    StreamInfo { idx, kind, codec: Some(codec.into()), language: None, channels: None, bitrate: None, width: None, height: None, hdr: None, is_default: idx <= 1 }
+}
+
+fn browser_profile() -> Value {
+    json!({"containers": ["mp4", "webm"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "opus"], "maxHeight": 1080, "hdr": false, "subtitles": ["vtt"], "hls": true})
+}
+
+#[tokio::test]
+async fn play_decides_per_client_profile() {
+    // a stand-in ffprobe, for the file nobody has probed yet
+    let dir = std::env::temp_dir().join(format!("tachyon-api-playback-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ffprobe = dir.join("ffprobe");
+    std::fs::write(
+        &ffprobe,
+        "#!/bin/sh\necho '{\"streams\":[{\"index\":0,\"codec_name\":\"h264\",\"codec_type\":\"video\",\"width\":1920,\"height\":1080,\"disposition\":{\"default\":1}},{\"index\":1,\"codec_name\":\"dts\",\"codec_type\":\"audio\",\"channels\":6,\"disposition\":{\"default\":1}}],\"format\":{\"format_name\":\"matroska,webm\",\"duration\":\"600.0\"}}'\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ffprobe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut cfg = tachyon_playback::PlaybackConfig::new(tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"), ffprobe.to_string_lossy().into_owned(), dir.join("t"));
+    cfg.max_transcodes = 1;
+    let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(FakeBackend));
+    let mut t = match T::with(Some(pb.clone())).await {
+        Some(t) => t,
+        None => return,
+    };
+    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    t.token = Some(v["token"].as_str().unwrap().to_owned());
+    let c = t.cat.clone();
+    let src = c.upsert_source("local", SourceKind::Local, &json!({})).await.unwrap();
+    let lib = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let add = |name: &'static str, file: &'static str, streams: Vec<StreamInfo>, container: &'static str| {
+        let c = c.clone();
+        async move {
+            let m = c.upsert_movie(&NewTitle { library_id: Some(lib), ..NewTitle::new(name) }).await.unwrap();
+            let f = c.upsert_file(src, file, 1_000_000, None, None, &json!({})).await.unwrap();
+            c.attach_file_to_title(f, m).await.unwrap();
+            if !streams.is_empty() {
+                c.record_probe(f, 600_000, container, &streams).await.unwrap();
+            } else {
+                sqlx::query("UPDATE files SET duration_ms = 600000 WHERE id = $1").bind(f.0).execute(c.pool()).await.unwrap();
+            }
+            (m, f)
+        }
+    };
+    let mut hevc = vec![stream(0, StreamKind::Video, "hevc"), stream(1, StreamKind::Audio, "A_AC3"), stream(2, StreamKind::Audio, "aac"), stream(3, StreamKind::Subtitle, "S_TEXT/UTF8"), stream(4, StreamKind::Subtitle, "hdmv_pgs_subtitle")];
+    hevc[0].height = Some(1080);
+    hevc[1].channels = Some(6);
+    hevc[3].language = Some("eng".into());
+    let (m_hevc, _) = add("Hevc Film", "movies/Hevc Film (2020).mkv", hevc, "mkv").await;
+    let (m_remux, _) = add("Remux Film", "movies/Remux Film (2020).mkv", vec![stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")], "mkv").await;
+    let (m_direct, _) = add("Direct Film", "movies/Direct Film (2020).mp4", vec![stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")], "mp4").await;
+    let (m_subbed, _) = add("Subbed Film", "movies/Subbed/Subbed Film (2020).mkv", vec![stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")], "mkv").await;
+    let (m_new, f_new) = add("Unprobed Film", "movies/Unprobed Film (2020).mkv", vec![], "mkv").await;
+
+    // No body: the original behaviour, whatever the file is
+    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), None).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["method"], "direct");
+    assert!(p["hlsUrl"].is_null());
+    assert!(p["url"].as_str().unwrap().starts_with("/stream/local/movies/Hevc%20Film"));
+    assert_eq!(p["reasons"], json!([]));
+
+    // HEVC + AC-3 for a browser: transcode, with reasons, HLS url and subtitles
+    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": browser_profile()}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["method"], "transcode");
+    let id = p["id"].as_str().unwrap();
+    assert_eq!(p["hlsUrl"], format!("/api/v1/hls/{id}/master.m3u8"));
+    assert_eq!(p["url"], p["hlsUrl"]);
+    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("video codec hevc")));
+    let subs = p["subtitles"].as_array().unwrap();
+    assert_eq!(subs.len(), 1, "text subtitles only; PGS is selected by index to be burned in: {subs:?}");
+    assert_eq!(subs[0]["index"], 3);
+    assert_eq!(subs[0]["language"], "eng");
+    assert_eq!(subs[0]["codec"], "subrip");
+    assert_eq!(subs[0]["external"], false);
+    assert_eq!(subs[0]["url"], format!("/api/v1/subtitles/{id}/3.vtt"));
+    assert_eq!(p["tracks"].as_array().unwrap().len(), 5);
+    // The master playlist is served without a token (the session id is the credential)
+    let res = t.app.clone().oneshot(Request::builder().uri(format!("/api/v1/hls/{id}/index.m3u8")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(body.contains("#EXT-X-PLAYLIST-TYPE:VOD") && body.contains("0.m4s"), "{body}");
+
+    // A second transcode is refused while the first is live
+    let (s, e) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": browser_profile()}))).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{e}");
+    assert_eq!(e["error"]["code"], "unavailable");
+    // ...but stopping frees the slot
+    let (s, _) = t.call("POST", &format!("/sessions/{id}/stop"), Some(json!({"positionMs": 0}))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": browser_profile()}))).await;
+    assert_eq!(s, StatusCode::OK);
+    pb.stop(p["id"].as_str().unwrap()).await;
+
+    // MKV with H.264 + AAC: remux (the hevc session above is a transcode; this is not)
+    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_remux.0), Some(json!({"profile": browser_profile()}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["method"], "remux");
+    assert_eq!(p["reasons"][0], "container mkv is not supported by the client");
+    assert_eq!(p["mime"], "application/vnd.apple.mpegurl");
+
+    // MP4 with H.264 + AAC: direct, and the same url as ever
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_direct.0), Some(json!({"profile": browser_profile()}))).await;
+    assert_eq!(p["method"], "direct");
+    assert!(p["hlsUrl"].is_null() && p["url"].as_str().unwrap().starts_with("/stream/"));
+
+    // A client that plays MKV natively, and startMs
+    let mut native = browser_profile();
+    native["containers"] = json!(["mkv", "mp4"]);
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_remux.0), Some(json!({"profile": native, "startMs": 90000}))).await;
+    assert_eq!(p["method"], "direct");
+    assert_eq!(p["startMs"], 90000);
+
+    // Switching the audio track starts a new HLS session even for a direct-playable file
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": native_all(), "audioIndex": 2}))).await;
+    assert_eq!(p["method"], "remux", "{p}");
+    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("audio track 2")));
+
+    // Burning in the PGS track for a client that can't render it
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": native_all(), "subtitleIndex": 4}))).await;
+    assert_eq!(p["method"], "transcode", "{p}");
+    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("PGS subtitles must be burned in")));
+    pb.stop(p["id"].as_str().unwrap()).await;
+
+    // Sidecar subtitle next to the file
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_subbed.0), Some(json!({"profile": browser_profile()}))).await;
+    let subs = p["subtitles"].as_array().unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!((subs[0]["index"].as_i64(), subs[0]["external"].as_bool(), subs[0]["language"].as_str()), (Some(1000), Some(true), Some("eng")));
+    let sid = p["id"].as_str().unwrap();
+    let res = t.app.clone().oneshot(Request::builder().uri(format!("/api/v1/subtitles/{sid}/1000.vtt")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(body.starts_with("WEBVTT") && body.contains("00:00:01.000 --> 00:00:02.000"), "{body}");
+
+    // Never probed: probed on demand with ffprobe, and the tracks are stored for next time
+    assert!(t.cat.streams(f_new).await.unwrap().is_empty());
+    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_new.0), Some(json!({"profile": browser_profile()}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["method"], "remux", "dts audio is converted, H.264 is copied: {p}");
+    assert_eq!(p["tracks"].as_array().unwrap().len(), 2);
+    let stored = t.cat.streams(f_new).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[1].channels, Some(6));
+    assert!(t.cat.files_needing_probe(10).await.unwrap().iter().all(|f| f.id != f_new));
+
+    // Garbage body
+    let (s, _) = t.call("POST", &format!("/titles/{}/play", m_direct.0), Some(json!({"profile": {"containers": 5}}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    t.finish().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn native_all() -> Value {
+    json!({"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["aac", "ac3"], "hdr": true, "subtitles": ["vtt"], "hls": true})
 }

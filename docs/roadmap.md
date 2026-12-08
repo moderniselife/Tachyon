@@ -24,9 +24,10 @@ Status: ✅ done · 🔨 in progress · ⬜ queued.
 - ⬜ Manual match/fix-match UI, locked fields, NFO import
 
 ## Phase 3 — Playback everywhere 🔨
-- 🔨 Direct play / direct stream (remux to fMP4/HLS) / transcode decisions per client profile
-- 🔨 ffmpeg HLS with hardware acceleration (VAAPI/QSV/NVENC), tone-mapping, audio downmix
-- 🔨 Subtitles: embedded extraction to WebVTT, external SRT/ASS, burn-in fallback, OpenSubtitles
+- ✅ Direct play / direct stream (remux to fMP4/HLS) / transcode decisions per client profile
+- ✅ ffmpeg HLS with hardware acceleration (VAAPI/QSV/NVENC), tone-mapping, audio downmix (hardware paths untested without a GPU)
+- ✅ Subtitles: embedded extraction to WebVTT, external SRT/ASS, image-subtitle burn-in
+- ⬜ OpenSubtitles download
 - ⬜ Trickplay thumbnails, intro/credits detection (audio fingerprint), skip buttons
 - ⬜ Bandwidth/quality selection, remote access limits
 

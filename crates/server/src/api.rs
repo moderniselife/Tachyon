@@ -21,11 +21,16 @@ pub struct Hooks {
     cache: IndexCache,
     indexed: Mutex<Option<(u64, u64)>>,
     starts: Mutex<VecDeque<u64>>,
+    playback: std::sync::OnceLock<Arc<tachyon_playback::PlaybackService>>,
 }
 
 impl Hooks {
     pub fn new(cache: IndexCache) -> Arc<Self> {
-        Arc::new(Self { cache, indexed: Mutex::new(None), starts: Mutex::new(VecDeque::new()) })
+        Arc::new(Self { cache, indexed: Mutex::new(None), starts: Mutex::new(VecDeque::new()), playback: Default::default() })
+    }
+
+    pub fn set_playback(&self, p: Arc<tachyon_playback::PlaybackService>) {
+        let _ = self.playback.set(p);
     }
 
     /// Time from request to first byte of a stream opened at offset 0.
@@ -69,6 +74,10 @@ impl MediaHooks for Hooks {
 
     fn indexed(&self) -> Option<(u64, u64)> {
         *self.indexed.lock().unwrap()
+    }
+
+    fn playback(&self) -> Option<Arc<tachyon_playback::PlaybackService>> {
+        self.playback.get().cloned()
     }
 
     fn median_start_ms(&self) -> Option<u64> {

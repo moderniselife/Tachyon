@@ -1,4 +1,5 @@
 import * as db from './data';
+import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 
 function json(body: unknown, status = 200): Response {
@@ -62,7 +63,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     return def ? json(db.detail(def)) : notFound('Title');
   }
   if (method === 'POST' && (m = /^\/titles\/([^/]+)\/play$/.exec(path))) {
-    const s = db.play(m[1]);
+    const s = db.play(m[1], (body ?? undefined) as PlayRequest | undefined);
     return s ? json(s) : notFound('Title');
   }
   if (method === 'POST' && (m = /^\/titles\/([^/]+)\/watched$/.exec(path))) return db.setWatched(m[1], true) ? empty() : notFound('Title');

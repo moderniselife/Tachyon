@@ -21,6 +21,8 @@ use axum::{Json, Router};
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use serde::Deserialize;
 use tachyon_catalog::{Catalog, ProfileId, TitleId};
+pub use tachyon_playback;
+use tachyon_playback::{FetchError, PlayRequest, PlaybackService};
 
 pub use error::ApiError;
 use dto::*;
@@ -43,6 +45,11 @@ pub trait MediaHooks: Send + Sync + 'static {
 
     /// Median time to first byte of recent plays, if measured.
     fn median_start_ms(&self) -> Option<u64> {
+        None
+    }
+
+    /// The transcode manager, when ffmpeg playback is set up. Without it every play is direct.
+    fn playback(&self) -> Option<Arc<PlaybackService>> {
         None
     }
 }
@@ -79,7 +86,8 @@ pub fn router<S>(state: ApiState) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    Router::new()
+    let playback = state.hooks.playback();
+    let r = Router::new()
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
@@ -96,7 +104,61 @@ where
         .route("/search", get(search))
         .route("/status", get(status))
         .fallback(|| async { ApiError::not_found("no such route") })
-        .with_state(state)
+        .with_state(state);
+    match playback {
+        Some(p) => r.merge(playback_router(p)),
+        None => r,
+    }
+}
+
+/// A probe result as catalog stream rows (for `Catalog::record_probe`).
+pub fn stream_infos(p: &tachyon_playback::probe::ProbeResult) -> Vec<tachyon_catalog::StreamInfo> {
+    p.streams.iter().map(queries::probed_to_info).collect()
+}
+
+/// `/hls/{session}/...` and `/subtitles/{session}/{index}.vtt`. The session id (96 random
+/// bits, handed out by `POST /titles/{id}/play`) is the credential: players fetching
+/// playlists, segments and `<track>` files can't all attach a token.
+pub fn playback_router<S>(svc: Arc<PlaybackService>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().route("/hls/:session/:file", get(hls_file)).route("/subtitles/:session/:file", get(subtitle_file)).with_state(svc)
+}
+
+fn fetch_err(e: FetchError) -> ApiError {
+    match e {
+        FetchError::NotFound => ApiError::not_found("no such session or file"),
+        FetchError::Unsupported(m) => ApiError::bad_request(&m),
+        FetchError::Timeout => ApiError::timeout("ffmpeg did not produce the segment in time"),
+        FetchError::Failed(m) => ApiError::bad_gateway(&m),
+    }
+}
+
+async fn hls_file(State(svc): State<Arc<PlaybackService>>, Path((session, file)): Path<(String, String)>) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let playlist = |body: String| {
+        ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], body).into_response()
+    };
+    let segment = |body: bytes::Bytes| ([(header::CONTENT_TYPE, "video/mp4"), (header::CACHE_CONTROL, "private, max-age=3600")], body).into_response();
+    match file.as_str() {
+        "master.m3u8" => Ok(playlist(svc.master_playlist(&session).map_err(fetch_err)?)),
+        "index.m3u8" => Ok(playlist(svc.media_playlist(&session).map_err(fetch_err)?)),
+        "init.mp4" => Ok(segment(svc.init_segment(&session).await.map_err(fetch_err)?)),
+        f => {
+            let n: usize = f.strip_suffix(".m4s").and_then(|n| n.parse().ok()).ok_or_else(|| ApiError::not_found("no such file"))?;
+            Ok(segment(svc.media_segment(&session, n).await.map_err(fetch_err)?))
+        }
+    }
+}
+
+async fn subtitle_file(State(svc): State<Arc<PlaybackService>>, Path((session, file)): Path<(String, String)>) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let index: i32 = file.strip_suffix(".vtt").and_then(|n| n.parse().ok()).ok_or_else(|| ApiError::not_found("no such file"))?;
+    let vtt = svc.subtitle_vtt(&session, index).await.map_err(fetch_err)?;
+    Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8"), (header::CACHE_CONTROL, "private, max-age=3600")], vtt).into_response())
 }
 
 // ---- auth -------------------------------------------------------------------------------
@@ -263,11 +325,17 @@ async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<Server
 
 // ---- playback ---------------------------------------------------------------------------
 
-async fn play(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<PlaySession>, ApiError> {
+/// The body is optional: without one the file is played directly (the original behaviour).
+async fn play(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, body: bytes::Bytes) -> Result<Json<PlaySession>, ApiError> {
+    let req: Option<PlayRequest> = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        Some(serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?)
+    };
     let id = parse_id(&id)?;
     let target = state.q().playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());
-    let play = state.q().play_session(target, a.profile, &a.token, &session_id).await?;
+    let play = state.q().play_session(target, a.profile, &a.token, &session_id, req).await?;
     let mut sessions = state.sessions.lock().expect("sessions lock");
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
     sessions.insert(
@@ -307,6 +375,9 @@ async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, 
     let done = finished(p.position_ms, s.duration_ms);
     state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
     state.sessions.lock().expect("sessions lock").remove(&id);
+    if let Some(pb) = state.hooks.playback() {
+        pb.stop(&id).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

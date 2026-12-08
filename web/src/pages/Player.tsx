@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, mediaUrl } from '../api/client';
-import type { EpisodeCard, PlaySession, PlayTrack } from '../api/types';
+import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack } from '../api/types';
 import { isEpisode } from '../api/types';
 import { Art } from '../components/Art';
 import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Skel } from '../components/Skeleton';
+import { clientProfile } from '../lib/capabilities';
 import { isBackKey } from '../lib/focus';
 import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
+import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -18,8 +20,14 @@ const NEXT_CARD_MS = 30_000;
 const AUTOPLAY_SECS = 8;
 const HIDE_MS = 3200;
 
-interface MediaTrackList { length: number; [i: number]: { enabled?: boolean } }
-type VideoEx = HTMLVideoElement & { audioTracks?: MediaTrackList; webkitEnterFullscreen?: () => void };
+type VideoEx = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+
+/** What the next play request asks for beyond the client profile. */
+interface Wanted {
+  audio: number | null;
+  sub: number | null;
+  startMs?: number;
+}
 
 const LANG: Record<string, string> = { eng: 'English', jpn: 'Japanese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', por: 'Portuguese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', rus: 'Russian' };
 
@@ -27,6 +35,12 @@ function trackLabel(t: PlayTrack): string {
   const lang = t.language ? LANG[t.language.toLowerCase()] ?? t.language.toUpperCase() : null;
   const base = t.title && lang && !t.title.toLowerCase().includes(lang.toLowerCase()) ? `${lang} · ${t.title}` : t.title ?? lang ?? `Track ${t.index}`;
   return base;
+}
+
+function subLabel(t: PlaySubtitle): string {
+  const lang = t.language ? LANG[t.language.toLowerCase()] ?? t.language.toUpperCase() : null;
+  const base = t.title && lang && !t.title.toLowerCase().includes(lang.toLowerCase()) ? `${lang} · ${t.title}` : t.title ?? lang ?? `Subtitle ${t.index}`;
+  return t.external ? `${base} (file)` : base;
 }
 
 function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled }: { pos: number; dur: number; buffered: number; onSeek: (ms: number) => void; onPreview?: (ms: number | null) => void; disabled?: boolean }) {
@@ -108,7 +122,7 @@ function FactsCard({ s, startedIn, className = '' }: { s: PlaySession; startedIn
   const video = s.video ? [fmtResolution(s.video.width, s.video.height), fmtCodec(s.video.codec), fmtBitrate(s.video.bitrateKbps)].filter(Boolean) : [];
   const vtxt = video.length > 2 ? `${video[0]} ${video[1]} · ${video[2]}` : video.join(' ') || 'Unknown';
   const rows: [string, string, boolean?][] = [
-    ['Mode', `Direct play${s.container !== 'other' ? ` · ${s.container.toUpperCase()}` : ''}`],
+    ['Mode', modeLabel(s)],
     ['Video', vtxt],
     ['Started in', startedIn != null ? fmtSeconds(startedIn) : '…', true],
     ['Source', s.sourceLabel],
@@ -119,6 +133,11 @@ function FactsCard({ s, startedIn, className = '' }: { s: PlaySession; startedIn
       {rows.map(([k, v, hl]) => (
         <div key={k} className="facts-row"><span>{k}</span><span className={hl ? 'is-hl' : ''}>{v}</span></div>
       ))}
+      {(s.reasons ?? []).length > 0 && (
+        <ul className="facts-why" aria-label="Why this mode">
+          {s.reasons.map((r) => <li key={r}>{r}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
@@ -170,6 +189,7 @@ function PlayerInner({ id }: { id: string }) {
   const [countdown, setCountdown] = useState<number | null>(null);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [fs, setFs] = useState(false);
+  const [restartKey, setRestartKey] = useState(0);
 
   const videoRef = useRef<VideoEx>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -178,24 +198,31 @@ function PlayerInner({ id }: { id: string }) {
   const stopped = useRef(false);
   const visibleRef = useRef(true);
   const pausedRef = useRef(true);
+  const wanted = useRef<Wanted>({ audio: null, sub: null });
+  const restartedAt = useRef<number | null>(null);
+  const jsHls = useRef(false);
 
   const noMedia = !!session && session.url.startsWith('mock:');
   usePageTitle(session ? (isEpisode(session.title as EpisodeCard) ? `${(session.title as EpisodeCard).showTitle} ${(session.title as EpisodeCard).code}` : session.title.title) : 'Playing');
 
-  // ---- create the play session ----
+  // ---- create the play session (again, with a new audio track or burned-in subtitle) ----
   useEffect(() => {
     let cancelled = false;
-    api.post<PlaySession>(`/titles/${id}/play`).then(
+    const w = wanted.current;
+    const body: PlayRequest = { profile: clientProfile() };
+    if (w.audio !== null) body.audioIndex = w.audio;
+    if (w.sub !== null) body.subtitleIndex = w.sub;
+    if (w.startMs !== undefined) body.startMs = Math.round(w.startMs);
+    api.post<PlaySession>(`/titles/${id}/play`, body).then(
       (s) => {
         if (cancelled) return;
+        stopped.current = false;
         sessionRef.current = s;
         setSession(s);
         setDur(s.durationMs ?? 0);
         setPos(s.startMs);
-        const a = s.tracks.find((t) => t.type === 'audio' && t.default) ?? s.tracks.find((t) => t.type === 'audio');
-        const sub = s.tracks.find((t) => t.type === 'subtitle' && t.default);
-        setAudioIdx(a?.index ?? null);
-        setSubIdx(sub?.index ?? null);
+        setAudioIdx(activeAudio(s, w.audio)?.index ?? null);
+        setSubIdx(restartKey > 0 ? w.sub : s.subtitles.find((t) => t.default)?.index ?? null);
         if (s.url.startsWith('mock:')) {
           setWaiting(false);
         }
@@ -205,7 +232,65 @@ function PlayerInner({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, restartKey]);
+
+  // Switching audio or burning a subtitle in needs a new stream: start one at the current position.
+  const switchTo = useCallback((audio: number | null, sub: number | null) => {
+    const v = videoRef.current;
+    const s = sessionRef.current;
+    if (!s) return;
+    const startMs = v && v.currentTime > 0 ? v.currentTime * 1000 : s.startMs;
+    stop();
+    wanted.current = { audio, sub, startMs };
+    restartedAt.current = performance.now();
+    sessionRef.current = null;
+    setSession(null);
+    setStartedIn(null);
+    setWaiting(true);
+    setMediaError(null);
+    setRestartKey((k) => k + 1);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- HLS (remux and transcode): hls.js where the browser can't do it natively ----
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!session || !v || !usesHls(session)) return;
+    const url = mediaUrl(session.hlsUrl);
+    if (!url) return;
+    jsHls.current = false;
+    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = url; // Safari and iOS play HLS natively
+      return;
+    }
+    let hls: { destroy(): void } | null = null;
+    let gone = false;
+    void import('hls.js').then(({ default: Hls }) => {
+      if (gone) return;
+      if (!Hls.isSupported()) {
+        setMediaError("This browser can't play HLS streams.");
+        return;
+      }
+      jsHls.current = true;
+      const h = new Hls({ startPosition: session.startMs > 0 ? session.startMs / 1000 : -1, maxBufferLength: 30, backBufferLength: 30 });
+      let recovered = false;
+      h.on(Hls.Events.ERROR, (_e, d) => {
+        if (!d.fatal) return;
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
+          recovered = true;
+          h.recoverMediaError();
+        } else {
+          setMediaError(`The stream stopped: ${d.details}. The server may be out of transcode slots or ffmpeg failed.`);
+        }
+      });
+      h.loadSource(url);
+      h.attachMedia(v);
+      hls = h;
+    });
+    return () => {
+      gone = true;
+      hls?.destroy();
+    };
+  }, [session]);
 
   // ---- progress reporting ----
   const report = useCallback((paused: boolean, keepalive = false) => {
@@ -399,35 +484,41 @@ function PlayerInner({ id }: { id: string }) {
     setBuffered(end * 1000);
   };
 
-  const applyTracks = (audio: number | null, sub: number | null) => {
+  // Text subtitles are <track> elements (WebVTT from the server); show the chosen one.
+  useEffect(() => {
     const v = videoRef.current;
-    const s = sessionRef.current;
-    if (!v || !s) return;
-    const audios = s.tracks.filter((t) => t.type === 'audio');
-    if (v.audioTracks && v.audioTracks.length === audios.length && audio !== null) {
-      const at = audios.findIndex((t) => t.index === audio);
-      for (let i = 0; i < v.audioTracks.length; i++) v.audioTracks[i].enabled = i === at;
-    }
-    const subs = s.tracks.filter((t) => t.type === 'subtitle');
-    if (v.textTracks.length === subs.length) {
-      const st = subs.findIndex((t) => t.index === sub);
-      for (let i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = i === st ? 'showing' : 'disabled';
-    }
-  };
+    if (!v || !session) return;
+    session.subtitles.forEach((t, i) => {
+      const tt = v.textTracks[i];
+      if (tt) tt.mode = t.index === subIdx ? 'showing' : 'disabled';
+    });
+  }, [session, subIdx]);
 
-  const audioItems: MenuItem[] = (session?.tracks ?? []).filter((t) => t.type === 'audio').map((t) => ({
+  const tracks = session?.tracks ?? [];
+  const audioItems: MenuItem[] = tracks.filter((t) => t.type === 'audio').map((t) => ({
     key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === audioIdx,
-    onSelect: () => { setAudioIdx(t.index); applyTracks(t.index, subIdx); },
+    onSelect: () => { if (t.index !== audioIdx) switchTo(t.index, burnedRef()); },
   }));
+  // The subtitle burned into the current stream, if any
+  const burnedRef = (): number | null => {
+    const sel = session && subIdx !== null ? tracks.find((t) => t.index === subIdx) : undefined;
+    return session && sel && isBurnIn(session, sel) ? sel.index : null;
+  };
+  const textSubs = session?.subtitles ?? [];
+  const burnSubs = tracks.filter((t) => t.type === 'subtitle' && session && isBurnIn(session, t));
   const subItems: MenuItem[] = [
-    { key: 'off', label: 'Off', selected: subIdx === null, onSelect: () => { setSubIdx(null); applyTracks(audioIdx, null); } },
-    ...(session?.tracks ?? []).filter((t) => t.type === 'subtitle').map((t) => ({
-      key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === subIdx,
-      onSelect: () => { setSubIdx(t.index); applyTracks(audioIdx, t.index); },
+    { key: 'off', label: 'Off', selected: subIdx === null, onSelect: () => { const had = burnedRef() !== null; setSubIdx(null); if (had) switchTo(audioIdx, null); } },
+    ...textSubs.map((t) => ({
+      key: String(t.index), label: subLabel(t), hint: t.codec.toUpperCase(), selected: t.index === subIdx,
+      onSelect: () => { const had = burnedRef() !== null; setSubIdx(t.index); if (had) switchTo(audioIdx, null); },
+    })),
+    ...burnSubs.map((t) => ({
+      key: `burn-${t.index}`, label: trackLabel(t), hint: 'BURN-IN', selected: t.index === subIdx,
+      onSelect: () => { if (t.index !== subIdx) { setSubIdx(t.index); switchTo(audioIdx, t.index); } },
     })),
   ];
-  const canSwitch = !!videoRef.current && ((videoRef.current.audioTracks?.length ?? 0) > 0 || videoRef.current.textTracks.length > 0);
-  const trackNote = <p className="menu-note">{canSwitch ? '' : "This browser can't switch tracks inside the file; the default plays."}</p>;
+  const audioNote = <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>;
+  const subNote = <p className="menu-note">{burnSubs.length > 0 ? 'Picture subtitles are burned into the video, which restarts the stream.' : ''}</p>;
 
   const title = session?.title;
   const ep = title && isEpisode(title as EpisodeCard) ? (title as EpisodeCard) : null;
@@ -453,11 +544,11 @@ function PlayerInner({ id }: { id: string }) {
     </button>
   );
   const audioMenu = (cls: string, content: React.ReactNode) => (
-    <Menu radio placement="top" align={mobile ? 'start' : 'end'} heading="Audio" items={audioItems} footer={trackNote}
+    <Menu radio placement="top" align={mobile ? 'start' : 'end'} heading="Audio" items={audioItems} footer={audioNote}
       button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio track" disabled={audioItems.length === 0} {...props}>{content}</button>} />
   );
   const subMenu = (cls: string, content: React.ReactNode) => (
-    <Menu radio placement="top" align={mobile ? 'end' : 'end'} heading="Subtitles" items={subItems} footer={trackNote}
+    <Menu radio placement="top" align={mobile ? 'end' : 'end'} heading="Subtitles" items={subItems} footer={subNote}
       button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Subtitles" {...props}>{content}</button>} />
   );
 
@@ -477,7 +568,7 @@ function PlayerInner({ id }: { id: string }) {
         <video
           ref={videoRef}
           className="pl-video"
-          src={mediaUrl(session.url) ?? undefined}
+          src={usesHls(session) ? undefined : mediaUrl(session.url) ?? undefined}
           playsInline
           preload="auto"
           autoPlay
@@ -486,8 +577,7 @@ function PlayerInner({ id }: { id: string }) {
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
             setDur(isFinite(v.duration) ? v.duration * 1000 : session.durationMs ?? 0);
-            if (session.startMs > 0 && (!isFinite(v.duration) || session.startMs < v.duration * 1000 - 5000)) v.currentTime = session.startMs / 1000;
-            applyTracks(audioIdx, subIdx);
+            if (!jsHls.current && session.startMs > 0 && (!isFinite(v.duration) || session.startMs < v.duration * 1000 - 5000)) v.currentTime = session.startMs / 1000;
           }}
           onDurationChange={(e) => isFinite(e.currentTarget.duration) && setDur(e.currentTarget.duration * 1000)}
           onTimeUpdate={(e) => { setPos(e.currentTarget.currentTime * 1000); syncBuffered(); }}
@@ -497,7 +587,7 @@ function PlayerInner({ id }: { id: string }) {
             setPaused(false);
             setWaiting(false);
             setEnded(false);
-            setStartedIn((s) => s ?? performance.now() - t0);
+            setStartedIn((s) => s ?? performance.now() - (restartedAt.current ?? t0));
           }}
           onPause={(e) => { setPaused(true); if (!e.currentTarget.ended) report(true); }}
           onWaiting={() => setWaiting(true)}
@@ -505,8 +595,12 @@ function PlayerInner({ id }: { id: string }) {
           onSeeked={() => { syncBuffered(); report(pausedRef.current); }}
           onEnded={() => { setEnded(true); setPaused(true); stop(); }}
           onVolumeChange={(e) => setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
-          onError={() => setMediaError("This browser can't play this file directly. Try another browser or a native app.")}
-        />
+          onError={() => setMediaError(usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.")}
+        >
+          {session.subtitles.map((t) => (
+            <track key={`${session.id}-${t.index}`} kind="subtitles" src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
+          ))}
+        </video>
       )}
       {!session && <Skel className="pl-skel" />}
       {noMedia && (

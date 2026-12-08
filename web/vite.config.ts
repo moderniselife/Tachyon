@@ -14,6 +14,7 @@ export default defineConfig({
       '/stream': 'http://127.0.0.1:8096',
     },
   },
-  build: { outDir: 'dist', sourcemap: false, target: 'es2020' },
+  // hls.js is its own lazy chunk (only loaded for remuxed/transcoded streams in browsers without native HLS)
+  build: { outDir: 'dist', sourcemap: false, target: 'es2020', chunkSizeWarningLimit: 700 },
   test: { environment: 'jsdom', include: ['src/**/*.test.ts', 'src/**/*.test.tsx'] },
 });

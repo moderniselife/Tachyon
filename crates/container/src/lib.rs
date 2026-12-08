@@ -11,6 +11,8 @@
 mod mkv;
 mod mp4;
 
+pub use mkv::keyframe_times as mkv_keyframe_times;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};

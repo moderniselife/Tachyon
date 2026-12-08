@@ -68,13 +68,15 @@ interface EpisodeCard extends TitleCard {
 | `GET /titles/{id}` | `TitleDetail` |
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
 | `GET /titles/{id}/next` | `EpisodeCard \| null`: resume or next unwatched |
-| `POST /titles/{id}/play` | `PlaySession` |
+| `POST /titles/{id}/play` | `PlaySession`; optional body `PlayRequest` ([Playback](#playback-profiles-hls-and-subtitles)) |
 | `POST /sessions/{id}/progress` | `{positionMs, paused}` → 204 |
 | `POST /sessions/{id}/stop` | `{positionMs}` → 204 |
 | `POST /titles/{id}/watched` / `DELETE` | mark/unmark watched → 204 |
 | `GET /search?q=` | `{items: TitleCard[]}` |
 | `GET /status` | `ServerStatus` |
 | `GET /art/{key}` | image bytes (`?w=` resize) |
+| `GET /hls/{session}/{master.m3u8,index.m3u8,init.mp4,{n}.m4s}` | HLS fMP4 for a remuxed/transcoded session (session id is the credential) |
+| `GET /subtitles/{session}/{index}.vtt` | a subtitle track as WebVTT |
 
 ```ts
 interface Hero extends TitleCard {
@@ -125,6 +127,21 @@ interface PlaySession {
   video: { codec: string; width: number | null; height: number | null; bitrateKbps: number | null } | null;
   sourceLabel: string;           // "WebDAV · indexed"
   next: EpisodeCard | null;      // warmed in the background when playback starts
+  method: "direct" | "remux" | "transcode";
+  hlsUrl: string | null;         // HLS master playlist when method != "direct" (and then equal to url)
+  reasons: string[];             // why the file is not played directly; [] for direct play
+  subtitles: SubtitleTrack[];    // text subtitles, as WebVTT
+}
+
+interface SubtitleTrack {
+  index: number;                 // embedded: the stream index (as in tracks[]); sidecar files: 1000, 1001, ...
+  language: string | null;       // three-letter code ("eng")
+  title: string | null;          // "Forced", "SDH", or a sidecar's extra name parts
+  codec: string;                 // "subrip", "ass", "webvtt", "mov_text"; sidecars: "srt", "ass", "vtt"
+  url: string;                   // /api/v1/subtitles/{session}/{index}.vtt (WebVTT)
+  external: boolean;             // a file next to the media
+  forced: boolean;
+  default: boolean;
 }
 
 interface ServerStatus {
@@ -140,3 +157,119 @@ interface ServerStatus {
 
 - `filter`: `all` (default), `unwatched`, `in-progress`, `binge-ready`, `returning`.
 - `sort`: `added` (default, newest first), `title`, `year`, `released`.
+
+## Playback: profiles, HLS and subtitles
+
+Browsers can't direct-play most of a real library (MKV, HEVC, AC-3/E-AC-3/DTS/TrueHD audio, PGS
+subtitles), so `POST /titles/{id}/play` can take a description of the client and decide how to deliver
+the file. **No body, no change:** the response is the file played directly, as before.
+
+```ts
+interface PlayRequest {
+  profile?: {
+    containers: string[];        // "mp4" "mkv" "webm" "ts" ... what the client opens directly
+    videoCodecs: string[];       // "h264" "hevc" "av1" "vp9" ...
+    audioCodecs: string[];       // "aac" "ac3" "eac3" "opus" "dts" "truehd" ...
+    maxHeight?: number;          // transcodes scale down to this
+    maxBitrateKbps?: number;     // network/decoder cap; a source above it is transcoded
+    hdr: boolean;                // can show HDR; false = HDR is tone-mapped to SDR when transcoding
+    subtitles: string[];         // "vtt" "srt" "ass" "pgs"; empty = WebVTT only
+    hls: boolean;                // plays HLS fMP4 (default true)
+  };
+  audioIndex?: number;           // a tracks[].index of type audio
+  subtitleIndex?: number;        // the subtitle the client will show (tracks[] or subtitles[] index)
+  startMs?: number;              // overrides the saved position
+}
+```
+
+An empty list means "not declared": that dimension is not restricted (so `{"profile": {}}` direct-plays
+everything). Codec and container names are case-insensitive and accept the usual aliases (`h265` =
+`hevc`, `matroska` = `mkv`).
+
+### The decision
+
+| `method` | Means | `url` |
+| --- | --- | --- |
+| `direct` | Container, video, audio and bitrate all fit, and the default audio track is the one asked for. | `/stream/{source}/{path}?token=...` (Range-capable), as before |
+| `remux` ("direct stream") | The video is copied; only the container changes (and the audio is copied, or turned into AAC stereo, or AC-3 up to 5.1 when the client lists `ac3`). | `/api/v1/hls/{session}/master.m3u8` |
+| `transcode` | The video is re-encoded: H.264, or HEVC when the client lists it and the source is HEVC, scaled to `maxHeight`, capped at `maxBitrateKbps` (default 8 Mbit/s at 1080p), HDR tone-mapped for SDR clients. | `/api/v1/hls/{session}/master.m3u8` |
+
+`reasons` says why, in words: `container mkv is not supported by the client`, `video codec hevc is not
+supported by the client`, `audio codec truehd is not supported by the client`, `2160p is taller than
+the client's 1080p limit`, `bitrate 40000 kbps is above the client's 20000 kbps limit`, `HDR needs
+tone-mapping to SDR for this client`, `PGS subtitles must be burned in`, `audio track 2 selected`. For
+`method != "direct"`, `url` equals `hlsUrl` and `mime` is `application/vnd.apple.mpegurl`.
+
+Other rules:
+
+- Asking for an audio track other than the file's default needs HLS, so it is never `direct`. A client
+  switches audio by calling `play` again with `audioIndex` and `startMs` set to its position.
+- Image subtitles (PGS, VobSub, DVB) the client doesn't list in `profile.subtitles` are burned into the
+  picture when `subtitleIndex` selects them, which forces a `transcode`. Text subtitles never do:
+  they are served as WebVTT (`subtitles[]`).
+- A client that sends `hls: false` gets direct play with the reasons it could not have, as a last resort.
+- A file with no track info yet is probed on the spot (ffprobe through the server's own stream, which
+  uses the cached open index) and the tracks are stored, so later plays decide instantly. A background
+  worker probes files that already have a cached open index at `probe_per_minute`.
+- Remuxing cuts segments at the file's keyframes, read from the Matroska Cues in the cached open index.
+  A file without them (MP4, or not indexed yet) is transcoded instead, with a reason saying so.
+- `503 unavailable` when `max_transcodes` video re-encodes are already running.
+- Without ffmpeg (or without `database_url`) every play is direct, and `reasons` says transcoding is not set up.
+
+### HLS routes
+
+Authentication: the **session id is the credential** (96 random bits from `play`, valid until
+`/sessions/{id}/stop` or a long idle): playlists, segments and `<track>` files are fetched by players
+that can't attach a token to every request. No `Authorization` header is needed.
+
+| Route | Returns |
+| --- | --- |
+| `GET /api/v1/hls/{session}/master.m3u8` | One rendition (`BANDWIDTH`, `RESOLUTION`) pointing at `index.m3u8` |
+| `GET /api/v1/hls/{session}/index.m3u8` | VOD playlist listing **every** segment up front (`#EXT-X-MAP:URI="init.mp4"`, `#EXTINF`, `#EXT-X-ENDLIST`), so a player can seek anywhere |
+| `GET /api/v1/hls/{session}/init.mp4` | fMP4 init segment |
+| `GET /api/v1/hls/{session}/{n}.m4s` | Media segment `n` (about 4 s; for remux, one keyframe-aligned stretch of at least 4 s). Timestamps are on the file's own timeline |
+| `GET /api/v1/subtitles/{session}/{index}.vtt` | A `subtitles[]` track as WebVTT |
+
+Segments are produced on demand. A request for segment `n` starts ffmpeg at that segment's time when no
+process is producing it (so seeking is a restart, not a download), and the process is killed when:
+
+- the session stops (`POST /sessions/{id}/stop`), which also deletes its temp files;
+- the client has not fetched anything for 60 s (the next fetch restarts it);
+- it gets more than 15 segments ahead of the client (the next fetch restarts it);
+- the session has been untouched for 30 minutes.
+
+`404` for an unknown session or segment, `504` if ffmpeg doesn't produce a segment within 60 s,
+`502` if ffmpeg keeps failing.
+
+ffmpeg reads the file from the server's own `http://127.0.0.1:<port>/stream/...`, so every read uses the
+read-ahead and open-index cache, and loopback needs no token.
+
+### Subtitles
+
+`subtitles[]` lists the text tracks of a play session:
+
+- **Embedded** text tracks (SRT/SubRip, ASS/SSA, WebVTT, mov_text) keep their stream index. The first
+  request extracts every embedded text track of the file in one ffmpeg pass (the whole file is read once)
+  and caches the WebVTT on disk, per file and track. If ffmpeg refuses a track as WebVTT it is
+  extracted as SRT, then ASS, and converted by the server.
+- **Sidecar** files next to the media with the same base name, `.srt`/`.ass`/`.ssa`/`.vtt`, with an
+  optional language and flags in the name (`Movie (2020).en.srt`, `Movie (2020).forced.fre.ass`,
+  `Movie.English.SDH.vtt`) are numbered from 1000 with `external: true`. The folder is listed once
+  (a directory read for local sources, one `PROPFIND` for WebDAV) and cached for five minutes.
+- **Image** tracks aren't in `subtitles[]`; they stay in `tracks[]` and are selected for burn-in with
+  `subtitleIndex`.
+
+### Server configuration
+
+| Key | Default | |
+| --- | --- | --- |
+| `ffmpeg_path` | `ffmpeg` | ffmpeg binary |
+| `ffprobe_path` | next to ffmpeg, else `ffprobe` | ffprobe binary |
+| `transcode_dir` | `<cache_dir>/transcode` | segments (`sessions/`) and extracted subtitles (`subs/`); put it on fast local disk |
+| `hwaccel` | `none` | `none`, `vaapi`, `qsv` or `nvenc`. A missing encoder falls back to software |
+| `hwaccel_device` | | render node for vaapi/qsv (`/dev/dri/renderD128`), GPU number for nvenc |
+| `max_transcodes` | `4` | video re-encodes at once; remux and direct play are not counted |
+| `probe_per_minute` | `30` | background probe budget (0 = off) |
+
+HDR to SDR uses `zscale` + `tonemap` (software), `tonemap_vaapi` or `tonemap_cuda`, or `vpp_qsv=tonemap=1`. Without
+the needed filter the picture is converted without tone mapping, and a warning is logged at start-up.

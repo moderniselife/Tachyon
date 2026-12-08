@@ -90,6 +90,39 @@ export interface PlayTrack {
   default: boolean;
 }
 
+/** What this client can play (the body of POST /titles/{id}/play). */
+export interface ClientProfile {
+  containers: string[];
+  videoCodecs: string[];
+  audioCodecs: string[];
+  maxHeight?: number;
+  maxBitrateKbps?: number;
+  hdr: boolean;
+  subtitles: string[];
+  hls: boolean;
+}
+
+export interface PlayRequest {
+  profile?: ClientProfile;
+  audioIndex?: number;
+  subtitleIndex?: number;
+  startMs?: number;
+}
+
+export type PlayMethod = 'direct' | 'remux' | 'transcode';
+
+/** A text subtitle the server serves as WebVTT. */
+export interface PlaySubtitle {
+  index: number;
+  language: string | null;
+  title: string | null;
+  codec: string;
+  url: string;
+  external: boolean;
+  forced: boolean;
+  default: boolean;
+}
+
 export interface PlaySession {
   id: string;
   title: EpisodeCard | TitleCard;
@@ -103,6 +136,10 @@ export interface PlaySession {
   video: { codec: string; width: number | null; height: number | null; bitrateKbps: number | null } | null;
   sourceLabel: string;
   next: EpisodeCard | null;
+  method: PlayMethod;
+  hlsUrl: string | null;         // HLS master playlist when method is remux or transcode (same as url)
+  reasons: string[];             // why the file is not played directly
+  subtitles: PlaySubtitle[];     // text subtitles as WebVTT; image subtitles are only in tracks (burn-in)
 }
 
 export interface ServerStatus {

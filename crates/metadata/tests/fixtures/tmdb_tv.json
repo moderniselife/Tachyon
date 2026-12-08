@@ -1,0 +1,14 @@
+{"id":37854,"name":"One Piece","overview":"Years ago, the fearsome pirate king Gol D. Roger was executed.","status":"Returning Series",
+ "first_air_date":"1999-10-20","last_air_date":"2024-12-01","episode_run_time":[24],"vote_average":8.7,
+ "genres":[{"id":16,"name":"Animation"},{"id":10759,"name":"Action & Adventure"}],
+ "networks":[{"id":98,"name":"Fuji TV"}],
+ "poster_path":"/op_poster.jpg","backdrop_path":"/op_back.jpg",
+ "seasons":[
+  {"season_number":0,"episode_count":2,"name":"Specials"},
+  {"season_number":1,"episode_count":3,"name":"East Blue","overview":"Luffy sets sail.","air_date":"1999-10-20","poster_path":"/s1.jpg"},
+  {"season_number":2,"episode_count":2,"name":"Arabasta","air_date":"2000-01-01"},
+  {"season_number":3,"episode_count":2,"name":"Skypiea","air_date":"2000-06-01"}],
+ "credits":{"cast":[{"name":"Mayumi Tanaka","character":"Monkey D. Luffy","order":0}]},
+ "content_ratings":{"results":[{"iso_3166_1":"JP","rating":"PG"},{"iso_3166_1":"US","rating":"TV-14"}]},
+ "images":{"posters":[{"file_path":"/op_poster.jpg","iso_639_1":"en","vote_average":5.0,"width":1000}],"backdrops":[],"logos":[]},
+ "external_ids":{"imdb_id":"tt0388629","tvdb_id":81797}}

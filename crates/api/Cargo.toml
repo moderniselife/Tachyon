@@ -23,7 +23,10 @@ hmac = "0.12"
 base64 = "0.22"
 rand = "0.8"
 tachyon-catalog = { path = "../catalog" }
+tachyon-metadata = { path = "../metadata" }
 
 [dev-dependencies]
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

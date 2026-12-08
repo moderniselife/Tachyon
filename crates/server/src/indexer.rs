@@ -279,8 +279,12 @@ impl Indexer {
         }
         // 2. New arrivals.
         let new: Vec<(i64, String, String)> = sqlx::query_as(
-            "SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
+            "WITH firsts AS (SELECT source_id, min(added_at) AS first FROM files GROUP BY source_id)
+             SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
+             JOIN firsts fi ON fi.source_id = f.source_id
              WHERE f.state = 'available' AND f.added_at > now() - interval '14 days'
+               -- not a source's first import: those files are only new to Tachyon
+               AND f.added_at > fi.first + interval '1 hour'
                AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
              ORDER BY f.added_at DESC LIMIT 2000",
         )

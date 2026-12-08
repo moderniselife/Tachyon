@@ -10,6 +10,7 @@ mod api;
 mod catalog_cli;
 mod events;
 mod indexer;
+mod metadata_cli;
 mod readahead;
 
 use axum::{
@@ -84,6 +85,21 @@ struct Config {
     /// Hours between full re-syncs of every source (0 = off).
     #[serde(default = "default_reconcile_hours")]
     reconcile_hours: f64,
+    /// Artwork cache (originals and resized variants); default `<cache_dir>/art`.
+    #[serde(default)]
+    art_dir: Option<PathBuf>,
+    /// Plex server to migrate from (`tachyon metadata plex-import`).
+    #[serde(default)]
+    plex_url: Option<String>,
+    #[serde(default)]
+    plex_token: Option<String>,
+    /// How Plex file paths map to Tachyon sources: `[[plex_path_rules]]` with
+    /// `plex_prefix`, `source`, optional `strip` and `add`.
+    #[serde(default)]
+    plex_path_rules: Vec<tachyon_metadata::PathRule>,
+    /// Enables TMDB enrichment (and the background worker with `database_url`).
+    #[serde(default)]
+    tmdb_api_key: Option<String>,
 }
 
 fn default_index_workers() -> usize {
@@ -92,6 +108,13 @@ fn default_index_workers() -> usize {
 
 fn default_reconcile_hours() -> f64 {
     12.0
+}
+
+
+impl Config {
+    fn art_dir(&self) -> PathBuf {
+        self.art_dir.clone().unwrap_or_else(|| self.cache_dir.join("art"))
+    }
 }
 
 fn default_token_days() -> i64 {
@@ -168,6 +191,11 @@ enum Cmd {
         #[arg(long = "source")]
         sources: Vec<String>,
     },
+    /// Metadata: Plex migration, TMDB enrichment, status.
+    Metadata {
+        #[command(subcommand)]
+        cmd: MetadataCmd,
+    },
     /// Add a source's files to the catalog, from a path list or by walking the source.
     Ingest {
         #[arg(long)]
@@ -178,6 +206,28 @@ enum Cmd {
         #[arg(long, default_value_t = 2000)]
         batch: usize,
     },
+}
+
+#[derive(Subcommand)]
+enum MetadataCmd {
+    /// Import metadata, artwork and watch history from the Plex server in the config.
+    PlexImport {
+        /// Profile that receives the watch history (default: the first profile).
+        #[arg(long)]
+        profile: Option<String>,
+        /// Match and count only; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Enrich titles from TMDB: unenriched ones, one title (and its show), or everything.
+    Refresh {
+        #[arg(long)]
+        title: Option<i64>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// How much of the catalog has metadata and artwork.
+    Status,
 }
 
 struct App {
@@ -631,6 +681,10 @@ async fn main() -> anyhow::Result<()> {
             let src = cfg.sources.iter().find(|s| s.name == source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
             catalog_cli::ingest(catalog, src, list.as_deref(), batch).await?;
         }
+        Cmd::Metadata { cmd } => {
+            let (catalog, cfg) = open_catalog(&cli.config).await?;
+            metadata_cli::run(catalog, &cfg, cmd).await?;
+        }
         Cmd::Serve => {
             let sweeper = app.clone();
             tokio::spawn(async move {
@@ -676,7 +730,15 @@ async fn main() -> anyhow::Result<()> {
                 let ix = indexer.clone();
                 extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone()));
+                let art = tachyon_metadata::ArtStore::new(cfg.art_dir())?;
+                if let Some(key) = cfg.tmdb_api_key.as_deref() {
+                    let tmdb = tachyon_metadata::TmdbClient::new(key, None, None)?;
+                    let enricher = tachyon_metadata::Enricher::new(catalog.pool().clone(), tmdb, art.clone());
+                    let progress = hooks.metadata_progress();
+                    tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
+                    tracing::info!("TMDB metadata worker enabled");
+                }
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), art));
                 tracing::info!("client API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra);

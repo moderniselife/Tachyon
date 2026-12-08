@@ -1,0 +1,6 @@
+{"MediaContainer":{"size":2,"totalSize":2,"offset":0,"Metadata":[
+ {"ratingKey":"2001","guid":"plex://show/5d9c086c46115600200aa2fe","type":"show","title":"One Piece","contentRating":"TV-14","summary":"Monkey D. Luffy sets sail.","year":1999,"studio":"Toei Animation","network":"Fuji TV","status":"Continuing","thumb":"/library/metadata/2001/thumb/1700000100","art":"/library/metadata/2001/art/1700000100","duration":1440000,"originallyAvailableAt":"1999-10-20","leafCount":3,"childCount":1,"updatedAt":1700000100,
+  "Genre":[{"tag":"Animation"},{"tag":"Action"}],
+  "Guid":[{"id":"imdb://tt0388629"},{"id":"tmdb://37854"},{"id":"tvdb://81797"}]},
+ {"ratingKey":"2002","guid":"plex://show/5d9c086c46115600200aa2ff","type":"show","title":"Ghost Show","year":2001,"summary":"Not in the catalog.","Guid":[{"id":"tmdb://99999"}]}
+]}}

@@ -1,0 +1,9 @@
+{"MediaContainer":{"size":3,"totalSize":3,"offset":0,"Metadata":[
+ {"ratingKey":"4001","guid":"plex://episode/5d9c0f6a8cfd01001ec7f8d1","type":"episode","title":"I'm Luffy!","grandparentTitle":"One Piece","grandparentRatingKey":"2001","parentRatingKey":"3001","parentTitle":"East Blue Saga","parentIndex":1,"index":1,"summary":"Luffy sets out to sea.","thumb":"/library/metadata/4001/thumb/1700000300","grandparentThumb":"/library/metadata/2001/thumb/1700000100","grandparentArt":"/library/metadata/2001/art/1700000100","duration":1380000,"originallyAvailableAt":"1999-10-20","viewCount":1,"lastViewedAt":1680000000,
+  "Media":[{"Part":[{"file":"/all/home/joseph/schrodrive/webdav/971188/Shows/One Piece/Season 01/One.Piece.S01E01.mkv","size":300000000}]}],
+  "Guid":[{"id":"imdb://tt0597101"},{"id":"tvdb://1234567"}]},
+ {"ratingKey":"4002","type":"episode","title":"The Great Swordsman","grandparentTitle":"One Piece","grandparentRatingKey":"2001","parentRatingKey":"3001","parentIndex":1,"index":2,"summary":"Zoro.","duration":1380000,"originallyAvailableAt":"1999-11-17","viewOffset":600000,"lastViewedAt":1681000000,
+  "Media":[{"Part":[{"file":"/all/home/joseph/schrodrive/webdav/971188/Shows/One Piece/Season 01/One.Piece.S01E02.mkv","size":300000000}]}]},
+ {"ratingKey":"4003","type":"episode","title":"Morgan versus Luffy","grandparentTitle":"One Piece","grandparentRatingKey":"2001","parentRatingKey":"3001","parentIndex":1,"index":3,"summary":"Morgan.","duration":1380000,
+  "Media":[{"Part":[{"file":"/all/home/joseph/schrodrive/webdav/971188/Shows/One Piece/Season 01/One.Piece.S01E03.mkv","size":300000000}]}]}
+]}}

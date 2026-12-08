@@ -214,9 +214,17 @@ pub(crate) fn badge_for(kind: Kind, added: DateTime<Utc>, latest: Option<DateTim
 }
 
 fn art_for(name: &str, meta: &Value) -> Art {
-    let (bg, ink) = art::colours(name);
+    // Colours picked from the artwork win over the stand-in hashed from the title.
+    let picked = |k: &str| meta.get(k).and_then(Value::as_str).filter(|c| tachyon_metadata::palette::parse_hex(c).is_some()).map(str::to_owned);
+    let (bg, ink) = match (picked("bg"), picked("ink")) {
+        (Some(bg), Some(ink)) => (bg, ink),
+        _ => {
+            let (bg, ink) = art::colours(name);
+            (bg.to_owned(), ink.to_owned())
+        }
+    };
     let s = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_owned);
-    Art { poster: s("poster"), backdrop: s("backdrop"), thumb: s("thumb"), bg: bg.into(), ink: ink.into() }
+    Art { poster: s("poster"), backdrop: s("backdrop"), thumb: s("thumb"), bg, ink }
 }
 
 impl CardRow {
@@ -683,6 +691,8 @@ impl Q<'_> {
                 .map(|(name, health, latency)| SourceStatus { name, online: health != "down", latency_ms: latency })
                 .collect(),
             median_start_ms: self.hooks.median_start_ms(),
+            metadata_done: self.hooks.metadata_progress().map(|p| p.0),
+            metadata_total: self.hooks.metadata_progress().map(|p| p.1),
         })
     }
 

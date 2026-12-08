@@ -1,0 +1,4 @@
+{"MediaContainer":{"size":3,"allowSync":false,"title1":"Plex Library","Directory":[
+ {"allowSync":true,"art":"/:/resources/movie-fanart.jpg","key":"1","type":"movie","title":"Movies","agent":"tv.plex.agents.movie","language":"en-US","Location":[{"id":1,"path":"/all/home/joseph/schrodrive/webdav/971188/Movies"}]},
+ {"allowSync":true,"key":"2","type":"show","title":"TV Shows","agent":"tv.plex.agents.series","language":"en-US","Location":[{"id":2,"path":"/all/home/joseph/schrodrive/webdav/971188/Shows"}]},
+ {"allowSync":false,"key":"3","type":"artist","title":"Music","agent":"tv.plex.agents.music","language":"en-US"}]}}

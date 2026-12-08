@@ -15,12 +15,14 @@ use std::time::Instant;
 
 use axum::extract::{FromRef, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use serde::Deserialize;
 use tachyon_catalog::{Catalog, ProfileId, TitleId};
+use tachyon_metadata::{ArtError, ArtStore};
 
 pub use error::ApiError;
 use dto::*;
@@ -49,6 +51,11 @@ pub trait MediaHooks: Send + Sync + 'static {
     /// Playback of `title` started; `upcoming` are the titles likely to be played next
     /// (the following episodes), so their files can be made ready.
     fn on_play(&self, _title: i64, _upcoming: Vec<i64>) {}
+
+    /// `(titles enriched, titles total)` by the metadata worker, if it runs.
+    fn metadata_progress(&self) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// An open playback session.
@@ -65,12 +72,19 @@ pub struct ApiState {
     pub catalog: Catalog,
     pub tokens: auth::Tokens,
     pub hooks: Arc<dyn MediaHooks>,
+    /// Artwork cache served at `GET /art/{key}`; without it the route answers 404.
+    pub art: Option<ArtStore>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, sessions: Default::default() }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default() }
+    }
+
+    pub fn with_art(mut self, art: ArtStore) -> Self {
+        self.art = Some(art);
+        self
     }
 
     fn q(&self) -> queries::Q<'_> {
@@ -99,6 +113,7 @@ where
         .route("/sessions/:id/stop", post(stop))
         .route("/search", get(search))
         .route("/status", get(status))
+        .route("/art/:key", get(art_image))
         .fallback(|| async { ApiError::not_found("no such route") })
         .with_state(state)
 }
@@ -263,6 +278,32 @@ async fn search(State(state): State<ApiState>, a: Authed, Query(sq): Query<Searc
 
 async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<ServerStatus>, ApiError> {
     Ok(Json(state.q().status().await?))
+}
+
+#[derive(Deserialize)]
+struct ArtQuery {
+    w: Option<u32>,
+}
+
+/// Artwork bytes, resized to the nearest allowed width when `?w=` is given. Content addressed,
+/// so the response is cacheable forever.
+async fn art_image(State(state): State<ApiState>, _a: Authed, Path(key): Path<String>, Query(q): Query<ArtQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let store = state.art.as_ref().ok_or_else(|| ApiError::not_found("no artwork store"))?;
+    let v = match store.variant(&key, q.w).await {
+        Ok(v) => v,
+        Err(ArtError::NotFound) => return Err(ApiError::not_found("no such artwork")),
+        Err(e) => return Err(ApiError::internal(&e.to_string())),
+    };
+    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    let etag = HeaderValue::from_str(&v.etag).map_err(|e| ApiError::internal(&e.to_string()))?;
+    let matches = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|inm| inm.split(',').any(|t| t.trim().trim_start_matches("W/") == v.etag || t.trim() == "*"));
+    if matches {
+        return Ok((StatusCode::NOT_MODIFIED, [cache, (header::ETAG, etag)]).into_response());
+    }
+    Ok((StatusCode::OK, [cache, (header::ETAG, etag), (header::CONTENT_TYPE, HeaderValue::from_static(v.content_type))], v.bytes).into_response())
 }
 
 // ---- playback ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ use tachyon_api::auth::Tokens;
 use tachyon_api::{ApiState, MediaHooks};
 use tachyon_catalog::Catalog;
 use tachyon_index_cache::IndexCache;
+use tachyon_metadata::{ArtStore, Progress};
 use tower_http::services::{ServeDir, ServeFile};
 
 pub struct Hooks {
@@ -22,15 +23,30 @@ pub struct Hooks {
     indexer: std::sync::OnceLock<Arc<crate::indexer::Indexer>>,
     indexed: Mutex<Option<(u64, u64)>>,
     starts: Mutex<VecDeque<u64>>,
+    metadata: Arc<Progress>,
+    metadata_enabled: std::sync::atomic::AtomicBool,
 }
 
 impl Hooks {
     pub fn new(cache: IndexCache) -> Arc<Self> {
-        Arc::new(Self { cache, indexer: std::sync::OnceLock::new(), indexed: Mutex::new(None), starts: Mutex::new(VecDeque::new()) })
+        Arc::new(Self {
+            cache,
+            indexer: std::sync::OnceLock::new(),
+            indexed: Mutex::new(None),
+            starts: Mutex::new(VecDeque::new()),
+            metadata: Progress::new(),
+            metadata_enabled: std::sync::atomic::AtomicBool::new(false),
+        })
     }
 
     pub fn set_indexer(&self, ix: Arc<crate::indexer::Indexer>) {
         let _ = self.indexer.set(ix);
+    }
+
+    /// Progress of the metadata worker; reporting starts once it is marked enabled.
+    pub fn metadata_progress(&self) -> Arc<Progress> {
+        self.metadata_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.metadata.clone()
     }
 
     /// Time from request to first byte of a stream opened at offset 0.
@@ -80,6 +96,10 @@ impl MediaHooks for Hooks {
         }
     }
 
+    fn metadata_progress(&self) -> Option<(u64, u64)> {
+        self.metadata_enabled.load(std::sync::atomic::Ordering::Relaxed).then(|| self.metadata.get())
+    }
+
     fn median_start_ms(&self) -> Option<u64> {
         let s = self.starts.lock().unwrap();
         if s.is_empty() {
@@ -118,9 +138,9 @@ pub async fn connect(url: &str) -> anyhow::Result<Catalog> {
     Ok(catalog)
 }
 
-/// `/api/v1` plus the web app (with SPA fallback to `index.html`) when `web_dir` is set.
-pub fn routes<S: Clone + Send + Sync + 'static>(catalog: Catalog, tokens: Tokens, hooks: Arc<Hooks>, web_dir: Option<PathBuf>) -> Router<S> {
-    let state = ApiState::new(catalog, tokens, hooks);
+/// `/api/v1` (with the artwork store) plus the web app (with SPA fallback to `index.html`) when `web_dir` is set.
+pub fn routes<S: Clone + Send + Sync + 'static>(catalog: Catalog, tokens: Tokens, hooks: Arc<Hooks>, web_dir: Option<PathBuf>, art: ArtStore) -> Router<S> {
+    let state = ApiState::new(catalog, tokens, hooks).with_art(art);
     let mut r = Router::new().nest("/api/v1", tachyon_api::router(state));
     if let Some(dir) = web_dir {
         let index = dir.join("index.html");

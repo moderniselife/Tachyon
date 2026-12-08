@@ -1,0 +1,74 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { api, ApiError } from '../api/client';
+import { Logo } from '../components/Icons';
+import { useAuth } from '../lib/auth';
+import { usePageTitle } from '../lib/usePageTitle';
+
+const MOCK = import.meta.env.VITE_MOCK === '1';
+
+export default function Login() {
+  const { token, login, setup } = useAuth();
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [confirm, setConfirm] = useState('');
+  const navigate = useNavigate();
+  const [username, setUsername] = useState(MOCK ? 'demo' : '');
+  const [password, setPassword] = useState(MOCK ? 'demo' : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  usePageTitle(needsSetup ? 'Set up' : 'Sign in');
+
+  // First run: the server has no admin yet.
+  useEffect(() => {
+    let off = false;
+    api.get<{ needed: boolean }>('/auth/setup').then((r) => !off && setNeedsSetup(!!r.needed), () => undefined);
+    return () => { off = true; };
+  }, []);
+
+  if (token) return <Navigate to="/" replace />;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (needsSetup && password.length < 8) return setError('Choose a password of at least 8 characters.');
+    if (needsSetup && password !== confirm) return setError('The passwords do not match.');
+    setBusy(true);
+    try {
+      const res = needsSetup ? await setup(username.trim(), password) : await login(username.trim(), password);
+      navigate(res.profiles.length > 1 ? '/profiles' : '/', { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 401 ? 'That username or password is not right.' : err instanceof Error ? err.message : 'Could not sign in.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth" id="main">
+      <div className="auth-card">
+        <div className="auth-brand"><Logo size={40} /><span>TACHYON</span></div>
+        <h1>{needsSetup ? 'Create your account' : 'Sign in'}</h1>
+        <p className="auth-sub">{needsSetup ? 'This server is new. Create the admin account to get started.' : 'Your media, one round trip away.'}</p>
+        <form onSubmit={submit} className="auth-form">
+          <label>
+            <span>Username</span>
+            <input className="field" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" required autoFocus />
+          </label>
+          <label>
+            <span>Password</span>
+            <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={needsSetup ? 'new-password' : 'current-password'} minLength={needsSetup ? 8 : undefined} required />
+          </label>
+          {needsSetup && (
+            <label>
+              <span>Confirm password</span>
+              <input className="field" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" required />
+            </label>
+          )}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          <button type="submit" className="btn btn-primary focusable" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        </form>
+        {MOCK && <p className="auth-note">Mock API enabled: any username and password works.</p>}
+      </div>
+    </main>
+  );
+}

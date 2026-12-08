@@ -1,0 +1,89 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { api, PROFILE_KEY, setUnauthorizedHandler, TOKEN_KEY } from '../api/client';
+import type { LoginResponse, Profile, User } from '../api/types';
+import { readJson, readStore, writeJson, writeStore } from './storage';
+
+interface Auth {
+  token: string | null;
+  user: User | null;
+  profiles: Profile[];
+  profileId: string | null;
+  profile: Profile | null;
+  login: (username: string, password: string) => Promise<LoginResponse>;
+  setup: (username: string, password: string) => Promise<LoginResponse>;
+  logout: () => void;
+  selectProfile: (id: string) => void;
+}
+
+const Ctx = createContext<Auth | null>(null);
+const USER_KEY = 'tachyon.user';
+const PROFILES_KEY = 'tachyon.profiles';
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const qc = useQueryClient();
+  const [token, setToken] = useState<string | null>(() => readStore(TOKEN_KEY));
+  const [user, setUser] = useState<User | null>(() => readJson<User | null>(USER_KEY, null));
+  const [profiles, setProfiles] = useState<Profile[]>(() => readJson<Profile[]>(PROFILES_KEY, []));
+  const [profileId, setProfileId] = useState<string | null>(() => readStore(PROFILE_KEY));
+
+  const logout = useCallback(() => {
+    writeStore(TOKEN_KEY, null);
+    writeStore(PROFILE_KEY, null);
+    writeStore(USER_KEY, null);
+    writeStore(PROFILES_KEY, null);
+    setToken(null);
+    setUser(null);
+    setProfiles([]);
+    setProfileId(null);
+    qc.clear();
+  }, [qc]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(logout);
+    return () => setUnauthorizedHandler(null);
+  }, [logout]);
+
+  const authenticate = useCallback(
+    async (path: string, username: string, password: string) => {
+      const res = await api.post<LoginResponse>(path, { username, password });
+      writeStore(TOKEN_KEY, res.token);
+      writeJson(USER_KEY, res.user);
+      writeJson(PROFILES_KEY, res.profiles);
+      // Without a stored profile the server falls back to the user's first one.
+      writeStore(PROFILE_KEY, null);
+      qc.clear();
+      setToken(res.token);
+      setUser(res.user);
+      setProfiles(res.profiles);
+      setProfileId(null);
+      return res;
+    },
+    [qc],
+  );
+
+  const login = useCallback((u: string, p: string) => authenticate('/auth/login', u, p), [authenticate]);
+  const setup = useCallback((u: string, p: string) => authenticate('/auth/setup', u, p), [authenticate]);
+
+  const selectProfile = useCallback(
+    (id: string) => {
+      writeStore(PROFILE_KEY, id);
+      setProfileId(id);
+      qc.clear();
+    },
+    [qc],
+  );
+
+  const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
+  const value = useMemo(
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useAuth(): Auth {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('AuthProvider missing');
+  return v;
+}

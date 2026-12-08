@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tachyon TV show page</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#07080C}
+a{color:#F2F4F8;text-decoration:none}a:hover{color:#ffffff}
+</style>
+</helmet>
+<div style="width: 1920px; height: 1080px; box-sizing: border-box; background: #07080C; color: #F2F4F8; font-family: Inter, system-ui, sans-serif; overflow: hidden; position: relative; display: flex">
+
+<div style="width: 760px; flex: none; box-sizing: border-box; padding: 96px 0 0 96px; display: flex; flex-direction: column; gap: 22px">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; font-size: 20px; color: #9AA3B2"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4l-6 6 6 6"></path></svg>Home</a>
+<div style="width: 300px; height: 400px; border-radius: 18px; background: #E8DCC4; display: flex; align-items: flex-end; padding: 24px; box-sizing: border-box; margin-top: 16px">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 44px; line-height: 0.95; color: #1B1B1B; letter-spacing: -1px">The Office</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; font-size: 16px; font-weight: 600">
+<span style="background: #2563EB; padding: 7px 12px; border-radius: 8px">Binge Ready</span>
+<span style="background: rgba(255,255,255,0.08); padding: 7px 12px; border-radius: 8px">1080p</span>
+<span style="background: rgba(255,255,255,0.08); padding: 7px 12px; border-radius: 8px">Dolby Digital 5.1</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; font-size: 18px; color: #9AA3B2; line-height: 1.5">
+<span>Comedy · 2005–2013 · 9 seasons</span>
+<span>201 episodes, all indexed</span>
+</div>
+</div>
+
+<div style="flex: 1; min-width: 0; box-sizing: border-box; padding: 96px 96px 0 0; display: flex; flex-direction: column; gap: 26px">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 88px; line-height: 1; font-weight: 700; letter-spacing: -2px">The Office</h1>
+<p style="margin: 0; font-size: 24px; line-height: 1.45; color: #C3C9D4; max-width: 900px">A mockumentary about the employees of the Dunder Mifflin paper company in Scranton, Pennsylvania.</p>
+<div style="display: flex; gap: 18px; align-items: center">
+<a href="#" style="display: flex; align-items: center; gap: 14px; background: #F2F4F8; color: #07080C; font-weight: 600; font-size: 24px; padding: 18px 36px; border-radius: 14px; box-shadow: 0 0 0 4px #07080C, 0 0 0 7px {{accent}}"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3l14 8-14 8z" fill="#07080C"></path></svg>Resume S02 E05</a>
+<a href="#" style="background: rgba(255,255,255,0.08); font-size: 24px; font-weight: 500; padding: 18px 30px; border-radius: 14px">Shuffle</a>
+<a href="#" style="background: rgba(255,255,255,0.08); font-size: 24px; font-weight: 500; padding: 18px 30px; border-radius: 14px">Mark watched</a>
+</div>
+
+<div style="display: flex; gap: 10px; margin-top: 18px; align-items: center">
+<span style="font-size: 20px; color: #9AA3B2; margin-right: 8px">Season</span>
+<sc-for list="{{seasons}}" as="s" hint-placeholder-count="9">
+<a href="#" onClick="{{s.pick}}" style="font-size: 20px; font-weight: 600; width: 52px; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: {{s.bg}}; color: {{s.fg}}">{{s.label}}</a>
+</sc-for>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 14px">
+<sc-for list="{{episodes}}" as="e" hint-placeholder-count="4">
+<a href="#" style="display: flex; gap: 24px; align-items: center; padding: 14px; border-radius: 16px; background: {{e.rowBg}}; box-shadow: {{e.ring}}">
+<div style="width: 172px; height: 96px; flex: none; border-radius: 10px; background: {{e.thumb}}; position: relative; overflow: hidden">
+<div style="position: absolute; left: 0; bottom: 0; height: 5px; width: {{e.progress}}; background: {{accent}}"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1">
+<span style="font-size: 18px; color: #9AA3B2">{{e.code}} · {{e.length}}</span>
+<span style="font-size: 24px; font-weight: 600">{{e.title}}</span>
+<span style="font-size: 18px; color: #9AA3B2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{e.blurb}}</span>
+</div>
+<span style="font-size: 16px; font-weight: 600; color: {{e.stateColor}}; flex: none; padding-right: 12px">{{e.state}}</span>
+</a>
+</sc-for>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#7C9CFF","options":["#7C9CFF","#5EEAD4","#F0B35A","#F472B6"]},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#7C9CFF';
+    const picked = this.state?.season ?? 2;
+    const seasons = [1,2,3,4,5,6,7,8,9].map((n) => ({
+      label: String(n),
+      bg: n === picked ? '#F2F4F8' : 'rgba(255,255,255,0.06)',
+      fg: n === picked ? '#07080C' : '#C3C9D4',
+      pick: () => this.setState({ season: n })
+    }));
+    const pad = (n) => (n < 10 ? '0' : '') + n;
+    const rows = [
+      ['The Fight', 'Michael challenges Dwight to a fight in the dojo.', '100%', 'Watched'],
+      ['The Client', 'Michael and Jan pitch to a big client over dinner.', '100%', 'Watched'],
+      ['Performance Review', 'Michael gets ready for his review with Jan.', '46%', '14 min left'],
+      ['E-Mail Surveillance', 'Michael starts reading the staff’s email.', '0%', 'Ready in 0.1 s']
+    ];
+    const episodes = rows.map((r, i) => ({
+      code: 'S' + pad(picked) + ' E' + pad(i + 3),
+      length: '22 min',
+      title: r[0], blurb: r[1], progress: r[2], state: r[3],
+      stateColor: i === 3 ? accent : '#9AA3B2',
+      thumb: ['#B9A27C', '#D6C3A0', '#E8DCC4', '#A89170'][i],
+      rowBg: i === 2 ? 'rgba(255,255,255,0.06)' : 'transparent',
+      ring: i === 2 ? '0 0 0 3px ' + accent : 'none'
+    }));
+    return { accent, seasons, episodes };
+  }
+}
+</script>
+</body>
+</html>

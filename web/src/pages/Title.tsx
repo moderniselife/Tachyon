@@ -1,0 +1,219 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useChildren, useMarkWatched, useStatus, useTitle } from '../api/hooks';
+import type { EpisodeCard, TitleCard } from '../api/types';
+import { Art } from '../components/Art';
+import { Badge } from '../components/Badge';
+import { IconBack, IconCheck, IconPlay, IconShuffle } from '../components/Icons';
+import { PlayLink } from '../components/PlayLink';
+import { Skel } from '../components/Skeleton';
+import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
+import { usePageTitle } from '../lib/usePageTitle';
+
+const PAGE = 100;
+
+function BackLink() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const canGoBack = location.key !== 'default';
+  return canGoBack ? (
+    <button type="button" className="back-link focusable" onClick={() => navigate(-1)}><IconBack size={20} />Back</button>
+  ) : (
+    <Link to="/" className="back-link focusable"><IconBack size={20} />Home</Link>
+  );
+}
+
+function EpisodeRow({ ep, current, readyMs }: { ep: EpisodeCard; current: boolean; readyMs: number }) {
+  const left = !ep.watched ? fmtLeft(ep.durationMs, ep.positionMs) : '';
+  const state = ep.watched ? 'Watched' : left || (ep.ready ? `Ready in ${fmtSeconds(readyMs, 1)}` : '');
+  const pct = ep.watched ? 100 : Math.round((ep.progress ?? 0) * 100);
+  return (
+    <li>
+      <PlayLink id={ep.id} className={`ep focusable ${current ? 'is-current' : ''}`} aria-label={`${ep.code}, ${ep.title}${state ? `, ${state}` : ''}`}>
+        <Art art={ep.art} variant="thumb" showTitle={false} className="ep-thumb" width={400}>
+          {pct > 0 && <div className="pbar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
+        </Art>
+        <div className="ep-text">
+          <span className="ep-code">{ep.code}{ep.durationMs ? ` · ${fmtDuration(ep.durationMs)}` : ''}</span>
+          <span className="ep-title">{ep.title}</span>
+          {ep.overview && <span className="ep-blurb">{ep.overview}</span>}
+        </div>
+        <span className={`ep-state ${state.startsWith('Ready') ? 'is-ready' : ''}`}>{state}</span>
+      </PlayLink>
+    </li>
+  );
+}
+
+function EpisodeSkeletons() {
+  return (
+    <ul className="eps" aria-hidden="true">
+      {Array.from({ length: 4 }, (_, i) => (
+        <li key={i}><div className="ep">
+          <Skel className="ep-thumb" />
+          <div className="ep-text"><Skel className="skel-text" style={{ width: 90, height: 14 }} /><Skel className="skel-text" style={{ width: '45%', height: 20 }} /><Skel className="skel-text" style={{ width: '70%', height: 14 }} /></div>
+        </div></li>
+      ))}
+    </ul>
+  );
+}
+
+export default function Title() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { data: t, isError, error } = useTitle(id);
+  const { data: status } = useStatus();
+  const watchedMut = useMarkWatched(id);
+  usePageTitle(t?.title);
+
+  const seasons: TitleCard[] = useMemo(() => t?.seasons ?? [], [t]);
+  const [seasonId, setSeasonId] = useState<string | null>(null);
+  const [shown, setShown] = useState(PAGE);
+  const [startOverride, setStartOverride] = useState<number | null>(null);
+  const [watched, setWatched] = useState<boolean | null>(null);
+
+  // Default to the season holding the next-up episode.
+  const defaultSeason = useMemo(() => {
+    if (!t || seasons.length === 0) return null;
+    const n = t.next?.seasonNumber;
+    const idx = n != null ? seasons.findIndex((s, i) => seasonNumberOf(s, i) === n) : -1;
+    return seasons[idx >= 0 ? idx : 0].id;
+  }, [t, seasons]);
+  const activeSeason = seasonId ?? defaultSeason;
+  const episodesOf = t?.kind === 'show' ? activeSeason ?? (seasons.length === 0 ? id : undefined) : undefined;
+  const eps = useChildren<EpisodeCard>(episodesOf);
+
+  useEffect(() => {
+    setShown(PAGE);
+    setStartOverride(null);
+  }, [episodesOf]);
+  useEffect(() => {
+    if (location.hash === '#episodes' && eps.data) document.getElementById('episodes')?.scrollIntoView({ block: 'start' });
+  }, [location.hash, eps.data]);
+
+  if (isError) {
+    return (
+      <div className="page-error" role="alert">
+        <BackLink />
+        <p>{(error as Error).message || "Couldn't load this title."}</p>
+      </div>
+    );
+  }
+
+  if (!t) {
+    return (
+      <div className="title-page" aria-busy="true">
+        <aside className="tp-side">
+          <BackLink />
+          <Skel className="tp-poster" />
+          <Skel className="skel-text" style={{ width: 200, height: 18 }} />
+        </aside>
+        <div className="tp-main">
+          <Skel className="tp-h1-sk" />
+          <Skel className="skel-text tp-line-sk" />
+          <Skel className="skel-text tp-line-sk tp-line-sk-2" />
+          <div className="tp-actions"><Skel className="tp-btn-sk" /><Skel className="tp-btn-sk tp-btn-sk-2" /></div>
+        </div>
+      </div>
+    );
+  }
+
+  const isMovie = t.kind === 'movie';
+  const isWatched = watched ?? (isMovie && (t.progress ?? 0) >= 0.95);
+  const next = t.next;
+  const playId = next?.id ?? t.id;
+  const resumeLabel = next ? `${next.positionMs ? 'Resume' : 'Play'} ${next.code}` : (t.progress ?? 0) > 0 ? 'Resume' : 'Play';
+  const shuffle = () => {
+    const list = (eps.data ?? []).filter((e) => e.playable);
+    if (list.length === 0) return;
+    const pick = list[Math.floor(Math.random() * list.length)];
+    navigate(`/play/${pick.id}`, { state: { t0: performance.now() } });
+  };
+  const toggleWatched = () => {
+    const to = !isWatched;
+    setWatched(to);
+    watchedMut.mutate(to, { onError: () => setWatched(!to) });
+  };
+  const meta1 = [t.genres.slice(0, 3).join(', '), yearRange(t.firstAired, t.lastAired, t.year), t.seasonCount ? plural(t.seasonCount, 'season') : '', isMovie ? fmtDuration(t.runtimeMs) : '']
+    .filter(Boolean)
+    .join(' · ');
+  const allIndexed = t.episodeCount != null && t.readyCount === t.episodeCount;
+  const meta2 = t.episodeCount != null ? `${plural(t.episodeCount, 'episode')}${t.readyCount != null ? (allIndexed ? ', all indexed' : `, ${t.readyCount.toLocaleString('en-US')} indexed`) : ''}` : '';
+  const epList = eps.data ?? [];
+  // Long absolute-numbered lists open around the next-up episode instead of at E1.
+  const nextIdx = next ? epList.findIndex((e) => e.id === next.id) : -1;
+  const start = startOverride ?? (nextIdx >= PAGE ? Math.max(0, nextIdx - 3) : 0);
+  const windowed = epList.slice(start, start + shown);
+
+  return (
+    <div className="title-page">
+      <aside className="tp-side">
+        <BackLink />
+        <Art art={t.art} variant="poster" title={t.title} className="tp-poster" titleClassName="tp-poster-title" width={600} />
+        <div className="tags">
+          <Badge badge={t.badge} className="tag-badge" />
+          {t.tags.map((x) => <span key={x} className="tag">{x}</span>)}
+        </div>
+        <div className="tp-meta">
+          {meta1 && <span>{meta1}</span>}
+          {meta2 && <span>{meta2}</span>}
+        </div>
+      </aside>
+
+      <div className="tp-main">
+        <h1 className="tp-h1">{t.title}</h1>
+        {t.overview && <p className="tp-overview">{t.overview}</p>}
+        <div className="tp-actions">
+          {t.playable && (
+            <PlayLink id={playId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
+          )}
+          {!isMovie && <button type="button" className="btn focusable" onClick={shuffle} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
+          <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
+            {isWatched && <IconCheck size={20} />}
+            {isWatched ? 'Watched' : 'Mark watched'}
+          </button>
+        </div>
+
+        {seasons.length > 0 && (
+          <div className="seasons" role="group" aria-label="Season">
+            <span className="seasons-label" aria-hidden="true">Season</span>
+            <div className="season-pills">
+              {seasons.map((s, i) => (
+                <button key={s.id} type="button" className={`pill focusable ${s.id === activeSeason ? 'is-on' : ''}`} aria-pressed={s.id === activeSeason} aria-label={s.title} onClick={() => setSeasonId(s.id)}>
+                  {seasonNumberOf(s, i)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!isMovie && (
+          <div id="episodes" className="episodes">
+            {eps.isLoading || (!eps.data && !eps.isError) ? (
+              <EpisodeSkeletons />
+            ) : eps.isError ? (
+              <p className="empty" role="alert">Couldn't load episodes.</p>
+            ) : (
+              <>
+                {start > 0 && (
+                  <button type="button" className="btn focusable more-btn more-btn-top" onClick={() => setStartOverride(Math.max(0, start - PAGE))}>
+                    Show earlier ({start.toLocaleString('en-US')} before)
+                  </button>
+                )}
+                <ul className="eps">
+                  {windowed.map((e) => <EpisodeRow key={e.id} ep={e} current={e.id === next?.id} readyMs={status?.medianStartMs ?? 100} />)}
+                </ul>
+                {epList.length > start + shown && (
+                  <button type="button" className="btn focusable more-btn" onClick={() => setShown((n) => n + PAGE)}>
+                    Show more ({(epList.length - start - shown).toLocaleString('en-US')} left)
+                  </button>
+                )}
+                {epList.length === 0 && <p className="empty">No episodes in this season.</p>}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

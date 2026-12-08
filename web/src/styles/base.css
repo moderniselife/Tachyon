@@ -1,0 +1,119 @@
+:root {
+  --bg: #07080c;
+  --text: #f2f4f8;
+  --muted: #9aa3b2;
+  --muted-2: #c3c9d4;
+  --dim: #8a93a3;
+  --surface: #10131b;
+  --surface-2: #1a1e2a;
+  --surface-3: #0b0d13;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.14);
+  --fill: rgba(255, 255, 255, 0.08);
+  --accent: #7c9cff;
+  --b-binge: #2563eb;
+  --b-new-ep: #7c3aed;
+  --b-returning: #c2410c;
+  --b-new-series: #15803d;
+  --b-ended: #475069;
+  --font-head: 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  color-scheme: dark;
+}
+[data-mode='tv'] {
+  --ring: 0 0 0 0.4rem var(--bg), 0 0 0 0.7rem var(--accent);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+[data-mode='tv'] body { font-size: 1.8rem; overflow-x: hidden; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+h1, h2, h3, p { margin: 0; }
+img { display: block; }
+input { font: inherit; color: inherit; }
+
+:focus { outline: none; }
+:focus-visible { outline: none; box-shadow: var(--ring); }
+/* Controls that already paint a box-shadow keep it through the focus ring via --rest-shadow. */
+.focusable { transition: box-shadow 0.16s var(--ease), background-color 0.16s var(--ease), color 0.16s var(--ease), transform 0.2s var(--ease), border-color 0.16s var(--ease); }
+[data-mode='tv'] a, [data-mode='tv'] button { scroll-margin: 4rem 9.6rem; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+.skip-link { position: absolute; left: 12px; top: -60px; z-index: 100; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-weight: 600; }
+.skip-link:focus { top: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
+
+/* ---- skeletons ---------------------------------------------------------------------------- */
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.skel {
+  background: linear-gradient(100deg, var(--surface) 30%, var(--surface-2) 50%, var(--surface) 70%);
+  background-size: 200% 100%;
+  animation: shimmer 2.2s linear infinite;
+  border-radius: 12px;
+}
+.skel-text { height: 1em; border-radius: 6px; }
+
+/* ---- buttons ------------------------------------------------------------------------------ */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  height: 44px; padding: 0 20px; border-radius: 12px; border: 0;
+  background: var(--fill); color: var(--text); font-weight: 500; font-size: 15px; white-space: nowrap;
+}
+.btn:hover { background: rgba(255, 255, 255, 0.14); }
+.btn-primary { background: var(--text); color: var(--bg); font-weight: 600; }
+.btn-primary:hover { background: #fff; }
+.btn-primary:focus-visible, .btn-primary.is-focus { box-shadow: var(--ring); }
+.btn svg { flex: none; }
+.btn[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
+  border: 0; background: transparent; color: var(--text); padding: 0;
+}
+.icon-btn:hover { background: var(--fill); }
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
+  background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); font-weight: 600; font-family: inherit;
+}
+.avatar:hover { border-color: rgba(255, 255, 255, 0.3); }
+
+[data-mode='tv'] .btn { height: auto; padding: 1.8rem 3.2rem; font-size: 2.4rem; border-radius: 1.4rem; gap: 1.4rem; }
+[data-mode='tv'] .btn-primary { padding: 1.8rem 3.6rem; font-weight: 600; }
+[data-mode='tv'] .icon-btn, [data-mode='tv'] .avatar { width: 4.8rem; height: 4.8rem; }
+
+/* ---- badges ------------------------------------------------------------------------------- */
+.badge { display: inline-block; color: #fff; font-weight: 600; font-size: 12px; line-height: 1; padding: 5px 8px; border-radius: 6px; white-space: nowrap; letter-spacing: 0.2px; }
+.badge-binge-ready { background: var(--b-binge); }
+.badge-new-episode { background: var(--b-new-ep); }
+.badge-returning { background: var(--b-returning); }
+.badge-new-series { background: var(--b-new-series); }
+.badge-ended { background: var(--b-ended); }
+
+/* ---- art (poster stand-ins that fade the image in over the bg colour) --------------------- */
+.art { position: relative; overflow: hidden; background: var(--art-bg, var(--surface-2)); color: var(--art-ink, var(--text)); isolation: isolate; }
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.4s var(--ease); }
+.art img.is-loaded { opacity: 1; }
+.art-title { font-family: var(--font-head); font-weight: 700; line-height: 1.05; letter-spacing: -0.3px; color: var(--art-ink); overflow-wrap: anywhere; }
+.art-title.is-hidden { display: none; }
+.art-rings { position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: 0.55; }
+.art-rings::before { content: ''; position: absolute; right: -18%; top: -22%; width: 70%; aspect-ratio: 1; border-radius: 50%; border: 1px solid currentColor; opacity: 0.4; }
+
+/* ---- progress bar ------------------------------------------------------------------------- */
+.pbar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(0, 0, 0, 0.45); }
+.pbar > i { display: block; height: 100%; background: var(--accent); border-radius: 0 2px 2px 0; }

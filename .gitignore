@@ -2,3 +2,5 @@
 *.idx
 tachyon.toml
 !deploy/tachyon.example.toml
+web/node_modules
+web/dist

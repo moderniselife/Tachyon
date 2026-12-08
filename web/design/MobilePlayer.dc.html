@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tachyon phone player</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+a{color:#F2F4F8;text-decoration:none}a:hover{color:#ffffff}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #000; color: #F2F4F8; font-family: Inter, system-ui, sans-serif; overflow: hidden; display: flex; flex-direction: column">
+
+<div style="padding: 56px 16px 12px; display: flex; align-items: center; gap: 8px">
+<a href="MobileHome.dc.html" aria-label="Back" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4l-6 6 6 6"></path></svg></a>
+<div style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-size: 15px; font-weight: 600">One Piece</span>
+<span style="font-size: 13px; color: #9AA3B2">E1092 · The Straw Hats regroup</span>
+</div>
+</div>
+
+<div style="height: 220px; background: #E33A2E; position: relative; display: flex; align-items: center; justify-content: center">
+<div aria-hidden="true" style="position: absolute; left: 40px; top: 30px; width: 160px; height: 160px; border-radius: 50%; border: 1px solid rgba(255,244,230,0.4)"></div>
+<button onClick="{{toggle}}" aria-label="{{playLabel}}" style="width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; position: relative">
+<sc-if value="{{playing}}" hint-placeholder-val="{{ true }}"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="6" y="4" width="5" height="18" rx="1" fill="#fff"></rect><rect x="15" y="4" width="5" height="18" rx="1" fill="#fff"></rect></svg></sc-if>
+<sc-if value="{{paused}}" hint-placeholder-val="{{ false }}"><svg width="26" height="26" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 3l14 8-14 8z" fill="#fff"></path></svg></sc-if>
+</button>
+</div>
+
+<div style="padding: 14px 20px 0; display: flex; flex-direction: column; gap: 8px">
+<div style="height: 4px; border-radius: 2px; background: rgba(255,255,255,0.16); position: relative">
+<div style="position: absolute; left: 0; top: 0; height: 4px; width: 36%; border-radius: 2px; background: rgba(255,255,255,0.3)"></div>
+<div style="position: absolute; left: 0; top: 0; height: 4px; width: 25%; border-radius: 2px; background: {{accent}}"></div>
+<div style="position: absolute; left: 25%; top: -6px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: #fff"></div>
+</div>
+<div style="display: flex; justify-content: space-between; font-size: 12px; color: #9AA3B2"><span>6:02</span><span>−17:58</span></div>
+</div>
+
+<div style="margin: 18px 20px 0; padding: 16px; border-radius: 16px; background: #10131B; display: flex; flex-direction: column; gap: 12px">
+<span style="font-size: 13px; font-weight: 600; color: #9AA3B2; letter-spacing: 1px">PLAYBACK</span>
+<sc-for list="{{facts}}" as="f" hint-placeholder-count="4">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #9AA3B2">{{f.k}}</span><span style="font-weight: 500; color: {{f.color}}">{{f.v}}</span></div>
+</sc-for>
+</div>
+
+<div style="margin: 14px 20px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+<button style="height: 48px; border-radius: 12px; border: 0; background: #10131B; color: #F2F4F8; font: inherit; font-size: 14px">Audio</button>
+<button style="height: 48px; border-radius: 12px; border: 0; background: #10131B; color: #F2F4F8; font: inherit; font-size: 14px">Subtitles</button>
+<button style="height: 48px; border-radius: 12px; border: 0; background: #10131B; color: #F2F4F8; font: inherit; font-size: 14px">Cast</button>
+</div>
+
+<div style="margin: 20px 20px 0; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 13px; font-weight: 600; color: #9AA3B2; letter-spacing: 1px">UP NEXT</span>
+<a href="#" style="display: flex; gap: 12px; align-items: center">
+<div style="width: 112px; height: 64px; flex: none; border-radius: 10px; background: #C8302A"></div>
+<div style="display: flex; flex-direction: column; gap: 3px; min-width: 0"><span style="font-size: 14px; font-weight: 600">E1093 · Into the storm</span><span style="font-size: 12px; color: {{accent}}">Warmed · starts instantly</span></div>
+</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#7C9CFF","options":["#7C9CFF","#5EEAD4","#F0B35A","#F472B6"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#7C9CFF';
+    const playing = this.state?.playing ?? true;
+    const facts = [
+      { k: 'Mode', v: 'Direct play', color: '#F2F4F8' },
+      { k: 'Video', v: '1080p HEVC · 4.1 Mbps', color: '#F2F4F8' },
+      { k: 'Started in', v: '0.14 s', color: accent },
+      { k: 'Source', v: 'WebDAV · indexed', color: '#F2F4F8' }
+    ];
+    return { accent, playing, paused: !playing, playLabel: playing ? 'Pause' : 'Play', toggle: () => this.setState({ playing: !playing }), facts };
+  }
+}
+</script>
+</body>
+</html>

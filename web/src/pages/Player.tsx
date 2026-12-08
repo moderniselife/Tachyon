@@ -1,0 +1,619 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { api, mediaUrl } from '../api/client';
+import type { EpisodeCard, PlaySession, PlayTrack } from '../api/types';
+import { isEpisode } from '../api/types';
+import { Art } from '../components/Art';
+import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
+import { Menu, type MenuItem } from '../components/Menu';
+import { Skel } from '../components/Skeleton';
+import { isBackKey } from '../lib/focus';
+import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
+import { useSettings } from '../lib/settings';
+import { usePageTitle } from '../lib/usePageTitle';
+
+const SEEK_MS = 10_000;
+const REPORT_MS = 10_000;
+const NEXT_CARD_MS = 30_000;
+const AUTOPLAY_SECS = 8;
+const HIDE_MS = 3200;
+
+interface MediaTrackList { length: number; [i: number]: { enabled?: boolean } }
+type VideoEx = HTMLVideoElement & { audioTracks?: MediaTrackList; webkitEnterFullscreen?: () => void };
+
+const LANG: Record<string, string> = { eng: 'English', jpn: 'Japanese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', por: 'Portuguese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', rus: 'Russian' };
+
+function trackLabel(t: PlayTrack): string {
+  const lang = t.language ? LANG[t.language.toLowerCase()] ?? t.language.toUpperCase() : null;
+  const base = t.title && lang && !t.title.toLowerCase().includes(lang.toLowerCase()) ? `${lang} · ${t.title}` : t.title ?? lang ?? `Track ${t.index}`;
+  return base;
+}
+
+function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled }: { pos: number; dur: number; buffered: number; onSeek: (ms: number) => void; onPreview?: (ms: number | null) => void; disabled?: boolean }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const ratioAt = (clientX: number) => {
+    const r = track.current!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+  };
+  const shownPos = drag ?? pos;
+  const pct = dur > 0 ? (shownPos / dur) * 100 : 0;
+  const bufPct = dur > 0 ? Math.min(100, (buffered / dur) * 100) : 0;
+  const down = (e: RPointerEvent) => {
+    if (disabled || dur <= 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const ms = ratioAt(e.clientX) * dur;
+    setDrag(ms);
+    onPreview?.(ms);
+  };
+  const move = (e: RPointerEvent) => {
+    if (dur <= 0) return;
+    const ms = ratioAt(e.clientX) * dur;
+    setHover(ms);
+    if (drag !== null) {
+      setDrag(ms);
+      onPreview?.(ms);
+    }
+  };
+  const up = (e: RPointerEvent) => {
+    if (drag === null) return;
+    onSeek(ratioAt(e.clientX) * dur);
+    setDrag(null);
+    onPreview?.(null);
+  };
+  const key = (e: RKeyboardEvent) => {
+    if (disabled) return;
+    const step = e.shiftKey ? 30_000 : 5_000;
+    if (e.key === 'ArrowLeft') onSeek(Math.max(0, pos - step));
+    else if (e.key === 'ArrowRight') onSeek(Math.min(dur, pos + step));
+    else if (e.key === 'Home') onSeek(0);
+    else if (e.key === 'End') onSeek(dur);
+    else return;
+    // Claim the key so spatial navigation doesn't move focus off the slider.
+    e.preventDefault();
+    e.stopPropagation();
+    e.nativeEvent.stopImmediatePropagation();
+  };
+  return (
+    <div
+      className={`scrub ${drag !== null ? 'is-drag' : ''} ${disabled ? 'is-disabled' : ''}`}
+      role="slider"
+      tabIndex={disabled ? -1 : 0}
+      aria-label="Seek"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(dur / 1000)}
+      aria-valuenow={Math.round(shownPos / 1000)}
+      aria-valuetext={`${fmtClock(shownPos)} of ${fmtClock(dur)}`}
+      onKeyDown={key}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={() => { setDrag(null); onPreview?.(null); }}
+      onPointerLeave={() => setHover(null)}
+    >
+      <div className="scrub-track" ref={track}>
+        <i className="scrub-buf" style={{ width: `${bufPct}%` }} />
+        <i className="scrub-fill" style={{ width: `${pct}%` }} />
+        <i className="scrub-thumb" style={{ left: `${pct}%` }} />
+        {(hover !== null || drag !== null) && dur > 0 && (
+          <span className="scrub-tip" style={{ left: `${((drag ?? hover!) / dur) * 100}%` }}>{fmtClock(drag ?? hover!)}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FactsCard({ s, startedIn, className = '' }: { s: PlaySession; startedIn: number | null; className?: string }) {
+  const video = s.video ? [fmtResolution(s.video.width, s.video.height), fmtCodec(s.video.codec), fmtBitrate(s.video.bitrateKbps)].filter(Boolean) : [];
+  const vtxt = video.length > 2 ? `${video[0]} ${video[1]} · ${video[2]}` : video.join(' ') || 'Unknown';
+  const rows: [string, string, boolean?][] = [
+    ['Mode', `Direct play${s.container !== 'other' ? ` · ${s.container.toUpperCase()}` : ''}`],
+    ['Video', vtxt],
+    ['Started in', startedIn != null ? fmtSeconds(startedIn) : '…', true],
+    ['Source', s.sourceLabel],
+  ];
+  return (
+    <div className={`facts ${className}`} role="group" aria-label="Playback facts">
+      <span className="facts-h">PLAYBACK</span>
+      {rows.map(([k, v, hl]) => (
+        <div key={k} className="facts-row"><span>{k}</span><span className={hl ? 'is-hl' : ''}>{v}</span></div>
+      ))}
+    </div>
+  );
+}
+
+function NextCard({ next, countdown, onPlay, onCancel }: { next: EpisodeCard; countdown: number | null; onPlay: () => void; onCancel: () => void }) {
+  return (
+    <div className="nextcard" role="group" aria-label="Next episode">
+      <Art art={next.art} variant="thumb" showTitle={false} className="nextcard-thumb" width={320} />
+      <div className="nextcard-body">
+        <span className="nextcard-h">{countdown !== null ? `Playing in ${countdown} s` : 'Up next'}</span>
+        <span className="nextcard-t">{next.code} {'·'} {next.title}</span>
+        <span className="nextcard-s">{next.ready ? 'Warmed · starts instantly' : next.showTitle}</span>
+        <div className="nextcard-actions">
+          <button type="button" className="btn btn-primary focusable" onClick={onPlay}><IconPlay size={14} />Play now</button>
+          {countdown !== null && <button type="button" className="btn focusable" onClick={onCancel}>Cancel</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PlayerInner({ id }: { id: string }) {
+  const { mode } = useSettings();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const mobile = mode === 'mobile';
+  const t0 = useMemo(() => {
+    const s = (location.state as { t0?: number } | null)?.t0;
+    const now = performance.now();
+    return typeof s === 'number' && s <= now ? s : now;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [session, setSession] = useState<PlaySession | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [pos, setPos] = useState(0);
+  const [preview, setPreview] = useState<number | null>(null);
+  const [dur, setDur] = useState(0);
+  const [buffered, setBuffered] = useState(0);
+  const [paused, setPaused] = useState(true);
+  const [waiting, setWaiting] = useState(true);
+  const [ended, setEnded] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [startedIn, setStartedIn] = useState<number | null>(null);
+  const [visible, setVisible] = useState(true);
+  const [info, setInfo] = useState(true);
+  const [audioIdx, setAudioIdx] = useState<number | null>(null);
+  const [subIdx, setSubIdx] = useState<number | null>(null);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [nextDismissed, setNextDismissed] = useState(false);
+  const [fs, setFs] = useState(false);
+
+  const videoRef = useRef<VideoEx>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const sessionRef = useRef<PlaySession | null>(null);
+  const hideTimer = useRef<number>();
+  const stopped = useRef(false);
+  const visibleRef = useRef(true);
+  const pausedRef = useRef(true);
+
+  const noMedia = !!session && session.url.startsWith('mock:');
+  usePageTitle(session ? (isEpisode(session.title as EpisodeCard) ? `${(session.title as EpisodeCard).showTitle} ${(session.title as EpisodeCard).code}` : session.title.title) : 'Playing');
+
+  // ---- create the play session ----
+  useEffect(() => {
+    let cancelled = false;
+    api.post<PlaySession>(`/titles/${id}/play`).then(
+      (s) => {
+        if (cancelled) return;
+        sessionRef.current = s;
+        setSession(s);
+        setDur(s.durationMs ?? 0);
+        setPos(s.startMs);
+        const a = s.tracks.find((t) => t.type === 'audio' && t.default) ?? s.tracks.find((t) => t.type === 'audio');
+        const sub = s.tracks.find((t) => t.type === 'subtitle' && t.default);
+        setAudioIdx(a?.index ?? null);
+        setSubIdx(sub?.index ?? null);
+        if (s.url.startsWith('mock:')) {
+          setWaiting(false);
+        }
+      },
+      (e: Error) => !cancelled && setError(e.message || 'Could not start playback'),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  // ---- progress reporting ----
+  const report = useCallback((paused: boolean, keepalive = false) => {
+    const s = sessionRef.current;
+    const v = videoRef.current;
+    if (!s || !v || stopped.current || s.url.startsWith('mock:')) return;
+    void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(v.currentTime * 1000), paused }, { keepalive }).catch(() => undefined);
+  }, []);
+
+  const stop = useCallback(() => {
+    const s = sessionRef.current;
+    const v = videoRef.current;
+    if (!s || stopped.current) return;
+    stopped.current = true;
+    const positionMs = v && v.currentTime > 0 ? Math.round(v.currentTime * 1000) : s.startMs;
+    void api.post(`/sessions/${s.id}/stop`, { positionMs }, { keepalive: true }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (paused || !session || noMedia) return;
+    const t = window.setInterval(() => report(false), REPORT_MS);
+    return () => window.clearInterval(t);
+  }, [paused, session, noMedia, report]);
+
+  useEffect(() => {
+    const onHide = () => stop();
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      stop();
+    };
+  }, [stop]);
+
+  // ---- controls visibility ----
+  const wake = useCallback(() => {
+    visibleRef.current = true;
+    setVisible(true);
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => {
+      if (pausedRef.current || document.querySelector('.pl-controls [data-focus-trap]')) return;
+      visibleRef.current = false;
+      setVisible(false);
+      const a = document.activeElement as HTMLElement | null;
+      if (a && stageRef.current?.contains(a) && a !== stageRef.current) stageRef.current.focus({ preventScroll: true });
+    }, HIDE_MS);
+  }, []);
+  useEffect(() => {
+    pausedRef.current = paused;
+    wake();
+    return () => window.clearTimeout(hideTimer.current);
+  }, [paused, wake]);
+
+  // ---- actions ----
+  const toggle = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !sessionRef.current || sessionRef.current.url.startsWith('mock:')) return;
+    if (v.paused || v.ended) void v.play().catch(() => undefined);
+    else v.pause();
+  }, []);
+  const seekTo = useCallback((ms: number) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const total = (v.duration && isFinite(v.duration) ? v.duration * 1000 : sessionRef.current?.durationMs) ?? 0;
+    v.currentTime = Math.max(0, Math.min(total || Infinity, ms)) / 1000;
+    setPos(v.currentTime * 1000);
+    setEnded(false);
+  }, []);
+  const seekBy = useCallback((delta: number) => seekTo((videoRef.current?.currentTime ?? 0) * 1000 + delta), [seekTo]);
+  const goBack = useCallback(() => {
+    const s = sessionRef.current;
+    if (location.key !== 'default') navigate(-1);
+    else navigate(s && isEpisode(s.title as EpisodeCard) ? `/title/${(s.title as EpisodeCard).showId}` : s ? `/title/${s.title.id}` : '/');
+  }, [location.key, navigate]);
+  const toggleFs = useCallback(() => {
+    const v = videoRef.current;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else if (mobile && v) {
+      if (v.requestFullscreen) void v.requestFullscreen().catch(() => undefined);
+      else v.webkitEnterFullscreen?.();
+    } else {
+      void stageRef.current?.requestFullscreen?.().catch(() => undefined);
+    }
+  }, [mobile]);
+  useEffect(() => {
+    const on = () => setFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+
+  const playNext = useCallback(() => {
+    const n = sessionRef.current?.next;
+    if (n) navigate(`/play/${n.id}`, { replace: true, state: { t0: performance.now() } });
+  }, [navigate]);
+
+  // autoplay countdown after the episode ends
+  useEffect(() => {
+    if (!ended || !session?.next || nextDismissed) {
+      setCountdown(null);
+      return;
+    }
+    setCountdown(AUTOPLAY_SECS);
+    const t = window.setInterval(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
+    return () => window.clearInterval(t);
+  }, [ended, session, nextDismissed]);
+  useEffect(() => {
+    if (countdown === 0) playNext();
+  }, [countdown, playNext]);
+
+  // ---- keyboard ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const tgt = e.target as HTMLElement;
+      if (tgt.closest('input, select, textarea')) return;
+      const inMenu = !!tgt.closest('[role="menu"]');
+      if (inMenu) return;
+      const onButton = !!tgt.closest('button, a');
+      const wasVisible = visibleRef.current;
+      wake();
+      if (isBackKey(e)) {
+        if (document.fullscreenElement) return; // browser exits fullscreen first
+        e.preventDefault();
+        goBack();
+        return;
+      }
+      switch (e.key) {
+        case ' ':
+        case 'k':
+        case 'MediaPlayPause':
+          if (onButton && e.key === ' ') return;
+          e.preventDefault();
+          toggle();
+          break;
+        case 'j':
+          seekBy(-SEEK_MS);
+          break;
+        case 'l':
+          seekBy(SEEK_MS);
+          break;
+        case 'f':
+          toggleFs();
+          break;
+        case 'm':
+          if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
+          break;
+        case 'i':
+          setInfo((x) => !x);
+          break;
+        case 'ArrowLeft':
+        case 'ArrowRight': {
+          const tv = document.documentElement.dataset.mode === 'tv';
+          if (tgt.closest('.scrub')) return; // slider handles its own keys
+          if (tv && onButton && wasVisible) return; // spatial nav between controls
+          e.preventDefault();
+          seekBy(e.key === 'ArrowLeft' ? -SEEK_MS : SEEK_MS);
+          break;
+        }
+        case 'ArrowUp':
+        case 'ArrowDown': {
+          const tv = document.documentElement.dataset.mode === 'tv';
+          if (tv) {
+            if (!wasVisible) {
+              e.preventDefault();
+              stageRef.current?.querySelector<HTMLElement>('.pl-play')?.focus();
+            }
+          } else if (videoRef.current && !onButton) {
+            e.preventDefault();
+            videoRef.current.volume = Math.min(1, Math.max(0, videoRef.current.volume + (e.key === 'ArrowUp' ? 0.1 : -0.1)));
+          }
+          break;
+        }
+        case 'Enter':
+          if (!onButton && !wasVisible) toggle();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [wake, toggle, seekBy, toggleFs, goBack]);
+
+  // ---- video events ----
+  const syncBuffered = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    const t = v.currentTime;
+    let end = 0;
+    for (let i = 0; i < v.buffered.length; i++) {
+      if (v.buffered.start(i) <= t + 0.25 && v.buffered.end(i) >= t) end = v.buffered.end(i);
+    }
+    setBuffered(end * 1000);
+  };
+
+  const applyTracks = (audio: number | null, sub: number | null) => {
+    const v = videoRef.current;
+    const s = sessionRef.current;
+    if (!v || !s) return;
+    const audios = s.tracks.filter((t) => t.type === 'audio');
+    if (v.audioTracks && v.audioTracks.length === audios.length && audio !== null) {
+      const at = audios.findIndex((t) => t.index === audio);
+      for (let i = 0; i < v.audioTracks.length; i++) v.audioTracks[i].enabled = i === at;
+    }
+    const subs = s.tracks.filter((t) => t.type === 'subtitle');
+    if (v.textTracks.length === subs.length) {
+      const st = subs.findIndex((t) => t.index === sub);
+      for (let i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = i === st ? 'showing' : 'disabled';
+    }
+  };
+
+  const audioItems: MenuItem[] = (session?.tracks ?? []).filter((t) => t.type === 'audio').map((t) => ({
+    key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === audioIdx,
+    onSelect: () => { setAudioIdx(t.index); applyTracks(t.index, subIdx); },
+  }));
+  const subItems: MenuItem[] = [
+    { key: 'off', label: 'Off', selected: subIdx === null, onSelect: () => { setSubIdx(null); applyTracks(audioIdx, null); } },
+    ...(session?.tracks ?? []).filter((t) => t.type === 'subtitle').map((t) => ({
+      key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === subIdx,
+      onSelect: () => { setSubIdx(t.index); applyTracks(audioIdx, t.index); },
+    })),
+  ];
+  const canSwitch = !!videoRef.current && ((videoRef.current.audioTracks?.length ?? 0) > 0 || videoRef.current.textTracks.length > 0);
+  const trackNote = <p className="menu-note">{canSwitch ? '' : "This browser can't switch tracks inside the file; the default plays."}</p>;
+
+  const title = session?.title;
+  const ep = title && isEpisode(title as EpisodeCard) ? (title as EpisodeCard) : null;
+  const total = dur || session?.durationMs || 0;
+  const shownPos = preview ?? pos;
+  const remaining = Math.max(0, total - shownPos);
+  const nextCardOn = !!session?.next && !nextDismissed && (ended || (total > 0 && total - pos <= NEXT_CARD_MS && pos > 0));
+  const playLabel = paused ? 'Play' : 'Pause';
+  const controlsOn = visible || paused || mobile;
+
+  if (error) {
+    return (
+      <div className="player-msg" role="alert">
+        <p>{error}</p>
+        <button type="button" className="btn focusable" onClick={() => navigate(-1)}><IconBack size={18} />Back</button>
+      </div>
+    );
+  }
+
+  const volBtn = (
+    <button type="button" className="pl-btn focusable" aria-label={muted ? 'Unmute' : 'Mute'} onClick={() => { if (videoRef.current) videoRef.current.muted = !videoRef.current.muted; }}>
+      {muted ? <IconMute size={22} /> : <IconVolume size={22} />}
+    </button>
+  );
+  const audioMenu = (cls: string, content: React.ReactNode) => (
+    <Menu radio placement="top" align={mobile ? 'start' : 'end'} heading="Audio" items={audioItems} footer={trackNote}
+      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio track" disabled={audioItems.length === 0} {...props}>{content}</button>} />
+  );
+  const subMenu = (cls: string, content: React.ReactNode) => (
+    <Menu radio placement="top" align={mobile ? 'end' : 'end'} heading="Subtitles" items={subItems} footer={trackNote}
+      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Subtitles" {...props}>{content}</button>} />
+  );
+
+  const center = (
+    <div className="pl-center">
+      <button type="button" className="pl-seek focusable" aria-label="Back 10 seconds" onClick={() => seekBy(-SEEK_MS)}><IconSeekBack size={28} /></button>
+      <button type="button" className="pl-play pl-bigplay focusable" aria-label={playLabel} onClick={toggle} disabled={noMedia}>
+        {paused ? <IconPlay size={26} /> : <IconPause size={26} />}
+      </button>
+      <button type="button" className="pl-seek focusable" aria-label="Forward 10 seconds" onClick={() => seekBy(SEEK_MS)}><IconSeekFwd size={28} /></button>
+    </div>
+  );
+
+  const video = (
+    <>
+      {session && !noMedia && (
+        <video
+          ref={videoRef}
+          className="pl-video"
+          src={mediaUrl(session.url) ?? undefined}
+          playsInline
+          preload="auto"
+          autoPlay
+          onClick={toggle}
+          onDoubleClick={toggleFs}
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            setDur(isFinite(v.duration) ? v.duration * 1000 : session.durationMs ?? 0);
+            if (session.startMs > 0 && (!isFinite(v.duration) || session.startMs < v.duration * 1000 - 5000)) v.currentTime = session.startMs / 1000;
+            applyTracks(audioIdx, subIdx);
+          }}
+          onDurationChange={(e) => isFinite(e.currentTarget.duration) && setDur(e.currentTarget.duration * 1000)}
+          onTimeUpdate={(e) => { setPos(e.currentTarget.currentTime * 1000); syncBuffered(); }}
+          onProgress={syncBuffered}
+          onPlay={() => setPaused(false)}
+          onPlaying={() => {
+            setPaused(false);
+            setWaiting(false);
+            setEnded(false);
+            setStartedIn((s) => s ?? performance.now() - t0);
+          }}
+          onPause={(e) => { setPaused(true); if (!e.currentTarget.ended) report(true); }}
+          onWaiting={() => setWaiting(true)}
+          onCanPlay={() => setWaiting(false)}
+          onSeeked={() => { syncBuffered(); report(pausedRef.current); }}
+          onEnded={() => { setEnded(true); setPaused(true); stop(); }}
+          onVolumeChange={(e) => setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
+          onError={() => setMediaError("This browser can't play this file directly. Try another browser or a native app.")}
+        />
+      )}
+      {!session && <Skel className="pl-skel" />}
+      {noMedia && (
+        <div className="pl-nomedia" role="status">
+          <strong>No media in mock mode</strong>
+          <span>The mock API has no video to stream. Open the app with <code>?media=&lt;video url&gt;</code> or set <code>VITE_MOCK_MEDIA_URL</code> to try the real player.</span>
+        </div>
+      )}
+      {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
+      {session && !noMedia && waiting && !mediaError && !ended && <div className="pl-spinner" role="status" aria-label="Buffering" />}
+    </>
+  );
+
+  if (mobile) {
+    return (
+      <div className="player is-mobile" ref={stageRef} tabIndex={-1}>
+        <header className="pm-head">
+          <button type="button" className="icon-btn focusable" aria-label="Back" onClick={goBack}><IconBack size={22} /></button>
+          <div className="pm-titles">
+            <span className="pm-t1">{ep?.showTitle ?? title?.title ?? ' '}</span>
+            <span className="pm-t2">{ep ? `${ep.code} · ${ep.title}` : title?.meta ?? ''}</span>
+          </div>
+        </header>
+        <div className="pm-stage" style={{ '--art-bg': title?.art.bg ?? '#10131B' } as React.CSSProperties}>
+          {video}
+          {!noMedia && center}
+        </div>
+        <div className="pm-scrub">
+          <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} />
+          <div className="pm-times"><span>{fmtClock(shownPos)}</span><span>{fmtRemaining(remaining)}</span></div>
+        </div>
+        {session && <FactsCard s={session} startedIn={startedIn} />}
+        <div className="pm-buttons">
+          {audioMenu('pm-btn', 'Audio')}
+          {subMenu('pm-btn', 'Subtitles')}
+          <button type="button" className="pm-btn focusable" onClick={toggleFs} disabled={noMedia}>Fullscreen</button>
+        </div>
+        {session?.next && (
+          <div className="pm-next">
+            <span className="facts-h">UP NEXT</span>
+            <button type="button" className="pm-next-row focusable" onClick={playNext}>
+              <Art art={session.next.art} variant="thumb" showTitle={false} className="pm-next-thumb" width={240} />
+              <span className="pm-next-text">
+                <span>{session.next.code} {'·'} {session.next.title}</span>
+                <span className="is-hl">{session.next.ready ? 'Warmed · starts instantly' : session.next.showTitle}</span>
+              </span>
+            </button>
+          </div>
+        )}
+        {ended && session?.next && countdown !== null && (
+          <div className="pm-countdown" role="status">Playing next episode in {countdown} s <button type="button" className="focusable" onClick={() => setNextDismissed(true)}>Cancel</button></div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`player ${controlsOn ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''}`}
+      ref={stageRef}
+      tabIndex={-1}
+      onPointerMove={wake}
+      onPointerDown={wake}
+    >
+      {video}
+      <div className="pl-top pl-controls" aria-hidden={!controlsOn}>
+        <Link to="/" onClick={(e) => { e.preventDefault(); goBack(); }} className="pl-back focusable" aria-label="Back">
+          <IconBack size={24} />
+        </Link>
+        <div className="pl-titles">
+          <span className="pl-t1">{ep?.showTitle ?? title?.title ?? ' '}</span>
+          <span className="pl-t2">{ep ? `${ep.code} · ${ep.title}` : title?.meta ?? ''}</span>
+        </div>
+        {session && info && <FactsCard s={session} startedIn={startedIn} className="facts-float" />}
+      </div>
+
+      {controlsOn && paused && !noMedia && session && !ended && (
+        <button type="button" className="pl-hugeplay focusable" aria-label="Play" onClick={toggle}><IconPlay size={44} /></button>
+      )}
+
+      {nextCardOn && session?.next && (
+        <NextCard next={session.next} countdown={countdown} onPlay={playNext} onCancel={() => setNextDismissed(true)} />
+      )}
+
+      <div className="pl-bottom pl-controls" aria-hidden={!controlsOn}>
+        <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} />
+        <div className="pl-row">
+          <button type="button" className="pl-btn pl-play focusable" aria-label={playLabel} onClick={toggle} disabled={noMedia}>
+            {paused ? <IconPlay size={24} /> : <IconPause size={24} />}
+          </button>
+          <button type="button" className="pl-btn focusable" aria-label="Back 10 seconds" onClick={() => seekBy(-SEEK_MS)}><IconSeekBack size={24} /></button>
+          <button type="button" className="pl-btn focusable" aria-label="Forward 10 seconds" onClick={() => seekBy(SEEK_MS)}><IconSeekFwd size={24} /></button>
+          {volBtn}
+          <span className="pl-time">{fmtClock(shownPos)} <span aria-hidden="true">/</span> {fmtClock(total)}</span>
+          <span className="pl-spacer" />
+          {audioMenu('pl-btn', <><IconAudio size={22} /><span className="pl-btn-l">Audio</span></>)}
+          {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
+          <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
+          <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function Player() {
+  const { id = '' } = useParams();
+  // Remount per title so autoplaying the next episode starts a fresh session.
+  return <PlayerInner key={id} id={id} />;
+}

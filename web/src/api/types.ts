@@ -1,0 +1,142 @@
+// Types mirror docs/api.md (Tachyon client API v1).
+
+export type Kind = 'movie' | 'show' | 'season' | 'episode';
+export type Badge = 'binge-ready' | 'new-episode' | 'new-series' | 'returning' | 'ended' | null;
+
+export interface Art {
+  poster: string | null;
+  backdrop: string | null;
+  thumb: string | null;
+  bg: string;
+  ink: string;
+}
+
+export interface TitleCard {
+  id: string;
+  kind: Kind;
+  title: string;
+  year: number | null;
+  badge: Badge;
+  art: Art;
+  meta: string;
+  progress: number | null;
+  playable: boolean;
+}
+
+export interface EpisodeCard extends TitleCard {
+  showId: string;
+  showTitle: string;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  absoluteNumber: number | null;
+  code: string;
+  durationMs: number | null;
+  positionMs: number | null;
+  watched: boolean;
+  ready: boolean;
+  overview: string | null;
+}
+
+export interface Hero extends TitleCard {
+  overview: string | null;
+  label: string;
+  next: EpisodeCard | null;
+}
+
+export interface Row {
+  id: string;
+  title: string;
+  style: 'landscape' | 'poster';
+  items: (TitleCard | EpisodeCard)[];
+}
+
+export interface HomeData {
+  hero: Hero | null;
+  rows: Row[];
+}
+
+export type LibraryKind = 'movies' | 'shows' | 'anime' | 'music' | 'photos' | 'books' | 'live';
+
+export interface Library {
+  id: string;
+  name: string;
+  kind: LibraryKind;
+  count: number;
+  countLabel: string;
+}
+
+export interface TitleDetail extends TitleCard {
+  overview: string | null;
+  genres: string[];
+  runtimeMs: number | null;
+  firstAired: string | null;
+  lastAired: string | null;
+  seasonCount: number | null;
+  episodeCount: number | null;
+  readyCount: number | null;
+  tags: string[];
+  next: EpisodeCard | null;
+  seasons: TitleCard[];
+}
+
+export interface PlayTrack {
+  index: number;
+  type: 'video' | 'audio' | 'subtitle';
+  codec: string;
+  language: string | null;
+  title: string | null;
+  default: boolean;
+}
+
+export interface PlaySession {
+  id: string;
+  title: EpisodeCard | TitleCard;
+  url: string;
+  mime: string;
+  container: 'mkv' | 'mp4' | 'other';
+  startMs: number;
+  durationMs: number | null;
+  ready: boolean;
+  tracks: PlayTrack[];
+  video: { codec: string; width: number | null; height: number | null; bitrateKbps: number | null } | null;
+  sourceLabel: string;
+  next: EpisodeCard | null;
+}
+
+export interface ServerStatus {
+  version: string;
+  indexedBytes: number | null;
+  totalBytes: number;
+  indexedFiles?: number | null;
+  totalFiles?: number | null;
+  sources: { name: string; online: boolean; latencyMs: number | null }[];
+  medianStartMs: number | null;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+// The contract names `user` and `profiles` in the login response without defining them.
+export interface User {
+  id: string;
+  name: string;
+}
+export interface Profile {
+  id: string;
+  name: string;
+  color?: string | null;
+}
+export interface LoginResponse {
+  token: string;
+  user: User;
+  profiles: Profile[];
+}
+
+export type LibraryFilter = 'all' | 'unwatched' | 'in-progress' | 'binge-ready' | 'returning';
+export type LibrarySort = 'added' | 'title' | 'year' | 'released';
+
+export function isEpisode(t: TitleCard): t is EpisodeCard {
+  return t.kind === 'episode' && 'showId' in t;
+}

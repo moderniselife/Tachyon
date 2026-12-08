@@ -355,7 +355,11 @@ EOF
 }
 
 install_docker() {
-  have_compose || die "Docker Compose is not available (need 'docker compose'). Install Docker, or use --binary."
+  if ! have_compose; then
+    # A dry run shows the plan anyway; a real run cannot go on.
+    [ "${DRY_RUN}" = 1 ] || die "Docker Compose is not available (need 'docker compose'). Install Docker, or use --binary."
+    warn "Docker Compose is not available here; a real run would stop at this point (install Docker, or use --binary)"
+  fi
   info "Installing with Docker Compose in ${COMPOSE_DIR}"
   gpu="$(gpu_kind)"
   [ "${gpu}" = none ] || info "GPU found (${gpu}): enabling hardware transcoding in the container"

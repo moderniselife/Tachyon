@@ -1,0 +1,26 @@
+//! Playback: what each client can play, and how to get the file to it.
+//!
+//! - [`decision`]: client capability profile + file facts → direct play, remux or transcode.
+//! - [`plan`] and [`hls`]: segment plans and m3u8 text.
+//! - [`ffmpeg`]: ffmpeg argument building (software, VAAPI, QSV, NVENC, tone mapping).
+//! - [`fmp4`]: turns ffmpeg's segment files into HLS fMP4 segments with absolute timestamps.
+//! - [`vtt`] and [`subs`]: subtitles to WebVTT; sidecar discovery.
+//! - [`probe`]: ffprobe output → track info.
+//! - [`manager`]: the transcode manager (sessions, ffmpeg processes, limits, cleanup).
+
+pub mod decision;
+pub mod ffmpeg;
+pub mod fmp4;
+pub mod hls;
+pub mod manager;
+pub mod media;
+pub mod plan;
+pub mod probe;
+pub mod profile;
+pub mod subs;
+pub mod vtt;
+
+pub use decision::{decide, AudioPlan, Decision, Method, Selection, VideoCodecOut, VideoPlan};
+pub use manager::{Backend, FetchError, PlaybackConfig, PlaybackService, Sidecar, StartError, StartRequest, Started, SubtitleEntry, SIDECAR_BASE};
+pub use media::{AudioStream, MediaInfo, SubStream, VideoStream};
+pub use profile::{ClientProfile, PlayRequest};

@@ -46,6 +46,16 @@ token_days = 90
 # The built web app (web/dist), served at / with SPA fallback. The Docker image puts it here.
 web_dir = "/app/web"
 
+# Playback for clients that can't direct-play a file (needs ffmpeg and ffprobe)
+ffmpeg_path = "ffmpeg"            # name on PATH or a full path
+# ffprobe_path = "ffprobe"        # default: next to ffmpeg, else on PATH
+# transcode_dir = "/var/lib/tachyon/transcode"   # default: <cache_dir>/transcode (fast local disk)
+hwaccel = "none"                  # none | vaapi | qsv | nvenc
+# hwaccel_device = "/dev/dri/renderD128"         # vaapi/qsv render node, or the GPU number for nvenc
+max_transcodes = 4                # video re-encodes at once (remux/direct stream is not counted)
+probe_per_minute = 30             # background ffprobe of indexed files that have no track info (0 = off)
+
+
 # Sources: where files live. Stream URLs are /stream/<name>/<path>.
 # Each source needs a unique name. Keys:
 #   name                  required. Used in stream URLs and by the CLI --source flag.

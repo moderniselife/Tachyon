@@ -11,6 +11,7 @@ mod catalog_cli;
 mod events;
 mod indexer;
 mod metadata_cli;
+mod playback;
 mod readahead;
 
 use axum::{
@@ -100,6 +101,10 @@ struct Config {
     /// Enables TMDB enrichment (and the background worker with `database_url`).
     #[serde(default)]
     tmdb_api_key: Option<String>,
+    /// ffmpeg playback: `ffmpeg_path`, `ffprobe_path`, `transcode_dir`, `hwaccel`,
+    /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
+    #[serde(flatten)]
+    playback: playback::PlaybackSettings,
 }
 
 fn default_index_workers() -> usize {
@@ -548,6 +553,15 @@ async fn stats(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "open": open, "sources": sources }))
 }
 
+/// `/stream`, `/index` and `/stats`.
+fn stream_router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/stats", get(stats))
+        .route("/stream/:source/*path", get(stream))
+        .route("/index/:source/*path", axum::routing::post(put_index).delete(delete_index))
+        .with_state(app)
+}
+
 fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
     let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
     let cfg: Config = toml::from_str(&text)?;
@@ -695,11 +709,7 @@ async fn main() -> anyhow::Result<()> {
             });
             let cfg: Config = toml::from_str(&std::fs::read_to_string(&cli.config)?)?;
             let listen = cfg.listen.clone();
-            let mut base = Router::new()
-                .route("/stats", get(stats))
-                .route("/stream/:source/*path", get(stream))
-                .route("/index/:source/*path", axum::routing::post(put_index).delete(delete_index))
-                .with_state(app.clone());
+            let mut base = stream_router(app.clone());
             let mut extra = Router::new().route("/health", get(|| async { "ok" }));
             if let Some(url) = cfg.database_url.as_deref() {
                 let key = cfg.token_key.clone().ok_or_else(|| {
@@ -709,6 +719,11 @@ async fn main() -> anyhow::Result<()> {
                 let catalog = api::connect(url).await?;
                 let hooks = api::Hooks::new(app.cache.clone());
                 let _ = app.hooks.set(hooks.clone());
+                let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
+                if let Some(pb) = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port).await {
+                    hooks.set_playback(pb.clone());
+                    playback::spawn_probe_worker(catalog.clone(), app.clone(), pb, cfg.playback.probe_per_minute);
+                }
                 hooks.spawn_indexed_counter(catalog.clone());
                 let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), cfg.index_workers);
                 if cfg.index_workers > 0 {
@@ -749,6 +764,9 @@ async fn main() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod playback_it;
 
 #[cfg(test)]
 mod tests {

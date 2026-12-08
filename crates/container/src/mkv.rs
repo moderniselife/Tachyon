@@ -279,6 +279,88 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
     })
 }
 
+/// Keyframe times (seconds) of the first video track, read from the Cues kept in an open
+/// index's ranges. None when the file has no Cues in `ranges` or no video track.
+pub fn keyframe_times(ranges: &[(u64, Bytes)]) -> Option<Vec<f64>> {
+    let (_, head) = ranges.iter().find(|(o, _)| *o == 0)?;
+    let (id, hl, ebml) = header(head)?;
+    if id != EBML || ebml == UNKNOWN {
+        return None;
+    }
+    let seg_at = hl + ebml as usize;
+    let (id, shl, _) = header(head.get(seg_at..)?)?;
+    if id != SEGMENT {
+        return None;
+    }
+    let mut pos = seg_at + shl;
+    let mut scale = 1_000_000u64;
+    let mut video_track: Option<u64> = None;
+    while pos < head.len() {
+        let Some((id, hl, size)) = header(&head[pos..]) else { break };
+        if id == CLUSTER || size == UNKNOWN {
+            break;
+        }
+        let end = pos + hl + size as usize;
+        if end > head.len() {
+            break;
+        }
+        let body = &head[pos + hl..end];
+        match id {
+            INFO => {
+                for (cid, cb) in children(body) {
+                    if cid == TIMESCALE {
+                        scale = uint(cb);
+                    }
+                }
+            }
+            TRACKS => {
+                for (cid, entry) in children(body) {
+                    if cid != TRACK_ENTRY {
+                        continue;
+                    }
+                    let (mut number, mut kind) = (None, 0);
+                    for (tid, tb) in children(entry) {
+                        match tid {
+                            0xD7 => number = Some(uint(tb)),
+                            TRACK_TYPE => kind = uint(tb),
+                            _ => {}
+                        }
+                    }
+                    if kind == 1 && video_track.is_none() {
+                        video_track = number;
+                    }
+                }
+            }
+            _ => {}
+        }
+        pos = end;
+    }
+    let video_track = video_track?;
+    let (_, cues) = ranges.iter().find(|(_, b)| matches!(header(b), Some((CUES, _, s)) if s != UNKNOWN))?;
+    let (_, chl, _) = header(cues)?;
+    let mut times: Vec<f64> = vec![];
+    for (cid, point) in children(&cues[chl..]) {
+        if cid != 0xBB {
+            continue;
+        }
+        let mut time = None;
+        let mut on_video = false;
+        for (pid, pb) in children(point) {
+            match pid {
+                0xB3 => time = Some(uint(pb)),
+                0xB7 => on_video |= children(pb).iter().any(|(t, b)| *t == 0xF7 && uint(b) == video_track),
+                _ => {}
+            }
+        }
+        if let (Some(t), true) = (time, on_video) {
+            times.push(t as f64 * scale as f64 / 1e9);
+        }
+    }
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    (!times.is_empty()).then_some(times)
+}
+
 /// (element id, absolute offset) for each Seek in a SeekHead body.
 fn seek_entries(body: &[u8], seg_data: u64) -> Vec<(u32, u64)> {
     let mut out = vec![];

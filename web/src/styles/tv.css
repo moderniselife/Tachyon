@@ -100,6 +100,7 @@
 [data-mode='tv'] .pl-time { font-size: 2.4rem; margin-left: 2rem; }
 [data-mode='tv'] .pl-btn-l { display: inline; }
 [data-mode='tv'] .facts-float { right: 6rem; top: 4rem; width: 44rem; padding: 2.4rem; gap: 1.4rem; border-radius: 2rem; font-size: 2.2rem; }
+[data-mode='tv'] .facts-why { font-size: 1.8rem; gap: 0.6rem; padding-top: 1.2rem; }
 [data-mode='tv'] .facts-h { font-size: 1.8rem; }
 [data-mode='tv'] .facts-row, [data-mode='tv'] .facts-float .facts-row { font-size: 2.2rem; }
 [data-mode='tv'] .nextcard { right: 6rem; bottom: 20rem; width: 64rem; max-width: calc(100% - 12rem); padding: 2rem; gap: 2.4rem; border-radius: 2.4rem; }

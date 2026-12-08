@@ -1,0 +1,717 @@
+//! The transcode manager: playback sessions, the ffmpeg processes behind them, and limits.
+//!
+//! An HLS session lists all its segments up front (see [`crate::plan`]). A segment request
+//! starts ffmpeg at that segment if no process is already producing it; a process is
+//! restarted when the client jumps outside what it is producing, killed when the client
+//! stops fetching for [`PlaybackConfig::idle_secs`] or runs ahead by more than
+//! [`PlaybackConfig::ahead_segments`], and everything is removed when the session stops.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use sha2::{Digest, Sha256};
+use tokio::process::{Child, Command};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+
+use crate::decision::{decide, Decision, Method, Selection};
+use crate::ffmpeg::{build_args, subtitle_args, FfmpegConfig, Job, SourceFacts};
+use crate::fmp4::{self, TrackInfo};
+use crate::hls::{self, Rendition};
+use crate::media::{is_image_subtitle, MediaInfo};
+use crate::plan::{SegmentPlan, SEGMENT_SECS};
+use crate::probe::{run_ffprobe, ProbeResult};
+use crate::profile::{ClientProfile, PlayRequest};
+use crate::subs::{self, SidecarName};
+use crate::vtt;
+
+/// Subtitle indexes of sidecar files start here (embedded ones keep their stream index).
+pub const SIDECAR_BASE: i32 = 1000;
+
+/// What the manager needs from the media server.
+#[async_trait]
+pub trait Backend: Send + Sync + 'static {
+    /// `http://127.0.0.1:<port>/stream/...`: reads go through the read-ahead and index cache.
+    fn loopback_url(&self, source: &str, path: &str) -> String;
+    /// Keyframe times (seconds) of the file, from its cached open index, if it has any.
+    async fn keyframes(&self, source: &str, path: &str) -> Option<Vec<f64>>;
+    /// File names in a folder of a source (cheap listing), None when it can't be listed.
+    async fn list_dir(&self, source: &str, dir: &str) -> Option<Vec<String>>;
+    /// Reads a small file.
+    async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes>;
+}
+
+#[derive(Debug, Clone)]
+pub struct PlaybackConfig {
+    pub ffmpeg: FfmpegConfig,
+    pub ffprobe_path: String,
+    pub transcode_dir: PathBuf,
+    /// Transcodes (video re-encodes) running at once.
+    pub max_transcodes: usize,
+    /// Kill ffmpeg when the client hasn't fetched anything for this long.
+    pub idle_secs: u64,
+    /// Forget a session nobody has touched for this long.
+    pub session_ttl_secs: u64,
+    /// Kill ffmpeg when it is this many segments ahead of the client.
+    pub ahead_segments: usize,
+    /// How long a segment request waits for ffmpeg.
+    pub wait_secs: u64,
+}
+
+impl PlaybackConfig {
+    pub fn new(ffmpeg: FfmpegConfig, ffprobe_path: String, transcode_dir: PathBuf) -> Self {
+        Self { ffmpeg, ffprobe_path, transcode_dir, max_transcodes: 4, idle_secs: 60, session_ttl_secs: 1800, ahead_segments: 15, wait_secs: 60 }
+    }
+}
+
+#[derive(Debug)]
+pub enum StartError {
+    /// `max_transcodes` is reached.
+    Busy(usize),
+    Failed(String),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy(n) => write!(f, "{n} transcodes are already running; try again shortly"),
+            Self::Failed(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+#[derive(Debug)]
+pub enum FetchError {
+    NotFound,
+    /// Image subtitles can't be turned into text.
+    Unsupported(String),
+    Timeout,
+    Failed(String),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "not found"),
+            Self::Unsupported(s) | Self::Failed(s) => write!(f, "{s}"),
+            Self::Timeout => write!(f, "timed out waiting for ffmpeg"),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {}
+
+#[derive(Debug, Clone)]
+pub struct Sidecar {
+    pub name: SidecarName,
+    /// Path of the file within the source.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum SubOrigin {
+    Embedded(i32),
+    Sidecar(String),
+}
+
+/// A text subtitle a client can load as WebVTT.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleEntry {
+    pub index: i32,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub codec: String,
+    pub external: bool,
+    pub forced: bool,
+    pub default: bool,
+    origin: SubOrigin,
+}
+
+pub struct StartRequest {
+    pub id: String,
+    pub source: String,
+    pub path: String,
+    pub media: MediaInfo,
+    /// None: the client sent no profile; the file is played directly.
+    pub request: PlayRequest,
+    pub start_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Started {
+    pub decision: Decision,
+    pub subtitles: Vec<SubtitleEntry>,
+}
+
+struct RunState {
+    child: Option<Child>,
+    first: usize,
+    failures: u32,
+}
+
+struct Session {
+    id: String,
+    source: String,
+    path: String,
+    input_url: String,
+    decision: Decision,
+    plan: SegmentPlan,
+    facts: SourceFacts,
+    rendition: Rendition,
+    dir: PathBuf,
+    subs: Vec<SubtitleEntry>,
+    start_segment: usize,
+    last_seen: Mutex<Instant>,
+    last_segment: AtomicUsize,
+    run: AsyncMutex<RunState>,
+    init: OnceCell<Bytes>,
+    tracks: OnceCell<Vec<TrackInfo>>,
+    stopped: AtomicBool,
+}
+
+impl Session {
+    fn touch(&self) {
+        *self.last_seen.lock().unwrap() = Instant::now();
+    }
+    fn idle(&self) -> Duration {
+        self.last_seen.lock().unwrap().elapsed()
+    }
+    fn is_hls(&self) -> bool {
+        self.decision.method != Method::Direct
+    }
+    fn raw(&self, n: usize) -> PathBuf {
+        self.dir.join(format!("raw_{n:05}.mp4"))
+    }
+    fn fin(&self, n: usize) -> PathBuf {
+        self.dir.join(format!("{n}.m4s"))
+    }
+}
+
+type DirListing = (Instant, Arc<Vec<String>>);
+
+pub struct PlaybackService {
+    cfg: PlaybackConfig,
+    backend: Arc<dyn Backend>,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    dir_cache: Mutex<HashMap<(String, String), DirListing>>,
+    extract_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+}
+
+fn read_dir_max_index(dir: &Path) -> Option<usize> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            name.strip_prefix("raw_")?.strip_suffix(".mp4")?.parse::<usize>().ok()
+        })
+        .max()
+}
+
+async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    tokio::fs::write(&tmp, data).await?;
+    tokio::fs::rename(&tmp, path).await
+}
+
+fn decode_text(b: &[u8]) -> String {
+    if b.starts_with(&[0xFF, 0xFE]) || b.starts_with(&[0xFE, 0xFF]) {
+        let le = b[0] == 0xFF;
+        let units: Vec<u16> = b[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+        return String::from_utf16_lossy(&units);
+    }
+    match std::str::from_utf8(b) {
+        Ok(s) => s.to_string(),
+        // legacy single-byte files
+        Err(_) => b.iter().map(|&c| c as char).collect(),
+    }
+}
+
+impl PlaybackService {
+    pub fn new(cfg: PlaybackConfig, backend: Arc<dyn Backend>) -> Arc<Self> {
+        // leftovers of a crashed run
+        let _ = std::fs::remove_dir_all(cfg.transcode_dir.join("sessions"));
+        let _ = std::fs::create_dir_all(cfg.transcode_dir.join("sessions"));
+        let _ = std::fs::create_dir_all(cfg.transcode_dir.join("subs"));
+        let svc = Arc::new(Self { cfg, backend, sessions: Default::default(), dir_cache: Default::default(), extract_locks: Default::default() });
+        let weak: Weak<Self> = Arc::downgrade(&svc);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let Some(s) = weak.upgrade() else { break };
+                s.reap().await;
+            }
+        });
+        svc
+    }
+
+    pub fn config(&self) -> &PlaybackConfig {
+        &self.cfg
+    }
+
+    // ---- probing ----
+
+    /// ffprobe of a file through the loopback stream.
+    pub async fn probe(&self, source: &str, path: &str) -> anyhow::Result<ProbeResult> {
+        run_ffprobe(&self.cfg.ffprobe_path, &self.backend.loopback_url(source, path), Duration::from_secs(30)).await
+    }
+
+    // ---- sessions ----
+
+    fn session(&self, id: &str) -> Option<Arc<Session>> {
+        let s = self.sessions.lock().unwrap().get(id).cloned()?;
+        s.touch();
+        Some(s)
+    }
+
+    pub fn has_session(&self, id: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(id)
+    }
+
+    /// Transcodes that count against `max_transcodes`: registered and not gone quiet.
+    pub fn transcodes_in_use(&self) -> usize {
+        let idle = Duration::from_secs(self.cfg.idle_secs);
+        self.sessions.lock().unwrap().values().filter(|s| s.decision.method == Method::Transcode && !s.stopped.load(Ordering::Relaxed) && s.idle() < idle).count()
+    }
+
+    async fn dir_names(&self, source: &str, dir: &str) -> Option<Arc<Vec<String>>> {
+        let key = (source.to_string(), dir.to_string());
+        if let Some((at, v)) = self.dir_cache.lock().unwrap().get(&key) {
+            if at.elapsed() < Duration::from_secs(300) {
+                return Some(v.clone());
+            }
+        }
+        let names = Arc::new(self.backend.list_dir(source, dir).await?);
+        let mut c = self.dir_cache.lock().unwrap();
+        c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
+        c.insert(key, (Instant::now(), names.clone()));
+        Some(names)
+    }
+
+    /// Sidecar subtitle files next to a file, from a cached folder listing.
+    pub async fn sidecars(&self, source: &str, path: &str) -> Vec<Sidecar> {
+        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+        let Some(names) = self.dir_names(source, dir).await else { return vec![] };
+        subs::find_sidecars(file, &names)
+            .into_iter()
+            .map(|name| {
+                let path = if dir.is_empty() { name.file.clone() } else { format!("{dir}/{}", name.file) };
+                Sidecar { name, path }
+            })
+            .collect()
+    }
+
+    /// The text subtitles of a file: embedded text tracks (their stream index) then sidecars (1000+).
+    pub async fn subtitle_entries(&self, source: &str, path: &str, media: &MediaInfo) -> Vec<SubtitleEntry> {
+        let mut out: Vec<SubtitleEntry> = media
+            .subs
+            .iter()
+            .filter(|s| !is_image_subtitle(&s.codec))
+            .map(|s| SubtitleEntry {
+                index: s.index,
+                language: s.language.clone(),
+                title: s.title.clone(),
+                codec: crate::profile::norm_codec(&s.codec),
+                external: false,
+                forced: s.forced,
+                default: s.default,
+                origin: SubOrigin::Embedded(s.index),
+            })
+            .collect();
+        for (k, sc) in self.sidecars(source, path).await.into_iter().enumerate() {
+            out.push(SubtitleEntry {
+                index: SIDECAR_BASE + k as i32,
+                language: sc.name.language.clone(),
+                title: sc.name.title.clone(),
+                codec: sc.name.ext.clone(),
+                external: true,
+                forced: sc.name.forced,
+                default: false,
+                origin: SubOrigin::Sidecar(sc.path),
+            });
+        }
+        out
+    }
+
+    /// Decides how to play a file, and registers the session (subtitles, and the HLS state
+    /// when the decision is not direct play).
+    pub async fn start(&self, req: StartRequest) -> Result<Started, StartError> {
+        let subs = self.subtitle_entries(&req.source, &req.path, &req.media).await;
+        let sel = Selection { audio_index: req.request.audio_index, subtitle_index: req.request.subtitle_index, no_video_copy: None };
+        let mut decision = match &req.request.profile {
+            Some(p) => decide(&req.media, p, &sel),
+            None => Decision { method: Method::Direct, reasons: vec![], video: crate::decision::VideoPlan::Copy, audio: crate::decision::AudioPlan::Copy, audio_index: None, burn_subtitle: None, tonemap: false },
+        };
+        let profile: ClientProfile = req.request.profile.clone().unwrap_or_default();
+        let mut plan = SegmentPlan::grid(1.0);
+        if decision.method != Method::Direct {
+            let dur_s = req.media.duration_ms.filter(|d| *d > 0).ok_or_else(|| StartError::Failed("the file's duration is unknown".into()))? as f64 / 1000.0;
+            if decision.method == Method::Remux {
+                let kf = self.backend.keyframes(&req.source, &req.path).await;
+                match kf.and_then(|k| SegmentPlan::from_keyframes(&k, dur_s, SEGMENT_SECS)) {
+                    Some(p) => plan = p,
+                    None => {
+                        let why = "no keyframe index for this file yet, so the video is re-encoded";
+                        decision = decide(&req.media, &profile, &Selection { no_video_copy: Some(why), ..sel });
+                    }
+                }
+            }
+            if decision.method != Method::Remux {
+                plan = SegmentPlan::grid(dur_s);
+            }
+            if decision.method == Method::Transcode {
+                let n = self.cfg.max_transcodes;
+                if self.transcodes_in_use() >= n {
+                    return Err(StartError::Busy(n));
+                }
+            }
+        }
+        let dir = self.cfg.transcode_dir.join("sessions").join(&req.id);
+        if decision.method != Method::Direct {
+            std::fs::create_dir_all(&dir).map_err(|e| StartError::Failed(e.to_string()))?;
+        }
+        let v = req.media.video.as_ref();
+        let out_h = match &decision.video {
+            crate::decision::VideoPlan::Encode { max_height: Some(h), .. } => Some(*h),
+            _ => v.and_then(|v| v.height),
+        };
+        let out_w = match (v.and_then(|v| v.width), v.and_then(|v| v.height), out_h) {
+            (Some(w), Some(h), Some(oh)) if h > 0 => Some(((w as i64 * oh as i64 / h as i64) as i32 + 1) & !1),
+            _ => None,
+        };
+        let bandwidth_kbps = match &decision.video {
+            crate::decision::VideoPlan::Encode { bitrate_kbps, .. } => *bitrate_kbps + 200,
+            _ => req.media.total_bitrate_kbps().unwrap_or(8000),
+        };
+        let start_s = req.start_ms.max(0) as f64 / 1000.0;
+        let session = Arc::new(Session {
+            id: req.id.clone(),
+            source: req.source.clone(),
+            path: req.path.clone(),
+            input_url: self.backend.loopback_url(&req.source, &req.path),
+            plan: plan.clone(),
+            facts: SourceFacts { width: v.and_then(|v| v.width), height: v.and_then(|v| v.height), hevc: v.is_some_and(|v| crate::profile::norm_codec(&v.codec) == "hevc") },
+            rendition: Rendition { bandwidth_bps: bandwidth_kbps.max(0) as u64 * 1000, resolution: out_w.zip(out_h), codecs: None },
+            dir,
+            subs: subs.clone(),
+            start_segment: if decision.method == Method::Direct { 0 } else { plan.index_at(start_s) },
+            decision: decision.clone(),
+            last_seen: Mutex::new(Instant::now()),
+            last_segment: AtomicUsize::new(0),
+            run: AsyncMutex::new(RunState { child: None, first: 0, failures: 0 }),
+            init: OnceCell::new(),
+            tracks: OnceCell::new(),
+            stopped: AtomicBool::new(false),
+        });
+        self.sessions.lock().unwrap().insert(req.id, session);
+        Ok(Started { decision, subtitles: subs })
+    }
+
+    pub async fn stop(&self, id: &str) {
+        let s = self.sessions.lock().unwrap().remove(id);
+        if let Some(s) = s {
+            self.close(&s).await;
+        }
+    }
+
+    async fn close(&self, s: &Session) {
+        s.stopped.store(true, Ordering::Relaxed);
+        let mut run = s.run.lock().await;
+        kill(&mut run).await;
+        drop(run);
+        let _ = tokio::fs::remove_dir_all(&s.dir).await;
+    }
+
+    /// Background upkeep: idle and runaway ffmpeg processes, old segments, stale sessions.
+    async fn reap(&self) {
+        let sessions: Vec<Arc<Session>> = self.sessions.lock().unwrap().values().cloned().collect();
+        for s in sessions {
+            if s.idle() > Duration::from_secs(self.cfg.session_ttl_secs) {
+                self.sessions.lock().unwrap().remove(&s.id);
+                self.close(&s).await;
+                continue;
+            }
+            if !s.is_hls() {
+                continue;
+            }
+            let Ok(mut run) = s.run.try_lock() else { continue };
+            let running = match run.child.as_mut() {
+                Some(c) => matches!(c.try_wait(), Ok(None)),
+                None => false,
+            };
+            if running {
+                let ahead = read_dir_max_index(&s.dir).unwrap_or(0).saturating_sub(s.last_segment.load(Ordering::Relaxed));
+                if s.idle() > Duration::from_secs(self.cfg.idle_secs) {
+                    tracing::info!(session = %s.id, "client stopped fetching: stopping ffmpeg");
+                    kill(&mut run).await;
+                } else if ahead > self.cfg.ahead_segments {
+                    tracing::debug!(session = %s.id, ahead, "ffmpeg is far ahead: pausing it");
+                    kill(&mut run).await;
+                }
+            }
+            drop(run);
+            // drop finished segments well behind the client (a seek back regenerates them)
+            let last = s.last_segment.load(Ordering::Relaxed);
+            if last > 40 {
+                if let Ok(rd) = std::fs::read_dir(&s.dir) {
+                    for e in rd.flatten() {
+                        let n = e.file_name().into_string().ok().and_then(|n| n.strip_suffix(".m4s").and_then(|x| x.parse::<usize>().ok()));
+                        if n.is_some_and(|n| n + 30 < last) {
+                            let _ = std::fs::remove_file(e.path());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- HLS ----
+
+    fn hls_session(&self, id: &str) -> Result<Arc<Session>, FetchError> {
+        let s = self.session(id).ok_or(FetchError::NotFound)?;
+        if !s.is_hls() {
+            return Err(FetchError::NotFound);
+        }
+        Ok(s)
+    }
+
+    pub fn master_playlist(&self, id: &str) -> Result<String, FetchError> {
+        let s = self.hls_session(id)?;
+        Ok(hls::master_playlist(&s.rendition, "index.m3u8"))
+    }
+
+    pub fn media_playlist(&self, id: &str) -> Result<String, FetchError> {
+        let s = self.hls_session(id)?;
+        Ok(hls::media_playlist(&s.plan))
+    }
+
+    /// Makes sure an ffmpeg run is producing segment `n`.
+    async fn ensure_run(&self, s: &Arc<Session>, n: usize) -> Result<(), FetchError> {
+        let mut run = s.run.lock().await;
+        let mut exited_ok = false;
+        if let Some(c) = run.child.as_mut() {
+            if let Ok(Some(status)) = c.try_wait() {
+                exited_ok = status.success();
+                run.child = None;
+                if !exited_ok {
+                    run.failures += 1;
+                }
+            }
+        }
+        let newest = read_dir_max_index(&s.dir);
+        let covered = n >= run.first && newest.is_none_or(|m| n <= m + 3);
+        match run.child {
+            Some(_) if covered => return Ok(()),
+            None if exited_ok && n >= run.first && s.raw(n).exists() => return Ok(()),
+            _ => {}
+        }
+        if run.failures >= 3 {
+            let log = tokio::fs::read_to_string(s.dir.join("ffmpeg.log")).await.unwrap_or_default();
+            return Err(FetchError::Failed(format!("ffmpeg keeps failing: {}", log.lines().last().unwrap_or("no output"))));
+        }
+        kill(&mut run).await;
+        if let Ok(rd) = std::fs::read_dir(&s.dir) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with("raw_") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        let job = Job { input_url: &s.input_url, first_segment: n, plan: &s.plan, decision: &s.decision, source: s.facts, out_dir: &s.dir };
+        let args = build_args(&self.cfg.ffmpeg, &job);
+        let log = std::fs::File::create(s.dir.join("ffmpeg.log")).map_err(|e| FetchError::Failed(e.to_string()))?;
+        tracing::info!(session = %s.id, segment = n, method = ?s.decision.method, "starting ffmpeg");
+        let child = Command::new(&self.cfg.ffmpeg.path)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| FetchError::Failed(format!("cannot run {}: {e}", self.cfg.ffmpeg.path)))?;
+        run.child = Some(child);
+        run.first = n;
+        Ok(())
+    }
+
+    /// Whether raw segment `n` is fully written: the next one exists, or ffmpeg finished.
+    async fn raw_complete(&self, s: &Session, n: usize) -> bool {
+        if !s.raw(n).exists() {
+            return false;
+        }
+        if s.raw(n + 1).exists() || s.fin(n + 1).exists() {
+            return true;
+        }
+        let mut run = s.run.lock().await;
+        match run.child.as_mut() {
+            None => true,
+            Some(c) => matches!(c.try_wait(), Ok(Some(st)) if st.success()),
+        }
+    }
+
+    async fn ensure_init(&self, s: &Session, raw_bytes: &[u8]) -> Option<()> {
+        if s.init.get().is_some() {
+            return Some(());
+        }
+        let len = fmp4::init_len(raw_bytes)?;
+        let init = Bytes::copy_from_slice(&raw_bytes[..len]);
+        let _ = write_atomic(&s.dir.join("init.mp4"), &init).await;
+        let _ = s.tracks.set(fmp4::parse_tracks(&init));
+        let _ = s.init.set(init);
+        Some(())
+    }
+
+    /// The init segment (`init.mp4`).
+    pub async fn init_segment(&self, id: &str) -> Result<Bytes, FetchError> {
+        let s = self.hls_session(id)?;
+        let deadline = Instant::now() + Duration::from_secs(self.cfg.wait_secs);
+        loop {
+            s.touch();
+            if let Some(i) = s.init.get() {
+                return Ok(i.clone());
+            }
+            self.ensure_run(&s, s.start_segment).await?;
+            // any raw file with a complete moov will do
+            let first = { s.run.lock().await.first };
+            if let Ok(bytes) = tokio::fs::read(s.raw(first)).await {
+                if self.ensure_init(&s, &bytes).await.is_some() {
+                    continue;
+                }
+            }
+            if Instant::now() > deadline {
+                return Err(FetchError::Timeout);
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+
+    /// Media segment `n`.
+    pub async fn media_segment(&self, id: &str, n: usize) -> Result<Bytes, FetchError> {
+        let s = self.hls_session(id)?;
+        if n >= s.plan.len() {
+            return Err(FetchError::NotFound);
+        }
+        s.last_segment.store(n, Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(self.cfg.wait_secs);
+        loop {
+            s.touch();
+            if let Ok(b) = tokio::fs::read(s.fin(n)).await {
+                return Ok(Bytes::from(b));
+            }
+            self.ensure_run(&s, n).await?;
+            if self.raw_complete(&s, n).await {
+                if let Ok(bytes) = tokio::fs::read(s.raw(n)).await {
+                    if let Some(out) = self.finalize(&s, n, bytes).await {
+                        return Ok(out);
+                    }
+                }
+            }
+            if Instant::now() > deadline {
+                return Err(FetchError::Timeout);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Turns a finished raw segment into an HLS media segment and stores it.
+    async fn finalize(&self, s: &Session, n: usize, raw: Vec<u8>) -> Option<Bytes> {
+        self.ensure_init(s, &raw).await.or_else(|| s.init.get().map(|_| ()))?;
+        let tracks = s.tracks.get()?;
+        let start = fmp4::media_start(&raw)?;
+        // ffmpeg starts every segment file's timestamps at zero: put this one at its place
+        let base = fmp4::segment_base(&raw[start..], tracks, s.plan.boundary(n));
+        let mut media = raw[start..].to_vec();
+        fmp4::apply_base(&mut media, &base);
+        let _ = write_atomic(&s.fin(n), &media).await;
+        let _ = tokio::fs::remove_file(s.raw(n)).await;
+        Some(Bytes::from(media))
+    }
+
+    // ---- subtitles ----
+
+    fn cache_dir(&self, source: &str, path: &str) -> PathBuf {
+        let h = hex::encode(&Sha256::digest(format!("{source}\0{path}").as_bytes())[..12]);
+        self.cfg.transcode_dir.join("subs").join(h)
+    }
+
+    /// A subtitle track as WebVTT.
+    pub async fn subtitle_vtt(&self, id: &str, index: i32) -> Result<String, FetchError> {
+        let s = self.session(id).ok_or(FetchError::NotFound)?;
+        let Some(entry) = s.subs.iter().find(|e| e.index == index) else {
+            return Err(FetchError::NotFound);
+        };
+        match &entry.origin {
+            SubOrigin::Sidecar(path) => {
+                let bytes = self.backend.fetch(&s.source, path, 8 << 20).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+                Ok(vtt::to_vtt(&decode_text(&bytes)))
+            }
+            SubOrigin::Embedded(stream) => self.embedded_vtt(&s, *stream).await,
+        }
+    }
+
+    async fn embedded_vtt(&self, s: &Session, stream: i32) -> Result<String, FetchError> {
+        let dir = self.cache_dir(&s.source, &s.path);
+        let file = dir.join(format!("{stream}.vtt"));
+        if let Ok(t) = tokio::fs::read_to_string(&file).await {
+            return Ok(t);
+        }
+        // one extraction at a time per file; waiters find the cache filled
+        let lock = self.extract_locks.lock().unwrap().entry(dir.to_string_lossy().into_owned()).or_default().clone();
+        let _guard = lock.lock().await;
+        if let Ok(t) = tokio::fs::read_to_string(&file).await {
+            return Ok(t);
+        }
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+        // all the file's embedded text tracks in one pass: the whole file is read once
+        let all: Vec<i32> = s.subs.iter().filter_map(|e| if let SubOrigin::Embedded(i) = e.origin { Some(i) } else { None }).collect();
+        let outputs: Vec<(i32, PathBuf)> = all.iter().map(|i| (*i, dir.join(format!("{i}.part.vtt")))).collect();
+        let _ = self.run_extract(&s.input_url, &outputs, "webvtt").await;
+        for (i, part) in &outputs {
+            if tokio::fs::metadata(part).await.map(|m| m.len() > 0).unwrap_or(false) {
+                let _ = tokio::fs::rename(part, dir.join(format!("{i}.vtt"))).await;
+            } else {
+                let _ = tokio::fs::remove_file(part).await;
+            }
+        }
+        if let Ok(t) = tokio::fs::read_to_string(&file).await {
+            return Ok(t);
+        }
+        // ffmpeg's WebVTT writer refused the track (or the combined run failed): get SRT, then
+        // ASS, and convert the text ourselves
+        for fmt in ["srt", "ass"] {
+            let tmp = dir.join(format!("{stream}.part.{fmt}"));
+            if self.run_extract(&s.input_url, &[(stream, tmp.clone())], fmt).await.is_ok() {
+                if let Ok(bytes) = tokio::fs::read(&tmp).await {
+                    let _ = tokio::fs::remove_file(&tmp).await;
+                    let text = vtt::to_vtt(&decode_text(&bytes));
+                    if text.contains("-->") {
+                        let _ = write_atomic(&file, text.as_bytes()).await;
+                        return Ok(text);
+                    }
+                }
+            }
+        }
+        Err(FetchError::Failed("could not extract this subtitle track".into()))
+    }
+
+    async fn run_extract(&self, url: &str, outputs: &[(i32, PathBuf)], format: &str) -> anyhow::Result<()> {
+        let args = subtitle_args(url, outputs, format);
+        let child = Command::new(&self.cfg.ffmpeg.path).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+        // a whole file may have to be read: allow a long time
+        let out = tokio::time::timeout(Duration::from_secs(900), child).await.map_err(|_| anyhow::anyhow!("subtitle extraction timed out"))??;
+        anyhow::ensure!(out.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&out.stderr).trim());
+        Ok(())
+    }
+}
+
+async fn kill(run: &mut RunState) {
+    if let Some(mut c) = run.child.take() {
+        let _ = c.start_kill();
+        let _ = c.wait().await;
+    }
+}

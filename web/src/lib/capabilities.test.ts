@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { buildProfile, type CapabilityEnv } from './capabilities';
+
+const supports = (list: string[]) => (t: string) => list.some((x) => t.includes(x));
+
+function env(over: Partial<CapabilityEnv> & { types?: string[]; plays?: string[] }): CapabilityEnv {
+  return {
+    canPlayType: (t) => (supports(over.plays ?? ['video/mp4', 'video/webm', 'audio/mpeg'])(t) ? 'probably' : ''),
+    isTypeSupported: over.isTypeSupported ?? supports(over.types ?? []),
+    screenHeight: over.screenHeight,
+    hdrDisplay: over.hdrDisplay,
+    downlinkMbps: over.downlinkMbps,
+  };
+}
+
+describe('buildProfile', () => {
+  it('describes a Chrome-like browser: no MKV, H.264/VP9/AV1, AAC/Opus/FLAC', () => {
+    const p = buildProfile(env({ types: ['avc1', 'vp09', 'av01', 'mp4a.40.2', 'opus', 'flac'], screenHeight: 1080 }));
+    expect(p.containers).toEqual(['mp4', 'webm']);
+    expect(p.videoCodecs).toEqual(['h264', 'av1', 'vp9']);
+    expect(p.audioCodecs).toEqual(['aac', 'opus', 'flac', 'mp3']);
+    expect(p.hls).toBe(true);
+    expect(p.hdr).toBe(false);
+    expect(p.maxHeight).toBe(1080);
+    expect(p.subtitles).toEqual(['vtt']);
+  });
+
+  it('describes Safari: HEVC and Dolby audio through MSE, native HLS, HDR display', () => {
+    const p = buildProfile(
+      env({ plays: ['video/mp4', 'audio/mpeg', 'application/vnd.apple.mpegurl'], types: ['avc1', 'hvc1', 'mp4a.40.2', 'ac-3', 'ec-3'], hdrDisplay: true, screenHeight: 2160 }),
+    );
+    expect(p.containers).toEqual(['mp4']);
+    expect(p.videoCodecs).toEqual(['h264', 'hevc']);
+    expect(p.audioCodecs).toEqual(['aac', 'ac3', 'eac3', 'mp3']);
+    expect(p.hdr).toBe(true);
+    expect(p.maxHeight).toBe(2160);
+  });
+
+  it('lists MKV only when the browser claims to play it', () => {
+    const p = buildProfile(env({ plays: ['video/mp4', 'video/x-matroska'], types: ['avc1'] }));
+    expect(p.containers).toEqual(['mp4', 'mkv']);
+  });
+
+  it('iOS-style: no MSE, canPlayType and native HLS', () => {
+    const p = buildProfile({
+      canPlayType: (t) => (['video/mp4', 'application/vnd.apple.mpegurl', 'audio/mp4'].some((x) => t.includes(x)) ? 'maybe' : ''),
+    });
+    expect(p.hls).toBe(true);
+    expect(p.videoCodecs).toContain('h264');
+    expect(p.maxHeight).toBeUndefined();
+  });
+
+  it('no MSE and no native HLS means no HLS', () => {
+    const p = buildProfile({ canPlayType: (t) => (t === 'video/mp4' ? 'probably' : '') });
+    expect(p.hls).toBe(false);
+  });
+
+  it('HDR needs a capable codec as well as a display', () => {
+    expect(buildProfile(env({ types: ['avc1'], hdrDisplay: true })).hdr).toBe(false);
+  });
+
+  it('caps the bitrate at 80% of the measured downlink', () => {
+    expect(buildProfile(env({ types: ['avc1'], downlinkMbps: 10 })).maxBitrateKbps).toBe(8000);
+    expect(buildProfile(env({ types: ['avc1'], downlinkMbps: 0.5 })).maxBitrateKbps).toBe(1500);
+    expect(buildProfile(env({ types: ['avc1'] })).maxBitrateKbps).toBeUndefined();
+  });
+
+  it('buckets screen heights', () => {
+    expect(buildProfile(env({ screenHeight: 800 })).maxHeight).toBe(1080);
+    expect(buildProfile(env({ screenHeight: 600 })).maxHeight).toBe(720);
+    expect(buildProfile(env({ screenHeight: 1440 })).maxHeight).toBe(1440);
+    expect(buildProfile(env({ screenHeight: 3000 })).maxHeight).toBe(2160);
+  });
+});

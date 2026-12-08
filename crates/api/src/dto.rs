@@ -172,6 +172,29 @@ pub struct PlaySession {
     pub video: Option<VideoInfo>,
     pub source_label: String,
     pub next: Option<EpisodeCard>,
+    /// `direct`, `remux` or `transcode`: how `url` delivers the file.
+    pub method: String,
+    /// The HLS master playlist when `method` is not `direct` (same as `url` then).
+    pub hls_url: Option<String>,
+    /// Why the file is not played directly (empty for direct play).
+    pub reasons: Vec<String>,
+    /// Text subtitles (embedded and sidecar files) the client can load as WebVTT.
+    pub subtitles: Vec<SubtitleDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleDto {
+    /// Embedded tracks keep their stream index; sidecar files are numbered from 1000.
+    pub index: i32,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub codec: String,
+    /// WebVTT: `/api/v1/subtitles/{session}/{index}.vtt`.
+    pub url: String,
+    pub external: bool,
+    pub forced: bool,
+    pub default: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

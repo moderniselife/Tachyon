@@ -182,6 +182,10 @@ impl Source {
         Err(last)
     }
 
+    pub fn config(&self) -> &SourceConfig {
+        &self.cfg
+    }
+
     pub fn kind(&self) -> SourceKind {
         self.cfg.kind
     }

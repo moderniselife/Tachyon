@@ -32,13 +32,14 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable
 
 ## Phase 3 — Streaming and transcoding 🔨
-- 🔨 Direct play → remux (HLS/fMP4) → audio-only transcode → video transcode, per client profile
-- 🔨 ffmpeg workers with NVENC/VAAPI/QSV, HDR→SDR tone-mapping, seek = one round trip
-- 🔨 Subtitles: embedded → WebVTT, sidecar files, PGS burn-in; ⬜ OpenSubtitles search
+- ✅ Direct play → remux (HLS/fMP4) → audio-only transcode → video transcode, per client profile
+- ✅ ffmpeg HLS with NVENC/VAAPI/QSV, HDR→SDR tone-mapping, audio downmix; seek restarts at the segment (hardware paths untested on a GPU)
+- ✅ Subtitles: embedded → WebVTT, sidecar SRT/ASS, image-subtitle burn-in; ⬜ OpenSubtitles search
 - ⬜ AI subtitles: live transcription for anything without subtitles (OpenAI-compatible speech-to-text such as Whisper, or local whisper.cpp), cached once made
 - ⬜ AI translation of any subtitle track into the viewer's language through the configured LLM
-- 🔨 Priority indexer: next-up episodes, recently added, on-play, then everything (hot set from watch history)
-- ⬜ Lazy probe workers within each source's rate budget; a probe on Play jumps the queue
+- ✅ Priority indexer: on-play, next-up episodes, new arrivals, then everything while idle
+- ✅ Background probe of indexed files; on-demand probe on Play
+- ⬜ Bandwidth/quality selection, remote access limits
 - ⬜ Stateless GPU transcode workers on other machines
 
 ## Phase 4 — Sources layer: SchroDrive grown up ⬜  (gate: Plex can stop streaming)

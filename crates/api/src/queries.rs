@@ -14,7 +14,7 @@ use crate::error::ApiError;
 use crate::MediaHooks;
 
 type TagRow = (String, Option<String>, Option<i32>, Option<i32>, Option<String>);
-type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Option<i32>, Option<i32>, bool);
+type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Option<i32>, Option<i32>, bool, Option<i32>, Option<String>);
 
 pub(crate) struct Q<'a> {
     pub pool: &'a PgPool,
@@ -741,7 +741,15 @@ impl Q<'_> {
         .await?)
     }
 
-    pub async fn play_session(&self, target: TitleId, profile: ProfileId, token: &str, session_id: &str) -> Result<PlaySession, ApiError> {
+    pub async fn play_session(
+        &self,
+        target: TitleId,
+        profile: ProfileId,
+        token: &str,
+        session_id: &str,
+        req: Option<tachyon_playback::PlayRequest>,
+    ) -> Result<PlaySession, ApiError> {
+        use tachyon_playback::{media, Method};
         let best = self.best_files(&[target.0]).await?;
         let file = best.get(&target.0).ok_or_else(|| ApiError::not_found("no available file"))?;
         let mut cards = self.cards(&[target.0], profile).await?;
@@ -757,26 +765,46 @@ impl Q<'_> {
                 w.unwrap_or((0, false))
             }
         };
-        let duration = file.duration_ms;
-        let start_ms = if played || duration.is_some_and(|d| position > d - 30_000) { 0 } else { position.max(0) };
-        let streams: Vec<TrackRow> = sqlx::query_as(
-            "SELECT idx, kind, codec, language, bitrate, width, height, is_default FROM streams WHERE file_id = $1 ORDER BY idx",
-        )
-        .bind(file.file_id)
-        .fetch_all(self.pool)
-        .await?;
+        let mut duration = file.duration_ms;
+        let mut container_name = file.container.clone();
+        let mut start_ms = if played || duration.is_some_and(|d| position > d - 30_000) { 0 } else { position.max(0) };
+        if let Some(s) = req.as_ref().and_then(|r| r.start_ms) {
+            start_ms = s.max(0);
+        }
+        let playback = self.hooks.playback();
+        let mut streams = self.track_rows(file.file_id).await?;
+        // Not probed yet: look at the file now, and keep the result for next time
+        if streams.is_empty() && req.as_ref().is_some_and(|r| r.profile.is_some()) {
+            if let Some(pb) = &playback {
+                match pb.probe(&file.source, &file.path).await {
+                    Ok(p) => {
+                        let infos: Vec<tachyon_catalog::StreamInfo> = p.streams.iter().map(probed_to_info).collect();
+                        let dur = p.duration_ms.unwrap_or(duration.unwrap_or(0));
+                        match tachyon_catalog::Catalog::from_pool(self.pool.clone()).record_probe(tachyon_catalog::FileId(file.file_id), dur, &p.container, &infos).await {
+                            Ok(()) => {
+                                duration = Some(dur).filter(|d| *d > 0).or(duration);
+                                container_name = Some(p.container.clone());
+                                streams = self.track_rows(file.file_id).await?;
+                            }
+                            Err(e) => tracing::warn!(file = file.file_id, "storing probe failed: {e}"),
+                        }
+                    }
+                    Err(e) => tracing::warn!(path = %file.path, "probe failed: {e}"),
+                }
+            }
+        }
         let video = streams.iter().find(|s| s.1 == "video").map(|s| VideoInfo {
             codec: s.2.clone().unwrap_or_default(),
             width: s.5,
             height: s.6,
             bitrate_kbps: s.4.map(|b| b / 1000),
         });
-        let tracks = streams
+        let tracks: Vec<Track> = streams
             .iter()
             .map(|s| Track { index: s.0, kind: s.1.clone(), codec: s.2.clone().unwrap_or_default(), language: s.3.clone(), title: None, default: s.7 })
             .collect();
         let ext = file.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        let (container, mime) = match file.container.as_deref().unwrap_or(&ext) {
+        let (container, mime) = match container_name.as_deref().unwrap_or(&ext) {
             "mkv" | "matroska" | "webm" => ("mkv", if ext == "webm" { "video/webm" } else { "video/x-matroska" }),
             "mp4" | "m4v" | "mov" => ("mp4", "video/mp4"),
             _ => ("other", "application/octet-stream"),
@@ -786,10 +814,11 @@ impl Q<'_> {
             Some(n) => self.episode_card(TitleId(n), profile).await?,
             None => None,
         };
-        Ok(PlaySession {
+        let direct_url = self.hooks.stream_url(&file.source, &file.path, token);
+        let mut out = PlaySession {
             id: session_id.to_owned(),
             title,
-            url: self.hooks.stream_url(&file.source, &file.path, token),
+            url: direct_url,
             mime: mime.into(),
             container: container.into(),
             start_ms,
@@ -799,7 +828,93 @@ impl Q<'_> {
             video,
             source_label: format!("{} · {}", file.source, if ready { "indexed" } else { "cold" }),
             next,
-        })
+            method: "direct".into(),
+            hls_url: None,
+            reasons: vec![],
+            subtitles: vec![],
+        };
+        let Some(pb) = playback else {
+            if req.as_ref().is_some_and(|r| r.profile.is_some()) {
+                out.reasons.push("transcoding is not set up on this server, so the file is sent as it is".into());
+            }
+            return Ok(out);
+        };
+        // Describe the file to the decision engine
+        let mut info = media::MediaInfo {
+            container: tachyon_playback::profile::norm_container(container_name.as_deref().unwrap_or(&ext)),
+            duration_ms: duration,
+            ..Default::default()
+        };
+        for s in &streams {
+            let codec = s.2.clone().unwrap_or_default();
+            match s.1.as_str() {
+                "video" if info.video.is_none() => {
+                    info.video = Some(media::VideoStream { index: s.0, codec, width: s.5, height: s.6, bitrate_kbps: s.4.map(|b| b / 1000), hdr: s.9.clone() })
+                }
+                "audio" => info.audio.push(media::AudioStream {
+                    index: s.0,
+                    codec,
+                    language: s.3.clone(),
+                    title: None,
+                    channels: s.8,
+                    bitrate_kbps: s.4.map(|b| b / 1000),
+                    default: s.7,
+                }),
+                "subtitle" => info.subs.push(media::SubStream { index: s.0, codec, language: s.3.clone(), title: None, default: s.7, forced: false }),
+                _ => {}
+            }
+        }
+        let request = req.unwrap_or_default();
+        let started = pb
+            .start(tachyon_playback::StartRequest { id: session_id.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms })
+            .await;
+        let started = match started {
+            Ok(s) => s,
+            Err(tachyon_playback::StartError::Busy(n)) => return Err(ApiError::unavailable(&format!("{n} transcodes are already running; try again shortly"))),
+            Err(e) => {
+                tracing::warn!("playback session: {e}");
+                out.reasons.push(format!("could not prepare a stream ({e}), so the file is sent as it is"));
+                return Ok(out);
+            }
+        };
+        out.subtitles = started
+            .subtitles
+            .iter()
+            .map(|s| SubtitleDto {
+                index: s.index,
+                language: s.language.clone(),
+                title: s.title.clone(),
+                codec: s.codec.clone(),
+                url: format!("/api/v1/subtitles/{session_id}/{}.vtt", s.index),
+                external: s.external,
+                forced: s.forced,
+                default: s.default,
+            })
+            .collect();
+        out.reasons = started.decision.reasons.clone();
+        out.method = match started.decision.method {
+            Method::Direct => "direct",
+            Method::Remux => "remux",
+            Method::Transcode => "transcode",
+        }
+        .into();
+        if started.decision.method != Method::Direct {
+            let hls = format!("/api/v1/hls/{session_id}/master.m3u8");
+            out.url = hls.clone();
+            out.hls_url = Some(hls);
+            out.mime = "application/vnd.apple.mpegurl".into();
+            out.container = "other".into();
+        }
+        Ok(out)
+    }
+
+    async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {
+        Ok(sqlx::query_as(
+            "SELECT idx, kind, codec, language, bitrate, width, height, is_default, channels, hdr FROM streams WHERE file_id = $1 ORDER BY idx",
+        )
+        .bind(file_id)
+        .fetch_all(self.pool)
+        .await?)
     }
 
     pub async fn set_watched_tree(&self, id: TitleId, profile: ProfileId, watched: bool) -> Result<(), ApiError> {
@@ -852,6 +967,26 @@ pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
         }
     }
     eps.iter().find(|e| e.2 != Some(true)).or(eps.first()).map(|e| e.0)
+}
+
+pub(crate) fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_catalog::StreamInfo {
+    use tachyon_catalog::StreamKind;
+    tachyon_catalog::StreamInfo {
+        idx: p.index,
+        kind: match p.kind.as_str() {
+            "video" => StreamKind::Video,
+            "audio" => StreamKind::Audio,
+            _ => StreamKind::Subtitle,
+        },
+        codec: Some(p.codec.clone()),
+        language: p.language.clone(),
+        channels: p.channels,
+        bitrate: p.bitrate,
+        width: p.width,
+        height: p.height,
+        hdr: p.hdr.clone(),
+        is_default: p.default,
+    }
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ pub struct Hooks {
     starts: Mutex<VecDeque<u64>>,
     metadata: Arc<Progress>,
     metadata_enabled: std::sync::atomic::AtomicBool,
+    playback: std::sync::OnceLock<Arc<tachyon_playback::PlaybackService>>,
 }
 
 impl Hooks {
@@ -36,6 +37,7 @@ impl Hooks {
             starts: Mutex::new(VecDeque::new()),
             metadata: Progress::new(),
             metadata_enabled: std::sync::atomic::AtomicBool::new(false),
+            playback: Default::default(),
         })
     }
 
@@ -47,6 +49,10 @@ impl Hooks {
     pub fn metadata_progress(&self) -> Arc<Progress> {
         self.metadata_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
         self.metadata.clone()
+    }
+
+    pub fn set_playback(&self, p: Arc<tachyon_playback::PlaybackService>) {
+        let _ = self.playback.set(p);
     }
 
     /// Time from request to first byte of a stream opened at offset 0.
@@ -98,6 +104,10 @@ impl MediaHooks for Hooks {
 
     fn metadata_progress(&self) -> Option<(u64, u64)> {
         self.metadata_enabled.load(std::sync::atomic::Ordering::Relaxed).then(|| self.metadata.get())
+    }
+
+    fn playback(&self) -> Option<Arc<tachyon_playback::PlaybackService>> {
+        self.playback.get().cloned()
     }
 
     fn median_start_ms(&self) -> Option<u64> {

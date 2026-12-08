@@ -1,0 +1,244 @@
+//! Playback wiring: the transcode manager's view of this server (loopback stream URLs, the
+//! open-index cache, source folder listings) and the background probe worker.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use tachyon_catalog::Catalog;
+use tachyon_playback::ffmpeg::{FfmpegCaps, FfmpegConfig, Hwaccel};
+use tachyon_playback::{Backend, PlaybackConfig, PlaybackService};
+use tachyon_source::SourceKind;
+
+use crate::App;
+
+const SEG: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+
+/// The playback-related part of the config file.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PlaybackSettings {
+    /// ffmpeg binary (name on PATH or a path).
+    #[serde(default = "default_ffmpeg")]
+    pub ffmpeg_path: String,
+    /// ffprobe binary; default: next to ffmpeg, else on PATH.
+    #[serde(default)]
+    pub ffprobe_path: Option<String>,
+    /// Where transcode segments and extracted subtitles go; default `<cache_dir>/transcode`.
+    #[serde(default)]
+    pub transcode_dir: Option<std::path::PathBuf>,
+    /// `none`, `vaapi`, `qsv` or `nvenc`.
+    #[serde(default = "default_hwaccel")]
+    pub hwaccel: String,
+    /// Render node for vaapi/qsv (`/dev/dri/renderD128`), or the GPU number for nvenc.
+    #[serde(default)]
+    pub hwaccel_device: Option<String>,
+    /// Video re-encodes running at once.
+    #[serde(default = "default_max_transcodes")]
+    pub max_transcodes: usize,
+    /// Files probed per minute by the background worker (0 = off).
+    #[serde(default = "default_probe_per_minute")]
+    pub probe_per_minute: u32,
+}
+
+fn default_ffmpeg() -> String {
+    "ffmpeg".into()
+}
+fn default_hwaccel() -> String {
+    "none".into()
+}
+fn default_max_transcodes() -> usize {
+    4
+}
+fn default_probe_per_minute() -> u32 {
+    30
+}
+
+impl Default for PlaybackSettings {
+    fn default() -> Self {
+        Self {
+            ffmpeg_path: default_ffmpeg(),
+            ffprobe_path: None,
+            transcode_dir: None,
+            hwaccel: default_hwaccel(),
+            hwaccel_device: None,
+            max_transcodes: default_max_transcodes(),
+            probe_per_minute: default_probe_per_minute(),
+        }
+    }
+}
+
+/// ffprobe next to ffmpeg when it is there.
+pub fn ffprobe_for(ffmpeg: &str, explicit: Option<&str>) -> String {
+    if let Some(p) = explicit {
+        return p.to_string();
+    }
+    let p = std::path::Path::new(ffmpeg);
+    if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let sibling = dir.join("ffprobe");
+        if sibling.exists() {
+            return sibling.to_string_lossy().into_owned();
+        }
+    }
+    "ffprobe".into()
+}
+
+/// Builds the transcode manager; None when ffmpeg can't be run.
+pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::path::Path, port: u16) -> Option<Arc<PlaybackService>> {
+    let hwaccel: Hwaccel = match settings.hwaccel.parse() {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!("{e}; using software encoding");
+            Hwaccel::None
+        }
+    };
+    let caps = FfmpegCaps::detect(&settings.ffmpeg_path).await;
+    if !caps.has_encoder("libx264") && !caps.has_encoder("h264_vaapi") && !caps.has_encoder("h264_nvenc") && !caps.has_encoder("h264_qsv") {
+        tracing::warn!("cannot run {} (or it has no H.264 encoder): playback stays direct-play only", settings.ffmpeg_path);
+        return None;
+    }
+    if !caps.has_filter("zscale") {
+        tracing::warn!("ffmpeg has no zscale filter: HDR will not be tone-mapped in software");
+    }
+    let ffmpeg = FfmpegConfig { path: settings.ffmpeg_path.clone(), hwaccel, device: settings.hwaccel_device.clone(), caps };
+    let dir = settings.transcode_dir.clone().unwrap_or_else(|| cache_dir.join("transcode"));
+    let mut cfg = PlaybackConfig::new(ffmpeg, ffprobe_for(&settings.ffmpeg_path, settings.ffprobe_path.as_deref()), dir);
+    cfg.max_transcodes = settings.max_transcodes.max(1);
+    tracing::info!(hwaccel = ?hwaccel, max_transcodes = cfg.max_transcodes, dir = %cfg.transcode_dir.display(), "ffmpeg playback enabled");
+    Some(PlaybackService::new(cfg, Arc::new(LoopbackBackend { app, port })))
+}
+
+/// Reads go through this server's own `/stream`, so ffmpeg and ffprobe use the read-ahead and
+/// the open-index cache like any player.
+pub struct LoopbackBackend {
+    pub app: Arc<App>,
+    pub port: u16,
+}
+
+#[async_trait]
+impl Backend for LoopbackBackend {
+    fn loopback_url(&self, source: &str, path: &str) -> String {
+        let enc: Vec<String> = path.trim_start_matches('/').split('/').map(|s| utf8_percent_encode(s, SEG).to_string()).collect();
+        format!("http://127.0.0.1:{}/stream/{}/{}", self.port, utf8_percent_encode(source, SEG), enc.join("/"))
+    }
+
+    async fn keyframes(&self, source: &str, path: &str) -> Option<Vec<f64>> {
+        let path = path.trim_start_matches('/');
+        let mut entry = self.app.cache.get(source, path).await.ok()?;
+        if entry.is_none() {
+            // The index is what makes cutting segments cheap: build it now (once per file)
+            self.app.build_index(source, path, None).await.ok()?;
+            entry = self.app.cache.get(source, path).await.ok()?;
+        }
+        let e = entry?;
+        if e.meta.format != tachyon_container::Format::Matroska {
+            return None;
+        }
+        tachyon_container::mkv_keyframe_times(&e.ranges)
+    }
+
+    async fn list_dir(&self, source: &str, dir: &str) -> Option<Vec<String>> {
+        let src = self.app.sources.get(source)?.clone();
+        match src.kind() {
+            SourceKind::Local => {
+                let root = src.local_path(dir).ok()?;
+                let mut rd = tokio::fs::read_dir(root).await.ok()?;
+                let mut out = vec![];
+                while let Ok(Some(e)) = rd.next_entry().await {
+                    if let Ok(name) = e.file_name().into_string() {
+                        out.push(name);
+                    }
+                }
+                Some(out)
+            }
+            SourceKind::Http => propfind_names(&src.url(dir), src.config().user.as_deref(), src.config().password.as_deref()).await,
+        }
+    }
+
+    async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes> {
+        let src = self.app.sources.get(source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
+        let size = src.size(path).await? as usize;
+        Ok(src.read(path, 0, size.min(max_bytes)).await?)
+    }
+}
+
+/// File names in a WebDAV folder (one PROPFIND, depth 1).
+async fn propfind_names(url: &str, user: Option<&str>, password: Option<&str>) -> Option<Vec<String>> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("http client"));
+    let url = format!("{}/", url.trim_end_matches('/'));
+    let mut req = client
+        .request(reqwest::Method::from_bytes(b"PROPFIND").ok()?, &url)
+        .header("Depth", "1")
+        .header("Content-Type", "application/xml")
+        .body(r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#);
+    if let Some(u) = user {
+        req = req.basic_auth(u, password);
+    }
+    let res = req.send().await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let entries = tachyon_ingest::parse_multistatus(&res.text().await.ok()?).ok()?;
+    Some(entries.into_iter().filter(|e| !e.is_dir).filter_map(|e| e.href.rsplit('/').next().map(str::to_string)).filter(|n| !n.is_empty()).collect())
+}
+
+/// Probes files that already have a cached open index (cheap: the header is local) at a
+/// bounded rate, and stores the tracks in the catalog.
+pub fn spawn_probe_worker(catalog: Catalog, app: Arc<App>, playback: Arc<PlaybackService>, per_minute: u32) {
+    if per_minute == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        let pause = Duration::from_secs_f64(60.0 / per_minute as f64);
+        let mut failed: HashSet<i64> = HashSet::new();
+        let mut names: std::collections::HashMap<i64, String> = Default::default();
+        loop {
+            let todo = match catalog.files_needing_probe(2000).await {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::warn!("probe worker: {e}");
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    continue;
+                }
+            };
+            let mut did = false;
+            let todo: Vec<_> = todo.into_iter().filter(|f| !failed.contains(&f.id.0)).collect();
+            for f in todo {
+                let name = match names.get(&f.source_id.0) {
+                    Some(n) => n.clone(),
+                    None => match catalog.source(f.source_id).await {
+                        Ok(Some(s)) => {
+                            names.insert(f.source_id.0, s.name.clone());
+                            s.name
+                        }
+                        _ => continue,
+                    },
+                };
+                if !app.cache.contains(&name, &f.path).await {
+                    continue;
+                }
+                did = true;
+                match playback.probe(&name, &f.path).await {
+                    Ok(p) => {
+                        let streams = tachyon_api::stream_infos(&p);
+                        if let Err(e) = catalog.record_probe(f.id, p.duration_ms.unwrap_or(0), &p.container, &streams).await {
+                            tracing::warn!(path = %f.path, "storing probe: {e}");
+                            failed.insert(f.id.0);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::debug!(path = %f.path, "probe failed: {e}");
+                        failed.insert(f.id.0);
+                    }
+                }
+                tokio::time::sleep(pause).await;
+            }
+            if !did {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        }
+    });
+}

@@ -75,7 +75,9 @@ pub async fn apply(ev: &Events, raw: Vec<FileEvent>) -> Result<(tachyon_ingest::
     let mut events = Vec::with_capacity(raw.len());
     let mut unmapped = 0;
     for mut e in raw {
-        if e.source.is_empty() {
+        // A full path (leading `/`, as SchroDrive sends on `tachyon.files.schrodrive`) is resolved
+        // through `path_map`; source-relative paths never start with `/`.
+        if e.source.is_empty() || e.path.starts_with('/') {
             match map_path(&ev.map, &e.path) {
                 Some((s, p)) => {
                     e.source = s;

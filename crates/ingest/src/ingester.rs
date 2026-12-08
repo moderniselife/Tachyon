@@ -1,0 +1,490 @@
+use std::collections::{HashMap, HashSet};
+use std::ops::AddAssign;
+use std::sync::Arc;
+
+use futures::stream::BoxStream;
+use futures::{Stream, StreamExt};
+use serde_json::Value;
+use tachyon_catalog::{
+    Catalog, EpisodeKey, FileChange, FileUpsert, LibraryId, SeasonKey, SourceId, TitleId, TitleKind, TopLevelKey,
+};
+use tachyon_release_parser::parse;
+use tachyon_source::SourceConfig;
+use tokio::sync::Mutex;
+
+use crate::error::{IngestError, Result};
+use crate::event::{decode_nats_message, FileEvent, FileEventKind};
+use crate::filter::skip_path;
+use crate::plan::{plan, EpisodeRef, Plan, TopRef};
+use crate::rules::LibraryRules;
+use crate::walk::walk_source;
+
+#[derive(Debug, Clone)]
+pub struct IngestConfig {
+    /// Events per database round (one transaction for the files of a batch).
+    pub batch_size: usize,
+}
+
+impl Default for IngestConfig {
+    fn default() -> Self {
+        Self { batch_size: 500 }
+    }
+}
+
+/// What an ingest run did, counted per event.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IngestStats {
+    /// Events seen.
+    pub events: u64,
+    /// New files.
+    pub added: u64,
+    /// Files whose size, etag or mtime changed (or that came back): re-probe, cached index dropped.
+    pub changed: u64,
+    /// Files whose release or title link changed but whose content did not.
+    pub relinked: u64,
+    /// Files already up to date: nothing written.
+    pub unchanged: u64,
+    /// Files marked missing.
+    pub removed: u64,
+    /// Not ingested: not video, hidden, samples, extras, or superseded by a later event for the same path.
+    pub skipped: u64,
+    /// Stored without a title because the name told us nothing usable.
+    pub unmatched: u64,
+    /// Events that could not be applied (unknown source).
+    pub failed: u64,
+}
+
+impl AddAssign for IngestStats {
+    fn add_assign(&mut self, o: Self) {
+        self.events += o.events;
+        self.added += o.added;
+        self.changed += o.changed;
+        self.relinked += o.relinked;
+        self.unchanged += o.unchanged;
+        self.removed += o.removed;
+        self.skipped += o.skipped;
+        self.unmatched += o.unmatched;
+        self.failed += o.failed;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Cached {
+    id: TitleId,
+    library: Option<LibraryId>,
+}
+
+#[derive(Default)]
+struct State {
+    sources: HashMap<String, SourceId>,
+    rules: Option<Arc<LibraryRules>>,
+    movies: HashMap<(String, i32), Cached>,
+    shows: HashMap<(String, i32), Cached>,
+    seasons: HashMap<(i64, i32), TitleId>,
+}
+
+impl State {
+    fn clear_titles(&mut self) {
+        self.movies.clear();
+        self.shows.clear();
+        self.seasons.clear();
+    }
+}
+
+struct Parsed {
+    ev: FileEvent,
+    release: Value,
+    plan: Plan,
+    library: Option<LibraryId>,
+}
+
+/// Ingests file events into the catalog. Cheap to clone; clones share caches. Calls are
+/// serialised, so one ingester never races itself on title creation.
+#[derive(Clone)]
+pub struct Ingester {
+    catalog: Catalog,
+    cfg: IngestConfig,
+    state: Arc<Mutex<State>>,
+}
+
+impl Ingester {
+    pub fn new(catalog: Catalog) -> Self {
+        Self::with_config(catalog, IngestConfig::default())
+    }
+
+    pub fn with_config(catalog: Catalog, cfg: IngestConfig) -> Self {
+        Self { catalog, cfg, state: Arc::new(Mutex::new(State::default())) }
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// Re-read library rules from the catalog (also done on first use). Call after changing libraries.
+    pub async fn refresh_libraries(&self) -> Result<()> {
+        let libs = self.catalog.libraries().await?;
+        self.state.lock().await.rules = Some(Arc::new(LibraryRules::from_libraries(&libs)));
+        Ok(())
+    }
+
+    /// Forget cached title ids (after titles were deleted or merged behind our back).
+    pub async fn clear_cache(&self) {
+        self.state.lock().await.clear_titles();
+    }
+
+    /// Walk a source (local folder or WebDAV) as a stream of file events.
+    pub fn walk_source(&self, cfg: &SourceConfig) -> Result<BoxStream<'static, Result<FileEvent>>> {
+        walk_source(cfg)
+    }
+
+    /// Decode a NATS JetStream message and ingest it.
+    pub async fn ingest_nats_message(&self, subject: &str, payload: &[u8]) -> Result<IngestStats> {
+        let ev = decode_nats_message(subject, payload)?;
+        self.ingest_events(vec![ev]).await
+    }
+
+    /// Ingest a stream of events in batches of `batch_size`.
+    pub async fn ingest_stream<S: Stream<Item = FileEvent>>(&self, events: S) -> Result<IngestStats> {
+        let mut stats = IngestStats::default();
+        let mut chunks = Box::pin(events.chunks(self.cfg.batch_size.max(1)));
+        while let Some(chunk) = chunks.next().await {
+            stats += self.ingest_events(chunk).await?;
+        }
+        Ok(stats)
+    }
+
+    /// Walk a source, ingest everything found and, when the walk had no errors, mark files the
+    /// walk no longer finds as missing. The source must exist in the catalog (by `cfg.name`).
+    pub async fn sync_source(&self, cfg: &SourceConfig) -> Result<IngestStats> {
+        let source_id = self.source_id(&mut *self.state.lock().await, &cfg.name).await?;
+        let mut stats = IngestStats::default();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut errors = 0u64;
+        let mut chunks = Box::pin(walk_source(cfg)?.chunks(self.cfg.batch_size.max(1)));
+        while let Some(chunk) = chunks.next().await {
+            let mut evs = Vec::with_capacity(chunk.len());
+            for item in chunk {
+                match item {
+                    Ok(e) => {
+                        seen.insert(e.path.clone());
+                        evs.push(e);
+                    }
+                    Err(e) => {
+                        tracing::warn!(source = %cfg.name, error = %e, "walk error");
+                        errors += 1;
+                    }
+                }
+            }
+            stats += self.ingest_events(evs).await?;
+        }
+        if errors > 0 {
+            tracing::warn!(source = %cfg.name, errors, "walk was incomplete; not marking unseen files missing");
+            return Ok(stats);
+        }
+        let gone: Vec<String> =
+            self.catalog.available_paths(source_id).await?.into_iter().filter(|p| !seen.contains(p)).collect();
+        for part in gone.chunks(self.cfg.batch_size.max(1)) {
+            stats.removed += self.catalog.mark_files_missing_batch(source_id, part).await?;
+        }
+        Ok(stats)
+    }
+
+    /// Ingest a batch of events (any sources, any mix of kinds). Per path the last event wins.
+    /// Safe to repeat: events that change nothing write nothing.
+    pub async fn ingest_events(&self, events: Vec<FileEvent>) -> Result<IngestStats> {
+        let mut stats = IngestStats { events: events.len() as u64, ..Default::default() };
+        if events.is_empty() {
+            return Ok(stats);
+        }
+        let mut st = self.state.lock().await;
+        if st.rules.is_none() {
+            let libs = self.catalog.libraries().await?;
+            st.rules = Some(Arc::new(LibraryRules::from_libraries(&libs)));
+        }
+        let rules = st.rules.clone().expect("loaded above");
+
+        let mut by_source: Vec<(String, Vec<FileEvent>)> = Vec::new();
+        for ev in events {
+            match by_source.iter_mut().find(|(s, _)| *s == ev.source) {
+                Some((_, v)) => v.push(ev),
+                None => by_source.push((ev.source.clone(), vec![ev])),
+            }
+        }
+        for (source, evs) in by_source {
+            let source_id = match self.source_id(&mut st, &source).await {
+                Ok(id) => id,
+                Err(IngestError::UnknownSource(s)) => {
+                    tracing::warn!(source = %s, events = evs.len(), "events for an unknown source dropped");
+                    stats.failed += evs.len() as u64;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            // last event per path wins; order of first appearance is kept
+            let total = evs.len();
+            let mut last: HashMap<String, usize> = HashMap::with_capacity(total);
+            for (i, e) in evs.iter().enumerate() {
+                last.insert(e.path.clone(), i);
+            }
+            let mut removed = Vec::new();
+            let mut upserts = Vec::new();
+            for (i, mut e) in evs.into_iter().enumerate() {
+                if last[&e.path] != i {
+                    stats.skipped += 1;
+                    continue;
+                }
+                e.path = crate::filter::clean_path(&e.path);
+                if skip_path(&e.path) {
+                    stats.skipped += 1;
+                } else if e.kind == FileEventKind::Removed {
+                    removed.push(e.path);
+                } else {
+                    upserts.push(e);
+                }
+            }
+            for part in removed.chunks(self.cfg.batch_size.max(1)) {
+                stats.removed += self.catalog.mark_files_missing_batch(source_id, part).await?;
+            }
+            let mut it = upserts.into_iter().peekable();
+            while it.peek().is_some() {
+                let chunk: Vec<FileEvent> = it.by_ref().take(self.cfg.batch_size.max(1)).collect();
+                let parsed = parse_chunk(chunk, source.clone(), rules.clone()).await;
+                let (mut kept, mut extras) = (Vec::with_capacity(parsed.len()), 0u64);
+                for p in parsed {
+                    if p.plan == Plan::Extra {
+                        extras += 1;
+                    } else {
+                        kept.push(p);
+                    }
+                }
+                stats.skipped += extras;
+                let part = match self.process_chunk(&mut st, source_id, &kept).await {
+                    Ok(s) => s,
+                    Err(IngestError::Catalog(tachyon_catalog::Error::Db(e))) => {
+                        // most likely a cached title id that no longer exists: start clean once
+                        tracing::warn!(error = %e, "chunk failed; clearing title cache and retrying");
+                        st.clear_titles();
+                        self.process_chunk(&mut st, source_id, &kept).await?
+                    }
+                    Err(e) => return Err(e),
+                };
+                stats += part;
+            }
+        }
+        Ok(stats)
+    }
+
+    async fn source_id(&self, st: &mut State, name: &str) -> Result<SourceId> {
+        if let Some(id) = st.sources.get(name) {
+            return Ok(*id);
+        }
+        let row = self.catalog.source_by_name(name).await?.ok_or_else(|| IngestError::UnknownSource(name.to_string()))?;
+        st.sources.insert(name.to_string(), row.id);
+        Ok(row.id)
+    }
+
+    /// Resolve titles and upsert the files of one chunk.
+    async fn process_chunk(&self, st: &mut State, source: SourceId, items: &[Parsed]) -> Result<IngestStats> {
+        let mut stats = IngestStats::default();
+        if items.is_empty() {
+            return Ok(stats);
+        }
+        let cat = &self.catalog;
+
+        // movies and shows
+        let mut movie_reqs: HashMap<(String, i32), (&TopRef, Option<LibraryId>)> = HashMap::new();
+        let mut show_reqs: HashMap<(String, i32), (&TopRef, Option<LibraryId>)> = HashMap::new();
+        for p in items {
+            match &p.plan {
+                Plan::Movie(t) => {
+                    movie_reqs.entry((t.key.clone(), t.year.unwrap_or(0))).or_insert((t, p.library));
+                }
+                Plan::Episode(e) => {
+                    show_reqs.entry((e.show.key.clone(), e.show.year.unwrap_or(0))).or_insert((&e.show, p.library));
+                }
+                _ => {}
+            }
+        }
+        resolve_top(cat, TitleKind::Movie, &mut st.movies, &movie_reqs, false).await?;
+        resolve_top(cat, TitleKind::Show, &mut st.shows, &show_reqs, true).await?;
+
+        // seasons
+        let mut season_reqs: HashSet<(i64, i32)> = HashSet::new();
+        for p in items {
+            if let Plan::Episode(e) = &p.plan {
+                season_reqs.insert((show_id(st, e).0, e.season));
+            }
+        }
+        let todo: Vec<(i64, i32)> = season_reqs.iter().filter(|k| !st.seasons.contains_key(k)).copied().collect();
+        if !todo.is_empty() {
+            let keys: Vec<SeasonKey> = todo.iter().map(|&(s, n)| SeasonKey { show: TitleId(s), number: n }).collect();
+            let ids = cat.upsert_seasons_batch(&keys).await?;
+            for (k, id) in todo.into_iter().zip(ids) {
+                st.seasons.insert(k, id);
+            }
+        }
+
+        // episodes
+        let mut ep_keys: Vec<EpisodeKey> = Vec::new();
+        let mut ep_seen: HashSet<(i64, i32)> = HashSet::new();
+        for p in items {
+            if let Plan::Episode(e) = &p.plan {
+                let season = st.seasons[&(show_id(st, e).0, e.season)];
+                if ep_seen.insert((season.0, e.number)) {
+                    ep_keys.push(EpisodeKey {
+                        season,
+                        number: e.number,
+                        absolute_number: e.absolute,
+                        name: e.name.clone(),
+                        air_date: e.air_date,
+                    });
+                }
+            }
+        }
+        let ep_ids = cat.upsert_episodes_batch(&ep_keys).await?;
+        let episodes: HashMap<(i64, i32), TitleId> =
+            ep_keys.iter().zip(ep_ids).map(|(k, id)| ((k.season.0, k.number), id)).collect();
+
+        // files
+        let mut files = Vec::with_capacity(items.len());
+        for p in items {
+            let title_id = match &p.plan {
+                Plan::Movie(t) => Some(st.movies[&(t.key.clone(), t.year.unwrap_or(0))].id),
+                Plan::Episode(e) => {
+                    let season = st.seasons[&(show_id(st, e).0, e.season)];
+                    Some(episodes[&(season.0, e.number)])
+                }
+                _ => {
+                    stats.unmatched += 1;
+                    None
+                }
+            };
+            files.push(FileUpsert {
+                path: p.ev.path.clone(),
+                size: p.ev.size.map(|s| s as i64),
+                etag: p.ev.etag.clone(),
+                mtime: p.ev.mtime,
+                release: p.release.clone(),
+                title_id,
+            });
+        }
+        for r in cat.upsert_files_batch(source, &files).await? {
+            match r.change {
+                FileChange::Added => stats.added += 1,
+                FileChange::Changed => stats.changed += 1,
+                FileChange::Relinked => stats.relinked += 1,
+                FileChange::Unchanged => stats.unchanged += 1,
+            }
+        }
+        Ok(stats)
+    }
+}
+
+fn show_id(st: &State, e: &EpisodeRef) -> TitleId {
+    st.shows[&(e.show.key.clone(), e.show.year.unwrap_or(0))].id
+}
+
+/// Make sure every requested movie/show is in `cache`, finding or creating rows, and give
+/// titles without a library the one their rules chose.
+///
+/// Movies match on `(key, year)` exactly. Shows are looser (`year_fallback`): a request without a
+/// year reuses an existing show of that name, and a request with a year reuses a yearless one,
+/// since folders and files rarely agree on whether the year is in the name.
+async fn resolve_top(
+    cat: &Catalog,
+    kind: TitleKind,
+    cache: &mut HashMap<(String, i32), Cached>,
+    reqs: &HashMap<(String, i32), (&TopRef, Option<LibraryId>)>,
+    year_fallback: bool,
+) -> Result<()> {
+    let todo: Vec<&(String, i32)> = reqs.keys().filter(|k| !cache.contains_key(*k)).collect();
+    if !todo.is_empty() {
+        let mut keys: Vec<String> = todo.iter().map(|k| k.0.clone()).collect();
+        keys.sort();
+        keys.dedup();
+        let rows = cat.find_top_level_by_match_key(kind, &keys).await?;
+        let mut create: Vec<TopLevelKey> = Vec::new();
+        let mut create_at: Vec<(String, i32)> = Vec::new();
+        let mut deferred: Vec<(String, i32)> = Vec::new();
+        for (k, y) in todo.iter().map(|t| (&t.0, t.1)) {
+            let year = (y != 0).then_some(y);
+            let exact = rows.iter().find(|r| &r.match_key == k && r.year.unwrap_or(0) == y);
+            let pick = exact.or_else(|| {
+                if !year_fallback {
+                    None
+                } else if year.is_some() {
+                    rows.iter().find(|r| &r.match_key == k && r.year.is_none())
+                } else {
+                    rows.iter().find(|r| &r.match_key == k)
+                }
+            });
+            if let Some(r) = pick {
+                cache.insert((k.clone(), y), Cached { id: r.id, library: r.library_id });
+                continue;
+            }
+            // a yearless show that the same chunk also names with a year joins that one
+            if year_fallback && year.is_none() && todo.iter().any(|(k2, y2)| k2 == k && *y2 != 0) {
+                deferred.push((k.clone(), y));
+                continue;
+            }
+            let (t, lib) = reqs[&(k.clone(), y)];
+            create.push(TopLevelKey { name: t.name.clone(), match_key: k.clone(), year, library_id: lib });
+            create_at.push((k.clone(), y));
+        }
+        let ids = cat.resolve_top_level_batch(kind, &create).await?;
+        for (at, (id, c)) in create_at.into_iter().zip(ids.into_iter().zip(&create)) {
+            cache.insert(at, Cached { id, library: c.library_id });
+        }
+        for (k, y) in deferred {
+            let alias = todo.iter().filter(|(k2, y2)| *k2 == k && *y2 != 0).map(|(_, y2)| *y2).min().expect("checked above");
+            let c = cache[&(k.clone(), alias)];
+            cache.insert((k, y), c);
+        }
+    }
+    // library assignment for titles that have none yet
+    let mut assign: HashMap<LibraryId, Vec<TitleId>> = HashMap::new();
+    for (k, (_, lib)) in reqs {
+        if let (Some(lib), Some(c)) = (lib, cache.get(k)) {
+            if c.library.is_none() {
+                assign.entry(*lib).or_default().push(c.id);
+            }
+        }
+    }
+    for (lib, mut ids) in assign {
+        ids.sort();
+        ids.dedup();
+        cat.assign_library(&ids, lib).await?;
+        for c in cache.values_mut() {
+            if c.library.is_none() && ids.contains(&c.id) {
+                c.library = Some(lib);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Parse a chunk of events off the async threads (the regexes are CPU work).
+async fn parse_chunk(events: Vec<FileEvent>, source: String, rules: Arc<LibraryRules>) -> Vec<Parsed> {
+    tokio::task::spawn_blocking(move || {
+        events
+            .into_iter()
+            .map(|ev| {
+                let release = parse(&ev.path);
+                let plan = plan(&release);
+                let library = rules.resolve(&source, &ev.path);
+                Parsed { release: release_json(&release), plan, library, ev }
+            })
+            .collect()
+    })
+    .await
+    .expect("parse task does not panic")
+}
+
+/// The release as compact json: unset fields, empty lists and false flags are left out.
+fn release_json(r: &tachyon_release_parser::Release) -> Value {
+    let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
+    if let Value::Object(m) = &mut v {
+        m.retain(|_, x| !(x.is_null() || x.as_array().is_some_and(Vec::is_empty) || *x == Value::Bool(false)));
+    }
+    v
+}

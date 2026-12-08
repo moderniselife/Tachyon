@@ -1,0 +1,26 @@
+[package]
+name = "tachyon-ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ingest pipeline: walk sources, parse release names, build the title hierarchy in the catalog"
+
+[dependencies]
+thiserror.workspace = true
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+percent-encoding.workspace = true
+quick-xml = "0.37"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+tachyon-catalog = { path = "../catalog" }
+tachyon-release-parser = { path = "../release-parser" }
+tachyon-source = { path = "../source-client" }
+
+[dev-dependencies]
+axum.workspace = true
+tempfile = "3"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }

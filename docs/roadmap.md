@@ -7,23 +7,23 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Range streaming from HTTP (WebDAV/debrid) and local sources, read-ahead, connection budgets
 - ✅ Open-index cache (MKV Cues via SeekHead, MP4 moov), start chunks sized in seconds
 - ✅ Gate: hot first frame 0.11–0.16 s (vs ~20 s through the mount); index ≈3 MB/file measured
-- 🔨 Index the whole Anime library (3,434 files)
+- 🔨 Index everything, hottest first (priority indexer running on the server)
 
 ## Phase 1 — Catalog, ingest and API ✅/🔨
 - ✅ Postgres catalog (hash-partitioned files and watch state), 420k files ingested in < 1 min
 - ✅ Release-name parser (title, year, S/E, absolute, resolution, codec, HDR, audio, group)
 - ✅ Client API v1, auth, profiles, first-run setup; LAN serving with token-gated streams
 - ✅ Web app from the approved design (home, libraries, title pages, search, player, TV mode)
-- 🔨 SchroDrive file events → Tachyon within 60 s (webhook now, NATS JetStream next)
+- ✅ SchroDrive file events → Tachyon within seconds (SchroDrive v0.14.7 webhook, path_map)
 - ⬜ NATS JetStream event bus (`tachyon.files.<source>`), durable replay
-- ⬜ Daily reconcile against each source's listing API
+- ✅ Scheduled re-sync of every source (reconcile_hours); ⬜ incremental by folder change time
 - ⬜ Merge duplicates: every copy is a version under one item; version picker in all clients
 - ⬜ Unsure matches go to a review queue (fix-match UI)
-- ⬜ Keyset paging, denormalised playable flags, p95 < 200 ms on every page at 5 M files
+- ✅ Trigger-maintained playable flag + partial indexes: every page 5–35 ms at 420k files (search 140 ms)
 
 ## Phase 2 — Metadata 🔨
-- 🔨 Plex migration: metadata, external ids, artwork, watch history
-- 🔨 TMDB provider (movies, shows, seasons, episodes, cast, images), artwork store with resizing
+- ✅ Plex migration: metadata, external ids, artwork, watch history (99.5% matched by path)
+- ✅ TMDB provider (movies, shows, seasons, episodes, cast, images), artwork store with resizing (enable with tmdb_api_key)
 - ⬜ Full TMDB: collections, people and filmographies, keywords, certifications, videos/trailers, recommendations, translations
 - ⬜ Every free source: TVDB, OMDb (IMDb/RT/Metacritic ratings), fanart.tv (logos, clearart, banners), AniList/AniDB/Kitsu (anime absolute numbering), Trakt, Wikidata, MusicBrainz/Cover Art Archive, Open Library
 - ⬜ Locked fields, NFO import, manual edit
@@ -49,30 +49,30 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Mid-play failover to another copy at the same position
 - ⬜ Compatibility matrix: Jellyfin Web, Infuse, Swiftfin, Findroid, Jellyfin Android TV, Moonfin
 
-## Phase 5 — Jellyfin compatibility and Plex parity ⬜
-- ⬜ Jellyfin-compatible API (sign-in, users, libraries, items, images, PlaybackInfo, streaming, sessions)
-- ⬜ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
-- ⬜ Built-in Tautulli: play history, stats, now playing
-- ⬜ Invites, per-user libraries, managed profiles, PINs, parental ratings
-- ⬜ Watchlist, playlists, ratings; requests via Seerr and the SchroDrive *arr bridge
-- ⬜ Trickplay thumbnails, intro/credits detection with skip buttons
+## Phase 5 — Jellyfin compatibility and Plex parity 🔨
+- ✅ Jellyfin-compatible API (sign-in, users, libraries, items, images, PlaybackInfo with HLS transcoding, streaming, sessions, UDP discovery); ⬜ verified on each real app
+- 🔨 Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
+- ✅ Built-in Tautulli: play history, stats, now playing (admin panel)
+- ✅ Invites, per-user library access, profiles; ⬜ PINs, parental rating enforcement
+- 🔨 Watchlist, playlists, ratings; requests via Seerr and the SchroDrive *arr bridge
+- 🔨 Trickplay thumbnails, intro/credits detection with skip buttons
 - ⬜ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers
-- 🔨 Web admin panel (like Plex/Jellyfin/Silo server settings): dashboard, now playing, libraries and sources, users and invites, playback/transcode settings, scheduled tasks, indexer/metadata progress, source health, logs
+- ✅ Web admin panel (like Plex/Jellyfin/Silo server settings): dashboard, now playing, libraries and sources, users and invites, playback/transcode settings, scheduled tasks, indexer/metadata progress, source health, logs
 
-## Phase 6 — Live TV and DVR ⬜  (gate: Plex DVR can stop)
+## Phase 6 — Live TV and DVR 🔨  (gate: Plex DVR can stop)
 - ⬜ HDHomeRun/M3U tuners: 7plus, 10, 9now, Tunarr; XMLTV guide
 - ⬜ Guide grid in every client, channel surfing, recordings, series and keyword rules
 
-## Phase 7 — Native apps 🔨
-- 🔨 Android phone + Android TV (Kotlin, Compose, Media3)
-- ⬜ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), built on GitHub macOS runners
+## Phase 7 — Native apps ✅/🔨
+- ✅ Android phone + Android TV (Kotlin, Compose, Media3); ⬜ tested on devices
+- ✅ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), green on GitHub macOS runners; ⬜ tested on devices, signing
 - ⬜ Offline downloads, Chromecast, AirPlay
 
-## Phase 8 — Music, photos and books ⬜
+## Phase 8 — Music, photos and books 🔨
 - ⬜ Music with gapless playback, lyrics, playlists
 - ⬜ Photo timelines and albums
 - ⬜ Books, comics and audiobooks with progress
 
 ## Phase 9 — Public release ⬜
-- ⬜ Docker image and installer, remote access, invites for any number of friends, in-app updates
+- ✅ Docker image, compose, systemd unit, CI and release workflows; ⬜ installer, remote access, in-app updates
 - ⬜ Docs site, signed apps and store listings, trademark check

@@ -1,59 +1,70 @@
 # Tachyon roadmap
 
-Everything a Plex / Silo / Jellyfin competitor needs, built for 2–10 PB streamed from local and web mounts.
-Status: ✅ done · 🔨 in progress · ⬜ queued.
+Follows the ten phases of the design doc ("Tachyon: a media server for 10 PB of remote content"),
+plus everything added while building. Status: ✅ done · 🔨 in progress · ⬜ queued.
 
-## Phase 0 — Streaming core ✅
+## Phase 0 — The bet: sub-second starts on the Anime library ✅
 - ✅ Range streaming from HTTP (WebDAV/debrid) and local sources, read-ahead, connection budgets
-- ✅ Open-index cache (MKV/MP4 header + seek index), start chunks; hot first frame 0.11–0.16 s
-- ✅ Postgres catalog (partitioned files, watch state, events)
-- ✅ Release-name parser (172 real-world cases), ingest from path lists / walks (400k files < 1 min)
+- ✅ Open-index cache (MKV Cues via SeekHead, MP4 moov), start chunks sized in seconds
+- ✅ Gate: hot first frame 0.11–0.16 s (vs ~20 s through the mount); index ≈3 MB/file measured
+- 🔨 Index the whole Anime library (3,434 files)
 
-## Phase 1 — Server and web app ✅/🔨
-- ✅ Client API v1, auth (argon2 + signed tokens), profiles, first-run setup
-- ✅ Web app (Vite/React): home, libraries, title pages, search, player, TV mode with D-pad focus
-- ✅ LAN serving with token-gated streams
-- 🔨 Priority indexer: next-up episodes, recently added, on-demand, then the rest
-- 🔨 SchroDrive → Tachyon file events (webhook) + scheduled re-sync
-- 🔨 Keyset paging and denormalised playable flags for 10 M-file libraries
+## Phase 1 — Catalog, ingest and API ✅/🔨
+- ✅ Postgres catalog (hash-partitioned files and watch state), 420k files ingested in < 1 min
+- ✅ Release-name parser (title, year, S/E, absolute, resolution, codec, HDR, audio, group)
+- ✅ Client API v1, auth, profiles, first-run setup; LAN serving with token-gated streams
+- ✅ Web app from the approved design (home, libraries, title pages, search, player, TV mode)
+- 🔨 SchroDrive file events → Tachyon within 60 s (webhook now, NATS JetStream next)
+- ⬜ NATS JetStream event bus (`tachyon.files.<source>`), durable replay
+- ⬜ Daily reconcile against each source's listing API
+- ⬜ Merge duplicates: every copy is a version under one item; version picker in all clients
+- ⬜ Unsure matches go to a review queue (fix-match UI)
+- ⬜ Keyset paging, denormalised playable flags, p95 < 200 ms on every page at 5 M files
 
 ## Phase 2 — Metadata 🔨
 - 🔨 Plex migration: metadata, external ids, artwork, watch history
-- 🔨 TMDB provider (movies, shows, seasons, episodes, people, collections), artwork store with resizing
-- ⬜ TVDB/AniDB/AniList for anime absolute numbering, fanart.tv logos
-- ⬜ Manual match/fix-match UI, locked fields, NFO import
+- 🔨 TMDB provider (movies, shows, seasons, episodes, cast, images), artwork store with resizing
+- ⬜ TVDB / AniList / AniDB for anime absolute numbering; fanart.tv logos
+- ⬜ Locked fields, NFO import, manual edit
 
-## Phase 3 — Playback everywhere 🔨
-- 🔨 Direct play / direct stream (remux to fMP4/HLS) / transcode decisions per client profile
-- 🔨 ffmpeg HLS with hardware acceleration (VAAPI/QSV/NVENC), tone-mapping, audio downmix
-- 🔨 Subtitles: embedded extraction to WebVTT, external SRT/ASS, burn-in fallback, OpenSubtitles
-- ⬜ Trickplay thumbnails, intro/credits detection (audio fingerprint), skip buttons
-- ⬜ Bandwidth/quality selection, remote access limits
+## Phase 3 — Streaming and transcoding 🔨
+- 🔨 Direct play → remux (HLS/fMP4) → audio-only transcode → video transcode, per client profile
+- 🔨 ffmpeg workers with NVENC/VAAPI/QSV, HDR→SDR tone-mapping, seek = one round trip
+- 🔨 Subtitles: embedded → WebVTT, sidecar files, PGS burn-in; ⬜ OpenSubtitles search
+- 🔨 Priority indexer: next-up episodes, recently added, on-play, then everything (hot set from watch history)
+- ⬜ Lazy probe workers within each source's rate budget; a probe on Play jumps the queue
+- ⬜ Stateless GPU transcode workers on other machines
 
-## Phase 4 — Native apps 🔨
-- 🔨 Android phone + Android TV (Kotlin, Compose, Media3/ExoPlayer, Leanback-style focus)
-- ⬜ iOS + iPadOS + tvOS (SwiftUI, AVPlayer, built on GitHub macOS runners)
-- ⬜ Jellyfin-compatible API so Infuse, Swiftfin, Findroid and Jellyfin clients work today
-- ⬜ Chromecast / AirPlay, downloads for offline
+## Phase 4 — Sources layer: SchroDrive grown up ⬜  (gate: Plex can stop streaming)
+- ⬜ SchroDrive resolve API (URL, headers, expiry) and link cache in Tachyon
+- ⬜ Pooled accounts, token-bucket rate budgets per source (RD < 16 conns, 2 TB/day), 429/503 back-off
+- ⬜ Circuit breakers, health (p50/p95, error rate) feeding version choice
+- ⬜ Mid-play failover to another copy at the same position
+- ⬜ Compatibility matrix: Jellyfin Web, Infuse, Swiftfin, Findroid, Jellyfin Android TV, Moonfin
 
-## Phase 5 — Live TV and DVR ⬜
-- ⬜ M3U/HDHomeRun tuners (the 7plus/10/9now tuners, Tunarr), XMLTV guide
-- ⬜ Guide grid UI, channel surfing, DVR rules (series, keyword), recording to a library
+## Phase 5 — Jellyfin compatibility and Plex parity ⬜
+- ⬜ Jellyfin-compatible API (sign-in, users, libraries, items, images, PlaybackInfo, streaming, sessions)
+- ⬜ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
+- ⬜ Built-in Tautulli: play history, stats, now playing
+- ⬜ Invites, per-user libraries, managed profiles, PINs, parental ratings
+- ⬜ Watchlist, playlists, ratings; requests via Seerr and the SchroDrive *arr bridge
+- ⬜ Trickplay thumbnails, intro/credits detection with skip buttons
+- ⬜ Admin dashboard: sessions, logs, indexer and metadata progress, source health
 
-## Phase 6 — Music, photos, books ⬜
-- ⬜ Music: artists/albums/tracks, tags, gapless, lyrics, playlists
-- ⬜ Photos: EXIF timeline, albums, thumbnails
-- ⬜ Books/comics/audiobooks: EPUB/PDF/CBZ readers, audiobook chapters and progress
+## Phase 6 — Live TV and DVR ⬜  (gate: Plex DVR can stop)
+- ⬜ HDHomeRun/M3U tuners: 7plus, 10, 9now, Tunarr; XMLTV guide
+- ⬜ Guide grid in every client, channel surfing, recordings, series and keyword rules
 
-## Phase 7 — Households and sharing ⬜
-- ⬜ Users, managed profiles, PIN, parental ratings, library access
-- ⬜ Watchlist, collections, playlists, ratings, Up Next across devices
-- ⬜ Requests (Radarr/Sonarr via the SchroDrive *arr bridge)
-- ⬜ Admin dashboard: sessions, logs, health, indexer progress
+## Phase 7 — Native apps 🔨
+- 🔨 Android phone + Android TV (Kotlin, Compose, Media3)
+- ⬜ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), built on GitHub macOS runners
+- ⬜ Offline downloads, Chromecast, AirPlay
 
-## Phase 8 — Scale and operations ⬜
-- ⬜ NATS JetStream events, horizontal workers, 10 PB load tests
-- ⬜ Docker image, systemd, backups, upgrades, metrics (Prometheus)
+## Phase 8 — Music, photos and books ⬜
+- ⬜ Music with gapless playback, lyrics, playlists
+- ⬜ Photo timelines and albums
+- ⬜ Books, comics and audiobooks with progress
 
 ## Phase 9 — Public release ⬜
-- ⬜ Docs site, installer, signed apps, store listings
+- ⬜ Docker image and installer, remote access, invites for any number of friends, in-app updates
+- ⬜ Docs site, signed apps and store listings, trademark check

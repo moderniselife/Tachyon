@@ -1,0 +1,334 @@
+//! Tachyon client API v1: the routes the web app and native apps use (see `docs/api.md`).
+//!
+//! Mount [`router`] under `/api/v1`. The server supplies a [`MediaHooks`] for the things
+//! only it knows: whether a file's open index is cached, and how to build its stream URL.
+
+pub mod art;
+pub mod auth;
+pub mod dto;
+mod error;
+mod queries;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use axum::extract::{FromRef, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
+use serde::Deserialize;
+use tachyon_catalog::{Catalog, ProfileId, TitleId};
+
+pub use error::ApiError;
+use dto::*;
+
+/// What the API needs from the media server.
+pub trait MediaHooks: Send + Sync + 'static {
+    /// Whether the open index of this file is cached (playback starts in one round trip).
+    fn is_ready(&self, source: &str, path: &str) -> bool;
+
+    /// The direct-stream URL for a file, carrying the caller's token for `<video>` tags.
+    fn stream_url(&self, source: &str, path: &str, token: &str) -> String {
+        const SEG: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'%').add(b'?').add(b'<').add(b'>').add(b'`').add(b'{').add(b'}');
+        format!("/stream/{}/{}?token={}", utf8_percent_encode(source, SEG), utf8_percent_encode(path, SEG), token)
+    }
+
+    /// (files, bytes) with a cached open index, if known.
+    fn indexed(&self) -> Option<(u64, u64)> {
+        None
+    }
+
+    /// Median time to first byte of recent plays, if measured.
+    fn median_start_ms(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// An open playback session.
+#[derive(Debug, Clone)]
+struct Session {
+    profile: ProfileId,
+    title: TitleId,
+    duration_ms: Option<i64>,
+    last_seen: Instant,
+}
+
+#[derive(Clone)]
+pub struct ApiState {
+    pub catalog: Catalog,
+    pub tokens: auth::Tokens,
+    pub hooks: Arc<dyn MediaHooks>,
+    sessions: Arc<Mutex<HashMap<String, Session>>>,
+}
+
+impl ApiState {
+    pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
+        Self { catalog, tokens, hooks, sessions: Default::default() }
+    }
+
+    fn q(&self) -> queries::Q<'_> {
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref() }
+    }
+}
+
+/// The v1 routes. Nest this under `/api/v1`.
+pub fn router<S>(state: ApiState) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/auth/login", post(login))
+        .route("/auth/setup", get(setup_needed).post(setup))
+        .route("/auth/me", get(me))
+        .route("/home", get(home))
+        .route("/libraries", get(libraries))
+        .route("/libraries/:id/titles", get(library_titles))
+        .route("/titles/:id", get(title_detail))
+        .route("/titles/:id/children", get(children))
+        .route("/titles/:id/next", get(next_up))
+        .route("/titles/:id/play", post(play))
+        .route("/titles/:id/watched", post(mark_watched).delete(unmark_watched))
+        .route("/sessions/:id/progress", post(progress))
+        .route("/sessions/:id/stop", post(stop))
+        .route("/search", get(search))
+        .route("/status", get(status))
+        .fallback(|| async { ApiError::not_found("no such route") })
+        .with_state(state)
+}
+
+// ---- auth -------------------------------------------------------------------------------
+
+/// A caller with a valid token. The profile comes from `X-Tachyon-Profile` when given.
+#[derive(Debug, Clone)]
+pub struct Authed {
+    pub user: i64,
+    pub profile: ProfileId,
+    pub token: String,
+}
+
+#[axum::async_trait]
+impl<S> FromRequestParts<S> for Authed
+where
+    ApiState: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let state = ApiState::from_ref(state);
+        let header = parts.headers.get("authorization").and_then(|v| v.to_str().ok());
+        let token = header
+            .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+            .map(str::to_owned)
+            .or_else(|| {
+                parts.uri.query().and_then(|q| {
+                    q.split('&').find_map(|kv| kv.strip_prefix("token=").map(str::to_owned))
+                })
+            })
+            .ok_or_else(|| ApiError::unauthorized("missing token"))?;
+        let claims = state
+            .tokens
+            .verify(&token, chrono::Utc::now().timestamp())
+            .ok_or_else(|| ApiError::unauthorized("invalid or expired token"))?;
+        let mut profile = claims.profile;
+        if let Some(p) = parts.headers.get("x-tachyon-profile").and_then(|v| v.to_str().ok()) {
+            let p: i64 = p.parse().map_err(|_| ApiError::bad_request("bad profile id"))?;
+            if !state.q().profile_belongs(p, claims.user).await? {
+                return Err(ApiError::forbidden("not your profile"));
+            }
+            profile = p;
+        }
+        Ok(Authed { user: claims.user, profile: ProfileId(profile), token })
+    }
+}
+
+async fn issue_login(state: &ApiState, user_id: i64) -> Result<LoginResponse, ApiError> {
+    let (user, profiles) = state.q().user_with_profiles(user_id).await?;
+    let first = profiles.first().ok_or_else(|| ApiError::internal("user has no profiles"))?;
+    let token = state.tokens.issue(user_id, first.id.parse().unwrap_or(0), chrono::Utc::now().timestamp());
+    Ok(LoginResponse { token, user, profiles })
+}
+
+async fn login(State(state): State<ApiState>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+    let Some((id, hash)) = state.q().user_by_name(&c.username).await? else {
+        // Spend the same time as a real check so names can't be probed by timing.
+        let _ = auth::verify_password(&c.password, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        return Err(ApiError::unauthorized("wrong username or password"));
+    };
+    if !auth::verify_password(&c.password, &hash) {
+        return Err(ApiError::unauthorized("wrong username or password"));
+    }
+    Ok(Json(issue_login(&state, id).await?))
+}
+
+async fn setup_needed(State(state): State<ApiState>) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(serde_json::json!({ "needed": state.q().user_count().await? == 0 })))
+}
+
+/// First run only: create the admin account and its first profile.
+async fn setup(State(state): State<ApiState>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+    if state.q().user_count().await? > 0 {
+        return Err(ApiError::conflict("already set up"));
+    }
+    let name = c.username.trim();
+    if name.is_empty() || c.password.len() < 8 {
+        return Err(ApiError::bad_request("username required, password at least 8 characters"));
+    }
+    let hash = auth::hash_password(&c.password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    let id = state.catalog.create_user(name, &hash, &serde_json::json!({ "admin": true })).await?;
+    state.catalog.upsert_profile(id, name).await?;
+    Ok(Json(issue_login(&state, id.0).await?))
+}
+
+async fn me(State(state): State<ApiState>, a: Authed) -> Result<Json<LoginResponse>, ApiError> {
+    let (user, profiles) = state.q().user_with_profiles(a.user).await?;
+    Ok(Json(LoginResponse { token: a.token, user, profiles }))
+}
+
+// ---- browsing ---------------------------------------------------------------------------
+
+fn parse_id(s: &str) -> Result<TitleId, ApiError> {
+    s.parse().map(TitleId).map_err(|_| ApiError::not_found("no such title"))
+}
+
+async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Home>, ApiError> {
+    Ok(Json(state.q().home(a.profile).await?))
+}
+
+async fn libraries(State(state): State<ApiState>, _a: Authed) -> Result<Json<Vec<Library>>, ApiError> {
+    Ok(Json(state.q().libraries().await?))
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    filter: Option<String>,
+    sort: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+async fn library_titles(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Page<TitleCard>>, ApiError> {
+    let lib: i64 = id.parse().map_err(|_| ApiError::not_found("no such library"))?;
+    let limit = lq.limit.unwrap_or(60).clamp(1, 200);
+    let offset: i64 = match lq.cursor.as_deref() {
+        None | Some("") => 0,
+        Some(c) => c.parse().map_err(|_| ApiError::bad_request("bad cursor"))?,
+    };
+    let filter = queries::Filter::parse(lq.filter.as_deref())?;
+    let sort = queries::Sort::parse(lq.sort.as_deref())?;
+    let (items, more) = state.q().library_titles(lib, a.profile, filter, sort, limit, offset).await?;
+    Ok(Json(Page { items, next_cursor: more.then(|| (offset + limit).to_string()) }))
+}
+
+async fn title_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<TitleDetail>, ApiError> {
+    Ok(Json(state.q().detail(parse_id(&id)?, a.profile).await?))
+}
+
+async fn children(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Vec<Card>>, ApiError> {
+    Ok(Json(state.q().children(parse_id(&id)?, a.profile).await?))
+}
+
+async fn next_up(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Option<EpisodeCard>>, ApiError> {
+    let id = parse_id(&id)?;
+    let next = state.q().next_episode(id, a.profile).await?;
+    Ok(Json(match next {
+        Some(e) => state.q().episode_card(e, a.profile).await?,
+        None => None,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+async fn search(State(state): State<ApiState>, a: Authed, Query(sq): Query<SearchQuery>) -> Result<Json<serde_json::Value>, ApiError> {
+    let hits = state.catalog.search(&sq.q, 40).await?;
+    let ids: Vec<i64> = hits.iter().map(|h| h.title.id.0).collect();
+    let items = state.q().cards(&ids, a.profile).await?;
+    Ok(Json(serde_json::json!({ "items": items })))
+}
+
+async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<ServerStatus>, ApiError> {
+    Ok(Json(state.q().status().await?))
+}
+
+// ---- playback ---------------------------------------------------------------------------
+
+async fn play(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<PlaySession>, ApiError> {
+    let id = parse_id(&id)?;
+    let target = state.q().playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
+    let session_id = hex::encode(rand::random::<[u8; 12]>());
+    let play = state.q().play_session(target, a.profile, &a.token, &session_id).await?;
+    let mut sessions = state.sessions.lock().expect("sessions lock");
+    sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
+    sessions.insert(
+        session_id,
+        Session { profile: a.profile, title: target, duration_ms: play.duration_ms, last_seen: Instant::now() },
+    );
+    Ok(Json(play))
+}
+
+fn session_for(state: &ApiState, a: &Authed, id: &str) -> Result<Session, ApiError> {
+    let mut sessions = state.sessions.lock().expect("sessions lock");
+    let s = sessions.get_mut(id).ok_or_else(|| ApiError::not_found("no such session"))?;
+    if s.profile != a.profile {
+        return Err(ApiError::forbidden("not your session"));
+    }
+    s.last_seen = Instant::now();
+    Ok(s.clone())
+}
+
+/// Watched once 92% in, or within 3 minutes of the end of anything longer than 30 minutes.
+fn finished(position_ms: i64, duration_ms: Option<i64>) -> bool {
+    match duration_ms {
+        Some(d) if d > 0 => position_ms * 100 >= d * 92 || (d > 30 * 60_000 && d - position_ms <= 3 * 60_000),
+        _ => false,
+    }
+}
+
+async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
+    let s = session_for(&state, &a, &id)?;
+    let done = finished(p.position_ms, s.duration_ms);
+    state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
+    let s = session_for(&state, &a, &id)?;
+    let done = finished(p.position_ms, s.duration_ms);
+    state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    state.sessions.lock().expect("sessions lock").remove(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn mark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    state.q().set_watched_tree(parse_id(&id)?, a.profile, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unmark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    state.q().set_watched_tree(parse_id(&id)?, a.profile, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finished;
+
+    #[test]
+    fn watched_threshold() {
+        assert!(!finished(10_000, Some(1_320_000)));
+        assert!(finished(1_220_000, Some(1_320_000)));
+        assert!(finished(7_000_000, Some(7_150_000)), "3 min left of a 2h film");
+        assert!(!finished(5_000, None));
+    }
+}

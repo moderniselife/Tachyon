@@ -82,6 +82,7 @@ impl Entry {
     }
 }
 
+#[derive(Clone)]
 pub struct IndexCache {
     dir: PathBuf,
 }
@@ -124,6 +125,11 @@ impl IndexCache {
         tokio::fs::write(&tmp, &data).await?;
         tokio::fs::rename(&tmp, &file).await?;
         Ok(data.len() as u64)
+    }
+
+    /// Whether an entry exists, without reading it (a blocking `stat`, for sync callers).
+    pub fn contains_sync(&self, source: &str, path: &str) -> bool {
+        std::fs::metadata(self.file(&Self::key(source, path))).is_ok()
     }
 
     /// Whether an entry exists, without reading it.

@@ -6,6 +6,7 @@
 //! - `DELETE /index/{source}/{path}`: forgets it (to measure cold starts).
 //! - `GET /stats`: open files and source connections.
 
+mod api;
 mod readahead;
 
 use axum::{
@@ -56,6 +57,22 @@ struct Config {
     #[serde(default = "default_true")]
     auto_index: bool,
     sources: Vec<SourceConfig>,
+    /// Postgres URL of the catalog. Enables `/api/v1`, the web app and stream auth.
+    #[serde(default)]
+    database_url: Option<String>,
+    /// Secret for signing API tokens (hex or any string). Required with `database_url`.
+    #[serde(default)]
+    token_key: Option<String>,
+    /// Token lifetime in days.
+    #[serde(default = "default_token_days")]
+    token_days: i64,
+    /// The built web app (`web/dist`), served at `/` with SPA fallback.
+    #[serde(default)]
+    web_dir: Option<PathBuf>,
+}
+
+fn default_token_days() -> i64 {
+    90
 }
 
 fn default_listen() -> String {
@@ -125,6 +142,7 @@ struct App {
     auto_index: bool,
     open: Mutex<HashMap<(String, String), Arc<OpenFile>>>,
     indexing: Mutex<std::collections::HashSet<(String, String)>>,
+    hooks: std::sync::OnceLock<Arc<api::Hooks>>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -333,6 +351,7 @@ async fn stream(
     Path((source, path)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    let t0 = Instant::now();
     let file = app.open(&source, &path).await?;
     let size = file.size;
     let range = parse_range(headers.get(header::RANGE), size)
@@ -341,6 +360,11 @@ async fn stream(
         Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
         None => (0, size.saturating_sub(1), StatusCode::OK),
     };
+    if start == 0 && method == Method::GET {
+        if let Some(h) = app.hooks.get() {
+            h.record_start(t0.elapsed().as_millis() as u64);
+        }
+    }
     let mut res = Response::builder()
         .status(status)
         .header(header::ACCEPT_RANGES, "bytes")
@@ -448,6 +472,7 @@ fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
         auto_index: cfg.auto_index,
         open: Mutex::new(HashMap::new()),
         indexing: Mutex::new(Default::default()),
+        hooks: std::sync::OnceLock::new(),
     }))
 }
 
@@ -549,16 +574,31 @@ async fn main() -> anyhow::Result<()> {
                     sweeper.sweep();
                 }
             });
-            let listen = std::fs::read_to_string(&cli.config).ok().and_then(|t| toml::from_str::<Config>(&t).ok()).map(|c| c.listen).unwrap_or_else(default_listen);
-            let router = Router::new()
-                .route("/health", get(|| async { "ok" }))
+            let cfg: Config = toml::from_str(&std::fs::read_to_string(&cli.config)?)?;
+            let listen = cfg.listen.clone();
+            let mut base = Router::new()
                 .route("/stats", get(stats))
                 .route("/stream/:source/*path", get(stream))
                 .route("/index/:source/*path", axum::routing::post(put_index).delete(delete_index))
-                .with_state(app);
+                .with_state(app.clone());
+            let mut extra = Router::new().route("/health", get(|| async { "ok" }));
+            if let Some(url) = cfg.database_url.as_deref() {
+                let key = cfg.token_key.clone().ok_or_else(|| {
+                    anyhow::anyhow!("database_url needs token_key; for example token_key = \"{}\"", tachyon_api::auth::Tokens::generate_key())
+                })?;
+                let tokens = tachyon_api::auth::Tokens::new(key.into_bytes(), cfg.token_days * 86_400);
+                let catalog = api::connect(url).await?;
+                let hooks = api::Hooks::new(app.cache.clone());
+                let _ = app.hooks.set(hooks.clone());
+                hooks.spawn_indexed_counter(catalog.clone());
+                base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone()));
+                tracing::info!("client API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
+            }
+            let router = base.merge(extra);
             let listener = tokio::net::TcpListener::bind(&listen).await?;
             tracing::info!("tachyon listening on {listen}");
-            axum::serve(listener, router).await?;
+            axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
         }
     }
     Ok(())

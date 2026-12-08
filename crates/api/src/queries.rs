@@ -1,0 +1,877 @@
+//! SQL behind the v1 routes. Browsing reads `titles` (plus small per-card aggregates);
+//! `files` is only touched for the titles on screen.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde_json::Value;
+use sqlx::{FromRow, PgPool};
+use tachyon_catalog::{ProfileId, TitleId};
+
+use crate::art;
+use crate::dto::*;
+use crate::error::ApiError;
+use crate::MediaHooks;
+
+type TagRow = (String, Option<String>, Option<i32>, Option<i32>, Option<String>);
+type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Option<i32>, Option<i32>, bool);
+
+pub(crate) struct Q<'a> {
+    pub pool: &'a PgPool,
+    pub hooks: &'a dyn MediaHooks,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Filter {
+    All,
+    Unwatched,
+    InProgress,
+    BingeReady,
+    Returning,
+}
+
+impl Filter {
+    pub fn parse(s: Option<&str>) -> Result<Self, ApiError> {
+        Ok(match s.unwrap_or("all") {
+            "all" | "" => Self::All,
+            "unwatched" => Self::Unwatched,
+            "in-progress" => Self::InProgress,
+            "binge-ready" => Self::BingeReady,
+            "returning" => Self::Returning,
+            _ => return Err(ApiError::bad_request("unknown filter")),
+        })
+    }
+
+    fn sql(self) -> &'static str {
+        // $2 is the profile id. `sub` is every title in t's tree (itself, seasons, episodes).
+        const SUB: &str = "(SELECT t.id UNION ALL SELECT s.id FROM titles s WHERE s.parent_id = t.id
+                            UNION ALL SELECT e.id FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)";
+        match self {
+            Self::All => "",
+            Self::Unwatched => {
+                "AND CASE WHEN t.kind = 'movie'
+                     THEN NOT EXISTS (SELECT 1 FROM watch_state w WHERE w.profile_id = $2 AND w.title_id = t.id AND w.played)
+                     ELSE EXISTS (SELECT 1 FROM titles s JOIN titles e ON e.parent_id = s.id
+                                  LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = e.id
+                                  WHERE s.parent_id = t.id AND (w.played IS NULL OR NOT w.played)) END"
+            }
+            Self::InProgress => const_format(&[
+                "AND EXISTS (SELECT 1 FROM watch_state w WHERE w.profile_id = $2 AND w.title_id IN ",
+                SUB,
+                " AND (NOT w.played AND w.position_ms > 0 OR t.kind = 'show'))
+                 AND (t.kind = 'movie' OR EXISTS (SELECT 1 FROM titles s JOIN titles e ON e.parent_id = s.id
+                      LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = e.id
+                      WHERE s.parent_id = t.id AND (w.played IS NULL OR NOT w.played)))",
+            ]),
+            Self::BingeReady => "AND t.metadata->>'status' IN ('Ended', 'Canceled')",
+            Self::Returning => "AND t.metadata->>'status' IN ('Returning Series', 'Continuing')",
+        }
+    }
+}
+
+/// Joins static SQL pieces once; leaks are bounded (one per filter kind, cached).
+fn const_format(parts: &[&str]) -> &'static str {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let joined = parts.concat();
+    let mut cache = CACHE.get_or_init(Default::default).lock().expect("sql cache");
+    if let Some(s) = cache.get(&joined) {
+        return s;
+    }
+    let leaked: &'static str = Box::leak(joined.clone().into_boxed_str());
+    cache.insert(joined, leaked);
+    leaked
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sort {
+    Added,
+    Title,
+    Year,
+}
+
+impl Sort {
+    pub fn parse(s: Option<&str>) -> Result<Self, ApiError> {
+        Ok(match s.unwrap_or("added") {
+            "added" | "" => Self::Added,
+            "title" => Self::Title,
+            "year" | "released" => Self::Year,
+            _ => return Err(ApiError::bad_request("unknown sort")),
+        })
+    }
+
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Added => "t.added_at DESC, t.id DESC",
+            Self::Title => "t.sort_name, t.id",
+            Self::Year => "t.year DESC NULLS LAST, t.sort_name, t.id",
+        }
+    }
+}
+
+const PLAYABLE: &str = "CASE
+    WHEN t.kind IN ('movie', 'episode') THEN EXISTS (SELECT 1 FROM files f WHERE f.title_id = t.id AND f.state = 'available')
+    WHEN t.kind = 'season' THEN EXISTS (SELECT 1 FROM titles e JOIN files f ON f.title_id = e.id
+                                        WHERE e.parent_id = t.id AND f.state = 'available')
+    ELSE EXISTS (SELECT 1 FROM titles s JOIN titles e ON e.parent_id = s.id JOIN files f ON f.title_id = e.id
+                 WHERE s.parent_id = t.id AND f.state = 'available') END";
+
+#[derive(Debug, Clone, FromRow)]
+struct CardRow {
+    id: i64,
+    kind: String,
+    name: String,
+    year: Option<i32>,
+    metadata: Value,
+    added_at: DateTime<Utc>,
+    episode_number: Option<i32>,
+    absolute_number: Option<i32>,
+    overview: Option<String>,
+    air_date: Option<NaiveDate>,
+    episode_count: Option<i64>,
+    season_count: Option<i64>,
+    latest_added: Option<DateTime<Utc>>,
+    playable: bool,
+    duration_ms: Option<i64>,
+    position_ms: Option<i64>,
+    played: Option<bool>,
+    show_id: Option<i64>,
+    show_name: Option<String>,
+    ep_season: Option<i32>,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct BestFile {
+    title_id: i64,
+    file_id: i64,
+    path: String,
+    source: String,
+    duration_ms: Option<i64>,
+    container: Option<String>,
+}
+
+fn kind_of(s: &str) -> Kind {
+    match s {
+        "movie" => Kind::Movie,
+        "show" => Kind::Show,
+        "season" => Kind::Season,
+        _ => Kind::Episode,
+    }
+}
+
+fn thousands(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+pub(crate) fn compact(n: i64) -> String {
+    match n {
+        n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6).replace(".0M", "M"),
+        n if n >= 100_000 => format!("{}k", n / 1000),
+        n => thousands(n),
+    }
+}
+
+fn runtime(ms: i64) -> String {
+    let m = (ms + 30_000) / 60_000;
+    if m >= 60 { format!("{}h {}m", m / 60, m % 60) } else { format!("{m} min") }
+}
+
+pub(crate) fn episode_code(season: Option<i32>, episode: Option<i32>, absolute: Option<i32>) -> String {
+    match (season, episode, absolute) {
+        (Some(s), Some(e), _) if s > 0 || absolute.is_none() => format!("S{s:02} E{e:02}"),
+        (_, _, Some(a)) => format!("E{a}"),
+        (None, Some(e), None) => format!("E{e}"),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn badge_for(kind: Kind, added: DateTime<Utc>, latest: Option<DateTime<Utc>>, status: Option<&str>, now: DateTime<Utc>) -> Option<Badge> {
+    if kind != Kind::Show {
+        return None;
+    }
+    if let Some(l) = latest {
+        if now - l < Duration::days(7) && l - added > Duration::days(1) {
+            return Some(Badge::NewEpisode);
+        }
+    }
+    if now - added < Duration::days(14) {
+        return Some(Badge::NewSeries);
+    }
+    match status {
+        Some("Ended") | Some("Canceled") => Some(Badge::BingeReady),
+        Some("Returning Series") | Some("Continuing") => Some(Badge::Returning),
+        _ => None,
+    }
+}
+
+fn art_for(name: &str, meta: &Value) -> Art {
+    let (bg, ink) = art::colours(name);
+    let s = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_owned);
+    Art { poster: s("poster"), backdrop: s("backdrop"), thumb: s("thumb"), bg: bg.into(), ink: ink.into() }
+}
+
+impl CardRow {
+    fn card(&self, now: DateTime<Utc>) -> TitleCard {
+        let kind = kind_of(&self.kind);
+        let art_name = self.show_name.as_deref().unwrap_or(&self.name);
+        let meta = match kind {
+            Kind::Movie => match (self.year, self.duration_ms) {
+                (Some(y), Some(d)) => format!("{y} · {}", runtime(d)),
+                (Some(y), None) => y.to_string(),
+                (None, Some(d)) => runtime(d),
+                _ => String::new(),
+            },
+            Kind::Show => {
+                let n = self.episode_count.unwrap_or(0);
+                format!("{} ep{}", thousands(n), if n == 1 { "" } else { "s" })
+            }
+            Kind::Season => format!("{} episodes", thousands(self.episode_count.unwrap_or(0))),
+            Kind::Episode => episode_code(self.ep_season, self.episode_number, self.absolute_number),
+        };
+        let progress = match (self.position_ms, self.played, self.duration_ms) {
+            (Some(p), Some(false), Some(d)) if p > 0 && d > 0 => Some((p as f64 / d as f64).min(1.0)),
+            _ => None,
+        };
+        TitleCard {
+            id: self.id.to_string(),
+            kind,
+            title: self.name.clone(),
+            year: self.year,
+            badge: badge_for(kind, self.added_at, self.latest_added, self.metadata.get("status").and_then(Value::as_str), now),
+            art: art_for(art_name, &self.metadata),
+            meta,
+            progress,
+            playable: self.playable,
+        }
+    }
+}
+
+impl Q<'_> {
+    async fn rows(&self, ids: &[i64], profile: ProfileId) -> Result<HashMap<i64, CardRow>, ApiError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let sql = format!(
+            "SELECT t.id, t.kind, t.name, t.year, t.metadata, t.added_at, t.season_number, t.episode_number,
+                    t.absolute_number, t.overview, t.air_date,
+                    CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)
+                         WHEN t.kind = 'season' THEN (SELECT count(*) FROM titles e WHERE e.parent_id = t.id) END AS episode_count,
+                    CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s WHERE s.parent_id = t.id AND s.season_number > 0) END AS season_count,
+                    CASE WHEN t.kind = 'show' THEN (SELECT max(e.added_at) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id) END AS latest_added,
+                    {PLAYABLE} AS playable,
+                    coalesce((SELECT max(f.duration_ms) FROM files f WHERE f.title_id = t.id AND f.state = 'available'),
+                             (t.metadata->>'runtimeMs')::bigint) AS duration_ms,
+                    w.position_ms, w.played,
+                    sh.id AS show_id, sh.name AS show_name, se.season_number AS ep_season
+             FROM titles t
+             LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = t.id
+             LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+             LEFT JOIN titles sh ON t.kind = 'episode' AND sh.id = se.parent_id
+             WHERE t.id = ANY($1)"
+        );
+        let rows: Vec<CardRow> = sqlx::query_as(&sql).bind(ids).bind(profile.0).fetch_all(self.pool).await?;
+        Ok(rows.into_iter().map(|r| (r.id, r)).collect())
+    }
+
+    async fn best_files(&self, ids: &[i64]) -> Result<HashMap<i64, BestFile>, ApiError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<BestFile> = sqlx::query_as(
+            "SELECT DISTINCT ON (f.title_id) f.title_id, f.id AS file_id, f.path, s.name AS source, f.duration_ms, f.container
+             FROM files f JOIN sources s ON s.id = f.source_id
+             WHERE f.title_id = ANY($1) AND f.state = 'available'
+             ORDER BY f.title_id, f.size DESC, f.id",
+        )
+        .bind(ids)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| (r.title_id, r)).collect())
+    }
+
+    fn episode_from(&self, r: &CardRow, best: Option<&BestFile>, now: DateTime<Utc>) -> EpisodeCard {
+        let ready = best.is_some_and(|b| self.hooks.is_ready(&b.source, &b.path));
+        EpisodeCard {
+            card: r.card(now),
+            show_id: r.show_id.map(|i| i.to_string()).unwrap_or_default(),
+            show_title: r.show_name.clone().unwrap_or_default(),
+            season_number: r.ep_season,
+            episode_number: r.episode_number,
+            absolute_number: r.absolute_number,
+            code: episode_code(r.ep_season, r.episode_number, r.absolute_number),
+            duration_ms: r.duration_ms,
+            position_ms: r.position_ms.filter(|_| r.played == Some(false)),
+            watched: r.played == Some(true),
+            ready,
+            overview: r.overview.clone(),
+        }
+    }
+
+    /// Cards for ids, in the given order (episodes as episode cards).
+    pub async fn cards(&self, ids: &[i64], profile: ProfileId) -> Result<Vec<Card>, ApiError> {
+        let rows = self.rows(ids, profile).await?;
+        let eps: Vec<i64> = rows.values().filter(|r| r.kind == "episode").map(|r| r.id).collect();
+        let best = self.best_files(&eps).await?;
+        let now = Utc::now();
+        Ok(ids
+            .iter()
+            .filter_map(|id| rows.get(id))
+            .map(|r| {
+                if r.kind == "episode" {
+                    Card::Episode(Box::new(self.episode_from(r, best.get(&r.id), now)))
+                } else {
+                    Card::Title(r.card(now))
+                }
+            })
+            .collect())
+    }
+
+    async fn title_cards(&self, ids: &[i64], profile: ProfileId) -> Result<Vec<TitleCard>, ApiError> {
+        let rows = self.rows(ids, profile).await?;
+        let now = Utc::now();
+        Ok(ids.iter().filter_map(|id| rows.get(id)).map(|r| r.card(now)).collect())
+    }
+
+    pub async fn episode_card(&self, id: TitleId, profile: ProfileId) -> Result<Option<EpisodeCard>, ApiError> {
+        Ok(self.cards(&[id.0], profile).await?.into_iter().find_map(|c| match c {
+            Card::Episode(e) => Some(*e),
+            Card::Title(_) => None,
+        }))
+    }
+
+    // ---- users ------------------------------------------------------------------------
+
+    pub async fn user_count(&self) -> Result<i64, ApiError> {
+        Ok(sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(self.pool).await?)
+    }
+
+    pub async fn user_by_name(&self, name: &str) -> Result<Option<(i64, String)>, ApiError> {
+        Ok(sqlx::query_as("SELECT id, password_hash FROM users WHERE lower(name) = lower($1)")
+            .bind(name.trim())
+            .fetch_optional(self.pool)
+            .await?)
+    }
+
+    pub async fn user_with_profiles(&self, user: i64) -> Result<(UserDto, Vec<ProfileDto>), ApiError> {
+        let (name, perms): (String, Value) = sqlx::query_as("SELECT name, permissions FROM users WHERE id = $1")
+            .bind(user)
+            .fetch_optional(self.pool)
+            .await?
+            .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
+        let profiles: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM profiles WHERE user_id = $1 ORDER BY id")
+            .bind(user)
+            .fetch_all(self.pool)
+            .await?;
+        Ok((
+            UserDto { id: user.to_string(), name, admin: perms.get("admin").and_then(Value::as_bool).unwrap_or(false) },
+            profiles.into_iter().map(|(id, name)| ProfileDto { id: id.to_string(), name }).collect(),
+        ))
+    }
+
+    pub async fn profile_belongs(&self, profile: i64, user: i64) -> Result<bool, ApiError> {
+        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE id = $1 AND user_id = $2)")
+            .bind(profile)
+            .bind(user)
+            .fetch_one(self.pool)
+            .await?)
+    }
+
+    // ---- browsing ---------------------------------------------------------------------
+
+    pub async fn libraries(&self) -> Result<Vec<Library>, ApiError> {
+        let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
+            "SELECT l.id, l.name, l.kind,
+                    (SELECT count(*) FROM titles t WHERE t.library_id = l.id AND t.kind IN ('movie', 'show')) AS n
+             FROM libraries l ORDER BY l.id",
+        )
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name, kind, n)| Library { id: id.to_string(), name, kind, count: n, count_label: compact(n) })
+            .collect())
+    }
+
+    pub async fn library_titles(
+        &self,
+        lib: i64,
+        profile: ProfileId,
+        filter: Filter,
+        sort: Sort,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<TitleCard>, bool), ApiError> {
+        let sql = format!(
+            "SELECT t.id FROM titles t
+             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {PLAYABLE} {}
+             ORDER BY {} LIMIT $3 OFFSET $4",
+            filter.sql(),
+            sort.sql()
+        );
+        let mut ids: Vec<i64> = sqlx::query_scalar(&sql)
+            .bind(lib)
+            .bind(profile.0)
+            .bind(limit + 1)
+            .bind(offset)
+            .fetch_all(self.pool)
+            .await?;
+        let more = ids.len() as i64 > limit;
+        ids.truncate(limit as usize);
+        Ok((self.title_cards(&ids, profile).await?, more))
+    }
+
+    pub async fn children(&self, id: TitleId, profile: ProfileId) -> Result<Vec<Card>, ApiError> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM titles WHERE parent_id = $1
+             ORDER BY (season_number = 0), season_number NULLS LAST, episode_number NULLS LAST, id",
+        )
+        .bind(id.0)
+        .fetch_all(self.pool)
+        .await?;
+        if ids.is_empty() && !self.exists(id).await? {
+            return Err(ApiError::not_found("no such title"));
+        }
+        self.cards(&ids, profile).await
+    }
+
+    async fn exists(&self, id: TitleId) -> Result<bool, ApiError> {
+        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM titles WHERE id = $1)").bind(id.0).fetch_one(self.pool).await?)
+    }
+
+    /// The episode Play/Resume should start for a show or season: the most recent one in
+    /// progress, else the first unwatched one after the last watched one, else the first.
+    pub async fn next_episode(&self, id: TitleId, profile: ProfileId) -> Result<Option<TitleId>, ApiError> {
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?;
+        let scope = match kind.as_deref() {
+            None => return Err(ApiError::not_found("no such title")),
+            Some("show") => "se.parent_id = $1",
+            Some("season") => "se.id = $1",
+            Some(_) => return Ok(None),
+        };
+        let eps: Vec<EpRow> = sqlx::query_as(&format!(
+            "SELECT e.id, w.position_ms, w.played, w.last_played
+             FROM titles se JOIN titles e ON e.parent_id = se.id
+             LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = e.id
+             WHERE {scope} AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+             ORDER BY (se.season_number = 0), se.season_number, e.episode_number"
+        ))
+        .bind(id.0)
+        .bind(profile.0)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(pick_next(&eps).map(TitleId))
+    }
+
+    pub async fn detail(&self, id: TitleId, profile: ProfileId) -> Result<TitleDetail, ApiError> {
+        let rows = self.rows(&[id.0], profile).await?;
+        let r = rows.get(&id.0).ok_or_else(|| ApiError::not_found("no such title"))?;
+        let now = Utc::now();
+        let card = r.card(now);
+        let meta = &r.metadata;
+        let strings = |k: &str| -> Vec<String> {
+            meta.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+        };
+        let (seasons, next, ready_count, tags, first, last) = match card.kind {
+            Kind::Show | Kind::Season => {
+                let season_ids: Vec<i64> = if card.kind == Kind::Show {
+                    sqlx::query_scalar("SELECT id FROM titles WHERE parent_id = $1 AND kind = 'season' ORDER BY (season_number = 0), season_number")
+                        .bind(id.0)
+                        .fetch_all(self.pool)
+                        .await?
+                } else {
+                    Vec::new()
+                };
+                let next = match self.next_episode(id, profile).await? {
+                    Some(e) => self.episode_card(e, profile).await?,
+                    None => None,
+                };
+                let scope = if card.kind == Kind::Show { "se.parent_id = $1" } else { "se.id = $1" };
+                let files: Vec<(String, String, Option<NaiveDate>)> = sqlx::query_as(&format!(
+                    "SELECT DISTINCT ON (e.id) s.name, f.path, e.air_date
+                     FROM titles se JOIN titles e ON e.parent_id = se.id
+                     JOIN files f ON f.title_id = e.id AND f.state = 'available'
+                     JOIN sources s ON s.id = f.source_id
+                     WHERE {scope} ORDER BY e.id, f.size DESC"
+                ))
+                .bind(id.0)
+                .fetch_all(self.pool)
+                .await?;
+                let ready = files.iter().filter(|(s, p, _)| self.hooks.is_ready(s, p)).count() as i64;
+                let dates: Vec<NaiveDate> = files.iter().filter_map(|f| f.2).collect();
+                let first = dates.iter().min().map(|d| d.to_string());
+                let last = dates.iter().max().map(|d| d.to_string());
+                (self.title_cards(&season_ids, profile).await?, next, Some(ready), Vec::new(), first, last)
+            }
+            Kind::Movie | Kind::Episode => {
+                let best = self.best_files(&[id.0]).await?;
+                let b = best.get(&id.0);
+                let ready = b.map(|b| i64::from(self.hooks.is_ready(&b.source, &b.path)));
+                let mut tags = Vec::new();
+                if let Some(b) = b {
+                    let streams: Vec<TagRow> = sqlx::query_as(
+                        "SELECT kind, codec, height, channels, hdr FROM streams WHERE file_id = $1 AND is_default ORDER BY idx",
+                    )
+                    .bind(b.file_id)
+                    .fetch_all(self.pool)
+                    .await?;
+                    for (kind, codec, height, channels, hdr) in streams {
+                        match kind.as_str() {
+                            "video" => {
+                                if let Some(h) = height {
+                                    tags.push(match h { h if h >= 2000 => "4K".into(), h => format!("{h}p") });
+                                }
+                                if let Some(h) = hdr {
+                                    tags.push(h);
+                                }
+                            }
+                            "audio" => {
+                                let c = codec.unwrap_or_default().to_uppercase();
+                                tags.push(match channels { Some(6) => format!("{c} 5.1"), Some(8) => format!("{c} 7.1"), _ => c });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                (Vec::new(), None, ready, tags, r.air_date.map(|d| d.to_string()), None)
+            }
+        };
+        Ok(TitleDetail {
+            overview: r.overview.clone(),
+            genres: strings("genres"),
+            runtime_ms: r.duration_ms,
+            first_aired: first,
+            last_aired: last,
+            season_count: r.season_count,
+            episode_count: r.episode_count,
+            ready_count,
+            tags,
+            next,
+            seasons,
+            card,
+        })
+    }
+
+    pub async fn home(&self, profile: ProfileId) -> Result<Home, ApiError> {
+        // In progress: movies and episodes with a position.
+        let in_progress: Vec<(i64, Option<i64>, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT w.title_id, sh.id, w.last_played FROM watch_state w
+             JOIN titles t ON t.id = w.title_id
+             LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+             LEFT JOIN titles sh ON sh.id = se.parent_id
+             WHERE w.profile_id = $1 AND NOT w.played AND w.position_ms > 0 AND t.kind IN ('movie', 'episode')
+             ORDER BY w.last_played DESC NULLS LAST LIMIT 40",
+        )
+        .bind(profile.0)
+        .fetch_all(self.pool)
+        .await?;
+        // Up next: shows whose most recent activity was a finished episode.
+        let finished: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT show_id, last_played FROM (
+                 SELECT DISTINCT ON (sh.id) sh.id AS show_id, w.last_played, w.played
+                 FROM watch_state w JOIN titles e ON e.id = w.title_id AND e.kind = 'episode'
+                 JOIN titles se ON se.id = e.parent_id JOIN titles sh ON sh.id = se.parent_id
+                 WHERE w.profile_id = $1 AND w.last_played IS NOT NULL
+                 ORDER BY sh.id, w.last_played DESC) x
+             WHERE played ORDER BY last_played DESC LIMIT 20",
+        )
+        .bind(profile.0)
+        .fetch_all(self.pool)
+        .await?;
+
+        let mut entries: Vec<(i64, DateTime<Utc>)> = Vec::new();
+        let mut shows_seen = std::collections::HashSet::new();
+        for (title, show, at) in &in_progress {
+            if show.is_none_or(|s| shows_seen.insert(s)) {
+                entries.push((*title, at.unwrap_or_else(Utc::now)));
+            }
+        }
+        for (show, at) in finished {
+            if shows_seen.insert(show) {
+                if let Some(next) = self.next_episode(TitleId(show), profile).await? {
+                    entries.push((next.0, at));
+                }
+            }
+        }
+        entries.sort_by_key(|e| std::cmp::Reverse(e.1));
+        entries.truncate(20);
+        let ids: Vec<i64> = entries.iter().map(|e| e.0).collect();
+        let continue_items = self.cards(&ids, profile).await?;
+
+        let hero = match continue_items.first() {
+            Some(Card::Episode(e)) => {
+                let show = self.title_cards(&[e.show_id.parse().unwrap_or(0)], profile).await?.into_iter().next();
+                show.map(|card| Hero {
+                    label: if card.badge == Some(Badge::NewEpisode) { "New episode".into() } else { "Continue watching".into() },
+                    overview: None,
+                    next: Some((**e).clone()),
+                    card,
+                })
+            }
+            Some(Card::Title(t)) => Some(Hero { card: t.clone(), overview: None, label: "Continue watching".into(), next: None }),
+            None => None,
+        };
+
+        let mut rows = Vec::new();
+        if !continue_items.is_empty() {
+            rows.push(Row { id: "continue".into(), title: "Continue watching".into(), style: "landscape".into(), items: continue_items });
+        }
+        let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id").fetch_all(self.pool).await?;
+        let mut recent_hero: Option<i64> = None;
+        for (lib, name) in libs {
+            let ids: Vec<i64> = sqlx::query_scalar(&format!(
+                "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {PLAYABLE}
+                 ORDER BY t.added_at DESC, t.id DESC LIMIT 24"
+            ))
+            .bind(lib)
+            .fetch_all(self.pool)
+            .await?;
+            if ids.is_empty() {
+                continue;
+            }
+            recent_hero.get_or_insert(ids[0]);
+            let items = self.cards(&ids, profile).await?;
+            rows.push(Row { id: format!("recently-added:{lib}"), title: format!("Recently added in {name}"), style: "poster".into(), items });
+        }
+        let hero = match (hero, recent_hero) {
+            (Some(h), _) => Some(h),
+            (None, Some(id)) => {
+                let d = self.detail(TitleId(id), profile).await?;
+                Some(Hero { label: "Recently added".into(), overview: d.overview, next: d.next, card: d.card })
+            }
+            (None, None) => None,
+        };
+        let hero = match hero {
+            Some(mut h) if h.overview.is_none() => {
+                h.overview = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1")
+                    .bind(h.card.id.parse::<i64>().unwrap_or(0))
+                    .fetch_optional(self.pool)
+                    .await?
+                    .flatten();
+                Some(h)
+            }
+            other => other,
+        };
+        Ok(Home { hero, rows })
+    }
+
+    pub async fn status(&self) -> Result<ServerStatus, ApiError> {
+        let (files, bytes): (i64, i64) = sqlx::query_as("SELECT count(*), coalesce(sum(size), 0)::bigint FROM files WHERE state = 'available'")
+            .fetch_one(self.pool)
+            .await?;
+        let sources: Vec<(String, String, Option<i32>)> = sqlx::query_as("SELECT name, health, latency_p50_ms FROM sources ORDER BY id")
+            .fetch_all(self.pool)
+            .await?;
+        let indexed = self.hooks.indexed();
+        Ok(ServerStatus {
+            version: env!("CARGO_PKG_VERSION").into(),
+            indexed_files: indexed.map(|i| i.0),
+            total_files: files,
+            indexed_bytes: indexed.map(|i| i.1),
+            total_bytes: bytes,
+            sources: sources
+                .into_iter()
+                .map(|(name, health, latency)| SourceStatus { name, online: health != "down", latency_ms: latency })
+                .collect(),
+            median_start_ms: self.hooks.median_start_ms(),
+        })
+    }
+
+    // ---- playback ---------------------------------------------------------------------
+
+    /// A movie or episode to play for any title id.
+    pub async fn playable_target(&self, id: TitleId, profile: ProfileId) -> Result<Option<TitleId>, ApiError> {
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?;
+        match kind.as_deref() {
+            None => Err(ApiError::not_found("no such title")),
+            Some("movie") | Some("episode") => Ok(Some(id)),
+            Some(_) => self.next_episode(id, profile).await,
+        }
+    }
+
+    /// The episode after `id` in its show, for autoplay.
+    async fn following(&self, id: TitleId) -> Result<Option<i64>, ApiError> {
+        Ok(sqlx::query_scalar(
+            "WITH me AS (SELECT e.id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n
+                         FROM titles e JOIN titles se ON se.id = e.parent_id WHERE e.id = $1 AND e.kind = 'episode')
+             SELECT e.id FROM me, titles se JOIN titles e ON e.parent_id = se.id
+             WHERE se.parent_id = me.show AND se.season_number > 0
+               AND (se.season_number, e.episode_number) > (me.s, me.n)
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+             ORDER BY se.season_number, e.episode_number LIMIT 1",
+        )
+        .bind(id.0)
+        .fetch_optional(self.pool)
+        .await?)
+    }
+
+    pub async fn play_session(&self, target: TitleId, profile: ProfileId, token: &str, session_id: &str) -> Result<PlaySession, ApiError> {
+        let best = self.best_files(&[target.0]).await?;
+        let file = best.get(&target.0).ok_or_else(|| ApiError::not_found("no available file"))?;
+        let mut cards = self.cards(&[target.0], profile).await?;
+        let title = cards.pop().ok_or_else(|| ApiError::not_found("no such title"))?;
+        let (position, played) = match &title {
+            Card::Episode(e) => (e.position_ms.unwrap_or(0), e.watched),
+            Card::Title(_) => {
+                let w: Option<(i64, bool)> = sqlx::query_as("SELECT position_ms, played FROM watch_state WHERE profile_id = $1 AND title_id = $2")
+                    .bind(profile.0)
+                    .bind(target.0)
+                    .fetch_optional(self.pool)
+                    .await?;
+                w.unwrap_or((0, false))
+            }
+        };
+        let duration = file.duration_ms;
+        let start_ms = if played || duration.is_some_and(|d| position > d - 30_000) { 0 } else { position.max(0) };
+        let streams: Vec<TrackRow> = sqlx::query_as(
+            "SELECT idx, kind, codec, language, bitrate, width, height, is_default FROM streams WHERE file_id = $1 ORDER BY idx",
+        )
+        .bind(file.file_id)
+        .fetch_all(self.pool)
+        .await?;
+        let video = streams.iter().find(|s| s.1 == "video").map(|s| VideoInfo {
+            codec: s.2.clone().unwrap_or_default(),
+            width: s.5,
+            height: s.6,
+            bitrate_kbps: s.4.map(|b| b / 1000),
+        });
+        let tracks = streams
+            .iter()
+            .map(|s| Track { index: s.0, kind: s.1.clone(), codec: s.2.clone().unwrap_or_default(), language: s.3.clone(), title: None, default: s.7 })
+            .collect();
+        let ext = file.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        let (container, mime) = match file.container.as_deref().unwrap_or(&ext) {
+            "mkv" | "matroska" | "webm" => ("mkv", if ext == "webm" { "video/webm" } else { "video/x-matroska" }),
+            "mp4" | "m4v" | "mov" => ("mp4", "video/mp4"),
+            _ => ("other", "application/octet-stream"),
+        };
+        let ready = self.hooks.is_ready(&file.source, &file.path);
+        let next = match self.following(target).await? {
+            Some(n) => self.episode_card(TitleId(n), profile).await?,
+            None => None,
+        };
+        Ok(PlaySession {
+            id: session_id.to_owned(),
+            title,
+            url: self.hooks.stream_url(&file.source, &file.path, token),
+            mime: mime.into(),
+            container: container.into(),
+            start_ms,
+            duration_ms: duration,
+            ready,
+            tracks,
+            video,
+            source_label: format!("{} · {}", file.source, if ready { "indexed" } else { "cold" }),
+            next,
+        })
+    }
+
+    pub async fn set_watched_tree(&self, id: TitleId, profile: ProfileId, watched: bool) -> Result<(), ApiError> {
+        if !self.exists(id).await? {
+            return Err(ApiError::not_found("no such title"));
+        }
+        const TREE: &str = "WITH RECURSIVE d AS (SELECT id, kind FROM titles WHERE id = $1
+                            UNION ALL SELECT t.id, t.kind FROM titles t JOIN d ON t.parent_id = d.id)";
+        let sql = if watched {
+            format!(
+                "{TREE}
+                 INSERT INTO watch_state (profile_id, title_id, position_ms, played, play_count, last_played)
+                 SELECT $2, id, 0, true, 1, now() FROM d WHERE kind IN ('movie', 'episode')
+                 ON CONFLICT (profile_id, title_id) DO UPDATE SET position_ms = 0, played = true,
+                     play_count = watch_state.play_count + CASE WHEN watch_state.played THEN 0 ELSE 1 END,
+                     last_played = now(), updated_at = now()"
+            )
+        } else {
+            format!("{TREE} DELETE FROM watch_state WHERE profile_id = $2 AND title_id IN (SELECT id FROM d)")
+        };
+        sqlx::query(&sql)
+        .bind(id.0)
+        .bind(profile.0)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// See [`Q::next_episode`]. Rows are in watch order.
+pub(crate) type EpRow = (i64, Option<i64>, Option<bool>, Option<DateTime<Utc>>);
+
+pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
+    if let Some(e) = eps
+        .iter()
+        .filter(|e| e.2 == Some(false) && e.1.unwrap_or(0) > 0)
+        .max_by_key(|e| e.3)
+    {
+        return Some(e.0);
+    }
+    let last_watched = eps
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.2 == Some(true))
+        .max_by_key(|(_, e)| e.3)
+        .map(|(i, _)| i);
+    if let Some(i) = last_watched {
+        if let Some(e) = eps[i + 1..].iter().find(|e| e.2 != Some(true)) {
+            return Some(e.0);
+        }
+    }
+    eps.iter().find(|e| e.2 != Some(true)).or(eps.first()).map(|e| e.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes() {
+        assert_eq!(episode_code(Some(2), Some(5), None), "S02 E05");
+        assert_eq!(episode_code(None, Some(1092), Some(1092)), "E1092");
+        assert_eq!(episode_code(Some(1), Some(3), Some(1092)), "S01 E03");
+        assert_eq!(episode_code(Some(0), Some(3), None), "S00 E03");
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(thousands(1092), "1,092");
+        assert_eq!(thousands(412880), "412,880");
+        assert_eq!(compact(2_100_000), "2.1M");
+        assert_eq!(compact(88_000), "88,000");
+        assert_eq!(compact(412_880), "412k");
+        assert_eq!(runtime(7_860_000), "2h 11m");
+        assert_eq!(runtime(1_320_000), "22 min");
+    }
+
+    #[test]
+    fn badges() {
+        let now = Utc::now();
+        let old = now - Duration::days(200);
+        assert_eq!(badge_for(Kind::Show, old, Some(now - Duration::days(2)), None, now), Some(Badge::NewEpisode));
+        assert_eq!(badge_for(Kind::Show, now - Duration::days(3), Some(now - Duration::days(3)), None, now), Some(Badge::NewSeries));
+        assert_eq!(badge_for(Kind::Show, old, Some(old), Some("Ended"), now), Some(Badge::BingeReady));
+        assert_eq!(badge_for(Kind::Show, old, Some(old), Some("Returning Series"), now), Some(Badge::Returning));
+        assert_eq!(badge_for(Kind::Movie, now, None, None, now), None);
+    }
+
+    #[test]
+    fn next_episode_rules() {
+        let t = |m: i64| Some(Utc::now() - Duration::minutes(m));
+        // Nothing watched: the first.
+        assert_eq!(pick_next(&[(1, None, None, None), (2, None, None, None)]), Some(1));
+        // 1 and 2 watched: 3.
+        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(30)), (2, Some(0), Some(true), t(5)), (3, None, None, None)]), Some(3));
+        // In progress wins over next.
+        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(30)), (2, Some(600), Some(false), t(60)), (3, None, None, None)]), Some(2));
+        // Rewatched an old one: continue after the most recent.
+        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(1)), (2, Some(0), Some(true), t(100)), (3, None, None, None)]), Some(3));
+        // Everything watched: start over.
+        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(3)), (2, Some(0), Some(true), t(2))]), Some(1));
+        assert_eq!(pick_next(&[]), None);
+    }
+}

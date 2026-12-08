@@ -5,11 +5,23 @@ import Observation
 enum Route: Hashable {
     case title(String)
     case library(Library)
+    case collection(String)
+    case playlist(String)
+    case album(String)
+    case artist(String)
+    case book(String)
 }
 
 struct PlayTarget: Identifiable, Hashable {
     let id = UUID()
     let titleId: String
+    /// A server play queue (playlist, collection) this item belongs to.
+    var queue: QueueCursor?
+}
+
+struct LiveTarget: Identifiable, Hashable {
+    let id = UUID()
+    let channelId: String
 }
 
 @MainActor
@@ -28,12 +40,21 @@ final class AppModel {
     var errorMessage: String?
     var busy = false
     var libraries: [Library] = []
+    var liveStatus: LiveStatus?
     var playing: PlayTarget?
+    var livePlaying: LiveTarget?
+    var showNowPlaying = false
+    /// A short message shown as an alert (playback problems).
+    var notice: String?
+    var showAudiobook = false
+    let music = MusicController()
+    let audiobook = AudiobookController()
     /// Bumped when playback ends so screens refresh their progress.
     var refreshToken = 0
 
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let tokens: TokenStore
+    @ObservationIgnored private var storedServer: String? { settings.serverURL }
 
     init(settings: AppSettings = AppSettings(), tokens: TokenStore = KeychainTokenStore()) {
         self.settings = settings
@@ -140,13 +161,18 @@ final class AppModel {
         if !keepToken, let server = settings.serverURL {
             tokens.setToken(resp.token, for: server)
         }
+        if !keepToken, let server = settings.serverURL {
+            // A fresh sign-in token is not bound to any profile yet.
+            tokens.setToken(nil, for: ProfileUnlocker.boundKey(server: server))
+        }
         client.token = resp.token
         user = resp.user
         profiles = resp.profiles
+        let bound = settings.serverURL.flatMap { tokens.token(for: ProfileUnlocker.boundKey(server: $0)) }
         let saved = resp.profiles.first { $0.id == settings.profileId }
-        if let saved {
+        if let saved, ProfileUnlocker.canAutoSelect(saved, boundProfileId: bound) {
             select(saved)
-        } else if resp.profiles.count == 1, let only = resp.profiles.first {
+        } else if resp.profiles.count == 1, let only = resp.profiles.first, ProfileUnlocker.canAutoSelect(only, boundProfileId: bound) {
             select(only)
         } else {
             profile = nil
@@ -163,16 +189,39 @@ final class AppModel {
     }
 
     func switchProfile() {
+        music.stop()
+        audiobook.stop()
         phase = .needsProfile
     }
 
+    /// Switches to a PIN-protected profile: `POST /auth/profile`, then keeps the returned token in the Keychain.
+    /// Returns an error message, or nil on success.
+    func unlock(_ p: Profile, pin: String) async -> String? {
+        guard let client, let server = settings.serverURL else { return "Not connected to a server." }
+        do {
+            let resp = try await ProfileUnlocker.unlock(client: client, tokens: tokens, server: server, profile: p, pin: pin)
+            user = resp.user
+            if !resp.profiles.isEmpty { profiles = resp.profiles }
+            select(p)
+            return nil
+        } catch {
+            return PinEntry.message(for: error)
+        }
+    }
+
     func signOut() {
-        if let server = settings.serverURL { tokens.setToken(nil, for: server) }
+        music.stop()
+        audiobook.stop()
+        if let server = settings.serverURL {
+            tokens.setToken(nil, for: server)
+            tokens.setToken(nil, for: ProfileUnlocker.boundKey(server: server))
+        }
         client?.token = nil
         user = nil
         profile = nil
         profiles = []
         libraries = []
+        liveStatus = nil
         errorMessage = nil
         phase = .needsLogin
         Task { await refreshSetupFlag() }
@@ -187,7 +236,13 @@ final class AppModel {
 
     /// Call from any screen when a request fails: a 401 drops back to sign-in.
     func handle(_ error: Error) {
-        if let e = error as? ApiError, e.isUnauthorized { signOut() }
+        guard let e = error as? ApiError else { return }
+        if e.isUnauthorized {
+            signOut()
+        } else if e.status == 403, e.code == "pin_required" {
+            // The saved profile needs its PIN again.
+            phase = .needsProfile
+        }
     }
 
     func setAccent(_ a: Accent) {
@@ -210,10 +265,72 @@ final class AppModel {
         libraries.filter { $0.kind == kind }
     }
 
+    /// Libraries and Live TV status: decides which sections the navigation shows.
+    func loadServerFeatures() async {
+        guard phase == .ready, let client else { return }
+        do {
+            libraries = try await client.libraries()
+        } catch {
+            handle(error)
+        }
+        liveStatus = (try? await client.liveStatus()) ?? LiveStatus.disabled
+    }
+
+    var liveTVEnabled: Bool { liveStatus?.enabled == true }
+
+    /// Sections shown in navigation: media sections appear only when the server has the library or Live TV.
+    var visibleSections: [AppSection] {
+        AppSection.allCases.filter { section in
+            switch section {
+            case .liveTV: return liveTVEnabled
+            case .music: return !libraries(of: .music).isEmpty
+            case .photos: return !libraries(of: .photos).isEmpty
+            case .books: return !libraries(of: .books).isEmpty
+            default: return true
+            }
+        }
+    }
+
     // MARK: Playback entry points
 
     func play(_ titleId: String) {
         playing = PlayTarget(titleId: titleId)
+    }
+
+    func playLive(_ channelId: String) {
+        music.pause()
+        audiobook.pause()
+        livePlaying = LiveTarget(channelId: channelId)
+    }
+
+    /// Starts a server play queue (playlist, collection) and plays its first entry.
+    func playQueue(_ request: QueueRequest) async {
+        guard let client else { return }
+        do {
+            let q = try await client.createQueue(request)
+            guard q.items.indices.contains(q.index) else {
+                notice = "Nothing to play."
+                return
+            }
+            playing = PlayTarget(titleId: q.items[q.index].id, queue: QueueCursor(queue: q))
+        } catch {
+            handle(error)
+            notice = error.localizedDescription
+        }
+    }
+
+    func playMusic(_ request: MusicQueueRequest) async {
+        guard let client else { return }
+        audiobook.stop()
+        await music.start(request, client: client)
+        if let e = music.errorMessage { notice = e }
+    }
+
+    func openAudiobook(_ detail: BookDetail) async {
+        guard let client else { return }
+        music.pause()
+        await audiobook.open(detail, client: client)
+        showAudiobook = true
     }
 
     func playbackEnded() {

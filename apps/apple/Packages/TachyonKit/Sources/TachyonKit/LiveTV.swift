@@ -1,0 +1,398 @@
+import Foundation
+
+// MARK: - Dates
+
+public enum ISODate {
+    private static let plain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    public static func parse(_ s: String?) -> Date? {
+        guard let s, !s.isEmpty else { return nil }
+        return plain.date(from: s) ?? fractional.date(from: s)
+    }
+
+    public static func format(_ d: Date) -> String { plain.string(from: d) }
+}
+
+// MARK: - Models
+
+public enum RecordingState: String, Decodable, Hashable, Sendable {
+    case scheduled, conflict, recording, recorded, failed, cancelled
+    case other
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = RecordingState(rawValue: raw) ?? .other
+    }
+
+    public var label: String {
+        switch self {
+        case .scheduled: return "Scheduled"
+        case .conflict: return "Conflict"
+        case .recording: return "Recording"
+        case .recorded: return "Recorded"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
+        case .other: return ""
+        }
+    }
+}
+
+public struct Programme: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let channelId: String
+    public let start: String
+    public let stop: String
+    public let title: String
+    public let subtitle: String?
+    public let description: String?
+    public let episodeNum: String?
+    public let categories: [String]
+    public let icon: String?
+    public let isNew: Bool
+    public let isPremiere: Bool
+    public let recordingId: String?
+    public let recordingState: RecordingState?
+
+    public var startDate: Date? { ISODate.parse(start) }
+    public var stopDate: Date? { ISODate.parse(stop) }
+
+    public func isOnAir(at now: Date) -> Bool {
+        guard let s = startDate, let e = stopDate else { return false }
+        return s <= now && now < e
+    }
+
+    /// 0...1 through the programme at `now`.
+    public func fraction(at now: Date) -> Double {
+        guard let s = startDate, let e = stopDate, e > s else { return 0 }
+        return min(1, max(0, now.timeIntervalSince(s) / e.timeIntervalSince(s)))
+    }
+
+    public var isRecordingScheduled: Bool {
+        guard let st = recordingState else { return false }
+        return st == .scheduled || st == .recording || st == .recorded
+    }
+}
+
+public struct Channel: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let tunerId: String
+    public let tunerName: String
+    public let number: String
+    public let name: String
+    public let logo: String?
+    public let hd: Bool
+    public let groupTitle: String?
+    public let enabled: Bool
+    public let favourite: Bool
+    public let now: Programme?
+    public let next: Programme?
+
+    private enum Keys: String, CodingKey {
+        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        tunerId = try c.decodeIfPresent(String.self, forKey: .tunerId) ?? ""
+        tunerName = try c.decodeIfPresent(String.self, forKey: .tunerName) ?? ""
+        number = try c.decodeIfPresent(String.self, forKey: .number) ?? ""
+        name = try c.decode(String.self, forKey: .name)
+        logo = try c.decodeIfPresent(String.self, forKey: .logo)
+        hd = try c.decodeIfPresent(Bool.self, forKey: .hd) ?? false
+        groupTitle = try c.decodeIfPresent(String.self, forKey: .groupTitle)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        favourite = try c.decodeIfPresent(Bool.self, forKey: .favourite) ?? false
+        now = try c.decodeIfPresent(Programme.self, forKey: .now)
+        next = try c.decodeIfPresent(Programme.self, forKey: .next)
+    }
+}
+
+public struct ChannelList: Decodable, Sendable {
+    public let items: [Channel]
+}
+
+public struct LiveTuner: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let tunerCount: Int?
+    public let inUse: Int?
+    public let recordings: Int?
+    public let enabled: Bool?
+    public let channels: Int?
+}
+
+public struct LiveStatus: Decodable, Hashable, Sendable {
+    public let enabled: Bool
+    public let canPlay: Bool
+    public let canRecord: Bool
+    public let tuners: [LiveTuner]
+
+    private enum Keys: String, CodingKey { case enabled, canPlay, canRecord, tuners }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        canPlay = try c.decodeIfPresent(Bool.self, forKey: .canPlay) ?? false
+        canRecord = try c.decodeIfPresent(Bool.self, forKey: .canRecord) ?? false
+        tuners = try c.decodeIfPresent([LiveTuner].self, forKey: .tuners) ?? []
+    }
+
+    public static let disabled = LiveStatus(enabled: false)
+
+    private init(enabled: Bool) {
+        self.enabled = enabled
+        canPlay = false
+        canRecord = false
+        tuners = []
+    }
+}
+
+public struct GuideChannel: Decodable, Hashable, Sendable {
+    public let channelId: String
+    public let programmes: [Programme]
+}
+
+public struct Guide: Decodable, Hashable, Sendable {
+    public let start: String
+    public let end: String
+    public let channels: [GuideChannel]
+}
+
+public struct Recording: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let ruleId: String?
+    public let channelId: String?
+    public let programmeId: String?
+    public let channelName: String
+    public let title: String
+    public let subtitle: String?
+    public let description: String?
+    public let episodeNum: String?
+    public let icon: String?
+    public let isNew: Bool
+    public let start: String
+    public let stop: String
+    public let padBeforeSecs: Int
+    public let padAfterSecs: Int
+    public let state: RecordingState
+    public let detail: String?
+    public let filePath: String?
+    public let sizeBytes: Int?
+    public let titleId: String?
+    public let startedAt: String?
+    public let finishedAt: String?
+    public let createdAt: String
+
+    public var startDate: Date? { ISODate.parse(start) }
+    public var stopDate: Date? { ISODate.parse(stop) }
+    /// A finished recording that is in the catalog can be played like any title.
+    public var isPlayable: Bool { state == .recorded && titleId != nil }
+}
+
+public struct RecordingList: Decodable, Sendable {
+    public let items: [Recording]
+}
+
+public struct RecordingRule: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let title: String?
+    public let keyword: String?
+    public let channelId: String?
+    public let newOnly: Bool
+    public let padBeforeSecs: Int
+    public let padAfterSecs: Int
+    public let keepLast: Int?
+    public let enabled: Bool
+    public let createdAt: String
+
+    public var label: String { title ?? keyword ?? "Rule" }
+}
+
+public struct RuleList: Decodable, Sendable {
+    public let items: [RecordingRule]
+}
+
+public struct LivePlaySession: Decodable, Hashable, Sendable {
+    public let id: String
+    public let channel: Channel
+    public let now: Programme?
+    public let next: Programme?
+    public let url: String
+    public let hlsUrl: String
+    public let mime: String?
+    public let method: String?
+    public let reasons: [String]
+
+    private enum Keys: String, CodingKey { case id, channel, now, next, url, hlsUrl, mime, method, reasons }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        channel = try c.decode(Channel.self, forKey: .channel)
+        now = try c.decodeIfPresent(Programme.self, forKey: .now)
+        next = try c.decodeIfPresent(Programme.self, forKey: .next)
+        url = try c.decode(String.self, forKey: .url)
+        hlsUrl = try c.decodeIfPresent(String.self, forKey: .hlsUrl) ?? url
+        mime = try c.decodeIfPresent(String.self, forKey: .mime)
+        method = try c.decodeIfPresent(String.self, forKey: .method)
+        reasons = try c.decodeIfPresent([String].self, forKey: .reasons) ?? []
+    }
+}
+
+// MARK: - Guide layout
+
+/// Geometry of the guide grid: a time window mapped to points.
+public struct GuideLayout: Equatable, Sendable {
+    public struct Tick: Equatable, Sendable {
+        public let date: Date
+        public let x: Double
+    }
+
+    public let windowStart: Date
+    public let windowEnd: Date
+    public let pointsPerMinute: Double
+    /// Narrowest cell drawn, so tiny programmes stay tappable.
+    public let minCellWidth: Double
+
+    public init(windowStart: Date, windowEnd: Date, pointsPerMinute: Double, minCellWidth: Double = 24) {
+        self.windowStart = windowStart
+        self.windowEnd = windowEnd
+        self.pointsPerMinute = pointsPerMinute
+        self.minCellWidth = minCellWidth
+    }
+
+    /// A window starting on the half hour at or before `now - hoursBack`.
+    public static func window(now: Date, hoursBack: Double = 1, hoursAhead: Double = 6, pointsPerMinute: Double) -> GuideLayout {
+        let raw = now.timeIntervalSince1970 - hoursBack * 3600
+        let aligned = (raw / 1800).rounded(.down) * 1800
+        let start = Date(timeIntervalSince1970: aligned)
+        let end = Date(timeIntervalSince1970: aligned + (hoursBack + hoursAhead) * 3600 + 1800)
+        return GuideLayout(windowStart: start, windowEnd: end, pointsPerMinute: pointsPerMinute)
+    }
+
+    public var totalMinutes: Double { windowEnd.timeIntervalSince(windowStart) / 60 }
+    public var totalWidth: Double { totalMinutes * pointsPerMinute }
+
+    /// Horizontal position of `date`, clamped to the window.
+    public func x(for date: Date) -> Double {
+        let minutes = date.timeIntervalSince(windowStart) / 60
+        return min(max(0, minutes), totalMinutes) * pointsPerMinute
+    }
+
+    /// Position and width of a programme cell, clipped to the window; nil when it is outside it.
+    public func frame(start: Date, stop: Date) -> (x: Double, width: Double)? {
+        guard stop > windowStart, start < windowEnd, stop > start else { return nil }
+        let x0 = x(for: start)
+        let x1 = x(for: stop)
+        return (x0, max(minCellWidth, x1 - x0))
+    }
+
+    public func nowX(now: Date) -> Double? {
+        guard now >= windowStart, now <= windowEnd else { return nil }
+        return x(for: now)
+    }
+
+    /// Time labels every `stepMinutes`, starting at the window start.
+    public func ticks(stepMinutes: Int = 30) -> [Tick] {
+        guard stepMinutes > 0 else { return [] }
+        var out: [Tick] = []
+        var m = 0.0
+        while m < totalMinutes {
+            let d = windowStart.addingTimeInterval(m * 60)
+            out.append(Tick(date: d, x: m * pointsPerMinute))
+            m += Double(stepMinutes)
+        }
+        return out
+    }
+
+    /// The programme of a channel row that is on at `date`.
+    public func programme(at date: Date, in programmes: [Programme]) -> Programme? {
+        programmes.first { p in
+            guard let s = p.startDate, let e = p.stopDate else { return false }
+            return s <= date && date < e
+        }
+    }
+}
+
+// MARK: - Client
+
+public struct RecordingRequest: Encodable, Sendable {
+    public let programmeId: String
+}
+
+public struct RuleRequest: Encodable, Sendable {
+    public let programmeId: String
+    public var kind: String? = "series"
+    public var newOnly: Bool?
+}
+
+public extension TachyonClient {
+    /// `enabled: false` also for servers without Live TV (the routes answer 404).
+    func liveStatus() async throws -> LiveStatus {
+        do {
+            return try await get("/livetv/status")
+        } catch let e as ApiError where e.status == 404 {
+            return .disabled
+        }
+    }
+
+    func channels(nowNext: Bool = true) async throws -> [Channel] {
+        let r: ChannelList = try await get("/livetv/channels", query: ["nowNext": nowNext ? "true" : nil])
+        return r.items
+    }
+
+    func guide(start: Date, end: Date, channelIds: [String] = []) async throws -> Guide {
+        try await get("/livetv/guide", query: [
+            "start": ISODate.format(start),
+            "end": ISODate.format(end),
+            "channelIds": channelIds.isEmpty ? nil : channelIds.joined(separator: ","),
+        ])
+    }
+
+    func playChannel(id: String, profile: PlayProfile? = .apple) async throws -> LivePlaySession {
+        try await post("/livetv/channels/\(Self.segment(id))/play", body: PlayRequestBody(profile: profile))
+    }
+
+    func stopLive(sessionId: String) async throws {
+        try await send("POST", "/livetv/sessions/\(Self.segment(sessionId))/stop", body: Data("{}".utf8))
+    }
+
+    func recordings(state: [RecordingState] = []) async throws -> [Recording] {
+        let r: RecordingList = try await get("/livetv/recordings", query: ["state": state.isEmpty ? nil : state.map(\.rawValue).joined(separator: ",")])
+        return r.items
+    }
+
+    func record(programmeId: String) async throws -> Recording {
+        try await post("/livetv/recordings", body: RecordingRequest(programmeId: programmeId))
+    }
+
+    func deleteRecording(id: String) async throws {
+        try await send("DELETE", "/livetv/recordings/\(Self.segment(id))")
+    }
+
+    func rules() async throws -> [RecordingRule] {
+        let r: RuleList = try await get("/livetv/rules")
+        return r.items
+    }
+
+    /// "Record series": a series rule for the programme's title.
+    func recordSeries(programmeId: String, newOnly: Bool = false) async throws -> RecordingRule {
+        try await post("/livetv/rules", body: RuleRequest(programmeId: programmeId, newOnly: newOnly ? true : nil))
+    }
+
+    func deleteRule(id: String) async throws {
+        try await send("DELETE", "/livetv/rules/\(Self.segment(id))")
+    }
+}

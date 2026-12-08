@@ -1,0 +1,684 @@
+import SwiftUI
+import AVKit
+import Combine
+import TachyonKit
+import Observation
+
+// MARK: - Live playback
+
+@MainActor
+@Observable
+final class LiveController {
+    enum Phase: Equatable {
+        case loading
+        case playing
+        case failed(String)
+    }
+
+    var phase: Phase = .loading
+    var session: LivePlaySession?
+    let player = AVPlayer()
+
+    @ObservationIgnored private var client: TachyonClient?
+    @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+
+    func start(channelId: String, app: AppModel) async {
+        guard let client = app.client else { return }
+        self.client = client
+        phase = .loading
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .moviePlayback)
+        try? s.setActive(true)
+        do {
+            let live = try await client.playChannel(id: channelId)
+            if Task.isCancelled {
+                try? await client.stopLive(sessionId: live.id)
+                return
+            }
+            guard let url = client.mediaURL(live.hlsUrl) else {
+                try? await client.stopLive(sessionId: live.id)
+                phase = .failed("The server returned an invalid stream address.")
+                return
+            }
+            session = live
+            let item = AVPlayerItem(url: url)
+            player.replaceCurrentItem(with: item)
+            item.publisher(for: \.status)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] status in
+                    Task { @MainActor in
+                        if status == .failed { self?.phase = .failed(item.error?.localizedDescription ?? "The channel could not be played.") }
+                    }
+                }
+                .store(in: &cancellables)
+            phase = .playing
+            player.play()
+        } catch {
+            if Task.isCancelled { return }
+            app.handle(error)
+            if let e = error as? ApiError, e.code == "tuner_busy" || e.status == 409 {
+                phase = .failed("Every tuner is busy with other channels or recordings. Try again in a moment.")
+            } else if let e = error as? ApiError, e.status == 502 {
+                phase = .failed("The channel did not start. The tuner may be unreachable.")
+            } else {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func stop() {
+        cancellables.removeAll()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        if let client, let id = session?.id {
+            session = nil
+            Task.detached { try? await client.stopLive(sessionId: id) }
+        }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// AVPlayerViewController for live streams (native remote handling on tvOS, system controls on iOS).
+struct NativeVideo: UIViewControllerRepresentable {
+    let player: AVPlayer
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        vc.player = player
+        vc.showsPlaybackControls = true
+        return vc
+    }
+
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
+        if vc.player !== player { vc.player = player }
+    }
+}
+
+struct LivePlayerScreen: View {
+    @Environment(AppModel.self) private var app
+    let channelId: String
+    @State private var controller = LiveController()
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            switch controller.phase {
+            case .playing:
+                NativeVideo(player: controller.player).ignoresSafeArea()
+                #if os(iOS)
+                VStack {
+                    HStack(alignment: .top) {
+                        Button { app.livePlaying = nil } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                        }
+                        .accessibilityLabel("Close player")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(controller.session?.channel.name ?? "").bodyText(15, weight: 600, style: .headline).foregroundStyle(.white)
+                            if let n = controller.session?.now {
+                                Text(n.title).bodyText(13, style: .footnote).foregroundStyle(Palette.soft)
+                            }
+                        }
+                        .padding(.top, 4)
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                #endif
+            case .loading:
+                VStack(spacing: Metrics.pick(18, tv: 32)) {
+                    ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
+                    Text("Tuning in").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
+                }
+            case .failed(let message):
+                VStack(spacing: Metrics.pick(18, tv: 32)) {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)
+                    Text(message).bodyText(Metrics.pick(15, tv: 26)).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
+                    HStack(spacing: 16) {
+                        Button("Try again") { Task { await controller.start(channelId: channelId, app: app) } }
+                            .buttonStyle(PrimaryButtonStyle())
+                        Button("Close") { app.livePlaying = nil }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+                .padding(32)
+            }
+        }
+        .task { await controller.start(channelId: channelId, app: app) }
+        .onDisappear { controller.stop() }
+    }
+}
+
+// MARK: - Live TV screen
+
+private enum LiveTab: Hashable { case channels, guide, recordings }
+
+struct LiveTVView: View {
+    @Environment(AppModel.self) private var app
+    @State private var tab: LiveTab = .channels
+    @State private var channels = Loadable<[Channel]>()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 20)) {
+            ScreenTitle("Live TV")
+            ChipBar(options: [(LiveTab.channels, "Channels"), (LiveTab.guide, "Guide"), (LiveTab.recordings, "Recordings")], selection: $tab)
+            Group {
+                switch tab {
+                case .channels: ChannelsList(channels: channels) { await reload() }
+                case .guide: GuideView(channels: channels.value ?? [])
+                case .recordings: RecordingsView()
+                }
+            }
+        }
+        .background(Palette.bg)
+        .task(id: app.refreshToken) { await reload() }
+    }
+
+    private func reload() async {
+        await channels.run(app: app) { try await $0.channels(nowNext: true) }
+    }
+}
+
+// MARK: - Channels
+
+private struct ChannelsList: View {
+    @Environment(AppModel.self) private var app
+    let channels: Loadable<[Channel]>
+    let reload: () async -> Void
+
+    var body: some View {
+        ScrollView {
+            if let items = channels.value {
+                if items.isEmpty {
+                    ErrorBanner(message: "No channels yet. Add a tuner on the server and refresh the lineup.")
+                } else {
+                    LazyVStack(spacing: Metrics.pick(6, tv: 12)) {
+                        ForEach(items) { c in
+                            Button { app.playLive(c.id) } label: { ChannelRow(channel: c) }
+                                .buttonStyle(FocusRingStyle(radius: 14))
+                        }
+                    }
+                    .padding(.horizontal, Metrics.gutter)
+                    .padding(.vertical, 8)
+                    .padding(.bottom, 40)
+                }
+            } else if let e = channels.error {
+                ErrorBanner(message: e) { Task { await reload() } }
+            } else {
+                Spinner()
+            }
+        }
+        #if os(iOS)
+        .refreshable { await reload() }
+        #endif
+    }
+}
+
+private struct ChannelRow: View {
+    @Environment(AppModel.self) private var app
+    let channel: Channel
+    @State private var logoLoaded = false
+
+    var body: some View {
+        HStack(spacing: Metrics.pick(12, tv: 24)) {
+            ZStack {
+                Palette.surface2
+                Text(channel.number).bodyText(Metrics.pick(14, tv: 22), weight: 600).foregroundStyle(Palette.muted).opacity(logoLoaded ? 0 : 1)
+                CachedImage(url: app.client?.mediaURL(channel.logo, width: 160), loaded: $logoLoaded)
+                    .padding(4)
+            }
+            .frame(width: Metrics.pick(64, pad: 76, tv: 120), height: Metrics.pick(44, pad: 52, tv: 80))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(channel.number).foregroundStyle(Palette.muted)
+                    Text(channel.name).foregroundStyle(Palette.text).lineLimit(1)
+                    if channel.hd { Text("HD").foregroundStyle(Palette.muted).bodyText(Metrics.pick(10, tv: 16), weight: 700, style: .caption2) }
+                }
+                .bodyText(Metrics.pick(15, tv: 24), weight: 600, style: .headline)
+                if let now = channel.now {
+                    Text(now.title).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.soft).lineLimit(1)
+                    ProgressBar(value: now.fraction(at: Date()), height: Metrics.pick(3, tv: 5)).clipShape(Capsule())
+                        .frame(maxWidth: Metrics.pick(220, tv: 400))
+                }
+                if let next = channel.next {
+                    HStack(spacing: 4) {
+                        Text("Next").foregroundStyle(Palette.muted)
+                        if let s = next.startDate { Text(s, style: .time).foregroundStyle(Palette.muted) }
+                        Text(next.title).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
+                    .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                }
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "play.fill").foregroundStyle(Palette.muted).accessibilityHidden(true)
+        }
+        .padding(Metrics.pick(8, tv: 14))
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.now.map { ", now \($0.title)" } ?? "")")
+        .accessibilityHint("Watches live")
+    }
+}
+
+// MARK: - Guide grid
+
+private struct GuideCell: Identifiable {
+    let programme: Programme
+    let x: Double
+    let width: Double
+    var id: String { programme.id }
+}
+
+private struct GuideRow: Identifiable {
+    let channel: Channel
+    let cells: [GuideCell]
+    var id: String { channel.id }
+}
+
+private struct GuideSelection: Identifiable {
+    let programme: Programme
+    let channel: Channel
+    var id: String { programme.id }
+}
+
+struct GuideView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accent) private var accent
+    let channels: [Channel]
+    @State private var layout = GuideLayout.window(now: Date(), pointsPerMinute: Metrics.pick(4, pad: 5, tv: 7))
+    @State private var rows: [GuideRow] = []
+    @State private var loading = false
+    @State private var error: String?
+    @State private var selected: GuideSelection?
+
+    private var rowHeight: CGFloat { Metrics.pick(56, pad: 64, tv: 104) }
+    private var labelWidth: CGFloat { Metrics.pick(84, pad: 110, tv: 230) }
+    private static let maxChannels = 80
+
+    var body: some View {
+        Group {
+            if channels.isEmpty {
+                ErrorBanner(message: "No channels to show.")
+            } else if rows.isEmpty, loading {
+                Spinner()
+            } else if rows.isEmpty, let error {
+                ErrorBanner(message: error) { Task { await load() } }
+            } else {
+                grid
+            }
+        }
+        .task(id: channels.map(\.id)) { await load() }
+        .sheet(item: $selected) { sel in
+            ProgrammeSheet(programme: sel.programme, channel: sel.channel)
+                .environment(app)
+                .environment(\.accent, accent)
+                .preferredColorScheme(.dark)
+        }
+    }
+
+    private var grid: some View {
+        ScrollView(.vertical) {
+            HStack(alignment: .top, spacing: 0) {
+                // Channel column
+                VStack(spacing: 4) {
+                    Color.clear.frame(height: Metrics.pick(30, tv: 50))
+                    ForEach(rows) { row in
+                        VStack(spacing: 0) {
+                            Text(row.channel.number).bodyText(Metrics.pick(12, tv: 20), weight: 700, style: .caption1).foregroundStyle(Palette.muted)
+                            Text(row.channel.name).bodyText(Metrics.pick(12, tv: 20), weight: 500, style: .caption1).foregroundStyle(Palette.text).lineLimit(1)
+                        }
+                        .frame(width: labelWidth - 6, height: rowHeight)
+                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.leading, Metrics.pick(8, pad: 12, tv: 40))
+                .frame(width: labelWidth + Metrics.pick(8, pad: 12, tv: 40), alignment: .leading)
+
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ticks.id("ticks")
+                            ForEach(rows) { row in rowView(row) }
+                        }
+                        .overlay(alignment: .topLeading) {
+                            if let x = layout.nowX(now: Date()) {
+                                Rectangle().fill(accent).frame(width: 2).offset(x: x).allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.trailing, Metrics.gutter)
+                    }
+                    .onAppear {
+                        proxy.scrollTo("now", anchor: .leading)
+                    }
+                    .scrollClipDisabled()
+                }
+            }
+            .padding(.bottom, 40)
+        }
+        #if os(iOS)
+        .refreshable { await load() }
+        #endif
+    }
+
+    private var ticks: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(layout.ticks(), id: \.x) { t in
+                Text(t.date, style: .time)
+                    .bodyText(Metrics.pick(12, tv: 20), weight: 600, style: .caption1)
+                    .foregroundStyle(Palette.muted)
+                    .offset(x: t.x + 6, y: 4)
+            }
+            if let x = layout.nowX(now: Date()) {
+                Color.clear.frame(width: 1, height: 1).id("now").padding(.leading, max(0, x - 40))
+            }
+        }
+        .frame(width: layout.totalWidth, height: Metrics.pick(30, tv: 50), alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+
+    private func rowView(_ row: GuideRow) -> some View {
+        ZStack(alignment: .topLeading) {
+            if row.cells.isEmpty {
+                Text("No guide data").bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted).padding(.leading, 8)
+                    .frame(height: rowHeight)
+            }
+            ForEach(row.cells) { cell in
+                Button { selected = GuideSelection(programme: cell.programme, channel: row.channel) } label: {
+                    cellLabel(cell.programme)
+                        .frame(width: max(8, cell.width - 4), height: rowHeight, alignment: .leading)
+                }
+                .buttonStyle(FocusRingStyle(radius: 8))
+                .offset(x: cell.x)
+            }
+        }
+        .frame(width: layout.totalWidth, height: rowHeight, alignment: .topLeading)
+    }
+
+    private func cellLabel(_ p: Programme) -> some View {
+        let live = p.isOnAir(at: Date())
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(p.title)
+                .bodyText(Metrics.pick(12, tv: 20), weight: 600, style: .caption1)
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+            HStack(spacing: 4) {
+                if p.isRecordingScheduled {
+                    Image(systemName: "record.circle").foregroundStyle(Color(hex: "#F87171"))
+                }
+                if let s = p.startDate { Text(s, style: .time) }
+                if p.isNew { Text("NEW") }
+            }
+            .bodyText(Metrics.pick(10, tv: 16), style: .caption2)
+            .foregroundStyle(Palette.muted)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxHeight: .infinity, alignment: .leading)
+        .background(live ? Palette.surface2 : Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .clipped()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(p.title)\(p.startDate.map { ", starts \($0.formatted(date: .omitted, time: .shortened))" } ?? "")\(live ? ", on now" : "")")
+    }
+
+    private func load() async {
+        guard let client = app.client, !channels.isEmpty else { return }
+        loading = true
+        defer { loading = false }
+        let l = GuideLayout.window(now: Date(), pointsPerMinute: Metrics.pick(4, pad: 5, tv: 7))
+        let shown = Array(channels.prefix(Self.maxChannels))
+        do {
+            let g = try await client.guide(start: l.windowStart, end: l.windowEnd, channelIds: shown.map(\.id))
+            if Task.isCancelled { return }
+            let byChannel = Dictionary(uniqueKeysWithValues: g.channels.map { ($0.channelId, $0.programmes) })
+            layout = l
+            rows = shown.map { c in
+                let cells: [GuideCell] = (byChannel[c.id] ?? []).compactMap { p in
+                    guard let s = p.startDate, let e = p.stopDate, let f = l.frame(start: s, stop: e) else { return nil }
+                    return GuideCell(programme: p, x: f.x, width: f.width)
+                }
+                return GuideRow(channel: c, cells: cells)
+            }
+            error = nil
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
+    }
+}
+
+struct ProgrammeSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let programme: Programme
+    let channel: Channel
+    @State private var message: String?
+    @State private var busy = false
+
+    private var canRecord: Bool { app.liveStatus?.canRecord ?? false }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 24)) {
+                Text(programme.title)
+                    .display(Metrics.pick(26, tv: 52), weight: 700, scaled: true)
+                    .foregroundStyle(Palette.text)
+                if let sub = programme.subtitle { Text(sub).bodyText(Metrics.pick(16, tv: 28), weight: 500).foregroundStyle(Palette.soft) }
+                HStack(spacing: 8) {
+                    Text(channel.name)
+                    if let s = programme.startDate, let e = programme.stopDate {
+                        Text("\(s.formatted(date: .omitted, time: .shortened)) \u{2013} \(e.formatted(date: .omitted, time: .shortened))")
+                    }
+                    if let ep = programme.episodeNum { Text(ep) }
+                    if programme.isNew { Text("New") }
+                }
+                .bodyText(Metrics.pick(14, tv: 22), style: .subheadline)
+                .foregroundStyle(Palette.muted)
+                if let d = programme.description { Text(d).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft) }
+                if let state = programme.recordingState, state != .other {
+                    Label(state.label, systemImage: "record.circle").bodyText(Metrics.pick(14, tv: 22), weight: 600).foregroundStyle(Color(hex: "#F87171"))
+                }
+                HStack(spacing: Metrics.pick(10, tv: 18)) {
+                    if programme.isOnAir(at: Date()) {
+                        Button {
+                            dismiss()
+                            app.playLive(channel.id)
+                        } label: { Label("Watch live", systemImage: "play.fill") }
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
+                    if canRecord, !programme.isRecordingScheduled {
+                        Button { Task { await record() } } label: { Label("Record", systemImage: "record.circle") }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .disabled(busy)
+                        Button { Task { await recordSeries() } } label: { Label("Record series", systemImage: "repeat") }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .disabled(busy)
+                    }
+                    Button("Close") { dismiss() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+                if let message {
+                    Text(message).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.soft)
+                }
+            }
+            .padding(Metrics.pick(20, tv: 60))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Palette.bg)
+    }
+
+    private func record() async {
+        guard let client = app.client else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let r = try await client.record(programmeId: programme.id)
+            message = r.state == .conflict ? "Scheduled with a conflict: \(r.detail ?? "no free tuner at that time")." : "Recording scheduled."
+        } catch {
+            message = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    private func recordSeries() async {
+        guard let client = app.client else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let rule = try await client.recordSeries(programmeId: programme.id)
+            message = "Recording every episode of \(rule.label)."
+        } catch {
+            message = error.localizedDescription
+            app.handle(error)
+        }
+    }
+}
+
+// MARK: - Recordings
+
+struct RecordingsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var recordings = Loadable<[Recording]>()
+    @State private var rules = Loadable<[RecordingRule]>()
+
+    private func group(_ states: [RecordingState]) -> [Recording] {
+        (recordings.value ?? []).filter { states.contains($0.state) }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.pick(16, tv: 28)) {
+                if recordings.value == nil, recordings.error == nil {
+                    Spinner()
+                } else if let e = recordings.error, recordings.value == nil {
+                    ErrorBanner(message: e) { Task { await reload() } }
+                } else {
+                    section("Recording and upcoming", group([.recording, .scheduled, .conflict]))
+                    section("Recorded", group([.recorded]))
+                    section("Failed or cancelled", group([.failed, .cancelled, .other]))
+                    if (recordings.value ?? []).isEmpty {
+                        ErrorBanner(message: "No recordings yet. Open the guide, pick a programme and choose Record.")
+                    }
+                    if let rs = rules.value, !rs.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            SectionTitle("Series rules")
+                            ForEach(rs) { rule in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(rule.label).bodyText(Metrics.pick(15, tv: 24), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+                                        Text(rule.newOnly ? "New episodes only" : "All episodes").bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
+                                    }
+                                    Spacer()
+                                    Button { Task { await deleteRule(rule) } } label: { Image(systemName: "trash") }
+                                        .buttonStyle(SecondaryButtonStyle())
+                                        .accessibilityLabel("Delete rule \(rule.label)")
+                                }
+                                .padding(Metrics.pick(8, tv: 14))
+                                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Metrics.gutter)
+            .padding(.vertical, 8)
+            .padding(.bottom, 40)
+        }
+        .task(id: app.refreshToken) { await reload() }
+        #if os(iOS)
+        .refreshable { await reload() }
+        #endif
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ items: [Recording]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title)
+                ForEach(items) { r in
+                    HStack(spacing: Metrics.pick(8, tv: 16)) {
+                        Button {
+                            if r.isPlayable, let id = r.titleId { app.play(id) }
+                        } label: { RecordingRow(recording: r) }
+                        .buttonStyle(FocusRingStyle(radius: 14))
+                        .disabled(!r.isPlayable)
+                        Button { Task { await delete(r) } } label: { Image(systemName: "trash") }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .accessibilityLabel(r.state == .recorded ? "Delete recording \(r.title)" : "Cancel recording \(r.title)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func reload() async {
+        await recordings.run(app: app) { try await $0.recordings() }
+        await rules.run(app: app) { try await $0.rules() }
+    }
+
+    private func delete(_ r: Recording) async {
+        guard let client = app.client else { return }
+        do {
+            try await client.deleteRecording(id: r.id)
+            await reload()
+        } catch {
+            app.notice = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    private func deleteRule(_ r: RecordingRule) async {
+        guard let client = app.client else { return }
+        do {
+            try await client.deleteRule(id: r.id)
+            await reload()
+        } catch {
+            app.notice = error.localizedDescription
+            app.handle(error)
+        }
+    }
+}
+
+private struct RecordingRow: View {
+    let recording: Recording
+
+    private var stateColor: Color {
+        switch recording.state {
+        case .recording: return Color(hex: "#F87171")
+        case .conflict, .failed: return Color(hex: "#F0B35A")
+        default: return Palette.muted
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: Metrics.pick(12, tv: 24)) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(recording.title).bodyText(Metrics.pick(15, tv: 24), weight: 600, style: .headline).foregroundStyle(Palette.text).lineLimit(1)
+                if let s = recording.subtitle { Text(s).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.soft).lineLimit(1) }
+                HStack(spacing: 6) {
+                    Text(recording.channelName)
+                    if let d = recording.startDate { Text(d.formatted(date: .abbreviated, time: .shortened)) }
+                }
+                .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                .foregroundStyle(Palette.muted)
+                if let detail = recording.detail, !detail.isEmpty {
+                    Text(detail).bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(stateColor).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 4)
+            Text(recording.state.label).bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .caption1).foregroundStyle(stateColor)
+            if recording.isPlayable { Image(systemName: "play.fill").foregroundStyle(Palette.muted) }
+        }
+        .padding(Metrics.pick(10, tv: 16))
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(recording.title), \(recording.state.label), \(recording.channelName)")
+    }
+}

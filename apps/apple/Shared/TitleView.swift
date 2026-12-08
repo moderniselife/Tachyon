@@ -11,6 +11,7 @@ final class TitleModel {
     var error: String?
     var loadingEpisodes = false
     var watchedOverride: Bool?
+    var watchlistOverride: Bool?
 
     func load(id: String, app: AppModel) async {
         guard let client = app.client else { return }
@@ -59,6 +60,20 @@ final class TitleModel {
         seasonId = id
         episodes = []
         await loadEpisodes(showId: showId, app: app)
+    }
+
+    func toggleWatchlist(id: String, app: AppModel) async {
+        guard let client = app.client, let d = detail else { return }
+        let target = !(watchlistOverride ?? d.inWatchlist)
+        watchlistOverride = target
+        do {
+            try await client.setWatchlist(id: id, on: target)
+            app.refreshToken += 1
+        } catch {
+            watchlistOverride = !target
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
     }
 
     func toggleWatched(id: String, app: AppModel) async {
@@ -120,6 +135,14 @@ struct TitleView: View {
     }
 
     private func buttons(_ d: TitleDetail) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            buttonRow(d).padding(.vertical, 8).padding(.horizontal, 8)
+        }
+        .scrollClipDisabled()
+        .padding(.horizontal, -8)
+    }
+
+    private func buttonRow(_ d: TitleDetail) -> some View {
         HStack(spacing: Metrics.pick(10, tv: 18)) {
             Button { app.play(playId(d)) } label: {
                 Label(Format.playLabel(next: d.next, progress: d.card.progress), systemImage: "play.fill")
@@ -143,6 +166,15 @@ struct TitleView: View {
             }
             .buttonStyle(SecondaryButtonStyle())
             .accessibilityLabel(isWatched(d) ? "Mark as unwatched" : "Mark as watched")
+
+            Button {
+                Task { await model.toggleWatchlist(id: d.id, app: app) }
+            } label: {
+                let on = model.watchlistOverride ?? d.inWatchlist
+                Label(on ? "In watchlist" : "Watchlist", systemImage: on ? "bookmark.fill" : "bookmark")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .accessibilityLabel((model.watchlistOverride ?? d.inWatchlist) ? "Remove from watchlist" : "Add to watchlist")
         }
     }
 

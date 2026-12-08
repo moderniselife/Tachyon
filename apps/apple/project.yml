@@ -45,6 +45,8 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - audio
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.ios

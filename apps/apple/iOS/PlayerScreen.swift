@@ -6,6 +6,7 @@ import TachyonKit
 struct PlayerScreen: View {
     @Environment(AppModel.self) private var app
     let titleId: String
+    var queue: QueueCursor?
     @State private var controller = PlaybackController()
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
@@ -22,12 +23,15 @@ struct PlayerScreen: View {
                     .contentShape(Rectangle())
                     .onTapGesture { toggleControls() }
                     .accessibilityHidden(true)
+                if let cue = controller.currentCue {
+                    subtitleOverlay(cue)
+                }
                 if controller.isBuffering {
                     ProgressView().controlSize(.large).tint(.white)
                 }
                 if controlsVisible { controls.transition(.opacity) }
-                if controller.showNextCard, controller.countdown == nil, let n = controller.next {
-                    nextButton(n)
+                if controller.skipAction != nil, controller.countdown == nil {
+                    skipButton
                 }
                 if controller.countdown != nil {
                     NextUpView(controller: controller)
@@ -36,14 +40,14 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
-                    onRetry: { Task { await controller.start(titleId: titleId, app: app) } },
+                    onRetry: { Task { await controller.start(titleId: titleId, app: app, queue: queue) } },
                     onClose: { app.playbackEnded() }
                 )
             }
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .task { await controller.start(titleId: titleId, app: app) }
+        .task { await controller.start(titleId: titleId, app: app, queue: queue) }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }
@@ -103,18 +107,29 @@ struct PlayerScreen: View {
                 }
                 .accessibilityLabel("Audio track")
             }
-            if !controller.subtitleOptions.isEmpty {
+            if !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty {
                 Menu {
                     Button {
                         controller.selectSubtitle(nil)
+                        controller.selectExternalSubtitle(nil)
                     } label: {
-                        Label("Off", systemImage: controller.selectedSubtitle == nil ? "checkmark" : "")
+                        Label("Off", systemImage: (controller.selectedSubtitle == nil && controller.selectedExternal == nil) ? "checkmark" : "")
                     }
                     ForEach(controller.subtitleOptions) { opt in
                         Button {
                             controller.selectSubtitle(opt.id)
                         } label: {
                             Label(opt.name, systemImage: controller.selectedSubtitle == opt.id ? "checkmark" : "")
+                        }
+                    }
+                    if !controller.externalSubtitles.isEmpty {
+                        Divider()
+                        ForEach(Array(controller.externalSubtitles.enumerated()), id: \.offset) { i, track in
+                            Button {
+                                controller.selectExternalSubtitle(i)
+                            } label: {
+                                Label(track.displayName, systemImage: controller.selectedExternal == i ? "checkmark" : "")
+                            }
                         }
                     }
                 } label: {
@@ -161,6 +176,10 @@ struct PlayerScreen: View {
     private var scrubber: some View {
         let duration = max(controller.durationSeconds, 1)
         return VStack(spacing: 2) {
+            if scrubbing, let manifest = controller.trickplay {
+                TrickplayPreview(manifest: manifest, positionMs: Int(scrubValue * 1000))
+                    .padding(.bottom, 6)
+            }
             Slider(
                 value: Binding(
                     get: { scrubbing ? scrubValue : min(controller.currentSeconds, duration) },
@@ -190,21 +209,39 @@ struct PlayerScreen: View {
         }
     }
 
-    private func nextButton(_ n: EpisodeCard) -> some View {
+    private var skipButton: some View {
         VStack {
             Spacer()
             HStack {
                 Spacer()
                 Button {
-                    Task { await controller.playNext() }
+                    controller.performSkip()
                 } label: {
-                    Label("Next: \(n.code)", systemImage: "forward.end.fill")
+                    Label(controller.skipLabel, systemImage: controller.skipAction?.symbol ?? "forward.fill")
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .padding(.bottom, controlsVisible ? 96 : 24)
+                .accessibilityLabel(controller.skipLabel)
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private func subtitleOverlay(_ text: String) -> some View {
+        VStack {
+            Spacer()
+            Text(text)
+                .bodyText(18, weight: 500, style: .body)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                .padding(.bottom, controlsVisible ? 120 : 36)
+                .padding(.horizontal, 40)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func toggleControls() {
@@ -244,5 +281,51 @@ struct PlayerLayerView: UIViewRepresentable {
 
     func updateUIView(_ uiView: PlayerUIView, context: Context) {
         if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
+    }
+}
+
+
+/// Scrub thumbnail cut from the trickplay sheet for `positionMs`.
+struct TrickplayPreview: View {
+    @Environment(AppModel.self) private var app
+    let manifest: TrickplayManifest
+    let positionMs: Int
+    @State private var sheets: [Int: UIImage] = [:]
+
+    var body: some View {
+        let tile = manifest.locate(positionMs: positionMs)
+        ZStack {
+            Color.black
+            if let tile, let img = sheets[tile.sheet], let crop = cropped(img, tile) {
+                Image(uiImage: crop).resizable().scaledToFill()
+            }
+        }
+        .frame(width: 160, height: 160 * CGFloat(manifest.tileHeight) / CGFloat(max(1, manifest.tileWidth)))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+        .overlay(alignment: .bottom) {
+            Text(Format.timecode(ms: positionMs))
+                .bodyText(11, weight: 600, style: .caption2)
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .background(Color.black.opacity(0.6), in: Capsule())
+                .padding(.bottom, 3)
+        }
+        .task(id: tile?.sheet) { await loadSheet(tile?.sheet) }
+        .accessibilityHidden(true)
+    }
+
+    private func cropped(_ image: UIImage, _ tile: TrickplayTile) -> UIImage? {
+        let rect = CGRect(x: tile.column * manifest.tileWidth, y: tile.row * manifest.tileHeight, width: manifest.tileWidth, height: manifest.tileHeight)
+        guard let cg = image.cgImage?.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private func loadSheet(_ n: Int?) async {
+        guard let n, sheets[n] == nil, let url = app.client?.mediaURL(manifest.sheetPath(n)) else { return }
+        if let data = await ImageCache.shared.data(for: url), let img = UIImage(data: data) {
+            sheets[n] = img
+        }
     }
 }

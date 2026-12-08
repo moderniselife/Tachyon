@@ -50,7 +50,7 @@ public final class TachyonClient: @unchecked Sendable {
         // Only add credentials to the Tachyon server itself.
         let sameHost = comps.host == baseURL.host && comps.port == baseURL.port
         var items = comps.queryItems ?? []
-        if let width, comps.path.contains("/art/"), !items.contains(where: { $0.name == "w" }) {
+        if let width, comps.path.contains("/art/") || comps.path.contains("/photos/") || comps.path.contains("/pages/"), !items.contains(where: { $0.name == "w" }) {
             items.append(URLQueryItem(name: "w", value: String(width)))
         }
         if sameHost, let token, !items.contains(where: { $0.name == "token" }) {
@@ -78,7 +78,7 @@ public final class TachyonClient: @unchecked Sendable {
     }
 
     @discardableResult
-    private func send(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) async throws -> Data {
+    func send(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) async throws -> Data {
         let req = try makeRequest(method, path, query: query, body: body)
         let data: Data
         let response: URLResponse
@@ -102,15 +102,15 @@ public final class TachyonClient: @unchecked Sendable {
         return data
     }
 
-    private func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
+    func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
         try decode(try await send("GET", path, query: query))
     }
 
-    private func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
+    func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
         try decode(try await send("POST", path, body: try JSONEncoder().encode(body)))
     }
 
-    private func decode<T: Decodable>(_ data: Data) throws -> T {
+    func decode<T: Decodable>(_ data: Data) throws -> T {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -140,6 +140,16 @@ public final class TachyonClient: @unchecked Sendable {
 
     public func me() async throws -> LoginResponse {
         try await get("/auth/me")
+    }
+
+    struct ProfileSelection: Encodable {
+        let profileId: String
+        let pin: String?
+    }
+
+    /// `POST /auth/profile`: a token bound to the profile (needed for PIN-protected ones).
+    public func selectProfile(id: String, pin: String?) async throws -> LoginResponse {
+        try await post("/auth/profile", body: ProfileSelection(profileId: id, pin: pin))
     }
 
     // MARK: Browsing

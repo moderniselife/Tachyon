@@ -91,6 +91,14 @@ public struct Art: Decodable, Hashable, Sendable {
     public let thumb: String?
     public let bg: String
     public let ink: String
+
+    public init(poster: String?, backdrop: String?, thumb: String?, bg: String, ink: String) {
+        self.poster = poster
+        self.backdrop = backdrop
+        self.thumb = thumb
+        self.bg = bg
+        self.ink = ink
+    }
 }
 
 public protocol Card {
@@ -245,9 +253,14 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let tags: [String]
     public let next: EpisodeCard?
     public let seasons: [TitleCard]
+    public let inWatchlist: Bool
+    public let favorite: Bool
+    public let userRating: Int?
+    public let rating: Double?
 
     private enum Keys: String, CodingKey {
         case overview, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
+        case inWatchlist, favorite, userRating, rating
     }
 
     public init(from decoder: Decoder) throws {
@@ -264,6 +277,10 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         next = try c.decodeIfPresent(EpisodeCard.self, forKey: .next)
         seasons = try c.decodeIfPresent([TitleCard].self, forKey: .seasons) ?? []
+        inWatchlist = try c.decodeIfPresent(Bool.self, forKey: .inWatchlist) ?? false
+        favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        userRating = try c.decodeIfPresent(Int.self, forKey: .userRating)
+        rating = try c.decodeIfPresent(Double.self, forKey: .rating)
     }
 
     public var id: String { card.id }
@@ -310,6 +327,19 @@ public struct SubtitleTrack: Decodable, Hashable, Sendable {
     public let codec: String?
     public let url: String?
     public let `default`: Bool?
+    public let external: Bool?
+    public let forced: Bool?
+
+    /// "English", "English (Forced)", or "Track 2".
+    public var displayName: String {
+        var base = title ?? ""
+        if base.isEmpty, let l = language, !l.isEmpty {
+            base = Locale.current.localizedString(forLanguageCode: l) ?? l.uppercased()
+        }
+        if base.isEmpty { base = "Track \(index ?? 0)" }
+        if forced == true, !base.lowercased().contains("forced") { base += " (Forced)" }
+        return base
+    }
 }
 
 public struct PlaySession: Decodable, Hashable, Sendable {
@@ -330,10 +360,16 @@ public struct PlaySession: Decodable, Hashable, Sendable {
     /// HLS playlist for remuxed or transcoded playback: absent when the stream is direct.
     public let hlsUrl: String?
     public let subtitles: [SubtitleTrack]?
+    /// Why the file is not played directly; empty for direct play.
+    public let reasons: [String]
+    /// Present when intro/credits were detected.
+    public let markers: Markers?
+    /// Present when scrub thumbnails exist.
+    public let trickplay: TrickplayManifest?
 
     private enum Keys: String, CodingKey {
         case id, title, url, mime, container, startMs, durationMs, ready, tracks, video, sourceLabel, next
-        case method, hlsUrl, subtitles
+        case method, hlsUrl, subtitles, reasons, markers, trickplay
     }
 
     public init(from decoder: Decoder) throws {
@@ -354,6 +390,9 @@ public struct PlaySession: Decodable, Hashable, Sendable {
         hlsUrl = try c.decodeIfPresent(String.self, forKey: .hlsUrl)
         // Lenient: a malformed subtitle list must not stop playback.
         subtitles = (try? c.decodeIfPresent([SubtitleTrack].self, forKey: .subtitles)) ?? nil
+        reasons = (try? c.decodeIfPresent([String].self, forKey: .reasons)) ?? []
+        markers = (try? c.decodeIfPresent(Markers.self, forKey: .markers)) ?? nil
+        trickplay = (try? c.decodeIfPresent(TrickplayManifest.self, forKey: .trickplay)) ?? nil
     }
 }
 
@@ -366,7 +405,13 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
     public var maxWidth: Int?
     public var maxHeight: Int?
     public var maxBitrateKbps: Int?
+    public var hdr: Bool
     public var subtitleFormats: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case containers, videoCodecs, audioCodecs, hls, maxWidth, maxHeight, maxBitrateKbps, hdr
+        case subtitleFormats = "subtitles"
+    }
 
     public init(
         containers: [String] = ["mp4", "mov"],
@@ -376,6 +421,7 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
         maxWidth: Int? = nil,
         maxHeight: Int? = nil,
         maxBitrateKbps: Int? = nil,
+        hdr: Bool = true,
         subtitleFormats: [String] = ["vtt", "webvtt"]
     ) {
         self.containers = containers
@@ -385,6 +431,7 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
         self.maxWidth = maxWidth
         self.maxHeight = maxHeight
         self.maxBitrateKbps = maxBitrateKbps
+        self.hdr = hdr
         self.subtitleFormats = subtitleFormats
     }
 
@@ -394,7 +441,15 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
 
 public struct PlayRequestBody: Encodable, Sendable {
     public let profile: PlayProfile?
-    public init(profile: PlayProfile?) { self.profile = profile }
+    public let audioIndex: Int?
+    public let subtitleIndex: Int?
+    public let startMs: Int?
+    public init(profile: PlayProfile?, audioIndex: Int? = nil, subtitleIndex: Int? = nil, startMs: Int? = nil) {
+        self.profile = profile
+        self.audioIndex = audioIndex
+        self.subtitleIndex = subtitleIndex
+        self.startMs = startMs
+    }
 }
 
 public struct ServerStatus: Decodable, Hashable, Sendable {
@@ -437,6 +492,11 @@ public struct Profile: Decodable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let color: String?
+    public let hasPin: Bool?
+    public let maxRating: String?
+
+    /// True when switching to this profile needs a PIN.
+    public var needsPin: Bool { hasPin == true }
 }
 
 public struct LoginResponse: Decodable, Hashable, Sendable {

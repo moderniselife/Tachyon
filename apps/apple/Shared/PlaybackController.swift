@@ -38,6 +38,14 @@ final class PlaybackController {
     var selectedAudio: Int?
     var selectedSubtitle: Int?
     var modeLabel = ""
+    /// A server play queue (playlist, collection) this item belongs to.
+    var queue: QueueCursor?
+    /// Skip Intro, Skip Credits or Next Episode for the current position.
+    var skipAction: SkipAction?
+    /// External WebVTT subtitles (drawn by the custom iOS player).
+    var externalSubtitles: [SubtitleTrack] = []
+    var selectedExternal: Int?
+    var currentCue: String?
 
     let player = AVPlayer()
 
@@ -52,14 +60,20 @@ final class PlaybackController {
     @ObservationIgnored private var didSeekToStart = false
     @ObservationIgnored private var requestedAt = Date()
     @ObservationIgnored private var finished = false
+    @ObservationIgnored private var cues: [VTTCue] = []
+    @ObservationIgnored private var cueTask: Task<Void, Never>?
+
+    var hasNext: Bool { next != nil || (queue?.hasNext ?? false) }
+    var trickplay: TrickplayManifest? { session?.trickplay }
 
     // MARK: Start
 
-    func start(titleId: String, app: AppModel) async {
+    func start(titleId: String, app: AppModel, queue: QueueCursor? = nil) async {
         self.app = app
         guard let client = app.client else { return }
         self.client = client
         resetForNewItem()
+        self.queue = queue
         requestedAt = Date()
         configureAudioSession()
         do {
@@ -94,10 +108,16 @@ final class PlaybackController {
         next = nil
         showNextCard = false
         countdown = nil
+        skipAction = nil
         audioOptions = []
         subtitleOptions = []
         selectedAudio = nil
         selectedSubtitle = nil
+        externalSubtitles = []
+        selectedExternal = nil
+        currentCue = nil
+        cues = []
+        cueTask?.cancel()
         didSeekToStart = false
         finished = false
         teardownPlayback()
@@ -105,7 +125,8 @@ final class PlaybackController {
 
     private func begin(session s: PlaySession, client: TachyonClient) {
         session = s
-        next = s.next
+        next = queue == nil ? s.next : nil
+        externalSubtitles = (s.subtitles ?? []).filter { ($0.url ?? "").isEmpty == false }
         durationSeconds = Double(s.durationMs ?? 0) / 1000
         if let e = s.title.episode {
             title = e.showTitle
@@ -202,6 +223,61 @@ final class PlaybackController {
         if next != nil, durationSeconds > 0 {
             showNextCard = durationSeconds - seconds <= 30
         }
+        let ms = Int(seconds * 1000)
+        let duration = durationSeconds > 0 ? Int(durationSeconds * 1000) : session?.durationMs
+        let action = SkipLogic.action(markers: session?.markers, positionMs: ms, durationMs: duration, hasNext: hasNext)
+        if action != skipAction { skipAction = action }
+        if !cues.isEmpty {
+            let text = WebVTT.cue(at: ms, in: cues)?.text
+            if text != currentCue { currentCue = text }
+        }
+    }
+
+    // MARK: Skip buttons
+
+    /// Button text: "Next: S02 E05" when the next episode is known.
+    var skipLabel: String {
+        guard let a = skipAction else { return "" }
+        if a == .nextEpisode, let n = next { return "Next: \(n.code)" }
+        return a.label
+    }
+
+    func performSkip() {
+        guard let a = skipAction else { return }
+        switch a {
+        case .skipIntro(let toMs):
+            seek(toSeconds: Double(toMs) / 1000)
+        case .skipCredits(let toMs):
+            if let toMs { seek(toSeconds: Double(toMs) / 1000 - 0.5) } else if durationSeconds > 1 { seek(toSeconds: durationSeconds - 0.5) }
+        case .nextEpisode:
+            Task { await playNext() }
+        }
+        skipAction = nil
+    }
+
+    // MARK: External subtitles
+
+    /// `nil` turns external subtitles off.
+    func selectExternalSubtitle(_ index: Int?) {
+        cueTask?.cancel()
+        selectedExternal = index
+        currentCue = nil
+        cues = []
+        guard let index, externalSubtitles.indices.contains(index) else { return }
+        // Only one subtitle source at a time.
+        if selectedSubtitle != nil { selectSubtitle(nil) }
+        guard let client, let url = client.mediaURL(externalSubtitles[index].url) else { return }
+        cueTask = Task { [weak self] in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                if Task.isCancelled { return }
+                let text = String(decoding: data, as: UTF8.self)
+                let parsed = WebVTT.parse(text)
+                await MainActor.run { self?.cues = parsed }
+            } catch {
+                await MainActor.run { self?.selectedExternal = nil }
+            }
+        }
     }
 
     // MARK: Audio and subtitles
@@ -242,6 +318,7 @@ final class PlaybackController {
             item.select(nil, in: g)
         }
         selectedSubtitle = id
+        if id != nil, selectedExternal != nil { selectExternalSubtitle(nil) }
     }
 
     // MARK: Transport
@@ -284,6 +361,7 @@ final class PlaybackController {
     private func teardownPlayback() {
         progressTask?.cancel()
         progressTask = nil
+        cueTask?.cancel()
         countdownTask?.cancel()
         countdownTask = nil
         cancellables.removeAll()
@@ -311,6 +389,10 @@ final class PlaybackController {
 
     private func itemEnded() {
         finished = true
+        if queue != nil {
+            Task { await advanceQueue() }
+            return
+        }
         guard next != nil else {
             app?.playbackEnded()
             return
@@ -340,7 +422,29 @@ final class PlaybackController {
         app?.playbackEnded()
     }
 
+    /// Moves a server play queue (playlist, collection) to its next entry.
+    private func advanceQueue() async {
+        guard var cursor = queue, let client, let app else { return }
+        stop()
+        do {
+            let step = try await client.queueNext(id: cursor.id)
+            if let id = cursor.apply(step) {
+                await start(titleId: id, app: app, queue: cursor)
+            } else {
+                app.playbackEnded()
+            }
+        } catch {
+            app.handle(error)
+            app.playbackEnded()
+        }
+    }
+
     func playNext() async {
+        if queue != nil {
+            finished = true
+            await advanceQueue()
+            return
+        }
         guard let next, let app else { return }
         let id = next.id
         stop()

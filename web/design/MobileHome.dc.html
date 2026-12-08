@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tachyon phone home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#07080C}
+a{color:#F2F4F8;text-decoration:none}a:hover{color:#ffffff}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #07080C; color: #F2F4F8; font-family: Inter, system-ui, sans-serif; overflow: hidden; position: relative; display: flex; flex-direction: column">
+
+<div style="padding: 56px 20px 0; display: flex; align-items: center; justify-content: space-between">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 15px; letter-spacing: 4px">TACHYON</span>
+<button style="width: 44px; height: 44px; border-radius: 50%; border: 0; background: #1A1E2A; color: #F2F4F8; font: inherit; font-weight: 600" aria-label="Account">J</button>
+</div>
+
+<a href="MobilePlayer.dc.html" style="margin: 16px 20px 0; height: 220px; border-radius: 20px; background: #E33A2E; position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; box-sizing: border-box; gap: 6px">
+<div aria-hidden="true" style="position: absolute; right: -40px; top: -40px; width: 200px; height: 200px; border-radius: 50%; border: 1px solid rgba(255,244,230,0.35)"></div>
+<span style="align-self: flex-start; background: #7C3AED; color: #fff; font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 6px">NEW EPISODE</span>
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 40px; line-height: 1; color: #FFF4E6; letter-spacing: -1px">One Piece</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: #FFF4E6"><svg width="14" height="14" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3l14 8-14 8z" fill="#FFF4E6"></path></svg>Resume E1092 · 6 of 24 min</span>
+</a>
+
+<h2 style="margin: 26px 20px 12px; font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 600">Continue watching</h2>
+<div style="display: flex; gap: 12px; padding: 0 20px">
+<sc-for list="{{cont}}" as="c" hint-placeholder-count="3">
+<a href="MobilePlayer.dc.html" style="width: 200px; flex: none; display: flex; flex-direction: column; gap: 6px">
+<div style="height: 112px; border-radius: 12px; background: {{c.bg}}; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 10px; box-sizing: border-box">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 17px; color: {{c.ink}}">{{c.title}}</span>
+<div style="position: absolute; left: 0; bottom: 0; height: 4px; width: {{c.p}}; background: {{accent}}"></div>
+</div>
+<span style="font-size: 13px; color: #9AA3B2">{{c.ep}}</span>
+</a>
+</sc-for>
+</div>
+
+<h2 style="margin: 24px 20px 12px; font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 600">Recently added</h2>
+<div style="display: flex; gap: 12px; padding: 0 20px">
+<sc-for list="{{posters}}" as="p" hint-placeholder-count="4">
+<a href="#" style="width: 108px; height: 160px; flex: none; border-radius: 10px; background: {{p.bg}}; display: flex; align-items: flex-end; padding: 10px; box-sizing: border-box">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 15px; line-height: 1.05; color: {{p.ink}}">{{p.title}}</span>
+</a>
+</sc-for>
+</div>
+
+<nav style="margin-top: auto; height: 84px; box-sizing: border-box; padding: 8px 12px 24px; display: flex; justify-content: space-around; border-top: 1px solid rgba(255,255,255,0.06); background: #0B0D13">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="5">
+<a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 500; color: {{t.color}}">
+<span style="width: 22px; height: 22px; border-radius: 7px; border: 2px solid {{t.color}}; box-sizing: border-box"></span>{{t.label}}</a>
+</sc-for>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#7C9CFF","options":["#7C9CFF","#5EEAD4","#F0B35A","#F472B6"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#7C9CFF';
+    const cont = [
+      { title: 'The Office', ep: 'S02 E05 · 14 min left', p: '46%', bg: '#E8DCC4', ink: '#1B1B1B' },
+      { title: 'Detective Conan', ep: 'E749 · 9 min left', p: '62%', bg: '#B3263A', ink: '#FFF4E6' },
+      { title: 'Bluey', ep: 'S01 E21 · 3 min left', p: '78%', bg: '#7FB7E6', ink: '#0D2A4A' }
+    ];
+    const posters = [
+      { title: 'Hunter x Hunter', bg: '#F2E14C', ink: '#14140F' },
+      { title: 'Berserk', bg: '#2B2B2E', ink: '#E5484D' },
+      { title: 'Frieren', bg: '#DCE7F0', ink: '#2B3A55' },
+      { title: 'Family Guy', bg: '#2F6FD6', ink: '#FFFFFF' }
+    ];
+    const tabs = ['Home', 'Shows', 'Movies', 'Live', 'Search'].map((label, i) => ({ label, color: i === 0 ? accent : '#8A93A3' }));
+    return { accent, cont, posters, tabs };
+  }
+}
+</script>
+</body>
+</html>

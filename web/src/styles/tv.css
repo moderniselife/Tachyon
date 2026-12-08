@@ -1,0 +1,116 @@
+/* Everything here is authored for 1920 wide at 1rem = 10px (html font-size scales with the viewport). */
+[data-mode='tv'] .home { gap: 3rem; }
+[data-mode='tv'] .home > .hero { margin: 0 calc(-1 * var(--gutter)); padding: 4rem var(--gutter) 0; max-width: 106rem; min-height: 38rem; background: none; border: 0; border-radius: 0; overflow: visible; position: static; align-items: flex-start; box-sizing: content-box; }
+[data-mode='tv'] .hero-art { position: absolute; top: 0; right: 0; bottom: auto; left: auto; width: 110rem; height: 64rem; inset: 0 0 auto auto; font-size: 1rem; z-index: 0; }
+[data-mode='tv'] .hero-art img { -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%), linear-gradient(0deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 35%); }
+[data-mode='tv'] .hero-body { gap: 2rem; max-width: 106rem; }
+[data-mode='tv'] .hero-kicker { font-size: 2rem; gap: 1.4rem; }
+[data-mode='tv'] .hero-badge { font-size: 1.6rem; padding: 0.6rem 1.2rem; border-radius: 0.8rem; }
+[data-mode='tv'] .hero-title { font-size: 10.4rem; letter-spacing: -0.3rem; line-height: 0.95; }
+[data-mode='tv'] .hero-overview { font-size: 2.4rem; max-width: 82rem; -webkit-line-clamp: 2; }
+[data-mode='tv'] .hero-actions { gap: 2rem; margin-top: 0.8rem; }
+[data-mode='tv'] .btn-icon { padding: 1.8rem 2.6rem; width: auto; }
+[data-mode='tv'] .btn svg { width: 2.2rem; height: 2.2rem; }
+[data-mode='tv'] .hero-speed { font-size: 1.8rem; gap: 0.8rem; margin-left: 1.2rem; }
+[data-mode='tv'] .hero-speed svg { width: 1.8rem; height: 1.8rem; }
+[data-mode='tv'] .hero-sk-kicker { width: 36rem; height: 3rem; }
+[data-mode='tv'] .hero-sk-title { width: 60rem; height: 10rem; border-radius: 2rem; }
+[data-mode='tv'] .hero-sk-line { height: 2.4rem; width: 82rem; }
+[data-mode='tv'] .hero-sk-btn { height: 6.8rem; width: 26rem; border-radius: 1.4rem; }
+[data-mode='tv'] .hero-sk-btn-2 { width: 18rem; }
+
+/* library, search */
+[data-mode='tv'] .lib-head { margin-bottom: 3.2rem; gap: 2rem; }
+[data-mode='tv'] .lib-title h1 { font-size: 7.2rem; line-height: 1; letter-spacing: -0.2rem; }
+[data-mode='tv'] .lib-title span { font-size: 2.2rem; margin-top: 1rem; line-height: 3rem; }
+[data-mode='tv'] .lib-title-sk { height: 7.2rem; width: 30rem; }
+[data-mode='tv'] .chips { gap: 1.2rem; }
+[data-mode='tv'] .chip { height: 5.6rem; padding: 0 2.6rem; border-radius: 2.8rem; font-size: 2.2rem; }
+[data-mode='tv'] .sort-btn { height: 5.6rem; padding: 0 2.6rem; border-radius: 2.8rem; font-size: 2.2rem; gap: 1.2rem; }
+[data-mode='tv'] .searchbox-page { max-width: 90rem; height: 7.2rem; border-radius: 1.8rem; padding: 0 2.4rem; gap: 1.6rem; }
+[data-mode='tv'] .searchbox-page input { font-size: 2.8rem; }
+[data-mode='tv'] .searchbox-page svg { width: 3rem; height: 3rem; }
+[data-mode='tv'] .search-page { gap: 2.4rem; }
+[data-mode='tv'] .search-status, [data-mode='tv'] .empty { font-size: 2.2rem; }
+[data-mode='tv'] .page-error { font-size: 2.4rem; gap: 2.4rem; }
+
+/* title page (TvDetail) */
+[data-mode='tv'] .title-page { grid-template-columns: 66rem minmax(0, 1fr); gap: 0; padding-top: 0; margin: 0 calc(-1 * var(--gutter)); padding-right: var(--gutter); }
+[data-mode='tv'] .tp-side { padding-left: var(--gutter); gap: 2.2rem; }
+[data-mode='tv'] .back-link { font-size: 2rem; gap: 1rem; padding: 0.8rem 1.4rem 0.8rem 0.6rem; border-radius: 1.2rem; margin-left: -0.6rem; }
+[data-mode='tv'] .back-link svg { width: 2rem; height: 2rem; }
+[data-mode='tv'] .tp-poster { width: 30rem; aspect-ratio: auto; height: 40rem; border-radius: 1.8rem; padding: 2.4rem; margin-top: 1.6rem; }
+[data-mode='tv'] .tp-poster-title { font-size: 4.4rem; letter-spacing: -0.1rem; }
+[data-mode='tv'] .tags { gap: 1rem; }
+[data-mode='tv'] .tag, [data-mode='tv'] .tag-badge { font-size: 1.6rem; padding: 0.7rem 1.2rem; border-radius: 0.8rem; font-weight: 600; }
+[data-mode='tv'] .tp-meta { font-size: 1.8rem; gap: 0.6rem; }
+[data-mode='tv'] .tp-main { gap: 2.6rem; padding-top: 0; }
+[data-mode='tv'] .tp-h1 { font-size: 8.8rem; letter-spacing: -0.2rem; }
+[data-mode='tv'] .tp-overview { font-size: 2.4rem; max-width: 90rem; }
+[data-mode='tv'] .tp-actions { gap: 1.8rem; }
+[data-mode='tv'] .seasons { gap: 1rem; margin-top: 1.8rem; }
+[data-mode='tv'] .seasons-label { font-size: 2rem; margin-right: 0.8rem; }
+[data-mode='tv'] .season-pills { gap: 1rem; }
+[data-mode='tv'] .pill { min-width: 5.2rem; height: 4.8rem; font-size: 2rem; border-radius: 1.2rem; padding: 0 1.4rem; }
+[data-mode='tv'] .eps { gap: 1.4rem; }
+[data-mode='tv'] .ep { gap: 2.4rem; padding: 1.4rem; border-radius: 1.6rem; }
+[data-mode='tv'] .ep.is-current { box-shadow: 0 0 0 0.3rem var(--accent); }
+[data-mode='tv'] .ep:focus-visible { box-shadow: var(--ring); }
+[data-mode='tv'] .ep-thumb { width: 17.2rem; height: 9.6rem; aspect-ratio: auto; border-radius: 1rem; }
+[data-mode='tv'] .ep-text { gap: 0.6rem; }
+[data-mode='tv'] .ep-code, [data-mode='tv'] .ep-blurb { font-size: 1.8rem; }
+[data-mode='tv'] .ep-title { font-size: 2.4rem; }
+[data-mode='tv'] .ep-state { font-size: 1.6rem; padding-right: 1.2rem; }
+[data-mode='tv'] .tp-h1-sk { height: 8.8rem; width: 60rem; }
+[data-mode='tv'] .tp-line-sk { height: 2.4rem; width: 90rem; }
+[data-mode='tv'] .tp-btn-sk { height: 6.8rem; width: 26rem; }
+
+/* settings, auth */
+[data-mode='tv'] .settings { max-width: 100rem; gap: 4rem; }
+[data-mode='tv'] .settings-h1 { font-size: 6.4rem; }
+[data-mode='tv'] .set-section h2 { font-size: 3rem; }
+[data-mode='tv'] .swatch { width: 7rem; height: 7rem; }
+[data-mode='tv'] .option { padding: 2rem 2.4rem; border-radius: 1.8rem; }
+[data-mode='tv'] .option strong { font-size: 2.4rem; }
+[data-mode='tv'] .option span, [data-mode='tv'] .set-note { font-size: 2rem; }
+[data-mode='tv'] .auth-card { max-width: 64rem; padding: 5rem; gap: 2rem; border-radius: 3rem; }
+[data-mode='tv'] .profiles-card { max-width: 110rem; }
+[data-mode='tv'] .auth-card h1 { font-size: 5rem; }
+[data-mode='tv'] .auth-sub, [data-mode='tv'] .auth-note { font-size: 2rem; }
+[data-mode='tv'] .auth-form label { font-size: 2rem; }
+[data-mode='tv'] .field { height: 7rem; font-size: 2.6rem; border-radius: 1.6rem; }
+[data-mode='tv'] .auth-form .btn { height: 7.2rem; }
+[data-mode='tv'] .profile-av { width: 16rem; height: 16rem; font-size: 6.4rem; border-radius: 3.6rem; }
+[data-mode='tv'] .profile-name { font-size: 2.6rem; }
+[data-mode='tv'] .profiles { gap: 3rem; }
+
+/* player */
+[data-mode='tv'] .pl-top { padding: 4rem 6rem 10rem; gap: 2.4rem; }
+[data-mode='tv'] .pl-back { width: 6.4rem; height: 6.4rem; }
+[data-mode='tv'] .pl-t1 { font-size: 3.6rem; }
+[data-mode='tv'] .pl-t2 { font-size: 2.4rem; }
+[data-mode='tv'] .pl-bottom { padding: 12rem 6rem 4rem; }
+[data-mode='tv'] .scrub { height: 4rem; }
+[data-mode='tv'] .scrub-track { height: 0.8rem; border-radius: 0.4rem; }
+[data-mode='tv'] .scrub:focus-visible .scrub-track { height: 1.2rem; }
+[data-mode='tv'] .scrub-thumb { width: 2.4rem; height: 2.4rem; margin: -1.2rem 0 0 -1.2rem; }
+[data-mode='tv'] .pl-row { gap: 1rem; margin-top: 1rem; }
+[data-mode='tv'] .pl-btn { min-width: 6.4rem; height: 6.4rem; border-radius: 1.6rem; font-size: 2.2rem; padding: 0 1.8rem; gap: 1.2rem; }
+[data-mode='tv'] .pl-btn svg { width: 3.2rem; height: 3.2rem; }
+[data-mode='tv'] .pl-time { font-size: 2.4rem; margin-left: 2rem; }
+[data-mode='tv'] .pl-btn-l { display: inline; }
+[data-mode='tv'] .facts-float { right: 6rem; top: 4rem; width: 44rem; padding: 2.4rem; gap: 1.4rem; border-radius: 2rem; font-size: 2.2rem; }
+[data-mode='tv'] .facts-h { font-size: 1.8rem; }
+[data-mode='tv'] .facts-row, [data-mode='tv'] .facts-float .facts-row { font-size: 2.2rem; }
+[data-mode='tv'] .nextcard { right: 6rem; bottom: 20rem; width: 64rem; max-width: calc(100% - 12rem); padding: 2rem; gap: 2.4rem; border-radius: 2.4rem; }
+[data-mode='tv'] .nextcard-thumb { width: 22rem; border-radius: 1.4rem; }
+[data-mode='tv'] .nextcard-h { font-size: 1.8rem; }
+[data-mode='tv'] .nextcard-t { font-size: 2.4rem; }
+[data-mode='tv'] .nextcard-s { font-size: 1.8rem; }
+[data-mode='tv'] .nextcard-actions .btn { height: auto; padding: 1.2rem 2.4rem; font-size: 2rem; border-radius: 1.4rem; }
+[data-mode='tv'] .pl-hugeplay { width: 16rem; height: 16rem; margin: -8rem 0 0 -8rem; }
+[data-mode='tv'] .pl-hugeplay svg { width: 6.4rem; height: 6.4rem; }
+[data-mode='tv'] .pl-nomedia { font-size: 2.2rem; width: 80rem; padding: 3.6rem; border-radius: 2.4rem; gap: 1.4rem; }
+[data-mode='tv'] .pl-nomedia strong { font-size: 3.2rem; }
+[data-mode='tv'] .pl-nomedia code { font-size: 2rem; }
+[data-mode='tv'] .player-msg { font-size: 2.4rem; }

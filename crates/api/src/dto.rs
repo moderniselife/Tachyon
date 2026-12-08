@@ -43,6 +43,9 @@ pub struct TitleCard {
     pub meta: String,
     pub progress: Option<f64>,
     pub playable: bool,
+    /// Season number, for season cards.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub number: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -40,6 +40,7 @@ interface TitleCard {
   meta: string;             // short line under the card: "148 eps", "2019 · 2h 11m"
   progress: number | null;  // 0..1 watched of the item (or of the next-up episode for a show)
   playable: boolean;        // at least one live file
+  number?: number;          // season number (season cards only)
 }
 
 interface EpisodeCard extends TitleCard {

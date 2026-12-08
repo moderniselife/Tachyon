@@ -91,6 +91,7 @@ export function badgeLabel(b: Badge): string | null {
 
 /** Number out of a season card title ("Season 2", "Specials" -> null). */
 export function seasonNumberOf(card: TitleCard, index: number): number {
+  if (typeof card.number === 'number') return card.number;
   const m = /(\d+)/.exec(card.title);
   return m ? Number(m[1]) : index + 1;
 }

@@ -124,6 +124,7 @@ struct CardRow {
     year: Option<i32>,
     metadata: Value,
     added_at: DateTime<Utc>,
+    season_number: Option<i32>,
     episode_number: Option<i32>,
     absolute_number: Option<i32>,
     overview: Option<String>,
@@ -250,6 +251,7 @@ impl CardRow {
             meta,
             progress,
             playable: self.playable,
+            number: if kind == Kind::Season { self.season_number } else { None },
         }
     }
 }

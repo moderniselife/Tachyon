@@ -7,6 +7,7 @@
 //! - `GET /stats`: open files and source connections.
 
 mod api;
+mod catalog_cli;
 mod readahead;
 
 use axum::{
@@ -130,6 +131,30 @@ enum Cmd {
         /// Start chunk per file in MB (0 = index only); default: the configured one.
         #[arg(long)]
         start_chunk_mb: Option<u64>,
+    },
+    /// Create or update a library and the path prefixes that feed it.
+    Library {
+        #[arg(long)]
+        name: String,
+        /// movies, shows, anime or mixed.
+        #[arg(long)]
+        kind: String,
+        /// Path prefix (whole segments, any case); repeatable.
+        #[arg(long = "prefix", required = true)]
+        prefixes: Vec<String>,
+        /// Only these sources (default: all); repeatable.
+        #[arg(long = "source")]
+        sources: Vec<String>,
+    },
+    /// Add a source's files to the catalog, from a path list or by walking the source.
+    Ingest {
+        #[arg(long)]
+        source: String,
+        /// `path` or `size<TAB>path` per line, relative to the source.
+        #[arg(long)]
+        list: Option<PathBuf>,
+        #[arg(long, default_value_t = 2000)]
+        batch: usize,
     },
 }
 
@@ -551,6 +576,15 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
     Ok(())
 }
 
+/// Connects to the configured catalog and registers the configured sources in it.
+async fn open_catalog(path: &std::path::Path) -> anyhow::Result<(tachyon_catalog::Catalog, Config)> {
+    let cfg: Config = toml::from_str(&std::fs::read_to_string(path)?)?;
+    let url = cfg.database_url.as_deref().ok_or_else(|| anyhow::anyhow!("set database_url in the config"))?;
+    let catalog = api::connect(url).await?;
+    catalog_cli::register_sources(&catalog, &cfg.sources).await?;
+    Ok((catalog, cfg))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -565,6 +599,15 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::IndexAll { source, list, parallel, force, start_chunk_mb } => {
             index_all(app, &source, &list, parallel, force, start_chunk_mb.map(|m| m << 20)).await?
+        }
+        Cmd::Library { name, kind, prefixes, sources } => {
+            let (catalog, _) = open_catalog(&cli.config).await?;
+            catalog_cli::add_library(&catalog, &name, &kind, &prefixes, &sources).await?;
+        }
+        Cmd::Ingest { source, list, batch } => {
+            let (catalog, cfg) = open_catalog(&cli.config).await?;
+            let src = cfg.sources.iter().find(|s| s.name == source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
+            catalog_cli::ingest(catalog, src, list.as_deref(), batch).await?;
         }
         Cmd::Serve => {
             let sweeper = app.clone();

@@ -21,6 +21,8 @@ export interface TitleCard {
   meta: string;
   progress: number | null;
   playable: boolean;
+  /** Season number, on season cards. */
+  number?: number;
 }
 
 export interface EpisodeCard extends TitleCard {

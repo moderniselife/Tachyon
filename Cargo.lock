@@ -2140,6 +2140,7 @@ dependencies = [
  "tachyon-catalog",
  "tachyon-container",
  "tachyon-index-cache",
+ "tachyon-ingest",
  "tachyon-source",
  "tokio",
  "toml",

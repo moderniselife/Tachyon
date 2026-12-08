@@ -29,3 +29,4 @@ tachyon-catalog = { path = "../catalog" }
 tachyon-api = { path = "../api" }
 tower-http = { version = "0.6", features = ["fs"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
+tachyon-ingest = { path = "../ingest" }

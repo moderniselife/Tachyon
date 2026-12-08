@@ -25,7 +25,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Plex migration: metadata, external ids, artwork, watch history (99.5% matched by path)
 - ✅ TMDB provider (movies, shows, seasons, episodes, cast, images), artwork store with resizing (enable with tmdb_api_key)
 - ✅ Full TMDB: collections (with missing films), people and filmographies, keywords, per-country certifications, trailers, recommendations, translations (one append_to_response call per title; people/trailer/"more like this" UI)
-- 🔨 Every free source: ✅ OMDb (IMDb/RT/Metacritic ratings), ✅ fanart.tv (logos, clearart, banners), ✅ AniList (anime absolute numbering, romaji/English titles); ⬜ TVDB, AniDB/Kitsu, Trakt, Wikidata, MusicBrainz/Cover Art Archive, Open Library
+- 🔨 Every free source: ✅ OMDb (IMDb/RT/Metacritic ratings), ✅ fanart.tv (logos, clearart, banners), ✅ AniList (anime absolute numbering, romaji/English titles); ✅ MusicBrainz/Cover Art Archive and Open Library covers (`[media] online_lookups`); ⬜ TVDB, AniDB/Kitsu, Trakt, Wikidata
 - ⬜ Locked fields, NFO import, manual edit
 - ⬜ Auto-analysis like Plex/Silo, but in parallel: probe streams/chapters, loudness, intro/credits fingerprints, thumbnails, without ever blocking Play
 - ⬜ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ✅ remembered preferred edition per profile, confidence-scored matching with a review queue, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files

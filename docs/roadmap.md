@@ -17,7 +17,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ SchroDrive file events → Tachyon within seconds (SchroDrive v0.14.7 webhook, path_map)
 - ✅ NATS JetStream event intake (`[nats]` config, `tachyon.files.<source>`, durable pull consumer, replay after downtime, same path_map as the webhook); ⬜ tested against a live NATS server
 - ✅ Scheduled re-sync of every source (reconcile_hours), paced so it waits while streams need the source, and a folder that can't be listed only protects its own files (the rest of the source is still cleaned up). Skipping unchanged folders by change time is left out on purpose: a WebDAV folder's time doesn't change when something deeper changes, so live changes come from SchroDrive's events instead
-- ✅ Merge duplicates: every copy is a version under one item (quality score, label, edition; `fileId` on play; one Jellyfin MediaSource per version); ⬜ version picker in the native clients
+- ✅ Merge duplicates: every copy is a version under one item (quality score, label, edition; `fileId` on play; one Jellyfin MediaSource per version); version picker in web and native clients
 - ⬜ Unsure matches go to a review queue (fix-match UI)
 - ✅ Trigger-maintained playable flag + partial indexes: every page 5–35 ms at 420k files (search 140 ms)
 
@@ -61,7 +61,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 
 ## Phase 6 — Live TV and DVR 🔨  (gate: Plex DVR can stop)
 - ✅ HDHomeRun/M3U tuners: 7plus, 10, 9now, Tunarr; XMLTV guide; live HLS; recordings, series and keyword rules (see `docs/api.md`)
-- 🔨 Guide grid in the web app (done); native clients, tuner management screen in the admin panel
+- ✅ Guide grid in the web app and native clients; tuner and channel management in the admin panel (add/edit/remove tuners, refresh, hide channels, who's watching)
 
 ## Phase 7 — Native apps ✅/🔨
 - ✅ Android phone + Android TV (Kotlin, Compose, Media3): HLS with capability profile, skip intro/credits, trickplay, profile PINs, watchlist/collections/playlists, Live TV guide and DVR, music with background playback, photos, audiobooks; ⬜ tested on devices

@@ -176,3 +176,38 @@ export function handleLiveTv(method: string, path: string, q: URLSearchParams, b
 }
 
 export const MOCK_PROGRAMME_COUNT = PROGRAMMES.length;
+
+// ---- admin (mock) ----
+const ADMIN_TUNERS = [
+  { id: '1', name: '10 Play', kind: 'hdhomerun', url: 'http://192.168.1.124:5005', xmltvUrl: null, tunerCount: 4, enabled: true, origin: 'config', lastRefreshAt: new Date(Date.now() - 600_000).toISOString(), lastError: null, channelCount: 22, programmeCount: 1480, inUse: 1, liveViewers: 1, recordings: 0 },
+  { id: '2', name: 'Tunarr', kind: 'hdhomerun', url: 'http://192.168.1.124:8000', xmltvUrl: 'http://192.168.1.124:8000/api/xmltv.xml', tunerCount: 2, enabled: true, origin: 'admin', lastRefreshAt: new Date(Date.now() - 3_600_000).toISOString(), lastError: null, channelCount: CHANNELS.length - 22, programmeCount: 4660, inUse: 0, liveViewers: 0, recordings: 0 },
+  { id: '3', name: '9Now', kind: 'hdhomerun', url: 'http://192.168.1.124:5006', xmltvUrl: null, tunerCount: 2, enabled: true, origin: 'config', lastRefreshAt: null, lastError: 'lineup.json answered 500 Internal Server Error', channelCount: 0, programmeCount: 0, inUse: 0, liveViewers: 0, recordings: 0 },
+];
+export function handleLiveTvAdmin(method: string, path: string, body: unknown): { status: number; body?: unknown } | null {
+  if (!path.startsWith('/admin/livetv')) return null;
+  if (method === 'GET' && path === '/admin/livetv/tuners') return { status: 200, body: { items: ADMIN_TUNERS, recordingsDir: '/recordings' } };
+  if (method === 'GET' && path === '/admin/livetv/channels') return { status: 200, body: { items: CHANNELS } };
+  if (method === 'GET' && path === '/admin/livetv/sessions') return { status: 200, body: { items: [{ channelId: '1', tunerId: '1', viewers: 1, method: 'remux', startedSecsAgo: 754 }] } };
+  if (method === 'POST' && path.endsWith('/refresh')) return { status: 202, body: { started: true } };
+  if (method === 'POST' && path === '/admin/livetv/tuners') {
+    const b = body as Record<string, unknown>;
+    const t = { ...ADMIN_TUNERS[1], ...b, id: String(ADMIN_TUNERS.length + 1), origin: 'admin', channelCount: 0, programmeCount: 0, lastRefreshAt: null } as (typeof ADMIN_TUNERS)[number];
+    ADMIN_TUNERS.push(t);
+    return { status: 201, body: t };
+  }
+  let m = /^\/admin\/livetv\/tuners\/([^/]+)$/.exec(path);
+  if (m) {
+    const i = ADMIN_TUNERS.findIndex((t) => t.id === m![1]);
+    if (i < 0) return { status: 404, body: { error: { code: 'not_found', message: 'no such tuner' } } };
+    if (method === 'PATCH') { Object.assign(ADMIN_TUNERS[i], body as object); return { status: 200, body: ADMIN_TUNERS[i] }; }
+    if (method === 'DELETE') { ADMIN_TUNERS.splice(i, 1); return { status: 204 }; }
+  }
+  m = /^\/admin\/livetv\/channels\/([^/]+)$/.exec(path);
+  if (m && method === 'PATCH') {
+    const c = CHANNELS.find((x) => x.id === m![1]);
+    if (!c) return { status: 404 };
+    c.enabled = !!(body as { enabled?: boolean }).enabled;
+    return { status: 200, body: c };
+  }
+  return null;
+}

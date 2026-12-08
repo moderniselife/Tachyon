@@ -4,7 +4,7 @@ import { API_BASE } from '../api/client';
 import { handleAdmin, mockHealth } from './admin';
 import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
-import { handleLiveTv } from './livetv';
+import { handleLiveTv, handleLiveTvAdmin } from './livetv';
 import { handleMedia, installMediaOverride } from './media';
 import { handleRequests } from './requests';
 import { handleSubtitles } from './subtitles';
@@ -72,6 +72,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (listReply) return listReply.body === undefined ? new Response(null, { status: listReply.status }) : json(listReply.body, listReply.status);
   const tvReply = handleLiveTv(method, path, q, body);
   if (tvReply) return tvReply.body === undefined ? new Response(null, { status: tvReply.status }) : json(tvReply.body, tvReply.status);
+  const tvAdmin = handleLiveTvAdmin(method, path, body);
+  if (tvAdmin) return tvAdmin.body === undefined ? new Response(null, { status: tvAdmin.status }) : json(tvAdmin.body, tvAdmin.status);
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
   const media = handleMedia(method, path, q, body);

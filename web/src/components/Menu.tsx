@@ -9,6 +9,8 @@ export interface MenuItem {
   href?: string;
   onSelect?: () => void;
   disabled?: boolean;
+  /** A command rather than a choice: no radio dot, even in a radio menu. */
+  action?: boolean;
 }
 
 interface Props {
@@ -80,8 +82,8 @@ export function Menu({ button, items, heading, placement = 'bottom', align = 'en
             <button
               key={it.key}
               type="button"
-              role={radio ? 'menuitemradio' : 'menuitem'}
-              aria-checked={radio ? !!it.selected : undefined}
+              role={radio && !it.action ? 'menuitemradio' : 'menuitem'}
+              aria-checked={radio && !it.action ? !!it.selected : undefined}
               disabled={it.disabled}
               className={`menu-item focusable ${it.selected ? 'is-selected' : ''}`}
               onClick={() => {
@@ -92,7 +94,7 @@ export function Menu({ button, items, heading, placement = 'bottom', align = 'en
             >
               <span className="menu-label">{it.label}</span>
               {it.hint && <span className="menu-hint">{it.hint}</span>}
-              {radio && <span className="menu-dot" aria-hidden="true" />}
+              {radio && !it.action && <span className="menu-dot" aria-hidden="true" />}
             </button>
           ))}
           {footer}

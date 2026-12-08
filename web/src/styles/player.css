@@ -95,3 +95,21 @@
 .pm-countdown button { background: transparent; border: 0; color: var(--accent); font-weight: 600; padding: 6px 8px; border-radius: 8px; }
 
 @media (max-width: 900px) { .pl-btn-l { display: none; } .facts-float { width: 240px; } }
+
+/* Find subtitles: the panel over the picture (desktop) or in the page (mobile) */
+.find-subs { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; background: rgba(16, 19, 27, 0.92); backdrop-filter: blur(10px); border: 1px solid var(--line); font-size: 13px; color: var(--muted-2); max-height: 60vh; overflow-y: auto; }
+.find-subs.is-float { position: absolute; right: 28px; bottom: 110px; width: 360px; z-index: 6; }
+.find-subs.is-inline { margin: 18px 20px 0; }
+.find-subs-head, .find-subs-lang { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.find-subs-lang { color: var(--muted); }
+.find-subs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.find-subs-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.find-subs-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.find-subs-release { font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.find-subs-meta { font-size: 12px; color: var(--muted); }
+.find-subs-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.find-subs-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted-2); }
+.find-subs-badge.is-trusted { border-color: #5eead4; color: #5eead4; }
+.find-subs-badge.is-machine, .find-subs-badge.is-ai { border-color: #f0b35a; color: #f0b35a; }
+.find-subs-note { margin: 0; color: var(--muted); }
+.find-subs-error { margin: 0; color: #ff8a8a; }

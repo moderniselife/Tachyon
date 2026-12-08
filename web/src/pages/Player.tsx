@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
+import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
 import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep, TrickplayManifest } from '../api/types';
 import { activeSkip } from '../lib/markers';
 import { locateTile, sheetUrl } from '../lib/trickplay';
 import { isEpisode } from '../api/types';
 import { Art } from '../components/Art';
 import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
+import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Skel } from '../components/Skeleton';
 import { progressLabel, translateTargets } from '../lib/ai';
@@ -16,6 +18,7 @@ import { clientProfile } from '../lib/capabilities';
 import { isBackKey } from '../lib/focus';
 import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
 import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
+import { defaultSubtitleLanguage, pickDownloadedTrack } from '../lib/subtitles';
 import { editionName, groupByEdition, versionText } from '../lib/versions';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -225,6 +228,7 @@ function PlayerInner({ id }: { id: string }) {
   const [nextDismissed, setNextDismissed] = useState(false);
   const [fs, setFs] = useState(false);
   const [restartKey, setRestartKey] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
 
   const videoRef = useRef<VideoEx>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -234,6 +238,8 @@ function PlayerInner({ id }: { id: string }) {
   const visibleRef = useRef(true);
   const pausedRef = useRef(true);
   const wanted = useRef<Wanted>({ audio: null, sub: null });
+  // A downloaded subtitle to select once the restarted session is in: the tracks it had before.
+  const pendingSub = useRef<{ before: number[] } | null>(null);
   const restartedAt = useRef<number | null>(null);
   const jsHls = useRef(false);
 
@@ -258,12 +264,17 @@ function PlayerInner({ id }: { id: string }) {
         setDur(s.durationMs ?? 0);
         setPos(s.startMs);
         setAudioIdx(activeAudio(s, w.audio)?.index ?? null);
-        setSubIdx(restartKey > 0 ? w.sub : s.subtitles.find((t) => t.default)?.index ?? null);
+        const added = pendingSub.current ? pickDownloadedTrack(pendingSub.current.before, s.subtitles) : undefined;
+        pendingSub.current = null;
+        setSubIdx(added ? added.index : restartKey > 0 ? w.sub : s.subtitles.find((t) => t.default)?.index ?? null);
         if (s.url.startsWith('mock:')) {
           setWaiting(false);
         }
       },
-      (e: Error) => !cancelled && setError(e.message || 'Could not start playback'),
+      (e: Error) => {
+        pendingSub.current = null;
+        if (!cancelled) setError(e.message || 'Could not start playback');
+      },
     );
     return () => {
       cancelled = true;
@@ -286,6 +297,13 @@ function PlayerInner({ id }: { id: string }) {
     setMediaError(null);
     setRestartKey((k) => k + 1);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A subtitle was downloaded: restart at the same place, with the new track selected.
+  const onDownloaded = (_saved: SubtitleDownload) => {
+    pendingSub.current = { before: (sessionRef.current?.subtitles ?? []).map((t) => t.index) };
+    setFindOpen(false);
+    switchTo(audioIdx, null);
+  };
 
   // Another version of the same title: same position, new session.
   const switchVersion = useCallback((fileId: string) => {
@@ -553,6 +571,8 @@ function PlayerInner({ id }: { id: string }) {
   // AI subtitles: generated tracks grow while they are made, and can be translated.
   const aiStatus = useAiStatus();
   const prefs = usePreferences();
+  const subsStatus = useSubtitlesStatus();
+  const findLang = defaultSubtitleLanguage(prefs.data?.subtitleLanguage);
   const gen = useGeneratedTracks(session, subIdx);
   const trackSig = gen.subtitles.map((t) => `${t.index}:${gen.version(t.index)}`).join(',');
 
@@ -606,6 +626,7 @@ function PlayerInner({ id }: { id: string }) {
       key: `burn-${t.index}`, label: trackLabel(t), hint: 'BURN-IN', selected: t.index === subIdx,
       onSelect: () => { if (t.index !== subIdx) { setSubIdx(t.index); switchTo(audioIdx, t.index); } },
     })),
+    ...(subsStatus.data?.enabled ? [{ key: 'find-subs', label: 'Find subtitles…', action: true, onSelect: () => setFindOpen(true) }] : []),
   ];
   const audioNote = <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>;
   const translating = Object.entries(gen.progress).some(([i, p]) => p.state === 'running' && gen.subtitles.find((t) => t.index === Number(i))?.generated === 'ai-translation');
@@ -750,6 +771,7 @@ function PlayerInner({ id }: { id: string }) {
           <div className="pm-times"><span>{fmtClock(shownPos)}</span><span>{fmtRemaining(remaining)}</span></div>
         </div>
         {session && <FactsCard s={session} startedIn={startedIn} onVersion={switchVersion} />}
+        {findOpen && session && <FindSubtitles className="is-inline" titleId={id} fileId={session.fileId} defaultLanguage={findLang} onClose={() => setFindOpen(false)} onDownloaded={onDownloaded} />}
         <div className="pm-buttons">
           {audioMenu('pm-btn', 'Audio')}
           {subMenu('pm-btn', 'Subtitles')}
@@ -793,6 +815,7 @@ function PlayerInner({ id }: { id: string }) {
         </div>
         {session && info && <FactsCard s={session} startedIn={startedIn} className="facts-float" onVersion={switchVersion} />}
       </div>
+      {findOpen && session && <FindSubtitles className="is-float" titleId={id} fileId={session.fileId} defaultLanguage={findLang} onClose={() => setFindOpen(false)} onDownloaded={onDownloaded} />}
 
       {controlsOn && paused && !noMedia && session && !ended && (
         <button type="button" className="pl-hugeplay focusable" aria-label="Play" onClick={toggle}><IconPlay size={44} /></button>

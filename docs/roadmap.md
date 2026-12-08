@@ -34,7 +34,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 ## Phase 3 — Streaming and transcoding 🔨
 - ✅ Direct play → remux (HLS/fMP4) → audio-only transcode → video transcode, per client profile
 - ✅ ffmpeg HLS with NVENC/VAAPI/QSV, HDR→SDR tone-mapping, audio downmix; seek restarts at the segment (hardware paths untested on a GPU)
-- ✅ Subtitles: embedded → WebVTT, sidecar SRT/ASS, image-subtitle burn-in, OpenSubtitles search and download (server; ⬜ web/app UI)
+- ✅ Subtitles: embedded → WebVTT, sidecar SRT/ASS, image-subtitle burn-in, OpenSubtitles search and download (server and web UI done; ⬜ native apps)
 - ✅ AI subtitles: live transcription for anything without subtitles (OpenAI-compatible speech-to-text such as Whisper, or local whisper.cpp), cached once made
 - ✅ AI translation of any subtitle track into the viewer's language through the configured LLM
 - ✅ Priority indexer: on-play, next-up episodes, new arrivals, then everything while idle

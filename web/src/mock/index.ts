@@ -7,6 +7,7 @@ import { handleLists, homeRows } from './lists';
 import { handleLiveTv } from './livetv';
 import { handleMedia, installMediaOverride } from './media';
 import { handleRequests } from './requests';
+import { handleSubtitles } from './subtitles';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -30,6 +31,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
 
   const req = handleRequests(method, path, q, body);
   if (req) return req;
+  const subs = handleSubtitles(method, path, q, body);
+  if (subs) return subs;
   // `?firstrun` in the page address shows the first-run wizard.
   if (method === 'GET' && path === '/auth/setup') return json({ needed: new URLSearchParams(window.location.search).has('firstrun') });
   if (method === 'GET' && path === '/health') return json(mockHealth(q.get('nonce')));

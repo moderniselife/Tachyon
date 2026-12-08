@@ -26,6 +26,10 @@ impl ApiError {
     pub fn not_found(m: &str) -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", m)
     }
+    /// The profile has a PIN: switch with `POST /auth/profile`.
+    pub fn pin_required() -> Self {
+        Self::new(StatusCode::FORBIDDEN, "pin_required", "this profile needs its PIN")
+    }
     pub fn conflict(m: &str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", m)
     }

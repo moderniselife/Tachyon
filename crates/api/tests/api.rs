@@ -566,3 +566,67 @@ async fn play_decides_per_client_profile() {
 fn native_all() -> Value {
     json!({"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["aac", "ac3"], "hdr": true, "subtitles": ["vtt"], "hls": true})
 }
+
+#[tokio::test]
+async fn parental_limits_and_profile_pins() {
+    let mut t = t!();
+    let (shows, show, movie) = t.seed().await;
+    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let adult_token = v["token"].as_str().unwrap().to_owned();
+    let adult = v["profiles"][0]["id"].as_str().unwrap().to_owned();
+    t.token = Some(adult_token.clone());
+    for (id, r) in [(movie.0, "R"), (show.0, "TV-PG")] {
+        sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('contentRating', $2::text) WHERE id = $1").bind(id).bind(r).execute(t.cat.pool()).await.unwrap();
+    }
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users WHERE name = 'joe'").fetch_one(t.cat.pool()).await.unwrap();
+    let kid = t.cat.upsert_profile(tachyon_catalog::UserId(user), "kid").await.unwrap().0.to_string();
+
+    // limit the kid to PG (age 8): the R film disappears, the TV-PG show stays
+    let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": "PG"}))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let as_kid = |path: &str| {
+        Request::builder().uri(format!("/api/v1{path}")).header("authorization", format!("Bearer {adult_token}")).header("x-tachyon-profile", kid.clone()).body(Body::empty()).unwrap()
+    };
+    let res = t.app.clone().oneshot(as_kid("/libraries/2/titles")).await.unwrap();
+    let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["items"].as_array().unwrap().len(), 0, "R film hidden: {body}");
+    let res = t.app.clone().oneshot(as_kid(&format!("/libraries/{}/titles", shows.0))).await.unwrap();
+    let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["items"][0]["title"], "The Office");
+    let res = t.app.clone().oneshot(as_kid(&format!("/titles/{}", movie.0))).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND, "detail hidden too");
+    let res = t.app.clone().oneshot(as_kid("/search?q=matrix")).await.unwrap();
+    let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["items"].as_array().unwrap().len(), 0, "search too");
+    // the adult still sees it
+    assert_eq!(t.get("/libraries/2/titles").await["items"][0]["title"], "The Matrix");
+
+    // a PIN on the adult profile: the kid can't switch to it by header, only with the PIN
+    let (s, _) = t.call("PUT", &format!("/profiles/{adult}/pin"), Some(json!({"pin": "12"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "too short");
+    let (s, _) = t.call("PUT", &format!("/profiles/{adult}/pin"), Some(json!({"pin": "4321"}))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, me) = t.call("GET", "/auth/me", None).await;
+    assert_eq!(me["profiles"][0]["hasPin"], true);
+    assert_eq!(me["profiles"][1]["maxRating"], "PG");
+    let (_, kv) = t.call("POST", "/auth/profile", Some(json!({"profileId": kid}))).await;
+    let kid_token = kv["token"].as_str().unwrap().to_owned();
+    t.token = Some(kid_token.clone());
+    let req = Request::builder().uri("/api/v1/home").header("authorization", format!("Bearer {kid_token}")).header("x-tachyon-profile", adult.clone()).body(Body::empty()).unwrap();
+    let res = t.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let (s, v) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "0000"}))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    let (s, v) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // the kid can't lift their own limit, even on an admin account, or change the adult PIN
+    t.token = Some(kid_token.clone());
+    let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": null}))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = t.call("PUT", &format!("/profiles/{adult}/pin"), Some(json!({"pin": null}))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    t.token = Some(v["token"].as_str().unwrap().to_owned());
+    let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": null}))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "the adult profile can");
+    t.finish().await;
+}

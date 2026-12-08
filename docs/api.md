@@ -611,3 +611,17 @@ to the catalog through the ingester (library "Recordings", kind shows, created w
 | `GET /admin/livetv/channels` | All channels including disabled ones. |
 | `PATCH /admin/livetv/channels/{id}` | `{enabled}`. |
 | `GET /admin/livetv/sessions` | Running live ffmpeg processes: channel, tuner, viewers, method, age. |
+
+## Profiles: PINs and rating limits
+
+- `ProfileDto` has `hasPin` and `maxRating`.
+- `POST /auth/profile` `{profileId, pin?}` → `LoginResponse` with a token bound to that profile. Switch
+  profiles this way: `X-Tachyon-Profile` to a PIN-protected profile other than the token's own answers
+  `403 pin_required`. A wrong PIN is `403` after a one-second delay.
+- `PUT /profiles/{id}/pin` `{pin: "1234" | null, currentPin?}`: 4–8 digits. Changing or clearing an
+  existing PIN needs `currentPin`, unless the caller is an admin on an unrestricted profile.
+- `PUT /profiles/{id}/rating` `{maxRating: "PG" | null}`: only from an unrestricted profile (a limited
+  profile is treated as the child, even on an admin account); admins may set any account's profiles.
+- The limit is the stricter of the user's `permissions.maxRating` and the profile's. A title's rating is
+  its own `contentRating`, else its show's; unrated titles are hidden from limited profiles. Hidden
+  titles are left out of lists, search, home rows and collections, and answer `404` directly.

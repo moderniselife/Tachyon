@@ -194,3 +194,8 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 [data-mode='mobile'] .seasons { margin-top: 0; }
 [data-mode='mobile'] .searchbox-page { max-width: none; }
 [data-mode='mobile'] .auth-card { padding: 28px 22px; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.pin-form { display: flex; flex-direction: column; gap: 16px; align-items: stretch; width: min(320px, 100%); margin: 0 auto; }
+.pin-input { font-size: 28px; letter-spacing: 12px; text-align: center; height: 64px; }
+.pin-actions { display: flex; gap: 12px; justify-content: center; }

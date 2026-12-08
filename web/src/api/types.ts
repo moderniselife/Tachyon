@@ -242,6 +242,10 @@ export interface Profile {
   id: string;
   name: string;
   color?: string | null;
+  /** Switching to it needs its PIN. */
+  hasPin?: boolean;
+  /** Content-rating limit, e.g. "PG". */
+  maxRating?: string | null;
 }
 export interface LoginResponse {
   token: string;

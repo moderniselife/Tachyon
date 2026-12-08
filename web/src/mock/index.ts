@@ -26,6 +26,20 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   let m: RegExpExecArray | null;
 
   if (method === 'GET' && path === '/auth/setup') return json({ needed: false });
+  if (method === 'POST' && path === '/auth/profile') {
+    const b = (body ?? {}) as { profileId?: string; pin?: string };
+    // mock PIN for the 'Joe' profile is 1234
+    if (b.profileId === 'p1' && b.pin !== '1234') return json({ error: { code: 'forbidden', message: 'wrong PIN' } }, 403);
+    return json({
+      token: 'mock-token',
+      user: { id: 'u1', name: 'joe', admin: true },
+      profiles: [
+        { id: 'p1', name: 'Joe', color: '#7C9CFF', hasPin: true },
+        { id: 'p2', name: 'Family', color: '#F0B35A' },
+        { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' },
+      ],
+    });
+  }
   if (method === 'POST' && (path === '/auth/login' || path === '/auth/setup')) {
     const b = (body ?? {}) as { username?: string; password?: string };
     if (!b.username || !b.password) return json({ error: { code: 'bad_request', message: 'Username and password are required' } }, 400);
@@ -33,9 +47,9 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
       token: 'mock-token',
       user: { id: 'u1', name: b.username, admin: true },
       profiles: [
-        { id: 'p1', name: 'Joe', color: '#7C9CFF' },
+        { id: 'p1', name: 'Joe', color: '#7C9CFF', hasPin: true },
         { id: 'p2', name: 'Family', color: '#F0B35A' },
-        { id: 'p3', name: 'Kids', color: '#5EEAD4' },
+        { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' },
       ],
     });
   }

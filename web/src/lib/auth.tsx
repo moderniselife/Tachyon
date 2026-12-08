@@ -13,7 +13,9 @@ interface Auth {
   login: (username: string, password: string) => Promise<LoginResponse>;
   setup: (username: string, password: string) => Promise<LoginResponse>;
   logout: () => void;
-  selectProfile: (id: string) => void;
+  /** Switch profile. The server issues a token bound to it, so a PIN-protected profile can't
+   *  be reached from another profile's session without its PIN. */
+  selectProfile: (id: string, pin?: string) => Promise<void>;
 }
 
 const Ctx = createContext<Auth | null>(null);
@@ -66,8 +68,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setup = useCallback((u: string, p: string) => authenticate('/auth/setup', u, p), [authenticate]);
 
   const selectProfile = useCallback(
-    (id: string) => {
+    async (id: string, pin?: string) => {
+      const res = await api.post<LoginResponse>('/auth/profile', { profileId: id, pin });
+      writeStore(TOKEN_KEY, res.token);
+      writeJson(USER_KEY, res.user);
+      writeJson(PROFILES_KEY, res.profiles);
       writeStore(PROFILE_KEY, id);
+      setToken(res.token);
+      setUser(res.user);
+      setProfiles(res.profiles);
       setProfileId(id);
       qc.clear();
     },

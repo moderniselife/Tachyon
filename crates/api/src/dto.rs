@@ -281,6 +281,12 @@ pub struct UserDto {
 pub struct ProfileDto {
     pub id: String,
     pub name: String,
+    /// Switching to this profile needs its PIN (`POST /auth/profile`).
+    #[serde(default)]
+    pub has_pin: bool,
+    /// Content-rating limit of the profile, e.g. "PG" or "TV-14".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rating: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

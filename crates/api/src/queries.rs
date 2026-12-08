@@ -23,6 +23,8 @@ pub(crate) struct Q<'a> {
     pub allowed: Option<Vec<i64>>,
     /// Badge and stream-tag rules (`badges.rs`).
     pub badges: std::sync::Arc<crate::badges::BadgeConfig>,
+    /// Parental limit as a minimum age (`parental.rs`); None = no limit.
+    pub max_age: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,8 +260,21 @@ impl Q<'_> {
         self.allowed.as_ref().is_none_or(|a| a.contains(&library))
     }
 
-    /// 404 unless the title belongs to a library the caller may see.
+    /// SQL for top-level titles (`t`) allowed by the parental limit ("" without one).
+    pub(crate) fn rating_sql(&self) -> String {
+        match self.max_age {
+            Some(age) => format!(" AND coalesce(tachyon_rating_age(t.metadata->>'contentRating'), 99) <= {age}"),
+            None => String::new(),
+        }
+    }
+
+    /// 404 unless the title belongs to a library the caller may see and fits their rating limit.
     pub async fn check_title(&self, id: TitleId) -> Result<(), ApiError> {
+        if let Some(age) = self.max_age {
+            if crate::parental::filter_ids(self.pool, &[id.0], age).await?.is_empty() {
+                return Err(ApiError::not_found("no such title"));
+            }
+        }
         let Some(allowed) = &self.allowed else { return Ok(()) };
         match crate::admin_queries::title_library(self.pool, id.0).await? {
             Some(Some(lib)) if allowed.contains(&lib) => Ok(()),
@@ -269,9 +284,13 @@ impl Q<'_> {
 
     /// The ids the caller may see, in the given order.
     pub async fn visible(&self, ids: Vec<i64>) -> Result<Vec<i64>, ApiError> {
-        match &self.allowed {
+        let ids = match &self.allowed {
+            None => ids,
+            Some(a) => crate::admin_queries::ids_in_libraries(self.pool, &ids, a).await?,
+        };
+        match self.max_age {
+            Some(age) => crate::parental::filter_ids(self.pool, &ids, age).await,
             None => Ok(ids),
-            Some(a) => crate::admin_queries::ids_in_libraries(self.pool, &ids, a).await,
         }
     }
 
@@ -386,13 +405,14 @@ impl Q<'_> {
             .fetch_optional(self.pool)
             .await?
             .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
-        let profiles: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM profiles WHERE user_id = $1 ORDER BY id")
-            .bind(user)
-            .fetch_all(self.pool)
-            .await?;
+        let profiles: Vec<(i64, String, bool, Option<String>)> =
+            sqlx::query_as("SELECT id, name, pin_hash IS NOT NULL, max_rating FROM profiles WHERE user_id = $1 ORDER BY id")
+                .bind(user)
+                .fetch_all(self.pool)
+                .await?;
         Ok((
             UserDto { id: user.to_string(), name, admin: perms.get("admin").and_then(Value::as_bool).unwrap_or(false) },
-            profiles.into_iter().map(|(id, name)| ProfileDto { id: id.to_string(), name }).collect(),
+            profiles.into_iter().map(|(id, name, has_pin, max_rating)| ProfileDto { id: id.to_string(), name, has_pin, max_rating }).collect(),
         ))
     }
 
@@ -435,9 +455,10 @@ impl Q<'_> {
         }
         let sql = format!(
             "SELECT t.id FROM titles t
-             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {PLAYABLE} {}
+             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {PLAYABLE} {}{}
              ORDER BY {} LIMIT $3 OFFSET $4",
             filter.sql(),
+            self.rating_sql(),
             sort.sql()
         );
         let mut ids: Vec<i64> = sqlx::query_scalar(&sql)
@@ -652,8 +673,9 @@ impl Q<'_> {
         let mut recent_hero: Option<i64> = None;
         for (lib, name) in libs.into_iter().filter(|(id, _)| self.lib_ok(*id)) {
             let ids: Vec<i64> = sqlx::query_scalar(&format!(
-                "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {PLAYABLE}
-                 ORDER BY t.added_at DESC, t.id DESC LIMIT 24"
+                "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {PLAYABLE}{}
+                 ORDER BY t.added_at DESC, t.id DESC LIMIT 24",
+                self.rating_sql()
             ))
             .bind(lib)
             .fetch_all(self.pool)

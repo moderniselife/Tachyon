@@ -16,6 +16,7 @@ mod lists;
 pub mod livetv;
 pub mod logbuf;
 mod queries;
+pub mod parental;
 pub use queries::probed_to_info;
 mod sysinfo;
 
@@ -129,7 +130,7 @@ impl ApiState {
 
     fn q(&self) -> queries::Q<'_> {
         let badges = self.badges.lock().expect("badges lock").1.clone();
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges }
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None }
     }
 
     /// The badge rules, reloaded from the settings when the copy is over 30 seconds old.
@@ -150,7 +151,8 @@ impl ApiState {
     async fn qa(&self, a: &Authed) -> Result<queries::Q<'_>, ApiError> {
         self.badge_config().await;
         let perms = admin_queries::permissions_of(self.catalog.pool(), a.user).await?.ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
-        Ok(queries::Q { allowed: admin::allowed_libraries(&perms), ..self.q() })
+        let max_age = parental::limit_for(self.catalog.pool(), &perms, a.profile.0).await?;
+        Ok(queries::Q { allowed: admin::allowed_libraries(&perms), max_age, ..self.q() })
     }
 }
 
@@ -168,6 +170,7 @@ where
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
+        .merge(parental::router())
         .route("/home", get(home))
         .route("/libraries", get(libraries))
         .route("/libraries/:id/titles", get(library_titles))
@@ -282,6 +285,9 @@ where
             let p: i64 = p.parse().map_err(|_| ApiError::bad_request("bad profile id"))?;
             if !state.q().profile_belongs(p, claims.user).await? {
                 return Err(ApiError::forbidden("not your profile"));
+            }
+            if p != claims.profile && parental::has_pin(state.catalog.pool(), p).await? {
+                return Err(ApiError::pin_required());
             }
             profile = p;
         }

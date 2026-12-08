@@ -53,7 +53,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Jellyfin-compatible API (sign-in, users, libraries, items, images, PlaybackInfo with HLS transcoding, streaming, sessions, UDP discovery); ⬜ verified on each real app
 - ✅ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
 - ✅ Built-in Tautulli: play history, stats, now playing (admin panel)
-- ✅ Invites, per-user library access, profiles; ⬜ PINs, parental rating enforcement
+- ✅ Invites, per-user library access, profiles, profile PINs, parental rating limits (US/AU/UK/EU ratings) in the Tachyon API; ⬜ same limits in the Jellyfin API
 - 🔨 Watchlist, playlists, ratings (done); requests via Seerr and the SchroDrive *arr bridge (to do)
 - ✅ Trickplay thumbnails, intro/credits detection with skip buttons
 - ⬜ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers

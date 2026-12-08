@@ -176,7 +176,22 @@ impl Indexer {
         }
     }
 
+    /// Wait until the source has at least half its connections free, so plays never queue
+    /// behind indexing. Work for something being played right now doesn't wait.
+    async fn wait_for_headroom(&self, job: &Job) {
+        if job.prio == Priority::Now {
+            return;
+        }
+        let Some(src) = self.app.sources.get(&job.source).cloned() else { return };
+        let want = src.config().max_connections.div_ceil(2);
+        let started = Instant::now();
+        while src.free_connections() < want && started.elapsed() < Duration::from_secs(600) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
     async fn run(&self, job: &Job) {
+        self.wait_for_headroom(job).await;
         let key = IndexCache::key(&job.source, &job.path);
         if self.app.cache.contains(&job.source, &job.path).await {
             let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;

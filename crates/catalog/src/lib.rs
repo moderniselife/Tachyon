@@ -1,0 +1,15 @@
+//! Postgres catalog for Tachyon: sources, files, titles, streams, index entries, watch
+//! state and the ingest event queue. See the crate README for the schema and scaling notes.
+//!
+//! All queries use the runtime `sqlx::query` API, so building needs no database.
+
+mod catalog;
+mod error;
+mod model;
+
+pub use catalog::Catalog;
+pub use error::{Error, Result};
+pub use model::*;
+
+/// The embedded migrations, in `migrations/`.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

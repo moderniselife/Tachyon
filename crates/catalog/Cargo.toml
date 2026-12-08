@@ -16,4 +16,6 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros", "json", "chrono"] }
 
 [dev-dependencies]
+sha2.workspace = true
+hex = "0.4"
 tokio = { workspace = true, features = ["full"] }

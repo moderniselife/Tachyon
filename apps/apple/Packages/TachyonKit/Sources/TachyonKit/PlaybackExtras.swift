@@ -67,6 +67,12 @@ public struct TrickplayTile: Equatable, Sendable {
     public let sheet: Int
     public let column: Int
     public let row: Int
+
+    public init(sheet: Int, column: Int, row: Int) {
+        self.sheet = sheet
+        self.column = column
+        self.row = row
+    }
 }
 
 public struct TrickplayManifest: Decodable, Hashable, Sendable {
@@ -101,6 +107,12 @@ public struct VTTCue: Equatable, Sendable {
     public let startMs: Int
     public let endMs: Int
     public let text: String
+
+    public init(startMs: Int, endMs: Int, text: String) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.text = text
+    }
 }
 
 public enum WebVTT {

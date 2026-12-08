@@ -7,9 +7,11 @@ mod catalog;
 mod error;
 mod ingest;
 mod media;
+mod merge;
 mod model;
 mod quality;
 
+pub use merge::merge_titles;
 pub use catalog::{sort_name_of, Catalog};
 pub use error::{Error, Result};
 pub use ingest::TopLevelRow;

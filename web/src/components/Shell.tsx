@@ -6,7 +6,7 @@ import { useRequestsStatus } from '../api/requests';
 import type { Library } from '../api/types';
 import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
-import { clockTime, fmtBytes, fmtSeconds } from '../lib/format';
+import { clockTime, fmtBytes } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
 import { IconBook, IconFilm, IconHome, IconImage, IconMusic, IconRadio, IconSearch, IconTv, IconGrid, Logo } from './Icons';
 import { MiniPlayer } from './MiniPlayer';
@@ -78,20 +78,15 @@ function SearchBox({ placeholder }: { placeholder: string }) {
 
 function StatusCard() {
   const { data: s } = useStatus();
-  if (!s) return <div className="health" aria-hidden="true"><Skel style={{ height: 14, width: '60%' }} /><Skel style={{ height: 12 }} /><Skel style={{ height: 6 }} /><Skel style={{ height: 12, width: '80%' }} /></div>;
-  const hasBytes = s.indexedBytes != null && s.totalBytes > 0;
-  const hasFiles = s.indexedFiles != null && !!s.totalFiles;
-  const pct = hasBytes ? Math.min(100, (s.indexedBytes! / s.totalBytes) * 100) : hasFiles ? Math.min(100, (s.indexedFiles! / s.totalFiles!) * 100) : 0;
+  if (!s) return <div className="health" aria-hidden="true"><Skel style={{ height: 14, width: '60%' }} /><Skel style={{ height: 12 }} /><Skel style={{ height: 12, width: '80%' }} /></div>;
   const online = s.sources.filter((x) => x.online).length;
+  // Viewers see the library and whether it is reachable. Index building (instant-start data) is
+  // server housekeeping and lives on the admin dashboard.
   return (
     <div className="health">
-      <strong>Library health</strong>
-      <span>{hasBytes ? `Indexed ${fmtBytes(s.indexedBytes!)} of ${fmtBytes(s.totalBytes)}` : hasFiles ? `Indexed ${s.indexedFiles!.toLocaleString('en-US')} of ${s.totalFiles!.toLocaleString('en-US')} files` : `${fmtBytes(s.totalBytes)} on sources`}</span>
-      <div className="health-bar" role="progressbar" aria-label="Indexed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}><i style={{ width: `${pct}%` }} /></div>
-      <span>
-        {online === s.sources.length ? `${online} sources online` : `${online} of ${s.sources.length} sources online`}
-        {s.medianStartMs != null && ` · median start ${fmtSeconds(s.medianStartMs)}`}
-      </span>
+      <strong>Library</strong>
+      <span>{s.totalFiles ? `${s.totalFiles.toLocaleString('en-US')} files · ${fmtBytes(s.totalBytes)}` : `${fmtBytes(s.totalBytes)} on sources`}</span>
+      <span className={online === s.sources.length ? '' : 'health-warn'}>{online === s.sources.length ? `${online} sources online` : `${online} of ${s.sources.length} sources online`}</span>
     </div>
   );
 }

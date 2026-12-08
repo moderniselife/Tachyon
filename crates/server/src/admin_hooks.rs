@@ -260,7 +260,11 @@ pub async fn probe(cfg: &SourceConfig) -> ProbeResult {
         method: method.into(),
         checked_at,
     };
-    let grade = |ms: u128| if ms > 1500 { "degraded" } else { "healthy" };
+    // A local folder answering slowly means a struggling disk or mount; a remote WebDAV root
+    // (a debrid bridge listing thousands of torrents, a cloud host) normally takes seconds.
+    // Degraded is for real trouble: errors, throttling, or a root that barely answers.
+    let slow_ms: u128 = if cfg.kind == SourceKind::Local { 1500 } else { 6000 };
+    let grade = move |ms: u128| if ms > slow_ms { "degraded" } else { "healthy" };
     match cfg.kind {
         SourceKind::Local => {
             let Some(root) = cfg.root.clone() else { return done(false, "down", None, Some("no root folder configured".into()), "stat") };

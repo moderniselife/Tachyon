@@ -157,7 +157,7 @@ function NowPlayingCard({ d }: { d: DashboardData }) {
   );
 }
 
-function Recent({ d }: { d: DashboardData }) {
+function RecentPlays({ d }: { d: DashboardData }) {
   return (
     <>
       <Card title="Recent plays" className="ad-span-2" actions={<Link to="/admin/activity" className="ad-link focusable">Activity</Link>}>
@@ -174,6 +174,13 @@ function Recent({ d }: { d: DashboardData }) {
           </ul>
         )}
       </Card>
+    </>
+  );
+}
+
+function RecentlyAdded({ d }: { d: DashboardData }) {
+  return (
+    <>
       <Card title="Recently added">
         {d.recentAdditions.length === 0 ? (
           <Empty>Nothing has been added yet.</Empty>
@@ -204,19 +211,27 @@ export default function Dashboard() {
           const sourceTone: Tone = d.sources.some((s) => s.health === 'down') ? 'bad' : d.sources.some((s) => s.health === 'degraded') ? 'warn' : 'ok';
           const up = d.sources.filter((s) => s.health === 'healthy').length;
           return (
-            <div className="ad-grid">
-              <div className="ad-stats ad-span-3">
+            // Two independent columns, not a grid of rows: a short card never leaves a hole beside a tall one.
+            <div className="ad-dash">
+              <div className="ad-stats">
                 <Stat label="Now playing" value={d.nowPlaying.length} hint={d.nowPlaying.length ? `${d.nowPlaying.filter((s) => s.method !== 'direct').length} transcoding or remuxing` : 'idle'} tone={d.nowPlaying.length ? 'accent' : undefined} />
                 <Stat label="Titles" value={fmtCount(d.totals.titles)} hint={`${fmtCount(d.totals.files)} files`} />
                 <Stat label="Library size" value={fmtBytes(d.totals.bytes, 1)} hint={`${d.libraries.length} ${d.libraries.length === 1 ? 'library' : 'libraries'}`} />
                 <Stat label="Sources" value={`${up} of ${d.sources.length}`} hint="healthy" tone={d.sources.length ? sourceTone : undefined} />
               </div>
-              <NowPlayingCard d={d} />
-              <Sources d={d} />
-              <System d={d} />
-              <Indexer d={d} />
-              <Libraries d={d} />
-              <Recent d={d} />
+              <div className="ad-dash-cols">
+                <div className="ad-dash-col">
+                  <NowPlayingCard d={d} />
+                  <System d={d} />
+                  <Libraries d={d} />
+                  <RecentPlays d={d} />
+                </div>
+                <div className="ad-dash-col">
+                  <Sources d={d} />
+                  <Indexer d={d} />
+                  <RecentlyAdded d={d} />
+                </div>
+              </div>
             </div>
           );
         }}

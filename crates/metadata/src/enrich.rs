@@ -76,6 +76,22 @@ pub fn pick_match_scored<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32
     Some((best, confidence))
 }
 
+/// For a show whose folder year is a later season's year: an exact-name show that first aired
+/// in or before that year, the most popular one. Less sure than a year match.
+pub fn pick_running_show<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32>) -> Option<(&'a SearchHit, f64)> {
+    let want = normalize_title(name);
+    let y = year?;
+    if want.is_empty() {
+        return None;
+    }
+    let mut cands: Vec<&SearchHit> = hits.iter().filter(|h| h.names().iter().any(|n| normalize_title(n) == want)).filter(|h| h.year().is_some_and(|hy| hy <= y)).collect();
+    cands.sort_by(|a, b| b.popularity.total_cmp(&a.popularity));
+    let best = *cands.first()?;
+    // A rival nearly as popular makes it a guess.
+    let confidence = if cands.get(1).is_some_and(|c| c.popularity * 2.0 > best.popularity) { 0.5 } else { REVIEW_THRESHOLD };
+    Some((best, confidence))
+}
+
 /// One TMDB search result offered in the fix-match dialog.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -324,6 +340,59 @@ impl Enricher {
         .await
     }
 
+    /// The title an automatic match should merge into: another title of the same kind that
+    /// already is this TMDB film or show, in the same library. Never a title split out by hand
+    /// (or this one, if it was), nor one whose match an admin chose and this one contradicts.
+    async fn merge_target(&self, id: i64, kind: &str, tmdb_id: i64) -> Result<Option<i64>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT o.id FROM titles o JOIN titles t ON t.id = $1
+             WHERE o.kind = $2 AND o.tmdb_id = $3 AND o.id <> t.id
+               AND o.library_id IS NOT DISTINCT FROM t.library_id
+               AND coalesce(o.match_key, '') NOT LIKE 'split:%' AND coalesce(t.match_key, '') NOT LIKE 'split:%'
+               AND NOT ('tmdbId' = ANY(t.locked_fields))
+             LIMIT 1",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(tmdb_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Titles an earlier pass matched to a TMDB id another title already had (it only flagged
+    /// them, as `tmdbDuplicateOf`): merge them now, under the same rules as a fresh match.
+    pub async fn merge_flagged_duplicates(&self, limit: i64) -> Result<usize, EnrichError> {
+        let rows: Vec<(i64, String, i64)> = sqlx::query_as(
+            "SELECT id, kind, (metadata->>'tmdbId')::bigint FROM titles
+             WHERE kind IN ('movie', 'show') AND tmdb_id IS NULL AND metadata ? 'tmdbDuplicateOf' AND metadata->>'tmdbId' ~ '^[0-9]+$'
+               AND coalesce((metadata->>'matchConfidence')::float, 1) >= $2
+             LIMIT $1",
+        )
+        .bind(limit)
+        .bind(REVIEW_THRESHOLD)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut n = 0;
+        for (id, kind, tmdb_id) in rows {
+            match self.merge_target(id, &kind, tmdb_id).await? {
+                Some(into) => {
+                    let mut tx = self.pool.begin().await?;
+                    tachyon_catalog::merge_titles(&mut tx, id, into).await?;
+                    tx.commit().await?;
+                    n += 1;
+                }
+                // Nothing to merge into after all (a split, another library): stop flagging it.
+                None => {
+                    sqlx::query("UPDATE titles SET metadata = metadata - 'tmdbDuplicateOf' || '{\"mergeSkipped\": true}'::jsonb WHERE id = $1").bind(id).execute(&self.pool).await?;
+                }
+            }
+        }
+        if n > 0 {
+            tracing::info!("merged {n} titles into the titles that already had their TMDB match");
+        }
+        Ok(n)
+    }
+
     pub async fn enrich_title(&self, id: i64) -> Result<Outcome, EnrichError> {
         let Some(t) = sqlx::query_as::<_, TitleRow>("SELECT id, kind, name, year, tmdb_id, metadata, locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await? else {
             return Ok(Outcome::Skipped);
@@ -347,6 +416,17 @@ impl Enricher {
                 }
             },
         };
+        if let Some(confidence) = found_by_search {
+            if confidence >= REVIEW_THRESHOLD {
+                if let Some(into) = self.merge_target(t.id, &t.kind, tmdb_id).await? {
+                    let mut tx = self.pool.begin().await?;
+                    tachyon_catalog::merge_titles(&mut tx, t.id, into).await?;
+                    tx.commit().await?;
+                    tracing::info!("{} {} \"{}\" is tmdb {tmdb_id}, which {} {into} already is: merged into it", t.kind, t.id, t.name, t.kind);
+                    return Ok(Outcome::Matched { tmdb_id });
+                }
+            }
+        }
         let details = match if is_show { self.tmdb.tv(tmdb_id).await } else { self.tmdb.movie(tmdb_id).await } {
             Ok(d) => d,
             // A stale or wrong id (e.g. from Plex): remember that, so we do not retry forever.
@@ -473,7 +553,13 @@ impl Enricher {
                 return Ok(Some((h.id, c)));
             }
         }
-        Ok(pick_match_scored(&search(None).await?, &t.name, t.year).map(|(h, c)| (h.id, c)))
+        let any_year = search(None).await?;
+        if let Some((h, c)) = pick_match_scored(&any_year, &t.name, t.year) {
+            return Ok(Some((h.id, c)));
+        }
+        // A show filed by year ("Running Man (2022)", "Running Man (2023)" …) is one show that
+        // began earlier: take the show of that name that was already running by then.
+        Ok(if is_show { pick_running_show(&any_year, &t.name, t.year) } else { None }.map(|(h, c)| (h.id, c)))
     }
 
     pub(crate) async fn fetch_art(&self, size: &str, path: &str) -> Option<String> {

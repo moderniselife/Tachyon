@@ -15,7 +15,7 @@
 .ad-back { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; color: var(--muted); font-size: 14px; }
 .ad-back:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
 
-.ad-main { flex: 1; min-width: 0; padding: 32px var(--gutter, 40px) 64px; max-width: 1360px; display: flex; flex-direction: column; gap: 24px; }
+.ad-main { flex: 1; min-width: 0; padding: 32px var(--gutter, 40px) 64px; max-width: 2000px; display: flex; flex-direction: column; gap: 24px; }
 .ad-main:focus { outline: none; }
 
 /* ---- headings ------------------------------------------------------------------------------ */
@@ -28,6 +28,11 @@
 .ad-count { color: var(--muted); font-size: 14px; }
 
 /* ---- cards and grid ------------------------------------------------------------------------ */
+.ad-dash { display: flex; flex-direction: column; gap: 20px; }
+.ad-dash-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
+.ad-dash-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+@media (min-width: 2100px) { .ad-dash-cols { grid-template-columns: minmax(0, 2fr) minmax(380px, 1fr); } }
+@media (max-width: 1000px) { .ad-dash-cols { grid-template-columns: minmax(0, 1fr); } }
 .ad-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
 .ad-span-1 { grid-column: span 1; }
 .ad-span-2 { grid-column: span 2; }

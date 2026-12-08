@@ -18,8 +18,9 @@
 .side-name { display: flex; align-items: center; gap: 10px; }
 .side-name svg { opacity: 0.8; }
 .side-count { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.health { margin-top: auto; padding: 14px; border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted); min-height: 118px; }
+.health { margin-top: auto; padding: 14px; border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted); }
 .health strong { color: var(--text); font-size: 14px; font-weight: 600; }
+.health .health-warn { color: #ffc46b; }
 .health-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .health-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.6s var(--ease); }
 

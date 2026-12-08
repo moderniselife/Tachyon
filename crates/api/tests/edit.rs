@@ -753,3 +753,41 @@ async fn native_requests_search_tmdb_and_send_releases_without_seerr() {
     assert_eq!(cfg["indexer"]["hasKey"], true);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn automatic_matches_merge_titles_that_are_the_same_film_or_show() {
+    let Some(t) = T::new(true).await else { return };
+    let e = t.enricher.clone().unwrap();
+    let src = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+    // The same film in two folders whose years disagree by one: two titles until matched.
+    let a = t.movie("The Matrix", 1999).await;
+    let b = t.movie("The Matrix", 2000).await;
+    add_file(&t, src, "movies/The Matrix (1999)/m.mkv", a, json!({})).await;
+    let fb = add_file(&t, src, "movies/The Matrix (2000)/m.remux.mkv", b, json!({})).await;
+    let p = t.profile().await;
+    watch(&t, p, b, 60_000, false, 1).await;
+    e.enrich_title(a).await.unwrap();
+    e.enrich_title(b).await.unwrap();
+    let gone: Option<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE id = $1").bind(b).fetch_optional(t.cat.pool()).await.unwrap();
+    assert!(gone.is_none(), "merged into the matched one");
+    let owner: i64 = sqlx::query_scalar("SELECT title_id FROM files WHERE id = $1").bind(fb.0).fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(owner, a, "its file is a version of the matched title now");
+    let pos: i64 = sqlx::query_scalar("SELECT position_ms FROM watch_state WHERE title_id = $1").bind(a).fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(pos, 60_000, "watch state came along");
+
+    // A show filed by year: "One Piece (2005)" is the One Piece that began in 1999.
+    let show = t.cat.upsert_show(&NewTitle { year: Some(1999), ..NewTitle::new("One Piece") }).await.unwrap();
+    let later = t.cat.upsert_show(&NewTitle { year: Some(2005), ..NewTitle::new("One Piece") }).await.unwrap();
+    e.enrich_title(show.0).await.unwrap();
+    e.enrich_title(later.0).await.unwrap();
+    let left: Vec<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'show' ORDER BY id").fetch_all(t.cat.pool()).await.unwrap();
+    assert_eq!(left, [show.0], "the year folder joined the show");
+
+    // A split-out version stays split.
+    let c = t.movie("The Matrix", 1998).await;
+    sqlx::query("UPDATE titles SET match_key = 'split:1' WHERE id = $1").bind(c).execute(t.cat.pool()).await.unwrap();
+    e.enrich_title(c).await.unwrap();
+    let still: Option<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE id = $1").bind(c).fetch_optional(t.cat.pool()).await.unwrap();
+    assert_eq!(still, Some(c));
+    t.finish().await;
+}

@@ -86,6 +86,9 @@ pub async fn run_forever(e: Enricher, pool: PgPool, progress: Arc<Progress>, cfg
         if let Err(err) = progress.refresh(&pool).await {
             tracing::warn!("metadata progress: {err}");
         }
+        if let Err(err) = e.merge_flagged_duplicates(200).await {
+            tracing::warn!("metadata duplicate merge: {err}");
+        }
         // People, ratings, logos and anime numbering: after titles, in small steps.
         let extra = match e.run_extras(cfg.batch).await {
             Ok(x) => x,

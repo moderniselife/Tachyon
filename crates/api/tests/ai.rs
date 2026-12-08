@@ -765,3 +765,17 @@ async fn ai_track_is_only_offered_when_the_viewer_lacks_their_language() {
     assert_eq!(track["language"], "jpn", "labelled with the spoken language");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn setting_up_a_model_switches_its_features_on() {
+    let t = t!();
+    let (base, _) = mock(|_| "ok".into()).await;
+    // Only the model, as an admin does on the AI page: the features it powers come on.
+    t.ok("PUT", "/admin/ai/config", Some(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "sk-X"}}))).await;
+    let f = t.ok("GET", "/admin/ai/config", None).await["config"]["features"].clone();
+    assert_eq!(f, json!({"organise": true, "search": true, "recap": true, "translation": true, "subtitles": false}), "{f}");
+    // Switched off later, they stay off when the model is saved again.
+    t.ok("PUT", "/admin/ai/config", Some(json!({"features": {"recap": false}}))).await;
+    t.ok("PUT", "/admin/ai/config", Some(json!({"llm": {"model": "m2"}}))).await;
+    assert_eq!(t.ok("GET", "/admin/ai/config", None).await["config"]["features"]["recap"], false);
+}

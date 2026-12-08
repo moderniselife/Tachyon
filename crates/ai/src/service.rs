@@ -73,7 +73,15 @@ impl AiService {
     /// Validate and save an admin's update, and apply it.
     pub async fn update(&self, body: &Value) -> std::result::Result<(), UpdateError> {
         let stored = self.stored().await;
-        let next = apply_update(stored.as_ref(), body).map_err(UpdateError::Invalid)?;
+        let mut next = apply_update(stored.as_ref(), body).map_err(UpdateError::Invalid)?;
+        // Setting up a language model for the first time switches on what it powers (an admin
+        // who just entered a key expects it to do something); later saves leave the switches be.
+        let was = Settings::build(&self.file, stored.as_ref());
+        let now = Settings::build(&self.file, Some(&next));
+        if !was.llm_configured() && now.llm_configured() && body.get("features").is_none() {
+            let on = serde_json::json!({ "features": { "organise": true, "search": true, "recap": true, "translation": true } });
+            next = apply_update(Some(&next), &on).map_err(UpdateError::Invalid)?;
+        }
         sqlx::query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()")
             .bind(SETTING_KEY)
             .bind(&next)

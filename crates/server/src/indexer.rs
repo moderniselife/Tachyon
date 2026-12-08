@@ -63,6 +63,8 @@ pub struct Indexer {
     seq: AtomicU64,
     built: AtomicU64,
     failures: AtomicU64,
+    /// Builds put back because the source answered 429.
+    throttled: AtomicU64,
     started: Instant,
 }
 
@@ -87,6 +89,7 @@ impl Indexer {
             seq: AtomicU64::new(0),
             built: AtomicU64::new(0),
             failures: AtomicU64::new(0),
+            throttled: AtomicU64::new(0),
             started: Instant::now(),
         })
     }
@@ -171,8 +174,12 @@ impl Indexer {
                 let _ = tokio::time::timeout(Duration::from_secs(30), self.notify.notified()).await;
                 continue;
             };
-            self.run(&job).await;
+            let retry = self.run(&job).await;
             self.q.lock().unwrap().running.remove(&job.file);
+            if retry {
+                // The source said "too many requests": not this file's fault. Try it again later.
+                self.push(job.prio, job.file, &job.source, &job.path);
+            }
         }
     }
 
@@ -185,17 +192,19 @@ impl Indexer {
         let Some(src) = self.app.sources.get(&job.source).cloned() else { return };
         let want = src.config().max_connections.div_ceil(2);
         let started = Instant::now();
-        while src.free_connections() < want && started.elapsed() < Duration::from_secs(600) {
+        // Also while the source is rate-limiting us: its limit is shared with playback.
+        while (src.free_connections() < want || src.health().backing_off_ms > 0) && started.elapsed() < Duration::from_secs(600) {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
 
-    async fn run(&self, job: &Job) {
+    /// Builds one index. True: the source was throttling, so the job should be queued again.
+    async fn run(&self, job: &Job) -> bool {
         self.wait_for_headroom(job).await;
         let key = IndexCache::key(&job.source, &job.path);
         if self.app.cache.contains(&job.source, &job.path).await {
             let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;
-            return;
+            return false;
         }
         match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, None)).await {
             Ok(Ok(r)) => {
@@ -209,9 +218,20 @@ impl Indexer {
                 }
                 tracing::debug!(prio = ?job.prio, path = %job.path, ms = r.ms, "indexed");
             }
-            Ok(Err(e)) => self.fail(job, &e.to_string()),
+            Ok(Err(e)) => {
+                let why = e.to_string();
+                if why.contains("429") || why.contains("Too Many Requests") {
+                    self.throttled.fetch_add(1, Relaxed);
+                    tracing::debug!(source = %job.source, path = %job.path, "index throttled; will retry");
+                    // give the source room before this worker asks it for anything else
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    return true;
+                }
+                self.fail(job, &why)
+            }
             Err(_) => self.fail(job, "timed out"),
         }
+        false
     }
 
     fn fail(&self, job: &Job, why: &str) {

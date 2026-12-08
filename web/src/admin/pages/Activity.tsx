@@ -92,9 +92,14 @@ export default function Activity() {
                   data={s.perDay.map((d) => ({ key: d.day, label: fmtDay(d.day), value: d.plays, title: `${fmtDay(d.day, 'long')}: ${d.plays} ${d.plays === 1 ? 'play' : 'plays'}, ${fmtWatch(d.minutes)}` }))}
                 />
               </Card>
-              <Card title="Top titles" className="ad-span-2">
+              <div className="ad-dash-cols ad-span-3">
+              <div className="ad-dash-col">
+              <Card title="Top titles">
                 {s.topTitles.length ? <HBars items={s.topTitles.map((t) => ({ key: t.title, label: t.title, value: t.plays, sub: `${t.users} ${t.users === 1 ? 'viewer' : 'viewers'}` }))} format={(n) => `${n} ${n === 1 ? 'play' : 'plays'}`} /> : <Empty>No plays in this period.</Empty>}
               </Card>
+              <Card title="Per user" pad={false}><Users rows={s.perUser} /></Card>
+              </div>
+              <div className="ad-dash-col">
               <Card title="Delivery">
                 {s.byMethod.length ? (
                   <Donut ariaLabel="Plays by delivery method" slices={s.byMethod.map((m) => ({ key: m.method, label: methodLabel(m.method), value: m.plays, color: METHOD_COLOR[m.method] ?? '#94A3B8' }))} centre={<><strong>{fmtCount(s.totals.plays)}</strong><span>plays</span></>} />
@@ -102,10 +107,11 @@ export default function Activity() {
                   <Empty>No plays in this period.</Empty>
                 )}
               </Card>
-              <Card title="Per user" className="ad-span-2" pad={false}><Users rows={s.perUser} /></Card>
               <Card title="Clients">
                 {s.byClient.length ? <HBars color={SERIES[1]} items={s.byClient.map((c) => ({ key: c.client, label: c.client, value: c.plays }))} /> : <Empty>No plays in this period.</Empty>}
               </Card>
+              </div>
+              </div>
             </>
           )}
         </Async>

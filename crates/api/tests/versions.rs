@@ -233,3 +233,25 @@ async fn duplicate_report_lists_redundant_copies_per_edition_and_is_admin_only()
     assert_eq!(st, StatusCode::FORBIDDEN);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn a_chosen_edition_is_remembered_per_profile() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let path = format!("/titles/{}/play", s.movie.0);
+    // Picking the Director's Cut once makes it the default for this title...
+    let (_, p) = t.call("POST", &path, Some(json!({"fileId": s.cut.0}))).await;
+    assert_eq!(p["fileId"], s.cut.0.to_string());
+    let (_, p) = t.call("POST", &path, None).await;
+    assert_eq!(p["fileId"], s.cut.0.to_string(), "remembered: {p}");
+    // ...until a standard-cut version is picked, which brings back the best standard copy.
+    let (_, _) = t.call("POST", &path, Some(json!({"fileId": s.low.0}))).await;
+    let (_, p) = t.call("POST", &path, None).await;
+    assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
+    // A remembered edition whose only copy is on a down source doesn't block playback.
+    t.call("POST", &path, Some(json!({"fileId": s.cut.0}))).await;
+    sqlx::query("UPDATE sources SET health = 'down' WHERE name = 'near'").execute(t.cat.pool()).await.unwrap();
+    let (_, p) = t.call("POST", &path, None).await;
+    assert_eq!(p["fileId"], s.far.0.to_string(), "{p}");
+    t.finish().await;
+}

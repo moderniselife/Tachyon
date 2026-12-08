@@ -28,7 +28,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Every free source: TVDB, OMDb (IMDb/RT/Metacritic ratings), fanart.tv (logos, clearart, banners), AniList/AniDB/Kitsu (anime absolute numbering), Trakt, Wikidata, MusicBrainz/Cover Art Archive, Open Library
 - ⬜ Locked fields, NFO import, manual edit
 - ⬜ Auto-analysis like Plex/Silo, but in parallel: probe streams/chapters, loudness, intro/credits fingerprints, thumbnails, without ever blocking Play
-- ⬜ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ⬜ remembered preferred edition per profile, confidence-scored matching with a review queue, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files
+- ⬜ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ✅ remembered preferred edition per profile, confidence-scored matching with a review queue, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files
 - ✅ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable
 
 ## Phase 3 — Streaming and transcoding 🔨

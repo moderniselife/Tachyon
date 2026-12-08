@@ -802,7 +802,7 @@ impl Q<'_> {
     ) -> Result<PlaySession, ApiError> {
         use tachyon_playback::Method;
         let versions = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).unwrap_or_default();
-        let chosen = self.choose_version(&versions, req.as_ref()).await?;
+        let chosen = self.choose_version(&versions, req.as_ref(), profile, target).await?;
         let file = &BestFile { title_id: target.0, file_id: chosen.file_id, path: chosen.path.clone(), source: chosen.source.clone(), duration_ms: chosen.duration_ms, container: chosen.container.clone() };
         let mut cards = self.cards(&[target.0], profile).await?;
         let title = cards.pop().ok_or_else(|| ApiError::not_found("no such title"))?;
@@ -945,13 +945,52 @@ impl Q<'_> {
 
     /// The version to play: the one asked for (`fileId`), else healthy source, then one the
     /// client's profile direct-plays, then score, then size.
-    async fn choose_version<'v>(&self, versions: &'v [tachyon_catalog::Version], req: Option<&tachyon_playback::PlayRequest>) -> Result<&'v tachyon_catalog::Version, ApiError> {
-        if versions.is_empty() {
+    async fn choose_version<'v>(
+        &self,
+        all: &'v [tachyon_catalog::Version],
+        req: Option<&tachyon_playback::PlayRequest>,
+        who: ProfileId,
+        title: TitleId,
+    ) -> Result<&'v tachyon_catalog::Version, ApiError> {
+        if all.is_empty() {
             return Err(ApiError::not_found("no available file"));
         }
+        let edition_of = |v: &tachyon_catalog::Version| v.edition.clone().unwrap_or_default();
+        let several_editions = all.iter().any(|v| edition_of(v) != edition_of(&all[0]));
         if let Some(id) = req.and_then(|r| r.file_id) {
-            return versions.iter().find(|v| v.file_id == id).ok_or_else(|| ApiError::not_found("no such version of this title"));
+            let v = all.iter().find(|v| v.file_id == id).ok_or_else(|| ApiError::not_found("no such version of this title"))?;
+            // Remember the edition for next time (only meaningful when there is a choice).
+            if several_editions {
+                sqlx::query(
+                    "INSERT INTO profile_editions (profile_id, title_id, edition) VALUES ($1, $2, $3)
+                     ON CONFLICT (profile_id, title_id) DO UPDATE SET edition = $3, chosen_at = now()",
+                )
+                .bind(who.0)
+                .bind(title.0)
+                .bind(edition_of(v))
+                .execute(self.pool)
+                .await?;
+            }
+            return Ok(v);
         }
+        // The profile's remembered edition, when this title still has it.
+        let mut pool_of: Vec<&tachyon_catalog::Version> = all.iter().collect();
+        if several_editions {
+            let pref: Option<String> = sqlx::query_scalar("SELECT edition FROM profile_editions WHERE profile_id = $1 AND title_id = $2")
+                .bind(who.0)
+                .bind(title.0)
+                .fetch_optional(self.pool)
+                .await?;
+            if let Some(e) = pref {
+                let same: Vec<&tachyon_catalog::Version> = all.iter().filter(|v| edition_of(v) == e).collect();
+                // ...unless every copy of it is on a source that is down.
+                if same.iter().any(|v| !v.source_down) {
+                    pool_of = same;
+                }
+            }
+        }
+        let owned: Vec<tachyon_catalog::Version> = pool_of.iter().map(|v| (*v).clone()).collect();
+        let versions = &owned[..];
         let profile = req.and_then(|r| r.profile.as_ref());
         let mut direct: HashMap<i64, bool> = HashMap::new();
         if let (Some(profile), true) = (profile, versions.len() > 1) {
@@ -966,7 +1005,8 @@ impl Q<'_> {
                 direct.insert(v.file_id, ok);
             }
         }
-        Ok(tachyon_catalog::pick(versions, |v| direct.get(&v.file_id).copied().unwrap_or(true)).expect("not empty"))
+        let picked = tachyon_catalog::pick(versions, |v| direct.get(&v.file_id).copied().unwrap_or(true)).expect("not empty");
+        Ok(all.iter().find(|v| v.file_id == picked.file_id).expect("picked from these"))
     }
 
     async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {

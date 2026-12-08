@@ -314,7 +314,7 @@ API and every "ready" or "tags" lookup use the same order):
 4. the bigger file.
 
 `POST /titles/{id}/play` with `fileId` plays exactly that version (`404` when it is not an available
-file of that title, `400` for a non-numeric id).
+file of that title, `400` for a non-numeric id). Choosing a version of another edition remembers that edition for the profile and title; later plays without `fileId` pick the best copy of it (unless every copy of it is on a source that is down).
 
 ```ts
 interface Version {

@@ -256,6 +256,8 @@ struct App {
     open: Mutex<HashMap<(String, String), Arc<OpenFile>>>,
     indexing: Mutex<std::collections::HashSet<(String, String)>>,
     hooks: std::sync::OnceLock<Arc<api::Hooks>>,
+    /// The catalog, when configured: used to find identical copies for failover.
+    catalog: std::sync::OnceLock<tachyon_catalog::Catalog>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -392,6 +394,26 @@ impl App {
         });
     }
 
+    /// Other copies of the same title with the same size (the same release on another
+    /// provider), healthiest source first.
+    async fn identical_copies(&self, source: &str, path: &str) -> Vec<(String, String)> {
+        let Some(cat) = self.catalog.get() else { return vec![] };
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT s2.name, f2.path FROM files f JOIN sources s ON s.id = f.source_id
+             JOIN files f2 ON f2.title_id = f.title_id AND f2.size = f.size AND f2.id <> f.id AND f2.state = 'available'
+             JOIN sources s2 ON s2.id = f2.source_id
+             WHERE s.name = $1 AND f.path = $2 AND f.title_id IS NOT NULL",
+        )
+        .bind(source)
+        .bind(path.trim_start_matches('/'))
+        .fetch_all(cat.pool())
+        .await
+        .unwrap_or_default();
+        let mut rows: Vec<(String, String)> = rows.into_iter().filter(|(s, _)| self.sources.contains_key(s)).collect();
+        rows.sort_by_key(|(s, _)| self.sources.get(s).map(|src| src.health().state as u8).unwrap_or(9));
+        rows
+    }
+
     /// Drops files nobody has read for five minutes.
     fn sweep(&self) {
         let cutoff = Duration::from_secs(300);
@@ -412,6 +434,7 @@ impl From<SourceError> for AppError {
         match e {
             SourceError::NotFound(_) => Self(StatusCode::NOT_FOUND, e.to_string()),
             SourceError::BadPath(_) => Self(StatusCode::BAD_REQUEST, e.to_string()),
+            SourceError::CircuitOpen(_) => Self(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
             _ => Self(StatusCode::BAD_GATEWAY, e.to_string()),
         }
     }
@@ -465,7 +488,26 @@ async fn stream(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let t0 = Instant::now();
-    let file = app.open(&source, &path).await?;
+    let file = match app.open(&source, &path).await {
+        Ok(f) => f,
+        // The source is failing: an identical copy (same title, same size) on another source
+        // has the same bytes, so the client can't tell the difference.
+        Err(e) if e.0 == StatusCode::BAD_GATEWAY || e.0 == StatusCode::SERVICE_UNAVAILABLE => {
+            let mut found = None;
+            for (alt_source, alt_path) in app.identical_copies(&source, &path).await {
+                match app.open(&alt_source, &alt_path).await {
+                    Ok(f) => {
+                        tracing::warn!(%source, %path, to = %alt_source, "source failing; serving an identical copy");
+                        found = Some(f);
+                        break;
+                    }
+                    Err(e2) => tracing::debug!(%alt_source, "copy failed too: {}", e2.1),
+                }
+            }
+            found.ok_or(e)?
+        }
+        Err(e) => return Err(e),
+    };
     let size = file.size;
     let range = parse_range(headers.get(header::RANGE), size)
         .map_err(|_| AppError(StatusCode::RANGE_NOT_SATISFIABLE, format!("bytes */{size}")))?;
@@ -560,8 +602,33 @@ async fn stats(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
         })
         .collect();
     let sources: serde_json::Map<String, serde_json::Value> =
-        app.sources.iter().map(|(k, s)| (k.clone(), serde_json::json!({ "free_connections": s.free_connections() }))).collect();
+        app.sources.iter().map(|(k, s)| (k.clone(), serde_json::json!({ "free_connections": s.free_connections(), "health": s.health() }))).collect();
     Json(serde_json::json!({ "open": open, "sources": sources }))
+}
+
+/// Every minute, store each source's live health in the catalog (version choice and the admin
+/// panel read it from there).
+fn spawn_health_writer(app: Arc<App>, catalog: tachyon_catalog::Catalog) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            for (name, src) in &app.sources {
+                let h = src.health();
+                if h.requests == 0 {
+                    continue;
+                }
+                let _ = sqlx::query(
+                    "UPDATE sources SET health = $2, latency_p50_ms = $3, latency_p95_ms = $4, updated_at = now() WHERE name = $1",
+                )
+                .bind(name)
+                .bind(h.state.as_str())
+                .bind(h.p50_ms.map(|v| v as i32))
+                .bind(h.p95_ms.map(|v| v as i32))
+                .execute(catalog.pool())
+                .await;
+            }
+        }
+    });
 }
 
 /// `/stream`, `/index` and `/stats`.
@@ -595,6 +662,7 @@ fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
         open: Mutex::new(HashMap::new()),
         indexing: Mutex::new(Default::default()),
         hooks: std::sync::OnceLock::new(),
+        catalog: std::sync::OnceLock::new(),
     }))
 }
 
@@ -740,6 +808,8 @@ async fn main() -> anyhow::Result<()> {
                 let catalog = api::connect(url).await?;
                 let hooks = api::Hooks::new(app.cache.clone());
                 let _ = app.hooks.set(hooks.clone());
+                let _ = app.catalog.set(catalog.clone());
+                spawn_health_writer(app.clone(), catalog.clone());
                 let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
                 if let Some(pb) = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port).await {
                     hooks.set_playback(pb.clone());

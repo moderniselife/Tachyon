@@ -42,11 +42,11 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Bandwidth/quality selection, remote access limits
 - ⬜ Stateless GPU transcode workers on other machines
 
-## Phase 4 — Sources layer: SchroDrive grown up ⬜  (gate: Plex can stop streaming)
+## Phase 4 — Sources layer: SchroDrive grown up 🔨  (gate: Plex can stop streaming)
 - ⬜ SchroDrive resolve API (URL, headers, expiry) and link cache in Tachyon
-- ⬜ Pooled accounts, token-bucket rate budgets per source (RD < 16 conns, 2 TB/day), 429/503 back-off
-- ⬜ Circuit breakers, health (p50/p95, error rate) feeding version choice
-- ⬜ Mid-play failover to another copy at the same position
+- ✅ Per-source connection budgets, source-wide 429/503 back-off honouring Retry-After, bytes-per-day counter; ⬜ pooled accounts
+- ✅ Circuit breakers, live health (TTFB p50/p95, error rate) stored every minute and used to pick copies
+- ✅ Failover to an identical copy (same title and size) on another source when a source fails; ⬜ mid-stream switch to a different release
 - ⬜ Compatibility matrix: Jellyfin Web, Infuse, Swiftfin, Findroid, Jellyfin Android TV, Moonfin
 
 ## Phase 5 — Jellyfin compatibility and Plex parity 🔨

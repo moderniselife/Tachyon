@@ -142,7 +142,7 @@ pub async fn files_for(pool: &PgPool, titles: &[i64]) -> JfResult<HashMap<i64, V
         "SELECT f.id, f.title_id, f.path, f.size, f.container, f.duration_ms, s.name AS source
          FROM files f JOIN sources s ON s.id = f.source_id
          WHERE f.title_id = ANY($1) AND f.state = 'available'
-         ORDER BY f.title_id, f.size DESC, f.id",
+         ORDER BY f.title_id, (s.health = 'down'), f.size DESC, f.id",
     )
     .bind(titles)
     .fetch_all(pool)

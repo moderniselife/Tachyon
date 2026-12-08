@@ -320,7 +320,7 @@ impl Q<'_> {
             "SELECT DISTINCT ON (f.title_id) f.title_id, f.id AS file_id, f.path, s.name AS source, f.duration_ms, f.container
              FROM files f JOIN sources s ON s.id = f.source_id
              WHERE f.title_id = ANY($1) AND f.state = 'available'
-             ORDER BY f.title_id, f.size DESC, f.id",
+             ORDER BY f.title_id, (s.health = 'down'), f.size DESC, f.id",
         )
         .bind(ids)
         .fetch_all(self.pool)

@@ -14,6 +14,8 @@
 //! everything that reads from it, so prefetching for many streams can never
 //! push an account past a provider's limit or flood a slow mount.
 
+pub mod health;
+
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
@@ -63,6 +65,9 @@ pub struct SourceConfig {
     /// its way. Set it to cover one round trip with room to spare.
     #[serde(default)]
     pub start_chunk_seconds: Option<f64>,
+    /// Time to first byte (ms, p95) above which the source counts as degraded. Default 8000.
+    #[serde(default)]
+    pub slow_ms: Option<u32>,
 }
 
 fn default_connections() -> usize {
@@ -83,6 +88,8 @@ pub enum SourceError {
     Io(String, String),
     #[error("path not allowed: {0}")]
     BadPath(String),
+    #[error("{0} is failing; not trying it for a while")]
+    CircuitOpen(String),
 }
 
 pub type Result<T> = std::result::Result<T, SourceError>;
@@ -93,6 +100,7 @@ pub struct Source {
     cfg: SourceConfig,
     client: reqwest::Client,
     permits: Arc<Semaphore>,
+    health: Arc<health::Health>,
 }
 
 impl Source {
@@ -107,11 +115,17 @@ impl Source {
             .tcp_nodelay(true)
             .build()?;
         let permits = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
-        Ok(Self { cfg, client, permits })
+        let health = Arc::new(health::Health::new(cfg.slow_ms.unwrap_or(8000)));
+        Ok(Self { cfg, client, permits, health })
     }
 
     pub fn name(&self) -> &str {
         &self.cfg.name
+    }
+
+    /// Live health: latency percentiles, errors, circuit and back-off state.
+    pub fn health(&self) -> health::Snapshot {
+        self.health.snapshot()
     }
 
     /// Connections free right now (for metrics).
@@ -144,14 +158,22 @@ impl Source {
         let mut delay = Duration::from_millis(500);
         let mut last = SourceError::Request(url.clone(), "no attempt".into());
         for attempt in 1..=ATTEMPTS {
+            match self.health.gate() {
+                health::Gate::Open => return Err(SourceError::CircuitOpen(self.cfg.name.clone())),
+                health::Gate::Wait(d) => tokio::time::sleep(d).await,
+                health::Gate::Go => {}
+            }
             let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+            let sent = Instant::now();
             match self.request(&url, &range).send().await {
                 Ok(res) => {
                     let status = res.status().as_u16();
                     if status == 200 || status == 206 {
+                        self.health.success(sent.elapsed());
                         return Ok((res, permit));
                     }
                     if status == 404 || status == 410 {
+                        self.health.neutral();
                         return Err(SourceError::NotFound(path.to_string()));
                     }
                     let retry_after = res
@@ -159,17 +181,23 @@ impl Source {
                         .get(reqwest::header::RETRY_AFTER)
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.parse::<u64>().ok())
-                        .map(|s| Duration::from_secs(s.min(10)));
+                        .map(|s| Duration::from_secs(s.min(60)));
                     last = SourceError::Status(url.clone(), status);
-                    if !(status == 429 || status >= 500) {
+                    if status == 429 || (status == 503 && retry_after.is_some()) {
+                        self.health.throttled(retry_after);
+                    } else if status >= 500 {
+                        self.health.failure();
+                    } else {
+                        self.health.neutral();
                         return Err(last);
                     }
                     drop(permit);
                     if attempt < ATTEMPTS {
-                        tokio::time::sleep(retry_after.unwrap_or(delay)).await;
+                        tokio::time::sleep(retry_after.unwrap_or(delay).min(Duration::from_secs(10))).await;
                     }
                 }
                 Err(e) => {
+                    self.health.failure();
                     last = SourceError::Request(url.clone(), e.to_string());
                     drop(permit);
                     if attempt < ATTEMPTS {
@@ -283,9 +311,15 @@ impl Source {
                 .and_then(|v| v.parse::<u64>().ok())
         };
         let url = self.url(path);
+        let health = self.health.clone();
         let inner = res
             .bytes_stream()
-            .map(move |r| r.map_err(|e| SourceError::Request(url.clone(), e.to_string())))
+            .map(move |r| {
+                if let Ok(b) = &r {
+                    health.add_bytes(b.len() as u64);
+                }
+                r.map_err(|e| SourceError::Request(url.clone(), e.to_string()))
+            })
             .boxed();
         Ok(RangeStream { inner, _permit: permit, skip, total })
     }
@@ -388,11 +422,11 @@ mod tests {
     use super::*;
 
     fn source(base: &str) -> Source {
-        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None }).unwrap()
+        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None }).unwrap()
     }
 
     fn local(root: &std::path::Path) -> Source {
-        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None }).unwrap()
+        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None }).unwrap()
     }
 
     #[tokio::test]

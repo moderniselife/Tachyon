@@ -307,6 +307,33 @@ async fn throughput_at_scale() {
 // ---- matching ---------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn year_fallback_stays_inside_a_library() {
+    let db = db!();
+    let c = &db.cat;
+    source(c, "w").await;
+    c.upsert_library("Shows", LibraryKind::Shows, &json!({"rules": [{"path_prefixes": ["tvs"]}]})).await.unwrap();
+    c.upsert_library("Anime", LibraryKind::Anime, &json!({"rules": [{"path_prefixes": ["misc/anime"]}]})).await.unwrap();
+    let ing = Ingester::new(c.clone());
+    ing.refresh_libraries().await.unwrap();
+    ing.ingest_events(vec![ev("w", "misc/anime/One Piece/[SubsPlease] One Piece - 1092 (1080p).mkv", 10)]).await.unwrap();
+    ing.ingest_events(vec![
+        ev("w", "tvs/ONE PIECE (2023)/Season 1/ONE PIECE (2023) - S01E01 - Romance Dawn.mkv", 20),
+        // a yearless folder in the same library still joins the 2023 show
+        ev("w", "tvs/One Piece/Season 1/One.Piece.S01E02.1080p.mkv", 30),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(db.count("SELECT count(*) FROM titles WHERE kind = 'show'").await, 2, "anime and live action are separate");
+    assert_eq!(db.count("SELECT count(*) FROM titles WHERE kind = 'show' AND year = 2023").await, 1);
+    assert_eq!(
+        db.count("SELECT count(*) FROM titles e JOIN titles s ON s.id = e.parent_id JOIN titles sh ON sh.id = s.parent_id WHERE sh.year = 2023").await,
+        2
+    );
+    db.finish().await;
+}
+
+
+#[tokio::test]
 async fn matching_uses_normalised_title_and_year() {
     let db = db!();
     let c = &db.cat;

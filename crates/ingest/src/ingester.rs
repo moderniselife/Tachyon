@@ -397,7 +397,15 @@ async fn resolve_top(
     reqs: &HashMap<(String, i32), (&TopRef, Option<LibraryId>)>,
     year_fallback: bool,
 ) -> Result<()> {
-    let todo: Vec<&(String, i32)> = reqs.keys().filter(|k| !cache.contains_key(*k)).collect();
+    // A cached title from another library is not a hit: resolve again for this library.
+    let todo: Vec<&(String, i32)> = reqs
+        .iter()
+        .filter(|(k, (_, lib))| match cache.get(*k) {
+            Some(c) => lib.is_some() && c.library.is_some() && c.library != *lib,
+            None => true,
+        })
+        .map(|(k, _)| k)
+        .collect();
     if !todo.is_empty() {
         let mut keys: Vec<String> = todo.iter().map(|k| k.0.clone()).collect();
         keys.sort();
@@ -408,23 +416,33 @@ async fn resolve_top(
         let mut deferred: Vec<(String, i32)> = Vec::new();
         for (k, y) in todo.iter().map(|t| (&t.0, t.1)) {
             let year = (y != 0).then_some(y);
-            let exact = rows.iter().find(|r| &r.match_key == k && r.year.unwrap_or(0) == y);
-            let pick = exact.or_else(|| {
+            // Prefer candidates in the request's library: "One Piece" in Anime and
+            // "ONE PIECE (2023)" in Shows are different shows. The year fallback (a yearless
+            // folder joining a dated one, or the reverse) only applies inside one library.
+            let want_lib = reqs[&(k.clone(), y)].1;
+            let same_lib = |r: &&tachyon_catalog::TopLevelRow| want_lib.is_none() || r.library_id.is_none() || r.library_id == want_lib;
+            let exact = |r: &&tachyon_catalog::TopLevelRow| &r.match_key == k && r.year.unwrap_or(0) == y;
+            let fallback = || {
                 if !year_fallback {
                     None
                 } else if year.is_some() {
-                    rows.iter().find(|r| &r.match_key == k && r.year.is_none())
+                    rows.iter().filter(same_lib).find(|r| &r.match_key == k && r.year.is_none())
                 } else {
-                    rows.iter().find(|r| &r.match_key == k)
+                    rows.iter().filter(same_lib).find(|r| &r.match_key == k)
                 }
-            });
-            if let Some(r) = pick {
+            };
+            if let Some(r) = rows.iter().filter(same_lib).find(exact).or_else(fallback) {
                 cache.insert((k.clone(), y), Cached { id: r.id, library: r.library_id });
                 continue;
             }
-            // a yearless show that the same chunk also names with a year joins that one
-            if year_fallback && year.is_none() && todo.iter().any(|(k2, y2)| k2 == k && *y2 != 0) {
+            // a yearless show that the same chunk also names with a year (same library) joins that one
+            let same_chunk_lib = |k2: &String, y2: i32| reqs[&(k2.clone(), y2)].1 == want_lib;
+            if year_fallback && year.is_none() && todo.iter().any(|(k2, y2)| k2 == k && *y2 != 0 && same_chunk_lib(k2, *y2)) {
                 deferred.push((k.clone(), y));
+                continue;
+            }
+            if let Some(r) = rows.iter().find(exact) {
+                cache.insert((k.clone(), y), Cached { id: r.id, library: r.library_id });
                 continue;
             }
             let (t, lib) = reqs[&(k.clone(), y)];
@@ -436,7 +454,13 @@ async fn resolve_top(
             cache.insert(at, Cached { id, library: c.library_id });
         }
         for (k, y) in deferred {
-            let alias = todo.iter().filter(|(k2, y2)| *k2 == k && *y2 != 0).map(|(_, y2)| *y2).min().expect("checked above");
+            let lib = reqs[&(k.clone(), y)].1;
+            let alias = todo
+                .iter()
+                .filter(|(k2, y2)| *k2 == k && *y2 != 0 && reqs[&(k2.clone(), *y2)].1 == lib)
+                .map(|(_, y2)| *y2)
+                .min()
+                .expect("checked above");
             let c = cache[&(k.clone(), alias)];
             cache.insert((k, y), c);
         }

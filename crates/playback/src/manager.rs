@@ -221,6 +221,12 @@ struct Session {
     start_segment: usize,
     last_seen: Mutex<Instant>,
     last_segment: AtomicUsize,
+    /// Bumped by every media segment request. Only the newest request may restart ffmpeg: an
+    /// older one still waiting (the segment before a seek, a cancelled prefetch) would otherwise
+    /// restart it back at its own segment, and the two would take turns restarting it forever.
+    want_gen: std::sync::atomic::AtomicU64,
+    /// How many times ffmpeg was started for this session.
+    starts: std::sync::atomic::AtomicU64,
     run: AsyncMutex<RunState>,
     init: OnceCell<Bytes>,
     tracks: OnceCell<Vec<TrackInfo>>,
@@ -521,6 +527,8 @@ impl PlaybackService {
             decision: decision.clone(),
             last_seen: Mutex::new(Instant::now()),
             last_segment: AtomicUsize::new(0),
+            want_gen: std::sync::atomic::AtomicU64::new(0),
+            starts: std::sync::atomic::AtomicU64::new(0),
             run: AsyncMutex::new(RunState { child: None, remote: None, first: 0, failures: 0 }),
             init: OnceCell::new(),
             tracks: OnceCell::new(),
@@ -641,6 +649,13 @@ impl PlaybackService {
         kill(run).await;
     }
 
+    /// Whether the current run is producing (or has produced) segment `n`.
+    async fn covers(&self, s: &Arc<Session>, n: usize) -> bool {
+        let run = s.run.lock().await;
+        let newest = read_dir_max_index(&s.dir);
+        (run.child.is_some() || run.remote.is_some()) && n >= run.first && newest.is_none_or(|m| n <= m + 3) || s.raw(n).exists()
+    }
+
     /// Makes sure an ffmpeg run (local, or a job on a worker) is producing segment `n`.
     async fn ensure_run(&self, s: &Arc<Session>, n: usize) -> Result<(), FetchError> {
         let mut run = s.run.lock().await;
@@ -741,6 +756,7 @@ impl PlaybackService {
         let args = build_args(&self.cfg.ffmpeg, &job);
         let log = std::fs::File::create(s.dir.join("ffmpeg.log")).map_err(|e| FetchError::Failed(e.to_string()))?;
         tracing::info!(session = %s.id, segment = from, method = ?cur.decision.method, input = %format!("{}:{}", cur.source, cur.path), "starting ffmpeg");
+        s.starts.fetch_add(1, Ordering::Relaxed);
         let child = Command::new(&self.cfg.ffmpeg.path)
             .args(&args)
             .stdin(std::process::Stdio::null())
@@ -824,6 +840,11 @@ impl PlaybackService {
         Ok(())
     }
 
+    /// How many times ffmpeg has been started for a session (None: no such session).
+    pub fn ffmpeg_starts(&self, id: &str) -> Option<u64> {
+        Some(self.sessions.lock().unwrap().get(id)?.starts.load(Ordering::Relaxed))
+    }
+
     /// Where a session's failover stands (None: no such session). Does not count as activity.
     pub fn failover_report(&self, id: &str) -> Option<FailoverReport> {
         let s = self.sessions.lock().unwrap().get(id).cloned()?;
@@ -890,6 +911,7 @@ impl PlaybackService {
             return Err(FetchError::NotFound);
         }
         s.last_segment.store(n, Ordering::Relaxed);
+        let gen = s.want_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let deadline = Instant::now() + Duration::from_secs(self.cfg.wait_secs);
         let mut mark = (progress_mark(&s.dir), Instant::now());
         loop {
@@ -897,7 +919,14 @@ impl PlaybackService {
             if let Ok(b) = tokio::fs::read(s.fin(n)).await {
                 return Ok(Bytes::from(b));
             }
-            self.ensure_run(&s, n).await?;
+            let newest = s.want_gen.load(Ordering::SeqCst) == gen;
+            if newest {
+                self.ensure_run(&s, n).await?;
+            } else if !self.covers(&s, n).await {
+                // Superseded and not being produced: the client has moved on (a seek). Answer
+                // now rather than hold a connection for a segment nobody is making.
+                return Err(FetchError::NotFound);
+            }
             let now_mark = progress_mark(&s.dir);
             if now_mark != mark.0 {
                 mark = (now_mark, Instant::now());

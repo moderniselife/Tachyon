@@ -258,7 +258,29 @@ async fn an_hls_session_survives_its_source_dying() {
         return;
     };
     // three independent rigs, run side by side
-    tokio::join!(identical_copy_takes_over(&ff), another_version_takes_over(&ff), gives_up_when_nothing_is_left(&ff));
+    tokio::join!(identical_copy_takes_over(&ff), another_version_takes_over(&ff), gives_up_when_nothing_is_left(&ff), a_seek_does_not_start_a_restart_war(&ff));
+}
+
+/// A request still waiting for the segment before a seek must not restart ffmpeg back at its
+/// own segment while the request after the seek restarts it forward: that took turns every
+/// 300 ms on a real server (400 ffmpeg starts in a few minutes, nothing ever served).
+async fn a_seek_does_not_start_a_restart_war(ff: &str) {
+    let r = rig("seekwar", ff, &[]).await;
+    let id = "id444444444444444444444";
+    r.start(id).await;
+    r.svc.init_segment(id).await.expect("init");
+    let total = r.svc.media_playlist(id).unwrap().matches("#EXTINF").count();
+    // a request for a segment far ahead that ffmpeg will take a while to reach, then a seek
+    let svc = r.svc.clone();
+    let behind = tokio::spawn(async move { svc.media_segment(id, 12).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let far = total - 2;
+    r.svc.media_segment(id, far).await.unwrap_or_else(|e| panic!("segment {far} after the seek: {e}"));
+    let _ = behind.await;
+    let starts = r.svc.ffmpeg_starts(id).unwrap();
+    assert!(starts <= 3, "ffmpeg was started {starts} times");
+    r.svc.stop(id).await;
+    let _ = std::fs::remove_dir_all(&r.root);
 }
 
 /// An identical copy on `b` takes over.

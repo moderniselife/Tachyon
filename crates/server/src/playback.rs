@@ -139,6 +139,20 @@ impl Backend for LoopbackBackend {
         tachyon_container::mkv_keyframe_times(&e.ranges)
     }
 
+    async fn prepare(&self, source: &str, path: &str) -> Option<u64> {
+        let path = path.trim_start_matches('/');
+        if let Ok(Some(e)) = self.app.cache.get(source, path).await {
+            return e.meta.duration_ms;
+        }
+        match self.app.build_index(source, path, None).await {
+            Ok(r) => r.duration_ms,
+            Err(e) => {
+                tracing::warn!(source, path, "index before probe failed: {e}");
+                None
+            }
+        }
+    }
+
     async fn list_dir(&self, source: &str, dir: &str) -> Option<Vec<String>> {
         let src = self.app.sources.get(source)?.clone();
         match src.kind() {

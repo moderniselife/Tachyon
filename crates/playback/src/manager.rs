@@ -43,6 +43,11 @@ pub trait Backend: Send + Sync + 'static {
     async fn list_dir(&self, source: &str, dir: &str) -> Option<Vec<String>>;
     /// Reads a small file.
     async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes>;
+    /// Make the file quick to read (build its open index if it has none) and return the
+    /// duration the index knows. Called before probing so ffprobe reads from the cache.
+    async fn prepare(&self, _source: &str, _path: &str) -> Option<u64> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -258,7 +263,12 @@ impl PlaybackService {
 
     /// ffprobe of a file through the loopback stream.
     pub async fn probe(&self, source: &str, path: &str) -> anyhow::Result<ProbeResult> {
-        run_ffprobe(&self.cfg.ffprobe_path, &self.backend.loopback_url(source, path), Duration::from_secs(30)).await
+        let indexed_duration = self.backend.prepare(source, path).await;
+        let mut r = run_ffprobe(&self.cfg.ffprobe_path, &self.backend.loopback_url(source, path), Duration::from_secs(30)).await?;
+        if r.duration_ms.filter(|d| *d > 0).is_none() {
+            r.duration_ms = indexed_duration.map(|d| d as i64);
+        }
+        Ok(r)
     }
 
     // ---- sessions ----

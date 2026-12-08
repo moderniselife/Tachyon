@@ -18,6 +18,7 @@ mod metadata_cli;
 mod media_job;
 mod nats;
 mod playback;
+mod worker;
 mod logging;
 mod readahead;
 
@@ -278,6 +279,8 @@ struct Cli {
 enum Cmd {
     /// Run the server.
     Serve,
+    /// Run a stateless transcode worker for a Tachyon server (see docs: "Transcode workers").
+    Worker(worker::WorkerArgs),
     /// Build and store the open index of one file, and print what it cost.
     Index {
         #[arg(long)]
@@ -922,8 +925,13 @@ async fn main() -> anyhow::Result<()> {
             .init();
     }
     let cli = Cli::parse();
+    // a worker has no config file, catalog or sources: it only talks to the server
+    if let Cmd::Worker(args) = cli.cmd {
+        return worker::run(args).await;
+    }
     let app = load(&cli.config)?;
     match cli.cmd {
+        Cmd::Worker(_) => unreachable!("handled above"),
         Cmd::Index { source, path, start_chunk_mb } => {
             let report = app.build_index(&source, &path, start_chunk_mb.map(|m| m << 20)).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -982,7 +990,7 @@ async fn main() -> anyhow::Result<()> {
                 tachyon_api::trakt::spawn_workers(catalog.pool().clone());
                 hooks.set_trickplay_dir(cfg.trickplay_dir());
                 let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
-                let playback_service = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port).await;
+                let playback_service = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port, Some(tokens.clone())).await;
                 if let Some(pb) = playback_service.clone() {
                     hooks.set_playback(pb.clone());
                     playback::spawn_probe_worker(catalog.clone(), app.clone(), pb, cfg.playback.probe_per_minute);
@@ -1088,6 +1096,9 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod playback_it;
+
+#[cfg(test)]
+mod worker_it;
 
 #[cfg(test)]
 mod tests {

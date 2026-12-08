@@ -40,7 +40,7 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
     tasks.register("markers", "Intro and credits detection", "Finds the intro and credits of episodes by comparing the audio of a season.", "continuous", None, false);
     tasks.register("loudness", "Volume levelling", "Measures the loudness of films and episodes (a few sampled minutes each) so players can even out the volume.", "continuous", None, false);
     tasks.register("tmdb-collections", "TMDB collections", "Creates a collection for every TMDB collection two or more movies belong to.", "interval", Some(Duration::from_secs(3600)), false);
-    let backend = Arc::new(LoopbackBackend { app: app.clone(), port });
+    let backend = Arc::new(LoopbackBackend { app: app.clone(), port, tokens: None });
     {
         let (catalog, tasks) = (catalog.clone(), tasks.clone());
         tokio::spawn(async move {

@@ -55,6 +55,13 @@ hwaccel = "none"                  # none | vaapi | qsv | nvenc
 max_transcodes = 4                # video re-encodes at once (remux/direct stream is not counted)
 probe_per_minute = 30             # background ffprobe of indexed files that have no track info (0 = off)
 
+# Transcode workers: `tachyon worker --server http://this-host:8790 --key <worker_key>` on another machine
+# (a GPU box) does the ffmpeg work. Off unless worker_key is set.
+# worker_key = "a long random secret"   # openssl rand -hex 32
+# prefer_workers = true           # false: use workers only when max_transcodes is reached
+# worker_dead_secs = 15           # a silent worker's jobs are taken back and run here
+# worker_stall_secs = 15          # ... as are jobs that upload no segment for this long
+
 
 # Sources: where files live. Stream URLs are /stream/<name>/<path>.
 # Each source needs a unique name. Keys:

@@ -476,6 +476,46 @@ process is producing it (so seeking is a restart, not a download), and the proce
 ffmpeg reads the file from the server's own `http://127.0.0.1:<port>/stream/...`, so every read uses the
 read-ahead and open-index cache, and loopback needs no token.
 
+### Transcode workers
+
+With `worker_key` set, video transcodes can run on other machines (`tachyon worker`; see the site page
+"Transcode workers"). Clients are not affected. The routes below are for workers; every one needs the
+key as `Authorization: Bearer <worker_key>` (or `X-Worker-Key`), compared in constant time, and answers
+`401` without it. They exist only when `worker_key` is set (otherwise `404`). Bodies are JSON, camelCase.
+
+| Route | |
+| --- | --- |
+| `POST /api/v1/workers/register` | `{name, serverUrl, hwaccel, device?, encoders[], filters[], slots, version?}` returns `{workerId, heartbeatSecs, pollSecs}`. `serverUrl` is how the worker reaches the server; job inputs are built from it. Registering again under the same `name` replaces the entry and takes its jobs back. `400` for no name/URL or `slots` 0. |
+| `POST /api/v1/workers/{id}/heartbeat` | `204`; `404` when the server does not know the worker (restarted): register again. |
+| `GET /api/v1/workers/{id}/poll?wait=10` | Long poll (at most 30 s). Returns an array of messages, empty on timeout; also counts as a heartbeat. `404` for an unknown worker. |
+| `PUT /api/v1/workers/jobs/{job}/segments/{name}` | Body: the raw bytes of a completed segment, `name` = `raw_00012.mp4` (five digits, at least the job's `firstSegment`). Written atomically into the session folder. `204`; `410` when the job was cancelled, finished or its session is gone (stop ffmpeg); `404` unknown job; `400` bad name. |
+| `POST /api/v1/workers/jobs/{job}/finish` | `{ok, error?}` when ffmpeg ended. A failed job is run on the server instead. |
+
+Messages from `poll`:
+
+```json
+{"type": "job", "jobId": "j1-3", "session": "<hls session>", "firstSegment": 12, "args": ["-hide_banner", "...", "-i", "https://server/stream/src/file.mkv?token=...", "...", "raw_%05d.mp4"]}
+{"type": "cancel", "jobId": "j1-3"}
+```
+
+A job is one ffmpeg run starting at `firstSegment`: the exact arguments the server would have run, with
+the input rewritten to an absolute server URL carrying a signed, two-hour stream token (valid for
+`/stream` only, it belongs to no account) and the output pattern relative, to be run in a scratch folder.
+The worker uploads each `raw_%05d.mp4` once the next one has started (or ffmpeg has ended). The init
+segment and finished HLS segments are derived by the server from those files as for a local ffmpeg.
+
+`GET /api/v1/admin/workers` (admin) returns `{enabled, workers: [{id, name, hwaccel, encoders[], slots,
+slotsInUse, online, lastHeartbeatAgoSecs, connectedSecs, version, jobs: [{id, session, firstSegment,
+segmentsUploaded, runningSecs}]}]}`. A worker is `online` until it has been silent for
+`worker_dead_secs` (default 15).
+
+Scheduling: a session whose video is re-encoded goes to the best live worker with a free slot and a suitable
+encoder (hardware before software, then most free slots) when `prefer_workers` is `true` (default), or
+only once `max_transcodes` is exceeded when `false`. Worker slots add to the `max_transcodes` limit. A
+worker silent for `worker_dead_secs`, or a job that uploads nothing for `worker_stall_secs` (twice that
+before its first segment), is taken back: the server starts a local ffmpeg at the next segment that is
+missing.
+
 ### Subtitles
 
 `subtitles[]` lists the text tracks of a play session:
@@ -503,6 +543,7 @@ read-ahead and open-index cache, and loopback needs no token.
 | `hwaccel` | `none` | `none`, `vaapi`, `qsv` or `nvenc`. A missing encoder falls back to software |
 | `hwaccel_device` | | render node for vaapi/qsv (`/dev/dri/renderD128`), GPU number for nvenc |
 | `max_transcodes` | `4` | video re-encodes at once; remux and direct play are not counted |
+| `worker_key`, `prefer_workers`, `worker_dead_secs`, `worker_stall_secs` | off, `true`, `15`, `15` | remote transcode workers, see [Transcode workers](#transcode-workers) |
 | `probe_per_minute` | `30` | background probe budget (0 = off) |
 | `trickplay_per_hour` | `12` | files given scrub thumbnails per hour (0 = off) |
 | `markers_per_hour` | `30` | episodes scanned for intro and credits per hour (0 = off) |
@@ -703,6 +744,7 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | `POST /admin/users/{id}/profiles`, `PATCH /admin/profiles/{id}`, `DELETE /admin/profiles/{id}` | Profile CRUD. A user keeps at least one profile. |
 | `GET /admin/invites`, `POST /admin/invites`, `DELETE /admin/invites/{code}` | Create `{expiresInHours, maxUses, libraries, note?}`. Codes are 12 unambiguous characters. Each invite has `status` of `active`, `used` or `expired`, and a `path` (`/invite/{code}`) to turn into a link. |
 | `GET /admin/settings`, `PUT /admin/settings` | Typed settings (`server_name`, `invites_enabled`, `index_workers`, `reconcile_hours`, `transcode_*`, `remote_access_enabled`, `public_url`, `remote_max_bitrate_kbps`, `update_check_enabled`) with `min`/`max`, defaults and `restart` flags, plus a read-only, secret-redacted view of the config file. `PUT` takes `{key: value}`, validates every value, and returns `{saved, restartRequired}`. Stored in the `settings` table. |
+| `GET /admin/workers` | Remote transcode workers: capabilities, slots in use, last heartbeat; see [Transcode workers](#transcode-workers). |
 | `GET /admin/tasks`, `POST /admin/tasks/{id}/run` | Scheduled tasks (re-sync, indexer, health checks, library refresh, ...) with last/next run and result. "Run now" returns `409` for a task that is already running or cannot be run by hand. |
 | `GET /admin/logs?level=&q=&after=&limit=` | The last 5,000 server log lines (ring buffer fed by a tracing layer), filtered by minimum level and text; `after` is a sequence number for polling. |
 | `GET /admin/logs/stream?level=&q=&token=` | Server-sent events: one `log` event per new line (JSON `LogLine`). |

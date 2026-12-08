@@ -6,7 +6,7 @@ import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
-  RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo,
+  RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
 } from './types';
 
 export const POLL_MS = 5000;
@@ -22,6 +22,7 @@ export const ak = {
   invites: ['admin', 'invites'] as const,
   settings: ['admin', 'settings'] as const,
   tasks: ['admin', 'tasks'] as const,
+  workers: ['admin', 'workers'] as const,
   about: ['admin', 'about'] as const,
 };
 
@@ -37,6 +38,7 @@ function live<T>(key: QueryKey, path: string, every = POLL_MS) {
 
 export const useDashboard = () => useQuery(live<Dashboard>(ak.dashboard, '/dashboard'));
 export const useSessions = () => useQuery({ ...live<{ sessions: AdminSession[] }>(ak.sessions, '/sessions'), select: (d: { sessions: AdminSession[] }) => d.sessions });
+export const useWorkers = () => useQuery(live<WorkersResponse>(ak.workers, '/workers'));
 export const useTasks = () => useQuery({ ...live<{ tasks: TaskInfo[] }>(ak.tasks, '/tasks'), select: (d: { tasks: TaskInfo[] }) => d.tasks });
 export const useStats = (days: number) =>
   useQuery({ queryKey: ak.stats(days), queryFn: ({ signal }) => api.get<ActivityStats>('/admin/activity/stats', { days }, signal), staleTime: 15_000 });

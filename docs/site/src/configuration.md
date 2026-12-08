@@ -72,6 +72,10 @@ sources = []                            # add them in the web app, or [[sources]
 | `hwaccel_device` | none | Render node for vaapi/qsv (`/dev/dri/renderD128`) or the GPU number for nvenc. |
 | `max_transcodes` | `4` | Video re-encodes at once (remux is not counted). |
 | `probe_per_minute` | `30` | Files probed per minute by the background worker (0 = off). |
+| `worker_key` | none | Secret that `tachyon worker` processes authenticate with; setting it turns remote transcode workers on. See [Transcode workers](workers.html). |
+| `prefer_workers` | `true` | Give transcodes to a worker whenever one has a free slot (`false`: only past `max_transcodes`). |
+| `worker_dead_secs` | `15` | A worker silent this long is dead and its jobs run on the server. |
+| `worker_stall_secs` | `15` | A worker job that uploads no segment for this long is taken back. |
 | `trickplay_per_hour` | `12` | Scrub-preview thumbnail sheets generated per hour (0 = off). |
 | `markers_per_hour` | `30` | Episodes analysed per hour for intro and credits markers (0 = off). |
 | `trickplay_dir` | `<cache_dir>/trickplay` | Where the sheets go. |

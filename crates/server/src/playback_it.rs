@@ -111,7 +111,7 @@ async fn remux_and_transcode_through_the_real_router() {
     .unwrap();
     let app = crate::load(&cfg).unwrap();
     let settings = crate::playback::PlaybackSettings { max_transcodes: 1, ..Default::default() };
-    let svc: Arc<PlaybackService> = crate::playback::build(app.clone(), &settings, &cache, port).await.expect("ffmpeg playback");
+    let svc: Arc<PlaybackService> = crate::playback::build(app.clone(), &settings, &cache, port, None).await.expect("ffmpeg playback");
     let router = crate::stream_router(app.clone()).nest("/api/v1", tachyon_api::playback_router(svc.clone()));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     tokio::spawn(async move { axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() });
@@ -262,7 +262,7 @@ async fn remux_and_transcode_through_the_real_router() {
     assert!(p.streams.iter().any(|s| s.codec == "hevc") && p.streams.iter().any(|s| s.codec == "ac3" && s.channels == Some(6)));
     // keyframes came from the Matroska cues of the cached open index
     use tachyon_playback::Backend;
-    let b = crate::playback::LoopbackBackend { app: app.clone(), port };
+    let b = crate::playback::LoopbackBackend { app: app.clone(), port, tokens: None };
     let kf = b.keyframes("local", "h264.mkv").await.expect("cues");
     assert!(kf.len() >= 6 && kf[0].abs() < 0.1 && (kf[1] - 2.0).abs() < 0.1, "{kf:?}");
 

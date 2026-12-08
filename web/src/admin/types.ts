@@ -252,6 +252,36 @@ export interface SettingsResponse {
   remote: { listen: string | null; publicUrl: string; enabled: boolean };
 }
 
+/** A transcode job a worker is running. */
+export interface WorkerJob {
+  id: string;
+  session: string;
+  firstSegment: number;
+  segmentsUploaded: number;
+  runningSecs: number;
+}
+
+/** A remote transcode worker (`tachyon worker`) as `GET /admin/workers` lists it. */
+export interface TranscodeWorker {
+  id: string;
+  name: string;
+  hwaccel: 'none' | 'vaapi' | 'qsv' | 'nvenc';
+  encoders: string[];
+  slots: number;
+  slotsInUse: number;
+  online: boolean;
+  lastHeartbeatAgoSecs: number;
+  connectedSecs: number;
+  version: string | null;
+  jobs: WorkerJob[];
+}
+
+export interface WorkersResponse {
+  /** False when `worker_key` is not set in the server config. */
+  enabled: boolean;
+  workers: TranscodeWorker[];
+}
+
 export interface TaskInfo {
   id: string;
   name: string;

@@ -34,6 +34,10 @@ impl ApiError {
     pub fn pin_required() -> Self {
         Self::new(StatusCode::FORBIDDEN, "pin_required", "this profile needs its PIN")
     }
+    /// The thing existed but is finished with (a cancelled transcode job).
+    pub fn gone(m: &str) -> Self {
+        Self::new(StatusCode::GONE, "gone", m)
+    }
     pub fn conflict(m: &str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", m)
     }

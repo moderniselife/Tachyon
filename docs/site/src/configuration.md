@@ -59,6 +59,7 @@ sources = []                            # add them in the web app, or [[sources]
 | `max_connections` | `16` | Most connections open to this source at once. |
 | `start_chunk_seconds` | none | Per-source start chunk. |
 | `slow_ms` | `8000` | p95 time to first byte above which the source counts as degraded. |
+| `link_cache_secs` | `1800` | HTTP sources that redirect file reads (SchroDrive, debrid WebDAVs): how long to read straight from the CDN link before asking the source again. `0` = always ask. |
 
 ## Playback
 

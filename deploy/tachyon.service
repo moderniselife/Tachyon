@@ -1,0 +1,41 @@
+# systemd unit for a bare-metal install of Tachyon.
+#
+# Install (as root):
+#   useradd --system --home-dir /var/lib/tachyon --shell /usr/sbin/nologin tachyon
+#   install -m 0755 tachyon /usr/local/bin/tachyon
+#   mkdir -p /opt/tachyon && cp -r web/dist /opt/tachyon/web
+#   mkdir -p /etc/tachyon && install -m 0640 -g tachyon deploy/tachyon.example.toml /etc/tachyon/tachyon.toml
+#   # edit /etc/tachyon/tachyon.toml: cache_dir = "/var/lib/tachyon/index", web_dir = "/opt/tachyon/web"
+#   install -m 0644 deploy/tachyon.service /etc/systemd/system/tachyon.service
+#   systemctl daemon-reload && systemctl enable --now tachyon
+#
+# Postgres must be installed and reachable at database_url; the unit does not start it.
+
+[Unit]
+Description=Tachyon media server
+Documentation=https://github.com/moderniselife/tachyon
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tachyon
+Group=tachyon
+ExecStart=/usr/local/bin/tachyon -c /etc/tachyon/tachyon.toml serve
+WorkingDirectory=/var/lib/tachyon
+Restart=always
+RestartSec=5
+# Many open connections to sources and clients at once.
+LimitNOFILE=1048576
+
+# Writable state: /var/lib/tachyon (index cache). systemd creates it, owned by User=.
+StateDirectory=tachyon
+# Hardening. The config is read-only; the service writes only its state directory.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/tachyon
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,72 @@
+# Tachyon with Postgres 17.
+#
+# Setup:
+#   cd deploy
+#   mkdir -p config && cp tachyon.example.toml config/tachyon.toml   # then edit sources and secrets
+#   cp .env.example .env                                              # then set POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   open http://localhost:8790 and create the first user
+#
+# POSTGRES_PASSWORD (here) and the password in database_url (config/tachyon.toml) must match.
+name: tachyon
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tachyon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: tachyon
+    # Tuned for a dedicated box with about 4 GB of RAM for Postgres. Scale shared_buffers to
+    # roughly a quarter of RAM and effective_cache_size to about three quarters.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - work_mem=32MB
+      - -c
+      - max_connections=100
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_completion_target=0.9
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tachyon -d tachyon"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  tachyon:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ghcr.io/moderniselife/tachyon:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8790:8790"
+    volumes:
+      - ./config:/config:ro
+      - tachyon-cache:/cache
+      # Local source example: mount a media folder read-only, then use /media/... as the
+      # root of a local source in config/tachyon.toml.
+      # - /srv/media:/media:ro
+
+volumes:
+  pgdata:
+  tachyon-cache:

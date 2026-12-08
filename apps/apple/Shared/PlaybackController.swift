@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import AVKit
 import Combine
 import TachyonKit
 import Observation
@@ -63,6 +64,13 @@ final class PlaybackController {
     @ObservationIgnored private var cues: [VTTCue] = []
     @ObservationIgnored private var cueTask: Task<Void, Never>?
     @ObservationIgnored private var currentTitleId: String?
+    @ObservationIgnored private var pendingSubtitleBefore: [Int]?
+    @ObservationIgnored private var subtitleSupportLoaded = false
+
+    /// "Find subtitles..." is offered only when the server has OpenSubtitles set up (GET /subtitles/status).
+    var subtitlesEnabled = false
+    /// The profile's preferred subtitle language (GET /preferences).
+    var preferredSubtitleLanguage: String?
 
     /// All versions of the title when it has more than one.
     var versions: [Version] { session?.versions ?? [] }
@@ -70,6 +78,7 @@ final class PlaybackController {
 
     var hasNext: Bool { next != nil || (queue?.hasNext ?? false) }
     var trickplay: TrickplayManifest? { session?.trickplay }
+    var chapters: [Chapter] { session?.chapters ?? [] }
 
     // MARK: Start
 
@@ -79,6 +88,7 @@ final class PlaybackController {
         currentTitleId = titleId
         guard let client = app.client else { return }
         self.client = client
+        loadSubtitleSupport(client: client)
         resetForNewItem()
         self.queue = queue
         requestedAt = Date()
@@ -134,6 +144,17 @@ final class PlaybackController {
         session = s
         next = queue == nil ? s.next : nil
         externalSubtitles = (s.subtitles ?? []).filter { ($0.url ?? "").isEmpty == false }
+        // A subtitle was just downloaded: select the track it added.
+        if let before = pendingSubtitleBefore {
+            pendingSubtitleBefore = nil
+            if let t = SubtitleLogic.pickDownloaded(before: before, after: s.subtitles ?? []),
+               let i = externalSubtitles.firstIndex(where: { $0.index == t.index }) {
+                selectExternalSubtitle(i)
+            }
+        }
+        // Loud titles are turned down (never up); AirPlay is allowed.
+        player.volume = LoudnessLogic.factor(s.loudness, enabled: app?.evenOutVolume ?? true)
+        player.allowsExternalPlayback = true
         durationSeconds = Double(s.durationMs ?? 0) / 1000
         if let e = s.title.episode {
             title = e.showTitle
@@ -158,6 +179,9 @@ final class PlaybackController {
 
     private func attach(url: URL) {
         let item = AVPlayerItem(url: url)
+        #if os(tvOS)
+        item.navigationMarkerGroups = ChapterMarkers.groups(session?.chapters ?? [], durationMs: session?.durationMs)
+        #endif
         player.replaceCurrentItem(with: item)
 
         item.publisher(for: \.status)
@@ -328,6 +352,50 @@ final class PlaybackController {
         if id != nil, selectedExternal != nil { selectExternalSubtitle(nil) }
     }
 
+    // MARK: OpenSubtitles
+
+    private func loadSubtitleSupport(client: TachyonClient) {
+        guard !subtitleSupportLoaded else { return }
+        subtitleSupportLoaded = true
+        Task { [weak self] in
+            let enabled = (try? await client.subtitlesEnabled()) ?? false
+            let preferred = try? await client.preferredSubtitleLanguage()
+            await MainActor.run {
+                self?.subtitlesEnabled = enabled
+                self?.preferredSubtitleLanguage = preferred
+            }
+        }
+    }
+
+    /// Profile preference, else the device language, else English.
+    func defaultSubtitleLanguage() -> String {
+        SubtitleLogic.defaultLanguage(preferred: preferredSubtitleLanguage, device: Locale.preferredLanguages.first)
+    }
+
+    func searchSubtitles(language: String) async throws -> [SubtitleHit] {
+        guard let client, let id = currentTitleId else { return [] }
+        return try await client.searchSubtitles(titleId: id, language: language)
+    }
+
+    /// Downloads `hit` for the file being played, restarts the play session at the current position and
+    /// selects the new track. Returns an error message, or nil on success.
+    func downloadSubtitle(_ hit: SubtitleHit) async -> String? {
+        guard let client, let app, let id = currentTitleId, let s = session else { return "Playback is not ready." }
+        let before = (s.subtitles ?? []).compactMap { $0.index }
+        do {
+            try await client.downloadSubtitle(titleId: id, osFileId: hit.osFileId, language: hit.language, fileId: s.fileId)
+        } catch {
+            return SubtitleLogic.errorMessage(error)
+        }
+        let pos = positionMs
+        let q = queue
+        let fileId = s.fileId
+        stop()
+        pendingSubtitleBefore = before
+        await start(titleId: id, app: app, queue: q, fileId: fileId, startMs: pos)
+        return nil
+    }
+
     // MARK: Version
 
     /// Another version of the same title: a new play session that resumes at the current position.
@@ -469,3 +537,23 @@ final class PlaybackController {
         await start(titleId: id, app: app)
     }
 }
+
+#if os(tvOS)
+/// Chapter marks for AVPlayerItem: the native tvOS player shows them (AVNavigationMarkersGroup is tvOS only).
+enum ChapterMarkers {
+    static func groups(_ chapters: [Chapter], durationMs: Int?) -> [AVNavigationMarkersGroup] {
+        guard chapters.count > 1 else { return [] }
+        let timed: [AVTimedMetadataGroup] = chapters.enumerated().map { i, c in
+            let item = AVMutableMetadataItem()
+            item.identifier = .commonIdentifierTitle
+            item.value = ChapterLogic.name(c, index: i) as NSString
+            item.extendedLanguageTag = "und"
+            let next = i + 1 < chapters.count ? chapters[i + 1].startMs : (durationMs ?? c.startMs + 1_000)
+            let end = max(c.endMs ?? next, c.startMs + 1)
+            let range = CMTimeRange(start: CMTime(value: CMTimeValue(c.startMs), timescale: 1000), duration: CMTime(value: CMTimeValue(end - c.startMs), timescale: 1000))
+            return AVTimedMetadataGroup(items: [item], timeRange: range)
+        }
+        return [AVNavigationMarkersGroup(title: nil, timedNavigationMarkers: timed)]
+    }
+}
+#endif

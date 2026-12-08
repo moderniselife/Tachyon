@@ -1,0 +1,26 @@
+{
+ "items": [
+  {
+   "osFileId": 1955012345,
+   "language": "en",
+   "release": "Movie.2010.1080p.BluRay.x264-GRP",
+   "downloads": 12400,
+   "hearingImpaired": false,
+   "machineTranslated": false,
+   "aiTranslated": false,
+   "trusted": true,
+   "fps": 23.976
+  },
+  {
+   "osFileId": 1955012346,
+   "language": "en",
+   "release": "",
+   "downloads": 1,
+   "hearingImpaired": true,
+   "machineTranslated": true,
+   "aiTranslated": true,
+   "trusted": false,
+   "fps": null
+  }
+ ]
+}

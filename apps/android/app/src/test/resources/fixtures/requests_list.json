@@ -1,0 +1,33 @@
+{
+ "items": [
+  {
+   "id": "r1",
+   "user": "joe",
+   "mediaType": "movie",
+   "tmdbId": 603,
+   "title": "The Matrix",
+   "year": 1999,
+   "poster": null,
+   "seasons": null,
+   "status": "pending",
+   "createdAt": "2026-12-08T10:00:00Z",
+   "titleId": null
+  },
+  {
+   "id": "r2",
+   "user": "joe",
+   "mediaType": "tv",
+   "tmdbId": 1396,
+   "title": "Breaking Bad",
+   "year": 2008,
+   "poster": null,
+   "seasons": [
+    1,
+    2
+   ],
+   "status": "approved",
+   "createdAt": "2026-12-07T10:00:00Z",
+   "titleId": null
+  }
+ ]
+}

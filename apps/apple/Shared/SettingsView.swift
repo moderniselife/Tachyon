@@ -37,6 +37,25 @@ struct SettingsView: View {
                     .padding(Metrics.pick(4, tv: 12))
                 }
 
+                group("Playback") {
+                    Toggle(isOn: Binding(get: { app.evenOutVolume }, set: { app.setEvenOutVolume($0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Even out volume")
+                            Text("Turn loud titles down to a common level.").foregroundStyle(Palette.muted)
+                        }
+                    }
+                    .bodyText(Metrics.pick(14, tv: 22), style: .subheadline)
+                    #if os(iOS)
+                    Toggle(isOn: Binding(get: { app.showCastButton }, set: { app.setShowCastButton($0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Show cast button")
+                            Text("AirPlay to an Apple TV or speaker from the player.").foregroundStyle(Palette.muted)
+                        }
+                    }
+                    .bodyText(Metrics.pick(14, tv: 22), style: .subheadline)
+                    #endif
+                }
+
                 group("Profile") {
                     row("Watching as", value: app.profile?.name ?? "")
                     if app.profiles.count > 1 {

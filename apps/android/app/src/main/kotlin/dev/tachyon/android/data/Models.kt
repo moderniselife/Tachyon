@@ -182,6 +182,8 @@ data class PlaySession(
     val fileId: String? = null,
     /** All versions of the title when there is more than one. */
     val versions: List<Version> = emptyList(),
+    val chapters: List<Chapter> = emptyList(),
+    val loudness: Loudness? = null,
 ) {
     /** The URL to hand the player: HLS whenever the server did not choose direct play. */
     val playbackUrl: String get() = if (method != "direct" && !hlsUrl.isNullOrBlank()) hlsUrl else url

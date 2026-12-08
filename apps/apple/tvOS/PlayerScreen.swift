@@ -9,6 +9,7 @@ struct PlayerScreen: View {
     var queue: QueueCursor?
     var fileId: String?
     @State private var controller = PlaybackController()
+    @State private var showFind = false
 
     var body: some View {
         ZStack {
@@ -23,7 +24,15 @@ struct PlayerScreen: View {
                         label: controller.skipLabel,
                         versions: controller.versions,
                         currentFileId: controller.currentFileId,
-                        onVersion: { id in Task { await controller.switchVersion(id) } }
+                        chapters: controller.chapters,
+                        subtitles: controller.externalSubtitles,
+                        selectedSubtitle: controller.selectedExternal,
+                        cue: controller.currentCue,
+                        canFindSubtitles: controller.subtitlesEnabled,
+                        onVersion: { id in Task { await controller.switchVersion(id) } },
+                        onChapter: { ms in controller.seek(toSeconds: Double(ms) / 1000) },
+                        onSubtitle: { controller.selectExternalSubtitle($0) },
+                        onFind: { controller.player.pause(); showFind = true }
                     ) {
                         controller.performSkip()
                     }
@@ -40,6 +49,14 @@ struct PlayerScreen: View {
         }
         .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onDisappear { controller.stop() }
+        .fullScreenCover(isPresented: $showFind, onDismiss: {
+            if controller.phase == .playing { controller.player.play() }
+        }) {
+            FindSubtitlesView(controller: controller) { showFind = false }
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
     }
 }
 
@@ -49,19 +66,54 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let label: String
     let versions: [Version]
     let currentFileId: String?
+    let chapters: [Chapter]
+    let subtitles: [SubtitleTrack]
+    let selectedSubtitle: Int?
+    let cue: String?
+    let canFindSubtitles: Bool
     let onVersion: (String) -> Void
+    let onChapter: (Int) -> Void
+    let onSubtitle: (Int?) -> Void
+    let onFind: () -> Void
     let onSkip: () -> Void
+
+    final class Coordinator {
+        var label: UILabel?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player
         vc.showsPlaybackControls = true
+        // External WebVTT subtitles are drawn over the picture (AVPlayer has no sidecar track for them).
+        if let overlay = vc.contentOverlayView {
+            let label = UILabel()
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            label.textColor = .white
+            label.font = .systemFont(ofSize: 44, weight: .medium)
+            label.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+            label.isHidden = true
+            label.translatesAutoresizingMaskIntoConstraints = false
+            overlay.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                label.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -110),
+                label.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.8),
+            ])
+            context.coordinator.label = label
+        }
         return vc
     }
 
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
         if vc.player !== player { vc.player = player }
-        // "Version" in the transport bar: choosing one restarts it at the current position.
+        context.coordinator.label?.text = cue
+        context.coordinator.label?.isHidden = (cue ?? "").isEmpty
+        // Custom menus in the transport bar: Version, Chapters, Subtitles.
+        var menus: [UIMenuElement] = []
         if versions.count > 1 {
             let groups = VersionPicker.groups(versions)
             let sections: [UIMenuElement] = groups.map { g in
@@ -70,9 +122,26 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 }
                 return groups.count > 1 ? UIMenu(title: g.name, options: .displayInline, children: actions) : UIMenu(options: .displayInline, children: actions)
             }
-            vc.transportBarCustomMenuItems = [UIMenu(title: "Version", image: UIImage(systemName: "film.stack"), children: sections)]
-        } else if !vc.transportBarCustomMenuItems.isEmpty {
-            vc.transportBarCustomMenuItems = []
+            menus.append(UIMenu(title: "Version", image: UIImage(systemName: "film.stack"), children: sections))
+        }
+        if chapters.count > 1 {
+            let actions: [UIMenuElement] = chapters.enumerated().map { i, c in
+                UIAction(title: "\(ChapterLogic.name(c, index: i)) \u{00B7} \(Format.timecode(ms: c.startMs))") { _ in onChapter(c.startMs) }
+            }
+            menus.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet.rectangle"), children: actions))
+        }
+        if !subtitles.isEmpty || canFindSubtitles {
+            var actions: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { _ in onSubtitle(nil) }]
+            for (i, t) in subtitles.enumerated() {
+                actions.append(UIAction(title: t.displayName, state: selectedSubtitle == i ? .on : .off) { _ in onSubtitle(i) })
+            }
+            if canFindSubtitles {
+                actions.append(UIAction(title: "Find subtitles\u{2026}", image: UIImage(systemName: "magnifyingglass")) { _ in onFind() })
+            }
+            menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: actions))
+        }
+        if !menus.isEmpty || !vc.transportBarCustomMenuItems.isEmpty {
+            vc.transportBarCustomMenuItems = menus
         }
         // Skip Intro / Skip Credits / Next Episode appear as a contextual action on the player.
         if skip != nil {

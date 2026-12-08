@@ -55,7 +55,7 @@ struct RootView: View {
 }
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, settings
+    case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, requests, settings
 
     var id: String { rawValue }
 
@@ -73,6 +73,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .collections: return "Collections"
         case .playlists: return "Playlists"
         case .search: return "Search"
+        case .requests: return "Requests"
         case .settings: return "Settings"
         }
     }
@@ -91,12 +92,13 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .collections: return "square.stack"
         case .playlists: return "list.bullet"
         case .search: return "magnifyingglass"
+        case .requests: return "tray.and.arrow.down"
         case .settings: return "gearshape"
         }
     }
 
     /// Order of the phone tab bar: the first four stay visible, the rest go under "More".
-    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .search, .anime, .liveTV, .music, .photos, .books, .watchlist, .collections, .playlists, .settings]
+    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .search, .anime, .liveTV, .music, .photos, .books, .watchlist, .collections, .playlists, .requests, .settings]
 }
 
 /// Content for one section, plus the pushed destinations every section shares.
@@ -122,6 +124,7 @@ struct SectionContent: View {
         case .collections: CollectionsView()
         case .playlists: PlaylistsView()
         case .search: SearchView()
+        case .requests: RequestsView()
         case .settings: SettingsView()
         }
     }
@@ -138,6 +141,7 @@ extension View {
             case .album(let id): AlbumView(id: id)
             case .artist(let id): ArtistView(id: id)
             case .book(let id): BookView(id: id)
+            case .requests(let q): RequestsView(initialQuery: q)
             }
         }
     }

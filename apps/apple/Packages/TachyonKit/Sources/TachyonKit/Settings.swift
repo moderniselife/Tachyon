@@ -45,4 +45,16 @@ public final class AppSettings: @unchecked Sendable {
         get { Accent.from(hex: defaults.string(forKey: "tachyon.accent")) }
         set { defaults.set(newValue.hex, forKey: "tachyon.accent") }
     }
+
+    /// Turn loud titles down to a common level (`PlaySession.loudness`). On unless switched off.
+    public var evenOutVolume: Bool {
+        get { defaults.object(forKey: "tachyon.evenOutVolume") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "tachyon.evenOutVolume") }
+    }
+
+    /// Show the AirPlay button in the iPhone and iPad player. On unless switched off.
+    public var showCastButton: Bool {
+        get { defaults.object(forKey: "tachyon.showCast") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "tachyon.showCast") }
+    }
 }

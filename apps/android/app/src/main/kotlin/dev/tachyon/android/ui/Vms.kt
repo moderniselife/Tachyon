@@ -211,6 +211,8 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
     init { viewModelScope.launch { status = loading { app.api.status() } } }
     fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
+    fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
+    fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }
     fun signOut() { viewModelScope.launch { app.store.signOut() } }
     fun changeServer() { viewModelScope.launch { app.store.clearServer() } }
     fun selectProfile(id: String) { viewModelScope.launch { app.store.setProfile(id) } }
@@ -237,6 +239,22 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     /** Version (file) picked by the viewer; null = the server's default one. Reset when the title changes. */
     var fileId by mutableStateOf(startFileId); private set
 
+    /** GET /subtitles/status: "Find subtitles..." is offered only when the server has OpenSubtitles set up. */
+    var subtitlesEnabled by mutableStateOf(false); private set
+    /** The profile's preferred subtitle language (GET /preferences), null when unset. */
+    var preferredSubtitleLanguage by mutableStateOf<String?>(null); private set
+    /** A downloaded subtitle (index >= 2000) the next player composition should select once its tracks are known. */
+    var pendingSubtitle by mutableStateOf<Int?>(null)
+    /** The new session is being fetched after a subtitle download. */
+    var restarting by mutableStateOf(false); private set
+
+    val evenOutVolume: Boolean get() = app.settings.value?.evenOutVolume ?: true
+    val showCast: Boolean get() = !app.isTv && (app.settings.value?.showCast ?: true)
+    val isTv: Boolean get() = app.isTv
+    val cast get() = app.cast
+    val serverUrl: String get() = app.settings.value?.serverUrl.orEmpty()
+    val token: String? get() = app.settings.value?.token
+
     val inQueue: Boolean get() = queue != null
     val nextCard: TitleCard? get() = queue?.upcoming ?: (session as? Load.Ok)?.value?.next?.takeIf { queue == null }
     val hasPrevious: Boolean get() = queue?.hasPrevious == true
@@ -247,7 +265,41 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
             queue = QueueState(q.copy(index = q.items.indexOfFirst { it.id == startId }.takeIf { it >= 0 } ?: q.index))
         } }
         load(startId)
+        viewModelScope.launch { subtitlesEnabled = runCatching { app.api.subtitlesStatus() }.getOrDefault(false) }
+        viewModelScope.launch { preferredSubtitleLanguage = runCatching { app.api.preferences().subtitleLanguage }.getOrNull() }
     }
+
+    fun defaultSubtitleLanguage(): String = SubtitleLogic.defaultLanguage(preferredSubtitleLanguage, java.util.Locale.getDefault().language)
+
+    suspend fun searchSubtitles(lang: String): List<SubtitleHit> = app.api.searchSubtitles(currentId, lang)
+
+    /**
+     * Download [hit] for the file being played, then restart the play session at [startMs] and mark the new
+     * track (index >= 2000) to be selected. [onError] gets a message when the download or restart fails.
+     */
+    fun downloadSubtitle(current: PlaySession, hit: SubtitleHit, startMs: Long, onError: (String) -> Unit) {
+        if (restarting) return
+        restarting = true
+        viewModelScope.launch {
+            try {
+                app.api.downloadSubtitle(currentId, hit.osFileId, hit.language, current.fileId ?: fileId)
+                val next = app.api.play(currentId, app.deviceProfile, audioIndex, null, startMs, fileId)
+                subtitleIndex = null
+                pendingSubtitle = SubtitleLogic.pickDownloaded(current.subtitles.map { it.index }, next.subtitles)?.index
+                session = Load.Ok(next)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                onError(SubtitleLogic.errorMessage(e))
+            } finally {
+                restarting = false
+            }
+        }
+    }
+
+    /** A play session for the Chromecast: HLS with the cast capability profile, from [startMs]. */
+    suspend fun castSession(startMs: Long, uhd: Boolean): PlaySession =
+        app.api.play(currentId, CastLogic.profile(uhd), audioIndex, null, startMs, fileId)
 
     fun load(id: String, audio: Int? = null, subtitle: Int? = null, startMs: Long? = null) {
         if (id != currentId) { audioIndex = null; subtitleIndex = null; fileId = null }

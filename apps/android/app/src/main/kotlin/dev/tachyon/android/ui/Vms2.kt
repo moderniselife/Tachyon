@@ -15,10 +15,13 @@ import kotlinx.coroutines.launch
 class FeaturesVm(private val app: AppContainer) : ViewModel() {
     var libraries by mutableStateOf<Load<List<Library>>>(Load.Loading); private set
     var liveEnabled by mutableStateOf(false); private set
+    /** GET /requests/status: the Requests screen exists only when Seerr is connected. */
+    var requestsEnabled by mutableStateOf(false); private set
     init { refresh() }
     fun refresh() {
         viewModelScope.launch { libraries = loading { app.api.libraries() } }
         viewModelScope.launch { liveEnabled = runCatching { app.api.liveStatus().enabled }.getOrDefault(false) }
+        viewModelScope.launch { requestsEnabled = runCatching { RequestLogic.visible(app.api.requestsStatus()) }.getOrDefault(false) }
     }
 }
 

@@ -10,6 +10,8 @@ enum Route: Hashable {
     case album(String)
     case artist(String)
     case book(String)
+    /// Requests (Seerr) with a search already typed, from "Request it" on an empty library search.
+    case requests(String)
 }
 
 struct PlayTarget: Identifiable, Hashable {
@@ -43,6 +45,11 @@ final class AppModel {
     var busy = false
     var libraries: [Library] = []
     var liveStatus: LiveStatus?
+    var requestsStatus: RequestsStatus?
+    /// Settings: turn loud titles down to a common level.
+    var evenOutVolume: Bool
+    /// Settings: show the AirPlay button in the player (iPhone and iPad).
+    var showCastButton: Bool
     var playing: PlayTarget?
     var livePlaying: LiveTarget?
     var showNowPlaying = false
@@ -62,6 +69,8 @@ final class AppModel {
         self.settings = settings
         self.tokens = tokens
         self.accent = settings.accent
+        self.evenOutVolume = settings.evenOutVolume
+        self.showCastButton = settings.showCastButton
         self.serverText = settings.serverURL ?? ""
     }
 
@@ -240,6 +249,7 @@ final class AppModel {
         profiles = []
         libraries = []
         liveStatus = nil
+        requestsStatus = nil
         errorMessage = nil
         phase = .needsLogin
         Task { await refreshSetupFlag() }
@@ -261,6 +271,16 @@ final class AppModel {
             // The saved profile needs its PIN again.
             phase = .needsProfile
         }
+    }
+
+    func setEvenOutVolume(_ on: Bool) {
+        evenOutVolume = on
+        settings.evenOutVolume = on
+    }
+
+    func setShowCastButton(_ on: Bool) {
+        showCastButton = on
+        settings.showCastButton = on
     }
 
     func setAccent(_ a: Accent) {
@@ -292,15 +312,18 @@ final class AppModel {
             handle(error)
         }
         liveStatus = (try? await client.liveStatus()) ?? LiveStatus.disabled
+        requestsStatus = (try? await client.requestsStatus()) ?? RequestsStatus.disabled
     }
 
     var liveTVEnabled: Bool { liveStatus?.enabled == true }
+    var requestsEnabled: Bool { RequestLogic.visible(requestsStatus) }
 
     /// Sections shown in navigation: media sections appear only when the server has the library or Live TV.
     var visibleSections: [AppSection] {
         AppSection.allCases.filter { section in
             switch section {
             case .liveTV: return liveTVEnabled
+            case .requests: return requestsEnabled
             case .music: return !libraries(of: .music).isEmpty
             case .photos: return !libraries(of: .photos).isEmpty
             case .books: return !libraries(of: .books).isEmpty

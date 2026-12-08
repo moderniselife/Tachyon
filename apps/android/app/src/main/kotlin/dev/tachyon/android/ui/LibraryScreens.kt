@@ -69,7 +69,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
 }
 
 @Composable
-fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit) {
+fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -83,7 +83,10 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit) {
             null -> Text("Search your whole library.", color = TColors.Muted, modifier = Modifier.padding(horizontal = pad))
             is Load.Loading -> Spinner()
             is Load.Err -> ErrorView(r.message, { vm.onQuery(vm.query) })
-            is Load.Ok -> if (r.value.isEmpty()) Text("No results for \"${vm.query}\".", color = TColors.Muted, modifier = Modifier.padding(horizontal = pad)) else
+            is Load.Ok -> if (r.value.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("No results for \"${vm.query}\".", color = TColors.Muted)
+                if (onRequestIt != null) TButton("Request it", { onRequestIt(vm.query.trim()) }, primary = true)
+            } else
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = pad, end = pad, top = 8.dp, bottom = 32.dp),

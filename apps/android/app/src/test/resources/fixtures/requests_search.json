@@ -1,0 +1,34 @@
+{
+ "items": [
+  {
+   "mediaType": "movie",
+   "tmdbId": 603,
+   "title": "The Matrix",
+   "year": 1999,
+   "overview": "A hacker learns the truth.",
+   "poster": "https://image.tmdb.org/t/p/w342/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg",
+   "status": "none",
+   "titleId": null
+  },
+  {
+   "mediaType": "tv",
+   "tmdbId": 1396,
+   "title": "Breaking Bad",
+   "year": 2008,
+   "overview": null,
+   "poster": null,
+   "status": "partial",
+   "titleId": null
+  },
+  {
+   "mediaType": "movie",
+   "tmdbId": 27205,
+   "title": "Inception",
+   "year": 2010,
+   "overview": "Dreams within dreams.",
+   "poster": null,
+   "status": "available",
+   "titleId": "t42"
+  }
+ ]
+}

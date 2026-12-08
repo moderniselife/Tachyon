@@ -1,0 +1,402 @@
+//! Source client: byte-range reads from wherever the media lives.
+//!
+//! Two kinds of source:
+//!
+//! - **http**: anything that serves files with HTTP range requests: a WebDAV
+//!   server, SchroDrive's debrid bridges, a plain HTTP file server. Busy (429)
+//!   and failing (5xx) answers are retried with back-off, honouring `Retry-After`.
+//! - **local**: a folder on this machine: a plain disk, a NAS share, or an
+//!   rclone/FUSE mount such as SchroDrive's. Every filesystem call runs on a
+//!   blocking thread, so a hung mount can stall only the reads that touch it,
+//!   never the server.
+//!
+//! Every source has a budget of reads in flight (`max_connections`) shared by
+//! everything that reads from it, so prefetching for many streams can never
+//! push an account past a provider's limit or flood a slow mount.
+
+use bytes::Bytes;
+use futures::{Stream, StreamExt};
+use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
+use serde::Deserialize;
+use std::{
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::{Duration, Instant},
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// Characters escaped in a path segment.
+const SEGMENT: &AsciiSet = &CONTROLS
+    .add(b' ').add(b'"').add(b'#').add(b'%').add(b'<').add(b'>').add(b'?')
+    .add(b'`').add(b'{').add(b'}').add(b'[').add(b']').add(b'^').add(b'|').add(b'\\');
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    #[default]
+    Http,
+    Local,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SourceConfig {
+    /// Name used in stream URLs (`/stream/<name>/<path>`).
+    pub name: String,
+    #[serde(default)]
+    pub kind: SourceKind,
+    /// http: base URL every path is appended to, e.g. `http://127.0.0.1:8085/dav`.
+    #[serde(default)]
+    pub base_url: String,
+    /// local: the folder paths are relative to, e.g. `/mnt/media` or a SchroDrive mount.
+    #[serde(default)]
+    pub root: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Most connections open to this source at once, across all streams.
+    #[serde(default = "default_connections")]
+    pub max_connections: usize,
+}
+
+fn default_connections() -> usize {
+    16
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SourceError {
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("{0} answered {1}")]
+    Status(String, u16),
+    #[error("request to {0} failed: {1}")]
+    Request(String, String),
+    #[error("{0}: no size in the answer")]
+    NoSize(String),
+    #[error("{0}: {1}")]
+    Io(String, String),
+    #[error("path not allowed: {0}")]
+    BadPath(String),
+}
+
+pub type Result<T> = std::result::Result<T, SourceError>;
+
+const ATTEMPTS: u32 = 6;
+
+pub struct Source {
+    cfg: SourceConfig,
+    client: reqwest::Client,
+    permits: Arc<Semaphore>,
+}
+
+impl Source {
+    pub fn new(cfg: SourceConfig) -> anyhow::Result<Self> {
+        match cfg.kind {
+            SourceKind::Http => anyhow::ensure!(!cfg.base_url.is_empty(), "source {}: base_url is required", cfg.name),
+            SourceKind::Local => anyhow::ensure!(cfg.root.is_some(), "source {}: root is required", cfg.name),
+        }
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(cfg.max_connections)
+            .tcp_nodelay(true)
+            .build()?;
+        let permits = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
+        Ok(Self { cfg, client, permits })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.cfg.name
+    }
+
+    /// Connections free right now (for metrics).
+    pub fn free_connections(&self) -> usize {
+        self.permits.available_permits()
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        let base = self.cfg.base_url.trim_end_matches('/');
+        let encoded: Vec<String> = path
+            .trim_start_matches('/')
+            .split('/')
+            .map(|s| utf8_percent_encode(s, SEGMENT).to_string())
+            .collect();
+        format!("{base}/{}", encoded.join("/"))
+    }
+
+    fn request(&self, url: &str, range: &str) -> reqwest::RequestBuilder {
+        let mut req = self.client.get(url).header(reqwest::header::RANGE, range);
+        if let Some(user) = &self.cfg.user {
+            req = req.basic_auth(user, self.cfg.password.as_deref());
+        }
+        req
+    }
+
+    /// Sends a range request, retrying busy and failing answers. The permit
+    /// is held for as long as the caller reads the body.
+    async fn send(&self, path: &str, range: String) -> Result<(reqwest::Response, OwnedSemaphorePermit)> {
+        let url = self.url(path);
+        let mut delay = Duration::from_millis(500);
+        let mut last = SourceError::Request(url.clone(), "no attempt".into());
+        for attempt in 1..=ATTEMPTS {
+            let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+            match self.request(&url, &range).send().await {
+                Ok(res) => {
+                    let status = res.status().as_u16();
+                    if status == 200 || status == 206 {
+                        return Ok((res, permit));
+                    }
+                    if status == 404 || status == 410 {
+                        return Err(SourceError::NotFound(path.to_string()));
+                    }
+                    let retry_after = res
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .map(|s| Duration::from_secs(s.min(10)));
+                    last = SourceError::Status(url.clone(), status);
+                    if !(status == 429 || status >= 500) {
+                        return Err(last);
+                    }
+                    drop(permit);
+                    if attempt < ATTEMPTS {
+                        tokio::time::sleep(retry_after.unwrap_or(delay)).await;
+                    }
+                }
+                Err(e) => {
+                    last = SourceError::Request(url.clone(), e.to_string());
+                    drop(permit);
+                    if attempt < ATTEMPTS {
+                        tokio::time::sleep(delay).await;
+                    }
+                }
+            }
+            delay = (delay * 2).min(Duration::from_secs(8));
+        }
+        Err(last)
+    }
+
+    pub fn kind(&self) -> SourceKind {
+        self.cfg.kind
+    }
+
+    /// The file on disk for a local source; `..` and absolute paths are refused.
+    pub fn local_path(&self, path: &str) -> Result<std::path::PathBuf> {
+        let root = self.cfg.root.as_ref().ok_or_else(|| SourceError::BadPath(path.to_string()))?;
+        let rel = std::path::Path::new(path.trim_start_matches('/'));
+        if rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+            return Err(SourceError::BadPath(path.to_string()));
+        }
+        Ok(root.join(rel))
+    }
+
+    /// Total size of a file (http: from a one-byte range request).
+    pub async fn size(&self, path: &str) -> Result<u64> {
+        if self.cfg.kind == SourceKind::Local {
+            let file = self.local_path(path)?;
+            let _permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+            return blocking(path, move || std::fs::metadata(&file).map(|m| m.len())).await;
+        }
+        let (res, _permit) = self.send(path, "bytes=0-0".into()).await?;
+        let total = res
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|v| v.parse::<u64>().ok());
+        match (res.status().as_u16(), total) {
+            (206, Some(t)) => Ok(t),
+            (200, _) => res.content_length().ok_or_else(|| SourceError::NoSize(path.to_string())),
+            _ => Err(SourceError::NoSize(path.to_string())),
+        }
+    }
+
+    /// Reads `len` bytes at `offset` (fewer at the end of the file).
+    pub async fn read(&self, path: &str, offset: u64, len: usize) -> Result<Bytes> {
+        if len == 0 {
+            return Ok(Bytes::new());
+        }
+        let started = Instant::now();
+        let end = offset + len as u64 - 1;
+        let mut stream = self.stream(path, offset, Some(end)).await?;
+        let mut buf = Vec::with_capacity(len);
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            buf.extend_from_slice(&chunk);
+            if buf.len() >= len {
+                break;
+            }
+        }
+        buf.truncate(len);
+        tracing::debug!(source = %self.cfg.name, path, offset, len, ms = started.elapsed().as_millis() as u64, "read");
+        Ok(Bytes::from(buf))
+    }
+
+    /// Opens a streaming read from `offset` to `end` (inclusive) or the end of the file.
+    pub async fn stream(&self, path: &str, offset: u64, end: Option<u64>) -> Result<RangeStream> {
+        if self.cfg.kind == SourceKind::Local {
+            return self.stream_local(path, offset, end).await;
+        }
+        let range = match end {
+            Some(e) => format!("bytes={offset}-{e}"),
+            None => format!("bytes={offset}-"),
+        };
+        let (res, permit) = self.send(path, range).await?;
+        // A server that ignores Range sends the whole file from byte 0
+        let skip = if res.status().as_u16() == 200 { offset } else { 0 };
+        let total = if res.status().as_u16() == 200 {
+            res.content_length()
+        } else {
+            res.headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit('/').next())
+                .and_then(|v| v.parse::<u64>().ok())
+        };
+        let url = self.url(path);
+        let inner = res
+            .bytes_stream()
+            .map(move |r| r.map_err(|e| SourceError::Request(url.clone(), e.to_string())))
+            .boxed();
+        Ok(RangeStream { inner, _permit: permit, skip, total })
+    }
+}
+
+impl Source {
+    /// Reads a local file in 1 MiB blocks on a blocking thread, handing each
+    /// block over as it arrives. Stops when the reader is dropped.
+    async fn stream_local(&self, path: &str, offset: u64, end: Option<u64>) -> Result<RangeStream> {
+        let file = self.local_path(path)?;
+        let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+        let name = path.to_string();
+        let (f, total) = blocking(path, move || {
+            let f = std::fs::File::open(&file)?;
+            let len = f.metadata()?.len();
+            Ok((f, len))
+        })
+        .await?;
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes>>(4);
+        tokio::task::spawn_blocking(move || {
+            use std::os::unix::fs::FileExt;
+            let limit = end.map(|e| e + 1).unwrap_or(u64::MAX);
+            let mut pos = offset;
+            while pos < limit {
+                let want = (limit - pos).min(1 << 20) as usize;
+                let mut buf = vec![0u8; want];
+                match f.read_at(&mut buf, pos) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.truncate(n);
+                        pos += n as u64;
+                        if tx.blocking_send(Ok(Bytes::from(buf))).is_err() {
+                            break; // reader went away
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(SourceError::Io(name.clone(), e.to_string())));
+                        break;
+                    }
+                }
+            }
+        });
+        let inner = tokio_stream_from(rx);
+        Ok(RangeStream { inner, _permit: permit, skip: 0, total: Some(total) })
+    }
+}
+
+/// Runs a filesystem call on a blocking thread, mapping "not found".
+async fn blocking<T: Send + 'static>(path: &str, f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Result<T> {
+    let name = path.to_string();
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(SourceError::NotFound(name)),
+        Ok(Err(e)) => Err(SourceError::Io(name, e.to_string())),
+        Err(e) => Err(SourceError::Io(name, e.to_string())),
+    }
+}
+
+fn tokio_stream_from(mut rx: tokio::sync::mpsc::Receiver<Result<Bytes>>) -> Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>> {
+    futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed()
+}
+
+/// A body being read from a source; holds its connection permit until dropped.
+pub struct RangeStream {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>,
+    _permit: OwnedSemaphorePermit,
+    skip: u64,
+    total: Option<u64>,
+}
+
+impl RangeStream {
+    /// The whole file's size, when the source said (Content-Range, or the file itself).
+    pub fn total_size(&self) -> Option<u64> {
+        self.total
+    }
+}
+
+impl Stream for RangeStream {
+    type Item = Result<Bytes>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            match self.inner.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Ok(mut chunk))) if self.skip > 0 => {
+                    let n = (self.skip as usize).min(chunk.len());
+                    self.skip -= n as u64;
+                    let _ = chunk.split_to(n);
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    return Poll::Ready(Some(Ok(chunk)));
+                }
+                other => return other,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(base: &str) -> Source {
+        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2 }).unwrap()
+    }
+
+    fn local(root: &std::path::Path) -> Source {
+        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2 }).unwrap()
+    }
+
+    #[tokio::test]
+    async fn local_reads_ranges_and_sizes() {
+        let dir = std::env::temp_dir().join(format!("tachyon-src-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("shows")).unwrap();
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(dir.join("shows/ep 1.mkv"), &data).unwrap();
+        let s = local(&dir);
+        assert_eq!(s.size("shows/ep 1.mkv").await.unwrap(), 3_000_000);
+        let got = s.read("/shows/ep 1.mkv", 1_500_000, 1_200_000).await.unwrap();
+        assert_eq!(&got[..], &data[1_500_000..2_700_000]);
+        let tail = s.read("shows/ep 1.mkv", 2_999_990, 100).await.unwrap();
+        assert_eq!(&tail[..], &data[2_999_990..]);
+        assert!(matches!(s.size("shows/missing.mkv").await, Err(SourceError::NotFound(_))));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn local_paths_cannot_escape_the_root() {
+        let s = local(std::path::Path::new("/media"));
+        assert!(s.local_path("../etc/passwd").is_err());
+        assert!(s.local_path("shows/../../etc").is_err());
+        assert_eq!(s.local_path("/shows/a.mkv").unwrap(), std::path::PathBuf::from("/media/shows/a.mkv"));
+    }
+
+    #[test]
+    fn urls_escape_each_segment_but_keep_slashes() {
+        let s = source("http://host/dav/");
+        assert_eq!(
+            s.url("/anime/Attack on Titan (2013)/S01E01 [1080p] #1.mkv"),
+            "http://host/dav/anime/Attack%20on%20Titan%20(2013)/S01E01%20%5B1080p%5D%20%231.mkv"
+        );
+    }
+}

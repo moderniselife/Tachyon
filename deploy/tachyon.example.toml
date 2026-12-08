@@ -1,0 +1,35 @@
+# Tachyon Phase 0 configuration. Copy to tachyon.toml (keep it private: it holds source logins).
+listen = "127.0.0.1:8790"
+# Open-index cache: about 1 MB per file; put it on fast local disk
+cache_dir = "/var/lib/tachyon/index"
+# Read-ahead: segment size, segments fetched ahead, connections per stream
+segment_mb = 8
+prefetch_segments = 4
+parallel_per_stream = 3
+# Media bytes after the header cached with each index (the "hot" start chunk); 0 = index only
+start_chunk_mb = 0
+# Build a file's index in the background the first time it is opened
+auto_index = true
+
+# A WebDAV or HTTP server, read directly with range requests
+[[sources]]
+name = "webdav"
+kind = "http"
+base_url = "https://dav.example.com"
+user = "me"
+password = "secret"
+max_connections = 8
+
+# A folder on this machine: a disk, a NAS share or an rclone/FUSE mount
+[[sources]]
+name = "media"
+kind = "local"
+root = "/mnt/media"
+max_connections = 16
+
+# SchroDrive's debrid bridges (no login on localhost)
+[[sources]]
+name = "rd"
+kind = "http"
+base_url = "http://127.0.0.1:9115"
+max_connections = 16

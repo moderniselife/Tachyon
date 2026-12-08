@@ -1,0 +1,461 @@
+//! Tachyon server (Phase 0): serves any byte range of any file on any source,
+//! stitched from the open-index cache and read-ahead from the source.
+//!
+//! - `GET|HEAD /stream/{source}/{path}`: the file, with HTTP range support.
+//! - `POST /index/{source}/{path}?start_chunk_mb=N`: builds and stores its open index.
+//! - `DELETE /index/{source}/{path}`: forgets it (to measure cold starts).
+//! - `GET /stats`: open files and source connections.
+
+mod readahead;
+
+use axum::{
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use bytes::Bytes;
+use clap::{Parser, Subcommand};
+use readahead::{OpenFile, ReadaheadConfig};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tachyon_container::RangeRead;
+use tachyon_index_cache::{Entry, IndexCache};
+use tachyon_source::{Source, SourceConfig, SourceError};
+
+#[derive(Debug, Deserialize)]
+struct Config {
+    #[serde(default = "default_listen")]
+    listen: String,
+    cache_dir: PathBuf,
+    /// Read-ahead segment size.
+    #[serde(default = "default_segment_mb")]
+    segment_mb: u64,
+    /// Segments fetched ahead of the one being read.
+    #[serde(default = "default_window")]
+    prefetch_segments: u64,
+    /// Connections one stream may use at once.
+    #[serde(default = "default_parallel")]
+    parallel_per_stream: usize,
+    /// Media bytes after the header cached with each index (0 = index only).
+    #[serde(default)]
+    start_chunk_mb: u64,
+    /// Build the index in the background the first time a file is opened.
+    #[serde(default = "default_true")]
+    auto_index: bool,
+    sources: Vec<SourceConfig>,
+}
+
+fn default_listen() -> String {
+    "0.0.0.0:8790".into()
+}
+fn default_segment_mb() -> u64 {
+    8
+}
+fn default_window() -> u64 {
+    4
+}
+fn default_parallel() -> usize {
+    3
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Parser)]
+#[command(name = "tachyon", version, about = "Tachyon media server (Phase 0 prototype)")]
+struct Cli {
+    #[arg(long, short, env = "TACHYON_CONFIG", default_value = "tachyon.toml")]
+    config: PathBuf,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the server.
+    Serve,
+    /// Build and store the open index of one file, and print what it cost.
+    Index {
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        start_chunk_mb: Option<u64>,
+    },
+}
+
+struct App {
+    sources: HashMap<String, Arc<Source>>,
+    cache: IndexCache,
+    readahead: Arc<ReadaheadConfig>,
+    start_chunk: u64,
+    auto_index: bool,
+    open: Mutex<HashMap<(String, String), Arc<OpenFile>>>,
+    indexing: Mutex<std::collections::HashSet<(String, String)>>,
+}
+
+/// Reads one file of a source, for the index builder.
+struct SourceFile {
+    source: Arc<Source>,
+    path: String,
+}
+
+#[async_trait::async_trait]
+impl RangeRead for SourceFile {
+    async fn read_at(&self, offset: u64, len: usize) -> anyhow::Result<Bytes> {
+        Ok(self.source.read(&self.path, offset, len).await?)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct IndexReport {
+    source: String,
+    path: String,
+    size: u64,
+    format: String,
+    duration_ms: Option<u64>,
+    tracks: Vec<String>,
+    index_bytes: u64,
+    start_chunk_bytes: u64,
+    reads: u32,
+    ms: u64,
+}
+
+impl App {
+    fn source(&self, name: &str) -> Result<Arc<Source>, AppError> {
+        self.sources.get(name).cloned().ok_or_else(|| AppError(StatusCode::NOT_FOUND, format!("no source named {name}")))
+    }
+
+    async fn build_index(&self, source: &str, path: &str, start_chunk: u64) -> anyhow::Result<IndexReport> {
+        let started = Instant::now();
+        let src = self.source(source).map_err(|e| anyhow::anyhow!(e.1))?;
+        let size = src.size(path).await?;
+        let reader = SourceFile { source: src.clone(), path: path.to_string() };
+        let idx = tachyon_container::open_index(&reader, size).await?;
+        let chunk = if start_chunk > 0 && idx.media_start < size {
+            Some(src.read(path, idx.media_start, start_chunk.min(size - idx.media_start) as usize).await?)
+        } else {
+            None
+        };
+        let entry = Entry::from_index(source, path, &idx, chunk);
+        self.cache.put(&entry).await?;
+        // Files already open keep their old view; the next open uses the index
+        self.open.lock().unwrap().remove(&(source.to_string(), path.trim_start_matches('/').to_string()));
+        Ok(IndexReport {
+            source: source.into(),
+            path: path.into(),
+            size,
+            format: format!("{:?}", idx.format),
+            duration_ms: idx.duration_ms,
+            tracks: idx.tracks.iter().map(|t| format!("{} {}", t.kind, t.codec)).collect(),
+            index_bytes: idx.bytes(),
+            start_chunk_bytes: entry.meta.start_chunk,
+            reads: idx.reads + u32::from(entry.meta.start_chunk > 0),
+            ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    async fn open(self: &Arc<Self>, source: &str, path: &str) -> Result<Arc<OpenFile>, AppError> {
+        let path = path.trim_start_matches('/').to_string();
+        let key = (source.to_string(), path.clone());
+        if let Some(f) = self.open.lock().unwrap().get(&key) {
+            return Ok(f.clone());
+        }
+        let src = self.source(source)?;
+        // With an index, the size is known and nothing touches the source yet
+        let entry = self.cache.get(source, &path).await.map_err(AppError::internal)?;
+        let file = match entry {
+            Some(e) => {
+                let size = e.meta.size;
+                let media = e.meta.media_start + e.meta.start_chunk;
+                let file = OpenFile::new(src, path.clone(), size, Some(Arc::new(e)), self.readahead.clone());
+                // Start fetching the media while the player reads the header from disk
+                if media < size {
+                    file.warm_from(media);
+                }
+                file
+            }
+            None => {
+                // No index yet: the first segment's request also tells us the size
+                let seg = self.readahead.segment_bytes;
+                let first = src.stream(&path, 0, Some(seg - 1)).await.map_err(AppError::from)?;
+                let size = first
+                    .total_size()
+                    .ok_or_else(|| AppError(StatusCode::BAD_GATEWAY, format!("{source} did not say how big {path} is")))?;
+                let file = OpenFile::new(src, path.clone(), size, None, self.readahead.clone());
+                file.adopt(0, first);
+                if self.auto_index {
+                    self.index_in_background(source, &path);
+                }
+                file
+            }
+        };
+        self.open.lock().unwrap().insert(key, file.clone());
+        Ok(file)
+    }
+
+    fn index_in_background(self: &Arc<Self>, source: &str, path: &str) {
+        let key = (source.to_string(), path.to_string());
+        if !self.indexing.lock().unwrap().insert(key.clone()) {
+            return;
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            match app.build_index(&key.0, &key.1, app.start_chunk).await {
+                Ok(r) => tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed"),
+                Err(e) => tracing::warn!(source = %key.0, path = %key.1, "index failed: {e}"),
+            }
+            app.indexing.lock().unwrap().remove(&key);
+        });
+    }
+
+    /// Drops files nobody has read for five minutes.
+    fn sweep(&self) {
+        let cutoff = Duration::from_secs(300);
+        self.open.lock().unwrap().retain(|_, f| f.last_used.lock().unwrap().elapsed() < cutoff);
+    }
+}
+
+struct AppError(StatusCode, String);
+
+impl AppError {
+    fn internal(e: impl std::fmt::Display) -> Self {
+        Self(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    }
+}
+
+impl From<SourceError> for AppError {
+    fn from(e: SourceError) -> Self {
+        match e {
+            SourceError::NotFound(_) => Self(StatusCode::NOT_FOUND, e.to_string()),
+            SourceError::BadPath(_) => Self(StatusCode::BAD_REQUEST, e.to_string()),
+            _ => Self(StatusCode::BAD_GATEWAY, e.to_string()),
+        }
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        (self.0, self.1).into_response()
+    }
+}
+
+/// `bytes=a-b`, `bytes=a-`, `bytes=-n` → inclusive (start, end); None = whole file.
+fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(v) = h.and_then(|v| v.to_str().ok()) else { return Ok(None) };
+    let Some(spec) = v.strip_prefix("bytes=") else { return Ok(None) };
+    let spec = spec.split(',').next().unwrap_or("").trim();
+    let (a, b) = spec.split_once('-').ok_or(())?;
+    if size == 0 {
+        return Err(());
+    }
+    let (start, end) = if a.is_empty() {
+        let n: u64 = b.parse().map_err(|_| ())?;
+        (size.saturating_sub(n), size - 1)
+    } else {
+        let start: u64 = a.parse().map_err(|_| ())?;
+        let end = if b.is_empty() { size - 1 } else { b.parse::<u64>().map_err(|_| ())?.min(size - 1) };
+        (start, end)
+    };
+    if start > end || start >= size {
+        return Err(());
+    }
+    Ok(Some((start, end)))
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("mkv") => "video/x-matroska",
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("avi") => "video/x-msvideo",
+        Some("ts") | Some("m2ts") => "video/mp2t",
+        Some("mov") => "video/quicktime",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn stream(
+    State(app): State<Arc<App>>,
+    method: Method,
+    Path((source, path)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let file = app.open(&source, &path).await?;
+    let size = file.size;
+    let range = parse_range(headers.get(header::RANGE), size)
+        .map_err(|_| AppError(StatusCode::RANGE_NOT_SATISFIABLE, format!("bytes */{size}")))?;
+    let (start, end, status) = match range {
+        Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
+        None => (0, size.saturating_sub(1), StatusCode::OK),
+    };
+    let mut res = Response::builder()
+        .status(status)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_TYPE, content_type(&path))
+        .header(header::CONTENT_LENGTH, if size == 0 { 0 } else { end - start + 1 });
+    if status == StatusCode::PARTIAL_CONTENT {
+        res = res.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    if method == Method::HEAD || size == 0 {
+        return res.body(Body::empty()).map_err(AppError::internal);
+    }
+    let body = async_stream::stream! {
+        let mut pos = start;
+        while pos <= end {
+            let want = (end + 1 - pos).min(1 << 20);
+            if let Some(b) = file.index.as_ref().and_then(|i| i.slice_at(pos, want)) {
+                pos += b.len() as u64;
+                yield Ok::<Bytes, std::io::Error>(b);
+                continue;
+            }
+            let limit = want.min(file.uncached_until(pos) - pos).max(1);
+            let n = pos / file.segment_bytes();
+            file.ensure_window(n);
+            let seg = file.segment(n);
+            match seg.read(pos - seg.start, limit).await {
+                Ok(b) if !b.is_empty() => {
+                    pos += b.len() as u64;
+                    yield Ok(b);
+                }
+                Ok(_) => {
+                    yield Err(std::io::Error::other("source ended early"));
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!(path = %file.path, pos, "read failed: {e}");
+                    yield Err(std::io::Error::other(e));
+                    break;
+                }
+            }
+        }
+    };
+    res.body(Body::from_stream(body)).map_err(AppError::internal)
+}
+
+#[derive(Deserialize)]
+struct IndexQuery {
+    start_chunk_mb: Option<u64>,
+}
+
+async fn put_index(
+    State(app): State<Arc<App>>,
+    Path((source, path)): Path<(String, String)>,
+    Query(q): Query<IndexQuery>,
+) -> Result<Json<IndexReport>, AppError> {
+    let chunk = q.start_chunk_mb.map(|m| m << 20).unwrap_or(app.start_chunk);
+    app.build_index(&source, &path, chunk).await.map(Json).map_err(|e| AppError(StatusCode::BAD_GATEWAY, e.to_string()))
+}
+
+async fn delete_index(State(app): State<Arc<App>>, Path((source, path)): Path<(String, String)>) -> Result<StatusCode, AppError> {
+    let path = path.trim_start_matches('/').to_string();
+    app.open.lock().unwrap().remove(&(source.clone(), path.clone()));
+    let removed = app.cache.remove(&source, &path).await.map_err(AppError::internal)?;
+    Ok(if removed { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+}
+
+async fn stats(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
+    let open: Vec<serde_json::Value> = app
+        .open
+        .lock()
+        .unwrap()
+        .values()
+        .map(|f| {
+            serde_json::json!({
+                "source": f.source.name(),
+                "path": f.path,
+                "size": f.size,
+                "indexed": f.index.is_some(),
+                "segments": f.segment_count(),
+                "open_for_s": f.opened_at.elapsed().as_secs(),
+            })
+        })
+        .collect();
+    let sources: serde_json::Map<String, serde_json::Value> =
+        app.sources.iter().map(|(k, s)| (k.clone(), serde_json::json!({ "free_connections": s.free_connections() }))).collect();
+    Json(serde_json::json!({ "open": open, "sources": sources }))
+}
+
+fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
+    let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+    let cfg: Config = toml::from_str(&text)?;
+    let mut sources = HashMap::new();
+    for s in cfg.sources {
+        sources.insert(s.name.clone(), Arc::new(Source::new(s)?));
+    }
+    Ok(Arc::new(App {
+        sources,
+        cache: IndexCache::new(&cfg.cache_dir)?,
+        readahead: Arc::new(ReadaheadConfig {
+            segment_bytes: cfg.segment_mb.max(1) << 20,
+            window: cfg.prefetch_segments,
+            parallel: cfg.parallel_per_stream,
+            keep: (cfg.prefetch_segments as usize + 4).max(8),
+        }),
+        start_chunk: cfg.start_chunk_mb << 20,
+        auto_index: cfg.auto_index,
+        open: Mutex::new(HashMap::new()),
+        indexing: Mutex::new(Default::default()),
+    }))
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+    let cli = Cli::parse();
+    let app = load(&cli.config)?;
+    match cli.cmd {
+        Cmd::Index { source, path, start_chunk_mb } => {
+            let chunk = start_chunk_mb.map(|m| m << 20).unwrap_or(app.start_chunk);
+            let report = app.build_index(&source, &path, chunk).await?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Cmd::Serve => {
+            let sweeper = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    sweeper.sweep();
+                }
+            });
+            let listen = std::fs::read_to_string(&cli.config).ok().and_then(|t| toml::from_str::<Config>(&t).ok()).map(|c| c.listen).unwrap_or_else(default_listen);
+            let router = Router::new()
+                .route("/health", get(|| async { "ok" }))
+                .route("/stats", get(stats))
+                .route("/stream/:source/*path", get(stream))
+                .route("/index/:source/*path", axum::routing::post(put_index).delete(delete_index))
+                .with_state(app);
+            let listener = tokio::net::TcpListener::bind(&listen).await?;
+            tracing::info!("tachyon listening on {listen}");
+            axum::serve(listener, router).await?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges() {
+        let h = |s: &str| HeaderValue::from_str(s).unwrap();
+        assert_eq!(parse_range(Some(&h("bytes=0-99")), 1000), Ok(Some((0, 99))));
+        assert_eq!(parse_range(Some(&h("bytes=900-")), 1000), Ok(Some((900, 999))));
+        assert_eq!(parse_range(Some(&h("bytes=-100")), 1000), Ok(Some((900, 999))));
+        assert_eq!(parse_range(Some(&h("bytes=990-5000")), 1000), Ok(Some((990, 999))));
+        assert_eq!(parse_range(Some(&h("bytes=1000-")), 1000), Err(()));
+        assert_eq!(parse_range(None, 1000), Ok(None));
+    }
+}

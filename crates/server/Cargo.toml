@@ -1,0 +1,27 @@
+[package]
+name = "tachyon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tachyon"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+axum.workspace = true
+clap.workspace = true
+async-trait.workspace = true
+async-stream = "0.3"
+tachyon-source = { path = "../source-client" }
+tachyon-container = { path = "../container" }
+tachyon-index-cache = { path = "../index-cache" }

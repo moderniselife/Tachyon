@@ -82,12 +82,8 @@ pub struct LibraryRow {
 }
 
 /// A title is playable while it, or a descendant, has an available file (same rule as `/api/v1`).
-pub const PLAYABLE: &str = "CASE
-    WHEN t.kind IN ('movie', 'episode') THEN EXISTS (SELECT 1 FROM files f WHERE f.title_id = t.id AND f.state = 'available')
-    WHEN t.kind = 'season' THEN EXISTS (SELECT 1 FROM titles e JOIN files f ON f.title_id = e.id
-                                        WHERE e.parent_id = t.id AND f.state = 'available')
-    ELSE EXISTS (SELECT 1 FROM titles s JOIN titles e ON e.parent_id = s.id JOIN files f ON f.title_id = e.id
-                 WHERE s.parent_id = t.id AND f.state = 'available') END";
+/// Kept current by triggers on `files` (migration 0600).
+pub const PLAYABLE: &str = "t.playable";
 
 /// `SELECT ... FROM titles t ...` producing [`ItemRow`]; the caller appends `WHERE`.
 pub fn item_select(profile: i64) -> String {

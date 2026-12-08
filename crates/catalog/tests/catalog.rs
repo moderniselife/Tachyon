@@ -366,3 +366,39 @@ async fn claimed_events_are_hidden_until_the_lease_expires() {
     assert!(c.next_unprocessed_events(5).await.unwrap().is_empty());
     db.finish().await;
 }
+
+#[tokio::test]
+async fn playable_flag_follows_files() {
+    let db = db!();
+    let c = &db.cat;
+    let flag = |id: TitleId| {
+        let pool = c.pool().clone();
+        async move { sqlx::query_scalar::<_, bool>("SELECT playable FROM titles WHERE id = $1").bind(id.0).fetch_one(&pool).await.unwrap() }
+    };
+    let src = c.upsert_source("s", SourceKind::Local, &json!({})).await.unwrap();
+    let show = c.upsert_show(&NewTitle::new("Flag Show")).await.unwrap();
+    let season = c.upsert_season(show, 1, &NewTitle::new("Season 1")).await.unwrap();
+    let e1 = c.upsert_episode(season, 1, &NewTitle::new("One")).await.unwrap();
+    let e2 = c.upsert_episode(season, 2, &NewTitle::new("Two")).await.unwrap();
+    assert!(!flag(show).await && !flag(e1).await, "nothing is playable without files");
+
+    let f1 = c.upsert_file(src, "a/e1.mkv", 10, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f1, e1).await.unwrap();
+    assert!(flag(e1).await && flag(season).await && flag(show).await, "a file lights up the episode, season and show");
+    assert!(!flag(e2).await);
+
+    let f2 = c.upsert_file(src, "a/e2.mkv", 10, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f2, e2).await.unwrap();
+    c.mark_file_missing(src, "a/e1.mkv").await.unwrap();
+    assert!(!flag(e1).await, "missing file");
+    assert!(flag(show).await, "still one available episode");
+    c.mark_file_missing(src, "a/e2.mkv").await.unwrap();
+    assert!(!flag(season).await && !flag(show).await, "nothing left");
+
+    // a re-scan brings a file back
+    c.upsert_file(src, "a/e2.mkv", 10, None, None, &json!({})).await.unwrap();
+    assert!(flag(e2).await && flag(show).await);
+    c.delete_file(f2).await.unwrap();
+    assert!(!flag(show).await, "deleted");
+    db.finish().await;
+}

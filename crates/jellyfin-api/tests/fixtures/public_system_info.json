@@ -1,0 +1,9 @@
+{
+  "LocalAddress": "http://192.168.1.50:8096",
+  "ServerName": "tachyon",
+  "Version": "10.11.6",
+  "ProductName": "Jellyfin Server",
+  "OperatingSystem": "",
+  "Id": "5d1f3c1e0b8e4f0a9a7c2b6d4e8f1a30",
+  "StartupWizardCompleted": true
+}

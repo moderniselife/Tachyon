@@ -1,0 +1,16 @@
+{
+  "CanSeek": true,
+  "ItemId": "c7e4b1a02d9f4e8a8b3a6f5d1c0e9b72",
+  "MediaSourceId": "c7e4b1a02d9f4e8a8b3a6f5d1c0e9b72",
+  "AudioStreamIndex": 1,
+  "SubtitleStreamIndex": 2,
+  "IsPaused": true,
+  "IsMuted": false,
+  "PositionTicks": 123456789012,
+  "VolumeLevel": 80,
+  "PlayMethod": "Transcode",
+  "PlaySessionId": "2f8c9a7e11d94b0f",
+  "RepeatMode": "RepeatNone",
+  "PlaybackOrder": "Default",
+  "NowPlayingQueue": [{ "Id": "c7e4b1a02d9f4e8a8b3a6f5d1c0e9b72", "PlaylistItemId": "playlistItem0" }]
+}

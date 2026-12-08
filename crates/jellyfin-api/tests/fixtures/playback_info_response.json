@@ -1,0 +1,56 @@
+{
+  "MediaSources": [
+    {
+      "Protocol": "File",
+      "Id": "c7e4b1a02d9f4e8a8b3a6f5d1c0e9b72",
+      "Type": "Default",
+      "Container": "mkv",
+      "Size": 4831838208,
+      "Name": "Big Buck Bunny (2008)",
+      "IsRemote": false,
+      "ETag": "9f8e7d6c5b4a39281706f5e4d3c2b1a0",
+      "RunTimeTicks": 5964480000,
+      "ReadAtNativeFramerate": false,
+      "IgnoreDts": false,
+      "IgnoreIndex": false,
+      "GenPtsInput": false,
+      "SupportsTranscoding": true,
+      "SupportsDirectStream": true,
+      "SupportsDirectPlay": true,
+      "IsInfiniteStream": false,
+      "RequiresOpening": false,
+      "RequiresClosing": false,
+      "RequiresLooping": false,
+      "SupportsProbing": true,
+      "VideoType": "VideoFile",
+      "MediaStreams": [
+        {
+          "Codec": "h264",
+          "VideoRange": "SDR",
+          "VideoRangeType": "SDR",
+          "AudioSpatialFormat": "None",
+          "IsInterlaced": false,
+          "IsDefault": true,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Height": 1080,
+          "Width": 1920,
+          "Type": "Video",
+          "Index": 0,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false
+        }
+      ],
+      "Formats": [],
+      "Bitrate": 6481000,
+      "TranscodingUrl": "/videos/c7e4b1a02d9f4e8a8b3a6f5d1c0e9b72/master.m3u8?MediaSourceId=c7e4b1a02d9f4e8a8b3a6f5d1c0e9b72&PlaySessionId=2f8c9a7e11d94b0f&VideoCodec=h264&AudioCodec=aac&TranscodingMaxAudioChannels=6",
+      "TranscodingSubProtocol": "hls",
+      "TranscodingContainer": "ts",
+      "DefaultAudioStreamIndex": 1,
+      "HasSegments": false
+    }
+  ],
+  "PlaySessionId": "2f8c9a7e11d94b0f"
+}

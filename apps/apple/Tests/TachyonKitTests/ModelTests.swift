@@ -1,0 +1,126 @@
+import XCTest
+import TachyonKit
+
+final class ModelTests: XCTestCase {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    func testTitleCard() throws {
+        let c = try decode(TitleCard.self, Fixtures.titleCard)
+        XCTAssertEqual(c.id, "t1")
+        XCTAssertEqual(c.kind, .show)
+        XCTAssertEqual(c.badge, .bingeReady)
+        XCTAssertEqual(c.art.bg, "#E8DCC4")
+        XCTAssertNil(c.art.thumb)
+        XCTAssertEqual(c.progress, 0.46)
+        XCTAssertNil(c.number)
+    }
+
+    func testSeasonCardNumberAndNullBadge() throws {
+        let c = try decode(TitleCard.self, Fixtures.seasonCard)
+        XCTAssertEqual(c.number, 2)
+        XCTAssertNil(c.badge)
+        XCTAssertNil(c.art.poster)
+    }
+
+    func testEpisodeCard() throws {
+        let e = try decode(EpisodeCard.self, Fixtures.episodeCard)
+        XCTAssertEqual(e.showId, "t1")
+        XCTAssertEqual(e.code, "S02 E05")
+        XCTAssertEqual(e.positionMs, 607000)
+        XCTAssertNil(e.absoluteNumber)
+        XCTAssertTrue(e.ready)
+    }
+
+    func testHomeWithMixedRows() throws {
+        let h = try decode(HomeData.self, Fixtures.home)
+        XCTAssertEqual(h.hero?.card.title, "One Piece")
+        XCTAssertEqual(h.hero?.label, "New episode")
+        XCTAssertEqual(h.hero?.next?.code, "S02 E05")
+        XCTAssertEqual(h.rows.count, 2)
+        XCTAssertEqual(h.rows[0].style, .landscape)
+        XCTAssertNotNil(h.rows[0].items[0].episode)
+        XCTAssertEqual(h.rows[0].items[0].destinationId, "t1")
+        XCTAssertNil(h.rows[1].items[0].episode)
+    }
+
+    func testHeroMayBeNull() throws {
+        let h = try decode(HomeData.self, Fixtures.heroNull)
+        XCTAssertNil(h.hero)
+        XCTAssertTrue(h.rows.isEmpty)
+    }
+
+    func testLibraries() throws {
+        let l = try decode([Library].self, Fixtures.libraries)
+        XCTAssertEqual(l.map(\.kind), [.anime, .movies])
+        XCTAssertEqual(l[0].countLabel, "3,434")
+    }
+
+    func testTitleDetail() throws {
+        let d = try decode(TitleDetail.self, Fixtures.titleDetail)
+        XCTAssertEqual(d.title, "The Office")
+        XCTAssertEqual(d.genres, ["Comedy"])
+        XCTAssertEqual(d.seasons.first?.number, 2)
+        XCTAssertEqual(d.tags.count, 2)
+        XCTAssertEqual(d.next?.id, "e5")
+    }
+
+    func testChildrenMixedKinds() throws {
+        let kids = try decode([MediaCard].self, Fixtures.children)
+        XCTAssertNotNil(kids[0].episode)
+        XCTAssertNil(kids[1].episode)
+    }
+
+    func testPlaySessionWithoutHlsFields() throws {
+        let s = try decode(PlaySession.self, Fixtures.playDirectMkv)
+        XCTAssertEqual(s.container, "mkv")
+        XCTAssertNil(s.method)
+        XCTAssertNil(s.hlsUrl)
+        XCTAssertNil(s.subtitles)
+        XCTAssertEqual(s.startMs, 607000)
+        XCTAssertEqual(s.tracks.count, 2)
+        XCTAssertEqual(s.tracks[1].type, .audio)
+        XCTAssertEqual(s.video?.height, 1080)
+    }
+
+    func testPlaySessionWithHls() throws {
+        let s = try decode(PlaySession.self, Fixtures.playHls)
+        XCTAssertEqual(s.method, "remux")
+        XCTAssertEqual(s.hlsUrl, "/hls/sess2/index.m3u8?token=abc")
+        XCTAssertEqual(s.subtitles?.first?.language, "eng")
+        XCTAssertNil(s.durationMs)
+        XCTAssertEqual(s.next?.code, "S02 E05")
+    }
+
+    func testMalformedSubtitlesDoNotBreakPlayback() throws {
+        let json = Fixtures.playMp4.replacingOccurrences(of: "\"method\":\"direct\"", with: "\"method\":\"direct\",\"subtitles\":[1,2]")
+        let s = try decode(PlaySession.self, json)
+        XCTAssertNil(s.subtitles)
+    }
+
+    func testLoginAndStatus() throws {
+        let l = try decode(LoginResponse.self, Fixtures.login)
+        XCTAssertEqual(l.token, "tok")
+        XCTAssertEqual(l.profiles.count, 2)
+        XCTAssertEqual(l.profiles[1].color, "#F472B6")
+        let s = try decode(ServerStatus.self, Fixtures.status)
+        XCTAssertEqual(s.sources.first?.latencyMs, 12)
+    }
+
+    func testUnknownBadgeAndKindAreTolerated() throws {
+        let json = Fixtures.titleCard.replacingOccurrences(of: "binge-ready", with: "shiny").replacingOccurrences(of: "\"show\"", with: "\"collection\"")
+        let c = try decode(TitleCard.self, json)
+        XCTAssertEqual(c.badge, .other)
+        XCTAssertEqual(c.kind, .other)
+    }
+
+    func testPlayProfileEncoding() throws {
+        let data = try JSONEncoder().encode(PlayRequestBody(profile: .apple))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let p = try XCTUnwrap(obj["profile"] as? [String: Any])
+        XCTAssertEqual(p["containers"] as? [String], ["mp4", "mov"])
+        XCTAssertEqual(p["hls"] as? Bool, true)
+        XCTAssertEqual(p["audioCodecs"] as? [String], ["aac", "ac3", "eac3"])
+    }
+}

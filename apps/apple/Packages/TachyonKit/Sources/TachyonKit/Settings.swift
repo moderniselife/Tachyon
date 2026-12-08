@@ -1,0 +1,48 @@
+import Foundation
+
+public enum Accent: String, CaseIterable, Identifiable, Sendable {
+    case periwinkle = "#7C9CFF"
+    case teal = "#5EEAD4"
+    case amber = "#F0B35A"
+    case pink = "#F472B6"
+
+    public var id: String { rawValue }
+    public var hex: String { rawValue }
+    public var name: String {
+        switch self {
+        case .periwinkle: return "Periwinkle"
+        case .teal: return "Teal"
+        case .amber: return "Amber"
+        case .pink: return "Pink"
+        }
+    }
+
+    public static func from(hex: String?) -> Accent {
+        guard let hex, let a = Accent(rawValue: hex.uppercased()) else { return .periwinkle }
+        return a
+    }
+}
+
+/// Non-secret preferences. The token lives in the Keychain.
+public final class AppSettings: @unchecked Sendable {
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var serverURL: String? {
+        get { defaults.string(forKey: "tachyon.server") }
+        set { defaults.set(newValue, forKey: "tachyon.server") }
+    }
+
+    public var profileId: String? {
+        get { defaults.string(forKey: "tachyon.profile") }
+        set { defaults.set(newValue, forKey: "tachyon.profile") }
+    }
+
+    public var accent: Accent {
+        get { Accent.from(hex: defaults.string(forKey: "tachyon.accent")) }
+        set { defaults.set(newValue.hex, forKey: "tachyon.accent") }
+    }
+}

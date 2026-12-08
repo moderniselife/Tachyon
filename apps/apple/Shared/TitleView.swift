@@ -1,0 +1,333 @@
+import SwiftUI
+import TachyonKit
+import Observation
+
+@MainActor
+@Observable
+final class TitleModel {
+    var detail: TitleDetail?
+    var episodes: [EpisodeCard] = []
+    var seasonId: String?
+    var error: String?
+    var loadingEpisodes = false
+    var watchedOverride: Bool?
+
+    func load(id: String, app: AppModel) async {
+        guard let client = app.client else { return }
+        do {
+            let d = try await client.title(id: id)
+            if Task.isCancelled { return }
+            detail = d
+            error = nil
+            if d.kind == .show || d.kind == .season {
+                if seasonId == nil || !d.seasons.contains(where: { $0.id == seasonId }) {
+                    seasonId = defaultSeason(d)
+                }
+                await loadEpisodes(showId: id, app: app)
+            }
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    private func defaultSeason(_ d: TitleDetail) -> String? {
+        guard !d.seasons.isEmpty else { return nil }
+        if let n = d.next?.seasonNumber, let s = d.seasons.first(where: { $0.number == n }) { return s.id }
+        return d.seasons[0].id
+    }
+
+    func loadEpisodes(showId: String, app: AppModel) async {
+        guard let client = app.client, let d = detail else { return }
+        // Shows with seasons list one season at a time; flat shows (absolute numbering) list everything.
+        let source = d.seasons.isEmpty ? showId : (seasonId ?? d.seasons[0].id)
+        loadingEpisodes = true
+        defer { loadingEpisodes = false }
+        do {
+            let kids = try await client.children(id: source)
+            if Task.isCancelled { return }
+            episodes = kids.compactMap(\.episode)
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    func selectSeason(_ id: String, showId: String, app: AppModel) async {
+        seasonId = id
+        episodes = []
+        await loadEpisodes(showId: showId, app: app)
+    }
+
+    func toggleWatched(id: String, app: AppModel) async {
+        guard let client = app.client, let d = detail else { return }
+        let target = !(watchedOverride ?? (d.kind == .movie && Format.clamp(d.card.progress) >= 0.95))
+        watchedOverride = target
+        do {
+            try await client.setWatched(id: id, watched: target)
+            app.refreshToken += 1
+        } catch {
+            watchedOverride = !target
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct TitleView: View {
+    @Environment(AppModel.self) private var app
+    let id: String
+    @State private var model = TitleModel()
+
+    var body: some View {
+        Group {
+            if let d = model.detail {
+                content(d)
+            } else if let error = model.error {
+                ErrorBanner(message: error) { Task { await model.load(id: id, app: app) } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Spinner().frame(maxHeight: .infinity)
+            }
+        }
+        .background(Palette.bg)
+        .task(id: app.refreshToken) { await model.load(id: id, app: app) }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        #endif
+    }
+
+    // MARK: Pieces
+
+    private func playId(_ d: TitleDetail) -> String { d.next?.id ?? d.id }
+
+    private func isWatched(_ d: TitleDetail) -> Bool {
+        model.watchedOverride ?? (d.kind == .movie && Format.clamp(d.card.progress) >= 0.95)
+    }
+
+    private func factsLine(_ d: TitleDetail) -> String {
+        var line = Format.facts(genres: d.genres, firstAired: d.firstAired, lastAired: d.lastAired, seasonCount: d.seasonCount)
+        if d.kind == .movie {
+            var parts: [String] = []
+            if let y = d.year { parts.append(String(y)) }
+            if let r = d.runtimeMs { parts.append(Format.duration(ms: r)) }
+            if let g = d.genres.first { parts.insert(g, at: 0) }
+            line = parts.joined(separator: " \u{00B7} ")
+        }
+        return line
+    }
+
+    private func buttons(_ d: TitleDetail) -> some View {
+        HStack(spacing: Metrics.pick(10, tv: 18)) {
+            Button { app.play(playId(d)) } label: {
+                Label(Format.playLabel(next: d.next, progress: d.card.progress), systemImage: "play.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(!d.card.playable && d.next == nil)
+
+            if d.kind != .movie, model.episodes.contains(where: { $0.playable }) {
+                Button {
+                    if let pick = model.episodes.filter({ $0.playable }).randomElement() { app.play(pick.id) }
+                } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+
+            Button {
+                Task { await model.toggleWatched(id: d.id, app: app) }
+            } label: {
+                Label(isWatched(d) ? "Unwatch" : "Watched", systemImage: isWatched(d) ? "eye.slash" : "checkmark")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .accessibilityLabel(isWatched(d) ? "Mark as unwatched" : "Mark as watched")
+        }
+    }
+
+    private func tagRow(_ d: TitleDetail) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if let b = d.badge { BadgePill(badge: b) }
+                ForEach(d.tags, id: \.self) { tag in
+                    Text(tag)
+                        .bodyText(Metrics.pick(12, tv: 16), weight: 600, style: .caption1)
+                        .foregroundStyle(Palette.soft)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, Metrics.pick(5, tv: 7))
+                        .background(Palette.chip, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func seasonPicker(_ d: TitleDetail) -> some View {
+        if d.seasons.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    Text("Season")
+                        .bodyText(Metrics.pick(14, tv: 20), style: .subheadline)
+                        .foregroundStyle(Palette.muted)
+                    ForEach(Array(d.seasons.enumerated()), id: \.element.id) { idx, s in
+                        let label = s.number.map(String.init) ?? String(idx + 1)
+                        Button {
+                            Task { await model.selectSeason(s.id, showId: d.id, app: app) }
+                        } label: {
+                            Text(label)
+                                .bodyText(Metrics.pick(15, tv: 20), weight: 600, style: .subheadline)
+                                .foregroundStyle(model.seasonId == s.id ? Palette.bg : Palette.soft)
+                                .frame(minWidth: Metrics.pick(40, tv: 52), minHeight: Metrics.pick(38, tv: 48))
+                                .background(model.seasonId == s.id ? Palette.text : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(FocusRingStyle(radius: 12))
+                        .accessibilityLabel("Season \(label)")
+                        .accessibilityAddTraits(model.seasonId == s.id ? [.isButton, .isSelected] : [.isButton])
+                    }
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 8)
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    @ViewBuilder
+    private func episodeList(_ d: TitleDetail) -> some View {
+        if d.kind != .movie {
+            VStack(alignment: .leading, spacing: Metrics.pick(4, tv: 10)) {
+                if model.episodes.isEmpty && model.loadingEpisodes {
+                    Spinner()
+                } else {
+                    LazyVStack(spacing: Metrics.pick(6, tv: 12)) {
+                        ForEach(model.episodes) { ep in
+                            EpisodeRow(episode: ep, isNext: ep.id == d.next?.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ d: TitleDetail) -> some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 60) {
+            VStack(alignment: .leading, spacing: 22) {
+                ArtView(art: d.art, title: d.title, shape: .poster, titleSize: 44, pixelWidth: 700)
+                    .frame(width: 300, height: 450)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                tagRow(d).frame(width: 300)
+                Text(factsLine(d)).bodyText(18).foregroundStyle(Palette.muted)
+                if let n = d.episodeCount {
+                    Text(d.readyCount == n ? "\(n) episodes, all indexed" : "\(n) episodes")
+                        .bodyText(18).foregroundStyle(Palette.muted)
+                }
+            }
+            .frame(width: 300)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text(d.title).display(80, weight: 700).tracking(-2).foregroundStyle(Palette.text).lineLimit(2).minimumScaleFactor(0.5)
+                    if let o = d.overview {
+                        Text(o).bodyText(24).foregroundStyle(Palette.soft).lineLimit(4).frame(maxWidth: 900, alignment: .leading)
+                    }
+                    buttons(d).padding(.vertical, 6)
+                    seasonPicker(d)
+                    episodeList(d)
+                }
+                .padding(.trailing, Metrics.gutter)
+                .padding(.vertical, 20)
+            }
+        }
+        .padding(.leading, Metrics.gutter)
+        .padding(.top, 40)
+        #else
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .bottom, spacing: 16) {
+                    ArtView(art: d.art, title: d.title, shape: .poster, titleSize: 16, pixelWidth: 360)
+                        .frame(width: Metrics.pick(110, pad: 160, tv: 110), height: Metrics.pick(165, pad: 240, tv: 165))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(d.title)
+                            .display(Metrics.pick(28, pad: 40, tv: 28), weight: 700, scaled: true)
+                            .foregroundStyle(Palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(factsLine(d)).bodyText(14, style: .subheadline).foregroundStyle(Palette.muted)
+                        if let n = d.episodeCount {
+                            Text(d.readyCount == n ? "\(n) episodes, all indexed" : "\(n) episodes")
+                                .bodyText(13, style: .footnote).foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                tagRow(d)
+                buttons(d)
+                if let o = d.overview {
+                    Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+                }
+                seasonPicker(d)
+                episodeList(d)
+            }
+            .padding(.horizontal, Metrics.gutter)
+            .padding(.bottom, 40)
+        }
+        #endif
+    }
+}
+
+struct EpisodeRow: View {
+    @Environment(AppModel.self) private var app
+    let episode: EpisodeCard
+    let isNext: Bool
+
+    private var state: (text: String, accent: Bool) {
+        if episode.watched { return ("Watched", false) }
+        if let left = Format.left(positionMs: episode.positionMs, durationMs: episode.durationMs) { return (left, false) }
+        if !episode.playable { return ("Unavailable", false) }
+        return (episode.ready ? "Ready" : "", true)
+    }
+
+    var body: some View {
+        Button { app.play(episode.id) } label: {
+            HStack(spacing: Metrics.pick(12, tv: 24)) {
+                ArtView(art: episode.art, title: "", shape: .landscape, pixelWidth: 420)
+                    .frame(width: Metrics.pick(120, pad: 160, tv: 172), height: Metrics.pick(68, pad: 90, tv: 96))
+                    .overlay(alignment: .bottom) {
+                        if let p = episode.progress, p > 0 { ProgressBar(value: p) }
+                        else if episode.watched { ProgressBar(value: 1) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(Format.episodeLine(code: episode.code, durationMs: episode.durationMs))
+                        .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                        .foregroundStyle(Palette.muted)
+                    Text(episode.title)
+                        .bodyText(Metrics.pick(16, tv: 24), weight: 600, style: .headline)
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(2)
+                    if let o = episode.overview, !o.isEmpty {
+                        Text(o)
+                            .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(Metrics.isTV ? 1 : 2)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !state.text.isEmpty {
+                    Text(state.text)
+                        .bodyText(Metrics.pick(12, tv: 16), weight: 600, style: .caption1)
+                        .foregroundStyle(state.accent ? app.accentColor : Palette.muted)
+                }
+            }
+            .padding(Metrics.pick(6, tv: 14))
+            .background(isNext ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(FocusRingStyle(radius: 16))
+        .disabled(!episode.playable)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(episode.code), \(episode.title). \(state.text)")
+        .accessibilityHint("Plays this episode")
+    }
+}

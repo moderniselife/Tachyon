@@ -1,0 +1,100 @@
+name: Tachyon
+options:
+  bundleIdPrefix: app.tachyon
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "17.0"
+    tvOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    DEVELOPMENT_TEAM: ""
+packages:
+  TachyonKit:
+    path: Packages/TachyonKit
+targets:
+  Tachyon:
+    type: application
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: iOS
+    dependencies:
+      - package: TachyonKit
+    info:
+      path: Config/Tachyon-iOS-Info.plist
+      properties:
+        CFBundleDisplayName: Tachyon
+        UILaunchScreen: {}
+        UIAppFonts:
+          - SpaceGrotesk-Variable.ttf
+          - Inter-Variable.ttf
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.ios
+        PRODUCT_NAME: Tachyon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+  TachyonTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: Shared
+      - path: tvOS
+    dependencies:
+      - package: TachyonKit
+    info:
+      path: Config/Tachyon-tvOS-Info.plist
+      properties:
+        CFBundleDisplayName: Tachyon
+        UIAppFonts:
+          - SpaceGrotesk-Variable.ttf
+          - Inter-Variable.ttf
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.tv
+        PRODUCT_NAME: Tachyon
+  TachyonKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/TachyonKitTests
+    dependencies:
+      - package: TachyonKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.kit.tests
+schemes:
+  Tachyon:
+    build:
+      targets:
+        Tachyon: all
+        TachyonKitTests: [test]
+    test:
+      targets:
+        - TachyonKitTests
+  TachyonTV:
+    build:
+      targets:
+        TachyonTV: all

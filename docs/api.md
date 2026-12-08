@@ -770,6 +770,69 @@ interface BadgeConfig {
 }
 ```
 
+### Editing metadata
+
+Admin only. Everything here works without a TMDB key except the three routes marked *TMDB*, which answer
+**503** (`unavailable`) with a message saying to set a TMDB key. See the roadmap for what is built.
+
+**Locked fields.** Each title has a set of locked field names: `title`, `sortTitle`, `originalTitle`, `year`,
+`overview`, `tagline`, `genres`, `contentRating`, `studios`, `poster`, `backdrop`, `logo`, `tmdbId`, `imdbId`,
+`tvdbId`. TMDB enrichment, the deeper-metadata passes, fanart.tv and re-matching never overwrite a locked field.
+Editing a field locks it; fields set from a `.nfo` file are locked too. An episode or season can edit `title`,
+`overview` and `poster` only.
+
+| Route | |
+| --- | --- |
+| `GET /admin/titles/{id}/edit` | `EditView`: the editable values, `lockedFields`, `match` and `files`, `tmdbConfigured` |
+| `PATCH /admin/titles/{id}` | any of the field names above; empty text, `[]` or `null` clears a field. Every field sent is locked. `poster`/`backdrop`/`logo` accept only `null` (remove); set artwork with the routes below. `tmdbId` must be a positive number (a clash with another title is **409** `duplicate_match`); to remove a match use `unmatch`. Returns the `EditView`. **409** when another title already has that name and year |
+| `POST /admin/titles/{id}/unlock` | `{fields: string[]}` or `{fields: ["all"]}`; returns the `EditView` |
+| `GET /admin/titles/{id}/images` | *TMDB.* `{posters, backdrops, logos}`, each `{path, thumb, width}` (English and language-neutral images, best first). **409** when the title is not matched |
+| `POST /admin/titles/{id}/artwork` | *TMDB.* `{slot: "poster"|"backdrop"|"logo", tmdbPath}` downloads that TMDB image into the art store and locks the slot |
+| `POST /admin/titles/{id}/artwork/upload?slot=` | multipart, the image in the field `file` (JPEG, PNG, WebP, GIF, up to 20 MB), stored in the art store; locks the slot. **415** when it is not an image |
+| `GET /admin/titles/{id}/match/search?q=&year=` | *TMDB.* `{query, year, kind, results: [{tmdbId, title, year, overview, poster}]}`; `q` defaults to the title's name and `year` to its year |
+| `POST /admin/titles/{id}/match` | *TMDB.* `{tmdbId, kind}` (`kind` must be the title's own) re-matches and refreshes metadata. What TMDB filled in before is replaced, locked fields stay, a show keeps its seasons and episodes (attached by number, so their watch state is untouched). Title and year take TMDB's unless locked. The `tmdbId` is set and locked: choosing it is your decision. **409** `duplicate_match` (with `error.data.titleId`) when another title already has that TMDB id: merge instead |
+| `POST /admin/titles/{id}/unmatch` | detach from TMDB (locked fields stay); the title then shows in the review list |
+| `POST /admin/titles/{id}/match/dismiss` | keep the match (or the missing match) as it is and take the title off the review list |
+| `POST /admin/titles/{id}/nfo` | read the `.nfo` next to the files again; the `EditView` plus `nfoFound`, `nfoFields` |
+| `POST /admin/titles/{id}/merge` | `{into}`: fold this title into another of the same kind (movie into movie, show into show). Files, watch state (furthest position, played if either, plays added), favourites, watchlist, ratings, preferred editions, collection and playlist entries move; for shows seasons and episodes merge by number. This title is deleted; `into` keeps its own metadata. Returns the `into` title's `EditView` |
+| `POST /admin/files/{fileId}/split` | `{name?, year?}`: move one version of a movie into a title of its own (named from the file's release name unless given). **409** when a title with that name and year exists. Returns `{titleId, from, title, year}` |
+| `GET /admin/review/matches?limit=&offset=&threshold=` | titles TMDB found nothing for and automatic matches below `threshold` (default 0.7), unmatched first then least sure: `{total, threshold, tmdbConfigured, items: [{titleId, kind, title, year, reason: "unmatched"|"low-confidence", confidence, tmdbId, poster, files, path}]}` |
+
+```ts
+interface EditView {
+  id: string; kind: "movie" | "show" | "season" | "episode";
+  title: string; sortTitle: string; originalTitle: string | null; year: number | null; overview: string | null;
+  tagline: string | null; genres: string[]; contentRating: string | null; studios: string[];
+  poster: string | null; backdrop: string | null; logo: string | null;
+  tmdbId: number | null; imdbId: string | null; tvdbId: number | null;
+  lockedFields: string[];
+  match: { matched: boolean; source: "auto" | "manual" | null; confidence: number | null; needsReview: boolean;
+           reason: "unmatched" | "low-confidence" | null; nfo: boolean };
+  files: number; tmdbConfigured: boolean;
+}
+```
+
+**Match confidence.** The automatic matcher scores each match 0 to 1 and stores it as `matchConfidence` (with
+`matchSource: "auto"`): the same year as the file scores 0.95, a year off by one 0.75, no year to compare 0.6, and
+two equally good candidates take 0.3 off. Matches under 0.7 and titles TMDB found nothing for are listed by
+`/admin/review/matches` (the web admin shows them in the **Needs a match** tab of Review). Matching by hand, or by
+an id from Plex or an NFO, is not scored.
+
+**Ingest keys stay put.** Editing a title or re-matching it does not change the name and year its files were filed
+under (`match_key`, `match_year`), so later files with the same release name still land on the edited title.
+
+**NFO files.** The server reads Kodi-style NFOs next to the files, without a TMDB key: `<name>.nfo` or `movie.nfo`
+next to a movie; `tvshow.nfo` in the show's folder (or the one above a season folder) and `<episode>.nfo` next to
+an episode (episodes are only looked at when their show has a `tvshow.nfo`). Each title is looked at once, in the
+background, and again on `POST /admin/titles/{id}/nfo`. Read: `title`, `originaltitle`, `sorttitle`, `year` (or
+`premiered`), `plot` (or `outline`), `tagline`, `mpaa` (`Rated PG-13`, `US:PG-13` and `PG-13` all give `PG-13`),
+`genre`, `studio`, `uniqueid type=tmdb|imdb|tvdb` (and the older `<id>`, `<tmdbid>`, `<imdbid>`, `<tvdbid>`),
+episode `season`, `episode`, `aired`. A `thumb` (poster) or `fanart` that names a file next to the NFO is stored in
+the art store; web URLs are ignored. The NFO wins over TMDB and the fields it sets are locked; an admin's own edit
+to a field beats a later NFO. A TMDB id in an NFO starts the match over from that id. A file that is only a
+themoviedb.org, imdb.com or thetvdb.com link works too. Broken XML, bare `&`, a BOM and several `<episodedetails>`
+in one file are tolerated.
+
 ## AI features (bring your own LLM)
 
 Everything here is off until an admin configures a provider **and** switches the feature on. The API key lives

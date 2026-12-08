@@ -13,6 +13,7 @@ pub mod auth;
 pub mod badges;
 pub mod collections;
 pub mod dto;
+mod edit;
 mod error;
 mod lists;
 pub mod livetv;
@@ -115,6 +116,8 @@ pub struct ApiState {
     pub hooks: Arc<dyn MediaHooks>,
     /// Artwork cache served at `GET /art/{key}`; without it the route answers 404.
     pub art: Option<ArtStore>,
+    /// TMDB enrichment, for searching and re-matching; without it those routes answer 503.
+    pub enricher: Option<Arc<tachyon_metadata::Enricher>>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     admin: Arc<admin::AdminState>,
     /// Badge rules (the `badge_rules` setting), refreshed every 30 seconds.
@@ -133,11 +136,17 @@ pub struct ApiState {
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default() }
+        Self { catalog, tokens, hooks, art: None, enricher: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default() }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
         self.art = Some(art);
+        self
+    }
+
+    /// Plug in TMDB (search, fix match, artwork choice). The same enricher the worker uses.
+    pub fn with_enricher(mut self, e: tachyon_metadata::Enricher) -> Self {
+        self.enricher = Some(Arc::new(e));
         self
     }
 

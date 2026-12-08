@@ -25,6 +25,7 @@ tachyon-catalog = { path = "../catalog" }
 tachyon-release-parser = { path = "../release-parser" }
 tachyon-media = { path = "../media" }
 tachyon-source = { path = "../source-client" }
+quick-xml = "0.37"
 
 [dev-dependencies]
 axum.workspace = true

@@ -18,7 +18,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ NATS JetStream event intake (`[nats]` config, `tachyon.files.<source>`, durable pull consumer, replay after downtime, same path_map as the webhook); ⬜ tested against a live NATS server
 - ✅ Scheduled re-sync of every source (reconcile_hours), paced so it waits while streams need the source, and a folder that can't be listed only protects its own files (the rest of the source is still cleaned up). Skipping unchanged folders by change time is left out on purpose: a WebDAV folder's time doesn't change when something deeper changes, so live changes come from SchroDrive's events instead
 - ✅ Merge duplicates: every copy is a version under one item (quality score, label, edition; `fileId` on play; one Jellyfin MediaSource per version); version picker in web and native clients
-- ⬜ Unsure matches go to a review queue (fix-match UI)
+- ✅ Unsure matches go to a review queue: automatic matches are confidence-scored, and unmatched or unsure titles are listed in the admin Review page (Needs a match) with one-click Fix match (TMDB search, re-match that keeps locked fields and a show's seasons and episodes)
 - ✅ Trigger-maintained playable flag + partial indexes: every page 5–35 ms at 420k files (search 140 ms)
 
 ## Phase 2 — Metadata 🔨
@@ -26,7 +26,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ TMDB provider (movies, shows, seasons, episodes, cast, images), artwork store with resizing (enable with tmdb_api_key)
 - ✅ Full TMDB: collections (with missing films), people and filmographies, keywords, per-country certifications, trailers, recommendations, translations (one append_to_response call per title; people/trailer/"more like this" UI)
 - 🔨 Every free source: ✅ OMDb (IMDb/RT/Metacritic ratings), ✅ fanart.tv (logos, clearart, banners), ✅ AniList (anime absolute numbering, romaji/English titles); ✅ MusicBrainz/Cover Art Archive and Open Library covers (`[media] online_lookups`); ⬜ TVDB, AniDB/Kitsu, Trakt, Wikidata
-- ⬜ Locked fields, NFO import, manual edit
+- ✅ Locked fields, NFO import, manual edit: per-title locks that enrichment and re-matching respect; Edit menu on the title page (details with lock icons, fix match, choose or upload artwork, unlock all, split a version, merge into another title); Kodi `.nfo` files win over TMDB and lock what they set; all of it works without a TMDB key
 - ✅ Auto-analysis like Plex/Silo, but in parallel and never blocking Play: ✅ stream probes, ✅ chapters (scrub ticks, chapter menu, skip markers from chapter names), ✅ intro/credits fingerprints, ✅ trickplay thumbnails, ✅ loudness (EBU R128 from sampled windows; web player turns loud titles down, `loudness_per_hour`)
 - ⬜ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ✅ remembered preferred edition per profile, confidence-scored matching with a review queue, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files
 - ✅ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable

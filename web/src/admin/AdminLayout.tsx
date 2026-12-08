@@ -20,7 +20,7 @@ const NAV = [
   { to: '/admin/tasks', label: 'Scheduled Tasks', icon: <IClock /> },
   { to: '/admin/logs', label: 'Logs', icon: <ITerminal /> },
   { to: '/admin/ai', label: 'AI', icon: <ISliders /> },
-  { to: '/admin/review', label: 'AI Review', icon: <IChart /> },
+  { to: '/admin/review', label: 'Review', icon: <IChart /> },
   { to: '/admin/duplicates', label: 'Duplicates', icon: <ILibrary /> },
   { to: '/admin/requests', label: 'Requests', icon: <IUsers /> },
   { to: '/admin/trakt', label: 'Trakt', icon: <IChart /> },

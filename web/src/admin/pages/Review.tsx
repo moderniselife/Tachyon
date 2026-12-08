@@ -5,8 +5,13 @@ import { REASONS, confidenceLabel, confidenceTone, proposalSummary } from '../..
 import { useAudit, useDecide, useProposals, useScan, useScanStatus, type AuditItem, type Proposal, type ProposalStatus } from '../ai';
 import { fmtDateTime } from '../format';
 import { Async, Card, Empty, PageHeader, Pill } from '../ui';
+import { NeedsMatch } from '../edit/NeedsMatch';
+import { useReviewMatches } from '../edit';
 
-const TABS: { id: ProposalStatus | 'audit'; label: string }[] = [
+type Tab = ProposalStatus | 'audit' | 'matches';
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'matches', label: 'Needs a match' },
   { id: 'pending', label: 'To review' },
   { id: 'accepted', label: 'Applied' },
   { id: 'rejected', label: 'Dismissed' },
@@ -90,8 +95,9 @@ function History() {
 }
 
 export default function Review() {
-  usePageTitle('AI review');
-  const [tab, setTab] = useState<ProposalStatus | 'audit'>('pending');
+  usePageTitle('Review');
+  const [tab, setTab] = useState<Tab>('matches');
+  const matches = useReviewMatches();
   const counts = useProposals('pending');
   const scan = useScan();
   const status = useScanStatus();
@@ -100,8 +106,8 @@ export default function Review() {
   return (
     <>
       <PageHeader
-        title="AI review"
-        subtitle="Files the assistant thinks are unmatched or in the wrong place. Nothing changes until you accept, unless auto-apply is on in the AI settings."
+        title="Review"
+        subtitle="Titles that need a match, and files the assistant thinks are unmatched or in the wrong place. Nothing changes until you decide, unless auto-apply is on in the AI settings."
         actions={<button type="button" className="btn btn-primary focusable" disabled={scan.isPending || running} onClick={() => scan.mutate(undefined)}>{running ? 'Scanning...' : 'Scan now'}</button>}
       />
       {last && (
@@ -112,7 +118,7 @@ export default function Review() {
       <Card pad={false}>
         <div className="rv-tabs" role="tablist" aria-label="Review queue">
           {TABS.map((t) => {
-            const n = t.id === 'audit' ? null : counts.data?.counts[t.id];
+            const n = t.id === 'audit' ? null : t.id === 'matches' ? matches.data?.total : counts.data?.counts[t.id];
             return (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`rv-tab focusable ${tab === t.id ? 'is-on' : ''}`} onClick={() => setTab(t.id)}>
                 {t.label}{n ? <span className="rv-count">{n}</span> : null}
@@ -120,7 +126,7 @@ export default function Review() {
             );
           })}
         </div>
-        <div role="tabpanel">{tab === 'audit' ? <History /> : <Queue status={tab} />}</div>
+        <div role="tabpanel">{tab === 'matches' ? <NeedsMatch /> : tab === 'audit' ? <History /> : <Queue status={tab} />}</div>
       </Card>
       <p className="ad-hint"><Link to="/admin/ai" className="ai-link">AI settings</Link></p>
     </>

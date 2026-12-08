@@ -827,3 +827,173 @@ async fn metadata_config_leaves_everything_off_without_keys() {
     let on = MetadataConfig { tmdb_api_key: Some("k".into()), metadata_language: Some("de-DE".into()), ..Default::default() };
     assert_eq!(on.tmdb().unwrap().unwrap().language_code(), "de");
 }
+
+// ---- locked fields and NFO ----------------------------------------------------------------
+
+#[tokio::test]
+async fn enrichment_never_overwrites_locked_fields() {
+    let db = db!();
+    let c = &db.cat;
+    let s = seed(c).await;
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let (e, _mock) = tmdb_enricher(c, &art, Some("US")).await;
+    // An admin edited these by hand: the overview, the tagline, the genres and the poster.
+    sqlx::query(
+        "UPDATE titles SET overview = 'Mine.', locked_fields = ARRAY['overview', 'tagline', 'genres', 'poster', 'contentRating'],
+                metadata = metadata || '{\"tagline\": \"My tagline\", \"genres\": [\"Cult\"], \"poster\": \"/api/v1/art/mine\", \"contentRating\": \"M\"}'::jsonb
+         WHERE id = $1",
+    )
+    .bind(s.matrix.0)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(e.enrich_title(s.matrix.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    let m = meta(db.pool(), s.matrix).await;
+    assert_eq!(m["tagline"], "My tagline");
+    assert_eq!(m["genres"], json!(["Cult"]));
+    assert_eq!(m["poster"], "/api/v1/art/mine");
+    assert_eq!(m["contentRating"], "M");
+    assert!(m.get("bg").is_none(), "no palette is made for a poster TMDB did not supply");
+    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(ov, "Mine.");
+    // Everything else was enriched as usual.
+    assert_eq!(m["tmdbMatched"], true);
+    assert!(m["backdrop"].as_str().is_some() && m["cast"].as_array().is_some_and(|c| !c.is_empty()));
+    assert!(m["certifications"].is_null(), "certifications follow the locked contentRating");
+
+    // A forced refresh (deeper metadata pass) keeps them too, and so does a re-match to the same title.
+    sqlx::query("UPDATE titles SET metadata = metadata - 'tmdbDepth' WHERE id = $1").bind(s.matrix.0).execute(db.pool()).await.unwrap();
+    e.enrich_title(s.matrix.0).await.unwrap();
+    e.rematch(s.matrix.0, 603).await.unwrap();
+    let m = meta(db.pool(), s.matrix).await;
+    assert_eq!((m["tagline"].as_str(), m["poster"].as_str()), (Some("My tagline"), Some("/api/v1/art/mine")));
+    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(ov, "Mine.");
+
+    // A locked title is not renamed by a re-match; an unlocked year is.
+    sqlx::query("UPDATE titles SET name = 'Matrix Custom', locked_fields = locked_fields || ARRAY['title'] WHERE id = $1").bind(s.matrix.0).execute(db.pool()).await.unwrap();
+    e.rematch(s.matrix.0, 603).await.unwrap();
+    let name: String = sqlx::query_scalar("SELECT name FROM titles WHERE id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(name, "Matrix Custom");
+    db.finish().await;
+}
+
+#[test]
+fn match_confidence_is_scored() {
+    let hit = |id: i64, date: &str| tachyon_metadata::tmdb::SearchHit { id, title: Some("Twin".into()), release_date: Some(date.into()), popularity: 1.0, ..Default::default() };
+    let hits = [hit(1, "2001-01-01"), hit(2, "2001-06-01")];
+    let (_, c) = enrich::pick_match_scored(&hits, "Twin", Some(2001)).unwrap();
+    assert!((c - 0.65).abs() < 1e-9, "same year but ambiguous: {c}");
+    let (_, c) = enrich::pick_match_scored(&hits[..1], "Twin", Some(2001)).unwrap();
+    assert!((c - 0.95).abs() < 1e-9);
+    let (_, c) = enrich::pick_match_scored(&hits[..1], "Twin", Some(2002)).unwrap();
+    assert!((c - 0.75).abs() < 1e-9);
+    let (_, c) = enrich::pick_match_scored(&hits[..1], "Twin", None).unwrap();
+    assert!((c - 0.60).abs() < 1e-9 && c < enrich::REVIEW_THRESHOLD);
+    assert!(enrich::pick_match_scored(&hits, "Other", Some(2001)).is_none());
+}
+
+fn local_source(root: &std::path::Path) -> Arc<tachyon_source::Source> {
+    let cfg: tachyon_source::SourceConfig = serde_json::from_value(json!({"name": "disk", "kind": "local", "root": root})).unwrap();
+    Arc::new(tachyon_source::Source::new(cfg).unwrap())
+}
+
+#[tokio::test]
+async fn nfo_files_win_over_tmdb_and_are_locked() {
+    let db = db!();
+    let c = &db.cat;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("Movies/The Matrix (1999)");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("The.Matrix.1999.1080p.mkv"), b"x").unwrap();
+    std::fs::write(dir.join("poster.jpg"), png(7)).unwrap();
+    std::fs::write(
+        dir.join("The.Matrix.1999.1080p.nfo"),
+        "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<movie><title>Matrix, The (Remaster)</title><sorttitle>Matrix 1</sorttitle><year>1999</year><plot>NFO plot &amp; more.</plot><tagline>NFO tagline</tagline>\
+         <mpaa>Rated M</mpaa><genre>Cult</genre><thumb aspect=\"poster\">poster.jpg</thumb><thumb aspect=\"poster\">http://x/y.jpg</thumb><uniqueid type=\"tmdb\" default=\"true\">603</uniqueid></movie>\nhttps://www.themoviedb.org/movie/603",
+    )
+    .unwrap();
+    let src = c.upsert_source("disk", SourceKind::Local, &json!({})).await.unwrap();
+    let movie = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
+    let f = c.upsert_file(src, "Movies/The Matrix (1999)/The.Matrix.1999.1080p.mkv", 1, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f, movie).await.unwrap();
+    // A second movie in a folder without an NFO.
+    let bare = c.upsert_movie(&NewTitle { name: "Heat".into(), year: Some(1995), ..Default::default() }).await.unwrap();
+    let f2 = c.upsert_file(src, "Movies/Heat/Heat.mkv", 1, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f2, bare).await.unwrap();
+
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let nfo = nfo::NfoImporter::new(c.pool().clone(), art.clone(), HashMap::from([("disk".to_owned(), local_source(root.path()))]));
+    let mut failed = Vec::new();
+    assert_eq!(nfo.run_once(10, &mut failed).await.unwrap(), 2);
+    assert_eq!(nfo.run_once(10, &mut failed).await.unwrap(), 0, "each title is looked at once");
+
+    let (name, sort, overview, tmdb, locked): (String, String, Option<String>, Option<i64>, Vec<String>) =
+        sqlx::query_as("SELECT name, sort_name, overview, tmdb_id, locked_fields FROM titles WHERE id = $1").bind(movie.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!((name.as_str(), sort.as_str(), overview.as_deref(), tmdb), ("Matrix, The (Remaster)", "matrix 1", Some("NFO plot & more."), Some(603)));
+    for f in ["title", "sortTitle", "overview", "tagline", "contentRating", "genres", "tmdbId", "poster"] {
+        assert!(locked.iter().any(|l| l == f), "{f} locked: {locked:?}");
+    }
+    let m = meta(db.pool(), movie).await;
+    assert_eq!((m["tagline"].as_str(), m["contentRating"].as_str(), m["genres"].clone()), (Some("NFO tagline"), Some("M"), json!(["Cult"])));
+    assert!(m["poster"].as_str().unwrap().starts_with("/api/v1/art/"), "the local poster file was stored");
+    assert!(m["nfoFields"].as_array().unwrap().len() >= 8);
+    // The movie without an NFO was marked checked and left alone.
+    let (n, locked): (String, Vec<String>) = sqlx::query_as("SELECT name, locked_fields FROM titles WHERE id = $1").bind(bare.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!((n.as_str(), locked.len()), ("Heat", 0));
+
+    // TMDB enrichment afterwards fills the gaps but the NFO's values stay, poster included.
+    let poster = m["poster"].clone();
+    let (e, _mock) = tmdb_enricher(c, &art, Some("US")).await;
+    assert_eq!(e.enrich_title(movie.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    let m = meta(db.pool(), movie).await;
+    assert_eq!((m["tagline"].as_str(), m["contentRating"].as_str(), m["poster"].clone()), (Some("NFO tagline"), Some("M"), poster));
+    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1").bind(movie.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(ov, "NFO plot & more.");
+    assert!(m["backdrop"].as_str().is_some(), "unlocked backdrop still comes from TMDB");
+
+    // An admin's own edit beats a later NFO re-read; an NFO-locked field refreshes.
+    sqlx::query("UPDATE titles SET overview = 'Admin words', metadata = metadata - 'nfoFields' || jsonb_build_object('nfoFields', (metadata->'nfoFields') - 'overview') WHERE id = $1").bind(movie.0).execute(db.pool()).await.unwrap();
+    std::fs::write(dir.join("The.Matrix.1999.1080p.nfo"), "<movie><title>Matrix, The (Remaster 2)</title><plot>Changed plot</plot></movie>").unwrap();
+    let r = nfo.import_title(movie.0).await.unwrap();
+    assert!(r.found && r.fields.contains(&"title".to_string()) && !r.fields.contains(&"overview".to_string()), "{r:?}");
+    let (name, ov): (String, String) = sqlx::query_as("SELECT name, overview FROM titles WHERE id = $1").bind(movie.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!((name.as_str(), ov.as_str()), ("Matrix, The (Remaster 2)", "Admin words"));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn show_and_episode_nfos() {
+    let db = db!();
+    let c = &db.cat;
+    let root = tempfile::tempdir().unwrap();
+    let season = root.path().join("Shows/Severance/Season 1");
+    std::fs::create_dir_all(&season).unwrap();
+    std::fs::write(season.join("Severance.S01E01.mkv"), b"x").unwrap();
+    std::fs::write(season.join("Severance.S01E01.nfo"), "<episodedetails><title>Good News About Hell</title><season>1</season><episode>1</episode><plot>Mark starts.</plot><aired>2022-02-18</aired></episodedetails>").unwrap();
+    std::fs::write(root.path().join("Shows/Severance/tvshow.nfo"), "<tvshow><title>Severance</title><year>2022</year><plot>Work/life split.</plot><studio>Apple TV+</studio><uniqueid type=\"tmdb\">95396</uniqueid><uniqueid type=\"tvdb\">371980</uniqueid></tvshow>").unwrap();
+    let src = c.upsert_source("disk", SourceKind::Local, &json!({})).await.unwrap();
+    let show = c.upsert_show(&NewTitle { name: "Severance".into(), ..Default::default() }).await.unwrap();
+    let s1 = c.upsert_season(show, 1, &NewTitle::default()).await.unwrap();
+    let ep = c.upsert_episode(s1, 1, &NewTitle { name: "Episode 1".into(), ..Default::default() }).await.unwrap();
+    let f = c.upsert_file(src, "Shows/Severance/Season 1/Severance.S01E01.mkv", 1, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f, ep).await.unwrap();
+
+    let art_dir = tempfile::tempdir().unwrap();
+    let nfo = nfo::NfoImporter::new(c.pool().clone(), ArtStore::new(art_dir.path()).unwrap(), HashMap::from([("disk".to_owned(), local_source(root.path()))]));
+    // Episodes are only looked at once their show has a tvshow.nfo.
+    assert_eq!(nfo.pending(10, &[]).await.unwrap(), vec![show.0]);
+    assert!(nfo.import_title(show.0).await.unwrap().found);
+    assert_eq!(nfo.pending(10, &[]).await.unwrap(), vec![ep.0]);
+    assert!(nfo.import_title(ep.0).await.unwrap().found);
+    let (tmdb, tvdb, ov): (Option<i64>, Option<i64>, Option<String>) = sqlx::query_as("SELECT tmdb_id, tvdb_id, overview FROM titles WHERE id = $1").bind(show.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!((tmdb, tvdb, ov.as_deref()), (Some(95396), Some(371980), Some("Work/life split.")));
+    assert_eq!(meta(db.pool(), show).await["studios"], json!(["Apple TV+"]));
+    let (name, ov, air): (String, Option<String>, Option<chrono::NaiveDate>) = sqlx::query_as("SELECT name, overview, air_date FROM titles WHERE id = $1").bind(ep.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!((name.as_str(), ov.as_deref()), ("Good News About Hell", Some("Mark starts.")));
+    assert_eq!(air.map(|d| d.to_string()).as_deref(), Some("2022-02-18"));
+    assert!(nfo.pending(10, &[]).await.unwrap().is_empty());
+    db.finish().await;
+}

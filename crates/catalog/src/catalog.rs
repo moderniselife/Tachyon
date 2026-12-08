@@ -642,7 +642,7 @@ fn sort_name(t: &NewTitle) -> String {
 }
 
 /// Default sort name: lowercase without a leading "the", "a" or "an".
-pub(crate) fn sort_name_of(name: &str) -> String {
+pub fn sort_name_of(name: &str) -> String {
     let l = name.trim().to_lowercase();
     for p in ["the ", "an ", "a "] {
         if let Some(rest) = l.strip_prefix(p) {

@@ -441,6 +441,8 @@ impl Enricher {
                     Err(e) => tracing::debug!("fanart image {url}: {e}"),
                 }
             }
+            let locked: Vec<String> = sqlx::query_scalar("SELECT locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await?.unwrap_or_default();
+            crate::locks::strip_locked(&mut set, &locked);
             sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb || jsonb_build_object('fanartAt', now()), updated_at = now() WHERE id = $1").bind(id).bind(Value::Object(set)).execute(&self.pool).await?;
         }
         Ok(rows.len())

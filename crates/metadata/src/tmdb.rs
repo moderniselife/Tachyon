@@ -49,6 +49,10 @@ pub struct SearchHit {
     pub first_air_date: Option<String>,
     #[serde(default)]
     pub popularity: f64,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
 }
 
 impl SearchHit {
@@ -887,6 +891,14 @@ impl TmdbClient {
         let mut q = Vec::new();
         self.with_lang(&mut q);
         parse_collection(&self.get(&format!("/collection/{id}"), &q).await?)
+    }
+
+    /// Every poster, backdrop and logo TMDB has for a title (English and language-neutral).
+    pub async fn images(&self, is_show: bool, id: i64) -> Result<Images, TmdbError> {
+        let langs = self.image_languages();
+        let q = vec![("include_image_language", langs.as_str())];
+        let body = self.get(&format!("/{}/{id}/images", if is_show { "tv" } else { "movie" }), &q).await?;
+        serde_json::from_slice(&body).map_err(|e| TmdbError::Parse(e.to_string()))
     }
 
     pub async fn season(&self, show: i64, season: i32) -> Result<SeasonDetails, TmdbError> {

@@ -10,7 +10,7 @@ mod media;
 mod model;
 mod quality;
 
-pub use catalog::Catalog;
+pub use catalog::{sort_name_of, Catalog};
 pub use error::{Error, Result};
 pub use ingest::TopLevelRow;
 pub use media::*;

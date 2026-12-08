@@ -232,7 +232,7 @@ impl Catalog {
             return Ok(Vec::new());
         }
         Ok(sqlx::query_as(
-            "SELECT id, match_key, year, library_id FROM titles
+            "SELECT id, match_key, coalesce(match_year, year) AS year, library_id FROM titles
              WHERE kind = $1 AND match_key = ANY($2) ORDER BY id",
         )
         .bind(kind)
@@ -288,11 +288,11 @@ impl Catalog {
             "SELECT DISTINCT ON (mk, y) mk, y, id FROM (
                  SELECT k.mk, k.y, t.id
                  FROM UNNEST($2::text[], $3::text[], $4::int[]) AS k(mk, nm, y)
-                 JOIN titles t ON t.kind = $1 AND t.match_key = k.mk AND coalesce(t.year, 0) = k.y
+                 JOIN titles t ON t.kind = $1 AND t.match_key = k.mk AND coalesce(t.match_year, t.year, 0) = k.y
                  UNION ALL
                  SELECT k.mk, k.y, t.id
                  FROM UNNEST($2::text[], $3::text[], $4::int[]) AS k(mk, nm, y)
-                 JOIN titles t ON t.kind = $1 AND t.match_key = k.nm AND coalesce(t.year, 0) = k.y
+                 JOIN titles t ON t.kind = $1 AND t.match_key = k.nm AND coalesce(t.match_year, t.year, 0) = k.y
              ) m ORDER BY mk, y, id",
         )
         .bind(kind)

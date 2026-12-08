@@ -1,6 +1,6 @@
 // Realistic, mutable admin data for `npm run dev:mock`. Mirrors /api/v1/admin/*.
 import type {
-  About, ActivityStats, AdminLibrary, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
+  About, ActivityStats, AdminLibrary, DuplicateCopy, DuplicateItem, DuplicateReport, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
   LogLevel, LogLine, SettingItem, SettingValue, SyncJob, TaskInfo,
 } from '../admin/types';
 
@@ -352,8 +352,21 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     const lines = logs.filter((l) => l.seq > after && ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR'].indexOf(l.level) >= min && (!text || `${l.target} ${l.message}`.toLowerCase().includes(text)));
     return ok({ lines: lines.slice(-limit) });
   }
+  if (method === 'GET' && p === '/duplicates') return ok(duplicates(Number(q.get('offset')) || 0, Number(q.get('limit')) || 25));
   if (method === 'GET' && p === '/about') return ok(about());
   return err(404, 'not_found', `No mock admin route for ${method} ${path}`);
+}
+
+function duplicates(offset: number, limit: number): DuplicateReport {
+  const copy = (n: number, label: string, size: number, score: number, redundant: boolean): DuplicateCopy => ({
+    fileId: String(n), label, edition: null, source: 'webdl', storage: 'seedbox-a', size, score, resolution: 1080, hdr: null, videoCodec: 'h264', audioChannels: 6, atmos: false, bitrateKbps: 8000,
+    preferred: !redundant, path: `movies/Heat (1995)/Heat.1995.${label.replace(/[^A-Za-z0-9]+/g, '.')}.mkv`, redundant, keptBy: redundant ? '1' : null,
+  });
+  const items: DuplicateItem[] = [
+    { titleId: '12', kind: 'movie', title: 'Heat', showTitle: null, code: null, year: 1995, reclaimableBytes: 21 * GB, copies: [copy(1, '4K HDR10 · Remux', 58 * GB, 905, false), copy(2, '1080p · WEB-DL', 6 * GB, 560, true), copy(3, '1080p · Blu-ray', 15 * GB, 540, true)] },
+    { titleId: '31', kind: 'episode', title: 'Pilot', showTitle: 'Severance', code: 'S01E01', year: null, reclaimableBytes: 3 * GB, copies: [copy(4, '4K · WEB-DL', 9 * GB, 640, false), copy(5, '720p · WEBRip', 3 * GB, 300, true)] },
+  ];
+  return { titles: items.length, redundantFiles: 3, reclaimableBytes: items.reduce((a, i) => a + i.reclaimableBytes, 0), offset, limit, items: items.slice(offset, offset + limit) };
 }
 
 setInterval(pushLog, 2500);

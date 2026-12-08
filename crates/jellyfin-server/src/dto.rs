@@ -251,7 +251,7 @@ pub fn media_source(item: Guid, file: &FileRow, primary: bool, streams: &[Stream
     let duration = file.duration_ms.filter(|d| *d > 0);
     let default_audio = streams.iter().find(|s| s.kind == "audio" && s.is_default).or_else(|| streams.iter().find(|s| s.kind == "audio")).map(|s| s.idx);
     let default_sub = streams.iter().find(|s| s.kind == "subtitle" && s.is_default).map(|s| s.idx);
-    let name = file.path.rsplit('/').next().map(|n| n.rsplit_once('.').map_or(n, |(stem, _)| stem).to_owned());
+    let name = file.label.clone().or_else(|| file.path.rsplit('/').next().map(|n| n.rsplit_once('.').map_or(n, |(stem, _)| stem).to_owned()));
     MediaSourceInfo {
         protocol: MediaProtocol::File,
         supports_direct_play: true,
@@ -642,7 +642,7 @@ mod tests {
     }
 
     fn file() -> FileRow {
-        FileRow { id: 9, title_id: 5, path: "movies/The Matrix (1999).mkv".into(), size: 8_000_000_000, container: Some("matroska,webm".into()), duration_ms: Some(8_160_000), source: "s".into() }
+        FileRow { id: 9, title_id: 5, path: "movies/The Matrix (1999).mkv".into(), size: 8_000_000_000, container: Some("matroska,webm".into()), duration_ms: Some(8_160_000), source: "s".into(), label: None }
     }
 
     fn streams() -> HashMap<i64, Vec<StreamRow>> {

@@ -175,7 +175,7 @@ async fn transcode_url(st: &JfState, dto_in: &PlaybackInfoDto, p: &Params, file:
         return None;
     }
     let start_ms = dto_in.start_time_ticks.or_else(|| p.get("starttimeticks").and_then(|v| v.parse().ok())).map(|t| t / 10_000).unwrap_or(0);
-    let request = PlayRequest { profile: Some(profile), audio_index, subtitle_index, start_ms: Some(start_ms) };
+    let request = PlayRequest { profile: Some(profile), audio_index, subtitle_index, start_ms: Some(start_ms), file_id: None };
     match pb.start(StartRequest { id: sid.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms }).await {
         Ok(started) if started.decision.method != Method::Direct => Some(format!("/api/v1/hls/{sid}/master.m3u8")),
         Ok(_) => None,
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn media_source_selection() {
-        let f = |id| FileRow { id, title_id: 5, path: "a.mkv".into(), size: 1, container: None, duration_ms: None, source: "s".into() };
+        let f = |id| FileRow { id, title_id: 5, path: "a.mkv".into(), size: 1, container: None, duration_ms: None, source: "s".into(), label: None };
         let files = [f(1), f(2)];
         assert_eq!(select_index(&files, 5, &ids::title(5).to_string()), Some(0));
         assert_eq!(select_index(&files, 5, &ids::file(2).to_string()), Some(1));

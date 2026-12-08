@@ -335,3 +335,12 @@ select.ad-input { appearance: none; background-image: linear-gradient(45deg, tra
   .ad-clip { max-width: 180px; }
   .ad-toolbar .ad-field { max-width: none; }
 }
+
+.dup-list, .dup-copies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.dup-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.dup-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.dup-copies li { display: grid; grid-template-columns: minmax(180px, 1.2fr) 1.4fr 2fr auto; gap: 12px; align-items: center; font-size: 13px; }
+.dup-copies .is-redundant .dup-label { text-decoration: line-through; opacity: 0.8; }
+.dup-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dup-pager { display: flex; align-items: center; gap: 12px; justify-content: center; padding-top: 12px; }
+@media (max-width: 800px) { .dup-copies li { grid-template-columns: 1fr; } }

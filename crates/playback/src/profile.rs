@@ -42,6 +42,24 @@ pub struct PlayRequest {
     pub subtitle_index: Option<i32>,
     /// Start position, overriding the saved one.
     pub start_ms: Option<i64>,
+    /// Play this version (`versions[].fileId` of the title) instead of the best one.
+    #[serde(deserialize_with = "id_or_number")]
+    pub file_id: Option<i64>,
+}
+
+/// An id sent as a JSON string or number.
+fn id_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum V {
+        N(i64),
+        S(String),
+    }
+    match Option::<V>::deserialize(d)? {
+        None => Ok(None),
+        Some(V::N(n)) => Ok(Some(n)),
+        Some(V::S(s)) => s.trim().parse().map(Some).map_err(|_| serde::de::Error::custom("fileId must be a number")),
+    }
 }
 
 pub fn norm_container(c: &str) -> String {

@@ -16,6 +16,7 @@ import { clientProfile } from '../lib/capabilities';
 import { isBackKey } from '../lib/focus';
 import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
 import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
+import { editionName, groupByEdition, versionText } from '../lib/versions';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -137,7 +138,7 @@ function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled, trickplay }: {
   );
 }
 
-function FactsCard({ s, startedIn, className = '' }: { s: PlaySession; startedIn: number | null; className?: string }) {
+function FactsCard({ s, startedIn, className = '', onVersion }: { s: PlaySession; startedIn: number | null; className?: string; onVersion?: (fileId: string) => void }) {
   const video = s.video ? [fmtResolution(s.video.width, s.video.height), fmtCodec(s.video.codec), fmtBitrate(s.video.bitrateKbps)].filter(Boolean) : [];
   const vtxt = video.length > 2 ? `${video[0]} ${video[1]} · ${video[2]}` : video.join(' ') || 'Unknown';
   const rows: [string, string, boolean?][] = [
@@ -152,6 +153,18 @@ function FactsCard({ s, startedIn, className = '' }: { s: PlaySession; startedIn
       {rows.map(([k, v, hl]) => (
         <div key={k} className="facts-row"><span>{k}</span><span className={hl ? 'is-hl' : ''}>{v}</span></div>
       ))}
+      {onVersion && (s.versions ?? []).length > 1 && (
+        <label className="facts-row facts-version">
+          <span>Version</span>
+          <select className="focusable" value={s.fileId ?? ''} onChange={(e) => onVersion(e.target.value)} aria-label="Version">
+            {groupByEdition(s.versions ?? []).map((g) => (
+              <optgroup key={g.edition ?? ''} label={editionName(g.edition)}>
+                {g.versions.map((v) => <option key={v.fileId} value={v.fileId}>{versionText(v)}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+      )}
       {(s.reasons ?? []).length > 0 && (
         <ul className="facts-why" aria-label="Why this mode">
           {s.reasons.map((r) => <li key={r}>{r}</li>)}
@@ -182,8 +195,9 @@ function PlayerInner({ id }: { id: string }) {
   const { mode } = useSettings();
   const navigate = useNavigate();
   const location = useLocation();
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   const queueId = search.get('queue');
+  const fileParam = search.get('file');
   const mobile = mode === 'mobile';
   const t0 = useMemo(() => {
     const s = (location.state as { t0?: number } | null)?.t0;
@@ -231,6 +245,7 @@ function PlayerInner({ id }: { id: string }) {
     let cancelled = false;
     const w = wanted.current;
     const body: PlayRequest = { profile: clientProfile() };
+    if (fileParam) body.fileId = fileParam;
     if (w.audio !== null) body.audioIndex = w.audio;
     if (w.sub !== null) body.subtitleIndex = w.sub;
     if (w.startMs !== undefined) body.startMs = Math.round(w.startMs);
@@ -253,7 +268,7 @@ function PlayerInner({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, restartKey]);
+  }, [id, restartKey, fileParam]);
 
   // Switching audio or burning a subtitle in needs a new stream: start one at the current position.
   const switchTo = useCallback((audio: number | null, sub: number | null) => {
@@ -271,6 +286,16 @@ function PlayerInner({ id }: { id: string }) {
     setMediaError(null);
     setRestartKey((k) => k + 1);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Another version of the same title: same position, new session.
+  const switchVersion = useCallback((fileId: string) => {
+    setSearch((p) => {
+      const n = new URLSearchParams(p);
+      n.set('file', fileId);
+      return n;
+    }, { replace: true });
+    switchTo(wanted.current.audio, wanted.current.sub);
+  }, [switchTo, setSearch]);
 
   // ---- HLS (remux and transcode): hls.js where the browser can't do it natively ----
   useEffect(() => {
@@ -724,7 +749,7 @@ function PlayerInner({ id }: { id: string }) {
           <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} />
           <div className="pm-times"><span>{fmtClock(shownPos)}</span><span>{fmtRemaining(remaining)}</span></div>
         </div>
-        {session && <FactsCard s={session} startedIn={startedIn} />}
+        {session && <FactsCard s={session} startedIn={startedIn} onVersion={switchVersion} />}
         <div className="pm-buttons">
           {audioMenu('pm-btn', 'Audio')}
           {subMenu('pm-btn', 'Subtitles')}
@@ -766,7 +791,7 @@ function PlayerInner({ id }: { id: string }) {
           <span className="pl-t1">{ep?.showTitle ?? title?.title ?? ' '}</span>
           <span className="pl-t2">{ep ? `${ep.code} · ${ep.title}` : title?.meta ?? ''}</span>
         </div>
-        {session && info && <FactsCard s={session} startedIn={startedIn} className="facts-float" />}
+        {session && info && <FactsCard s={session} startedIn={startedIn} className="facts-float" onVersion={switchVersion} />}
       </div>
 
       {controlsOn && paused && !noMedia && session && !ended && (

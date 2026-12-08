@@ -435,3 +435,17 @@ fn release_round_trips_through_serde() {
     let back: Release = serde_json::from_str(&json).unwrap();
     assert_eq!(back, r);
 }
+
+#[test]
+fn edition_comes_from_the_folder_name_too() {
+    for (path, want) in [
+        ("Movies/Blade Runner (1982) {edition-Final Cut}/Blade Runner (1982).mkv", Some("Final Cut")),
+        ("Movies/Blade.Runner.1982.Directors.Cut.1080p.BluRay.x264-GRP/blade.runner.mkv", Some("Director's Cut")),
+        ("Movies/Alien (1979) Extended Edition/Alien (1979) 1080p.mkv", Some("Extended")),
+        ("Movies/Heat (1995) [IMAX]/Heat (1995).mkv", Some("IMAX")),
+        ("Movies/Heat (1995)/Heat (1995) - Theatrical Cut.mkv", Some("Theatrical")),
+        ("Movies/Heat (1995)/Heat (1995).mkv", None),
+    ] {
+        assert_eq!(parse(path).edition.as_deref(), want, "{path}");
+    }
+}

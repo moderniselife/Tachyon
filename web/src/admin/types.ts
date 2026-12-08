@@ -342,3 +342,34 @@ export interface BadgeConfig {
   rules: BadgeRule[];
   tags: { resolution: boolean; hdr: boolean; audio: boolean; minHeight4k: number };
 }
+
+// ---- duplicate report ----
+
+import type { Version } from '../api/types';
+
+export interface DuplicateCopy extends Version {
+  path: string;
+  /** Same edition and the same or worse in every dimension than `keptBy`. */
+  redundant: boolean;
+  keptBy: string | null;
+}
+
+export interface DuplicateItem {
+  titleId: string;
+  kind: 'movie' | 'episode';
+  title: string;
+  showTitle: string | null;
+  code: string | null;
+  year: number | null;
+  reclaimableBytes: number;
+  copies: DuplicateCopy[];
+}
+
+export interface DuplicateReport {
+  titles: number;
+  redundantFiles: number;
+  reclaimableBytes: number;
+  offset: number;
+  limit: number;
+  items: DuplicateItem[];
+}

@@ -55,6 +55,8 @@ pub struct FileRow {
     pub container: Option<String>,
     pub duration_ms: Option<i64>,
     pub source: String,
+    /// "4K HDR10 · Remux · Atmos" (edition first when there is one); the MediaSource name.
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -176,23 +178,25 @@ pub async fn item_by_id(pool: &PgPool, profile: i64, id: i64) -> JfResult<Option
     Ok(items_by_ids(pool, profile, &[id]).await?.pop())
 }
 
-/// Available files of titles, biggest first per title.
+/// Available files of titles, best version first: healthy source, quality score, size (the same
+/// order as Tachyon's own API, see `tachyon_catalog::quality`).
 pub async fn files_for(pool: &PgPool, titles: &[i64]) -> JfResult<HashMap<i64, Vec<FileRow>>> {
-    if titles.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows: Vec<FileRow> = sqlx::query_as(
-        "SELECT f.id, f.title_id, f.path, f.size, f.container, f.duration_ms, s.name AS source
-         FROM files f JOIN sources s ON s.id = f.source_id
-         WHERE f.title_id = ANY($1) AND f.state = 'available'
-         ORDER BY f.title_id, (s.health = 'down'), f.size DESC, f.id",
-    )
-    .bind(titles)
-    .fetch_all(pool)
-    .await?;
     let mut out: HashMap<i64, Vec<FileRow>> = HashMap::new();
-    for r in rows {
-        out.entry(r.title_id).or_default().push(r);
+    for (title, versions) in tachyon_catalog::versions(pool, titles).await? {
+        let rows = versions
+            .into_iter()
+            .map(|v| FileRow {
+                label: v.is_described().then(|| v.label()),
+                id: v.file_id,
+                title_id: v.title_id,
+                path: v.path,
+                size: v.size,
+                container: v.container,
+                duration_ms: v.duration_ms,
+                source: v.source,
+            })
+            .collect();
+        out.insert(title, rows);
     }
     Ok(out)
 }

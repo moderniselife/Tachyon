@@ -85,6 +85,31 @@ export interface TitleDetail extends TitleCard {
   userRating?: number | null;
   /** Community rating, 0..10. */
   rating?: number | null;
+  /** Every available copy of a movie or episode, best first. */
+  versions?: Version[];
+}
+
+/** One playable copy (file) of a title. */
+export interface Version {
+  /** Pass as `fileId` to POST /titles/{id}/play. */
+  fileId: string;
+  /** "4K HDR10 · Remux · Atmos", edition first when there is one. */
+  label: string;
+  edition: string | null;
+  /** remux, bluray, webdl, webrip, hdtv, dvd, cam ... */
+  source: string | null;
+  /** Name of the source (storage) holding the file. */
+  storage: string;
+  size: number;
+  score: number;
+  resolution: number | null;
+  hdr: string | null;
+  videoCodec: string | null;
+  audioChannels: number | null;
+  atmos: boolean;
+  bitrateKbps: number | null;
+  /** What plays by default. */
+  preferred: boolean;
 }
 
 export interface PlayTrack {
@@ -113,6 +138,8 @@ export interface PlayRequest {
   audioIndex?: number;
   subtitleIndex?: number;
   startMs?: number;
+  /** Play this version (a `Version.fileId`) instead of the best one. */
+  fileId?: string;
 }
 
 export type PlayMethod = 'direct' | 'remux' | 'transcode';
@@ -145,6 +172,10 @@ export interface PlaySession {
   tracks: PlayTrack[];
   video: { codec: string; width: number | null; height: number | null; bitrateKbps: number | null } | null;
   sourceLabel: string;
+  /** The file being played (one of `versions`). */
+  fileId?: string;
+  /** All versions of the title when there is more than one. */
+  versions?: Version[];
   next: EpisodeCard | null;
   method: PlayMethod;
   hlsUrl: string | null;         // HLS master playlist when method is remux or transcode (same as url)

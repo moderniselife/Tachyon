@@ -8,12 +8,14 @@ mod error;
 mod ingest;
 mod media;
 mod model;
+mod quality;
 
 pub use catalog::Catalog;
 pub use error::{Error, Result};
 pub use ingest::TopLevelRow;
 pub use media::*;
 pub use model::*;
+pub use quality::*;
 
 /// The embedded migrations, in `migrations/`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

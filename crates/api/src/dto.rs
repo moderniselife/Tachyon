@@ -146,6 +146,64 @@ pub struct TitleDetail {
     /// Community rating (TMDB), 0..10.
     #[serde(default)]
     pub rating: Option<f64>,
+    /// Every available copy of a movie or episode, best first (empty for shows and seasons).
+    #[serde(default)]
+    pub versions: Vec<VersionDto>,
+}
+
+/// One playable copy (file) of a title.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionDto {
+    /// Pass as `fileId` to `POST /titles/{id}/play` to play this copy.
+    pub file_id: String,
+    /// "4K HDR10 · Remux · Atmos", with the edition in front when there is one.
+    pub label: String,
+    /// Director's Cut, Extended, IMAX, ... (from the release or folder name).
+    pub edition: Option<String>,
+    /// Release type: `remux`, `bluray`, `webdl`, `webrip`, `hdtv`, `dvd`, `cam`, ...
+    pub source: Option<String>,
+    /// Name of the Tachyon source (storage) that holds the file.
+    pub storage: String,
+    pub size: i64,
+    /// Quality score, higher is better.
+    pub score: i32,
+    /// 2160 / 1080 / 720 / 576 / 480.
+    pub resolution: Option<i32>,
+    pub hdr: Option<String>,
+    pub video_codec: Option<String>,
+    pub audio_channels: Option<i32>,
+    pub atmos: bool,
+    pub bitrate_kbps: Option<i64>,
+    /// What plays by default (no `fileId`, no capability profile).
+    pub preferred: bool,
+}
+
+impl VersionDto {
+    pub fn from_version(v: &tachyon_catalog::Version, preferred: bool) -> Self {
+        Self {
+            file_id: v.file_id.to_string(),
+            label: v.label(),
+            edition: v.edition.clone(),
+            source: v.src.clone(),
+            storage: v.source.clone(),
+            size: v.size,
+            score: v.score,
+            resolution: v.tier,
+            hdr: v.hdr.clone(),
+            video_codec: v.vcodec.clone(),
+            audio_channels: v.channels,
+            atmos: v.atmos,
+            bitrate_kbps: v.kbps,
+            preferred,
+        }
+    }
+
+    /// DTOs of a title's versions (best first), flagging the default pick.
+    pub fn list(versions: &[tachyon_catalog::Version]) -> Vec<Self> {
+        let first = tachyon_catalog::pick(versions, |_| true).map(|v| v.file_id);
+        versions.iter().map(|v| Self::from_version(v, Some(v.file_id) == first)).collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +241,12 @@ pub struct PlaySession {
     pub tracks: Vec<Track>,
     pub video: Option<VideoInfo>,
     pub source_label: String,
+    /// The file being played (one of `versions`).
+    #[serde(default)]
+    pub file_id: String,
+    /// All versions of the title, for a version picker (empty when there is only one).
+    #[serde(default)]
+    pub versions: Vec<VersionDto>,
     pub next: Option<EpisodeCard>,
     /// `direct`, `remux` or `transcode`: how `url` delivers the file.
     pub method: String,

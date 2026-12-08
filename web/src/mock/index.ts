@@ -2,6 +2,7 @@ import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 import { handleAdmin } from './admin';
+import { handleMedia, installMediaOverride } from './media';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -40,6 +41,11 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (method === 'GET' && /^\/auth\/invite\/[^/]+$/.test(path)) return json({ valid: true, serverName: 'Tachyon' });
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
+  const media = handleMedia(method, path, q, body);
+  if (media) {
+    if (media instanceof Response) return media;
+    return media.body === undefined ? new Response(null, { status: media.status }) : json(media.body, media.status);
+  }
   if (method === 'GET' && path === '/home') return json(db.home());
   if (method === 'GET' && path === '/libraries') return json(db.LIBRARIES);
   if (method === 'GET' && path === '/status') return json(db.STATUS);
@@ -105,5 +111,6 @@ export function installMockApi(): void {
     }
     return handle(method, url, body);
   };
+  installMediaOverride();
   console.info('[tachyon] mock API enabled (VITE_MOCK=1)');
 }

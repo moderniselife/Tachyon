@@ -12,6 +12,7 @@ mod catalog_cli;
 mod events;
 mod indexer;
 mod metadata_cli;
+mod media_job;
 mod playback;
 mod logging;
 mod readahead;
@@ -107,6 +108,9 @@ struct Config {
     /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
     #[serde(flatten)]
     playback: playback::PlaybackSettings,
+    /// Music, photos and books: `enabled`, `tag_workers`, `files_per_minute`, `read_budget_mb`, `online_lookups`.
+    #[serde(default)]
+    media: media_job::MediaSettings,
     /// Name shown to Jellyfin apps (`/System/Info/Public`, discovery); default `tachyon`.
     #[serde(default)]
     server_name: Option<String>,
@@ -367,7 +371,7 @@ impl App {
                     .ok_or_else(|| AppError(StatusCode::BAD_GATEWAY, format!("{source} did not say how big {path} is")))?;
                 let file = OpenFile::new(src, path.clone(), size, None, self.readahead.clone());
                 file.adopt(0, first);
-                if self.auto_index {
+                if self.auto_index && is_video_path(&path) {
                     self.index_in_background(source, &path);
                 }
                 file
@@ -446,6 +450,11 @@ fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>,
     Ok(Some((start, end)))
 }
 
+/// Only video gets an open index built on first read.
+fn is_video_path(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|n| n.rsplit_once('.').is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "mkv" | "mp4" | "m4v" | "avi" | "ts" | "m2ts" | "mts" | "webm" | "mov" | "wmv" | "flv" | "mpg" | "mpeg" | "ogv" | "vob" | "divx")))
+}
+
 fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("mkv") => "video/x-matroska",
@@ -454,6 +463,18 @@ fn content_type(path: &str) -> &'static str {
         Some("avi") => "video/x-msvideo",
         Some("ts") | Some("m2ts") => "video/mp2t",
         Some("mov") => "video/quicktime",
+        Some("mp3") => "audio/mpeg",
+        Some("flac") => "audio/flac",
+        Some("m4a") | Some("m4b") => "audio/mp4",
+        Some("aac") => "audio/aac",
+        Some("ogg") | Some("oga") | Some("opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("epub") => "application/epub+zip",
+        Some("pdf") => "application/pdf",
         _ => "application/octet-stream",
     }
 }
@@ -745,6 +766,7 @@ async fn main() -> anyhow::Result<()> {
                     hooks.set_playback(pb.clone());
                     playback::spawn_probe_worker(catalog.clone(), app.clone(), pb, cfg.playback.probe_per_minute);
                 }
+                hooks.set_sources(app.sources.clone());
                 hooks.spawn_indexed_counter(catalog.clone());
                 // Settings saved in the admin panel win over the config file (applied at start).
                 let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers").await.and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(cfg.index_workers);
@@ -794,6 +816,7 @@ async fn main() -> anyhow::Result<()> {
                     tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
                     tracing::info!("TMDB metadata worker enabled");
                 }
+                media_job::spawn(&cfg.media, catalog.clone(), app.sources.clone(), art.clone());
                 let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
                 let server_id = tachyon_jellyfin_server::ids::server_id(cfg.token_key.as_deref().unwrap_or_default().as_bytes());
                 if cfg.jellyfin_discovery {

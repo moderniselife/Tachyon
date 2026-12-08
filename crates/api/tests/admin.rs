@@ -262,7 +262,7 @@ async fn library_crud() {
         async move { t.call("POST", "/admin/libraries", Some(body)).await }
     };
     assert_eq!(bad(json!({"name": " ", "kind": "movies", "rules": [{"all": true}]})).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(bad(json!({"name": "A", "kind": "music", "rules": [{"all": true}]})).await.0, StatusCode::BAD_REQUEST, "kind outside the catalog's kinds");
+    assert_eq!(bad(json!({"name": "A", "kind": "podcasts", "rules": [{"all": true}]})).await.0, StatusCode::BAD_REQUEST, "kind outside the catalog's kinds");
     assert_eq!(bad(json!({"name": "A", "kind": "movies", "rules": []})).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(bad(json!({"name": "A", "kind": "movies", "rules": [{}]})).await.0, StatusCode::BAD_REQUEST, "a rule with neither source nor prefix matches nothing");
     let (s, v) = bad(json!({"name": "A", "kind": "movies", "rules": [{"sources": ["nope"]}]})).await;

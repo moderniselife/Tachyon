@@ -1,0 +1,82 @@
+//! Which files belong in which kind of library.
+
+use serde::{Deserialize, Serialize};
+
+/// What a file is, as far as tagging goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
+    Audio,
+    Photo,
+    Ebook,
+    Comic,
+    Audiobook,
+}
+
+impl MediaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Audio => "audio",
+            Self::Photo => "photo",
+            Self::Ebook => "ebook",
+            Self::Comic => "comic",
+            Self::Audiobook => "audiobook",
+        }
+    }
+}
+
+pub const AUDIO_EXTENSIONS: &[&str] =
+    &["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "ape", "wv", "mpc", "wma", "alac", "mka"];
+pub const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif"];
+/// Single-file audiobooks; other audio files in a books library are parts of a folder audiobook.
+pub const AUDIOBOOK_EXTENSIONS: &[&str] = &["m4b"];
+
+pub fn extension(name: &str) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    Some(ext.to_ascii_lowercase())
+}
+
+/// The media kind of a file name within a library of `library_kind` (`music`, `photos`, `books`),
+/// or `None` when the library does not take it.
+pub fn kind_for(library_kind: &str, name: &str) -> Option<MediaKind> {
+    let ext = extension(name)?;
+    let ext = ext.as_str();
+    match library_kind {
+        "music" => AUDIO_EXTENSIONS.contains(&ext).then_some(MediaKind::Audio),
+        "photos" => PHOTO_EXTENSIONS.contains(&ext).then_some(MediaKind::Photo),
+        "books" => match ext {
+            "epub" | "pdf" => Some(MediaKind::Ebook),
+            "cbz" | "cbr" => Some(MediaKind::Comic),
+            e if AUDIOBOOK_EXTENSIONS.contains(&e) => Some(MediaKind::Audiobook),
+            e if AUDIO_EXTENSIONS.contains(&e) && e != "wma" => Some(MediaKind::Audiobook),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a file name is of any media kind (the walkers' filter when libraries are not video).
+pub fn is_any_media(name: &str) -> bool {
+    ["music", "photos", "books"].iter().any(|k| kind_for(k, name).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_by_library() {
+        assert_eq!(kind_for("music", "a/b/01 Song.FLAC"), Some(MediaKind::Audio));
+        assert_eq!(kind_for("music", "cover.jpg"), None);
+        assert_eq!(kind_for("photos", "IMG_1.JPG"), Some(MediaKind::Photo));
+        assert_eq!(kind_for("books", "x.epub"), Some(MediaKind::Ebook));
+        assert_eq!(kind_for("books", "x.cbz"), Some(MediaKind::Comic));
+        assert_eq!(kind_for("books", "x.m4b"), Some(MediaKind::Audiobook));
+        assert_eq!(kind_for("books", "ch01.mp3"), Some(MediaKind::Audiobook));
+        assert_eq!(kind_for("movies", "a.mkv"), None);
+        assert_eq!(kind_for("music", ".hidden"), None);
+    }
+}

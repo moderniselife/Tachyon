@@ -20,9 +20,11 @@ hex.workspace = true
 percent-encoding.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "chrono"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 tachyon-catalog = { path = "../catalog" }
 tachyon-release-parser = { path = "../release-parser" }
+tachyon-media = { path = "../media" }
+tachyon-source = { path = "../source-client" }
 
 [dev-dependencies]
 axum.workspace = true

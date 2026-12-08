@@ -63,3 +63,16 @@ export function Logo({ size = 34 }: { size?: number }) {
     </svg>
   );
 }
+
+export const IconPrev = (p: P) => <Svg {...p}><path d="M6 5v14" /><path d="M19 5L9 12l10 7z" fill="currentColor" /></Svg>;
+export const IconNext = (p: P) => <Svg {...p}><path d="M18 5v14" /><path d="M5 5l10 7-10 7z" fill="currentColor" /></Svg>;
+export const IconRepeat = (p: P) => <Svg {...p}><path d="M17 2l4 4-4 4" /><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4" /><path d="M21 13v2a3 3 0 01-3 3H3" /></Svg>;
+export const IconQueue = (p: P) => <Svg {...p}><path d="M4 6h12M4 12h12M4 18h8M19 14v6l4-3z" /></Svg>;
+export const IconMusic = (p: P) => <Svg {...p}><path d="M9 18V5l11-2v13" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></Svg>;
+export const IconImage = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="M21 16l-5-5-8 9" /></Svg>;
+export const IconBook = (p: P) => <Svg {...p}><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z" /><path d="M4 21V5M8 7h7" /></Svg>;
+export const IconChevronRight = (p: P) => <Svg {...p}><path d="M9 6l6 6-6 6" /></Svg>;
+export const IconChevronLeft = (p: P) => <Svg {...p}><path d="M15 6l-6 6 6 6" /></Svg>;
+export const IconHeadphones = (p: P) => <Svg {...p}><path d="M4 15v-3a8 8 0 0116 0v3" /><rect x="3" y="14" width="4" height="7" rx="1.5" /><rect x="17" y="14" width="4" height="7" rx="1.5" /></Svg>;
+export const IconTrash = (p: P) => <Svg {...p}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></Svg>;
+export const IconUp = (p: P) => <Svg {...p}><path d="M6 15l6-6 6 6" /></Svg>;

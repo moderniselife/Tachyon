@@ -28,9 +28,14 @@ rand = "0.8"
 tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
+tachyon-media = { path = "../media" }
+tachyon-source = { path = "../source-client" }
+tokio-util = { version = "0.7", features = ["io"] }
 bytes.workspace = true
 
 [dev-dependencies]
+tachyon-ingest = { path = "../ingest" }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tower = { version = "0.5", features = ["util"] }

@@ -68,10 +68,11 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), built on GitHub macOS runners
 - ⬜ Offline downloads, Chromecast, AirPlay
 
-## Phase 8 — Music, photos and books ⬜
-- ⬜ Music with gapless playback, lyrics, playlists
-- ⬜ Photo timelines and albums
-- ⬜ Books, comics and audiobooks with progress
+## Phase 8 — Music, photos and books 🟨
+- ✅ Music: tags, artists/albums/tracks, play queue, gapless playback, ReplayGain, AAC/Opus transcode fallback
+- 🟨 Lyrics are stored from tags but not shown; playlists are not built yet
+- ✅ Photo timelines (month/day), folder albums, EXIF, cached thumbnails, lightbox
+- ✅ Books, comics and audiobooks with per-profile progress; epub.js, comic and audiobook readers
 
 ## Phase 9 — Public release ⬜
 - ⬜ Docker image and installer, remote access, invites for any number of friends, in-app updates

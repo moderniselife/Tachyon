@@ -9,6 +9,8 @@ pub mod art;
 pub mod auth;
 pub mod dto;
 mod error;
+pub mod media;
+pub mod media_dto;
 pub mod logbuf;
 mod queries;
 mod sysinfo;
@@ -67,6 +69,11 @@ pub trait MediaHooks: Send + Sync + 'static {
     fn playback(&self) -> Option<Arc<PlaybackService>> {
         None
     }
+
+    /// The live client of a source, for serving and reading music, photos and books.
+    fn source(&self, _name: &str) -> Option<Arc<tachyon_source::Source>> {
+        None
+    }
 }
 
 /// An open playback session.
@@ -88,11 +95,12 @@ pub struct ApiState {
     pub art: Option<ArtStore>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     admin: Arc<admin::AdminState>,
+    media: Arc<media::MediaState>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()) }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), media: Default::default() }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -142,6 +150,7 @@ where
         .route("/search", get(search))
         .route("/status", get(status))
         .route("/art/:key", get(art_image))
+        .merge(media::routes())
         .fallback(|| async { ApiError::not_found("no such route") })
         .with_state(state);
     match playback {

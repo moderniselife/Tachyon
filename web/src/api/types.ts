@@ -181,3 +181,207 @@ export type LibrarySort = 'added' | 'title' | 'year' | 'released';
 export function isEpisode(t: TitleCard): t is EpisodeCard {
   return t.kind === 'episode' && 'showId' in t;
 }
+
+// ---- music, photos, books (docs/api.md, "Music, photos and books") ---------------------------------
+
+export interface ArtistCard {
+  id: string;
+  name: string;
+  albumCount: number;
+  trackCount: number;
+  art: Art;
+  meta: string;
+}
+
+export interface AlbumCard {
+  id: string;
+  title: string;
+  artist: string;
+  artistId: string;
+  year: number | null;
+  genre: string | null;
+  compilation: boolean;
+  trackCount: number;
+  durationMs: number;
+  art: Art;
+  meta: string;
+}
+
+export interface ReplayGain {
+  trackGain: number | null;
+  trackPeak: number | null;
+  albumGain: number | null;
+  albumPeak: number | null;
+}
+
+export interface Gapless {
+  encoderDelay: number | null;
+  encoderPadding: number | null;
+  sampleRate: number | null;
+}
+
+export interface TrackDto {
+  id: string;
+  title: string;
+  artist: string;
+  albumArtist: string;
+  artistId: string;
+  album: string;
+  albumId: string;
+  disc: number;
+  track: number | null;
+  durationMs: number | null;
+  codec: string | null;
+  bitrateKbps: number | null;
+  sampleRate: number | null;
+  channels: number | null;
+  bitDepth: number | null;
+  year: number | null;
+  genre: string | null;
+  art: string | null;
+}
+
+export interface QueueItem extends TrackDto {
+  url: string;
+  mime: string;
+  method: 'direct' | 'transcode';
+  continuesToNext: boolean;
+  replayGain: ReplayGain | null;
+  gapless: Gapless | null;
+}
+
+export interface MusicQueue {
+  items: QueueItem[];
+  index: number;
+}
+
+export interface QueueRequest {
+  albumId?: string;
+  artistId?: string;
+  trackIds?: string[];
+  libraryId?: string;
+  shuffle?: boolean;
+  startTrackId?: string;
+  limit?: number;
+  profile?: { audioCodecs: string[]; maxBitrateKbps?: number };
+}
+
+export interface ArtistDetail extends ArtistCard {
+  albums: AlbumCard[];
+}
+
+export interface AlbumDetail extends AlbumCard {
+  discs: number;
+  tracks: TrackDto[];
+}
+
+export interface MusicSearch {
+  artists: ArtistCard[];
+  albums: AlbumCard[];
+  tracks: TrackDto[];
+}
+
+export interface PhotoCard {
+  id: string;
+  takenAt: string;
+  takenExif: boolean;
+  width: number | null;
+  height: number | null;
+  folder: string;
+  name: string;
+  thumb: string;
+}
+
+export interface PhotoDetail extends PhotoCard {
+  path: string;
+  sizeBytes: number;
+  cameraMake: string | null;
+  cameraModel: string | null;
+  lens: string | null;
+  iso: number | null;
+  fNumber: number | null;
+  exposure: string | null;
+  focalLength: number | null;
+  gps: { latitude: number; longitude: number; altitude: number | null } | null;
+  orientation: number;
+  exif: Record<string, unknown>;
+  original: string;
+  large: string;
+}
+
+export interface PhotoBucket {
+  key: string;
+  count: number;
+}
+
+export interface PhotoFolder {
+  path: string;
+  name: string;
+  count: number;
+  latest: string;
+  coverId: string;
+  cover: string;
+}
+
+export type BookKind = 'ebook' | 'comic' | 'audiobook';
+
+export interface BookCard {
+  id: string;
+  kind: BookKind;
+  title: string;
+  author: string | null;
+  series: string | null;
+  seriesIndex: number | null;
+  format: string;
+  year: number | null;
+  pages: number | null;
+  durationMs: number | null;
+  art: Art;
+  meta: string;
+  progress: number | null;
+  finished: boolean;
+}
+
+export interface ChapterDto {
+  index: number;
+  title: string;
+  startMs: number;
+  endMs: number | null;
+}
+
+export interface PartDto {
+  index: number;
+  title: string | null;
+  durationMs: number | null;
+  startMs: number;
+  url: string;
+  mime: string;
+}
+
+export interface BookProgress {
+  position: string;
+  percent: number;
+  finished: boolean;
+  updatedAt: string;
+}
+
+export interface BookDetail extends BookCard {
+  description: string | null;
+  publisher: string | null;
+  language: string | null;
+  isbn: string | null;
+  fileUrl: string | null;
+  mime: string;
+  pagesUrl: string | null;
+  chapters: ChapterDto[];
+  parts: PartDto[];
+  /** The profile's saved position (the card's `progress` is the 0..1 fraction). */
+  resume: BookProgress | null;
+}
+
+export interface SeriesCard {
+  name: string;
+  count: number;
+  author: string | null;
+  art: Art;
+}

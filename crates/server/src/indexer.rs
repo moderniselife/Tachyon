@@ -237,7 +237,7 @@ impl Indexer {
     async fn backfill_entries(&self) -> anyhow::Result<()> {
         let rows: Vec<(i64, String, String)> = sqlx::query_as(
             "SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
-             WHERE f.state = 'available'
+             WHERE f.state = 'available' AND NOT (f.release ? 'media')
                AND NOT EXISTS (SELECT 1 FROM index_entries e WHERE e.file_id = f.id AND e.kind = 'open_index')",
         )
         .fetch_all(self.catalog.pool())
@@ -301,7 +301,7 @@ impl Indexer {
             "WITH firsts AS (SELECT source_id, min(added_at) AS first FROM files GROUP BY source_id)
              SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
              JOIN firsts fi ON fi.source_id = f.source_id
-             WHERE f.state = 'available' AND f.added_at > now() - interval '14 days'
+             WHERE f.state = 'available' AND NOT (f.release ? 'media') AND f.added_at > now() - interval '14 days'
                -- not a source's first import: those files are only new to Tachyon
                AND f.added_at > fi.first + interval '1 hour'
                AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')

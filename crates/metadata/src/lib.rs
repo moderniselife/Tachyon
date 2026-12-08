@@ -4,6 +4,7 @@
 pub mod art;
 pub mod config;
 pub mod enrich;
+pub mod media_tagger;
 pub mod palette;
 pub mod plex;
 pub mod plex_import;

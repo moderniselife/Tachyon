@@ -737,7 +737,7 @@ struct LibraryIn {
     rules: Vec<RuleIn>,
 }
 
-const LIBRARY_KINDS: [&str; 4] = ["movies", "shows", "anime", "mixed"];
+const LIBRARY_KINDS: [&str; 7] = ["movies", "shows", "anime", "mixed", "music", "photos", "books"];
 
 fn clean_list(v: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

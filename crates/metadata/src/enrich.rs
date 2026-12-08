@@ -271,6 +271,11 @@ pub struct Enricher {
 }
 
 impl Enricher {
+    /// The TMDB client (for request search and details).
+    pub fn tmdb(&self) -> &TmdbClient {
+        &self.tmdb
+    }
+
     pub fn new(pool: PgPool, tmdb: TmdbClient, art: ArtStore) -> Self {
         Self { pool, tmdb, art, extras: Default::default(), country: None, state: Default::default() }
     }

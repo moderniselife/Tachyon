@@ -216,7 +216,8 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .req-error { color: var(--bad, #ff6b6b); font-size: 13px; }
 .req-mine li { display: flex; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); }
 .req-status.req-available { color: #7be495; }
-.req-status.req-declined, .req-status.req-failed { color: #ff8a8a; }
+.req-status.req-declined { color: #ff8a8a; }
+.req-status.req-failed, .req-status.req-pending { color: #ffc46b; }
 
 /* ---- people, trailers, keywords, ratings -------------------------------------------------- */
 .tp-h1-logo img { display: block; max-width: min(100%, 520px); max-height: 140px; object-fit: contain; object-position: left center; }

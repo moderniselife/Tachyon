@@ -1080,6 +1080,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                     });
                 }
+                tachyon_api::requests::spawn_worker(catalog.pool().clone(), api_enricher.clone().map(std::sync::Arc::new));
                 extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote, api_enricher));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }

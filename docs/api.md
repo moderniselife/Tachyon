@@ -1129,20 +1129,31 @@ to the catalog through the ingester (library "Recordings", kind shows, created w
   its own `contentRating`, else its show's; unrated titles are hidden from limited profiles. Hidden
   titles are left out of lists, search, home rows and collections, and answer `404` directly.
 
-## Requests (Seerr)
+## Requests
 
-Requests for titles the library doesn't have go through Seerr (Overseerr and Jellyseerr work too).
-An admin connects it; the API key is write-only. Profiles with a rating limit can't request.
+Requests for titles the library doesn't have. `mode` picks who does the work:
+
+- `native`: no Seerr, Radarr or Sonarr. Search is TMDB's (the server's own key). A request is approved automatically
+  (`autoApprove`, and always for admins) or by an admin. A worker then searches the indexer (SchroDrive, Prowlarr or
+  Jackett), picks a release (title and year or season must match; cams, telesyncs, screeners and samples are skipped; the
+  preferred resolution wins, then seeders), and hands it to the download client (SchroDrive, or anything speaking the
+  qBittorrent API: qBittorrent, rdt-client, Decypharr). Series get season packs, or single episodes when a season has no
+  pack. If nothing arrives within 12 hours another release is tried; a request that finds nothing retries with backoff
+  (1h, 2h, 4h … a day) and stops after 10 tries until an admin retries it. It becomes `available` once the title is in
+  the library.
+- `seerr`: everything goes through Seerr (Overseerr and Jellyseerr work too). The default for servers set up before
+  native requests existed.
 
 | Route | |
 |---|---|
 | `GET /requests/status` | `{enabled, canRequest}`. |
-| `GET /requests/search?q=&page=` | Seerr's TMDB search, films and series only: `{items: [{mediaType: "movie"\|"tv", tmdbId, title, year, overview, poster, status, titleId}]}`. `status` is Seerr's view (`none`, `pending`, `processing`, `partial`, `available`); `titleId` is set when this library already has it (and the caller may see it). `404` when requests aren't set up, `403` for a limited profile. |
-| `POST /requests` | `{mediaType, tmdbId, seasons?: number[]}` (series default to every season). Returns `{id, title, status}`. Seerr's `409` (already requested) passes through. |
-| `GET /requests?scope=all` | The caller's requests (admins: everyone's with `scope=all`), newest first: `{items: [{id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId}]}`. `status` is refreshed from Seerr: `pending`, `approved`, `declined`, `failed`, `available`. |
-| `DELETE /requests/{id}` | Removes a request (yours, or any as admin); one still waiting for approval is withdrawn in Seerr too. |
-| `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, url, hasKey}`; `PUT` takes `{enabled?, url?, apiKey?}` (an empty `apiKey` clears it). |
-| `POST /admin/requests/test` | Tries `{url?, apiKey?}` (falling back to the saved ones): `{ok, version?, error?}`. |
+| `GET /requests/search?q=&page=` | Films and series: `{items: [{mediaType: "movie"\|"tv", tmdbId, title, year, overview, poster, status, titleId}]}`. `status`: `none`, `pending` (waiting for approval), `processing`, `partial`, `available`; `titleId` is set when this library already has it (and the caller may see it). `404` when requests aren't set up, `403` for a limited profile. |
+| `POST /requests` | `{mediaType, tmdbId, seasons?: number[]}` (series default to every aired season). Returns `{id, title, status}`. |
+| `GET /requests?scope=all` | The caller's requests (admins: everyone's with `scope=all`), newest first: `{items: [{id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId, backend, detail}]}`. `status`: `pending`, `approved`, `searching`, `sent`, `declined`, `failed`, `available`. `detail` says what was sent, or why nothing fit. |
+| `DELETE /requests/{id}` | Removes a request (yours, or any as admin); a Seerr one still waiting for approval is withdrawn in Seerr too. |
+| `POST /admin/requests/{id}/approve\|decline\|retry` | Native requests: approve, decline, or search again now. `409` once available. |
+| `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, mode, url, hasKey, autoApprove, indexer: {kind, url, hasKey}, client: {kind, url, username, hasPassword, category}, quality: {resolution, maxMovieGb, maxEpisodeGb, exclude}}`. `PUT` takes any part, with secrets as `apiKey`, `indexer.apiKey`, `client.password` (write-only; empty clears, missing keeps). |
+| `POST /admin/requests/test` | `{target?: "indexer"\|"client", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
 
 ## Trakt
 

@@ -28,9 +28,13 @@ export interface MediaRequest {
   year: number | null;
   poster: string | null;
   seasons: number[] | null;
-  status: 'pending' | 'approved' | 'declined' | 'failed' | 'available';
+  status: 'pending' | 'approved' | 'searching' | 'sent' | 'declined' | 'failed' | 'available';
   createdAt: string;
   titleId: string | null;
+  /** `native` (Tachyon finds a release itself) or `seerr`. */
+  backend?: 'native' | 'seerr';
+  /** What happened last (the release sent, or why nothing fit). */
+  detail?: string | null;
 }
 
 export const rkeys = {
@@ -66,11 +70,13 @@ export function useCancelRequest() {
 
 export const statusLabel: Record<string, string> = {
   none: 'Not requested',
-  pending: 'Requested',
+  pending: 'Waiting for approval',
   processing: 'Downloading',
   partial: 'Partly available',
   available: 'Available',
   approved: 'Approved',
+  searching: 'Searching',
+  sent: 'Downloading',
   declined: 'Declined',
-  failed: 'Failed',
+  failed: 'Not found yet',
 };

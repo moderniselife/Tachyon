@@ -1,64 +1,213 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { statusLabel, useMyRequests } from '../../api/requests';
+import { statusLabel, useMyRequests, type MediaRequest } from '../../api/requests';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
 import { Async, Card, Field, PageHeader, Pill, Toggle } from '../ui';
 
-interface Config {
+interface Quality {
+  resolution: number;
+  maxMovieGb: number;
+  maxEpisodeGb: number;
+  exclude: string[];
+}
+
+export interface RequestsConfig {
   enabled: boolean;
+  mode: 'native' | 'seerr';
   url: string;
   hasKey: boolean;
+  autoApprove: boolean;
+  indexer: { kind: string; url: string; hasKey: boolean };
+  client: { kind: string; url: string; username: string; hasPassword: boolean; category: string };
+  quality: Quality;
 }
+
+type TestResult = { ok: boolean; error?: string; version?: string; results?: number } | null;
+
+const numberOr = (s: string, d: number) => {
+  const n = Number(s);
+  return s.trim() === '' || !Number.isFinite(n) || n < 0 ? d : n;
+};
+
+function TestButton({ label, body, describe }: { label: string; body: () => Record<string, unknown>; describe: (r: NonNullable<TestResult>) => string }) {
+  const [res, setRes] = useState<TestResult>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn focusable"
+        disabled={busy}
+        onClick={() => {
+          setRes(null);
+          setBusy(true);
+          api
+            .post<NonNullable<TestResult>>('/admin/requests/test', body())
+            .then(setRes, (e) => setRes({ ok: false, error: errorMessage(e) }))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? 'Testing…' : label}
+      </button>
+      {res && (res.ok ? <Pill tone="ok">{describe(res)}</Pill> : <Pill tone="bad">{res.error ?? 'Failed'}</Pill>)}
+    </>
+  );
+}
+
+const tone = (s: MediaRequest['status']) => (s === 'available' ? 'ok' : s === 'declined' || s === 'failed' ? 'bad' : s === 'pending' ? 'warn' : 'muted');
 
 export default function Requests() {
   usePageTitle('Requests');
-  const cfg = useQuery({ queryKey: ['admin', 'requests'], queryFn: ({ signal }) => api.get<Config>('/admin/requests/config', undefined, signal) });
+  const cfg = useQuery({ queryKey: ['admin', 'requests'], queryFn: ({ signal }) => api.get<RequestsConfig>('/admin/requests/config', undefined, signal) });
   const all = useMyRequests('all');
   const [enabled, setEnabled] = useState(false);
+  const [mode, setMode] = useState<'native' | 'seerr'>('native');
   const [url, setUrl] = useState('');
   const [key, setKey] = useState('');
-  const [test, setTest] = useState<{ ok: boolean; error?: string; version?: string } | null>(null);
+  const [auto, setAuto] = useState(false);
+  const [ix, setIx] = useState({ kind: 'schrodrive', url: '', apiKey: '' });
+  const [cl, setCl] = useState({ kind: 'schrodrive', url: '', username: '', password: '', category: '' });
+  const [q, setQ] = useState({ resolution: '1080', maxMovieGb: '30', maxEpisodeGb: '6', exclude: '' });
   useEffect(() => {
-    if (cfg.data) {
-      setEnabled(cfg.data.enabled);
-      setUrl(cfg.data.url);
-    }
+    const d = cfg.data;
+    if (!d) return;
+    setEnabled(d.enabled);
+    setMode(d.mode);
+    setUrl(d.url);
+    setAuto(d.autoApprove);
+    setIx({ kind: d.indexer.kind || 'schrodrive', url: d.indexer.url, apiKey: '' });
+    setCl({ kind: d.client.kind || 'schrodrive', url: d.client.url, username: d.client.username, password: '', category: d.client.category });
+    setQ({ resolution: String(d.quality.resolution), maxMovieGb: String(d.quality.maxMovieGb), maxEpisodeGb: String(d.quality.maxEpisodeGb), exclude: d.quality.exclude.join(', ') });
   }, [cfg.data]);
-  const save = useAct((b: Record<string, unknown>) => api.put<Config>('/admin/requests/config', b), [['admin', 'requests'], ['requests']], 'Requests settings saved.');
-  const body = () => ({ enabled, url, ...(key ? { apiKey: key } : {}) });
+  const save = useAct((b: Record<string, unknown>) => api.put<RequestsConfig>('/admin/requests/config', b), [['admin', 'requests'], ['requests']], 'Requests settings saved.');
+  const decide = useAct(({ id, action }: { id: string; action: 'approve' | 'decline' | 'retry' }) => api.post(`/admin/requests/${id}/${action}`, {}), [['requests']], 'Request updated.');
+  const body = () => ({
+    enabled,
+    mode,
+    url,
+    ...(key ? { apiKey: key } : {}),
+    autoApprove: auto,
+    indexer: { kind: ix.kind, url: ix.url, ...(ix.apiKey ? { apiKey: ix.apiKey } : {}) },
+    client: { kind: cl.kind, url: cl.url, username: cl.username, category: cl.category, ...(cl.password ? { password: cl.password } : {}) },
+    quality: {
+      resolution: Number(q.resolution),
+      maxMovieGb: numberOr(q.maxMovieGb, 30),
+      maxEpisodeGb: numberOr(q.maxEpisodeGb, 6),
+      exclude: q.exclude.split(',').map((s) => s.trim()).filter(Boolean),
+    },
+  });
+  const native = mode === 'native';
   return (
     <>
-      <PageHeader title="Requests" subtitle="Let people request films and series that aren’t here yet, through Seerr (Overseerr and Jellyseerr work too). Requests go to Seerr, which hands them to Radarr and Sonarr." />
-      <Card title="Seerr">
+      <PageHeader
+        title="Requests"
+        subtitle="Let people request films and series that aren’t here yet. Tachyon can do it on its own (an indexer plus a download client such as SchroDrive), or hand requests to Seerr."
+      />
+      <Card title="How requests work">
         <form
           className="ad-form"
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate(body(), { onSuccess: () => setKey('') });
+            save.mutate(body(), {
+              onSuccess: () => {
+                setKey('');
+                setIx((x) => ({ ...x, apiKey: '' }));
+                setCl((x) => ({ ...x, password: '' }));
+              },
+            });
           }}
         >
           <Toggle checked={enabled} onChange={setEnabled} label="Allow requests" description="Profiles with a rating limit can’t request." />
-          <Field label="Seerr address" hint="For example http://192.168.1.124:5055">
-            <input className="ad-input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://host:5055" />
+          <Field label="Handled by">
+            <select className="ad-input" value={mode} onChange={(e) => setMode(e.target.value as 'native' | 'seerr')}>
+              <option value="native">Tachyon (no Seerr, Radarr or Sonarr)</option>
+              <option value="seerr">Seerr (Overseerr, Jellyseerr)</option>
+            </select>
           </Field>
-          <Field label="API key" hint={cfg.data?.hasKey ? 'A key is saved. Leave blank to keep it.' : 'Seerr → Settings → General → API Key'}>
-            <input className="ad-input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
-          </Field>
+          {native ? (
+            <>
+              <Toggle checked={auto} onChange={setAuto} label="Approve requests automatically" description="Off: an admin approves each request here first. Admins’ own requests are always approved." />
+              <h3 className="ad-subhead">Indexer</h3>
+              <Field label="Kind">
+                <select className="ad-input" value={ix.kind} onChange={(e) => setIx({ ...ix, kind: e.target.value })}>
+                  <option value="schrodrive">SchroDrive (uses its Jackett or Prowlarr)</option>
+                  <option value="prowlarr">Prowlarr</option>
+                  <option value="jackett">Jackett</option>
+                </select>
+              </Field>
+              <Field label="Address" hint={ix.kind === 'schrodrive' ? 'For example http://192.168.1.124:8978' : ix.kind === 'prowlarr' ? 'For example http://host:9696' : 'For example http://host:9117'}>
+                <input className="ad-input" type="url" value={ix.url} onChange={(e) => setIx({ ...ix, url: e.target.value })} placeholder="http://host:port" />
+              </Field>
+              {ix.kind !== 'schrodrive' && (
+                <Field label="API key" hint={cfg.data?.indexer.hasKey ? 'A key is saved. Leave blank to keep it.' : 'Settings → General → API Key'}>
+                  <input className="ad-input" type="password" autoComplete="off" value={ix.apiKey} onChange={(e) => setIx({ ...ix, apiKey: e.target.value })} />
+                </Field>
+              )}
+              <div className="ad-form-actions">
+                <TestButton label="Test indexer" body={() => ({ ...body(), target: 'indexer' })} describe={(r) => `Answered · ${r.results ?? 0} results for a test search`} />
+              </div>
+              <h3 className="ad-subhead">Download client</h3>
+              <Field label="Kind" hint="qBittorrent’s API also works for rdt-client and Decypharr.">
+                <select className="ad-input" value={cl.kind} onChange={(e) => setCl({ ...cl, kind: e.target.value })}>
+                  <option value="schrodrive">SchroDrive (adds to your debrid services)</option>
+                  <option value="qbittorrent">qBittorrent API</option>
+                </select>
+              </Field>
+              <Field label="Address">
+                <input className="ad-input" type="url" value={cl.url} onChange={(e) => setCl({ ...cl, url: e.target.value })} placeholder="http://host:port" />
+              </Field>
+              {cl.kind === 'qbittorrent' && (
+                <>
+                  <Field label="Username">
+                    <input className="ad-input" autoComplete="off" value={cl.username} onChange={(e) => setCl({ ...cl, username: e.target.value })} />
+                  </Field>
+                  <Field label="Password" hint={cfg.data?.client.hasPassword ? 'A password is saved. Leave blank to keep it.' : undefined}>
+                    <input className="ad-input" type="password" autoComplete="off" value={cl.password} onChange={(e) => setCl({ ...cl, password: e.target.value })} />
+                  </Field>
+                  <Field label="Category" hint="Optional.">
+                    <input className="ad-input" value={cl.category} onChange={(e) => setCl({ ...cl, category: e.target.value })} placeholder="tachyon" />
+                  </Field>
+                </>
+              )}
+              <div className="ad-form-actions">
+                <TestButton label="Test download client" body={() => ({ ...body(), target: 'client' })} describe={(r) => `Connected${r.version ? ` · ${r.version}` : ''}`} />
+              </div>
+              <h3 className="ad-subhead">Quality</h3>
+              <Field label="Preferred resolution">
+                <select className="ad-input" value={q.resolution} onChange={(e) => setQ({ ...q, resolution: e.target.value })}>
+                  <option value="2160">4K</option>
+                  <option value="1080">1080p</option>
+                  <option value="720">720p</option>
+                  <option value="0">No preference</option>
+                </select>
+              </Field>
+              <Field label="Largest film (GB)" hint="0 for no limit.">
+                <input className="ad-input" inputMode="decimal" value={q.maxMovieGb} onChange={(e) => setQ({ ...q, maxMovieGb: e.target.value })} />
+              </Field>
+              <Field label="Largest episode (GB)" hint="Season packs may be this times their episode count. 0 for no limit.">
+                <input className="ad-input" inputMode="decimal" value={q.maxEpisodeGb} onChange={(e) => setQ({ ...q, maxEpisodeGb: e.target.value })} />
+              </Field>
+              <Field label="Skip releases with these words" hint="Comma separated. Cams, telesyncs, screeners and samples are always skipped.">
+                <input className="ad-input" value={q.exclude} onChange={(e) => setQ({ ...q, exclude: e.target.value })} placeholder="dubbed, hardsubs" />
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field label="Seerr address" hint="For example http://192.168.1.124:5055">
+                <input className="ad-input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://host:5055" />
+              </Field>
+              <Field label="API key" hint={cfg.data?.hasKey ? 'A key is saved. Leave blank to keep it.' : 'Seerr → Settings → General → API Key'}>
+                <input className="ad-input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+              </Field>
+              <div className="ad-form-actions">
+                <TestButton label="Test connection" body={body} describe={(r) => `Connected${r.version ? ` · Seerr ${r.version}` : ''}`} />
+              </div>
+            </>
+          )}
           <div className="ad-form-actions">
             <button type="submit" className="btn btn-primary focusable" disabled={save.isPending}>Save</button>
-            <button
-              type="button"
-              className="btn focusable"
-              onClick={() => {
-                setTest(null);
-                api.post<{ ok: boolean; error?: string; version?: string }>('/admin/requests/test', body()).then(setTest, (e) => setTest({ ok: false, error: errorMessage(e) }));
-              }}
-            >
-              Test connection
-            </button>
-            {test && (test.ok ? <Pill tone="ok">Connected{test.version ? ` · Seerr ${test.version}` : ''}</Pill> : <Pill tone="bad">{test.error ?? 'Failed'}</Pill>)}
           </div>
         </form>
       </Card>
@@ -69,14 +218,28 @@ export default function Requests() {
               <p className="ad-muted">No requests yet.</p>
             ) : (
               <div className="ad-table-wrap"><table className="ad-table">
-                <thead><tr><th>Title</th><th>Who</th><th>When</th><th>Status</th></tr></thead>
+                <thead><tr><th>Title</th><th>Who</th><th>When</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {d.items.map((r) => (
                     <tr key={r.id}>
                       <td>{r.title}{r.year ? ` (${r.year})` : ''} <span className="ad-muted">{r.mediaType === 'tv' ? 'Series' : 'Film'}</span></td>
                       <td>{r.user}</td>
                       <td>{new Date(r.createdAt).toLocaleDateString()}</td>
-                      <td><Pill tone={r.status === 'available' ? 'ok' : r.status === 'declined' || r.status === 'failed' ? 'bad' : 'muted'}>{statusLabel[r.status] ?? r.status}</Pill></td>
+                      <td>
+                        <Pill tone={tone(r.status)} title={r.detail ?? undefined}>{statusLabel[r.status] ?? r.status}</Pill>
+                        {r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
+                      </td>
+                      <td className="ad-actions">
+                        {r.backend === 'native' && r.status === 'pending' && (
+                          <>
+                            <button type="button" className="btn btn-sm btn-primary focusable" onClick={() => decide.mutate({ id: r.id, action: 'approve' })}>Approve</button>
+                            <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'decline' })}>Decline</button>
+                          </>
+                        )}
+                        {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent' || r.status === 'declined') && (
+                          <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'retry' })}>{r.status === 'declined' ? 'Approve' : 'Try again'}</button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

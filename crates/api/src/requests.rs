@@ -1,6 +1,13 @@
-//! Requests for titles the library doesn't have, through Seerr (or any Overseerr/Jellyseerr
-//! compatible server). An admin sets `{url, apiKey}`; the key is write-only. Users search Seerr's
-//! TMDB index, see what's already here, and request; limited (parental) profiles can't request.
+//! Requests for titles the library doesn't have. Two backends:
+//!
+//! - `native` (no Seerr, Radarr or Sonarr): users search TMDB with the server's own key; a request
+//!   is approved (automatically, or by an admin), then a worker searches an indexer, picks a
+//!   release (`releases`) and hands it to a download client (`fulfil`). It retries with other
+//!   releases until the title turns up in the library.
+//! - `seerr`: everything goes through Seerr (or any Overseerr/Jellyseerr compatible server).
+//!
+//! Secrets (Seerr key, indexer key, client password) are write-only. Limited (parental) profiles
+//! can't request.
 
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -19,8 +26,21 @@ const TMDB_IMG: &str = "https://image.tmdb.org/t/p/w342";
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
     enabled: bool,
+    /// `seerr` (the default, for servers set up before native requests) or `native`.
+    mode: String,
     url: String,
     api_key: String,
+    /// Native: approve every request without an admin.
+    auto_approve: bool,
+    indexer: crate::fulfil::Indexer,
+    client: crate::fulfil::Client,
+    quality: crate::releases::Quality,
+}
+
+impl Settings {
+    fn native(&self) -> bool {
+        self.mode == "native"
+    }
 }
 
 async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
@@ -29,11 +49,22 @@ async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
 }
 
 fn public(s: &Settings) -> Value {
-    json!({ "enabled": s.enabled, "url": s.url, "hasKey": !s.api_key.is_empty() })
+    json!({
+        "enabled": s.enabled, "mode": if s.native() { "native" } else { "seerr" }, "url": s.url, "hasKey": !s.api_key.is_empty(),
+        "autoApprove": s.auto_approve,
+        "indexer": { "kind": s.indexer.kind, "url": s.indexer.url, "hasKey": !s.indexer.api_key.is_empty() },
+        "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category },
+        "quality": s.quality,
+    })
 }
 
-fn ready(s: &Settings) -> bool {
-    s.enabled && !s.url.is_empty() && !s.api_key.is_empty()
+/// Whether requests can be made. Native requests need TMDB (for search) as well.
+fn ready(s: &Settings, tmdb: bool) -> bool {
+    if s.native() {
+        s.enabled && tmdb && s.indexer.ready() && s.client.ready()
+    } else {
+        s.enabled && !s.url.is_empty() && !s.api_key.is_empty()
+    }
 }
 
 /// Calls Seerr. Never puts the key in an error message.
@@ -119,12 +150,15 @@ pub(crate) fn router() -> Router<ApiState> {
 }
 
 pub(crate) fn admin_router() -> Router<ApiState> {
-    Router::new().route("/requests/config", get(admin_config).put(admin_put_config)).route("/requests/test", post(admin_test))
+    Router::new()
+        .route("/requests/config", get(admin_config).put(admin_put_config))
+        .route("/requests/test", post(admin_test))
+        .route("/requests/:id/:action", post(admin_decide))
 }
 
 async fn may_request(state: &ApiState, a: &Authed) -> Result<Settings, ApiError> {
     let s = settings(state.catalog.pool()).await?;
-    if !ready(&s) {
+    if !ready(&s, state.enricher.is_some()) {
         return Err(ApiError::not_found("requests are not set up on this server"));
     }
     if state.qa(a).await?.max_age.is_some() {
@@ -136,7 +170,8 @@ async fn may_request(state: &ApiState, a: &Authed) -> Result<Settings, ApiError>
 async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
     let s = settings(state.catalog.pool()).await?;
     let limited = state.qa(&a).await?.max_age.is_some();
-    Ok(Json(json!({ "enabled": ready(&s), "canRequest": ready(&s) && !limited })))
+    let on = ready(&s, state.enricher.is_some());
+    Ok(Json(json!({ "enabled": on, "canRequest": on && !limited })))
 }
 
 #[derive(Deserialize)]
@@ -151,10 +186,19 @@ async fn search(State(state): State<ApiState>, a: Authed, Query(q): Query<Search
     if term.is_empty() {
         return Ok(Json(json!({ "items": [] })));
     }
+    if s.native() {
+        return native_search(&state, &a, term).await;
+    }
     // Seerr wants the query percent-encoded beyond what URL builders do (it rejects raw `'`, `!` …).
     let encoded = percent_encoding::utf8_percent_encode(term, percent_encoding::NON_ALPHANUMERIC).to_string();
     let res = seerr(&s, reqwest::Method::GET, &format!("/search?query={encoded}&page={}", q.page.unwrap_or(1).clamp(1, 20)), &[], None).await?;
     let mut hits = hits_from(&res);
+    mark_library(&state, &a, &mut hits).await?;
+    Ok(Json(json!({ "items": hits, "page": res.get("page"), "totalPages": res.get("totalPages") })))
+}
+
+/// Fills `title_id` on hits the library already has (and this profile may see).
+async fn mark_library(state: &ApiState, a: &Authed, hits: &mut [SearchHit]) -> Result<(), ApiError> {
     let ids: Vec<i64> = hits.iter().map(|h| h.tmdb_id).collect();
     let rows: Vec<(i64, String, i64)> = sqlx::query_as(
         "SELECT t.tmdb_id, t.kind, t.id FROM titles t WHERE t.tmdb_id = ANY($1) AND t.kind IN ('movie', 'show') AND t.playable",
@@ -162,13 +206,71 @@ async fn search(State(state): State<ApiState>, a: Authed, Query(q): Query<Search
     .bind(&ids)
     .fetch_all(state.catalog.pool())
     .await?;
-    let q = state.qa(&a).await?;
+    let q = state.qa(a).await?;
     let visible: std::collections::HashSet<i64> = q.visible(rows.iter().map(|r| r.2).collect()).await?.into_iter().collect();
-    for h in &mut hits {
+    for h in hits.iter_mut() {
         let kind = if h.media_type == "movie" { "movie" } else { "show" };
         h.title_id = rows.iter().find(|r| r.0 == h.tmdb_id && r.1 == kind && visible.contains(&r.2)).map(|r| r.2.to_string());
+        if h.title_id.is_some() {
+            h.status = "available".into();
+        }
     }
-    Ok(Json(json!({ "items": hits, "page": res.get("page"), "totalPages": res.get("totalPages") })))
+    Ok(())
+}
+
+fn tmdb_of(state: &ApiState) -> Result<&tachyon_metadata::TmdbClient, ApiError> {
+    state.enricher.as_deref().map(|e| e.tmdb()).ok_or_else(|| ApiError::unavailable("TMDB isn't set up on this server"))
+}
+
+/// How a native request's status reads in search results.
+fn hit_status(status: &str) -> &'static str {
+    match status {
+        "pending" => "pending",
+        "available" => "available",
+        "declined" => "none",
+        _ => "processing",
+    }
+}
+
+/// TMDB search (movies and shows together, most popular first) for native requests.
+async fn native_search(state: &ApiState, a: &Authed, term: &str) -> Result<Json<Value>, ApiError> {
+    let tmdb = tmdb_of(state)?;
+    let (movies, shows) = tokio::join!(tmdb.search_movie(term, None), tmdb.search_tv(term, None));
+    let err = |e: tachyon_metadata::tmdb::TmdbError| ApiError::bad_gateway(&format!("TMDB: {e}"));
+    let mut all: Vec<(f64, SearchHit)> = Vec::new();
+    for (mt, list) in [("movie", movies.map_err(err)?), ("tv", shows.map_err(err)?)] {
+        for h in list {
+            let Some(title) = h.names().first().map(|t| t.to_string()) else { continue };
+            all.push((
+                h.popularity,
+                SearchHit {
+                    media_type: mt.into(),
+                    tmdb_id: h.id,
+                    title,
+                    year: h.year(),
+                    overview: h.overview.clone().filter(|o| !o.is_empty()),
+                    poster: h.poster_path.as_deref().map(|p| format!("{TMDB_IMG}{p}")),
+                    status: "none".into(),
+                    title_id: None,
+                },
+            ));
+        }
+    }
+    all.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let mut hits: Vec<SearchHit> = all.into_iter().map(|(_, h)| h).take(30).collect();
+    // Anyone's request for the same title counts: it will arrive for everyone.
+    let ids: Vec<i64> = hits.iter().map(|h| h.tmdb_id).collect();
+    let reqs: Vec<(String, i64, String)> = sqlx::query_as("SELECT media_type, tmdb_id, status FROM media_requests WHERE tmdb_id = ANY($1) AND backend = 'native'")
+        .bind(&ids)
+        .fetch_all(state.catalog.pool())
+        .await?;
+    for h in hits.iter_mut() {
+        if let Some(r) = reqs.iter().filter(|r| r.0 == h.media_type && r.1 == h.tmdb_id).map(|r| hit_status(&r.2)).max_by_key(|s| ["none", "pending", "processing", "available"].iter().position(|x| x == s)) {
+            h.status = r.into();
+        }
+    }
+    mark_library(state, a, &mut hits).await?;
+    Ok(Json(json!({ "items": hits, "page": 1, "totalPages": 1 })))
 }
 
 #[derive(Deserialize)]
@@ -187,6 +289,9 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     }
     if b.seasons.as_ref().is_some_and(|v| v.is_empty() || v.iter().any(|n| *n < 0)) {
         return Err(ApiError::bad_request("seasons must be a non-empty list of season numbers"));
+    }
+    if s.native() {
+        return native_create(&state, &a, &s, b).await;
     }
     // Details for the local record (title, year, poster) come from Seerr too.
     let details = seerr(&s, reqwest::Method::GET, &format!("/{}/{}", b.media_type, b.tmdb_id), &[], None).await?;
@@ -224,6 +329,39 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": "pending" })))
 }
 
+async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest) -> Result<Json<Value>, ApiError> {
+    let tmdb = tmdb_of(state)?;
+    let d = if b.media_type == "movie" { tmdb.movie(b.tmdb_id).await } else { tmdb.tv(b.tmdb_id).await }.map_err(|e| match e {
+        tachyon_metadata::tmdb::TmdbError::Status(404, _) => ApiError::not_found("TMDB has no such title"),
+        e => ApiError::bad_gateway(&format!("TMDB: {e}")),
+    })?;
+    let title = d.display_name().to_string();
+    let year: Option<i32> = d.date().and_then(|x| x.get(..4)).and_then(|y| y.parse().ok());
+    let perms = crate::admin_queries::permissions_of(state.catalog.pool(), a.user).await?.unwrap_or_default();
+    let status = if s.auto_approve || crate::admin::is_admin(&perms) { "approved" } else { "pending" };
+    let row: (i64, String) = sqlx::query_as(
+        "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, backend, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'native', $9)
+         ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seasons = EXCLUDED.seasons, backend = 'native',
+             status = CASE WHEN media_requests.status IN ('declined', 'failed') THEN EXCLUDED.status ELSE media_requests.status END,
+             attempts = CASE WHEN media_requests.status IN ('declined', 'failed') THEN 0 ELSE media_requests.attempts END,
+             next_try_at = NULL, updated_at = now()
+         RETURNING id, status",
+    )
+    .bind(a.user)
+    .bind(a.profile.0)
+    .bind(&b.media_type)
+    .bind(b.tmdb_id)
+    .bind(&title)
+    .bind(year)
+    .bind(&d.poster_path)
+    .bind(b.seasons.as_ref().map(|v| json!(v)))
+    .bind(status)
+    .fetch_one(state.catalog.pool())
+    .await?;
+    Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": row.1 })))
+}
+
 #[derive(Deserialize)]
 struct ListQ {
     /// `all` (admins only) or mine (default).
@@ -244,6 +382,8 @@ struct Row {
     status: String,
     created_at: chrono::DateTime<chrono::Utc>,
     title_id: Option<i64>,
+    backend: String,
+    detail: Option<String>,
 }
 
 /// Seerr request status: 1 pending approval, 2 approved, 3 declined, 4 failed, 5 completed;
@@ -272,7 +412,7 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
         }
     }
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.seerr_request_id, r.status, r.created_at,
+        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail,
                 (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
          WHERE ($1 OR r.user_id = $2) ORDER BY r.created_at DESC LIMIT 200",
@@ -283,8 +423,12 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
     .await?;
     // Refresh statuses that can still change (best effort; Seerr being down keeps the last ones).
     let s = settings(pool).await?;
-    if ready(&s) {
-        for r in rows.iter_mut().filter(|r| !matches!(r.status.as_str(), "available" | "declined")) {
+    for r in rows.iter_mut().filter(|r| r.backend == "native" && r.title_id.is_some() && r.status != "available") {
+        r.status = "available".into();
+        let _ = sqlx::query("UPDATE media_requests SET status = 'available', detail = NULL, updated_at = now() WHERE id = $1").bind(r.id).execute(pool).await;
+    }
+    if ready(&s, true) && !s.native() {
+        for r in rows.iter_mut().filter(|r| r.backend == "seerr" && !matches!(r.status.as_str(), "available" | "declined")) {
             if r.title_id.is_some() {
                 r.status = "available".into();
             } else if let Some(id) = r.seerr_request_id {
@@ -305,7 +449,7 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
             json!({
                 "id": r.id.to_string(), "user": r.user_name, "mediaType": r.media_type, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year,
                 "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "status": r.status,
-                "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()),
+                "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()), "backend": r.backend, "detail": r.detail,
             })
         })
         .collect();
@@ -315,17 +459,17 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
 async fn cancel(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
     let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such request"))?;
     let pool = state.catalog.pool();
-    let row: Option<(i64, Option<i64>, String)> = sqlx::query_as("SELECT user_id, seerr_request_id, status FROM media_requests WHERE id = $1").bind(id).fetch_optional(pool).await?;
-    let Some((owner, seerr_id, status)) = row else { return Err(ApiError::not_found("no such request")) };
+    let row: Option<(i64, Option<i64>, String, String)> = sqlx::query_as("SELECT user_id, seerr_request_id, status, backend FROM media_requests WHERE id = $1").bind(id).fetch_optional(pool).await?;
+    let Some((owner, seerr_id, status, backend)) = row else { return Err(ApiError::not_found("no such request")) };
     let perms = crate::admin_queries::permissions_of(pool, a.user).await?.unwrap_or_default();
     if owner != a.user && !crate::admin::is_admin(&perms) {
         return Err(ApiError::not_found("no such request"));
     }
     // Only a request still waiting for approval is withdrawn in Seerr too.
-    if status == "pending" {
+    if status == "pending" && backend == "seerr" {
         if let Some(sid) = seerr_id {
             let s = settings(pool).await?;
-            if ready(&s) {
+            if ready(&s, true) && !s.native() {
                 let _ = seerr(&s, reqwest::Method::DELETE, &format!("/request/{sid}"), &[], None).await;
             }
         }
@@ -354,6 +498,66 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
     if let Some(v) = b.get("apiKey") {
         s.api_key = v.as_str().ok_or_else(|| ApiError::bad_request("apiKey must be text"))?.trim().to_string();
     }
+    if let Some(v) = b.get("mode") {
+        s.mode = match v.as_str() {
+            Some(m @ ("native" | "seerr")) => m.to_owned(),
+            _ => return Err(ApiError::bad_request("mode must be native or seerr")),
+        };
+    }
+    if let Some(v) = b.get("autoApprove") {
+        s.auto_approve = v.as_bool().ok_or_else(|| ApiError::bad_request("autoApprove must be true or false"))?;
+    }
+    let text = |o: &Value, k: &str| -> Result<Option<String>, ApiError> {
+        o.get(k).map(|v| v.as_str().map(|x| x.trim().to_string()).ok_or_else(|| ApiError::bad_request(&format!("{k} must be text")))).transpose()
+    };
+    let url = |u: String| -> Result<String, ApiError> {
+        let u = u.trim_end_matches('/').to_string();
+        if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) {
+            return Err(ApiError::bad_request("urls must start with http:// or https://"));
+        }
+        Ok(u)
+    };
+    if let Some(o) = b.get("indexer") {
+        if let Some(k) = text(o, "kind")? {
+            if !matches!(k.as_str(), "schrodrive" | "prowlarr" | "jackett" | "") {
+                return Err(ApiError::bad_request("indexer kind must be schrodrive, prowlarr or jackett"));
+            }
+            s.indexer.kind = k;
+        }
+        if let Some(u) = text(o, "url")? {
+            s.indexer.url = url(u)?;
+        }
+        if let Some(k) = text(o, "apiKey")? {
+            s.indexer.api_key = k;
+        }
+    }
+    if let Some(o) = b.get("client") {
+        if let Some(k) = text(o, "kind")? {
+            if !matches!(k.as_str(), "schrodrive" | "qbittorrent" | "") {
+                return Err(ApiError::bad_request("client kind must be schrodrive or qbittorrent"));
+            }
+            s.client.kind = k;
+        }
+        if let Some(u) = text(o, "url")? {
+            s.client.url = url(u)?;
+        }
+        if let Some(x) = text(o, "username")? {
+            s.client.username = x;
+        }
+        if let Some(x) = text(o, "password")? {
+            s.client.password = x;
+        }
+        if let Some(x) = text(o, "category")? {
+            s.client.category = x;
+        }
+    }
+    if let Some(q) = b.get("quality") {
+        let q: crate::releases::Quality = serde_json::from_value(q.clone()).map_err(|e| ApiError::bad_request(&format!("quality: {e}")))?;
+        if !matches!(q.resolution, 0 | 720 | 1080 | 2160) || q.max_movie_gb < 0.0 || q.max_episode_gb < 0.0 {
+            return Err(ApiError::bad_request("quality: resolution is 0, 720, 1080 or 2160 and sizes are not negative"));
+        }
+        s.quality = q;
+    }
     Ok(s)
 }
 
@@ -371,6 +575,21 @@ async fn admin_put_config(State(state): State<ApiState>, _a: AdminAuthed, Json(b
 /// Checks `{url?, apiKey?}` (falling back to the saved ones) against Seerr's `/auth/me`.
 async fn admin_test(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
     let s = merged(&settings(state.catalog.pool()).await?, &b)?;
+    match b.get("target").and_then(Value::as_str) {
+        Some("indexer") => {
+            return Ok(Json(match crate::fulfil::test_indexer(&s.indexer).await {
+                Ok(n) => json!({ "ok": true, "results": n }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }))
+        }
+        Some("client") => {
+            return Ok(Json(match crate::fulfil::test_client(&s.client).await {
+                Ok(v) => json!({ "ok": true, "version": v }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }))
+        }
+        _ => {}
+    }
     if s.url.is_empty() || s.api_key.is_empty() {
         return Err(ApiError::bad_request("set the Seerr URL and API key first"));
     }
@@ -384,6 +603,205 @@ async fn admin_test(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Jso
         }
         Err(e) => Ok(Json(json!({ "ok": false, "error": e.message }))),
     }
+}
+
+/// `POST /admin/requests/{id}/approve|decline|retry` for native requests.
+async fn admin_decide(State(state): State<ApiState>, _a: AdminAuthed, Path((id, action)): Path<(String, String)>) -> Result<Json<Value>, ApiError> {
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such request"))?;
+    let pool = state.catalog.pool();
+    let cur: Option<(String, String)> = sqlx::query_as("SELECT backend, status FROM media_requests WHERE id = $1").bind(id).fetch_optional(pool).await?;
+    let Some((backend, status)) = cur else { return Err(ApiError::not_found("no such request")) };
+    if backend != "native" {
+        return Err(ApiError::bad_request("Seerr requests are approved in Seerr"));
+    }
+    let next = match (action.as_str(), status.as_str()) {
+        (_, "available") => return Err(ApiError::conflict("already available")),
+        ("approve" | "retry", _) => "approved",
+        ("decline", _) => "declined",
+        _ => return Err(ApiError::not_found("unknown action")),
+    };
+    sqlx::query("UPDATE media_requests SET status = $2, attempts = 0, next_try_at = NULL, detail = NULL, updated_at = now() WHERE id = $1").bind(id).bind(next).execute(pool).await?;
+    Ok(Json(json!({ "id": id.to_string(), "status": next })))
+}
+
+// ---- the native worker -------------------------------------------------------------------
+
+/// How long a sent release gets to show up before another is tried.
+const ARRIVAL_HOURS: i64 = 12;
+/// Gives up (until an admin retries) after this many tries.
+const MAX_ATTEMPTS: i32 = 10;
+
+/// Runs native requests every minute: marks arrivals, searches and sends approved ones, and
+/// retries failures with backoff.
+pub fn spawn_worker(pool: PgPool, enricher: Option<std::sync::Arc<tachyon_metadata::Enricher>>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        loop {
+            if let Err(e) = tick(&pool, enricher.as_deref()).await {
+                tracing::warn!("requests worker: {}", e.message);
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
+}
+
+#[derive(sqlx::FromRow)]
+struct Job {
+    id: i64,
+    media_type: String,
+    tmdb_id: i64,
+    seasons: Option<Value>,
+    status: String,
+    attempts: i32,
+    tried: Value,
+    detail: Option<String>,
+}
+
+pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE media_requests r SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now()
+         WHERE r.backend = 'native' AND r.status NOT IN ('available', 'declined')
+           AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable)",
+    )
+    .execute(pool)
+    .await?;
+    let s = settings(pool).await?;
+    if !s.native() || !ready(&s, enricher.is_some()) {
+        return Ok(());
+    }
+    let Some(tmdb) = enricher.map(|e| e.tmdb()) else { return Ok(()) };
+    let jobs: Vec<Job> = sqlx::query_as(
+        "SELECT id, media_type, tmdb_id, seasons, status, attempts, tried, detail FROM media_requests
+         WHERE backend = 'native' AND (status IN ('approved', 'searching') OR (status IN ('failed', 'sent') AND next_try_at <= now()))
+         ORDER BY updated_at LIMIT 3",
+    )
+    .fetch_all(pool)
+    .await?;
+    for job in jobs {
+        // Another user's request for the same title may already have sent something.
+        let twin: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT status, detail FROM media_requests WHERE backend = 'native' AND media_type = $1 AND tmdb_id = $2 AND id <> $3 AND status = 'sent' LIMIT 1",
+        )
+        .bind(&job.media_type)
+        .bind(job.tmdb_id)
+        .bind(job.id)
+        .fetch_optional(pool)
+        .await?;
+        if job.status == "approved" {
+            if let Some((_, detail)) = twin {
+                sqlx::query("UPDATE media_requests SET status = 'sent', detail = $2, next_try_at = now() + make_interval(hours => $3), updated_at = now() WHERE id = $1")
+                    .bind(job.id)
+                    .bind(detail)
+                    .bind(ARRIVAL_HOURS as i32)
+                    .execute(pool)
+                    .await?;
+                continue;
+            }
+        }
+        sqlx::query("UPDATE media_requests SET status = 'searching', updated_at = now() WHERE id = $1").bind(job.id).execute(pool).await?;
+        let mut tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
+        let outcome = fulfil_one(&s, tmdb, &job, &tried).await;
+        match outcome {
+            Ok(sent) if !sent.is_empty() => {
+                let detail = format!("Sent {}", sent.join(", "));
+                tried.extend(sent);
+                sqlx::query("UPDATE media_requests SET status = 'sent', detail = $2, tried = $3, next_try_at = now() + make_interval(hours => $4), updated_at = now() WHERE id = $1")
+                    .bind(job.id)
+                    .bind(detail)
+                    .bind(json!(tried))
+                    .bind(ARRIVAL_HOURS as i32)
+                    .execute(pool)
+                    .await?;
+            }
+            other => {
+                let why = match other {
+                    Ok(_) => "nothing to send".to_string(),
+                    Err(e) => e,
+                };
+                let why = if job.status == "sent" { format!("{} never arrived; {why}", job.detail.as_deref().unwrap_or("the last release")) } else { why };
+                let attempts = job.attempts + 1;
+                // 1h, 2h, 4h … capped at a day; stop after MAX_ATTEMPTS until an admin retries.
+                let wait_h = 2i32.pow((attempts - 1).clamp(0, 5) as u32).min(24);
+                let next: Option<i32> = (attempts < MAX_ATTEMPTS).then_some(wait_h);
+                sqlx::query(
+                    "UPDATE media_requests SET status = 'failed', detail = $2, attempts = $3,
+                         next_try_at = CASE WHEN $4::int IS NULL THEN NULL ELSE now() + make_interval(hours => $4::int) END, updated_at = now() WHERE id = $1",
+                )
+                .bind(job.id)
+                .bind(why.chars().take(500).collect::<String>())
+                .bind(attempts)
+                .bind(next)
+                .execute(pool)
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Searches and sends for one request; returns the release names sent.
+async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job, tried: &[String]) -> Result<Vec<String>, String> {
+    use crate::releases::{pick, query, Want};
+    let movie = job.media_type == "movie";
+    let d = if movie { tmdb.movie(job.tmdb_id).await } else { tmdb.tv(job.tmdb_id).await }.map_err(|e| format!("TMDB: {e}"))?;
+    let title = d.display_name().to_string();
+    let alt: Vec<String> = d.original_title.iter().chain(d.original_name.iter()).filter(|o| **o != title && o.is_ascii()).cloned().collect();
+    let mut sent = Vec::new();
+    if movie {
+        let want = Want::Movie { title, alt, year: d.date().and_then(|x| x.get(..4)).and_then(|y| y.parse().ok()) };
+        let rs = crate::fulfil::search(&s.indexer, &query(&want), true).await?;
+        let (best, why) = pick(&rs, &want, &s.quality, tried);
+        let r = best.ok_or_else(|| why.unwrap_or_default())?;
+        crate::fulfil::send(&s.client, r).await?;
+        sent.push(r.title.clone());
+        return Ok(sent);
+    }
+    let today = chrono::Utc::now().date_naive().to_string();
+    let asked: Option<Vec<i32>> = job.seasons.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok());
+    let seasons: Vec<(i32, i32)> = d
+        .seasons
+        .iter()
+        .filter(|x| x.season_number > 0 && x.air_date.as_deref().is_some_and(|a| a <= today.as_str()))
+        .filter(|x| asked.as_ref().is_none_or(|a| a.contains(&x.season_number)))
+        .map(|x| (x.season_number, x.episode_count))
+        .collect();
+    if seasons.is_empty() {
+        return Err("no aired seasons to look for yet".into());
+    }
+    let mut misses = Vec::new();
+    let mut searches = 0;
+    for (season, episodes) in seasons {
+        let want = Want::Season { title: title.clone(), alt: alt.clone(), season };
+        searches += 1;
+        let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+        if let (Some(r), _) = pick(&rs, &want, &s.quality, tried) {
+            crate::fulfil::send(&s.client, r).await?;
+            sent.push(r.title.clone());
+            continue;
+        }
+        // No pack (often the season still airing): episode by episode.
+        let mut got = 0;
+        for ep in 1..=episodes.clamp(0, 30) {
+            if searches >= 40 {
+                break;
+            }
+            searches += 1;
+            let want = Want::Episode { title: title.clone(), alt: alt.clone(), season, episode: ep };
+            let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+            if let (Some(r), _) = pick(&rs, &want, &s.quality, tried) {
+                crate::fulfil::send(&s.client, r).await?;
+                sent.push(r.title.clone());
+                got += 1;
+            }
+        }
+        if got == 0 {
+            misses.push(format!("S{season:02}"));
+        }
+    }
+    if sent.is_empty() {
+        return Err(format!("no fitting release for {}", misses.join(", ")));
+    }
+    Ok(sent)
 }
 
 #[cfg(test)]
@@ -413,12 +831,38 @@ mod tests {
 
     #[test]
     fn config_merge_validates_and_keeps_key() {
-        let cur = Settings { enabled: true, url: "http://a".into(), api_key: "k".into() };
+        let cur = Settings { enabled: true, url: "http://a".into(), api_key: "k".into(), ..Default::default() };
         let s = merged(&cur, &json!({"url": "http://seerr:5055/"})).unwrap();
         assert_eq!((s.url.as_str(), s.api_key.as_str()), ("http://seerr:5055", "k"));
         assert!(merged(&cur, &json!({"url": "ftp://x"})).is_err());
         assert_eq!(merged(&cur, &json!({"apiKey": ""})).unwrap().api_key, "");
         assert_eq!(public(&cur)["hasKey"], true);
         assert!(public(&cur).get("apiKey").is_none());
+        assert_eq!(public(&cur)["mode"], "seerr", "servers set up before native requests stay on Seerr");
+    }
+
+    #[test]
+    fn native_config_merges_and_hides_secrets() {
+        let cur = Settings::default();
+        let s = merged(
+            &cur,
+            &json!({"mode": "native", "autoApprove": true, "indexer": {"kind": "prowlarr", "url": "http://p:9696/", "apiKey": "ik"},
+                    "client": {"kind": "qbittorrent", "url": "http://q:8080", "username": "u", "password": "pw", "category": "tachyon"},
+                    "quality": {"resolution": 2160, "maxMovieGb": 50, "maxEpisodeGb": 8, "exclude": ["dubbed"]}}),
+        )
+        .unwrap();
+        assert!(s.native() && s.auto_approve);
+        assert_eq!((s.indexer.url.as_str(), s.client.password.as_str(), s.quality.resolution), ("http://p:9696", "pw", 2160));
+        assert!(ready(&Settings { enabled: true, ..s.clone() }, true));
+        assert!(!ready(&Settings { enabled: true, ..s.clone() }, false), "native search needs TMDB");
+        let p = public(&s);
+        assert_eq!((p["indexer"]["hasKey"].clone(), p["client"]["hasPassword"].clone()), (json!(true), json!(true)));
+        assert!(p.to_string().find("ik").is_none() && !p.to_string().contains("\"pw\""), "secrets never leave: {p}");
+        let kept = merged(&s, &json!({"client": {"url": "http://q2:8080"}})).unwrap();
+        assert_eq!(kept.client.password, "pw", "a missing password keeps the saved one");
+        assert!(merged(&s, &json!({"mode": "radarr"})).is_err());
+        assert!(merged(&s, &json!({"indexer": {"kind": "nzbget"}})).is_err());
+        assert!(merged(&s, &json!({"quality": {"resolution": 900}})).is_err());
+        assert!(merged(&s, &json!({"client": {"url": "q:8080"}})).is_err());
     }
 }

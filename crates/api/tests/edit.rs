@@ -98,7 +98,7 @@ async fn mock_tv(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) 
     }
     Json(json!({"id": 37854, "name": "One Piece", "overview": "Pirates.", "status": "Returning Series", "first_air_date": "1999-10-20", "episode_run_time": [24], "vote_average": 8.7,
                 "genres": [{"id": 16, "name": "Animation"}], "poster_path": "/op.jpg", "backdrop_path": "/op_back.jpg",
-                "seasons": [{"season_number": 1, "episode_count": 2, "name": "East Blue"}]}))
+                "seasons": [{"season_number": 1, "episode_count": 2, "name": "East Blue", "air_date": "1999-10-20"}]}))
     .into_response()
 }
 
@@ -648,5 +648,108 @@ async fn a_year_edit_does_not_make_ingest_file_a_second_title() {
     let keys = [TopLevelKey { match_key: "heat".into(), name: "Heat".into(), year: Some(1995), library_id: None }];
     let found = t.cat.resolve_top_level_batch(TitleKind::Movie, &keys).await.unwrap();
     assert_eq!(found[0].0, id, "the next file named Heat (1995) still lands on the edited title");
+    t.finish().await;
+}
+
+// ---- native requests (no Seerr) ----------------------------------------------------------
+
+/// A stand-in SchroDrive: `/api/search` answers from a fixed list, `/api/add` records magnets.
+async fn fake_schrodrive(added: Arc<std::sync::Mutex<Vec<String>>>) -> String {
+    let add = added.clone();
+    serve(
+        Router::new()
+            .route("/api/status", get(|| async { Json(json!({"ok": true})) }))
+            .route(
+                "/api/search",
+                get(|Query(q): Query<HashMap<String, String>>| async move {
+                    let term = q.get("q").cloned().unwrap_or_default();
+                    let rel = |t: &str, gb: f64, seeders: u32| json!({"title": t, "size": (gb * 1e9) as u64, "seeders": seeders, "magnetUrl": format!("magnet:?xt=urn:btih:{}", t.len()), "indexer": "x"});
+                    let results = match term.as_str() {
+                        "the matrix reloaded 2003" => vec![rel("The.Matrix.Reloaded.2003.HDCAM", 1.0, 900), rel("The.Matrix.Reloaded.2003.1080p.BluRay", 9.0, 40), rel("The.Matrix.Reloaded.2003.720p", 4.0, 90)],
+                        "one piece S01" => vec![rel("One.Piece.S01.1080p.WEB", 20.0, 30), rel("One.Piece.S01E01.1080p", 1.0, 50)],
+                        "twin 2001" => vec![rel("Twin.2001.TS", 1.0, 5)],
+                        _ => vec![],
+                    };
+                    Json(json!({"ok": true, "results": results}))
+                }),
+            )
+            .route(
+                "/api/add",
+                axum::routing::post(move |Json(b): Json<Value>| async move {
+                    add.lock().unwrap().push(b["name"].as_str().unwrap_or("").to_owned());
+                    Json(json!({"ok": true}))
+                }),
+            ),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn native_requests_search_tmdb_and_send_releases_without_seerr() {
+    let Some(t) = T::new(true).await else { return };
+    let added = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sd = fake_schrodrive(added.clone()).await;
+    assert_eq!(t.call("GET", "/requests/status", None).await.1["enabled"], false);
+    let (s, v) = t
+        .call("PUT", "/admin/requests/config", Some(json!({"enabled": true, "mode": "native", "indexer": {"kind": "schrodrive", "url": sd}, "client": {"kind": "schrodrive", "url": sd}})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["mode"], "native");
+    assert_eq!(t.call("GET", "/requests/status", None).await.1, json!({"enabled": true, "canRequest": true}));
+    assert_eq!(t.call("POST", "/admin/requests/test", Some(json!({"target": "indexer"}))).await.1["ok"], true);
+    assert_eq!(t.call("POST", "/admin/requests/test", Some(json!({"target": "client"}))).await.1["ok"], true);
+
+    // Search is TMDB's (movies and shows, most popular first), marked with what the library has.
+    let have = t.movie("The Matrix", 1999).await;
+    sqlx::query("UPDATE titles SET tmdb_id = 603, playable = true WHERE id = $1").bind(have).execute(t.cat.pool()).await.unwrap();
+    let (s, v) = t.call("GET", "/requests/search?q=the%20matrix", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.iter().map(|i| i["tmdbId"].as_i64().unwrap()).collect::<Vec<_>>(), [603, 604]);
+    assert_eq!((items[0]["status"].as_str(), items[0]["titleId"].as_str()), (Some("available"), Some(have.to_string().as_str())));
+    assert_eq!(items[1]["status"], "none");
+
+    // An admin's request is approved straight away; the worker picks the 1080p release (not the cam).
+    let (s, v) = t.call("POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 604}))).await;
+    assert_eq!((s, v["status"].as_str(), v["title"].as_str()), (StatusCode::OK, Some("approved"), Some("The Matrix Reloaded")), "{v}");
+    let (_, v) = t.call("POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 37854}))).await;
+    assert_eq!(v["status"], "approved");
+    let (_, v) = t.call("POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 701}))).await;
+    let twin = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(t.call("POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 99999}))).await.0, StatusCode::NOT_FOUND);
+    let e = t.enricher.clone().unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), Some(&e)).await.unwrap();
+    assert_eq!(*added.lock().unwrap(), ["The.Matrix.Reloaded.2003.1080p.BluRay", "One.Piece.S01.1080p.WEB"]);
+    let list = t.call("GET", "/requests", None).await.1;
+    let by = |id: i64| list["items"].as_array().unwrap().iter().find(|i| i["tmdbId"] == id).unwrap().clone();
+    assert_eq!(by(604)["status"], "sent");
+    assert_eq!(by(604)["detail"], "Sent The.Matrix.Reloaded.2003.1080p.BluRay");
+    assert_eq!(by(37854)["status"], "sent");
+    assert_eq!(by(701)["status"], "failed");
+    assert_eq!(by(701)["detail"], "1 result found, none fit (1 cam, screener or sample)");
+    let search = t.call("GET", "/requests/search?q=the%20matrix", None).await.1;
+    assert_eq!(search["items"][1]["status"], "processing", "a sent request shows as on its way");
+
+    // A failure waits for its backoff; an admin retry runs it again at once.
+    tachyon_api::requests::tick(t.cat.pool(), Some(&e)).await.unwrap();
+    assert_eq!(added.lock().unwrap().len(), 2, "nothing new to send");
+    assert_eq!(t.call("POST", &format!("/admin/requests/{twin}/retry"), None).await.1["status"], "approved");
+    assert_eq!(t.call("POST", &format!("/admin/requests/{twin}/decline"), None).await.1["status"], "declined");
+    assert_eq!(t.call("POST", &format!("/admin/requests/{twin}/nope"), None).await.0, StatusCode::NOT_FOUND);
+
+    // Arriving in the library makes it available, whatever the worker was doing.
+    let got = t.movie("The Matrix Reloaded", 2003).await;
+    sqlx::query("UPDATE titles SET tmdb_id = 604, playable = true WHERE id = $1").bind(got).execute(t.cat.pool()).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), Some(&e)).await.unwrap();
+    let list = t.call("GET", "/requests", None).await.1;
+    let r = list["items"].as_array().unwrap().iter().find(|i| i["tmdbId"] == 604).unwrap().clone();
+    assert_eq!((r["status"].as_str(), r["titleId"].as_str(), r["detail"].clone()), (Some("available"), Some(got.to_string().as_str()), Value::Null));
+    let id = r["id"].as_str().unwrap();
+    assert_eq!(t.call("POST", &format!("/admin/requests/{id}/retry"), None).await.0, StatusCode::CONFLICT);
+
+    // Secrets stay write-only.
+    let cfg = t.call("PUT", "/admin/requests/config", Some(json!({"indexer": {"kind": "prowlarr", "apiKey": "secret-ik"}}))).await.1;
+    assert!(!cfg.to_string().contains("secret-ik"));
+    assert_eq!(cfg["indexer"]["hasKey"], true);
     t.finish().await;
 }

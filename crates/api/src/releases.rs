@@ -1,0 +1,355 @@
+//! Picking a release for a request: reading a release name (title, year, season, episode,
+//! resolution, junk markers) and scoring candidates against what was asked for. Pure, so the
+//! choices can be tested without an indexer.
+
+use serde::{Deserialize, Serialize};
+
+/// One indexer result, whatever the indexer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Release {
+    pub title: String,
+    pub size: u64,
+    pub seeders: u32,
+    /// A magnet link (or one built from the info hash).
+    pub magnet: Option<String>,
+    /// A .torrent URL, for download clients that can fetch one.
+    pub link: Option<String>,
+    pub indexer: Option<String>,
+}
+
+/// What a request wants from a release.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Want {
+    Movie { title: String, alt: Vec<String>, year: Option<i32> },
+    /// A whole season (pack).
+    Season { title: String, alt: Vec<String>, season: i32 },
+    Episode { title: String, alt: Vec<String>, season: i32, episode: i32 },
+}
+
+/// Quality preferences (admin settings).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Quality {
+    /// Preferred height: 2160, 1080, 720, or 0 for no preference.
+    pub resolution: u32,
+    /// Largest movie, in GB (0 = no limit).
+    pub max_movie_gb: f64,
+    /// Largest episode (a pack may be this times its episode count), in GB (0 = no limit).
+    pub max_episode_gb: f64,
+    /// Extra words that rule a release out (matched as whole words, any case).
+    pub exclude: Vec<String>,
+}
+
+impl Default for Quality {
+    fn default() -> Self {
+        Self { resolution: 1080, max_movie_gb: 30.0, max_episode_gb: 6.0, exclude: Vec::new() }
+    }
+}
+
+/// Lowercased words of a name, split on anything that isn't a letter or digit.
+pub fn words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        // Apostrophes vanish inside words ("Grey's" -> "greys").
+        if c == '\'' || c == '’' {
+            continue;
+        }
+        if c.is_alphanumeric() {
+            cur.extend(c.to_lowercase());
+        } else if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Words that mark a bad source: cams, telesyncs, screeners, and the like.
+const JUNK: &[&str] = &[
+    "cam", "camrip", "hdcam", "ts", "telesync", "hdts", "tsrip", "tc", "telecine", "hdtc", "scr", "screener", "dvdscr", "bdscr", "workprint", "wp",
+    "sample", "trailer", "hc", "korsub", "hardsub", "hardcoded",
+];
+
+/// The height a release name claims, if any.
+pub fn resolution(w: &[String]) -> Option<u32> {
+    w.iter().find_map(|x| match x.as_str() {
+        "2160p" | "4k" | "uhd" => Some(2160),
+        "1080p" | "1080i" => Some(1080),
+        "720p" => Some(720),
+        "576p" | "480p" | "sd" | "dvdrip" => Some(480),
+        _ => None,
+    })
+}
+
+/// `s01`, `s01e02`, `s01e02e03` → (season, first episode).
+fn season_episode(word: &str) -> Option<(i32, Option<i32>)> {
+    let rest = word.strip_prefix('s')?;
+    let (s, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len()));
+    let season: i32 = s.parse().ok().filter(|_| !s.is_empty() && s.len() <= 3)?;
+    if rest.is_empty() {
+        return Some((season, None));
+    }
+    let e = rest.strip_prefix('e')?;
+    let digits: String = e.chars().take_while(char::is_ascii_digit).collect();
+    let episode: i32 = digits.parse().ok()?;
+    Some((season, Some(episode)))
+}
+
+/// Does the release name start with this title (as words)?
+fn starts_with_title(w: &[String], title: &str) -> Option<usize> {
+    let t = words(&title.replace('&', " and "));
+    let t2 = words(title);
+    for t in [t, t2] {
+        if !t.is_empty() && w.len() >= t.len() && w[..t.len()] == t[..] {
+            return Some(t.len());
+        }
+        // "The Office" may be released as "Office"; leading articles are optional.
+        if t.len() > 1 && matches!(t[0].as_str(), "the" | "a" | "an") && w.len() >= t.len() - 1 && w[..t.len() - 1] == t[1..] {
+            return Some(t.len() - 1);
+        }
+    }
+    None
+}
+
+/// Why a release doesn't fit, or None when it does.
+pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
+    let w = words(&r.title);
+    if w.iter().any(|x| JUNK.contains(&x.as_str())) {
+        return Some("cam, screener or sample");
+    }
+    let excluded: Vec<Vec<String>> = q.exclude.iter().map(|e| words(e)).filter(|e| !e.is_empty()).collect();
+    if excluded.iter().any(|e| w.windows(e.len()).any(|win| win == &e[..])) {
+        return Some("has an excluded word");
+    }
+    if r.magnet.is_none() && r.link.is_none() {
+        return Some("no magnet or link");
+    }
+    let gb = r.size as f64 / 1e9;
+    let (title, alt) = match want {
+        Want::Movie { title, alt, .. } | Want::Season { title, alt, .. } | Want::Episode { title, alt, .. } => (title, alt),
+    };
+    let Some(n) = std::iter::once(title).chain(alt.iter()).find_map(|t| starts_with_title(&w, t)) else { return Some("a different title") };
+    let after = &w[n..];
+    match want {
+        Want::Movie { year, .. } => {
+            // The year should come right after the title (allowing one year either way: TMDB and
+            // release groups disagree about festival and regional dates).
+            if let Some(y) = year {
+                let next: Option<i32> = after.first().and_then(|x| x.parse().ok()).filter(|n| (1880..2100).contains(n));
+                match next {
+                    Some(n) if (n - y).abs() <= 1 => {}
+                    Some(_) => return Some("a different year"),
+                    None => return Some("no year after the title"),
+                }
+            }
+            if after.iter().any(|x| season_episode(x).is_some()) {
+                return Some("a TV release");
+            }
+            if r.size > 0 && gb < 0.3 {
+                return Some("too small");
+            }
+            if q.max_movie_gb > 0.0 && gb > q.max_movie_gb {
+                return Some("too large");
+            }
+        }
+        Want::Season { season, .. } => {
+            // Allow a year between the title and S01 ("Doctor Who 2005 S01").
+            let rest: &[String] = if after.first().is_some_and(|x| x.len() == 4 && x.parse::<i32>().is_ok()) { &after[1..] } else { after };
+            let pack = match rest.first().and_then(|x| season_episode(x)) {
+                Some((s, None)) => s == *season,
+                _ => rest.len() >= 2 && rest[0] == "season" && rest[1].parse::<i32>().ok() == Some(*season),
+            };
+            if !pack {
+                return Some("not that season's pack");
+            }
+            // A pack of several seasons (S01-S03) is a different request.
+            if rest.get(1).and_then(|x| season_episode(x)).is_some() {
+                return Some("a multi-season pack");
+            }
+            if q.max_episode_gb > 0.0 && gb > q.max_episode_gb * 30.0 {
+                return Some("too large");
+            }
+        }
+        Want::Episode { season, episode, .. } => {
+            let rest: &[String] = if after.first().is_some_and(|x| x.len() == 4 && x.parse::<i32>().is_ok()) { &after[1..] } else { after };
+            if rest.first().and_then(|x| season_episode(x)) != Some((*season, Some(*episode))) {
+                return Some("not that episode");
+            }
+            if q.max_episode_gb > 0.0 && gb > q.max_episode_gb {
+                return Some("too large");
+            }
+        }
+    }
+    None
+}
+
+/// Higher is better. Only meaningful for releases `reject` lets through.
+pub fn score(r: &Release, q: &Quality) -> i64 {
+    let w = words(&r.title);
+    let res = resolution(&w);
+    let mut s: i64 = match (q.resolution, res) {
+        (0, Some(h)) => h as i64 / 20,
+        (0, None) => 20,
+        (want, Some(h)) if h == want => 100,
+        (want, Some(h)) if h < want => 70 - ((want - h) as i64 / 40),
+        (_, Some(_)) => 40,
+        (_, None) => 15,
+    };
+    // Seeders matter a lot up to a point: a cached debrid torrent needs only to exist.
+    s += (((r.seeders as f64 + 1.0).ln() * 8.0) as i64).min(40);
+    if r.seeders == 0 {
+        s -= 60;
+    }
+    if w.iter().any(|x| x == "proper" || x == "repack") {
+        s += 5;
+    }
+    // Remuxes and full discs are huge for little gain when streaming.
+    if w.iter().any(|x| x == "remux" || x == "bdmv" || x == "iso") {
+        s -= 25;
+    }
+    s
+}
+
+/// The best fitting release, with how many were ruled out and the most common reason.
+pub fn pick<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String]) -> (Option<&'a Release>, Option<String>) {
+    let mut reasons: std::collections::HashMap<&'static str, usize> = Default::default();
+    let mut best: Option<(&Release, i64)> = None;
+    for r in rs {
+        if skip.iter().any(|s| s == &r.title) {
+            *reasons.entry("tried already").or_default() += 1;
+            continue;
+        }
+        if let Some(why) = reject(r, want, q) {
+            *reasons.entry(why).or_default() += 1;
+            continue;
+        }
+        let sc = score(r, q);
+        if best.is_none_or(|(_, b)| sc > b) {
+            best = Some((r, sc));
+        }
+    }
+    match best {
+        Some((r, _)) => (Some(r), None),
+        None if rs.is_empty() => (None, Some("the indexer found nothing".into())),
+        None => {
+            let mut v: Vec<_> = reasons.into_iter().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            let top = v.first().map(|(why, n)| format!("{} result{} found, none fit ({n} {why})", rs.len(), if rs.len() == 1 { "" } else { "s" })).unwrap_or_default();
+            (None, Some(top))
+        }
+    }
+}
+
+/// A magnet link from an info hash.
+pub fn magnet_from_hash(hash: &str, name: &str) -> Option<String> {
+    let h = hash.trim();
+    if !(h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()) || h.len() == 32 && h.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return None;
+    }
+    let dn = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
+    Some(format!("magnet:?xt=urn:btih:{h}&dn={dn}"))
+}
+
+/// The search text for an indexer.
+pub fn query(want: &Want) -> String {
+    let clean = |t: &str| words(t).join(" ");
+    match want {
+        Want::Movie { title, year, .. } => match year {
+            Some(y) => format!("{} {y}", clean(title)),
+            None => clean(title),
+        },
+        Want::Season { title, season, .. } => format!("{} S{season:02}", clean(title)),
+        Want::Episode { title, season, episode, .. } => format!("{} S{season:02}E{episode:02}", clean(title)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(title: &str, gb: f64, seeders: u32) -> Release {
+        Release { title: title.into(), size: (gb * 1e9) as u64, seeders, magnet: Some("magnet:?xt=urn:btih:x".into()), link: None, indexer: None }
+    }
+    fn movie(t: &str, y: i32) -> Want {
+        Want::Movie { title: t.into(), alt: vec![], year: Some(y) }
+    }
+
+    #[test]
+    fn reads_names() {
+        assert_eq!(words("The.Matrix.1999.1080p.BluRay.x264-GRP"), ["the", "matrix", "1999", "1080p", "bluray", "x264", "grp"]);
+        assert_eq!(words("Grey's Anatomy S01"), ["greys", "anatomy", "s01"]);
+        assert_eq!(resolution(&words("Dune 2021 2160p WEB-DL")), Some(2160));
+        assert_eq!(season_episode("s01e02"), Some((1, Some(2))));
+        assert_eq!(season_episode("s12"), Some((12, None)));
+        assert_eq!(season_episode("sample"), None);
+        assert_eq!(season_episode("s01e"), None);
+    }
+
+    #[test]
+    fn movies_must_match_title_and_year() {
+        let q = Quality::default();
+        let w = movie("The Matrix", 1999);
+        assert_eq!(reject(&r("The.Matrix.1999.1080p.BluRay.x264-GRP", 10.0, 50), &w, &q), None);
+        assert_eq!(reject(&r("Matrix 1999 1080p", 10.0, 50), &w, &q), None, "leading article is optional");
+        assert_eq!(reject(&r("The Matrix Reloaded 2003 1080p", 10.0, 50), &w, &q), Some("no year after the title"));
+        assert_eq!(reject(&r("The Matrix 2021 1080p", 10.0, 50), &w, &q), Some("a different year"));
+        assert_eq!(reject(&r("The Matrix 2000 1080p", 10.0, 50), &w, &q), None, "a year either way is fine");
+        assert_eq!(reject(&r("The Matrix 1999 HDCAM", 1.0, 900), &w, &q), Some("cam, screener or sample"));
+        assert_eq!(reject(&r("The Matrix 1999 2160p REMUX", 80.0, 50), &w, &q), Some("too large"));
+        assert_eq!(reject(&r("The Matrix 1999 1080p", 0.1, 50), &w, &q), Some("too small"));
+        assert_eq!(reject(&r("Fast & Furious 2009 1080p", 8.0, 9), &movie("Fast & Furious", 2009), &q), None);
+        assert_eq!(reject(&r("Fast and Furious 2009 1080p", 8.0, 9), &movie("Fast & Furious", 2009), &q), None);
+        let ex = Quality { exclude: vec!["dubbed".into()], ..q.clone() };
+        assert_eq!(reject(&r("The Matrix 1999 1080p DUBBED", 8.0, 9), &w, &ex), Some("has an excluded word"));
+        let none = Release { magnet: None, ..r("The Matrix 1999 1080p", 8.0, 9) };
+        assert_eq!(reject(&none, &w, &q), Some("no magnet or link"));
+    }
+
+    #[test]
+    fn seasons_and_episodes() {
+        let q = Quality::default();
+        let s1 = Want::Season { title: "Severance".into(), alt: vec![], season: 1 };
+        assert_eq!(reject(&r("Severance.S01.1080p.ATVP.WEB-DL", 20.0, 40), &s1, &q), None);
+        assert_eq!(reject(&r("Severance S01 Season 1 1080p", 20.0, 40), &s1, &q), None);
+        assert_eq!(reject(&r("Severance Season 1 1080p", 20.0, 40), &s1, &q), None);
+        assert_eq!(reject(&r("Severance S02 1080p", 20.0, 40), &s1, &q), Some("not that season's pack"));
+        assert_eq!(reject(&r("Severance S01E03 1080p", 2.0, 40), &s1, &q), Some("not that season's pack"));
+        assert_eq!(reject(&r("Severance S01 S02 1080p", 40.0, 40), &s1, &q), Some("a multi-season pack"));
+        let dw = Want::Season { title: "Doctor Who".into(), alt: vec![], season: 1 };
+        assert_eq!(reject(&r("Doctor.Who.2005.S01.1080p", 30.0, 4), &dw, &q), None);
+        let e = Want::Episode { title: "Severance".into(), alt: vec![], season: 2, episode: 3 };
+        assert_eq!(reject(&r("Severance.S02E03.1080p.WEB", 3.0, 40), &e, &q), None);
+        assert_eq!(reject(&r("Severance.S02E04.1080p.WEB", 3.0, 40), &e, &q), Some("not that episode"));
+        assert_eq!(reject(&r("The Matrix 1999 1080p", 3.0, 40), &movie("Severance", 2022), &q), Some("a different title"));
+        assert_eq!(reject(&r("Severance S01E01 1080p", 3.0, 40), &movie("Severance", 2022), &q), Some("no year after the title"));
+    }
+
+    #[test]
+    fn picks_preferred_resolution_then_seeders() {
+        let q = Quality::default();
+        let w = movie("Dune", 2021);
+        let rs = vec![r("Dune 2021 2160p WEB", 20.0, 500), r("Dune 2021 1080p WEB", 9.0, 80), r("Dune 2021 720p WEB", 4.0, 900), r("Dune 2021 1080p BluRay", 12.0, 5)];
+        assert_eq!(pick(&rs, &w, &q, &[]).0.unwrap().title, "Dune 2021 1080p WEB");
+        let uhd = Quality { resolution: 2160, ..q.clone() };
+        assert_eq!(pick(&rs, &w, &uhd, &[]).0.unwrap().title, "Dune 2021 2160p WEB");
+        assert_eq!(pick(&rs, &w, &q, &["Dune 2021 1080p WEB".into()]).0.unwrap().title, "Dune 2021 1080p BluRay", "skips releases already tried");
+        let cam = [r("Dune 2021 HDCAM", 1.0, 9)];
+        let (none, why) = pick(&cam, &w, &q, &[]);
+        assert!(none.is_none());
+        assert_eq!(why.as_deref(), Some("1 result found, none fit (1 cam, screener or sample)"));
+        assert_eq!(pick(&[], &w, &q, &[]).1.as_deref(), Some("the indexer found nothing"));
+    }
+
+    #[test]
+    fn magnets_and_queries() {
+        assert!(magnet_from_hash("0123456789abcdef0123456789abcdef01234567", "A B").unwrap().starts_with("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=A%20B"));
+        assert_eq!(magnet_from_hash("nope", "x"), None);
+        assert_eq!(query(&movie("Spider-Man: No Way Home", 2021)), "spider man no way home 2021");
+        assert_eq!(query(&Want::Season { title: "Grey's Anatomy".into(), alt: vec![], season: 3 }), "greys anatomy S03");
+        assert_eq!(query(&Want::Episode { title: "Severance".into(), alt: vec![], season: 2, episode: 10 }), "severance S02E10");
+    }
+}

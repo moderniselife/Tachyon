@@ -805,7 +805,7 @@ async fn requests_through_seerr() {
     // The key is write-only, and the test endpoint reports a bad one.
     let (s, v) = t.call("PUT", "/admin/requests/config", Some(json!({"enabled": true, "url": format!("{url}/"), "apiKey": "wrong"}))).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v, json!({"enabled": true, "url": url, "hasKey": true}));
+    assert_eq!((v["enabled"].clone(), v["mode"].clone(), v["url"].clone(), v["hasKey"].clone()), (json!(true), json!("seerr"), json!(url), json!(true)));
     assert_eq!(t.post_ok("/admin/requests/test", json!({})).await["ok"], false);
     assert_eq!(t.post_ok("/admin/requests/test", json!({"apiKey": "sk"})).await["ok"], true);
     t.call("PUT", "/admin/requests/config", Some(json!({"apiKey": "sk"}))).await;

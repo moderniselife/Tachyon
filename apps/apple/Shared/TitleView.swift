@@ -197,6 +197,17 @@ struct TitleView: View {
 
             versionMenu(d)
 
+            #if os(iOS)
+            if d.kind == .movie || d.kind == .episode {
+                DownloadButton(
+                    titleId: d.id,
+                    durationMs: d.runtimeMs,
+                    sourceBytes: (d.versions.first { $0.fileId == playFileId(d) } ?? VersionPicker.defaultVersion(d.versions))?.size,
+                    fileId: playFileId(d)
+                )
+            }
+            #endif
+
             if d.kind != .movie, model.episodes.contains(where: { $0.playable }) {
                 Button {
                     if let pick = model.episodes.filter({ $0.playable }).randomElement() { app.play(pick.id) }
@@ -399,6 +410,10 @@ struct EpisodeRow: View {
                         .bodyText(Metrics.pick(12, tv: 16), weight: 600, style: .caption1)
                         .foregroundStyle(state.accent ? app.accentColor : Palette.muted)
                 }
+                #if os(iOS)
+                // Room for the download button drawn over the row's trailing edge.
+                Color.clear.frame(width: 36, height: 1)
+                #endif
             }
             .padding(Metrics.pick(6, tv: 14))
             .background(isNext ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 16))
@@ -408,5 +423,13 @@ struct EpisodeRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(episode.code), \(episode.title). \(state.text)")
         .accessibilityHint("Plays this episode")
+        #if os(iOS)
+        .overlay(alignment: .trailing) {
+            if episode.playable {
+                DownloadButton(titleId: episode.id, durationMs: episode.durationMs, compact: true)
+                    .padding(.trailing, 4)
+            }
+        }
+        #endif
     }
 }

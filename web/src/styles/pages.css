@@ -261,3 +261,18 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .credit-title { font-weight: 600; }
 [data-mode='mobile'] .person-head { grid-template-columns: 110px minmax(0, 1fr); gap: 16px; }
 [data-mode='mobile'] .person-photo { width: 110px; }
+
+/* ---- offline downloads ------------------------------------------------------------------- */
+.dl-intro { color: var(--muted); max-width: 60ch; margin: 0 0 20px; }
+.dl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.dl-row { display: flex; gap: 16px; align-items: center; padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); }
+.dl-art { flex: none; width: 64px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: rgba(255, 255, 255, 0.06); display: block; }
+.dl-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.dl-sub, .dl-meta { color: var(--muted); font-size: 13px; }
+.dl-state { font-size: 14px; }
+.dl-state.is-ready { color: #7be495; }
+.dl-state.is-failed { color: var(--bad, #ff6b6b); }
+.dl-bar { width: min(360px, 100%); height: 6px; accent-color: var(--accent, #7c9cff); }
+.dl-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+[data-mode='mobile'] .dl-row { flex-wrap: wrap; }
+[data-mode='mobile'] .dl-actions { width: 100%; justify-content: flex-start; }

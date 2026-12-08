@@ -128,6 +128,26 @@ class ApiClient(
     suspend fun setWatched(id: String, watched: Boolean) =
         if (watched) postUnit("/titles/$id/watched") else call("DELETE", "/titles/$id/watched") { }
 
+    // ---- offline downloads ----
+    suspend fun downloads() = get("/downloads", ListSerializer(ServerDownload.serializer()))
+    suspend fun createDownload(titleId: String, quality: String, profile: DeviceProfile, fileId: String? = null) =
+        post("/titles/$titleId/downloads", ServerDownload.serializer(), json.encodeToString(NewDownloadBody.serializer(), NewDownloadBody(quality, profile, fileId)))
+    suspend fun deleteDownload(id: String) = call("DELETE", "/downloads/$id") { }
+    /** Reports what was watched offline; the server keeps whichever of it and its own record is newer. */
+    suspend fun reportOfflineProgress(titleId: String, positionMs: Long, played: Boolean, at: String) =
+        postUnit("/titles/$titleId/progress-offline", json.encodeToString(OfflineProgressBody.serializer(), OfflineProgressBody(positionMs, played, at)))
+    /** Opens a (possibly relative) file URL for copying, resuming from [range] (`bytes=N-`). The caller closes the response. */
+    suspend fun openFile(url: String, range: String?): Response {
+        val c = conn()
+        val abs = OfflineLogic.absolute(c.baseUrl, url)
+        val req = Request.Builder().url(abs).apply {
+            c.token?.let { header("Authorization", "Bearer $it") }
+            c.profileId?.let { header("X-Tachyon-Profile", it) }
+            range?.let { header("Range", it) }
+        }.get().build()
+        return http.newCall(req).await()
+    }
+
     // ---- OpenSubtitles, preferences, requests ----
     suspend fun subtitlesStatus() = get("/subtitles/status", SubtitlesStatus.serializer()).enabled
     suspend fun preferences() = get("/preferences", Preferences.serializer())

@@ -74,6 +74,8 @@ private object Routes {
     const val COLLECTIONS = "collections"
     const val COLLECTION = "collection/{id}"
     const val PLAYLISTS = "playlists"
+    const val DOWNLOADS = "downloads"
+    const val OFFLINEPLAY = "offlineplay/{id}"
     const val PLAYLIST = "playlist/{id}"
     const val LIVE = "live"
     const val RECORDINGS = "recordings"
@@ -95,6 +97,7 @@ private object Routes {
         val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) })
         return "player/$id" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
     }
+    fun offlinePlay(id: String) = "offlineplay/$id"
     fun collection(id: String) = "collection/$id"
     fun playlist(id: String) = "playlist/$id"
     fun music(id: String) = "music/$id"
@@ -155,7 +158,9 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         val shell: @Composable (String, @Composable (@Composable () -> Unit) -> Unit) -> Unit = { route, content ->
             Shell(route, nav, features, settings, app.audio, content)
         }
-        NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.fillMaxSize()) {
+        // With no network the app opens on what is on the device.
+        val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
+        NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
             composable(Routes.HOME) {
                 val vm: HomeVm = viewModel(factory = VmFactory { HomeVm(app) })
                 var first by remember { mutableStateOf(true) }
@@ -199,6 +204,12 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val vm: PagedListVm<TitleCard> = viewModel(key = "watchlist", factory = VmFactory { PagedListVm { c -> app.api.watchlist(c) } })
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reload() }
                 shell(Routes.WATCHLIST) { _ -> WatchlistScreen(vm, open) }
+            }
+            composable(Routes.DOWNLOADS) {
+                shell(Routes.DOWNLOADS) { header -> DownloadsScreen(app, header) { nav.navigate(Routes.offlinePlay(it)) } }
+            }
+            composable(Routes.OFFLINEPLAY, idArg) { e ->
+                OfflinePlayerScreen(app, e.arg("id")) { nav.popBackStack() }
             }
             composable(Routes.COLLECTIONS) {
                 val vm: LoadVm<List<CollectionSummary>> = viewModel(key = "collections", factory = VmFactory { LoadVm { app.api.collections() } })
@@ -281,7 +292,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val actions: TitleActionsVm = viewModel(key = "title-actions-$id", factory = VmFactory { TitleActionsVm(app, id) })
                 var first by remember { mutableStateOf(true) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
-                TitleScreen(vm, actions, onPlay = { id, file -> nav.navigate(Routes.player(id, file = file)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onBack = { nav.popBackStack() })
+                TitleScreen(app, vm, actions, onPlay = { id, file -> nav.navigate(Routes.player(id, file = file)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onDownloads = { nav.navigate(Routes.DOWNLOADS) }, onBack = { nav.popBackStack() })
             }
             composable(
                 Routes.PLAYER,
@@ -336,6 +347,7 @@ private fun tvItems(f: Features): List<NavItem> = buildList {
     add(NavItem("Home", Routes.HOME) { it == Routes.HOME })
     f.video.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
     add(NavItem("Watchlist", Routes.WATCHLIST) { it == Routes.WATCHLIST })
+    add(NavItem("Downloads", Routes.DOWNLOADS) { it == Routes.DOWNLOADS })
     add(NavItem("Collections", Routes.COLLECTIONS) { it == Routes.COLLECTIONS })
     add(NavItem("Playlists", Routes.PLAYLISTS) { it == Routes.PLAYLISTS })
     if (f.liveEnabled) { add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE }); add(NavItem("Recordings", Routes.RECORDINGS) { it == Routes.RECORDINGS }) }
@@ -396,7 +408,7 @@ private fun Shell(
             MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
             val accent = LocalAccent.current
             val firstVideo = features.video.firstOrNull()
-            val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS)
+            val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS)
             val bar = buildList {
                 add(Triple("Home", Routes.HOME, current == Routes.HOME))
                 if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
@@ -426,7 +438,7 @@ private fun Shell(
 private fun MoreScreen(f: Features, header: @Composable () -> Unit, go: (String) -> Unit) {
     val pad = screenPad()
     val rows = buildList {
-        add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
+        add("Downloads" to Routes.DOWNLOADS); add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
         f.video.drop(1).forEach { add(it.name to Routes.library(it.id)) }
         if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)
         f.music.drop(1).forEach { add(it.name to Routes.music(it.id)) }

@@ -4,6 +4,7 @@ import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlayli
 import { mediaUrl } from '../api/client';
 import type { EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
 import { Art } from '../components/Art';
+import { DownloadButton } from '../components/DownloadButton';
 import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
@@ -259,6 +260,15 @@ export default function Title() {
             </Suspense>
           )}
           {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
+          {t.playable && (isMovie || t.kind === 'episode' || next) && (
+            <DownloadButton
+              key={isMovie || t.kind === 'episode' ? t.id : next!.id}
+              titleId={isMovie || t.kind === 'episode' ? t.id : next!.id}
+              durationMs={isMovie || t.kind === 'episode' ? t.runtimeMs : next!.durationMs}
+              fileId={isMovie ? fileId : null}
+              originalBytes={isMovie ? (versions.find((v) => v.fileId === fileId) ?? defaultVersion(versions))?.size ?? null : null}
+            />
+          )}
           <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
             {isWatched && <IconCheck size={20} />}
             {isWatched ? 'Watched' : 'Mark watched'}

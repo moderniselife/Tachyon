@@ -29,16 +29,16 @@ import dev.tachyon.android.util.Format
 import dev.tachyon.android.util.Versions
 
 @Composable
-fun TitleScreen(vm: TitleVm, actions: TitleActionsVm, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
+fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: TitleActionsVm, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onDownloads: () -> Unit, onBack: () -> Unit) {
     LoadView(vm.detail, onRetry = { vm.refresh() }) { d ->
         LaunchedEffect(d) { actions.sync(d) }
-        TitleBody(vm, actions, d, onPlay, onShuffle, onBack)
+        TitleBody(app, vm, actions, d, onPlay, onShuffle, onDownloads, onBack)
     }
 }
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
+private fun TitleBody(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onDownloads: () -> Unit, onBack: () -> Unit) {
     var picker by remember { mutableStateOf(false) }
     var versionPicker by remember { mutableStateOf(false) }
     var picked by remember(d.id) { mutableStateOf<String?>(null) }
@@ -89,6 +89,11 @@ private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPl
                         TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
                     }
                     if (chosen != null) TButton("Version: ${chosen.label}", { versionPicker = true })
+                    if (isMovie && d.playable) {
+                        DownloadAction(app, d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, onOpenDownloads = onDownloads)
+                    } else if (d.kind == "show" && d.next != null) {
+                        DownloadAction(app, d.next.id, d.next.durationMs, d.next.positionMs, null, onOpenDownloads = onDownloads)
+                    }
                     if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { vm.toggleWatched(d.id, !watched) })
                     else TButton("Mark all watched", { vm.toggleWatched(d.id, true) })
                     val onList = actions.inWatchlist == true
@@ -108,14 +113,14 @@ private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPl
             is Load.Loading -> if (d.seasons.isNotEmpty() || d.kind == "season") item { Box(Modifier.fillMaxWidth().height(120.dp)) { Spinner() } }
             is Load.Err -> item { Text(eps.message, color = TColors.Muted2, modifier = Modifier.padding(horizontal = pad)) }
             is Load.Ok -> items(eps.value, key = { it.id }) { ep ->
-                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, modifier = Modifier.padding(horizontal = pad).offset(y = (-32).dp))
+                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, onDownload = { DownloadAction(app, ep.id, ep.durationMs, ep.positionMs, null, compact = true, onOpenDownloads = onDownloads) }, modifier = Modifier.padding(horizontal = pad).offset(y = (-32).dp))
             }
         }
     }
 }
 
 @Composable
-fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier: Modifier = Modifier, onDownload: (@Composable () -> Unit)? = null) {
     val tv = LocalIsTv.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -132,6 +137,7 @@ fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier
                 ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
         }
+        if (onDownload != null) onDownload()
         Text(
             if (ep.watched) "Watched" else "Mark",
             color = if (ep.watched) LocalAccent.current else TColors.Muted, fontSize = 12.sp,

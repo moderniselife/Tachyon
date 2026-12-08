@@ -303,7 +303,7 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
 }
 
 /// Whether hardware decoding is attempted: only when every filter we need exists in hardware.
-fn hw_decodes(cfg: &FfmpegConfig, d: &Decision) -> bool {
+pub(crate) fn hw_decodes(cfg: &FfmpegConfig, d: &Decision) -> bool {
     match cfg.hwaccel {
         Hwaccel::Vaapi => cfg.caps.has_filter("scale_vaapi") && (!d.tonemap || cfg.caps.has_filter("tonemap_vaapi")),
         Hwaccel::Qsv => cfg.caps.has_filter("vpp_qsv"),
@@ -317,7 +317,7 @@ fn effective_hw_after_burn(hw: Hwaccel) -> Hwaccel {
 }
 
 /// The video filter chain (without labels) and the hardware path it assumes.
-fn video_chain(cfg: &FfmpegConfig, hw: Hwaccel, d: &Decision, max_height: Option<i32>) -> (Hwaccel, String) {
+pub(crate) fn video_chain(cfg: &FfmpegConfig, hw: Hwaccel, d: &Decision, max_height: Option<i32>) -> (Hwaccel, String) {
     let h = max_height.map(|h| h.to_string());
     let sw_scale = |h: &Option<String>| h.as_ref().map(|h| format!("scale=-2:{h}"));
     if hw != Hwaccel::None && d.burn_subtitle.is_none() && hw_decodes(cfg, d) {

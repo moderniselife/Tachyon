@@ -509,6 +509,8 @@ fn defs() -> Vec<Def> {
         Def { min: Some(0.0), max: Some(64.0), ..d("transcode_threads", "Software encoder threads", "playback", Ty::Int, json!(0), false, "Threads for software encodes (0 = let ffmpeg decide).") },
         Def { min: Some(0.0), max: Some(200_000.0), ..d("remote_max_bitrate_kbps", "Remote bitrate cap (kbps)", "remote", Ty::Int, json!(0), false, "Most a client outside your local network may pull (0 = no cap). Files above it are transcoded when transcoding is on.") },
         d("update_check_enabled", "Check for updates", "general", Ty::Bool, json!(true), false, "Ask GitHub once every 12 hours whether a newer release exists, and show a notice on the dashboard."),
+        Def { min: Some(0.0), max: Some(16.0), ..d("download_transcodes", "Download conversions", "playback", Ty::Int, json!(1), false, "Offline downloads converted at once. They pause while viewers need every transcode slot (0 = only original-quality downloads).") },
+        Def { min: Some(1.0), max: Some(1_000_000.0), ..d("download_cache_gb", "Download cache (GB)", "playback", Ty::Int, json!(50), false, "Space for converted offline downloads. Past it, downloads not fetched for 7 days are removed, least recently used first.") },
         d("remote_access_enabled", "Remote access", "remote", Ty::Bool, json!(false), false, "Record that the server is reachable from outside your network."),
         d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
     ]

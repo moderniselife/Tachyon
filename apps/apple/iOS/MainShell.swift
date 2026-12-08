@@ -3,13 +3,40 @@ import TachyonKit
 
 /// iPhone: bottom tab bar. iPad (regular width): sidebar split view.
 struct MainShell: View {
+    @Environment(AppModel.self) private var app
+    @Environment(OfflineManager.self) private var offline
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        if sizeClass == .regular {
-            SidebarShell()
-        } else {
-            PhoneTabs()
+        @Bindable var bindable = app
+        Group {
+            if app.offlineOnly {
+                OfflineShell()
+            } else if sizeClass == .regular {
+                SidebarShell()
+            } else {
+                PhoneTabs()
+            }
+        }
+        .task(id: app.phase) {
+            if app.phase == .ready, !app.offlineOnly { await offline.resume() }
+        }
+        .fullScreenCover(item: $bindable.offlinePlaying) { item in
+            OfflinePlayerScreen(item: item)
+                .environment(app)
+                .environment(offline)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+/// No server: the downloads on this device, and nothing else.
+private struct OfflineShell: View {
+    var body: some View {
+        NavigationStack {
+            DownloadsView()
+                .toolbar(.hidden, for: .navigationBar)
         }
     }
 }

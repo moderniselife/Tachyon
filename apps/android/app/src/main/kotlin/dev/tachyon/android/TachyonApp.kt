@@ -33,12 +33,25 @@ class AppContainer(private val context: Context) {
 
     init {
         scope.launch { store.flow.collect { _settings.value = it } }
+        // Start the offline machinery early so progress watched offline is sent as soon as the network is back.
+        scope.launch { offline }
         api.onUnauthorized = { scope.launch { store.signOut() } }
     }
 
     val deviceProfile: dev.tachyon.android.data.DeviceProfile by lazy {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
         dev.tachyon.android.data.Capabilities.detect(dm.getDisplay(android.view.Display.DEFAULT_DISPLAY))
+    }
+
+    /** Offline downloads: the local library, the copy jobs and offline progress sync. */
+    val offline: dev.tachyon.android.offline.OfflineController by lazy {
+        dev.tachyon.android.offline.OfflineController(
+            context.applicationContext, scope, api,
+            dev.tachyon.android.data.OfflineStore(java.io.File(context.filesDir, "offline")),
+            dev.tachyon.android.offline.Connectivity(context.applicationContext),
+            wifiOnly = { _settings.value?.downloadWifiOnly ?: true },
+            profile = { deviceProfile },
+        )
     }
 
     /** Google Cast sender (phones only); initialised on first use. */

@@ -24,6 +24,8 @@ data class Settings(
     val evenOutVolume: Boolean = true,
     /** Show the Google Cast button in the phone player. */
     val showCast: Boolean = true,
+    /** Offline downloads copy only over an unmetered network. */
+    val downloadWifiOnly: Boolean = true,
 ) {
     val signedIn get() = !serverUrl.isNullOrBlank() && !token.isNullOrBlank()
     val profile get() = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull()
@@ -40,6 +42,7 @@ class SettingsStore(private val context: Context) {
         val profiles = stringPreferencesKey("profiles")
         val evenOut = booleanPreferencesKey("even_out_volume")
         val showCast = booleanPreferencesKey("show_cast")
+        val wifiOnly = booleanPreferencesKey("download_wifi_only")
     }
 
     val flow: Flow<Settings> = context.dataStore.data.map { p ->
@@ -52,6 +55,7 @@ class SettingsStore(private val context: Context) {
             profiles = p[K.profiles]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(Profile.serializer()), it) }.getOrNull() }.orEmpty(),
             evenOutVolume = p[K.evenOut] ?: true,
             showCast = p[K.showCast] ?: true,
+            downloadWifiOnly = p[K.wifiOnly] ?: true,
         )
     }
 
@@ -81,6 +85,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setAccent(argb: Long) = context.dataStore.edit { it[K.accent] = argb.toString() }
     suspend fun setEvenOutVolume(on: Boolean) = context.dataStore.edit { it[K.evenOut] = on }
     suspend fun setShowCast(on: Boolean) = context.dataStore.edit { it[K.showCast] = on }
+    suspend fun setDownloadWifiOnly(on: Boolean) = context.dataStore.edit { it[K.wifiOnly] = on }
 
     suspend fun signOut() = context.dataStore.edit {
         it.remove(K.token); it.remove(K.profile); it.remove(K.user); it.remove(K.profiles)

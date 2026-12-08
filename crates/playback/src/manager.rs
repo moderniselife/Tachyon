@@ -956,6 +956,40 @@ impl PlaybackService {
         }
     }
 
+    /// One subtitle entry of a file (see [`Self::subtitle_entries`]) as WebVTT, without a session
+    /// (offline downloads keep these next to the MP4).
+    pub async fn entry_vtt(&self, source: &str, path: &str, entry: &SubtitleEntry) -> Result<String, FetchError> {
+        match &entry.origin {
+            SubOrigin::Sidecar(p) => {
+                let bytes = self.backend.fetch(source, p, 8 << 20).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+                Ok(vtt::to_vtt(&decode_text(&bytes)))
+            }
+            SubOrigin::Downloaded(p) => tokio::fs::read_to_string(p).await.map_err(|e| FetchError::Failed(e.to_string())),
+            SubOrigin::Embedded(stream) => {
+                let url = self.backend.loopback_url(source, path);
+                let dir = self.cfg.transcode_dir.join("subs").join(format!("dl-{}", hex::encode(rand_bytes())));
+                tokio::fs::create_dir_all(&dir).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+                let out = async {
+                    for fmt in ["webvtt", "srt", "ass"] {
+                        let tmp = dir.join(format!("{stream}.{fmt}"));
+                        if self.run_extract(&url, &[(*stream, tmp.clone())], fmt).await.is_ok() {
+                            if let Ok(bytes) = tokio::fs::read(&tmp).await {
+                                let text = vtt::to_vtt(&decode_text(&bytes));
+                                if text.contains("-->") {
+                                    return Ok(text);
+                                }
+                            }
+                        }
+                    }
+                    Err(FetchError::Failed("could not extract this subtitle track".into()))
+                }
+                .await;
+                let _ = tokio::fs::remove_dir_all(&dir).await;
+                out
+            }
+        }
+    }
+
     fn downloaded_dir(&self, source: &str, path: &str) -> PathBuf {
         let h = hex::encode(&Sha256::digest(format!("{source}\0{path}").as_bytes())[..12]);
         self.cfg.transcode_dir.join("downloaded-subs").join(h)
@@ -1057,4 +1091,15 @@ async fn kill(run: &mut RunState) {
         let _ = c.start_kill();
         let _ = c.wait().await;
     }
+}
+
+fn rand_bytes() -> [u8; 6] {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) as u64;
+    let c = {
+        static C: AtomicUsize = AtomicUsize::new(0);
+        C.fetch_add(1, Ordering::Relaxed) as u64
+    };
+    let v = n.wrapping_mul(6364136223846793005).wrapping_add(c);
+    let b = v.to_be_bytes();
+    [b[0], b[1], b[2], b[3], b[4], b[5]]
 }

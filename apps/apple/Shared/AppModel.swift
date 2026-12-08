@@ -51,6 +51,10 @@ final class AppModel {
     /// Settings: show the AirPlay button in the player (iPhone and iPad).
     var showCastButton: Bool
     var playing: PlayTarget?
+    /// iPhone and iPad: the server cannot be reached, so only the downloads on this device are offered.
+    var offlineOnly = false
+    /// iPhone and iPad: a download being played from the device's own storage.
+    var offlinePlaying: OfflineItem?
     var livePlaying: LiveTarget?
     var showNowPlaying = false
     /// A short message shown as an alert (playback problems).
@@ -103,9 +107,25 @@ final class AppModel {
             await refreshSetupFlag()
             phase = .needsLogin
         } catch {
+            #if os(iOS)
+            // No connection: keep what is downloaded usable.
+            if OfflineLogic.isOffline(error) {
+                offlineOnly = true
+                phase = .ready
+                return
+            }
+            #endif
             errorMessage = error.localizedDescription
             phase = .needsServer
         }
+    }
+
+    /// Back online: sign in again as usual (the downloads tab stays).
+    func leaveOfflineMode() async {
+        guard offlineOnly else { return }
+        offlineOnly = false
+        phase = .launching
+        await bootstrap()
     }
 
     // MARK: Server
@@ -324,6 +344,7 @@ final class AppModel {
             switch section {
             case .liveTV: return liveTVEnabled
             case .requests: return requestsEnabled
+            case .downloads: return !Metrics.isTV
             case .music: return !libraries(of: .music).isEmpty
             case .photos: return !libraries(of: .photos).isEmpty
             case .books: return !libraries(of: .books).isEmpty
@@ -333,6 +354,12 @@ final class AppModel {
     }
 
     // MARK: Playback entry points
+
+    func playOffline(_ item: OfflineItem) {
+        music.pause()
+        audiobook.pause()
+        offlinePlaying = item
+    }
 
     func play(_ titleId: String, fileId: String? = nil) {
         playing = PlayTarget(titleId: titleId, fileId: fileId)

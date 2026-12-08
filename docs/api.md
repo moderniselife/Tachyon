@@ -1246,3 +1246,44 @@ named like "Opening"/"Intro"/"OP" (at most 4 minutes) and "Credits"/"Ending"/"ED
 measured the file (EBU R128 over five 30-second windows, `loudness_per_hour` files an hour,
 default 20). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
 player applies it only when negative (turning loud titles down).
+
+
+## Offline downloads
+
+Like Plex Downloads: a profile asks for a movie or an episode in a quality, the server prepares one file, and the device copies it and plays it with no network. Web, Android and iOS/iPadOS use these routes. A job belongs to the profile that asked (`X-Tachyon-Profile`); the same library access and parental limits as playback apply (`404`/`403`).
+
+| Route | |
+|---|---|
+| `POST /titles/{id}/downloads` | `{quality, profile, fileId?}` with `quality` one of `original`, `high`, `medium`, `low`, `profile` the capability profile sent to `/play`, and `fileId` a version (default: the one `/play` would pick). Returns the job (`201`, or `200` with the existing one when the same title, version and quality is already queued, being made or ready). `400` for a show or season (ask for episodes), `503` when ffmpeg is not set up and the quality needs a conversion, `403` when transcoding is turned off. |
+| `GET /downloads` | The profile's jobs, newest first: `[Download]`. |
+| `GET /downloads/{id}/file` | The file, with `Range` support (`206`, `416` with `Content-Range: bytes */size`). Token as `Authorization: Bearer` or `?token=` (so a browser can save it). `409` until the job is `ready`. For `original` jobs this answers `307` to the source's `/stream/...?token=` URL (the normal stream path). |
+| `GET /downloads/{id}/subtitles/{index}.vtt` | A text subtitle of the file as WebVTT (the sidecars listed in `subtitles`). |
+| `DELETE /downloads/{id}` | Cancels a running job (its ffmpeg is stopped) or removes a finished one and its files. `204`. |
+| `POST /titles/{id}/progress-offline` | `{positionMs, played, at}`: what a device watched while offline; `at` is when (RFC 3339 or epoch milliseconds). Returns `{applied}`. |
+| `GET /admin/downloads` | Admin: every profile's jobs (`+ profileId, profile, user`) with `usedBytes`, `budgetBytes`, `transcodes`, `running` and `paused`. `DELETE /admin/downloads/{id}` removes one. Shown on the admin Playback page. |
+
+`Download`:
+
+```json
+{"id": "12", "titleId": "812", "kind": "episode", "title": "Severance", "subtitle": "S01E02 \u00b7 Half Loop",
+ "art": {"poster": "...", "bg": "#16202B", "ink": "#E8EEF5"}, "year": 2022,
+ "quality": "medium", "requestedQuality": "original",
+ "state": "ready", "progress": 1.0, "sizeBytes": 812000000, "estimatedBytes": 840000000, "durationMs": 3120000,
+ "fileUrl": "/api/v1/downloads/12/file?token=...",
+ "subtitles": [{"index": 2, "language": "eng", "title": "English", "url": "/api/v1/downloads/12/subtitles/2.vtt?token=..."}],
+ "error": null, "createdAt": "...", "readyAt": "...", "expiresAt": "...", "reasons": []}
+```
+
+- `state` is `queued`, `preparing` (`progress` 0..1 of the conversion), `ready` or `failed` (`error` says why). `fileUrl` is set only when `ready`; for `original` it is the source's stream URL.
+- **Qualities.** `original` is the source file itself and is ready at once, but only when the device's profile can play it as it is (container, codecs, resolution, bitrate); otherwise the request is upgraded to `high` and `requestedQuality` still says `original`. The others make one MP4 with ffmpeg (a hardware encoder when one is configured): H.264, or HEVC when the profile lists it (the same picture in about 70% of the bits, tagged `hvc1`), stereo AAC, text subtitles as `mov_text` tracks (and as WebVTT sidecars), chapters kept, HDR tone-mapped when the profile has no HDR, never upscaled.
+
+| quality | picture | video | audio |
+|---|---|---|---|
+| `high` | up to 1080p | 8 Mbps | 128 kbps |
+| `medium` | up to 720p | 4 Mbps | 128 kbps |
+| `low` | up to 480p | 1.5 Mbps | 96 kbps |
+
+  The profile's `maxHeight` and `maxBitrateKbps` lower these further. `estimatedBytes` is `(video + audio) kbps x duration x 1.03` for a conversion and the file size for an original.
+- **Queue.** Conversions run in the order asked, at most `download_transcodes` at a time (admin setting, default 1; 0 turns conversions off). They never take a slot from viewers: while live playback is using every transcode slot (`max_transcodes` plus remote workers) running conversions are paused (SIGSTOP) and none start, and they continue when a slot frees. Jobs interrupted by a restart start again.
+- **Space.** Finished files live under `<cache_dir>/downloads/` and are limited by `download_cache_gb` (admin setting, default 50). To make room for a new job the server deletes finished downloads nobody has fetched for 7 days, least recently used first (`expiresAt` is last fetch, or when it was ready, plus 7 days). If that is not enough the job fails with "the download cache is full". Originals take no space.
+- **Offline progress.** Watching a download offline is remembered on the device and posted later. The server keeps the newer of the report and its own record of that title (`at` against when the stored state last changed), so an old report from a second device never undoes a later watch; a clock running ahead is capped at the server's time. `played` marks it watched (and resets the position).

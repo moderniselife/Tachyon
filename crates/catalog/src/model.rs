@@ -112,6 +112,9 @@ pub struct NewTitle {
     pub metadata: Option<Value>,
     /// Library for a movie or show; seasons and episodes inherit their parent's.
     pub library_id: Option<LibraryId>,
+    /// Normalised name used by ingest to match titles across spellings; defaults to
+    /// `lower(name)` for a movie or show.
+    pub match_key: Option<String>,
 }
 
 impl NewTitle {
@@ -235,4 +238,75 @@ pub struct FileEvent {
     pub received_at: DateTime<Utc>,
     pub claimed_at: Option<DateTime<Utc>>,
     pub processed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct Library {
+    pub id: LibraryId,
+    pub name: String,
+    pub kind: LibraryKind,
+    pub rules: Value,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A file as seen on its source, for [`Catalog::upsert_files_batch`]. `None` for `etag` or
+/// `mtime` means "not known": it is neither compared nor written over a stored value.
+#[derive(Debug, Clone)]
+pub struct FileUpsert {
+    pub path: String,
+    /// `None` when unknown: keeps the stored size (0 for a new row).
+    pub size: Option<i64>,
+    pub etag: Option<String>,
+    pub mtime: Option<DateTime<Utc>>,
+    pub release: Value,
+    pub title_id: Option<TitleId>,
+}
+
+/// What [`Catalog::upsert_files_batch`] did with one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChange {
+    /// Nothing differed; nothing was written.
+    Unchanged,
+    /// New row.
+    Added,
+    /// Size, etag or mtime changed (or the file came back): probe invalidated, cached index dropped.
+    Changed,
+    /// Only the release or title link changed; the probe stays valid.
+    Relinked,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileUpsertResult {
+    pub path: String,
+    pub id: FileId,
+    pub change: FileChange,
+}
+
+/// Key of a movie or show for [`Catalog::resolve_top_level_batch`].
+#[derive(Debug, Clone)]
+pub struct TopLevelKey {
+    /// Display name used when the title is created.
+    pub name: String,
+    /// Normalised name used for matching.
+    pub match_key: String,
+    pub year: Option<i32>,
+    pub library_id: Option<LibraryId>,
+}
+
+/// A season to create or find, for [`Catalog::upsert_seasons_batch`].
+#[derive(Debug, Clone, Copy)]
+pub struct SeasonKey {
+    pub show: TitleId,
+    pub number: i32,
+}
+
+/// An episode to create or find, for [`Catalog::upsert_episodes_batch`].
+#[derive(Debug, Clone)]
+pub struct EpisodeKey {
+    pub season: TitleId,
+    pub number: i32,
+    pub absolute_number: Option<i32>,
+    /// Episode title when known; defaults to "Episode N".
+    pub name: Option<String>,
+    pub air_date: Option<NaiveDate>,
 }

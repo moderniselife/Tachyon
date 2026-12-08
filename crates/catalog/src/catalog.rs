@@ -315,8 +315,8 @@ impl Catalog {
             "(kind, lower(name), (coalesce(year, 0))) WHERE tmdb_id IS NULL AND kind IN ('movie', 'show')"
         };
         let sql = format!(
-            "INSERT INTO titles (kind, name, sort_name, year, tmdb_id, tvdb_id, imdb_id, air_date, overview, metadata, library_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, '{{}}'::jsonb), $11)
+            "INSERT INTO titles (kind, name, sort_name, year, tmdb_id, tvdb_id, imdb_id, air_date, overview, metadata, library_id, match_key)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, '{{}}'::jsonb), $11, COALESCE($12, lower($2)))
              ON CONFLICT {target} DO UPDATE SET
                  name = EXCLUDED.name, sort_name = EXCLUDED.sort_name,
                  year = COALESCE(EXCLUDED.year, titles.year),
@@ -342,6 +342,7 @@ impl Catalog {
             .bind(&t.overview)
             .bind(&t.metadata)
             .bind(t.library_id)
+            .bind(&t.match_key)
             .fetch_one(&self.pool)
             .await?;
         Ok(id)
@@ -610,10 +611,15 @@ impl Catalog {
 }
 
 fn sort_name(t: &NewTitle) -> String {
-    if let Some(s) = &t.sort_name {
-        return s.clone();
+    match &t.sort_name {
+        Some(s) => s.clone(),
+        None => sort_name_of(&t.name),
     }
-    let l = t.name.trim().to_lowercase();
+}
+
+/// Default sort name: lowercase without a leading "the", "a" or "an".
+pub(crate) fn sort_name_of(name: &str) -> String {
+    let l = name.trim().to_lowercase();
     for p in ["the ", "an ", "a "] {
         if let Some(rest) = l.strip_prefix(p) {
             return rest.to_string();

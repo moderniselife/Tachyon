@@ -5,10 +5,12 @@
 
 mod catalog;
 mod error;
+mod ingest;
 mod model;
 
 pub use catalog::Catalog;
 pub use error::{Error, Result};
+pub use ingest::TopLevelRow;
 pub use model::*;
 
 /// The embedded migrations, in `migrations/`.

@@ -31,7 +31,7 @@ All queries use runtime `sqlx::query`/`query_as`, so building needs no database.
 | `watch_state` | (profile, title) | hash-partitioned by `profile_id` into 8 |
 | `file_events` | ingest log | queue claimed with `FOR UPDATE SKIP LOCKED` |
 
-Migrations are in `migrations/` (`0001` core, `0002` files, `0003` users/watch, `0004` events, `0005` views).
+Migrations are in `migrations/` (`0001` core, `0002` files, `0003` users/watch, `0004` events, `0005` views, `0006` ingest match key).
 
 ### Indexes
 
@@ -111,6 +111,15 @@ without calling `mark_event_processed`, the event is handed out again. Delivery 
 at-least-once, and handlers must be idempotent (`upsert_file` is). Events are ordered by id when
 claimed but two workers can finish out of order; the handler for one path should re-read the source
 instead of trusting event order.
+
+### Batch API for the ingester
+
+`upsert_files_batch` (one transaction, diff-then-write: unchanged rows are read, never written; a
+changed size/etag/mtime clears `probed_at` and deletes the file's cached index entries),
+`mark_files_missing_batch`, `resolve_top_level_batch` / `find_top_level_by_match_key` (movies and
+shows by normalised name and year; `titles.match_key`), `upsert_seasons_batch`,
+`upsert_episodes_batch`, `assign_library`, `libraries`, `source_by_name`, `available_paths`.
+See `crates/ingest`.
 
 ## Sizes at 5 million files
 

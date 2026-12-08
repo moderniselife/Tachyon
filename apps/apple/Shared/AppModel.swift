@@ -17,6 +17,8 @@ struct PlayTarget: Identifiable, Hashable {
     let titleId: String
     /// A server play queue (playlist, collection) this item belongs to.
     var queue: QueueCursor?
+    /// Play this version (file) of the title instead of the server's default.
+    var fileId: String?
 }
 
 struct LiveTarget: Identifiable, Hashable {
@@ -209,6 +211,22 @@ final class AppModel {
         }
     }
 
+    /// An admin on an unrestricted profile may change PINs without giving the current one.
+    var canSkipCurrentPin: Bool { user?.admin == true && profile?.maxRating == nil }
+
+    /// Reloads the profile list (PIN and rating flags) after Settings changed one.
+    func refreshAccount() async {
+        guard let client else { return }
+        do {
+            let me = try await client.me()
+            user = me.user
+            profiles = me.profiles
+            if let current = profile, let fresh = me.profiles.first(where: { $0.id == current.id }) { profile = fresh }
+        } catch {
+            handle(error)
+        }
+    }
+
     func signOut() {
         music.stop()
         audiobook.stop()
@@ -293,8 +311,8 @@ final class AppModel {
 
     // MARK: Playback entry points
 
-    func play(_ titleId: String) {
-        playing = PlayTarget(titleId: titleId)
+    func play(_ titleId: String, fileId: String? = nil) {
+        playing = PlayTarget(titleId: titleId, fileId: fileId)
     }
 
     func playLive(_ channelId: String) {

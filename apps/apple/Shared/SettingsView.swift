@@ -45,6 +45,10 @@ struct SettingsView: View {
                     }
                 }
 
+                if !app.profiles.isEmpty {
+                    group("Profiles") { ProfilesAdminView() }
+                }
+
                 group("Server") {
                     row("Address", value: app.serverDisplay)
                     if let user = app.user { row("Signed in as", value: user.name) }

@@ -158,26 +158,73 @@ struct PinPadView: View {
     @State private var error: String?
     @State private var busy = false
 
+    var body: some View {
+        PinKeypad(
+            title: "Enter PIN for \(profile.name)",
+            avatarName: profile.name,
+            avatarColor: profile.color,
+            count: pin.count,
+            error: error,
+            canSubmit: pin.canSubmit && !busy,
+            confirmLabel: "Unlock",
+            onDigit: { ch in pin.append(ch); error = nil },
+            onDelete: { pin.deleteLast(); error = nil },
+            onSubmit: { Task { await submit() } },
+            onCancel: onCancel
+        )
+    }
+
+    private func submit() async {
+        guard pin.canSubmit, !busy else { return }
+        busy = true
+        let message = await app.unlock(profile, pin: pin.digits)
+        busy = false
+        if let message {
+            error = message
+            pin.clear()
+        }
+    }
+}
+
+/// The keypad itself: shared by profile unlock and by Settings -> Profiles (set, change, remove a PIN).
+/// Every key is a focusable button, so the Siri Remote and the D-pad work.
+struct PinKeypad: View {
+    @Environment(AppModel.self) private var app
+    let title: String
+    let avatarName: String
+    let avatarColor: String?
+    let count: Int
+    let error: String?
+    let canSubmit: Bool
+    let confirmLabel: String
+    let onDigit: (Character) -> Void
+    let onDelete: () -> Void
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+
     private let keys: [[String]] = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
 
     private var keySize: CGFloat { Metrics.pick(64, pad: 72, tv: 100) }
 
     var body: some View {
         VStack(spacing: Metrics.pick(18, tv: 28)) {
-            Text(String(profile.name.prefix(1)).uppercased())
+            Text(String(avatarName.prefix(1)).uppercased())
                 .display(Metrics.pick(34, tv: 64), weight: 700)
                 .foregroundStyle(Palette.bg)
                 .frame(width: Metrics.pick(72, tv: 130), height: Metrics.pick(72, tv: 130))
-                .background(Color(hex: profile.color ?? app.accent.hex), in: Circle())
+                .background(Color(hex: avatarColor ?? app.accent.hex), in: Circle())
                 .accessibilityHidden(true)
-            Text("Enter PIN for \(profile.name)")
+            Text(title)
                 .display(Metrics.pick(22, tv: 40), weight: 700, scaled: true)
                 .foregroundStyle(Palette.text)
+                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             dots
             Text(error ?? " ")
                 .bodyText(Metrics.pick(14, tv: 22))
                 .foregroundStyle(Color(hex: "#F87171"))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: Metrics.pick(320, tv: 700))
                 .accessibilityHidden(error == nil)
             VStack(spacing: Metrics.pick(12, tv: 18)) {
                 ForEach(keys, id: \.self) { row in
@@ -186,18 +233,18 @@ struct PinPadView: View {
                     }
                 }
                 HStack(spacing: Metrics.pick(12, tv: 18)) {
-                    Button { pin.deleteLast(); error = nil } label: {
+                    Button { onDelete() } label: {
                         Image(systemName: "delete.left").frame(width: keySize, height: keySize)
                     }
                     .buttonStyle(KeyStyle())
                     .accessibilityLabel("Delete")
                     digit("0")
-                    Button { Task { await submit() } } label: {
+                    Button { onSubmit() } label: {
                         Image(systemName: "checkmark").frame(width: keySize, height: keySize)
                     }
                     .buttonStyle(KeyStyle())
-                    .disabled(!pin.canSubmit || busy)
-                    .accessibilityLabel("Unlock")
+                    .disabled(!canSubmit)
+                    .accessibilityLabel(confirmLabel)
                 }
             }
             Button("Cancel", action: onCancel)
@@ -210,37 +257,25 @@ struct PinPadView: View {
 
     private var dots: some View {
         HStack(spacing: 12) {
-            ForEach(0..<max(PinEntry.minLength, pin.count), id: \.self) { i in
+            ForEach(0..<max(PinEntry.minLength, count), id: \.self) { i in
                 Circle()
-                    .fill(i < pin.count ? Palette.text : Color.clear)
+                    .fill(i < count ? Palette.text : Color.clear)
                     .overlay(Circle().strokeBorder(Palette.muted, lineWidth: 1.5))
                     .frame(width: Metrics.pick(14, tv: 22), height: Metrics.pick(14, tv: 22))
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(pin.count) digits entered")
+        .accessibilityLabel("\(count) digits entered")
     }
 
     private func digit(_ key: String) -> some View {
         Button {
-            if let ch = key.first { pin.append(ch) }
-            error = nil
+            if let ch = key.first { onDigit(ch) }
         } label: {
             Text(key).display(Metrics.pick(26, tv: 40), weight: 600).frame(width: keySize, height: keySize)
         }
         .buttonStyle(KeyStyle())
         .accessibilityLabel(key)
-    }
-
-    private func submit() async {
-        guard pin.canSubmit, !busy else { return }
-        busy = true
-        let message = await app.unlock(profile, pin: pin.digits)
-        busy = false
-        if let message {
-            error = message
-            pin.clear()
-        }
     }
 }
 

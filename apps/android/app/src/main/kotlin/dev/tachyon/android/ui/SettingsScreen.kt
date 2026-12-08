@@ -18,13 +18,25 @@ import androidx.compose.ui.unit.sp
 import dev.tachyon.android.BuildConfig
 import dev.tachyon.android.data.ACCENTS
 import dev.tachyon.android.data.Load
+import dev.tachyon.android.data.Profile
 import dev.tachyon.android.data.Settings
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 
 @Composable
-fun SettingsScreen(vm: SettingsVm, settings: Settings, onSwitchProfile: () -> Unit) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings, onSwitchProfile: () -> Unit) {
+    profiles.target?.let { p ->
+        PinEntry(
+            title = profiles.title, name = p.name, color = p.color, digits = profiles.digits, error = profiles.error,
+            onDigit = profiles::digit, onBackspace = profiles::backspace, onSubmit = profiles::submit, onCancel = profiles::cancel, cancelLabel = "Cancel",
+        )
+        return
+    }
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     val accent = LocalAccent.current
+    profiles.ratingTarget?.let { p -> RatingDialog(p, profiles) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { Text("Settings", fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
         item {
@@ -49,6 +61,26 @@ fun SettingsScreen(vm: SettingsVm, settings: Settings, onSwitchProfile: () -> Un
                 }
             }
         }
+        if (settings.profiles.isNotEmpty()) item {
+            val skipCurrent = settings.user?.admin == true && settings.profile?.maxRating == null
+            Group("Profiles") {
+                profiles.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
+                profiles.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
+                settings.profiles.forEach { p ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(p.name, fontWeight = FontWeight.SemiBold)
+                        Text("PIN ${if (p.hasPin) "on" else "off"}  ·  Rating limit ${p.maxRating ?: "none"}", color = TColors.Muted2, fontSize = 13.sp)
+                        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (p.hasPin) {
+                                TButton("Change PIN", { profiles.startPin(p, PinAction.Change, skipCurrent) })
+                                TButton("Remove PIN", { profiles.startPin(p, PinAction.Remove, skipCurrent) })
+                            } else TButton("Set PIN", { profiles.startPin(p, PinAction.Set, skipCurrent) })
+                            TButton("Rating limit", { profiles.chooseRating(p) })
+                        }
+                    }
+                }
+            }
+        }
         item {
             Group("Server") {
                 Text(settings.serverUrl.orEmpty(), color = TColors.Muted2)
@@ -65,6 +97,25 @@ fun SettingsScreen(vm: SettingsVm, settings: Settings, onSwitchProfile: () -> Un
             }
         }
         item { Text("Tachyon for Android ${BuildConfig.VERSION_NAME}", color = TColors.Dim, fontSize = 12.sp) }
+    }
+}
+
+@Composable
+private fun RatingDialog(p: Profile, vm: ProfileAdminVm) {
+    val tv = LocalIsTv.current
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    TDialog("Rating limit for ${p.name}", vm::dismissRating) {
+        ProfileAdminVm.RATINGS.forEach { r ->
+            val on = r == p.maxRating
+            Text(
+                r ?: "No limit", fontSize = 15.sp,
+                modifier = Modifier.fillMaxWidth().then(if (on) Modifier.focusRequester(first) else Modifier)
+                    .tvClickable(10f, tv) { vm.setRating(p, r) }
+                    .clip(RoundedCornerShape(10.dp)).background(if (on) LocalAccent.current.copy(alpha = 0.2f) else TColors.Fill).padding(12.dp),
+            )
+        }
+        TButton("Cancel", vm::dismissRating)
     }
 }
 

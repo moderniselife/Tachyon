@@ -256,7 +256,7 @@ struct BookView: View {
         default:
             #if os(iOS)
             Button {
-                if let url = app.client?.readerURL(bookId: d.id) { reading = ReadTarget(url: url) }
+                if let url = app.client?.readerSessionURL(bookId: d.id) { reading = ReadTarget(url: url) }
             } label: {
                 Label("Read", systemImage: d.card.kind == .comic ? "book.pages" : "book")
             }

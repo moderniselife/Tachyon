@@ -3,6 +3,7 @@ package dev.tachyon.android.ui
 import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import dev.tachyon.android.util.Handoff
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -182,8 +183,9 @@ fun BookScreen(vm: BookVm, onListen: () -> Unit, onRead: () -> Unit) {
 }
 
 /**
- * Fallback reader for ebooks and comics: the web reader in a WebView. The page is the same origin as
- * the web app, so the token is seeded into its localStorage first and then the reader route is loaded.
+ * Fallback reader for ebooks and comics: the web reader in a WebView. The session rides in the URL
+ * fragment (`#handoff=<token>&profile=<id>`), which the web app consumes and strips; it is never sent
+ * to the server.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -196,24 +198,13 @@ fun ReaderWebScreen(base: String, token: String?, profileId: String?, bookId: St
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                var seeded = false
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        if (seeded) return
-                        seeded = true
-                        val js = buildString {
-                            token?.let { append("localStorage.setItem('tachyon.token',${TachyonJson.encodeToString(String.serializer(), it)});") }
-                            profileId?.let { append("localStorage.setItem('tachyon.profile',${TachyonJson.encodeToString(String.serializer(), it)});") }
-                        }
-                        view.evaluateJavascript(js) { view.loadUrl(readerUrl(base, bookId)) }
-                    }
-                }
+                webViewClient = WebViewClient()
                 web = this
-                loadUrl(base.trimEnd('/') + "/api/v1/auth/setup")
+                loadUrl(readerUrl(base, bookId, token, profileId))
             }
         },
         onRelease = { it.destroy() },
     )
 }
 
-fun readerUrl(base: String, bookId: String) = base.trimEnd('/') + "/read/" + bookId
+fun readerUrl(base: String, bookId: String, token: String?, profileId: String?) = Handoff.readerUrl(base, bookId, token, profileId)

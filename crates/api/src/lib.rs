@@ -3,11 +3,15 @@
 //! Mount [`router`] under `/api/v1`. The server supplies a [`MediaHooks`] for the things
 //! only it knows: whether a file's open index is cached, and how to build its stream URL.
 
+pub mod admin;
+mod admin_queries;
 pub mod art;
 pub mod auth;
 pub mod dto;
 mod error;
+pub mod logbuf;
 mod queries;
+mod sysinfo;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -58,6 +62,7 @@ struct Session {
     title: TitleId,
     duration_ms: Option<i64>,
     last_seen: Instant,
+    meta: admin::LiveMeta,
 }
 
 #[derive(Clone)]
@@ -66,15 +71,28 @@ pub struct ApiState {
     pub tokens: auth::Tokens,
     pub hooks: Arc<dyn MediaHooks>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    admin: Arc<admin::AdminState>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, sessions: Default::default() }
+        Self { catalog, tokens, hooks, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()) }
+    }
+
+    /// Plug in the server's side of the admin API (indexer, sources, tasks).
+    pub fn with_admin(mut self, hooks: Arc<dyn admin::AdminHooks>) -> Self {
+        self.admin = Arc::new(admin::AdminState::new(hooks));
+        self
     }
 
     fn q(&self) -> queries::Q<'_> {
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref() }
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None }
+    }
+
+    /// Queries as seen by this caller: titles outside the libraries they may use are hidden.
+    async fn qa(&self, a: &Authed) -> Result<queries::Q<'_>, ApiError> {
+        let perms = admin_queries::permissions_of(self.catalog.pool(), a.user).await?.ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
+        Ok(queries::Q { allowed: admin::allowed_libraries(&perms), ..self.q() })
     }
 }
 
@@ -84,6 +102,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Router::new()
+        .merge(admin::invite_router())
+        .nest("/admin", admin::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
@@ -149,7 +169,7 @@ where
     }
 }
 
-async fn issue_login(state: &ApiState, user_id: i64) -> Result<LoginResponse, ApiError> {
+pub(crate) async fn issue_login(state: &ApiState, user_id: i64) -> Result<LoginResponse, ApiError> {
     let (user, profiles) = state.q().user_with_profiles(user_id).await?;
     let first = profiles.first().ok_or_else(|| ApiError::internal("user has no profiles"))?;
     let token = state.tokens.issue(user_id, first.id.parse().unwrap_or(0), chrono::Utc::now().timestamp());
@@ -199,11 +219,11 @@ fn parse_id(s: &str) -> Result<TitleId, ApiError> {
 }
 
 async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Home>, ApiError> {
-    Ok(Json(state.q().home(a.profile).await?))
+    Ok(Json(state.qa(&a).await?.home(a.profile).await?))
 }
 
-async fn libraries(State(state): State<ApiState>, _a: Authed) -> Result<Json<Vec<Library>>, ApiError> {
-    Ok(Json(state.q().libraries().await?))
+async fn libraries(State(state): State<ApiState>, a: Authed) -> Result<Json<Vec<Library>>, ApiError> {
+    Ok(Json(state.qa(&a).await?.libraries().await?))
 }
 
 #[derive(Deserialize)]
@@ -228,20 +248,21 @@ async fn library_titles(
     };
     let filter = queries::Filter::parse(lq.filter.as_deref())?;
     let sort = queries::Sort::parse(lq.sort.as_deref())?;
-    let (items, more) = state.q().library_titles(lib, a.profile, filter, sort, limit, offset).await?;
+    let (items, more) = state.qa(&a).await?.library_titles(lib, a.profile, filter, sort, limit, offset).await?;
     Ok(Json(Page { items, next_cursor: more.then(|| (offset + limit).to_string()) }))
 }
 
 async fn title_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<TitleDetail>, ApiError> {
-    Ok(Json(state.q().detail(parse_id(&id)?, a.profile).await?))
+    Ok(Json(state.qa(&a).await?.detail(parse_id(&id)?, a.profile).await?))
 }
 
 async fn children(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Vec<Card>>, ApiError> {
-    Ok(Json(state.q().children(parse_id(&id)?, a.profile).await?))
+    Ok(Json(state.qa(&a).await?.children(parse_id(&id)?, a.profile).await?))
 }
 
 async fn next_up(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Option<EpisodeCard>>, ApiError> {
     let id = parse_id(&id)?;
+    state.qa(&a).await?.check_title(id).await?;
     let next = state.q().next_episode(id, a.profile).await?;
     Ok(Json(match next {
         Some(e) => state.q().episode_card(e, a.profile).await?,
@@ -257,7 +278,9 @@ struct SearchQuery {
 async fn search(State(state): State<ApiState>, a: Authed, Query(sq): Query<SearchQuery>) -> Result<Json<serde_json::Value>, ApiError> {
     let hits = state.catalog.search(&sq.q, 40).await?;
     let ids: Vec<i64> = hits.iter().map(|h| h.title.id.0).collect();
-    let items = state.q().cards(&ids, a.profile).await?;
+    let q = state.qa(&a).await?;
+    let ids = q.visible(ids).await?;
+    let items = q.cards(&ids, a.profile).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
@@ -267,18 +290,19 @@ async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<Server
 
 // ---- playback ---------------------------------------------------------------------------
 
-async fn play(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<PlaySession>, ApiError> {
+async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, Path(id): Path<String>) -> Result<Json<PlaySession>, ApiError> {
     let id = parse_id(&id)?;
-    let target = state.q().playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
+    let target = state.qa(&a).await?.playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());
     let play = state.q().play_session(target, a.profile, &a.token, &session_id).await?;
     let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
     state.hooks.on_play(target.0, upcoming);
+    let meta = admin::session_started(&state, &a, &ci, &session_id, target.0, &play).await;
     let mut sessions = state.sessions.lock().expect("sessions lock");
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
     sessions.insert(
         session_id,
-        Session { profile: a.profile, title: target, duration_ms: play.duration_ms, last_seen: Instant::now() },
+        Session { profile: a.profile, title: target, duration_ms: play.duration_ms, last_seen: Instant::now(), meta },
     );
     Ok(Json(play))
 }
@@ -305,6 +329,11 @@ async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<Strin
     let s = session_for(&state, &a, &id)?;
     let done = finished(p.position_ms, s.duration_ms);
     state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    if let Some(live) = state.sessions.lock().expect("sessions lock").get_mut(&id) {
+        live.meta.position_ms = p.position_ms.max(0);
+        live.meta.paused = p.paused;
+    }
+    admin::session_progress(&state, s.meta.history, p.position_ms).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -313,16 +342,17 @@ async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, 
     let done = finished(p.position_ms, s.duration_ms);
     state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
     state.sessions.lock().expect("sessions lock").remove(&id);
+    admin::session_progress(&state, s.meta.history, p.position_ms).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn mark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    state.q().set_watched_tree(parse_id(&id)?, a.profile, true).await?;
+    state.qa(&a).await?.set_watched_tree(parse_id(&id)?, a.profile, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn unmark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    state.q().set_watched_tree(parse_id(&id)?, a.profile, false).await?;
+    state.qa(&a).await?.set_watched_tree(parse_id(&id)?, a.profile, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

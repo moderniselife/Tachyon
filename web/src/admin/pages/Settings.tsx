@@ -1,0 +1,132 @@
+import { useState, type FormEvent } from 'react';
+import { usePageTitle } from '../../lib/usePageTitle';
+import { useSaveSettings, useSettings } from '../api';
+import { validateNumber, validatePublicUrl } from '../validate';
+import { Async, Card, DataTable, Field, PageHeader, Pill, Toggle, type Column } from '../ui';
+import type { ConfigEntry, SettingItem, SettingsResponse, SettingValue } from '../types';
+
+type Draft = Record<string, string | boolean>;
+
+const shown = (s: SettingItem, draft: Draft): string | boolean => draft[s.key] ?? (s.type === 'bool' ? Boolean(s.value) : String(s.value));
+
+export function settingError(s: SettingItem, v: string | boolean): string | null {
+  if (s.type === 'int' || s.type === 'number') return validateNumber(String(v), { min: s.min, max: s.max, int: s.type === 'int' });
+  if (s.key === 'public_url') return validatePublicUrl(String(v));
+  if (s.type === 'string' && s.key === 'server_name' && !String(v).trim()) return 'Enter a name.';
+  return null;
+}
+
+/** What to send for a changed field, typed as the server expects. */
+export function toValue(s: SettingItem, v: string | boolean): SettingValue {
+  if (s.type === 'bool') return Boolean(v);
+  if (s.type === 'int' || s.type === 'number') return Number(v);
+  return String(v).trim();
+}
+
+export function changedValues(items: SettingItem[], draft: Draft): Record<string, SettingValue> {
+  const out: Record<string, SettingValue> = {};
+  for (const s of items) {
+    const d = draft[s.key];
+    if (d === undefined) continue;
+    const v = toValue(s, d);
+    if (v !== s.value) out[s.key] = v;
+  }
+  return out;
+}
+
+function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean }) {
+  const v = shown(s, draft);
+  const set = (x: string | boolean) => setDraft((d) => ({ ...d, [s.key]: x }));
+  const badge = s.restart ? <Pill tone="warn" title="Takes effect the next time the server starts">Restart required</Pill> : null;
+  if (s.type === 'bool') {
+    return (
+      <div className="ad-setting">
+        <Toggle checked={Boolean(v)} onChange={set} label={s.label} description={s.description} />
+        {badge}
+      </div>
+    );
+  }
+  const err = show ? settingError(s, v) : null;
+  return (
+    <div className="ad-setting">
+      <Field label={s.label} hint={s.description} error={err}>
+        {s.type === 'select' ? (
+          <select className="field ad-input" value={String(v)} onChange={(e) => set(e.target.value)}>
+            {s.options.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        ) : (
+          <input className="field ad-input" value={String(v)} onChange={(e) => set(e.target.value)} inputMode={s.type === 'string' ? undefined : 'decimal'} spellCheck={false} />
+        )}
+      </Field>
+      {badge}
+    </div>
+  );
+}
+
+export function SettingsForm({ data, groups, title, children }: { data: SettingsResponse; groups: SettingItem['group'][]; title: string; children?: React.ReactNode }) {
+  const save = useSaveSettings();
+  const [draft, setDraft] = useState<Draft>({});
+  const [show, setShow] = useState(false);
+  const items = data.settings.filter((s) => groups.includes(s.group));
+  const changed = changedValues(items, draft);
+  const dirty = Object.keys(changed).length > 0;
+  const invalid = items.some((s) => draft[s.key] !== undefined && settingError(s, draft[s.key]));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setShow(true);
+    if (invalid || !dirty) return;
+    save.mutate(changed, { onSuccess: () => { setDraft({}); setShow(false); } });
+  };
+  return (
+    <Card title={title}>
+      <form onSubmit={submit} noValidate className="ad-form">
+        {items.map((s) => <Input key={s.key} s={s} draft={draft} setDraft={setDraft} show={show} />)}
+        {children}
+        <div className="ad-form-actions">
+          <button type="submit" className="btn btn-primary focusable" disabled={!dirty || save.isPending}>{save.isPending ? 'Saving…' : 'Save changes'}</button>
+          <button type="button" className="btn focusable" disabled={!dirty} onClick={() => { setDraft({}); setShow(false); }}>Discard</button>
+          {dirty && <span className="ad-hint" role="status">{Object.keys(changed).length} unsaved {Object.keys(changed).length === 1 ? 'change' : 'changes'}</span>}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function display(v: unknown): string {
+  if (v === null || v === undefined) return 'not set';
+  if (Array.isArray(v)) return v.join(', ') || 'none';
+  return String(v);
+}
+
+export default function Settings() {
+  usePageTitle('Settings');
+  const q = useSettings();
+  const configCols: Column<ConfigEntry>[] = [
+    { key: 'key', header: 'Setting', cell: (c) => <span className="ad-mono">{c.key}</span> },
+    { key: 'value', header: 'Value', cell: (c) => <span className="ad-mono ad-wrap">{display(c.value)}</span> },
+    { key: 'note', header: 'What it does', cell: (c) => c.note },
+  ];
+  return (
+    <>
+      <PageHeader title="Settings" subtitle="Server-wide options. Changes are saved to the catalog database." />
+      <Async q={q}>
+        {(d) => (
+          <div className="ad-stack">
+            <SettingsForm data={d} groups={['general']} title="General" />
+            <SettingsForm data={d} groups={['remote']} title="Remote access">
+              <dl className="ad-kv ad-kv-grid">
+                <div><dt>This server listens on</dt><dd className="ad-mono">{d.remote.listen ?? 'unknown'}</dd></div>
+                <div><dt>Public address</dt><dd className="ad-mono">{d.remote.publicUrl || 'not set'}</dd></div>
+              </dl>
+              <p className="ad-hint">Tachyon does not open ports on your router. To reach it from outside, forward the port above or put a reverse proxy in front, then enter the address people will use.</p>
+            </SettingsForm>
+            <Card title="Config file" pad={false} actions={<Pill tone="warn">Restart required</Pill>}>
+              <p className="ad-note ad-note-in">These come from the server&apos;s config file and are read when it starts. Edit the file and restart to change them. Secrets are hidden.</p>
+              <DataTable columns={configCols} rows={d.config} rowKey={(c) => c.key} caption="Config file settings" />
+            </Card>
+          </div>
+        )}
+      </Async>
+    </>
+  );
+}

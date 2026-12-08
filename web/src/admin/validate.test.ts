@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { changedValues, settingError, toValue } from './pages/Settings';
+import { hasErrors, validateLibrary, validateNumber, validatePassword, validatePublicUrl, validateUsername } from './validate';
+import type { SettingItem } from './types';
+
+const rule = { sources: ['a'], pathPrefixes: [], excludePrefixes: [], all: false };
+const item = (over: Partial<SettingItem>): SettingItem => ({ key: 'k', label: 'K', group: 'general', type: 'int', description: '', value: 4, default: 4, restart: false, min: 1, max: 8, options: [], ...over });
+
+describe('validation', () => {
+  it('validates a library', () => {
+    expect(hasErrors(validateLibrary({ name: 'Movies', kind: 'movies', rules: [rule] }, ['a']))).toBe(false);
+    expect(validateLibrary({ name: ' ', kind: 'movies', rules: [rule] }, ['a']).name).toBeTruthy();
+    expect(validateLibrary({ name: 'x', kind: 'movies', rules: [] }, ['a']).rules).toBeTruthy();
+    expect(validateLibrary({ name: 'x', kind: 'movies', rules: [{ ...rule, sources: [] }] }, ['a']).ruleErrors[0]).toMatch(/matches nothing/);
+    expect(validateLibrary({ name: 'x', kind: 'movies', rules: [{ ...rule, sources: ['zzz'] }] }, ['a']).ruleErrors[0]).toMatch(/zzz/);
+  });
+  it('validates credentials', () => {
+    expect(validateUsername('')).toBeTruthy();
+    expect(validateUsername('joe')).toBeNull();
+    expect(validatePassword('short')).toBeTruthy();
+    expect(validatePassword('long enough')).toBeNull();
+  });
+  it('validates numbers and URLs', () => {
+    expect(validateNumber('', {})).toBeTruthy();
+    expect(validateNumber('2.5', { int: true })).toBeTruthy();
+    expect(validateNumber('0', { min: 1 })).toMatch(/at least 1/);
+    expect(validateNumber('9', { max: 8 })).toMatch(/at most 8/);
+    expect(validateNumber('4', { min: 1, max: 8, int: true })).toBeNull();
+    expect(validatePublicUrl('')).toBeNull();
+    expect(validatePublicUrl('ftp://x')).toBeTruthy();
+    expect(validatePublicUrl('https://tv.example.com')).toBeNull();
+  });
+});
+
+describe('settings form', () => {
+  it('checks a setting against its bounds', () => {
+    expect(settingError(item({}), '9')).toMatch(/at most 8/);
+    expect(settingError(item({}), '3')).toBeNull();
+    expect(settingError(item({ key: 'public_url', type: 'string' }), 'nope')).toBeTruthy();
+  });
+  it('types values for the server and only sends changes', () => {
+    expect(toValue(item({}), '5')).toBe(5);
+    expect(toValue(item({ type: 'bool' }), true)).toBe(true);
+    expect(toValue(item({ type: 'string' }), '  hi ')).toBe('hi');
+    const items = [item({ key: 'a', value: 4 }), item({ key: 'b', value: 4 }), item({ key: 'c', type: 'bool', value: false })];
+    expect(changedValues(items, { a: '4', b: '6', c: true })).toEqual({ b: 6, c: true });
+  });
+});

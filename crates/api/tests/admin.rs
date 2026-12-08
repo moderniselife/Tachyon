@@ -1,0 +1,759 @@
+//! Tests of the admin API and of library access in the client API, against a real Postgres
+//! (`TACHYON_TEST_DATABASE_URL`; skipped with a note when unset or unreachable).
+
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use chrono::Utc;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tachyon_api::admin::{AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo};
+use tachyon_api::logbuf::{Level, LogBuffer};
+use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
+use tachyon_catalog::*;
+use tower::ServiceExt;
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+struct Hooks;
+impl MediaHooks for Hooks {
+    fn is_ready(&self, _source: &str, _path: &str) -> bool {
+        false
+    }
+}
+
+struct Admin;
+
+#[async_trait::async_trait]
+impl AdminHooks for Admin {
+    fn listen(&self) -> Option<String> {
+        Some("0.0.0.0:8790".into())
+    }
+    fn indexer_stats(&self) -> Option<Value> {
+        Some(json!({ "queued": 3, "running": 1, "built": 10, "failed": 0, "perMinute": 2.5, "queuedByPriority": { "Background": 3 } }))
+    }
+    fn source_info(&self, name: &str) -> Option<SourceInfo> {
+        (name == "webdav").then(|| SourceInfo {
+            kind: "http".into(),
+            base_url: Some("https://dav.example.com/dav".into()),
+            has_auth: true,
+            max_connections: 16,
+            connections_in_use: 2,
+            ..Default::default()
+        })
+    }
+    async fn probe_source(&self, name: &str) -> Option<ProbeResult> {
+        (name == "webdav").then(|| ProbeResult { ok: true, health: "healthy".into(), status: Some(207), latency_ms: 42, error: None, method: "PROPFIND".into(), checked_at: Utc::now() })
+    }
+    fn start_sync(&self, sources: Option<Vec<String>>) -> std::result::Result<Vec<SyncJob>, String> {
+        Ok(sources
+            .unwrap_or_else(|| vec!["webdav".into()])
+            .into_iter()
+            .enumerate()
+            .map(|(i, source)| SyncJob { id: i as u64 + 1, source, state: "queued".into(), started_at: None, finished_at: None, scanned: 0, stats: None, error: None })
+            .collect())
+    }
+    fn tasks(&self) -> Vec<TaskInfo> {
+        vec![TaskInfo {
+            id: "reconcile".into(),
+            name: "Re-sync sources".into(),
+            description: "".into(),
+            schedule: "interval".into(),
+            interval_secs: Some(43_200),
+            last_run: None,
+            last_duration_ms: None,
+            last_result: None,
+            next_run: None,
+            state: "idle".into(),
+            runnable: true,
+        }]
+    }
+    fn run_task(&self, id: &str) -> std::result::Result<(), String> {
+        if id == "reconcile" { Ok(()) } else { Err("unknown task".into()) }
+    }
+    fn config_info(&self) -> Vec<ConfigEntry> {
+        vec![ConfigEntry { key: "listen".into(), value: json!("0.0.0.0:8790"), note: "".into() }]
+    }
+}
+
+struct T {
+    app: Router,
+    cat: Catalog,
+    admin: sqlx::PgPool,
+    name: String,
+    token: Option<String>,
+}
+
+impl T {
+    async fn new() -> Option<Self> {
+        let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
+            Ok(u) if !u.is_empty() => u,
+            _ => {
+                eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+                return None;
+            }
+        };
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("SKIP: {e}");
+                return None;
+            }
+        };
+        let name = format!("tachyon_admin_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
+        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let cat = Catalog::from_pool(pool);
+        cat.migrate().await.unwrap();
+        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks)).with_admin(Arc::new(Admin));
+        let app = Router::new().nest("/api/v1", router(state));
+        Some(Self { app, cat, admin, name, token: None })
+    }
+
+    async fn finish(self) {
+        self.cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+    }
+
+    async fn send(&self, method: &str, path: &str, body: Option<Value>, token: Option<&str>, headers: &[(&str, &str)]) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let req = match body {
+            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) })
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        self.send(method, path, body, self.token.as_deref(), &[]).await
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (s, v) = self.call("GET", path, None).await;
+        assert_eq!(s, StatusCode::OK, "GET {path}: {v}");
+        v
+    }
+
+    async fn post_ok(&self, path: &str, body: Value) -> Value {
+        let (s, v) = self.call("POST", path, Some(body)).await;
+        assert!(s.is_success(), "POST {path}: {s} {v}");
+        v
+    }
+
+    /// First run: the admin account. Returns its token.
+    async fn setup_admin(&mut self) -> String {
+        let (s, v) = self.call("POST", "/auth/setup", Some(json!({"username": "root", "password": "correct horse"}))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let tok = v["token"].as_str().unwrap().to_owned();
+        self.token = Some(tok.clone());
+        tok
+    }
+
+    async fn login(&self, user: &str, pass: &str) -> String {
+        let (s, v) = self.send("POST", "/auth/login", Some(json!({"username": user, "password": pass})), None, &[]).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v["token"].as_str().unwrap().to_owned()
+    }
+
+    /// Two libraries with one title each: a show "The Office" (Shows) and a movie "The Matrix" (Movies).
+    async fn seed(&self) -> (LibraryId, LibraryId, TitleId, TitleId) {
+        let c = &self.cat;
+        let src = c.upsert_source("webdav", SourceKind::Http, &json!({"base_url": "https://u:p@dav.example.com/dav?token=abc", "password": "hunter2"})).await.unwrap();
+        let shows = c.upsert_library("Shows", LibraryKind::Shows, &json!({"rules": [{"path_prefixes": ["shows"]}]})).await.unwrap();
+        let movies = c.upsert_library("Movies", LibraryKind::Movies, &json!({"path_prefix": "movies"})).await.unwrap();
+        let show = c.upsert_show(&NewTitle { library_id: Some(shows), ..NewTitle::new("The Office") }).await.unwrap();
+        let season = c.upsert_season(show, 1, &NewTitle::new("Season 1")).await.unwrap();
+        let ep = c.upsert_episode(season, 1, &NewTitle::new("Pilot")).await.unwrap();
+        let f = c.upsert_file(src, "shows/The Office/S01E01.mkv", 1_000_000, None, None, &json!({})).await.unwrap();
+        c.attach_file_to_title(f, ep).await.unwrap();
+        let movie = c.upsert_movie(&NewTitle { library_id: Some(movies), year: Some(1999), ..NewTitle::new("The Matrix") }).await.unwrap();
+        let f = c.upsert_file(src, "movies/The Matrix (1999).mp4", 5_000_000, None, None, &json!({})).await.unwrap();
+        c.attach_file_to_title(f, movie).await.unwrap();
+        sqlx::query("UPDATE files SET duration_ms = 3600000").execute(c.pool()).await.unwrap();
+        (shows, movies, show, movie)
+    }
+}
+
+macro_rules! t {
+    () => {
+        match T::new().await {
+            Some(t) => t,
+            None => return,
+        }
+    };
+}
+
+#[tokio::test]
+async fn admin_routes_are_admin_only() {
+    let mut t = t!();
+    let admin_tok = t.setup_admin().await;
+    t.seed().await;
+    t.post_ok("/admin/users", json!({"name": "kid", "password": "kid password"})).await;
+    let kid = t.login("kid", "kid password").await;
+
+    let gets = [
+        "/admin/dashboard", "/admin/sessions", "/admin/activity/history", "/admin/activity/stats", "/admin/libraries", "/admin/sources", "/admin/sync",
+        "/admin/users", "/admin/invites", "/admin/settings", "/admin/tasks", "/admin/logs", "/admin/logs/stream", "/admin/about",
+    ];
+    for path in gets {
+        let (s, _) = t.send("GET", path, None, None, &[]).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{path} without a token");
+        let (s, v) = t.send("GET", path, None, Some(&kid), &[]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path} as a non-admin: {v}");
+        assert_eq!(v["error"]["code"], "forbidden");
+        if path.ends_with("/stream") {
+            continue; // never ends; see logs_filter_and_stream
+        }
+        let (s, _) = t.send("GET", path, None, Some(&admin_tok), &[]).await;
+        assert_eq!(s, StatusCode::OK, "{path} as an admin");
+    }
+    let writes = [
+        ("POST", "/admin/libraries", json!({"name": "X", "kind": "movies", "rules": [{"all": true}]})),
+        ("PUT", "/admin/libraries/1", json!({"name": "X", "kind": "movies", "rules": [{"all": true}]})),
+        ("DELETE", "/admin/libraries/1", Value::Null),
+        ("POST", "/admin/libraries/refresh", json!({})),
+        ("POST", "/admin/sources/webdav/test", json!({})),
+        ("POST", "/admin/sources/webdav/sync", json!({})),
+        ("POST", "/admin/sources/sync", json!({})),
+        ("POST", "/admin/users", json!({"name": "x", "password": "password1"})),
+        ("PATCH", "/admin/users/1", json!({"admin": false})),
+        ("POST", "/admin/users/1/password", json!({"password": "password1"})),
+        ("DELETE", "/admin/users/1", Value::Null),
+        ("POST", "/admin/users/1/profiles", json!({"name": "x"})),
+        ("PATCH", "/admin/profiles/1", json!({"name": "x"})),
+        ("DELETE", "/admin/profiles/1", Value::Null),
+        ("POST", "/admin/invites", json!({})),
+        ("DELETE", "/admin/invites/ABC", Value::Null),
+        ("PUT", "/admin/settings", json!({"server_name": "x"})),
+        ("POST", "/admin/tasks/reconcile/run", json!({})),
+    ];
+    for (m, path, body) in writes {
+        let body = if body.is_null() { None } else { Some(body) };
+        let (s, v) = t.send(m, path, body, Some(&kid), &[]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{m} {path} as a non-admin: {v}");
+    }
+    // The non-admin's data was untouched.
+    assert_eq!(t.get("/admin/users").await["users"].as_array().unwrap().len(), 2);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn library_crud() {
+    let mut t = t!();
+    t.setup_admin().await;
+    t.seed().await;
+    let bad = |body: Value| {
+        let t = &t;
+        async move { t.call("POST", "/admin/libraries", Some(body)).await }
+    };
+    assert_eq!(bad(json!({"name": " ", "kind": "movies", "rules": [{"all": true}]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(bad(json!({"name": "A", "kind": "music", "rules": [{"all": true}]})).await.0, StatusCode::BAD_REQUEST, "kind outside the catalog's kinds");
+    assert_eq!(bad(json!({"name": "A", "kind": "movies", "rules": []})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(bad(json!({"name": "A", "kind": "movies", "rules": [{}]})).await.0, StatusCode::BAD_REQUEST, "a rule with neither source nor prefix matches nothing");
+    let (s, v) = bad(json!({"name": "A", "kind": "movies", "rules": [{"sources": ["nope"]}]})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["error"]["message"].as_str().unwrap().contains("nope"));
+
+    let (s, v) = t
+        .call("POST", "/admin/libraries", Some(json!({"name": "Anime", "kind": "anime", "rules": [{"sources": ["webdav"], "pathPrefixes": ["/anime/", "anime/"], "excludePrefixes": ["anime/raw"]}]})))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(v["rules"][0]["pathPrefixes"], json!(["anime"]), "slashes trimmed, duplicates dropped");
+    assert_eq!(bad(json!({"name": "Anime", "kind": "movies", "rules": [{"all": true}]})).await.0, StatusCode::CONFLICT);
+
+    // The rules are stored in the form the ingester reads.
+    let stored: Value = sqlx::query_scalar("SELECT rules FROM libraries WHERE id = $1").bind(id.parse::<i64>().unwrap()).fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(stored, json!({"rules": [{"sources": ["webdav"], "path_prefixes": ["anime"], "exclude_prefixes": ["anime/raw"]}]}));
+
+    let list = t.get("/admin/libraries").await;
+    let libs = list["libraries"].as_array().unwrap();
+    assert_eq!(libs.len(), 3);
+    assert_eq!(libs[0]["name"], "Shows");
+    assert_eq!(libs[0]["titles"], 1);
+    assert_eq!(libs[0]["files"], 1);
+    assert_eq!(libs[0]["bytes"], 1_000_000);
+    assert_eq!(libs[1]["rules"][0]["pathPrefixes"], json!(["movies"]), "the single-rule form reads back too");
+    assert_eq!(list["sources"], json!(["webdav"]));
+
+    let (s, v) = t.call("PUT", &format!("/admin/libraries/{id}"), Some(json!({"name": "Anime & more", "kind": "mixed", "rules": [{"all": true}]}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(t.get("/admin/libraries").await["libraries"][2]["name"], "Anime & more");
+    let (s, _) = t.call("PUT", "/admin/libraries/9999", Some(json!({"name": "x", "kind": "mixed", "rules": [{"all": true}]}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Deleting a library keeps its titles and removes it from access lists.
+    t.post_ok("/admin/users", json!({"name": "pal", "password": "pal password", "libraries": [1, id.parse::<i64>().unwrap()]})).await;
+    let (s, _) = t.call("DELETE", &format!("/admin/libraries/{id}"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = t.call("DELETE", &format!("/admin/libraries/{id}"), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let users = t.get("/admin/users").await;
+    let pal = users["users"].as_array().unwrap().iter().find(|u| u["name"] == "pal").unwrap();
+    assert_eq!(pal["libraries"], json!(["1"]));
+    let (s, v) = t.call("DELETE", "/admin/libraries/2", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    let titles: i64 = sqlx::query_scalar("SELECT count(*) FROM titles WHERE name = 'The Matrix' AND library_id IS NULL").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(titles, 1, "titles survive their library");
+    assert_eq!(t.get("/admin/libraries").await["unassigned"]["titles"], 1);
+
+    assert_eq!(t.post_ok("/admin/libraries/refresh", json!({})).await["reassigned"], 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn user_crud_and_invites() {
+    let mut t = t!();
+    let admin_tok = t.setup_admin().await;
+    t.seed().await;
+
+    // create
+    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "", "password": "long enough"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "a", "password": "short"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "a", "password": "long enough", "libraries": [999]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "unknown library");
+    let (s, v) = t.call("POST", "/admin/users", Some(json!({"name": "Ann", "password": "ann password", "libraries": [1], "maxRating": "PG-13"}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["libraries"], json!(["1"]));
+    assert_eq!(v["maxRating"], "PG-13");
+    assert_eq!(v["admin"], false);
+    assert_eq!(v["profiles"][0]["name"], "Ann");
+    let ann_id = v["id"].as_str().unwrap().to_owned();
+    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "ann", "password": "ann password"}))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "names are unique ignoring case");
+    let stored: Value = sqlx::query_scalar("SELECT permissions FROM users WHERE name = 'Ann'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(stored, json!({"admin": false, "libraries": [1], "maxRating": "PG-13"}));
+    let ann = t.login("Ann", "ann password").await;
+    assert_eq!(t.send("GET", "/auth/me", None, Some(&ann), &[]).await.1["user"]["admin"], false);
+
+    // edit access, promote, rename
+    let (s, v) = t.call("PATCH", &format!("/admin/users/{ann_id}"), Some(json!({"libraries": null, "name": "Annie"}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["libraries"], Value::Null);
+    assert_eq!(v["name"], "Annie");
+    assert_eq!(v["maxRating"], "PG-13", "untouched fields stay");
+    let (s, v) = t.call("PATCH", &format!("/admin/users/{ann_id}"), Some(json!({"admin": true}))).await;
+    assert_eq!((s, &v["admin"]), (StatusCode::OK, &json!(true)));
+    let (s, _) = t.send("GET", "/admin/dashboard", None, Some(&ann), &[]).await;
+    assert_eq!(s, StatusCode::OK, "permissions are read on every request: promotion is immediate");
+    t.call("PATCH", &format!("/admin/users/{ann_id}"), Some(json!({"admin": false}))).await;
+    let (s, _) = t.send("GET", "/admin/dashboard", None, Some(&ann), &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "and so is demotion");
+
+    // guards
+    let users = t.get("/admin/users").await;
+    let root_id = users["users"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(users["users"][0]["name"], "root");
+    assert_eq!(t.call("PATCH", &format!("/admin/users/{root_id}"), Some(json!({"admin": false}))).await.0, StatusCode::CONFLICT);
+    assert_eq!(t.call("DELETE", &format!("/admin/users/{root_id}"), None).await.0, StatusCode::CONFLICT);
+    assert_eq!(t.call("PATCH", "/admin/users/9999", Some(json!({"name": "x"}))).await.0, StatusCode::NOT_FOUND);
+
+    // password reset
+    assert_eq!(t.call("POST", &format!("/admin/users/{ann_id}/password"), Some(json!({"password": "short"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.call("POST", &format!("/admin/users/{ann_id}/password"), Some(json!({"password": "brand new pass"}))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(t.send("POST", "/auth/login", Some(json!({"username": "Annie", "password": "ann password"})), None, &[]).await.0, StatusCode::UNAUTHORIZED);
+    t.login("Annie", "brand new pass").await;
+
+    // profiles
+    let (s, v) = t.call("POST", &format!("/admin/users/{ann_id}/profiles"), Some(json!({"name": "Kids"}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let kids = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(t.call("POST", &format!("/admin/users/{ann_id}/profiles"), Some(json!({"name": "Kids"}))).await.0, StatusCode::CONFLICT);
+    assert_eq!(t.call("PATCH", &format!("/admin/profiles/{kids}"), Some(json!({"name": "Little ones"}))).await.0, StatusCode::OK);
+    let users = t.get("/admin/users").await;
+    let a = users["users"].as_array().unwrap().iter().find(|u| u["id"] == ann_id.as_str()).unwrap();
+    assert_eq!(a["profiles"].as_array().unwrap().len(), 2);
+    assert_eq!(t.call("DELETE", &format!("/admin/profiles/{kids}"), None).await.0, StatusCode::NO_CONTENT);
+    let first = a["profiles"][0]["id"].as_str().unwrap();
+    assert_eq!(t.call("DELETE", &format!("/admin/profiles/{first}"), None).await.0, StatusCode::CONFLICT, "the last profile stays");
+
+    // invites
+    let (s, _) = t.call("POST", "/admin/invites", Some(json!({"expiresInHours": 0}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t.call("POST", "/admin/invites", Some(json!({"libraries": [42]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, inv) = t.call("POST", "/admin/invites", Some(json!({"expiresInHours": 24, "libraries": [2], "note": "for Sam"}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{inv}");
+    let code = inv["code"].as_str().unwrap().to_owned();
+    assert_eq!(code.len(), 12);
+    assert_eq!(inv["status"], "active");
+    assert_eq!(inv["libraries"], json!(["2"]));
+
+    let (s, v) = t.send("GET", &format!("/auth/invite/{code}"), None, None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["valid"], true);
+    assert_eq!(t.send("GET", "/auth/invite/NOPE", None, None, &[]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "sam", "password": "short"})), None, &[]).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "root", "password": "long enough"})), None, &[]).await.0, StatusCode::CONFLICT);
+    let (s, v) = t.send("POST", &format!("/auth/invite/{}", code.to_lowercase()), Some(json!({"username": "sam", "password": "sam password"})), None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["user"]["name"], "sam");
+    assert_eq!(v["user"]["admin"], false);
+    let sam: Value = sqlx::query_scalar("SELECT permissions FROM users WHERE name = 'sam'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(sam, json!({"admin": false, "libraries": [2]}), "the invite's library access carries over");
+    // one use only
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "sam2", "password": "sam password"})), None, &[]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.get("/admin/invites").await["invites"][0]["status"], "used");
+
+    // expiry
+    let (_, inv2) = t.call("POST", "/admin/invites", Some(json!({}))).await;
+    let code2 = inv2["code"].as_str().unwrap().to_owned();
+    sqlx::query("UPDATE invites SET expires_at = now() - interval '1 minute' WHERE code = $1").bind(&code2).execute(t.cat.pool()).await.unwrap();
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code2}"), Some(json!({"username": "late", "password": "late password"})), None, &[]).await.0, StatusCode::NOT_FOUND);
+    // switched off in settings
+    let (_, inv3) = t.call("POST", "/admin/invites", Some(json!({"maxUses": 5}))).await;
+    let code3 = inv3["code"].as_str().unwrap().to_owned();
+    t.call("PUT", "/admin/settings", Some(json!({"invites_enabled": false}))).await;
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code3}"), Some(json!({"username": "off", "password": "off password"})), None, &[]).await.0, StatusCode::NOT_FOUND);
+    t.call("PUT", "/admin/settings", Some(json!({"invites_enabled": true}))).await;
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code3}"), Some(json!({"username": "on", "password": "on password"})), None, &[]).await.0, StatusCode::OK);
+    assert_eq!(t.call("DELETE", &format!("/admin/invites/{code3}"), None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(t.call("DELETE", &format!("/admin/invites/{code3}"), None).await.0, StatusCode::NOT_FOUND);
+
+    // delete a user: their profiles and watch state go, the admin cannot delete themself
+    let sam_id = t.get("/admin/users").await["users"].as_array().unwrap().iter().find(|u| u["name"] == "sam").unwrap()["id"].as_str().unwrap().to_owned();
+    assert_eq!(t.call("DELETE", &format!("/admin/users/{sam_id}"), None).await.0, StatusCode::NO_CONTENT);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM profiles WHERE name = 'sam'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(left, 0);
+    let _ = admin_tok;
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn library_access_hides_titles_from_the_client_api() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (shows, movies, show, movie) = t.seed().await;
+    t.post_ok("/admin/users", json!({"name": "shows-only", "password": "password one", "libraries": [shows.0]})).await;
+    t.post_ok("/admin/users", json!({"name": "nothing", "password": "password two", "libraries": []})).await;
+    t.post_ok("/admin/users", json!({"name": "everything", "password": "password three", "libraries": null})).await;
+    let only = t.login("shows-only", "password one").await;
+    let none = t.login("nothing", "password two").await;
+    let all = t.login("everything", "password three").await;
+    let root = t.token.clone().unwrap();
+    let get = |tok: &str, path: String| {
+        let t = &t;
+        let tok = tok.to_owned();
+        async move { t.send("GET", &path, None, Some(&tok), &[]).await }
+    };
+    let ids = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap().to_owned()).collect() };
+
+    // libraries
+    assert_eq!(ids(&get(&only, "/libraries".into()).await.1), ["Shows"]);
+    assert_eq!(ids(&get(&none, "/libraries".into()).await.1), Vec::<String>::new());
+    assert_eq!(ids(&get(&all, "/libraries".into()).await.1), ["Shows", "Movies"]);
+    assert_eq!(ids(&get(&root, "/libraries".into()).await.1), ["Shows", "Movies"]);
+
+    // library titles
+    let (s, v) = get(&only, format!("/libraries/{}/titles", shows.0)).await;
+    assert_eq!((s, v["items"][0]["title"].as_str()), (StatusCode::OK, Some("The Office")));
+    assert_eq!(get(&only, format!("/libraries/{}/titles", movies.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&none, format!("/libraries/{}/titles", shows.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&all, format!("/libraries/{}/titles", movies.0)).await.0, StatusCode::OK);
+
+    // detail, children, next
+    assert_eq!(get(&only, format!("/titles/{}", show.0)).await.0, StatusCode::OK);
+    assert_eq!(get(&only, format!("/titles/{}", movie.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&only, format!("/titles/{}/next", movie.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&none, format!("/titles/{}", show.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&only, format!("/titles/{}/children", show.0)).await.0, StatusCode::OK);
+    assert_eq!(get(&none, format!("/titles/{}/children", show.0)).await.0, StatusCode::NOT_FOUND);
+    // an episode inherits its show's library
+    let ep: i64 = sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'episode'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(get(&only, format!("/titles/{ep}")).await.0, StatusCode::OK);
+    assert_eq!(get(&none, format!("/titles/{ep}")).await.0, StatusCode::NOT_FOUND);
+
+    // search
+    let q = |tok: &str, q: &str| {
+        let get = &get;
+        let tok = tok.to_owned();
+        let q = q.to_owned();
+        async move { get(&tok, format!("/search?q={q}")).await.1["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>() }
+    };
+    assert_eq!(q(&all, "The").await.len(), 2);
+    assert_eq!(q(&only, "The").await, ["The Office"]);
+    assert!(q(&none, "The").await.is_empty());
+
+    // home: recently-added rows and continue-watching
+    let rows = |v: &Value| -> Vec<String> { v["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_owned()).collect() };
+    let (_, home_all) = get(&all, "/home".into()).await;
+    assert_eq!(rows(&home_all).len(), 2);
+    let (_, home_only) = get(&only, "/home".into()).await;
+    assert_eq!(rows(&home_only), [format!("recently-added:{}", shows.0)]);
+    assert!(home_only["hero"]["title"] != "The Matrix");
+    let (_, home_none) = get(&none, "/home".into()).await;
+    assert!(rows(&home_none).is_empty());
+    assert!(home_none["hero"].is_null());
+
+    // progress in a hidden title (started while the user had access) does not leak through "continue"
+    let prof: i64 = sqlx::query_scalar("SELECT p.id FROM profiles p JOIN users u ON u.id = p.user_id WHERE u.name = 'shows-only'").fetch_one(t.cat.pool()).await.unwrap();
+    t.cat.set_watch_state(ProfileId(prof), movie, 600_000, false).await.unwrap();
+    let (_, home_only) = get(&only, "/home".into()).await;
+    assert!(!rows(&home_only).contains(&"continue".to_owned()), "{home_only}");
+    assert!(!home_only.to_string().contains("The Matrix"));
+
+    // play, watched
+    let post = |tok: &str, path: String| {
+        let t = &t;
+        let tok = tok.to_owned();
+        async move { t.send("POST", &path, Some(json!({})), Some(&tok), &[]).await }
+    };
+    assert_eq!(post(&only, format!("/titles/{}/play", show.0)).await.0, StatusCode::OK);
+    assert_eq!(post(&only, format!("/titles/{}/play", movie.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&none, format!("/titles/{}/play", show.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&only, format!("/titles/{}/watched", movie.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&all, format!("/titles/{}/play", movie.0)).await.0, StatusCode::OK);
+
+    // an admin flagged account with a library list still sees everything
+    let (s, _) = t.call("PATCH", &format!("/admin/users/{}", t.get("/admin/users").await["users"][1]["id"].as_str().unwrap()), Some(json!({"admin": true, "libraries": [shows.0]}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ids(&get(&only, "/libraries".into()).await.1), ["Shows", "Movies"], "admins see every library");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn settings_round_trip() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let v = t.get("/admin/settings").await;
+    let find = |v: &Value, k: &str| v["settings"].as_array().unwrap().iter().find(|s| s["key"] == k).cloned().unwrap();
+    assert_eq!(find(&v, "server_name")["value"], "Tachyon");
+    assert_eq!(find(&v, "index_workers")["value"], 4);
+    assert_eq!(find(&v, "index_workers")["restart"], true);
+    assert_eq!(find(&v, "server_name")["restart"], false);
+    assert_eq!(v["config"][0]["key"], "listen");
+    assert_eq!(v["remote"]["listen"], "0.0.0.0:8790");
+
+    let (s, r) = t.call("PUT", "/admin/settings", Some(json!({"server_name": "  Joe's Tachyon ", "index_workers": 8, "transcode_hw_accel": "vaapi", "reconcile_hours": 6.5, "transcode_max_sessions": 3}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let mut saved: Vec<&str> = r["saved"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    saved.sort_unstable();
+    assert_eq!(saved, ["index_workers", "reconcile_hours", "server_name", "transcode_hw_accel", "transcode_max_sessions"]);
+    let mut restart: Vec<&str> = r["restartRequired"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    restart.sort_unstable();
+    assert_eq!(restart, ["index_workers", "reconcile_hours"]);
+
+    let v = t.get("/admin/settings").await;
+    assert_eq!(find(&v, "server_name")["value"], "Joe's Tachyon");
+    assert_eq!(find(&v, "index_workers")["value"], 8);
+    assert_eq!(find(&v, "reconcile_hours")["value"], 6.5);
+    assert_eq!(find(&v, "transcode_hw_accel")["value"], "vaapi");
+    assert_eq!(find(&v, "transcode_enabled")["value"], true, "unsaved settings read as their default");
+    assert_eq!(t.get("/admin/dashboard").await["server"]["name"], "Joe's Tachyon");
+    let stored: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'index_workers'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(stored, json!(8));
+    assert_eq!(tachyon_api::admin::setting(&t.cat, "transcode_max_sessions").await, json!(3));
+    assert_eq!(tachyon_api::admin::setting(&t.cat, "transcode_threads").await, json!(0));
+
+    // validation: nothing is saved when any value is bad
+    for bad in [json!({"index_workers": -1}), json!({"index_workers": "many"}), json!({"nope": 1}), json!({"transcode_hw_accel": "magic"}), json!({"server_name": ""}), json!({"public_url": "ftp://x"})] {
+        let (s, v) = t.call("PUT", "/admin/settings", Some(bad.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+    let (s, _) = t.call("PUT", "/admin/settings", Some(json!({"server_name": "Ok", "index_workers": 999}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(find(&t.get("/admin/settings").await, "server_name")["value"], "Joe's Tachyon");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn sources_never_expose_secrets() {
+    let mut t = t!();
+    t.setup_admin().await;
+    t.seed().await;
+    let v = t.get("/admin/sources").await;
+    let text = v.to_string();
+    for secret in ["hunter2", "token=abc", "u:p@", "abc"] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+    let s = &v["sources"][0];
+    assert_eq!(s["name"], "webdav");
+    assert_eq!(s["baseUrl"], "https://dav.example.com/dav");
+    assert_eq!(s["hasAuth"], true);
+    assert_eq!(s["connections"], json!({"inUse": 2, "max": 16}));
+    assert_eq!(s["files"], 2);
+    assert_eq!(s["health"], "unknown");
+    let d = t.get("/admin/dashboard").await;
+    assert!(!d.to_string().contains("hunter2"));
+    assert_eq!(d["indexer"]["queued"], 3);
+    assert_eq!(d["sources"][0]["name"], "webdav");
+
+    // test a source: the probe result is stored as the source's health
+    let r = t.post_ok("/admin/sources/webdav/test", json!({})).await;
+    assert_eq!((r["ok"].as_bool(), r["latencyMs"].as_u64(), r["status"].as_u64()), (Some(true), Some(42), Some(207)));
+    let s = &t.get("/admin/sources").await["sources"][0];
+    assert_eq!((s["health"].as_str(), s["latencyP50Ms"].as_i64()), (Some("healthy"), Some(42)));
+    assert_eq!(t.call("POST", "/admin/sources/nope/test", Some(json!({}))).await.0, StatusCode::NOT_FOUND);
+
+    // sync
+    let r = t.post_ok("/admin/sources/webdav/sync", json!({})).await;
+    assert_eq!(r["jobs"][0]["source"], "webdav");
+    assert_eq!(t.call("POST", "/admin/sources/nope/sync", Some(json!({}))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.post_ok("/admin/sources/sync", json!({})).await["jobs"].as_array().unwrap().len(), 1);
+
+    // tasks
+    assert_eq!(t.get("/admin/tasks").await["tasks"][0]["id"], "reconcile");
+    assert_eq!(t.call("POST", "/admin/tasks/reconcile/run", Some(json!({}))).await.0, StatusCode::ACCEPTED);
+    assert_eq!(t.call("POST", "/admin/tasks/nope/run", Some(json!({}))).await.0, StatusCode::NOT_FOUND);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn now_playing_and_history() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (_, _, show, movie) = t.seed().await;
+    t.post_ok("/admin/users", json!({"name": "viewer", "password": "viewer password"})).await;
+    let viewer = t.login("viewer", "viewer password").await;
+    assert_eq!(t.get("/admin/sessions").await["sessions"].as_array().unwrap().len(), 0);
+
+    let hdr = [("x-tachyon-client", "Tachyon Web"), ("x-forwarded-for", "203.0.113.7, 10.0.0.1")];
+    let (s, play) = t.send("POST", &format!("/titles/{}/play", show.0), Some(json!({})), Some(&viewer), &hdr).await;
+    assert_eq!(s, StatusCode::OK, "{play}");
+    let sid = play["id"].as_str().unwrap().to_owned();
+    let (s, play2) = t.send("POST", &format!("/titles/{}/play", movie.0), Some(json!({})), Some(&viewer), &[("user-agent", "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537 Chrome/126 Safari/537")]).await;
+    assert_eq!(s, StatusCode::OK);
+    let sid2 = play2["id"].as_str().unwrap().to_owned();
+
+    let live = t.get("/admin/sessions").await;
+    let list = live["sessions"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    let a = list.iter().find(|s| s["id"] == sid.as_str()).unwrap();
+    assert_eq!(a["user"], "viewer");
+    assert_eq!(a["profile"], "viewer");
+    assert_eq!(a["client"], "Tachyon Web");
+    assert_eq!(a["ip"], "203.0.113.7", "no peer address in tests, so the forwarded one is used");
+    assert_eq!(a["method"], "direct");
+    assert_eq!(a["state"], "playing");
+    assert_eq!(a["kind"], "episode");
+    assert!(a["title"].as_str().unwrap().starts_with("The Office · S01 E01"), "{a}");
+    assert_eq!(a["durationMs"], 3_600_000);
+    let b = list.iter().find(|s| s["id"] == sid2.as_str()).unwrap();
+    assert_eq!(b["client"], "Chrome on Windows");
+    assert_eq!(b["title"], "The Matrix");
+
+    // progress updates position and paused state; stop removes the session
+    let (s, _) = t.send("POST", &format!("/sessions/{sid}/progress"), Some(json!({"positionMs": 90_000, "paused": true})), Some(&viewer), &[]).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let live = t.get("/admin/sessions").await;
+    let a = live["sessions"].as_array().unwrap().iter().find(|s| s["id"] == sid.as_str()).unwrap().clone();
+    assert_eq!((a["positionMs"].as_i64(), a["state"].as_str()), (Some(90_000), Some("paused")));
+    let (s, _) = t.send("POST", &format!("/sessions/{sid2}/stop"), Some(json!({"positionMs": 1_200_000})), Some(&viewer), &[]).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(t.get("/admin/sessions").await["sessions"].as_array().unwrap().len(), 1);
+
+    // the pipeline can say how it delivers a session
+    let state = ApiState::new(t.cat.clone(), Tokens::new(b"x".to_vec(), 1), Arc::new(Hooks));
+    state.set_session_method("nope", "transcode").await; // unknown session: ignored
+
+    // history
+    let h = t.get("/admin/activity/history").await;
+    let items = h["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["title"], "The Matrix", "newest first");
+    assert_eq!(items[0]["positionMs"], 1_200_000);
+    assert_eq!(items[0]["client"], "Chrome on Windows");
+    assert_eq!(items[1]["group"], "The Office");
+    assert_eq!(items[1]["positionMs"], 90_000);
+    assert_eq!(items[1]["ip"], "203.0.113.7");
+    assert_eq!(t.get("/admin/activity/history?q=matrix").await["items"].as_array().unwrap().len(), 1);
+    assert_eq!(t.get("/admin/activity/history?user=nobody").await["items"].as_array().unwrap().len(), 0);
+    assert_eq!(t.get("/admin/activity/history?limit=1").await["nextCursor"], "1");
+    assert!(t.get("/admin/activity/history?limit=1&cursor=1").await["nextCursor"].is_null());
+
+    // stats
+    let s = t.get("/admin/activity/stats?days=7").await;
+    assert_eq!(s["perDay"].as_array().unwrap().len(), 7);
+    assert_eq!(s["perDay"][6]["plays"], 2);
+    assert_eq!(s["totals"]["plays"], 2);
+    assert_eq!(s["totals"]["users"], 1);
+    assert_eq!(s["perUser"][0]["user"], "viewer");
+    assert_eq!(s["perUser"][0]["plays"], 2);
+    let top: Vec<&str> = s["topTitles"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert!(top.contains(&"The Office") && top.contains(&"The Matrix"));
+    assert_eq!(s["byMethod"][0]["method"], "direct");
+    assert_eq!(s["byMethod"][0]["plays"], 2);
+
+    // the dashboard carries both
+    let d = t.get("/admin/dashboard").await;
+    assert_eq!(d["nowPlaying"].as_array().unwrap().len(), 1);
+    assert_eq!(d["recentPlays"].as_array().unwrap().len(), 2);
+    assert_eq!(d["recentAdditions"].as_array().unwrap().len(), 2);
+    assert_eq!(d["totals"]["files"], 2);
+    assert_eq!(d["libraries"][0]["name"], "Shows");
+    assert!(d["system"]["cpus"].as_u64().unwrap() >= 1);
+    assert!(d["server"]["uptimeSecs"].is_u64());
+    // deleting the user keeps the history
+    let vid = t.get("/admin/users").await["users"][1]["id"].as_str().unwrap().to_owned();
+    t.call("DELETE", &format!("/admin/users/{vid}"), None).await;
+    let h = t.get("/admin/activity/history").await;
+    assert_eq!(h["items"].as_array().unwrap().len(), 2);
+    assert_eq!(h["items"][0]["user"], "viewer");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn logs_filter_and_stream() {
+    let mut t = t!();
+    let tok = t.setup_admin().await;
+    let tag = format!("logs-test-{}", std::process::id());
+    let buf = LogBuffer::global();
+    buf.push(Level::Debug, "tachyon::indexer", format!("{tag} debug line"));
+    buf.push(Level::Info, "tachyon::indexer", format!("{tag} info line"));
+    buf.push(Level::Error, "tachyon::api", format!("{tag} error line"));
+
+    let v = t.get(&format!("/admin/logs?q={tag}")).await;
+    assert_eq!(v["lines"].as_array().unwrap().len(), 3);
+    assert_eq!(v["capacity"], 5000);
+    assert_eq!(v["lines"][2]["level"], "ERROR");
+    assert_eq!(v["lines"][0]["target"], "tachyon::indexer");
+    let v = t.get(&format!("/admin/logs?q={tag}&level=info")).await;
+    assert_eq!(v["lines"].as_array().unwrap().len(), 2);
+    let first = v["lines"][0]["seq"].as_u64().unwrap();
+    let v = t.get(&format!("/admin/logs?q={tag}&after={first}")).await;
+    assert_eq!(v["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(t.call("GET", "/admin/logs?level=loud", None).await.0, StatusCode::BAD_REQUEST);
+
+    // SSE: authenticated with ?token=, backlog first, then new lines
+    let req = Request::builder().uri(format!("/api/v1/admin/logs/stream?token={tok}&q={tag}&level=info&limit=10")).body(Body::empty()).unwrap();
+    let res = t.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers()["content-type"].to_str().unwrap().starts_with("text/event-stream"));
+    let mut body = res.into_body();
+    let mut got = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut pushed = false;
+    while tokio::time::Instant::now() < deadline && !got.contains("live line") {
+        if got.contains("error line") && !pushed {
+            buf.push(Level::Warn, "tachyon::probe", format!("{tag} live line"));
+            pushed = true;
+        }
+        if let Ok(Some(Ok(frame))) = tokio::time::timeout(std::time::Duration::from_millis(500), body.frame()).await {
+            if let Ok(d) = frame.into_data() {
+                got.push_str(&String::from_utf8_lossy(&d));
+            }
+        }
+    }
+    assert!(got.contains("info line") && got.contains("error line"), "backlog: {got}");
+    assert!(!got.contains("debug line"), "the level filter applies to the stream: {got}");
+    assert!(got.contains("live line"), "live: {got}");
+    assert!(got.contains("event: log"));
+    t.finish().await;
+}

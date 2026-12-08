@@ -1,0 +1,37 @@
+import { lazy } from 'react';
+import { Route, Routes } from 'react-router-dom';
+import AdminLayout from './AdminLayout';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const NowPlaying = lazy(() => import('./pages/NowPlaying'));
+const Activity = lazy(() => import('./pages/Activity'));
+const Libraries = lazy(() => import('./pages/Libraries'));
+const Sources = lazy(() => import('./pages/Sources'));
+const Users = lazy(() => import('./pages/Users'));
+const Playback = lazy(() => import('./pages/Playback'));
+const Tasks = lazy(() => import('./pages/Tasks'));
+const Logs = lazy(() => import('./pages/Logs'));
+const Settings = lazy(() => import('./pages/Settings'));
+const About = lazy(() => import('./pages/About'));
+
+/** Mounted at /admin/* (lazily: none of this ships to people who never open the admin panel). */
+export default function AdminRoutes() {
+  return (
+    <Routes>
+      <Route element={<AdminLayout />}>
+        <Route index element={<Dashboard />} />
+        <Route path="now-playing" element={<NowPlaying />} />
+        <Route path="activity" element={<Activity />} />
+        <Route path="libraries" element={<Libraries />} />
+        <Route path="sources" element={<Sources />} />
+        <Route path="users" element={<Users />} />
+        <Route path="playback" element={<Playback />} />
+        <Route path="tasks" element={<Tasks />} />
+        <Route path="logs" element={<Logs />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="about" element={<About />} />
+        <Route path="*" element={<Dashboard />} />
+      </Route>
+    </Routes>
+  );
+}

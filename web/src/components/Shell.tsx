@@ -31,6 +31,7 @@ function AccountMenu() {
       items={[
         { key: 'profiles', label: 'Switch profile', href: '/profiles' },
         { key: 'settings', label: 'Settings', href: '/settings' },
+        ...(user?.admin ? [{ key: 'admin', label: 'Server admin', href: '/admin' }] : []),
         { key: 'out', label: 'Sign out', onSelect: logout },
       ]}
       button={({ props }) => (

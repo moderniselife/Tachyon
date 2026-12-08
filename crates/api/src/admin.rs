@@ -1,0 +1,1410 @@
+//! The admin API: everything under `/api/v1/admin/*` (admin accounts only), plus the public
+//! invite sign-up routes. See "Admin" in `docs/api.md`.
+//!
+//! The server supplies [`AdminHooks`] for what only it knows (indexer, sources, background tasks).
+//! Everything else is read from the catalog.
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{ConnectInfo, FromRef, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use tachyon_catalog::Catalog;
+
+use crate::admin_queries as aq;
+use crate::dto::{Card, Credentials, LoginResponse, PlaySession};
+use crate::logbuf::{Level, LogBuffer, LogFilter};
+use crate::{ApiError, ApiState, Authed};
+
+// ---- hooks --------------------------------------------------------------------------------
+
+/// A configured source as the server knows it. Never carries credentials.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceInfo {
+    pub kind: String,
+    /// The URL with any user info and query string removed.
+    pub base_url: Option<String>,
+    pub root: Option<String>,
+    /// Whether the config carries credentials (the credentials themselves are never exposed).
+    pub has_auth: bool,
+    pub max_connections: usize,
+    pub connections_in_use: usize,
+    pub start_chunk_seconds: Option<f64>,
+}
+
+/// Result of probing a source live.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeResult {
+    pub ok: bool,
+    /// "healthy", "degraded" or "down".
+    pub health: String,
+    pub status: Option<u16>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+    pub method: String,
+    pub checked_at: DateTime<Utc>,
+}
+
+/// One re-sync of one source.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncJob {
+    pub id: u64,
+    pub source: String,
+    /// "queued", "running", "done" or "failed".
+    pub state: String,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    /// Files seen so far by the walk.
+    pub scanned: u64,
+    pub stats: Option<Value>,
+    pub error: Option<String>,
+}
+
+/// A background task as shown in "Scheduled tasks".
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// "interval", "continuous" or "manual".
+    pub schedule: String,
+    pub interval_secs: Option<u64>,
+    pub last_run: Option<DateTime<Utc>>,
+    pub last_duration_ms: Option<u64>,
+    pub last_result: Option<String>,
+    pub next_run: Option<DateTime<Utc>>,
+    /// "idle", "running" or "disabled".
+    pub state: String,
+    pub runnable: bool,
+}
+
+/// One config-file setting, read only.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigEntry {
+    pub key: String,
+    pub value: Value,
+    pub note: String,
+}
+
+/// What the admin API needs from the running server. Every method has a harmless default.
+#[async_trait::async_trait]
+pub trait AdminHooks: Send + Sync + 'static {
+    /// The index cache directory (its disk usage is shown on the dashboard).
+    fn cache_dir(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Address the server listens on.
+    fn listen(&self) -> Option<String> {
+        None
+    }
+    /// The priority indexer's counters (`/indexer`).
+    fn indexer_stats(&self) -> Option<Value> {
+        None
+    }
+    fn source_info(&self, _name: &str) -> Option<SourceInfo> {
+        None
+    }
+    /// Probe a source now (HEAD/PROPFIND the root, or stat the folder). `None` if unknown here.
+    async fn probe_source(&self, _name: &str) -> Option<ProbeResult> {
+        None
+    }
+    /// Start re-syncing sources in the background (`None` = all). Returns the jobs created.
+    fn start_sync(&self, _sources: Option<Vec<String>>) -> Result<Vec<SyncJob>, String> {
+        Err("re-sync is not available on this server".into())
+    }
+    fn sync_jobs(&self) -> Vec<SyncJob> {
+        Vec::new()
+    }
+    /// Reload library rules after an edit.
+    async fn reload_libraries(&self) {}
+    /// Reload rules and re-assign existing titles to libraries by them. Returns a summary.
+    async fn refresh_libraries(&self) -> Result<Value, String> {
+        Ok(json!({ "reassigned": 0 }))
+    }
+    fn tasks(&self) -> Vec<TaskInfo> {
+        Vec::new()
+    }
+    fn run_task(&self, _id: &str) -> Result<(), String> {
+        Err("unknown task".into())
+    }
+    /// Config-file settings (secrets already redacted). All of them need a restart to change.
+    fn config_info(&self) -> Vec<ConfigEntry> {
+        Vec::new()
+    }
+    /// A runtime setting was saved.
+    fn setting_changed(&self, _key: &str, _value: &Value) {}
+}
+
+struct NoAdmin;
+impl AdminHooks for NoAdmin {}
+
+pub(crate) struct AdminState {
+    pub hooks: Arc<dyn AdminHooks>,
+    pub started: Instant,
+    pub started_at: DateTime<Utc>,
+    cache: Mutex<Option<(Instant, Value)>>,
+}
+
+impl AdminState {
+    pub(crate) fn new(hooks: Arc<dyn AdminHooks>) -> Self {
+        Self { hooks, started: Instant::now(), started_at: Utc::now(), cache: Mutex::new(None) }
+    }
+    pub(crate) fn none() -> Self {
+        Self::new(Arc::new(NoAdmin))
+    }
+}
+
+// ---- permissions --------------------------------------------------------------------------
+
+pub fn is_admin(perms: &Value) -> bool {
+    perms.get("admin").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Libraries a user may see: `None` = all. Admins always see everything.
+pub fn allowed_libraries(perms: &Value) -> Option<Vec<i64>> {
+    if is_admin(perms) {
+        return None;
+    }
+    match perms.get("libraries") {
+        Some(Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).collect()),
+        _ => None,
+    }
+}
+
+pub fn permissions_json(admin: bool, libraries: Option<&[i64]>, max_rating: Option<&str>) -> Value {
+    let mut m = Map::new();
+    m.insert("admin".into(), json!(admin));
+    m.insert("libraries".into(), libraries.map(|l| json!(l)).unwrap_or(Value::Null));
+    if let Some(r) = max_rating.filter(|r| !r.is_empty()) {
+        m.insert("maxRating".into(), json!(r));
+    }
+    Value::Object(m)
+}
+
+/// A caller with a valid token whose account is an admin; everyone else gets 403.
+pub struct AdminAuthed(pub Authed);
+
+#[axum::async_trait]
+impl<S> FromRequestParts<S> for AdminAuthed
+where
+    ApiState: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let a = Authed::from_request_parts(parts, state).await?;
+        let st = ApiState::from_ref(state);
+        match aq::permissions_of(st.catalog.pool(), a.user).await? {
+            Some(p) if is_admin(&p) => Ok(AdminAuthed(a)),
+            Some(_) => Err(ApiError::forbidden("admin access required")),
+            None => Err(ApiError::unauthorized("user no longer exists")),
+        }
+    }
+}
+
+// ---- who is calling -----------------------------------------------------------------------
+
+/// The client name and address of a request, for "now playing" and history.
+#[derive(Debug, Clone, Default)]
+pub struct ClientInfo {
+    pub client: String,
+    pub ip: Option<String>,
+}
+
+#[axum::async_trait]
+impl<S: Send + Sync> FromRequestParts<S> for ClientInfo {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        let h = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty());
+        let client = match h("x-tachyon-client") {
+            Some(c) => c.chars().take(64).collect(),
+            None => friendly_client(h("user-agent").unwrap_or("")),
+        };
+        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+        // Behind a reverse proxy the peer is the proxy; believe the forwarded address then.
+        let behind_proxy = peer.is_none_or(|p| p.is_loopback());
+        let forwarded = h("x-forwarded-for").and_then(|v| v.split(',').next()).or_else(|| h("x-real-ip")).map(|s| s.trim().to_owned());
+        let ip = if behind_proxy { forwarded.or_else(|| peer.map(|p| p.to_string())) } else { peer.map(|p| p.to_string()) };
+        Ok(ClientInfo { client, ip })
+    }
+}
+
+/// "Chrome on Windows" from a User-Agent; app UAs ("Infuse/7.1 ...") keep their app name.
+pub fn friendly_client(ua: &str) -> String {
+    if ua.is_empty() {
+        return "Unknown".into();
+    }
+    let apps = ["Infuse", "Swiftfin", "Findroid", "Jellyfin", "Moonfin", "VLC", "Kodi", "Plex", "ExoPlayer", "okhttp", "curl"];
+    if let Some(a) = apps.iter().find(|a| ua.contains(**a)) {
+        return (*a).to_owned();
+    }
+    let browser = if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("OPR/") {
+        "Opera"
+    } else if ua.contains("Firefox/") {
+        "Firefox"
+    } else if ua.contains("Chrome/") || ua.contains("CriOS/") {
+        "Chrome"
+    } else if ua.contains("Safari/") {
+        "Safari"
+    } else {
+        return ua.split(['/', ' ']).next().unwrap_or("Unknown").chars().take(32).collect();
+    };
+    let os = if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("iPhone") || ua.contains("iPad") {
+        "iOS"
+    } else if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("Mac OS X") || ua.contains("Macintosh") {
+        "macOS"
+    } else if ua.contains("CrOS") {
+        "ChromeOS"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        ""
+    };
+    if os.is_empty() { browser.into() } else { format!("{browser} on {os}") }
+}
+
+// ---- live sessions ------------------------------------------------------------------------
+
+/// What the server knows about an open playback session beyond what progress needs.
+#[derive(Debug, Clone)]
+pub(crate) struct LiveMeta {
+    pub user: i64,
+    pub user_name: String,
+    pub profile_name: String,
+    pub title_name: String,
+    pub group_name: String,
+    pub kind: String,
+    pub started_at: DateTime<Utc>,
+    pub position_ms: i64,
+    pub paused: bool,
+    pub method: String,
+    pub client: String,
+    pub ip: Option<String>,
+    pub bitrate_kbps: Option<i64>,
+    pub source_label: String,
+    pub history: Option<i64>,
+}
+
+fn display_names(card: &Card) -> (String, String, &'static str) {
+    match card {
+        Card::Episode(e) => {
+            let name = if e.code.is_empty() { format!("{} · {}", e.show_title, e.card.title) } else { format!("{} · {} · {}", e.show_title, e.code, e.card.title) };
+            (name, e.show_title.clone(), "episode")
+        }
+        Card::Title(t) => (t.title.clone(), t.title.clone(), "movie"),
+    }
+}
+
+/// Called when a play starts: records history and builds the live entry. Never fails playback.
+pub(crate) async fn session_started(state: &ApiState, a: &Authed, ci: &ClientInfo, session_id: &str, title: i64, play: &PlaySession) -> LiveMeta {
+    let (title_name, group_name, kind) = display_names(&play.title);
+    let method = "direct";
+    let start = aq::PlayStart {
+        session_id,
+        user: a.user,
+        profile: a.profile.0,
+        title,
+        title_name: &title_name,
+        group_name: &group_name,
+        kind,
+        duration_ms: play.duration_ms,
+        client: &ci.client,
+        ip: ci.ip.as_deref(),
+        method,
+    };
+    let (history, user_name, profile_name) = match aq::history_start(state.catalog.pool(), &start).await {
+        Ok((h, u, p)) => (Some(h), u, p),
+        Err(e) => {
+            tracing::warn!("play history: {}", e.message);
+            (None, String::new(), String::new())
+        }
+    };
+    LiveMeta {
+        user: a.user,
+        user_name,
+        profile_name,
+        title_name,
+        group_name,
+        kind: kind.into(),
+        started_at: Utc::now(),
+        position_ms: play.start_ms,
+        paused: false,
+        method: method.into(),
+        client: ci.client.clone(),
+        ip: ci.ip.clone(),
+        bitrate_kbps: play.video.as_ref().and_then(|v| v.bitrate_kbps),
+        source_label: play.source_label.clone(),
+        history,
+    }
+}
+
+/// Progress or stop of a session: keeps history in step. Never fails playback.
+pub(crate) async fn session_progress(state: &ApiState, history: Option<i64>, position_ms: i64) {
+    if let Some(h) = history {
+        if let Err(e) = aq::history_progress(state.catalog.pool(), h, position_ms).await {
+            tracing::warn!("play history: {}", e.message);
+        }
+    }
+}
+
+impl ApiState {
+    /// Set how a session is delivered ("direct", "remux" or "transcode"), for "now playing" and
+    /// history. For the playback pipeline to call once it knows.
+    pub async fn set_session_method(&self, session_id: &str, method: &str) {
+        let history = {
+            let mut s = self.sessions.lock().expect("sessions lock");
+            s.get_mut(session_id).map(|s| {
+                s.meta.method = method.to_owned();
+                s.meta.history
+            })
+        };
+        if let Some(Some(h)) = history {
+            let _ = aq::history_method(self.catalog.pool(), h, method).await;
+        }
+    }
+
+    /// Sessions seen in the last two and a half minutes.
+    pub(crate) fn live_sessions(&self) -> Vec<Value> {
+        let s = self.sessions.lock().expect("sessions lock");
+        let mut out: Vec<(DateTime<Utc>, Value)> = s
+            .iter()
+            .filter(|(_, s)| s.last_seen.elapsed() < Duration::from_secs(150))
+            .map(|(id, s)| {
+                let m = &s.meta;
+                (
+                    m.started_at,
+                    json!({
+                        "id": id,
+                        "user": m.user_name,
+                        "userId": m.user.to_string(),
+                        "profile": m.profile_name,
+                        "title": m.title_name,
+                        "group": m.group_name,
+                        "kind": m.kind,
+                        "titleId": s.title.0.to_string(),
+                        "state": if m.paused { "paused" } else { "playing" },
+                        "method": m.method,
+                        "positionMs": m.position_ms,
+                        "durationMs": s.duration_ms,
+                        "bitrateKbps": m.bitrate_kbps,
+                        "client": m.client,
+                        "ip": m.ip,
+                        "startedAt": m.started_at,
+                        "lastSeenSecs": s.last_seen.elapsed().as_secs(),
+                        "sourceLabel": m.source_label,
+                    }),
+                )
+            })
+            .collect();
+        out.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+        out.into_iter().map(|(_, v)| v).collect()
+    }
+}
+
+// ---- settings schema ----------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Ty {
+    String,
+    Bool,
+    Int,
+    Number,
+    Select,
+}
+
+struct Def {
+    key: &'static str,
+    label: &'static str,
+    group: &'static str,
+    ty: Ty,
+    default: Value,
+    restart: bool,
+    description: &'static str,
+    min: Option<f64>,
+    max: Option<f64>,
+    options: &'static [&'static str],
+}
+
+fn defs() -> Vec<Def> {
+    let d = |key, label, group, ty, default: Value, restart, description| Def { key, label, group, ty, default, restart, description, min: None, max: None, options: &[] };
+    vec![
+        d("server_name", "Server name", "general", Ty::String, json!("Tachyon"), false, "Shown in clients and on the dashboard."),
+        Def { min: Some(0.0), max: Some(32.0), ..d("index_workers", "Index workers", "general", Ty::Int, json!(4), true, "Open indexes built at once (0 turns the priority indexer off). Applied at the next start.") },
+        Def { min: Some(0.0), max: Some(720.0), ..d("reconcile_hours", "Re-sync every (hours)", "general", Ty::Number, json!(12), true, "Hours between full re-syncs of every source (0 = off). Applied at the next start.") },
+        d("invites_enabled", "Allow invite sign-ups", "general", Ty::Bool, json!(true), false, "When off, invite links stop working until it is turned back on."),
+        d("transcode_enabled", "Allow transcoding", "playback", Ty::Bool, json!(true), false, "When off, clients that cannot direct play or remux get an error instead."),
+        Def { min: Some(0.0), max: Some(64.0), ..d("transcode_max_sessions", "Simultaneous transcodes", "playback", Ty::Int, json!(2), false, "Most video transcodes running at once (0 = none).") },
+        Def { min: Some(0.0), max: Some(200_000.0), ..d("transcode_max_bitrate_kbps", "Maximum transcode bitrate (kbps)", "playback", Ty::Int, json!(20_000), false, "Cap for transcoded video (0 = no cap).") },
+        Def {
+            options: &["auto", "none", "nvenc", "vaapi", "qsv"],
+            ..d("transcode_hw_accel", "Hardware acceleration", "playback", Ty::Select, json!("auto"), false, "Encoder to prefer; auto picks what ffmpeg finds.")
+        },
+        Def { min: Some(0.0), max: Some(64.0), ..d("transcode_threads", "Software encoder threads", "playback", Ty::Int, json!(0), false, "Threads for software encodes (0 = let ffmpeg decide).") },
+        d("remote_access_enabled", "Remote access", "remote", Ty::Bool, json!(false), false, "Record that the server is reachable from outside your network."),
+        d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
+    ]
+}
+
+fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
+    match d.ty {
+        Ty::String => {
+            let s = v.as_str().ok_or("must be text")?.trim();
+            if s.chars().count() > 200 {
+                return Err("must be at most 200 characters".into());
+            }
+            if d.key == "server_name" && s.is_empty() {
+                return Err("must not be empty".into());
+            }
+            if d.key == "public_url" && !s.is_empty() && !(s.starts_with("http://") || s.starts_with("https://")) {
+                return Err("must start with http:// or https://".into());
+            }
+            Ok(json!(s))
+        }
+        Ty::Bool => v.as_bool().map(Value::Bool).ok_or_else(|| "must be true or false".into()),
+        Ty::Int | Ty::Number => {
+            let n = v.as_f64().ok_or("must be a number")?;
+            if !n.is_finite() {
+                return Err("must be a number".into());
+            }
+            if d.ty == Ty::Int && n.fract() != 0.0 {
+                return Err("must be a whole number".into());
+            }
+            if d.min.is_some_and(|m| n < m) || d.max.is_some_and(|m| n > m) {
+                return Err(format!("must be between {} and {}", d.min.unwrap_or(f64::MIN), d.max.unwrap_or(f64::MAX)));
+            }
+            Ok(if d.ty == Ty::Int { json!(n as i64) } else { json!(n) })
+        }
+        Ty::Select => {
+            let s = v.as_str().ok_or("must be text")?;
+            if d.options.contains(&s) { Ok(json!(s)) } else { Err(format!("must be one of {}", d.options.join(", "))) }
+        }
+    }
+}
+
+/// A runtime setting from the `settings` table, if it has been saved.
+pub async fn saved_setting(catalog: &Catalog, key: &str) -> Option<Value> {
+    sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(key).fetch_optional(catalog.pool()).await.ok().flatten()
+}
+
+/// A runtime setting, falling back to its default.
+pub async fn setting(catalog: &Catalog, key: &str) -> Value {
+    match saved_setting(catalog, key).await {
+        Some(v) => v,
+        None => defs().into_iter().find(|d| d.key == key).map(|d| d.default).unwrap_or(Value::Null),
+    }
+}
+
+// ---- router -------------------------------------------------------------------------------
+
+pub fn router() -> Router<ApiState> {
+    Router::new()
+        .route("/dashboard", get(dashboard))
+        .route("/sessions", get(sessions))
+        .route("/activity/history", get(history))
+        .route("/activity/stats", get(stats))
+        .route("/libraries", get(libraries).post(create_library))
+        .route("/libraries/refresh", post(refresh_libraries))
+        .route("/libraries/:id", axum::routing::put(update_library).delete(delete_library))
+        .route("/sources", get(sources))
+        .route("/sources/sync", post(sync_sources))
+        .route("/sources/:name/test", post(test_source))
+        .route("/sources/:name/sync", post(sync_one))
+        .route("/sync", get(sync_jobs))
+        .route("/users", get(users).post(create_user))
+        .route("/users/:id", axum::routing::patch(update_user).delete(delete_user))
+        .route("/users/:id/password", post(reset_password))
+        .route("/users/:id/profiles", post(create_profile))
+        .route("/profiles/:id", axum::routing::patch(rename_profile).delete(delete_profile))
+        .route("/invites", get(invites).post(create_invite))
+        .route("/invites/:code", delete(delete_invite))
+        .route("/settings", get(get_settings).put(put_settings))
+        .route("/tasks", get(tasks))
+        .route("/tasks/:id/run", post(run_task))
+        .route("/logs", get(logs))
+        .route("/logs/stream", get(log_stream))
+        .route("/about", get(about))
+}
+
+/// The public invite routes, mounted at `/auth/invite/:code` by the main router.
+pub fn invite_router() -> Router<ApiState> {
+    Router::new().route("/auth/invite/:code", get(invite_info).post(invite_signup))
+}
+
+fn parse_id(s: &str, what: &'static str) -> Result<i64, ApiError> {
+    s.parse().map_err(|_| ApiError::not_found(what))
+}
+
+// ---- dashboard ----------------------------------------------------------------------------
+
+async fn library_summary(st: &ApiState) -> Result<Value, ApiError> {
+    if let Some((at, v)) = st.admin.cache.lock().expect("admin cache").as_ref() {
+        if at.elapsed() < Duration::from_secs(20) {
+            return Ok(v.clone());
+        }
+    }
+    let pool = st.catalog.pool();
+    let libs = aq::libraries(pool).await?;
+    let stats = aq::library_stats(pool).await?;
+    let of = |id: Option<i64>| stats.iter().find(|s| s.0 == id).map(|s| (s.1, s.2, s.3)).unwrap_or((0, 0, 0));
+    let rows: Vec<Value> = libs
+        .iter()
+        .map(|l| {
+            let (t, f, b) = of(Some(l.id));
+            json!({ "id": l.id.to_string(), "name": l.name, "kind": l.kind, "titles": t, "files": f, "bytes": b })
+        })
+        .collect();
+    let (ut, uf, ub) = of(None);
+    let v = json!({
+        "libraries": rows,
+        "unassigned": { "titles": ut, "files": uf, "bytes": ub },
+        "totals": { "titles": stats.iter().map(|s| s.1).sum::<i64>(), "files": stats.iter().map(|s| s.2).sum::<i64>(), "bytes": stats.iter().map(|s| s.3).sum::<i64>() },
+    });
+    *st.admin.cache.lock().expect("admin cache") = Some((Instant::now(), v.clone()));
+    Ok(v)
+}
+
+async fn source_rows(st: &ApiState) -> Result<Vec<Value>, ApiError> {
+    let rows = aq::sources(st.catalog.pool()).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let info = st.admin.hooks.source_info(&r.name);
+            let in_use = info.as_ref().map(|i| json!({ "inUse": i.connections_in_use, "max": i.max_connections }));
+            // Only a whitelist of the stored config: it is a catalog row, but never trust it with secrets.
+            let base_url = info.as_ref().and_then(|i| i.base_url.clone()).or_else(|| r.config.get("base_url").and_then(Value::as_str).map(redact_url));
+            let root = info.as_ref().and_then(|i| i.root.clone()).or_else(|| r.config.get("root").and_then(Value::as_str).map(str::to_owned));
+            json!({
+                "id": r.id.to_string(), "name": r.name, "kind": r.kind, "health": r.health,
+                "latencyP50Ms": r.p50, "latencyP95Ms": r.p95, "checkedAt": r.updated_at,
+                "files": r.files, "bytes": r.bytes,
+                "baseUrl": base_url, "root": root,
+                "hasAuth": info.as_ref().map(|i| i.has_auth).unwrap_or(false),
+                "maxConnections": info.as_ref().map(|i| i.max_connections),
+                "startChunkSeconds": info.as_ref().and_then(|i| i.start_chunk_seconds),
+                "connections": in_use,
+            })
+        })
+        .collect())
+}
+
+/// A URL without user info, query or fragment (they may carry credentials or tokens).
+pub fn redact_url(u: &str) -> String {
+    let (scheme, rest) = u.split_once("://").map(|(s, r)| (format!("{s}://"), r)).unwrap_or((String::new(), u));
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let rest = match rest.split_once('/') {
+        Some((host, path)) => format!("{}/{}", host.rsplit('@').next().unwrap_or(host), path),
+        None => rest.rsplit('@').next().unwrap_or(rest).to_owned(),
+    };
+    format!("{scheme}{rest}")
+}
+
+async fn dashboard(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let pool = st.catalog.pool();
+    let cache_dir = st.admin.hooks.cache_dir();
+    let cd = cache_dir.clone();
+    let system = tokio::task::spawn_blocking(move || crate::sysinfo::read(cd.as_deref())).await.map_err(|e| ApiError::internal(&e.to_string()))?;
+    let libs = library_summary(&st).await?;
+    let (cache_entries, cache_bytes) = aq::cache_totals(pool).await?;
+    let sessions = st.live_sessions();
+    let server_name = setting(&st.catalog, "server_name").await;
+    let recent_plays: Vec<Value> = aq::history(pool, "", None, 8, 0).await?.iter().map(history_json).collect();
+    Ok(Json(json!({
+        "server": {
+            "name": server_name,
+            "version": env!("CARGO_PKG_VERSION"),
+            "uptimeSecs": st.admin.started.elapsed().as_secs(),
+            "startedAt": st.admin.started_at,
+            "listen": st.admin.hooks.listen(),
+        },
+        "system": system,
+        "cache": { "entries": cache_entries, "bytes": cache_bytes, "dir": cache_dir.map(|p| p.display().to_string()) },
+        "libraries": libs["libraries"],
+        "unassigned": libs["unassigned"],
+        "totals": libs["totals"],
+        "indexer": st.admin.hooks.indexer_stats(),
+        "sources": source_rows(&st).await?,
+        "nowPlaying": sessions,
+        "recentPlays": recent_plays,
+        "recentAdditions": aq::recent_additions(pool, 10).await?,
+    })))
+}
+
+async fn sessions(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+    Json(json!({ "sessions": st.live_sessions() }))
+}
+
+// ---- activity -----------------------------------------------------------------------------
+
+fn history_json(h: &aq::HistoryRow) -> Value {
+    json!({
+        "id": h.id.to_string(), "user": h.user, "profile": h.profile, "title": h.title, "group": h.group, "kind": h.kind,
+        "startedAt": h.started_at, "endedAt": h.ended_at, "positionMs": h.position_ms, "durationMs": h.duration_ms,
+        "watchedSecs": h.ended_at.map(|e| (e - h.started_at).num_seconds().max(0)),
+        "client": h.client, "ip": h.ip, "method": h.method,
+    })
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    q: Option<String>,
+    user: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+async fn history(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<HistoryQuery>) -> Result<Json<Value>, ApiError> {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let offset: i64 = match q.cursor.as_deref() {
+        None | Some("") => 0,
+        Some(c) => c.parse().map_err(|_| ApiError::bad_request("bad cursor"))?,
+    };
+    let mut rows = aq::history(st.catalog.pool(), q.q.as_deref().unwrap_or("").trim(), q.user.as_deref().filter(|u| !u.is_empty()), limit + 1, offset).await?;
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    Ok(Json(json!({ "items": rows.iter().map(history_json).collect::<Vec<_>>(), "nextCursor": more.then(|| (offset + limit).to_string()) })))
+}
+
+#[derive(Deserialize)]
+struct StatsQuery {
+    days: Option<i32>,
+}
+
+async fn stats(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<StatsQuery>) -> Result<Json<Value>, ApiError> {
+    let days = q.days.unwrap_or(30).clamp(1, 365);
+    let s = aq::stats(st.catalog.pool(), days).await?;
+    // One entry per day, zero-filled.
+    let today = Utc::now().date_naive();
+    let per_day: Vec<Value> = (0..days)
+        .rev()
+        .map(|i| {
+            let d = today - chrono::Duration::days(i as i64);
+            let (plays, minutes) = s.per_day.iter().find(|x| x.0 == d).map(|x| (x.1, x.2)).unwrap_or((0, 0.0));
+            json!({ "day": d.to_string(), "plays": plays, "minutes": minutes.round() })
+        })
+        .collect();
+    Ok(Json(json!({
+        "days": days,
+        "totals": { "plays": s.plays, "minutes": s.minutes.round(), "users": s.users },
+        "perDay": per_day,
+        "topTitles": s.top_titles.iter().map(|t| json!({ "title": t.0, "kind": t.1, "plays": t.2, "users": t.3 })).collect::<Vec<_>>(),
+        "perUser": s.per_user.iter().map(|u| json!({ "user": u.0, "plays": u.1, "minutes": u.2.round(), "lastPlayed": u.3 })).collect::<Vec<_>>(),
+        "byClient": s.by_client.iter().map(|c| json!({ "client": c.0, "plays": c.1 })).collect::<Vec<_>>(),
+        "byMethod": s.by_method.iter().map(|c| json!({ "method": c.0, "plays": c.1 })).collect::<Vec<_>>(),
+    })))
+}
+
+// ---- libraries ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RuleIn {
+    sources: Vec<String>,
+    path_prefixes: Vec<String>,
+    exclude_prefixes: Vec<String>,
+    all: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct LibraryIn {
+    name: String,
+    kind: String,
+    #[serde(default)]
+    rules: Vec<RuleIn>,
+}
+
+const LIBRARY_KINDS: [&str; 4] = ["movies", "shows", "anime", "mixed"];
+
+fn clean_list(v: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in v {
+        let s = s.trim().trim_matches('/').trim().to_owned();
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Validates a library body and returns (name, kind, stored rules json).
+async fn check_library(pool: &sqlx::PgPool, b: LibraryIn) -> Result<(String, String, Value), ApiError> {
+    let name = b.name.trim().to_owned();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(ApiError::bad_request("name is required (80 characters at most)"));
+    }
+    if !LIBRARY_KINDS.contains(&b.kind.as_str()) {
+        return Err(ApiError::bad_request("kind must be movies, shows, anime or mixed"));
+    }
+    if b.rules.is_empty() {
+        return Err(ApiError::bad_request("add at least one rule"));
+    }
+    let known = aq::source_names(pool).await?;
+    let mut rules = Vec::new();
+    for (i, r) in b.rules.iter().enumerate() {
+        let (sources, prefixes, excludes) = (clean_list(&r.sources), clean_list(&r.path_prefixes), clean_list(&r.exclude_prefixes));
+        if sources.is_empty() && prefixes.is_empty() && !r.all {
+            return Err(ApiError::bad_request(&format!("rule {}: pick a source or a path prefix (a rule with neither matches nothing)", i + 1)));
+        }
+        if let Some(s) = sources.iter().find(|s| !known.contains(s)) {
+            return Err(ApiError::bad_request(&format!("rule {}: no source named {s}", i + 1)));
+        }
+        let mut m = Map::new();
+        if !sources.is_empty() {
+            m.insert("sources".into(), json!(sources));
+        }
+        if !prefixes.is_empty() {
+            m.insert("path_prefixes".into(), json!(prefixes));
+        }
+        if !excludes.is_empty() {
+            m.insert("exclude_prefixes".into(), json!(excludes));
+        }
+        if r.all {
+            m.insert("all".into(), json!(true));
+        }
+        rules.push(Value::Object(m));
+    }
+    Ok((name, b.kind, json!({ "rules": rules })))
+}
+
+/// The rules of a stored library as the API shows them (camelCase), from either stored form.
+fn rules_out(stored: &Value) -> Vec<Value> {
+    let list = |v: Option<&Value>| -> Vec<String> {
+        match v {
+            Some(Value::String(s)) => vec![s.clone()],
+            Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect(),
+            _ => Vec::new(),
+        }
+    };
+    let one = |r: &Value| {
+        json!({
+            "sources": list(r.get("sources").or_else(|| r.get("source"))),
+            "pathPrefixes": list(r.get("path_prefixes").or_else(|| r.get("path_prefix"))),
+            "excludePrefixes": list(r.get("exclude_prefixes")),
+            "all": r.get("all").and_then(Value::as_bool).unwrap_or(false),
+        })
+    };
+    match stored.get("rules").and_then(Value::as_array) {
+        Some(a) => a.iter().map(one).collect(),
+        None => vec![one(stored)],
+    }
+}
+
+async fn libraries(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let pool = st.catalog.pool();
+    let libs = aq::libraries(pool).await?;
+    let stats = aq::library_stats(pool).await?;
+    let out: Vec<Value> = libs
+        .iter()
+        .map(|l| {
+            let (t, f, b) = stats.iter().find(|s| s.0 == Some(l.id)).map(|s| (s.1, s.2, s.3)).unwrap_or((0, 0, 0));
+            json!({ "id": l.id.to_string(), "name": l.name, "kind": l.kind, "rules": rules_out(&l.rules), "titles": t, "files": f, "bytes": b, "createdAt": l.created_at })
+        })
+        .collect();
+    let unassigned = stats.iter().find(|s| s.0.is_none()).map(|s| json!({ "titles": s.1, "files": s.2, "bytes": s.3 }));
+    Ok(Json(json!({ "libraries": out, "unassigned": unassigned, "sources": aq::source_names(pool).await? })))
+}
+
+async fn create_library(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<LibraryIn>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let (name, kind, rules) = check_library(st.catalog.pool(), b).await?;
+    let id = aq::insert_library(st.catalog.pool(), &name, &kind, &rules).await?;
+    st.admin.hooks.reload_libraries().await;
+    *st.admin.cache.lock().expect("admin cache") = None;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id.to_string(), "name": name, "kind": kind, "rules": rules_out(&rules) }))))
+}
+
+async fn update_library(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<LibraryIn>) -> Result<Json<Value>, ApiError> {
+    let id = parse_id(&id, "no such library")?;
+    let (name, kind, rules) = check_library(st.catalog.pool(), b).await?;
+    if !aq::update_library(st.catalog.pool(), id, &name, &kind, &rules).await? {
+        return Err(ApiError::not_found("no such library"));
+    }
+    st.admin.hooks.reload_libraries().await;
+    *st.admin.cache.lock().expect("admin cache") = None;
+    Ok(Json(json!({ "id": id.to_string(), "name": name, "kind": kind, "rules": rules_out(&rules) })))
+}
+
+async fn delete_library(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let id = parse_id(&id, "no such library")?;
+    if !aq::delete_library(st.catalog.pool(), id).await? {
+        return Err(ApiError::not_found("no such library"));
+    }
+    st.admin.hooks.reload_libraries().await;
+    *st.admin.cache.lock().expect("admin cache") = None;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn refresh_libraries(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let r = st.admin.hooks.refresh_libraries().await.map_err(|e| ApiError::internal(&e))?;
+    *st.admin.cache.lock().expect("admin cache") = None;
+    Ok(Json(r))
+}
+
+// ---- sources ------------------------------------------------------------------------------
+
+async fn sources(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "sources": source_rows(&st).await?, "jobs": st.admin.hooks.sync_jobs() })))
+}
+
+/// Records a probe result in the catalog (health and latency) and returns it.
+pub async fn record_probe(pool: &sqlx::PgPool, name: &str, p: &ProbeResult) -> Result<(), ApiError> {
+    aq::set_source_health(pool, name, &p.health, i32::try_from(p.latency_ms).ok()).await?;
+    Ok(())
+}
+
+async fn test_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Path<String>) -> Result<Json<ProbeResult>, ApiError> {
+    if !aq::source_names(st.catalog.pool()).await?.contains(&name) {
+        return Err(ApiError::not_found("no such source"));
+    }
+    let p = st.admin.hooks.probe_source(&name).await.ok_or_else(|| ApiError::not_found("this server has no configured source with that name"))?;
+    record_probe(st.catalog.pool(), &name, &p).await?;
+    Ok(Json(p))
+}
+
+#[derive(Deserialize, Default)]
+struct SyncBody {
+    sources: Option<Vec<String>>,
+}
+
+async fn start_sync(st: &ApiState, sources: Option<Vec<String>>) -> Result<Json<Value>, ApiError> {
+    if let Some(list) = &sources {
+        let known = aq::source_names(st.catalog.pool()).await?;
+        if let Some(bad) = list.iter().find(|s| !known.contains(s)) {
+            return Err(ApiError::not_found(&format!("no source named {bad}")));
+        }
+    }
+    let jobs = st.admin.hooks.start_sync(sources).map_err(|e| ApiError::conflict(&e))?;
+    Ok(Json(json!({ "jobs": jobs })))
+}
+
+async fn sync_sources(State(st): State<ApiState>, _a: AdminAuthed, body: Option<Json<SyncBody>>) -> Result<Json<Value>, ApiError> {
+    start_sync(&st, body.and_then(|b| b.0.sources)).await
+}
+
+async fn sync_one(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Path<String>) -> Result<Json<Value>, ApiError> {
+    start_sync(&st, Some(vec![name])).await
+}
+
+async fn sync_jobs(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+    Json(json!({ "jobs": st.admin.hooks.sync_jobs() }))
+}
+
+// ---- users --------------------------------------------------------------------------------
+
+fn user_json(u: &aq::UserRow) -> Value {
+    let libs = allowed_libraries(&json!({ "libraries": u.permissions.get("libraries") }));
+    json!({
+        "id": u.id.to_string(),
+        "name": u.name,
+        "admin": is_admin(&u.permissions),
+        "libraries": libs.map(|l| l.iter().map(i64::to_string).collect::<Vec<_>>()),
+        "maxRating": u.permissions.get("maxRating"),
+        "createdAt": u.created_at,
+        "lastPlayed": u.last_played,
+        "profiles": u.profiles.iter().map(|(id, name)| json!({ "id": id.to_string(), "name": name })).collect::<Vec<_>>(),
+    })
+}
+
+async fn users(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let users = aq::users(st.catalog.pool()).await?;
+    Ok(Json(json!({ "users": users.iter().map(user_json).collect::<Vec<_>>() })))
+}
+
+fn check_username(name: &str) -> Result<String, ApiError> {
+    let n = name.trim();
+    if n.is_empty() || n.chars().count() > 64 {
+        return Err(ApiError::bad_request("username is required (64 characters at most)"));
+    }
+    Ok(n.to_owned())
+}
+
+fn check_password(p: &str) -> Result<(), ApiError> {
+    if p.chars().count() < 8 {
+        return Err(ApiError::bad_request("password must be at least 8 characters"));
+    }
+    Ok(())
+}
+
+/// Library ids from a request (numbers or numeric strings), checked against the catalog.
+async fn check_libraries(pool: &sqlx::PgPool, v: &Value) -> Result<Option<Vec<i64>>, ApiError> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let arr = v.as_array().ok_or_else(|| ApiError::bad_request("libraries must be a list of library ids, or null for all"))?;
+    let mut ids = Vec::new();
+    for x in arr {
+        let id = x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).ok_or_else(|| ApiError::bad_request("libraries must be library ids"))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let found = aq::existing_library_ids(pool, &ids).await?;
+    if let Some(missing) = ids.iter().find(|i| !found.contains(i)) {
+        return Err(ApiError::bad_request(&format!("no library with id {missing}")));
+    }
+    Ok(Some(ids))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewUser {
+    name: String,
+    password: String,
+    #[serde(default)]
+    admin: bool,
+    #[serde(default)]
+    libraries: Value,
+    max_rating: Option<String>,
+}
+
+async fn create_user(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<NewUser>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let pool = st.catalog.pool();
+    let name = check_username(&b.name)?;
+    check_password(&b.password)?;
+    if aq::name_taken(pool, &name, None).await? {
+        return Err(ApiError::conflict("that username is taken"));
+    }
+    let libs = check_libraries(pool, &b.libraries).await?;
+    let hash = crate::auth::hash_password(&b.password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    let perms = permissions_json(b.admin, libs.as_deref(), b.max_rating.as_deref());
+    let (id, _) = aq::insert_user(pool, &name, &hash, &perms).await?;
+    let u = aq::users(pool).await?.into_iter().find(|u| u.id == id).ok_or_else(|| ApiError::internal("user vanished"))?;
+    Ok((StatusCode::CREATED, Json(user_json(&u))))
+}
+
+async fn update_user(State(st): State<ApiState>, a: AdminAuthed, Path(id): Path<String>, Json(b): Json<Map<String, Value>>) -> Result<Json<Value>, ApiError> {
+    let pool = st.catalog.pool();
+    let id = parse_id(&id, "no such user")?;
+    let current = aq::permissions_of(pool, id).await?.ok_or_else(|| ApiError::not_found("no such user"))?;
+    let name = match b.get("name") {
+        Some(v) => {
+            let n = check_username(v.as_str().ok_or_else(|| ApiError::bad_request("name must be text"))?)?;
+            if aq::name_taken(pool, &n, Some(id)).await? {
+                return Err(ApiError::conflict("that username is taken"));
+            }
+            Some(n)
+        }
+        None => None,
+    };
+    let admin = match b.get("admin") {
+        Some(v) => v.as_bool().ok_or_else(|| ApiError::bad_request("admin must be true or false"))?,
+        None => is_admin(&current),
+    };
+    if is_admin(&current) && !admin && (a.0.user == id || aq::admin_count(pool).await? <= 1) {
+        return Err(ApiError::conflict(if a.0.user == id { "you cannot remove your own admin access" } else { "there must be at least one admin" }));
+    }
+    let libs = match b.get("libraries") {
+        Some(v) => check_libraries(pool, v).await?,
+        None => match current.get("libraries") {
+            Some(Value::Array(_)) => Some(allowed_libraries(&json!({ "libraries": current.get("libraries") })).unwrap_or_default()),
+            _ => None,
+        },
+    };
+    let max_rating = match b.get("maxRating") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Null) => None,
+        Some(_) => return Err(ApiError::bad_request("maxRating must be text or null")),
+        None => current.get("maxRating").and_then(Value::as_str).map(str::to_owned),
+    };
+    let perms = permissions_json(admin, libs.as_deref(), max_rating.as_deref());
+    aq::update_user(pool, id, name.as_deref(), Some(&perms)).await?;
+    let u = aq::users(pool).await?.into_iter().find(|u| u.id == id).ok_or_else(|| ApiError::not_found("no such user"))?;
+    Ok(Json(user_json(&u)))
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    password: String,
+}
+
+async fn reset_password(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<PasswordBody>) -> Result<StatusCode, ApiError> {
+    check_password(&b.password)?;
+    let hash = crate::auth::hash_password(&b.password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    if !aq::set_password(st.catalog.pool(), parse_id(&id, "no such user")?, &hash).await? {
+        return Err(ApiError::not_found("no such user"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_user(State(st): State<ApiState>, a: AdminAuthed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let pool = st.catalog.pool();
+    let id = parse_id(&id, "no such user")?;
+    let perms = aq::permissions_of(pool, id).await?.ok_or_else(|| ApiError::not_found("no such user"))?;
+    if a.0.user == id {
+        return Err(ApiError::conflict("you cannot delete your own account"));
+    }
+    if is_admin(&perms) && aq::admin_count(pool).await? <= 1 {
+        return Err(ApiError::conflict("there must be at least one admin"));
+    }
+    aq::delete_user(pool, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct NameBody {
+    name: String,
+}
+
+fn check_profile_name(n: &str) -> Result<String, ApiError> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 40 {
+        return Err(ApiError::bad_request("profile name is required (40 characters at most)"));
+    }
+    Ok(n.to_owned())
+}
+
+async fn create_profile(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<NameBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let pool = st.catalog.pool();
+    let user = parse_id(&id, "no such user")?;
+    if aq::permissions_of(pool, user).await?.is_none() {
+        return Err(ApiError::not_found("no such user"));
+    }
+    let name = check_profile_name(&b.name)?;
+    let pid = aq::insert_profile(pool, user, &name).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": pid.to_string(), "name": name }))))
+}
+
+async fn rename_profile(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<NameBody>) -> Result<Json<Value>, ApiError> {
+    let name = check_profile_name(&b.name)?;
+    let pid = parse_id(&id, "no such profile")?;
+    if !aq::rename_profile(st.catalog.pool(), pid, &name).await? {
+        return Err(ApiError::not_found("no such profile"));
+    }
+    Ok(Json(json!({ "id": pid.to_string(), "name": name })))
+}
+
+async fn delete_profile(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let pool = st.catalog.pool();
+    let pid = parse_id(&id, "no such profile")?;
+    let (_, count) = aq::profile_owner(pool, pid).await?.ok_or_else(|| ApiError::not_found("no such profile"))?;
+    if count <= 1 {
+        return Err(ApiError::conflict("a user needs at least one profile"));
+    }
+    aq::delete_profile(pool, pid).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- invites ------------------------------------------------------------------------------
+
+fn invite_json(i: &aq::InviteRow, public_url: &str) -> Value {
+    let expired = i.expires_at <= Utc::now();
+    json!({
+        "code": i.code, "note": i.note, "libraries": i.libraries.as_ref().and_then(|l| allowed_libraries(&json!({ "libraries": l })))
+            .map(|l| l.iter().map(i64::to_string).collect::<Vec<_>>()),
+        "maxUses": i.max_uses, "uses": i.uses, "expiresAt": i.expires_at, "createdAt": i.created_at, "createdBy": i.created_by,
+        "status": if expired { "expired" } else if i.uses >= i.max_uses { "used" } else { "active" },
+        "path": format!("/invite/{}", i.code),
+        "url": if public_url.is_empty() { Value::Null } else { json!(format!("{}/invite/{}", public_url.trim_end_matches('/'), i.code)) },
+    })
+}
+
+async fn invites(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let public = setting(&st.catalog, "public_url").await;
+    let public = public.as_str().unwrap_or("");
+    let rows = aq::invites(st.catalog.pool()).await?;
+    Ok(Json(json!({ "invites": rows.iter().map(|i| invite_json(i, public)).collect::<Vec<_>>() })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewInvite {
+    #[serde(default = "default_expiry_hours")]
+    expires_in_hours: i64,
+    #[serde(default)]
+    libraries: Value,
+    #[serde(default = "one")]
+    max_uses: i32,
+    note: Option<String>,
+}
+
+fn default_expiry_hours() -> i64 {
+    72
+}
+fn one() -> i32 {
+    1
+}
+
+const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+fn new_code() -> String {
+    (0..12).map(|_| CODE_ALPHABET[rand::random::<usize>() % CODE_ALPHABET.len()] as char).collect()
+}
+
+async fn create_invite(State(st): State<ApiState>, a: AdminAuthed, Json(b): Json<NewInvite>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let pool = st.catalog.pool();
+    if !(1..=24 * 365).contains(&b.expires_in_hours) {
+        return Err(ApiError::bad_request("expiry must be between 1 hour and one year"));
+    }
+    if !(1..=1000).contains(&b.max_uses) {
+        return Err(ApiError::bad_request("uses must be between 1 and 1000"));
+    }
+    let libs = check_libraries(pool, &b.libraries).await?;
+    let code = new_code();
+    let expires = Utc::now() + chrono::Duration::hours(b.expires_in_hours);
+    let note = b.note.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(120).collect::<String>());
+    aq::insert_invite(pool, &code, a.0.user, note.as_deref(), libs.as_ref().map(|l| json!(l)).as_ref(), b.max_uses, expires).await?;
+    let public = setting(&st.catalog, "public_url").await;
+    let row = aq::invites(pool).await?.into_iter().find(|i| i.code == code).ok_or_else(|| ApiError::internal("invite vanished"))?;
+    Ok((StatusCode::CREATED, Json(invite_json(&row, public.as_str().unwrap_or("")))))
+}
+
+async fn delete_invite(State(st): State<ApiState>, _a: AdminAuthed, Path(code): Path<String>) -> Result<StatusCode, ApiError> {
+    if !aq::delete_invite(st.catalog.pool(), &code).await? {
+        return Err(ApiError::not_found("no such invite"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Public: is this code usable, and what does it give?
+async fn invite_info(State(st): State<ApiState>, Path(code): Path<String>) -> Result<Json<Value>, ApiError> {
+    let code = code.trim().to_ascii_uppercase();
+    let enabled = setting(&st.catalog, "invites_enabled").await.as_bool().unwrap_or(true);
+    match aq::usable_invite(st.catalog.pool(), &code).await? {
+        Some((_, expires)) if enabled => Ok(Json(json!({ "valid": true, "expiresAt": expires, "serverName": setting(&st.catalog, "server_name").await }))),
+        _ => Err(ApiError::not_found("this invite is invalid, expired or already used")),
+    }
+}
+
+/// Public: sign up with an invite code.
+async fn invite_signup(State(st): State<ApiState>, Path(code): Path<String>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+    let pool = st.catalog.pool();
+    let code = code.trim().to_ascii_uppercase();
+    if !setting(&st.catalog, "invites_enabled").await.as_bool().unwrap_or(true) {
+        return Err(ApiError::not_found("this invite is invalid, expired or already used"));
+    }
+    let name = check_username(&c.username)?;
+    check_password(&c.password)?;
+    if aq::usable_invite(pool, &code).await?.is_none() {
+        return Err(ApiError::not_found("this invite is invalid, expired or already used"));
+    }
+    if aq::name_taken(pool, &name, None).await? {
+        return Err(ApiError::conflict("that username is taken"));
+    }
+    let hash = crate::auth::hash_password(&c.password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    let (user, _) = aq::redeem_invite(pool, &code, &name, &hash).await?.ok_or_else(|| ApiError::not_found("this invite is invalid, expired or already used"))?;
+    Ok(Json(crate::issue_login(&st, user).await?))
+}
+
+// ---- settings -----------------------------------------------------------------------------
+
+async fn get_settings(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let saved: BTreeMap<String, Value> = aq::settings(st.catalog.pool()).await?.into_iter().collect();
+    let items: Vec<Value> = defs()
+        .iter()
+        .map(|d| {
+            json!({
+                "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
+                "value": saved.get(d.key).unwrap_or(&d.default), "default": d.default, "restart": d.restart,
+                "min": d.min, "max": d.max, "options": d.options,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "settings": items,
+        "config": st.admin.hooks.config_info(),
+        "remote": { "listen": st.admin.hooks.listen(), "publicUrl": saved.get("public_url").cloned().unwrap_or(json!("")), "enabled": saved.get("remote_access_enabled").cloned().unwrap_or(json!(false)) },
+    })))
+}
+
+async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<Map<String, Value>>) -> Result<Json<Value>, ApiError> {
+    let defs = defs();
+    let mut ok = Vec::new();
+    let mut problems = Map::new();
+    for (k, v) in &b {
+        match defs.iter().find(|d| d.key == k) {
+            None => {
+                problems.insert(k.clone(), json!("unknown setting"));
+            }
+            Some(d) => match validate_setting(d, v) {
+                Ok(v) => ok.push((d.key, v)),
+                Err(e) => {
+                    problems.insert(k.clone(), json!(e));
+                }
+            },
+        }
+    }
+    if !problems.is_empty() {
+        let msg: Vec<String> = problems.iter().map(|(k, v)| format!("{k} {}", v.as_str().unwrap_or("is invalid"))).collect();
+        return Err(ApiError::bad_request(&msg.join("; ")));
+    }
+    for (k, v) in &ok {
+        aq::set_setting(st.catalog.pool(), k, v).await?;
+        st.admin.hooks.setting_changed(k, v);
+    }
+    let restart: Vec<&str> = ok.iter().filter(|(k, _)| defs.iter().any(|d| d.key == *k && d.restart)).map(|(k, _)| *k).collect();
+    Ok(Json(json!({ "saved": ok.iter().map(|(k, _)| *k).collect::<Vec<_>>(), "restartRequired": restart })))
+}
+
+// ---- tasks, logs, about -------------------------------------------------------------------
+
+async fn tasks(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+    Json(json!({ "tasks": st.admin.hooks.tasks() }))
+}
+
+async fn run_task(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    if !st.admin.hooks.tasks().iter().any(|t| t.id == id) {
+        return Err(ApiError::not_found("no such task"));
+    }
+    st.admin.hooks.run_task(&id).map_err(|e| ApiError::conflict(&e))?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct LogQuery {
+    level: Option<String>,
+    q: Option<String>,
+    limit: Option<usize>,
+    after: Option<u64>,
+}
+
+fn log_filter(q: &LogQuery) -> Result<LogFilter, ApiError> {
+    let level = match q.level.as_deref().filter(|l| !l.is_empty() && *l != "all") {
+        Some(l) => Some(Level::parse(l).ok_or_else(|| ApiError::bad_request("level must be trace, debug, info, warn or error"))?),
+        None => None,
+    };
+    Ok(LogFilter { level, text: q.q.clone().filter(|t| !t.is_empty()), after: q.after })
+}
+
+async fn logs(_a: AdminAuthed, Query(q): Query<LogQuery>) -> Result<Json<Value>, ApiError> {
+    let f = log_filter(&q)?;
+    let buf = LogBuffer::global();
+    let lines = buf.query(&f, q.limit.unwrap_or(500).clamp(1, 5000));
+    Ok(Json(json!({ "lines": lines, "latest": buf.latest(), "capacity": crate::logbuf::CAPACITY })))
+}
+
+/// Server-sent events: the newest matching lines, then every new one. `?token=` authenticates
+/// (EventSource cannot send headers).
+async fn log_stream(_a: AdminAuthed, Query(q): Query<LogQuery>) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let f = log_filter(&q)?;
+    let buf = LogBuffer::global();
+    // Subscribe first so nothing falls between the backlog and the live feed.
+    let rx = buf.subscribe();
+    let backlog = buf.query(&f, q.limit.unwrap_or(100).clamp(0, 1000));
+    let last = backlog.last().map(|l| l.seq).unwrap_or(0).max(q.after.unwrap_or(0));
+    let ev = |l: &crate::logbuf::LogLine| Event::default().id(l.seq.to_string()).event("log").json_data(l).unwrap_or_else(|_| Event::default());
+    let head = futures::stream::iter(backlog.iter().map(ev).map(Ok).collect::<Vec<_>>());
+    let live = futures::stream::unfold((rx, f, last), move |(mut rx, f, mut last)| async move {
+        loop {
+            match rx.recv().await {
+                Ok(l) if l.seq > last && f.matches(&l) => {
+                    last = l.seq;
+                    return Some((Ok(ev(&l)), (rx, f, last)));
+                }
+                Ok(l) => last = last.max(l.seq),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return None,
+            }
+        }
+    });
+    use futures::StreamExt;
+    Ok(Sse::new(head.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+async fn about(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({
+        "name": "Tachyon",
+        "version": env!("CARGO_PKG_VERSION"),
+        "license": "AGPL-3.0-or-later",
+        "repository": "https://github.com/moderniselife/tachyon",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "startedAt": st.admin.started_at,
+        "uptimeSecs": st.admin.started.elapsed().as_secs(),
+        "database": aq::db_version(st.catalog.pool()).await?,
+        "cacheDir": st.admin.hooks.cache_dir().map(|p| p.display().to_string()),
+        "logBuffer": { "lines": LogBuffer::global().len(), "capacity": crate::logbuf::CAPACITY },
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permissions_parse() {
+        assert_eq!(allowed_libraries(&json!({"admin": false, "libraries": [1, "2"]})), Some(vec![1, 2]));
+        assert_eq!(allowed_libraries(&json!({"admin": false, "libraries": null})), None);
+        assert_eq!(allowed_libraries(&json!({})), None);
+        assert_eq!(allowed_libraries(&json!({"admin": true, "libraries": [1]})), None, "admins see everything");
+        assert_eq!(allowed_libraries(&json!({"libraries": []})), Some(vec![]));
+        assert!(is_admin(&json!({"admin": true})));
+        assert!(!is_admin(&json!({"admin": "true"})));
+    }
+
+    #[test]
+    fn friendly_clients() {
+        assert_eq!(friendly_client("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"), "Chrome on Windows");
+        assert_eq!(friendly_client("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605 (KHTML, like Gecko) Version/17 Safari/605"), "Safari on macOS");
+        assert_eq!(friendly_client("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605 Version/17 Mobile Safari/604"), "Safari on iOS");
+        assert_eq!(friendly_client("Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537 Chrome/126 Safari/537 Edg/126"), "Edge on Windows");
+        assert_eq!(friendly_client("Infuse/7.7 CFNetwork/1494 Darwin/23"), "Infuse");
+        assert_eq!(friendly_client("Findroid/0.15"), "Findroid");
+        assert_eq!(friendly_client("mything/1.2 (x)"), "mything");
+        assert_eq!(friendly_client(""), "Unknown");
+    }
+
+    #[test]
+    fn urls_lose_credentials() {
+        assert_eq!(redact_url("https://user:pw@dav.example.com/dav?token=abc#x"), "https://dav.example.com/dav");
+        assert_eq!(redact_url("http://127.0.0.1:8085/dav"), "http://127.0.0.1:8085/dav");
+        assert_eq!(redact_url("https://a:b@host"), "https://host");
+    }
+
+    #[test]
+    fn setting_validation() {
+        let all = defs();
+        let d = |k: &str| all.iter().find(|d| d.key == k).unwrap();
+        assert_eq!(validate_setting(d("index_workers"), &json!(8)), Ok(json!(8)));
+        assert!(validate_setting(d("index_workers"), &json!(-1)).is_err());
+        assert!(validate_setting(d("index_workers"), &json!(2.5)).is_err());
+        assert!(validate_setting(d("index_workers"), &json!("4")).is_err());
+        assert_eq!(validate_setting(d("reconcile_hours"), &json!(0.5)), Ok(json!(0.5)));
+        assert!(validate_setting(d("server_name"), &json!("  ")).is_err());
+        assert_eq!(validate_setting(d("server_name"), &json!(" Home ")), Ok(json!("Home")));
+        assert!(validate_setting(d("transcode_hw_accel"), &json!("magic")).is_err());
+        assert_eq!(validate_setting(d("transcode_hw_accel"), &json!("nvenc")), Ok(json!("nvenc")));
+        assert!(validate_setting(d("public_url"), &json!("example.com")).is_err());
+        assert!(validate_setting(d("remote_access_enabled"), &json!("yes")).is_err());
+    }
+
+    #[test]
+    fn stored_rules_read_either_form() {
+        let wrapped = rules_out(&json!({"rules": [{"sources": ["a"], "path_prefixes": ["movies"], "exclude_prefixes": ["movies/kids"]}]}));
+        assert_eq!(wrapped[0]["pathPrefixes"], json!(["movies"]));
+        assert_eq!(wrapped[0]["excludePrefixes"], json!(["movies/kids"]));
+        let single = rules_out(&json!({"path_prefix": "shows", "source": "b"}));
+        assert_eq!(single[0]["pathPrefixes"], json!(["shows"]));
+        assert_eq!(single[0]["sources"], json!(["b"]));
+    }
+
+    #[test]
+    fn invite_codes_are_unambiguous() {
+        let c = new_code();
+        assert_eq!(c.len(), 12);
+        assert!(c.bytes().all(|b| CODE_ALPHABET.contains(&b)));
+        assert_ne!(new_code(), new_code());
+    }
+}

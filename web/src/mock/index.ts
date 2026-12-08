@@ -1,5 +1,6 @@
 import * as db from './data';
 import { API_BASE } from '../api/client';
+import { handleAdmin } from './admin';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -27,7 +28,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     if (!b.username || !b.password) return json({ error: { code: 'bad_request', message: 'Username and password are required' } }, 400);
     return json({
       token: 'mock-token',
-      user: { id: 'u1', name: b.username },
+      user: { id: 'u1', name: b.username, admin: true },
       profiles: [
         { id: 'p1', name: 'Joe', color: '#7C9CFF' },
         { id: 'p2', name: 'Family', color: '#F0B35A' },
@@ -35,6 +36,9 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
       ],
     });
   }
+  if (method === 'GET' && /^\/auth\/invite\/[^/]+$/.test(path)) return json({ valid: true, serverName: 'Tachyon' });
+  const adminReply = handleAdmin(method, path, q, body);
+  if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
   if (method === 'GET' && path === '/home') return json(db.home());
   if (method === 'GET' && path === '/libraries') return json(db.LIBRARIES);
   if (method === 'GET' && path === '/status') return json(db.STATUS);

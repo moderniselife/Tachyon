@@ -124,6 +124,8 @@ export interface Page<T> {
 export interface User {
   id: string;
   name: string;
+  /** Admin accounts get the admin panel. */
+  admin?: boolean;
 }
 export interface Profile {
   id: string;

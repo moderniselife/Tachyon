@@ -119,8 +119,14 @@ pub async fn connect(url: &str) -> anyhow::Result<Catalog> {
 }
 
 /// `/api/v1` plus the web app (with SPA fallback to `index.html`) when `web_dir` is set.
-pub fn routes<S: Clone + Send + Sync + 'static>(catalog: Catalog, tokens: Tokens, hooks: Arc<Hooks>, web_dir: Option<PathBuf>) -> Router<S> {
-    let state = ApiState::new(catalog, tokens, hooks);
+pub fn routes<S: Clone + Send + Sync + 'static>(
+    catalog: Catalog,
+    tokens: Tokens,
+    hooks: Arc<Hooks>,
+    web_dir: Option<PathBuf>,
+    admin: Arc<dyn tachyon_api::admin::AdminHooks>,
+) -> Router<S> {
+    let state = ApiState::new(catalog, tokens, hooks).with_admin(admin);
     let mut r = Router::new().nest("/api/v1", tachyon_api::router(state));
     if let Some(dir) = web_dir {
         let index = dir.join("index.html");

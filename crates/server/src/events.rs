@@ -16,7 +16,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use tachyon_ingest::{FileEvent, FileEventKind, Ingester};
 use tachyon_source::SourceConfig;
+use tokio::sync::Notify;
 
+use crate::admin_hooks::Tasks;
 use crate::indexer::{Indexer, Priority};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,19 +108,41 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
 }
 
 /// Walk every source on a schedule to catch anything no event told us about.
-pub fn spawn_reconcile(ingester: Arc<Ingester>, sources: Vec<SourceConfig>, every: Duration) {
+///
+/// `every` of zero turns the schedule off (the admin panel's "run now" still works).
+/// Progress is reported to `tasks`; `wake` starts a pass early.
+pub fn spawn_reconcile(ingester: Arc<Ingester>, sources: Vec<SourceConfig>, every: Duration, tasks: Arc<Tasks>, wake: Arc<Notify>) {
     tokio::spawn(async move {
         // let the server settle before the first walk
-        tokio::time::sleep(Duration::from_secs(600)).await;
+        let settle = Duration::from_secs(600);
+        if !every.is_zero() {
+            tasks.schedule_at("reconcile", chrono::Utc::now() + chrono::Duration::seconds(settle.as_secs() as i64));
+        }
+        let mut wait = if every.is_zero() { None } else { Some(settle) };
         loop {
+            match wait {
+                Some(w) => {
+                    tokio::select! { _ = tokio::time::sleep(w) => {} _ = wake.notified() => {} }
+                }
+                None => wake.notified().await,
+            }
+            tasks.start("reconcile");
+            let (mut ok, mut failed) = (0, 0);
             for s in &sources {
                 let t = std::time::Instant::now();
                 match ingester.sync_source(s).await {
-                    Ok(st) => tracing::info!(source = %s.name, secs = t.elapsed().as_secs(), "reconciled: {st:?}"),
-                    Err(e) => tracing::warn!(source = %s.name, "reconcile failed: {e}"),
+                    Ok(st) => {
+                        ok += 1;
+                        tracing::info!(source = %s.name, secs = t.elapsed().as_secs(), "reconciled: {st:?}")
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        tracing::warn!(source = %s.name, "reconcile failed: {e}")
+                    }
                 }
             }
-            tokio::time::sleep(every).await;
+            tasks.finish("reconcile", format!("{ok} sources synced, {failed} failed"));
+            wait = if every.is_zero() { None } else { Some(every) };
         }
     });
 }

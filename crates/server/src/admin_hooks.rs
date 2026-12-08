@@ -1,0 +1,550 @@
+//! The server's side of the admin API: source probing, background re-syncs with progress,
+//! the task list, and read-only config. See `tachyon_api::admin`.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use futures::StreamExt;
+use serde_json::{json, Value};
+use tachyon_api::admin::{record_probe, AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo};
+use tachyon_catalog::Catalog;
+use tachyon_ingest::{IngestStats, Ingester, LibraryRules};
+use tachyon_source::{Source, SourceConfig, SourceKind};
+use tokio::sync::Notify;
+
+use crate::indexer::Indexer;
+
+// ---- task registry ------------------------------------------------------------------------
+
+struct TaskRec {
+    name: &'static str,
+    description: &'static str,
+    schedule: &'static str,
+    interval: Option<Duration>,
+    last_run: Option<DateTime<Utc>>,
+    last_duration_ms: Option<u64>,
+    last_result: Option<String>,
+    next_run: Option<DateTime<Utc>>,
+    running: bool,
+    started: Option<Instant>,
+    runnable: bool,
+}
+
+/// What the background loops report, for "Scheduled tasks".
+#[derive(Default)]
+pub struct Tasks {
+    inner: Mutex<BTreeMap<&'static str, TaskRec>>,
+}
+
+impl Tasks {
+    pub fn register(&self, id: &'static str, name: &'static str, description: &'static str, schedule: &'static str, interval: Option<Duration>, runnable: bool) {
+        self.inner.lock().unwrap().insert(
+            id,
+            TaskRec { name, description, schedule, interval, last_run: None, last_duration_ms: None, last_result: None, next_run: None, running: false, started: None, runnable },
+        );
+    }
+
+    pub fn start(&self, id: &str) {
+        if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
+            t.running = true;
+            t.started = Some(Instant::now());
+            t.next_run = None;
+        }
+    }
+
+    /// The run ended with `result`; the next one is due after the task's interval.
+    pub fn finish(&self, id: &str, result: String) {
+        if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
+            t.running = false;
+            t.last_run = Some(Utc::now());
+            t.last_duration_ms = t.started.take().map(|s| s.elapsed().as_millis() as u64);
+            t.last_result = Some(result);
+            t.next_run = t.interval.and_then(|i| chrono::Duration::from_std(i).ok()).map(|i| Utc::now() + i);
+        }
+    }
+
+    /// The next run is due at `at` (before the first run, or after a wait).
+    pub fn schedule_at(&self, id: &str, at: DateTime<Utc>) {
+        if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
+            t.next_run = Some(at);
+        }
+    }
+
+    fn list(&self) -> Vec<TaskInfo> {
+        self.inner
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, t)| TaskInfo {
+                id: (*id).to_owned(),
+                name: t.name.into(),
+                description: t.description.into(),
+                schedule: t.schedule.into(),
+                interval_secs: t.interval.map(|i| i.as_secs()),
+                last_run: t.last_run,
+                last_duration_ms: t.last_duration_ms,
+                last_result: t.last_result.clone(),
+                next_run: t.next_run,
+                state: if t.running { "running" } else if t.schedule == "interval" && t.interval.is_none() { "disabled" } else { "idle" }.into(),
+                runnable: t.runnable,
+            })
+            .collect()
+    }
+}
+
+// ---- the hooks ----------------------------------------------------------------------------
+
+pub struct ServerAdmin {
+    pub catalog: Catalog,
+    pub ingester: Arc<Ingester>,
+    pub indexer: Arc<Indexer>,
+    sources: Vec<SourceConfig>,
+    live: std::collections::HashMap<String, Arc<Source>>,
+    cache_dir: PathBuf,
+    listen: String,
+    config: Vec<ConfigEntry>,
+    pub tasks: Arc<Tasks>,
+    /// Wakes the reconcile loop early ("run now").
+    pub reconcile_now: Arc<Notify>,
+    jobs: Arc<Mutex<Vec<SyncJob>>>,
+    next_job: AtomicU64,
+    probe_now: Arc<Notify>,
+    me: std::sync::OnceLock<std::sync::Weak<ServerAdmin>>,
+}
+
+pub struct Init {
+    pub catalog: Catalog,
+    pub ingester: Arc<Ingester>,
+    pub indexer: Arc<Indexer>,
+    pub sources: Vec<SourceConfig>,
+    pub live: std::collections::HashMap<String, Arc<Source>>,
+    pub cache_dir: PathBuf,
+    pub listen: String,
+    pub config: Vec<ConfigEntry>,
+    pub reconcile_hours: f64,
+}
+
+impl ServerAdmin {
+    pub fn new(i: Init) -> Arc<Self> {
+        let tasks = Arc::new(Tasks::default());
+        tasks.register("indexer", "Index builder", "Builds open indexes in the order people are likely to press Play: next up, new arrivals, then everything else.", "continuous", None, false);
+        let every = (i.reconcile_hours > 0.0).then(|| Duration::from_secs_f64(i.reconcile_hours * 3600.0));
+        tasks.register("reconcile", "Re-sync sources", "Walks every source and catches files no event told us about.", "interval", every, true);
+        tasks.register("source-health", "Source health check", "Probes every source's root and records latency.", "interval", Some(Duration::from_secs(60)), true);
+        Arc::new(Self {
+            catalog: i.catalog,
+            ingester: i.ingester,
+            indexer: i.indexer,
+            sources: i.sources,
+            live: i.live,
+            cache_dir: i.cache_dir,
+            listen: i.listen,
+            config: i.config,
+            tasks,
+            reconcile_now: Arc::new(Notify::new()),
+            jobs: Arc::new(Mutex::new(Vec::new())),
+            next_job: AtomicU64::new(1),
+            probe_now: Arc::new(Notify::new()),
+            me: std::sync::OnceLock::new(),
+        })
+    }
+
+    /// Probe every source each minute (or when asked to) and store health and latency.
+    pub fn spawn_health_loop(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                me.tasks.start("source-health");
+                let (mut up, mut total) = (0, 0);
+                for s in &me.sources {
+                    let p = probe(s).await;
+                    total += 1;
+                    up += usize::from(p.ok);
+                    if let Err(e) = record_probe(me.catalog.pool(), &s.name, &p).await {
+                        tracing::warn!(source = %s.name, "recording health failed: {}", e.message);
+                    }
+                }
+                me.tasks.finish("source-health", format!("{up} of {total} sources reachable"));
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                    _ = me.probe_now.notified() => {}
+                }
+            }
+        });
+    }
+
+    fn cfg(&self, name: &str) -> Option<&SourceConfig> {
+        self.sources.iter().find(|s| s.name == name)
+    }
+
+    fn set_job(jobs: &Mutex<Vec<SyncJob>>, id: u64, f: impl FnOnce(&mut SyncJob)) {
+        if let Some(j) = jobs.lock().unwrap().iter_mut().find(|j| j.id == id) {
+            f(j);
+        }
+    }
+
+    /// Walks one source like `Ingester::sync_source`, counting files as it goes.
+    async fn run_job(&self, id: u64, cfg: &SourceConfig) -> anyhow::Result<IngestStats> {
+        const BATCH: usize = 2000;
+        let source = self.catalog.source_by_name(&cfg.name).await?.ok_or_else(|| anyhow::anyhow!("{} is not in the catalog", cfg.name))?;
+        self.ingester.refresh_libraries().await?;
+        let mut stats = IngestStats::default();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut errors = 0u64;
+        let mut chunks = Box::pin(self.ingester.walk_source(cfg)?.chunks(BATCH));
+        while let Some(chunk) = chunks.next().await {
+            let mut evs = Vec::with_capacity(chunk.len());
+            for item in chunk {
+                match item {
+                    Ok(e) => {
+                        seen.insert(e.path.clone());
+                        evs.push(e);
+                    }
+                    Err(e) => {
+                        tracing::warn!(source = %cfg.name, error = %e, "walk error");
+                        errors += 1;
+                    }
+                }
+            }
+            stats += self.ingester.ingest_events(evs).await?;
+            let scanned = seen.len() as u64;
+            Self::set_job(&self.jobs, id, |j| {
+                j.scanned = scanned;
+                j.stats = Some(stats_json(&stats));
+            });
+        }
+        if errors > 0 {
+            anyhow::bail!("the walk had {errors} errors, so missing files were not marked (the files it did find were added)");
+        }
+        let gone: Vec<String> = self.catalog.available_paths(source.id).await?.into_iter().filter(|p| !seen.contains(p)).collect();
+        for part in gone.chunks(BATCH) {
+            stats.removed += self.catalog.mark_files_missing_batch(source.id, part).await?;
+        }
+        Ok(stats)
+    }
+}
+
+fn stats_json(s: &IngestStats) -> Value {
+    json!({
+        "events": s.events, "added": s.added, "changed": s.changed, "relinked": s.relinked, "unchanged": s.unchanged,
+        "removed": s.removed, "skipped": s.skipped, "unmatched": s.unmatched, "failed": s.failed,
+    })
+}
+
+/// A message with URLs' credentials and query strings removed.
+fn scrub(msg: &str) -> String {
+    msg.split_whitespace().map(|w| if w.contains("://") { tachyon_api::admin::redact_url(w.trim_matches(['(', ')', '"', '\'', ','])) } else { w.to_owned() }).collect::<Vec<_>>().join(" ")
+}
+
+pub async fn probe(cfg: &SourceConfig) -> ProbeResult {
+    let t = Instant::now();
+    let checked_at = Utc::now();
+    let done = |ok: bool, health: &str, status: Option<u16>, error: Option<String>, method: &str| ProbeResult {
+        ok,
+        health: health.into(),
+        status,
+        latency_ms: t.elapsed().as_millis() as u64,
+        error: error.map(|e| scrub(&e)),
+        method: method.into(),
+        checked_at,
+    };
+    let grade = |ms: u128| if ms > 1500 { "degraded" } else { "healthy" };
+    match cfg.kind {
+        SourceKind::Local => {
+            let Some(root) = cfg.root.clone() else { return done(false, "down", None, Some("no root folder configured".into()), "stat") };
+            let r = tokio::time::timeout(Duration::from_secs(8), tokio::fs::read_dir(root)).await;
+            match r {
+                Ok(Ok(_)) => done(true, grade(t.elapsed().as_millis()), None, None, "stat"),
+                Ok(Err(e)) => done(false, "down", None, Some(e.to_string()), "stat"),
+                Err(_) => done(false, "down", None, Some("timed out after 8 s (a hung mount?)".into()), "stat"),
+            }
+        }
+        SourceKind::Http => {
+            let client = match reqwest::Client::builder().timeout(Duration::from_secs(8)).redirect(reqwest::redirect::Policy::limited(3)).build() {
+                Ok(c) => c,
+                Err(e) => return done(false, "down", None, Some(e.to_string()), "PROPFIND"),
+            };
+            let url = cfg.base_url.trim_end_matches('/').to_owned() + "/";
+            let send = |method: reqwest::Method| {
+                let mut r = client.request(method, &url);
+                if let Some(u) = &cfg.user {
+                    r = r.basic_auth(u, cfg.password.as_deref());
+                }
+                r
+            };
+            let propfind = reqwest::Method::from_bytes(b"PROPFIND").expect("valid method");
+            let mut method = "PROPFIND";
+            let mut res = send(propfind).header("Depth", "0").send().await;
+            if matches!(&res, Ok(r) if matches!(r.status().as_u16(), 405 | 501)) {
+                method = "HEAD";
+                res = send(reqwest::Method::HEAD).send().await;
+            }
+            match res {
+                Ok(r) => {
+                    let s = r.status().as_u16();
+                    match s {
+                        200..=399 => done(true, grade(t.elapsed().as_millis()), Some(s), None, method),
+                        401 | 403 => done(false, "degraded", Some(s), Some(format!("the source answered {s}: check the credentials")), method),
+                        404 => done(false, "degraded", Some(s), Some("the root answered 404 Not Found".into()), method),
+                        _ => done(false, "down", Some(s), Some(format!("the source answered {s}")), method),
+                    }
+                }
+                Err(e) => done(false, "down", None, Some(if e.is_timeout() { "timed out after 8 s".into() } else { e.without_url().to_string() }), method),
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AdminHooks for ServerAdmin {
+    fn cache_dir(&self) -> Option<PathBuf> {
+        Some(self.cache_dir.clone())
+    }
+
+    fn listen(&self) -> Option<String> {
+        Some(self.listen.clone())
+    }
+
+    fn indexer_stats(&self) -> Option<Value> {
+        let s = self.indexer.stats();
+        Some(json!({ "queued": s.queued, "queuedByPriority": s.queued_by_priority, "running": s.running, "built": s.built, "failed": s.failed, "perMinute": s.per_minute }))
+    }
+
+    fn source_info(&self, name: &str) -> Option<SourceInfo> {
+        let c = self.cfg(name)?;
+        let max = c.max_connections;
+        let free = self.live.get(name).map(|s| s.free_connections()).unwrap_or(max);
+        Some(SourceInfo {
+            kind: match c.kind {
+                SourceKind::Http => "http",
+                SourceKind::Local => "local",
+            }
+            .into(),
+            base_url: (c.kind == SourceKind::Http).then(|| tachyon_api::admin::redact_url(&c.base_url)),
+            root: c.root.as_ref().map(|r| r.display().to_string()),
+            has_auth: c.user.is_some() || c.password.is_some(),
+            max_connections: max,
+            connections_in_use: max.saturating_sub(free),
+            start_chunk_seconds: c.start_chunk_seconds,
+        })
+    }
+
+    async fn probe_source(&self, name: &str) -> Option<ProbeResult> {
+        Some(probe(self.cfg(name)?).await)
+    }
+
+    fn start_sync(&self, sources: Option<Vec<String>>) -> Result<Vec<SyncJob>, String> {
+        let names: Vec<String> = sources.unwrap_or_else(|| self.sources.iter().map(|s| s.name.clone()).collect());
+        if names.is_empty() {
+            return Err("no sources are configured".into());
+        }
+        let mut created = Vec::new();
+        {
+            let mut jobs = self.jobs.lock().unwrap();
+            for n in &names {
+                if self.cfg(n).is_none() {
+                    return Err(format!("{n} is not a configured source"));
+                }
+                if jobs.iter().any(|j| &j.source == n && (j.state == "queued" || j.state == "running")) {
+                    continue;
+                }
+                let job = SyncJob {
+                    id: self.next_job.fetch_add(1, Ordering::SeqCst),
+                    source: n.clone(),
+                    state: "queued".into(),
+                    started_at: None,
+                    finished_at: None,
+                    scanned: 0,
+                    stats: None,
+                    error: None,
+                };
+                jobs.push(job.clone());
+                created.push(job);
+            }
+            // keep the list short: the 30 newest
+            let excess = jobs.len().saturating_sub(30);
+            if excess > 0 {
+                let mut drop = excess;
+                jobs.retain(|j| {
+                    let old = drop > 0 && (j.state == "done" || j.state == "failed");
+                    if old {
+                        drop -= 1;
+                    }
+                    !old
+                });
+            }
+        }
+        if created.is_empty() {
+            return Err("those sources are already being synced".into());
+        }
+        let ids: Vec<(u64, String)> = created.iter().map(|j| (j.id, j.source.clone())).collect();
+        let me = self.me();
+        tokio::spawn(async move {
+            // One walk at a time: a walk can read millions of paths.
+            for (id, name) in ids {
+                let Some(cfg) = me.cfg(&name).cloned() else { continue };
+                let now = Utc::now();
+                Self::set_job(&me.jobs, id, |j| {
+                    j.state = "running".into();
+                    j.started_at = Some(now);
+                });
+                let t = Instant::now();
+                match me.run_job(id, &cfg).await {
+                    Ok(stats) => {
+                        tracing::info!(source = %name, secs = t.elapsed().as_secs(), "re-sync finished: {stats:?}");
+                        Self::set_job(&me.jobs, id, |j| {
+                            j.state = "done".into();
+                            j.finished_at = Some(Utc::now());
+                            j.stats = Some(stats_json(&stats));
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!(source = %name, "re-sync failed: {e}");
+                        let msg = scrub(&e.to_string());
+                        Self::set_job(&me.jobs, id, |j| {
+                            j.state = "failed".into();
+                            j.finished_at = Some(Utc::now());
+                            j.error = Some(msg);
+                        });
+                    }
+                }
+            }
+        });
+        Ok(created)
+    }
+
+    fn sync_jobs(&self) -> Vec<SyncJob> {
+        let mut v = self.jobs.lock().unwrap().clone();
+        v.sort_by_key(|j| std::cmp::Reverse(j.id));
+        v
+    }
+
+    async fn reload_libraries(&self) {
+        if let Err(e) = self.ingester.refresh_libraries().await {
+            tracing::warn!("reloading library rules failed: {e}");
+        }
+    }
+
+    async fn refresh_libraries(&self) -> Result<Value, String> {
+        self.ingester.refresh_libraries().await.map_err(|e| e.to_string())?;
+        let libs = self.catalog.libraries().await.map_err(|e| e.to_string())?;
+        let rules = LibraryRules::from_libraries(&libs);
+        // One file per top-level title decides its library: the first library whose rules match it.
+        let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
+            "SELECT DISTINCT ON (root) root, library_id, source, path FROM (
+                 SELECT coalesce(sh.id, se.id, t.id) AS root,
+                        (SELECT r.library_id FROM titles r WHERE r.id = coalesce(sh.id, se.id, t.id)) AS library_id,
+                        s.name AS source, f.path
+                 FROM files f JOIN sources s ON s.id = f.source_id JOIN titles t ON t.id = f.title_id
+                 LEFT JOIN titles se ON se.id = t.parent_id LEFT JOIN titles sh ON sh.id = se.parent_id
+                 WHERE f.state = 'available') x
+             ORDER BY root, path",
+        )
+        .fetch_all(self.catalog.pool())
+        .await
+        .map_err(|e| e.to_string())?;
+        let mut by_lib: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for (root, current, source, path) in rows {
+            if let Some(lib) = rules.resolve(&source, &path) {
+                if current != Some(lib.0) {
+                    by_lib.entry(lib.0).or_default().push(root);
+                }
+            }
+        }
+        let mut moved = 0u64;
+        for (lib, roots) in by_lib {
+            for part in roots.chunks(5000) {
+                let r = sqlx::query(
+                    "UPDATE titles SET library_id = $2
+                     WHERE id = ANY($1) OR parent_id = ANY($1) OR parent_id IN (SELECT id FROM titles WHERE parent_id = ANY($1))",
+                )
+                .bind(part)
+                .bind(lib)
+                .execute(self.catalog.pool())
+                .await
+                .map_err(|e| e.to_string())?;
+                moved += r.rows_affected();
+            }
+        }
+        self.ingester.clear_cache().await;
+        tracing::info!(rows = moved, "library assignment refreshed");
+        Ok(json!({ "reassigned": moved }))
+    }
+
+    fn tasks(&self) -> Vec<TaskInfo> {
+        let mut list = self.tasks.list();
+        let s = self.indexer.stats();
+        for t in list.iter_mut().filter(|t| t.id == "indexer") {
+            t.state = if self.indexer_workers_off() { "disabled" } else if s.running > 0 { "running" } else { "idle" }.into();
+            t.last_result = Some(format!("{} queued, {} running, {} built, {} failed ({:.1}/min)", s.queued, s.running, s.built, s.failed, s.per_minute));
+        }
+        list
+    }
+
+    fn run_task(&self, id: &str) -> Result<(), String> {
+        match id {
+            "reconcile" => {
+                if self.tasks.list().iter().any(|t| t.id == "reconcile" && t.state == "running") {
+                    return Err("a re-sync is already running".into());
+                }
+                self.reconcile_now.notify_one();
+                Ok(())
+            }
+            "source-health" => {
+                self.probe_now.notify_one();
+                Ok(())
+            }
+            "indexer" => Err("the indexer runs continuously".into()),
+            _ => Err("unknown task".into()),
+        }
+    }
+
+    fn config_info(&self) -> Vec<ConfigEntry> {
+        self.config.clone()
+    }
+}
+
+impl ServerAdmin {
+    fn indexer_workers_off(&self) -> bool {
+        self.indexer.workers() == 0
+    }
+
+    /// An `Arc` of self for background tasks (jobs outlive the request).
+    fn me(&self) -> Arc<ServerAdmin> {
+        self.me.get().and_then(|w| w.upgrade()).expect("ServerAdmin::install was called")
+    }
+
+    /// Call once after `new`, so jobs can hold the hooks.
+    pub fn install(self: &Arc<Self>) {
+        let _ = self.me.set(Arc::downgrade(self));
+    }
+}
+
+/// The config file as the admin panel shows it: read only, secrets replaced by "set" / "not set".
+pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
+    let e = |key: &str, value: Value, note: &str| ConfigEntry { key: key.into(), value, note: note.into() };
+    let secret = |set: bool| json!(if set { "set" } else { "not set" });
+    vec![
+        e("listen", json!(cfg.listen), "Address and port the server listens on."),
+        e("cache_dir", json!(cfg.cache_dir.display().to_string()), "Where open indexes and start chunks are stored."),
+        e("database_url", cfg.database_url.as_deref().map(tachyon_api::admin::redact_url).map(Value::from).unwrap_or(Value::Null), "Postgres catalog (credentials hidden)."),
+        e("token_key", secret(cfg.token_key.is_some()), "Secret that signs sign-in tokens. Changing it signs everyone out."),
+        e("token_days", json!(cfg.token_days), "Sign-in token lifetime in days."),
+        e("web_dir", cfg.web_dir.as_ref().map(|p| p.display().to_string()).into(), "Folder holding the built web app."),
+        e("ingest_key", secret(cfg.ingest_key.is_some()), "Shared secret for file events from other machines."),
+        e("path_map", json!(format!("{} mapping(s)", cfg.path_map.len())), "Absolute local prefixes mapped to sources for path-only events."),
+        e("sources", json!(cfg.sources.iter().map(|s| s.name.clone()).collect::<Vec<_>>()), "Sources, with their URLs and credentials, are defined in the config file."),
+        e("segment_mb", json!(cfg.segment_mb), "Read-ahead segment size."),
+        e("prefetch_segments", json!(cfg.prefetch_segments), "Segments fetched ahead of the one being read."),
+        e("parallel_per_stream", json!(cfg.parallel_per_stream), "Connections one stream may use at once."),
+        e("start_chunk_mb", json!(cfg.start_chunk_mb), "Media cached after each header, in MB."),
+        e("start_chunk_seconds", json!(cfg.start_chunk_seconds), "Media cached after each header, in seconds (wins over start_chunk_mb)."),
+        e("auto_index", json!(cfg.auto_index), "Build an index in the background the first time a file is opened."),
+        e("index_workers", json!(cfg.index_workers), "Config-file value; the Settings page overrides it once saved."),
+        e("reconcile_hours", json!(cfg.reconcile_hours), "Config-file value; the Settings page overrides it once saved."),
+    ]
+}

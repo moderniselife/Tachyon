@@ -16,6 +16,7 @@ use tachyon_api::{ApiState, MediaHooks};
 use tachyon_catalog::Catalog;
 use tachyon_index_cache::IndexCache;
 use tachyon_metadata::{ArtStore, Progress};
+use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 
 pub struct Hooks {
@@ -138,13 +139,43 @@ pub async fn connect(url: &str) -> anyhow::Result<Catalog> {
     Ok(catalog)
 }
 
-/// `/api/v1` (with the artwork store) plus the web app (with SPA fallback to `index.html`) when `web_dir` is set.
-pub fn routes<S: Clone + Send + Sync + 'static>(catalog: Catalog, tokens: Tokens, hooks: Arc<Hooks>, web_dir: Option<PathBuf>, art: ArtStore) -> Router<S> {
-    let state = ApiState::new(catalog, tokens, hooks).with_art(art);
-    let mut r = Router::new().nest("/api/v1", tachyon_api::router(state));
-    if let Some(dir) = web_dir {
+/// `/api/v1` (with the artwork store), the Jellyfin-compatible API at the server root, plus the web
+/// app (with SPA fallback to `index.html`) when `web_dir` is set. `stream` is the in-process
+/// `/stream/{source}/{path}` service the Jellyfin stream endpoints call; Jellyfin paths must be
+/// served through `tachyon_jellyfin_server::case_insensitive`.
+#[allow(clippy::too_many_arguments)]
+pub fn routes<S: Clone + Send + Sync + 'static>(
+    catalog: Catalog,
+    tokens: Tokens,
+    hooks: Arc<Hooks>,
+    web_dir: Option<PathBuf>,
+    art: ArtStore,
+    stream: Router,
+    server_name: String,
+    server_id: String,
+) -> Router<S> {
+    let state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone()).with_art(art.clone());
+    let jellyfin = tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name).with_art(art).with_stream(stream);
+    let r = Router::new().nest("/api/v1", tachyon_api::router(state)).merge(tachyon_jellyfin_server::router(jellyfin));
+    let spa = web_dir.map(|dir| {
         let index = dir.join("index.html");
-        r = r.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
-    }
-    r
+        ServeDir::new(dir).fallback(ServeFile::new(index))
+    });
+    // Unmatched Jellyfin paths get a JSON 404 (a catch-all HTML page would be parsed as JSON by
+    // every SDK); everything else falls through to the web app, when there is one.
+    r.fallback(move |req: Request| {
+        let spa = spa.clone();
+        async move {
+            if tachyon_jellyfin_server::is_jellyfin_path(req.uri().path()) {
+                return tachyon_jellyfin_server::error::JfError::not_found("no such route").into_response();
+            }
+            match spa {
+                Some(spa) => match spa.oneshot(req).await {
+                    Ok(res) => res.into_response(),
+                    Err(never) => match never {},
+                },
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    })
 }

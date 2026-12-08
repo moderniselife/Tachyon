@@ -74,7 +74,7 @@ interface EpisodeCard extends TitleCard {
 | `POST /titles/{id}/watched` / `DELETE` | mark/unmark watched → 204 |
 | `GET /search?q=` | `{items: TitleCard[]}` |
 | `GET /status` | `ServerStatus` |
-| `GET /art/{key}` | image bytes (`?w=` resize) |
+| `GET /art/{key}?w=` | image bytes, see below |
 
 ```ts
 interface Hero extends TitleCard {
@@ -133,8 +133,26 @@ interface ServerStatus {
   totalBytes: number;
   sources: { name: string; online: boolean; latencyMs: number | null }[];
   medianStartMs: number | null;
+  // Present while the TMDB metadata worker runs: titles enriched of all movies and shows.
+  metadataDone?: number;
+  metadataTotal?: number;
 }
 ```
+
+## Artwork
+
+`art.poster`, `art.backdrop` and `art.thumb` are URLs of the form `/api/v1/art/<key>`, where `<key>` is
+the first 40 hex characters of the SHA-256 of the original image. Fetch them like any media URL: with
+`Authorization: Bearer` or `?token=` (so `<img>` tags work).
+
+- `?w=<pixels>` returns the image at the next size up from `160, 320, 480, 780, 1280, 1920` (the largest
+  for anything bigger), never upscaled. Photos are JPEG (quality 82); images with transparency (logos)
+  stay PNG. Without `w` the original is returned untouched.
+- Responses carry `ETag` and `Cache-Control: public, max-age=31536000, immutable` (keys are content
+  hashes, so a URL never changes meaning). `If-None-Match` gets `304`.
+- `art.bg` / `art.ink` are picked from the poster when there is one (ink passes 4.5:1 on bg); otherwise
+  they are hashed from the title.
+- Unknown keys are `404`; the route is `404` when the server has no artwork store.
 
 ## Filters and sort
 

@@ -192,6 +192,11 @@ pub struct ServerStatus {
     pub total_bytes: i64,
     pub sources: Vec<SourceStatus>,
     pub median_start_ms: Option<u64>,
+    /// Titles the metadata worker has enriched, of `metadata_total` (absent when it does not run).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_done: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_total: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

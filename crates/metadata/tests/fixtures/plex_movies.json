@@ -1,0 +1,11 @@
+{"MediaContainer":{"size":3,"totalSize":3,"offset":0,"Metadata":[
+ {"ratingKey":"1001","key":"/library/metadata/1001/children","guid":"plex://movie/5d776825880197001ec9033a","type":"movie","title":"The Matrix","contentRating":"R","summary":"A hacker learns the nature of his reality.","rating":8.3,"audienceRating":9.1,"year":1999,"tagline":"Welcome to the Real World.","thumb":"/library/metadata/1001/thumb/1700000000","art":"/library/metadata/1001/art/1700000000","duration":8160000,"originallyAvailableAt":"1999-03-31","addedAt":1600000000,"updatedAt":1700000000,"viewCount":2,"lastViewedAt":1690000000,"studio":"Warner Bros. Pictures",
+  "Media":[{"id":5001,"duration":8160000,"videoResolution":"1080","container":"mkv","Part":[{"id":9001,"key":"/library/parts/9001/1500000000/file.mkv","duration":8160000,"file":"/all/home/joseph/schrodrive/webdav/971188/Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv","size":9000000000,"container":"mkv"}]}],
+  "Genre":[{"tag":"Action"},{"tag":"Science Fiction"}],
+  "Guid":[{"id":"imdb://tt0133093"},{"id":"tmdb://603"},{"id":"tvdb://169"}]},
+ {"ratingKey":"1002","guid":"plex://movie/5d7768b0880197001ec9d55c","type":"movie","title":"Heat","contentRating":"R","summary":"A group of professional bank robbers start to feel the heat.","year":1995,"thumb":"/library/metadata/1002/thumb/1700000001","duration":10200000,"originallyAvailableAt":"1995-12-15","updatedAt":1700000001,"viewOffset":3600000,"lastViewedAt":1695000000,
+  "Media":[{"Part":[{"file":"/all/home/joseph/schrodrive/webdav/971188/Movies/Heat (1995)/Heat.1995.mkv","size":8000000000}]}],
+  "Genre":[{"tag":"Crime"},{"tag":"Thriller"}],
+  "Guid":[{"id":"imdb://tt0113277"},{"id":"tmdb://949"}]},
+ {"ratingKey":"1003","guid":"local://1003","type":"movie","title":"Home Video","year":2010,"duration":600000,"Media":[{"Part":[{"file":"/somewhere/else/home.mp4","size":1000}]}]}
+]}}

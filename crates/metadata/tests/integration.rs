@@ -1,0 +1,545 @@
+//! Plex import and TMDB enrichment against mock HTTP servers and a real Postgres
+//! (`TACHYON_TEST_DATABASE_URL`; skipped with a note when unset or unreachable, like the catalog tests).
+
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tachyon_catalog::*;
+use tachyon_metadata::*;
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+const PLEX_SECTIONS: &str = include_str!("fixtures/plex_sections.json");
+const PLEX_MOVIES: &str = include_str!("fixtures/plex_movies.json");
+const PLEX_SHOWS: &str = include_str!("fixtures/plex_shows.json");
+const PLEX_SEASONS: &str = include_str!("fixtures/plex_seasons.json");
+const PLEX_EPISODES: &str = include_str!("fixtures/plex_episodes.json");
+const TMDB_MOVIE: &str = include_str!("fixtures/tmdb_movie.json");
+const TMDB_TV: &str = include_str!("fixtures/tmdb_tv.json");
+const TMDB_SEARCH: &str = include_str!("fixtures/tmdb_search_movie.json");
+const TMDB_SEASON: &str = include_str!("fixtures/tmdb_season.json");
+
+struct TestDb {
+    cat: Catalog,
+    admin: sqlx::PgPool,
+    name: String,
+}
+
+impl TestDb {
+    async fn new() -> Option<Self> {
+        let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
+            Ok(u) if !u.is_empty() => u,
+            _ => {
+                eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+                return None;
+            }
+        };
+        let opts = PgConnectOptions::from_str(&url).expect("bad TACHYON_TEST_DATABASE_URL");
+        let admin = match PgPoolOptions::new().max_connections(2).acquire_timeout(std::time::Duration::from_secs(5)).connect_with(opts.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("SKIP: cannot reach test database: {e}");
+                return None;
+            }
+        };
+        let name = format!("tachyon_meta_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
+        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let cat = Catalog::from_pool(pool);
+        cat.migrate().await.unwrap();
+        Some(Self { cat, admin, name })
+    }
+
+    async fn finish(self) {
+        self.cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+    }
+
+    fn pool(&self) -> &sqlx::PgPool {
+        self.cat.pool()
+    }
+}
+
+macro_rules! db {
+    () => {
+        match TestDb::new().await {
+            Some(d) => d,
+            None => return,
+        }
+    };
+}
+
+fn png(seed: u32) -> Vec<u8> {
+    let mut img = image::RgbImage::new(600, 900);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = image::Rgb([(seed.wrapping_mul(37) % 200) as u8 + 30, (x * 255 / 600) as u8, (y * 255 / 900) as u8]);
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
+}
+
+async fn serve(app: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+// ---- mock Plex --------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct PlexMock {
+    image_hits: Arc<AtomicUsize>,
+    page_requests: Arc<AtomicUsize>,
+}
+
+fn items_of(fixture: &str) -> Vec<Value> {
+    serde_json::from_str::<Value>(fixture).unwrap()["MediaContainer"]["Metadata"].as_array().unwrap().clone()
+}
+
+async fn plex_sections(headers: HeaderMap) -> Response {
+    if headers.get("x-plex-token").and_then(|v| v.to_str().ok()) != Some("tok") {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    ([("content-type", "application/json")], PLEX_SECTIONS).into_response()
+}
+
+async fn plex_all(State(m): State<PlexMock>, Path(key): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    m.page_requests.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(q.get("includeGuids").map(String::as_str), Some("1"));
+    let kind: u8 = q.get("type").and_then(|t| t.parse().ok()).unwrap_or(0);
+    let all = match (key.as_str(), kind) {
+        ("1", 1) => items_of(PLEX_MOVIES),
+        ("2", 2) => items_of(PLEX_SHOWS),
+        ("2", 3) => items_of(PLEX_SEASONS),
+        ("2", 4) => items_of(PLEX_EPISODES),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let start: usize = q.get("X-Plex-Container-Start").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let size: usize = q.get("X-Plex-Container-Size").and_then(|v| v.parse().ok()).unwrap_or(50);
+    let page: Vec<Value> = all.iter().skip(start).take(size).cloned().collect();
+    Json(json!({"MediaContainer": {"size": page.len(), "totalSize": all.len(), "offset": start, "Metadata": page}})).into_response()
+}
+
+async fn plex_image(State(m): State<PlexMock>, Path((id, _kind, _v)): Path<(u32, String, String)>, Query(q): Query<HashMap<String, String>>) -> Response {
+    if q.get("X-Plex-Token").map(String::as_str) != Some("tok") {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    m.image_hits.fetch_add(1, Ordering::SeqCst);
+    ([("content-type", "image/png")], png(id)).into_response()
+}
+
+async fn plex_server() -> (String, PlexMock) {
+    let mock = PlexMock::default();
+    let app = Router::new()
+        .route("/library/sections", get(plex_sections))
+        .route("/library/sections/:key/all", get(plex_all))
+        .route("/library/metadata/:id/:kind/:v", get(plex_image))
+        .with_state(mock.clone());
+    (serve(app).await, mock)
+}
+
+// ---- mock TMDB --------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct TmdbMock {
+    requests: Arc<AtomicUsize>,
+    movie_603_calls: Arc<AtomicUsize>,
+}
+
+fn absolute_show() -> Value {
+    json!({"id": 777, "name": "Absolute Show", "overview": "Numbered straight through.", "status": "Ended", "first_air_date": "2005-01-01",
+           "episode_run_time": [22], "seasons": [{"season_number": 1, "episode_count": 3}, {"season_number": 2, "episode_count": 3}],
+           "external_ids": {"tvdb_id": 4242}})
+}
+
+fn absolute_season(n: i32) -> Value {
+    let word = ["", "One", "Two"][n as usize];
+    json!({"season_number": n, "name": format!("Arc {word}"), "episodes": (1..=3).map(|e| json!({
+        "episode_number": e, "season_number": n, "name": format!("{word} - Episode {e}"), "overview": format!("Overview {n}x{e}"), "air_date": format!("2005-0{n}-0{e}"), "runtime": 22
+    })).collect::<Vec<_>>()})
+}
+
+fn tmdb_authorised(q: &HashMap<String, String>) -> bool {
+    q.get("api_key").map(String::as_str) == Some("key")
+}
+
+async fn tmdb_search(Path(kind): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !tmdb_authorised(&q) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let query = q.get("query").cloned().unwrap_or_default().to_lowercase();
+    let body = match (kind.as_str(), query.as_str()) {
+        ("movie", "the matrix") => TMDB_SEARCH.to_owned(),
+        ("tv", "one piece") => json!({"results": [{"id": 37854, "name": "One Piece", "first_air_date": "1999-10-20", "popularity": 90.0}]}).to_string(),
+        ("tv", "absolute show") => json!({"results": [{"id": 777, "name": "Absolute Show", "first_air_date": "2005-01-01", "popularity": 5.0}]}).to_string(),
+        _ => json!({"results": []}).to_string(),
+    };
+    ([("content-type", "application/json")], body).into_response()
+}
+
+async fn tmdb_movie(State(m): State<TmdbMock>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !tmdb_authorised(&q) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    assert!(q.get("append_to_response").unwrap().contains("credits"));
+    if id == 603 && m.movie_603_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        // Rate limited once: the client must wait and retry.
+        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")], "slow down").into_response();
+    }
+    if id != 603 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    ([("content-type", "application/json")], TMDB_MOVIE).into_response()
+}
+
+async fn tmdb_tv(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !tmdb_authorised(&q) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match id {
+        37854 => ([("content-type", "application/json")], TMDB_TV.to_owned()).into_response(),
+        777 => Json(absolute_show()).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn tmdb_season(Path((id, n)): Path<(i64, i32)>, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !tmdb_authorised(&q) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match (id, n) {
+        (37854, 1) => ([("content-type", "application/json")], TMDB_SEASON.to_owned()).into_response(),
+        (777, 1 | 2) => Json(absolute_season(n)).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn tmdb_image(Path((size, file)): Path<(String, String)>) -> Response {
+    // Different file, different picture.
+    let seed = file.bytes().map(|b| b as u32).sum::<u32>() + size.len() as u32;
+    ([("content-type", "image/png")], png(seed)).into_response()
+}
+
+async fn tmdb_server() -> (String, TmdbMock) {
+    let mock = TmdbMock::default();
+    let counter = mock.requests.clone();
+    let app = Router::new()
+        .route("/3/search/:kind", get(tmdb_search))
+        .route("/3/movie/:id", get(tmdb_movie))
+        .route("/3/tv/:id", get(tmdb_tv))
+        .route("/3/tv/:id/season/:n", get(tmdb_season))
+        .route("/t/p/:size/:file", get(tmdb_image))
+        .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                next.run(req).await
+            }
+        }))
+        .with_state(mock.clone());
+    (serve(app).await, mock)
+}
+
+// ---- catalog fixtures -------------------------------------------------------------------
+
+struct Seeded {
+    matrix: TitleId,
+    heat: TitleId,
+    home_video: TitleId,
+    show: TitleId,
+    episodes: Vec<TitleId>,
+}
+
+async fn seed(c: &Catalog) -> Seeded {
+    let src = c.upsert_source("webdav971188", SourceKind::Http, &json!({})).await.unwrap();
+    let file = |p: &str| (src, p.to_owned());
+    let mk = |name: &str, year: i32| NewTitle { name: name.into(), year: Some(year), ..Default::default() };
+    let matrix = c.upsert_movie(&mk("The Matrix", 1999)).await.unwrap();
+    let heat = c.upsert_movie(&mk("Heat", 1995)).await.unwrap();
+    let home_video = c.upsert_movie(&mk("Home Video", 2010)).await.unwrap();
+    // Someone else already owns Heat's tmdb id.
+    c.upsert_movie(&NewTitle { name: "Heat (1995) duplicate".into(), year: Some(1995), tmdb_id: Some(949), ..Default::default() }).await.unwrap();
+    for (title, path) in [
+        (matrix, "Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv"),
+        (heat, "Movies/Heat (1995)/Heat.1995.mkv"),
+    ] {
+        let (s, p) = file(path);
+        let f = c.upsert_file(s, &p, 1000, None, None, &json!({})).await.unwrap();
+        c.attach_file_to_title(f, title).await.unwrap();
+    }
+    let show = c.upsert_show(&mk("One Piece", 1999)).await.unwrap();
+    let season = c.upsert_season(show, 1, &NewTitle::new("")).await.unwrap();
+    let mut episodes = Vec::new();
+    for n in 1..=3 {
+        let e = c.upsert_episode(season, n, &NewTitle::new("")).await.unwrap();
+        let (s, p) = file(&format!("Shows/One Piece/Season 01/One.Piece.S01E0{n}.mkv"));
+        let f = c.upsert_file(s, &p, 1000, None, None, &json!({})).await.unwrap();
+        c.attach_file_to_title(f, e).await.unwrap();
+        episodes.push(e);
+    }
+    Seeded { matrix, heat, home_video, show, episodes }
+}
+
+async fn profile(c: &Catalog) -> ProfileId {
+    let u = c.create_user("joe", "x", &json!({})).await.unwrap();
+    c.upsert_profile(u, "Joe").await.unwrap()
+}
+
+fn rules() -> Vec<PathRule> {
+    vec![PathRule {
+        plex_prefix: "/all/home/joseph/schrodrive/webdav/971188/".into(),
+        source: "webdav971188".into(),
+        strip: String::new(),
+        add: String::new(),
+    }]
+}
+
+async fn meta(pool: &sqlx::PgPool, id: TitleId) -> Value {
+    sqlx::query_scalar("SELECT metadata FROM titles WHERE id = $1").bind(id.0).fetch_one(pool).await.unwrap()
+}
+
+async fn art_count(pool: &sqlx::PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM titles WHERE metadata ? 'poster'").fetch_one(pool).await.unwrap()
+}
+
+// ---- tests ------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn plex_pages_are_sliced_by_start_and_size() {
+    let (url, mock) = plex_server().await;
+    let plex = PlexClient::new(&url, "tok").unwrap();
+    let sections = plex.sections().await.unwrap();
+    assert_eq!(sections.len(), 3);
+    let p1 = plex.page("1", 1, 0, 2).await.unwrap();
+    let p2 = plex.page("1", 1, 2, 2).await.unwrap();
+    assert_eq!((p1.items.len(), p2.items.len(), p1.total), (2, 1, 3));
+    assert_eq!(p2.items[0].title, "Home Video");
+    assert_eq!(mock.page_requests.load(Ordering::SeqCst), 2);
+    assert!(PlexClient::new(&url, "wrong").unwrap().sections().await.is_err());
+}
+
+#[tokio::test]
+async fn plex_import_end_to_end_and_idempotent() {
+    let db = db!();
+    let c = &db.cat;
+    let s = seed(c).await;
+    let joe = profile(c).await;
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let (url, mock) = plex_server().await;
+    let import = |dry_run| {
+        PlexImporter::new(c.pool().clone(), PlexClient::new(&url, "tok").unwrap(), art.clone(), rules(), ImportOptions { profile: Some("Joe".into()), dry_run })
+    };
+
+    // A dry run changes nothing and downloads nothing.
+    let dry = import(true).run().await.unwrap();
+    assert_eq!(dry.matched_by_path, 2 + 3 + 1 + 1, "2 movies by path, 3 episodes, show via episodes, season via episodes: {dry:?}");
+    assert_eq!(mock.image_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(art_count(db.pool()).await, 0);
+    assert!(meta(db.pool(), s.matrix).await.get("plexKey").is_none());
+
+    let run1 = import(false).run().await.unwrap();
+    assert_eq!(run1.matched_by_name, 1, "Home Video by name + year: {run1:?}");
+    assert_eq!(run1.unmatched, 1, "Ghost Show is not in the catalog");
+    assert_eq!(run1.tmdb_conflicts, 1, "Heat's tmdb id belongs to another title");
+    assert!(run1.art_stored >= 6 && run1.art_failed == 0, "{run1:?}");
+    assert!(run1.watch_states >= 4);
+
+    // Movies.
+    let m = c.title(s.matrix).await.unwrap().unwrap();
+    assert_eq!(m.overview.as_deref(), Some("A hacker learns the nature of his reality."));
+    assert_eq!((m.tmdb_id, m.tvdb_id, m.imdb_id.as_deref()), (Some(603), Some(169), Some("tt0133093")));
+    assert_eq!(m.air_date.unwrap().to_string(), "1999-03-31");
+    assert_eq!(m.metadata["genres"], json!(["Action", "Science Fiction"]));
+    assert_eq!(m.metadata["contentRating"], "R");
+    assert_eq!(m.metadata["runtimeMs"], 8_160_000);
+    assert_eq!(m.metadata["plexKey"], "1001");
+    for k in ["poster", "backdrop"] {
+        let u = m.metadata[k].as_str().unwrap();
+        let key = u.strip_prefix("/api/v1/art/").expect("art url");
+        assert!(art.has(key), "{k} stored in the art store");
+    }
+    let (bg, ink) = (m.metadata["bg"].as_str().unwrap(), m.metadata["ink"].as_str().unwrap());
+    assert!(palette::contrast(palette::parse_hex(bg).unwrap(), palette::parse_hex(ink).unwrap()) >= 4.5);
+    let heat = c.title(s.heat).await.unwrap().unwrap();
+    assert_eq!(heat.tmdb_id, None, "conflicting tmdb id left off");
+    assert_eq!(heat.imdb_id.as_deref(), Some("tt0113277"));
+    assert_eq!(c.title(s.home_video).await.unwrap().unwrap().metadata["plexKey"], "1003");
+
+    // Show, season and episodes.
+    let show = c.title(s.show).await.unwrap().unwrap();
+    assert_eq!(show.tmdb_id, Some(37854));
+    assert_eq!(show.metadata["status"], "Continuing");
+    assert_eq!(show.metadata["network"], "Fuji TV");
+    assert!(show.metadata["poster"].is_string());
+    let season = &c.children(s.show).await.unwrap()[0];
+    assert_eq!(season.name, "East Blue Saga");
+    assert!(season.metadata["poster"].is_string());
+    let e1 = c.title(s.episodes[0]).await.unwrap().unwrap();
+    assert_eq!(e1.name, "I'm Luffy!");
+    assert_eq!(e1.overview.as_deref(), Some("Luffy sets out to sea."));
+    assert!(e1.metadata["thumb"].is_string());
+    assert_eq!(e1.air_date.unwrap().to_string(), "1999-10-20");
+
+    // Watch state.
+    let w = c.watch_state(joe, s.matrix).await.unwrap().unwrap();
+    assert!(w.played && w.play_count == 2 && w.last_played.is_some());
+    let w = c.watch_state(joe, s.heat).await.unwrap().unwrap();
+    assert!(!w.played);
+    assert_eq!(w.position_ms, 3_600_000);
+    assert!(c.watch_state(joe, s.episodes[0]).await.unwrap().unwrap().played);
+    assert_eq!(c.watch_state(joe, s.episodes[1]).await.unwrap().unwrap().position_ms, 600_000);
+    assert!(c.watch_state(joe, s.episodes[2]).await.unwrap().is_none(), "never watched");
+
+    // Run again: nothing is rewritten, nothing re-downloaded, and Tachyon's newer progress survives.
+    c.set_watch_state(joe, s.heat, 4_000_000, false).await.unwrap();
+    let hits = mock.image_hits.load(Ordering::SeqCst);
+    let run2 = import(false).run().await.unwrap();
+    assert_eq!(run2.updated, 0, "{run2:?}");
+    assert_eq!(run2.watch_states, 0);
+    assert_eq!(mock.image_hits.load(Ordering::SeqCst), hits, "images are fetched once");
+    assert_eq!(c.watch_state(joe, s.heat).await.unwrap().unwrap().position_ms, 4_000_000);
+
+    // A missing profile is an error, not a silent skip.
+    let bad = PlexImporter::new(c.pool().clone(), PlexClient::new(&url, "tok").unwrap(), art, rules(), ImportOptions { profile: Some("Nobody".into()), dry_run: false });
+    assert!(bad.run().await.is_err());
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn tmdb_enriches_movies_and_shows_including_absolute_numbering() {
+    let db = db!();
+    let c = &db.cat;
+    let s = seed(c).await;
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let (base, mock) = tmdb_server().await;
+    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, art.clone());
+
+    // An absolutely numbered show: season 1 holds episodes 1..=5 but TMDB's season 1 has three.
+    let abs = c.upsert_show(&NewTitle { name: "Absolute Show".into(), year: Some(2005), ..Default::default() }).await.unwrap();
+    let season = c.upsert_season(abs, 1, &NewTitle::new("")).await.unwrap();
+    let mut abs_eps = Vec::new();
+    for n in 1..=5 {
+        abs_eps.push(c.upsert_episode(season, n, &NewTitle::new("")).await.unwrap());
+    }
+    let nothing = c.upsert_movie(&NewTitle { name: "Zzz Obscure Home Movie".into(), year: Some(1987), ..Default::default() }).await.unwrap();
+
+    assert_eq!(e.counts().await.unwrap().0, 0);
+    // Matrix: found by name + year, after one 429 that is retried.
+    assert_eq!(e.enrich_title(s.matrix.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(mock.movie_603_calls.load(Ordering::SeqCst), 2, "retried after 429");
+    let m = c.title(s.matrix).await.unwrap().unwrap();
+    assert_eq!((m.tmdb_id, m.imdb_id.as_deref()), (Some(603), Some("tt0133093")));
+    assert!(m.overview.as_deref().unwrap().starts_with("Set in the 22nd century"));
+    assert_eq!(m.metadata["genres"], json!(["Action", "Science Fiction"]));
+    assert_eq!(m.metadata["status"], "Released");
+    assert_eq!(m.metadata["contentRating"], "R");
+    assert_eq!(m.metadata["runtimeMs"], 136 * 60_000);
+    assert_eq!(m.metadata["cast"].as_array().unwrap().len(), 2);
+    assert_eq!(m.metadata["cast"][0]["name"], "Keanu Reeves", "ordered by billing");
+    for k in ["poster", "backdrop", "logo"] {
+        let key = m.metadata[k].as_str().unwrap().strip_prefix("/api/v1/art/").unwrap();
+        assert!(art.has(key), "{k}");
+    }
+    assert!(m.metadata["bg"].is_string() && m.metadata["enrichedAt"].is_string());
+
+    // Show: found by name, season and episode details applied, stills stored.
+    assert_eq!(e.enrich_title(s.show.0).await.unwrap(), Outcome::Matched { tmdb_id: 37854 });
+    let show = c.title(s.show).await.unwrap().unwrap();
+    assert_eq!((show.tmdb_id, show.tvdb_id), (Some(37854), Some(81797)));
+    assert_eq!(show.metadata["status"], "Returning Series");
+    assert_eq!(show.metadata["networks"], json!(["Fuji TV"]));
+    let season = &c.children(s.show).await.unwrap()[0];
+    assert_eq!(season.name, "East Blue");
+    let eps = c.children(season.id).await.unwrap();
+    assert_eq!(eps[1].name, "The Great Swordsman Appears!");
+    assert_eq!(eps[1].overview.as_deref(), Some("Zoro."));
+    assert!(eps[1].metadata["thumb"].is_string());
+    assert_eq!(eps[1].metadata["runtimeMs"], 24 * 60_000);
+    assert!(eps[2].metadata.get("thumb").is_none(), "no still, no thumb");
+
+    // Absolute numbering: episodes 4 and 5 are TMDB season 2 episodes 1 and 2.
+    assert_eq!(e.enrich_title(abs.0).await.unwrap(), Outcome::Matched { tmdb_id: 777 });
+    let eps = c.children(season_of(c, abs).await).await.unwrap();
+    assert_eq!(eps.len(), 5);
+    assert_eq!(eps[0].name, "One - Episode 1");
+    assert_eq!(eps[2].name, "One - Episode 3");
+    assert_eq!(eps[3].name, "Two - Episode 1");
+    assert_eq!(eps[4].name, "Two - Episode 2");
+    assert_eq!(eps[4].absolute_number, Some(5));
+    assert_eq!(eps[4].overview.as_deref(), Some("Overview 2x2"));
+    assert_eq!(eps[3].metadata["tmdbSeason"], 2);
+
+    // No match is remembered, not retried.
+    assert_eq!(e.enrich_title(nothing.0).await.unwrap(), Outcome::NoMatch);
+    let n = meta(db.pool(), nothing).await;
+    assert_eq!(n["tmdbMatched"], false);
+    assert!(n["enrichedAt"].is_string());
+
+    // Everything is done; counts and the worker agree.
+    let (done, total) = e.counts().await.unwrap();
+    assert_eq!((done, total), (4, 7), "heat, its duplicate and home video are still pending");
+    let progress = Progress::new();
+    let mut failed = Vec::new();
+    let n = worker::run_once(&e, 10, &mut failed).await.unwrap();
+    assert_eq!(n, 3);
+    progress.refresh(c.pool()).await.unwrap();
+    assert_eq!(progress.get(), (7, 7), "the rest were attempted (no match) and are now marked");
+    assert_eq!(worker::run_once(&e, 10, &mut failed).await.unwrap(), 0);
+    // Only movies and shows; seasons and episodes are not enrichable on their own.
+    assert_eq!(e.enrich_title(s.episodes[0].0).await.unwrap(), Outcome::Skipped);
+    assert_eq!(e.root_of(s.episodes[0].0).await.unwrap(), Some(s.show.0));
+    assert!(mock.requests.load(Ordering::SeqCst) > 10);
+    db.finish().await;
+}
+
+async fn season_of(c: &Catalog, show: TitleId) -> TitleId {
+    c.children(show).await.unwrap()[0].id
+}
+
+#[tokio::test]
+async fn tmdb_id_owned_by_another_title_is_left_off() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (base, _mock) = tmdb_server().await;
+    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, ArtStore::new(art_dir.path()).unwrap());
+    let owner = c.upsert_movie(&NewTitle { name: "The Matrix (HD)".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
+    let dup = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
+    assert_eq!(e.enrich_title(dup.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    let d = c.title(dup).await.unwrap().unwrap();
+    assert_eq!(d.tmdb_id, None);
+    assert_eq!(d.metadata["tmdbDuplicateOf"], owner.0);
+    assert_eq!(d.metadata["tmdbId"], 603);
+    assert!(d.overview.is_some(), "the rest of the metadata still lands");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn tmdb_wrong_key_is_an_error_not_a_match() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (base, _mock) = tmdb_server().await;
+    let tmdb = TmdbClient::new("bad", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, ArtStore::new(art_dir.path()).unwrap());
+    let m = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
+    assert!(e.enrich_title(m.0).await.is_err());
+    assert_eq!(e.counts().await.unwrap().0, 0, "a failure does not mark the title done");
+    db.finish().await;
+}

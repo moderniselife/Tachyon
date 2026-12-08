@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
 use tachyon_catalog::*;
+use tachyon_metadata::ArtStore;
 use tower::ServiceExt;
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -22,6 +23,10 @@ impl MediaHooks for Hooks {
     fn is_ready(&self, _source: &str, path: &str) -> bool {
         path.contains("E01") || path.contains("E02")
     }
+
+    fn metadata_progress(&self) -> Option<(u64, u64)> {
+        Some((3, 10))
+    }
 }
 
 struct T {
@@ -30,6 +35,8 @@ struct T {
     admin: sqlx::PgPool,
     name: String,
     token: Option<String>,
+    art: ArtStore,
+    _art_dir: tempfile::TempDir,
 }
 
 impl T {
@@ -54,9 +61,11 @@ impl T {
         let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks));
+        let art_dir = tempfile::tempdir().unwrap();
+        let art = ArtStore::new(art_dir.path()).unwrap();
+        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks)).with_art(art.clone());
         let app = Router::new().nest("/api/v1", router(state));
-        Some(Self { app, cat, admin, name, token: None })
+        Some(Self { app, cat, admin, name, token: None, art, _art_dir: art_dir })
     }
 
     async fn finish(self) {
@@ -280,5 +289,88 @@ async fn browse_play_and_resume() {
         .body(Body::empty())
         .unwrap();
     assert_eq!(t.app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    t.finish().await;
+}
+
+fn test_png(w: u32, h: u32) -> Vec<u8> {
+    let mut img = image::RgbImage::new(w, h);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = image::Rgb([(x % 256) as u8, (y % 256) as u8, 120]);
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
+}
+
+#[tokio::test]
+async fn art_route_serves_cacheable_resized_images_and_palette() {
+    let mut t = t!();
+    let (_, _, movie) = t.seed().await;
+    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let token = v["token"].as_str().unwrap().to_owned();
+    t.token = Some(token.clone());
+
+    let key = t.art.put(&test_png(1000, 1500)).await.unwrap();
+    let url = format!("/api/v1/art/{key}");
+    sqlx::query("UPDATE titles SET metadata = metadata || $2 WHERE id = $1")
+        .bind(movie.0)
+        .bind(json!({"poster": url, "bg": "#112233", "ink": "#FFF4E6"}))
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+
+    // The picked palette wins over the hashed one, and the art URL is passed through.
+    let d = t.get(&format!("/titles/{}", movie.0)).await;
+    assert_eq!(d["art"]["bg"], "#112233");
+    assert_eq!(d["art"]["ink"], "#FFF4E6");
+    assert_eq!(d["art"]["poster"], url);
+
+    let raw = |uri: String, auth: bool, inm: Option<&str>| {
+        let app = t.app.clone();
+        let token = token.clone();
+        let inm = inm.map(str::to_owned);
+        async move {
+            let mut req = Request::builder().uri(uri);
+            if auth {
+                req = req.header("authorization", format!("Bearer {token}"));
+            }
+            if let Some(i) = inm {
+                req = req.header("if-none-match", i);
+            }
+            let res = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            let (parts, body) = res.into_parts();
+            (parts, body.collect().await.unwrap().to_bytes())
+        }
+    };
+
+    let (p, body) = raw(format!("/api/v1/art/{key}?w=300"), true, None).await;
+    assert_eq!(p.status, StatusCode::OK);
+    assert_eq!(p.headers["content-type"], "image/jpeg");
+    assert_eq!(p.headers["cache-control"], "public, max-age=31536000, immutable");
+    let etag = p.headers["etag"].to_str().unwrap().to_owned();
+    let img = image::load_from_memory(&body).unwrap();
+    assert_eq!((img.width(), img.height()), (320, 480), "snapped up to 320");
+
+    // Conditional request, and the token in the query string for <img> tags.
+    let (p, body) = raw(format!("/api/v1/art/{key}?w=300"), true, Some(&etag)).await;
+    assert_eq!(p.status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    let (p, _) = raw(format!("/api/v1/art/{key}?w=300&token={token}"), false, None).await;
+    assert_eq!(p.status, StatusCode::OK);
+    let (p, body) = raw(format!("/api/v1/art/{key}?token={token}"), false, None).await;
+    assert_eq!((p.status, p.headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/png"));
+    assert_eq!(body.len(), test_png(1000, 1500).len(), "no width serves the original");
+
+    // Auth and unknown keys.
+    let (p, _) = raw(format!("/api/v1/art/{key}"), false, None).await;
+    assert_eq!(p.status, StatusCode::UNAUTHORIZED);
+    let (p, _) = raw(format!("/api/v1/art/{}", "0".repeat(40)), true, None).await;
+    assert_eq!(p.status, StatusCode::NOT_FOUND);
+    let (p, _) = raw("/api/v1/art/..%2F..%2Fetc%2Fpasswd".into(), true, None).await;
+    assert_eq!(p.status, StatusCode::NOT_FOUND);
+
+    // Status carries the metadata progress.
+    let st = t.get("/status").await;
+    assert_eq!((st["metadataDone"].as_u64(), st["metadataTotal"].as_u64()), (Some(3), Some(10)));
     t.finish().await;
 }

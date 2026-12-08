@@ -11,6 +11,7 @@ pub mod dto;
 mod error;
 pub mod logbuf;
 mod queries;
+pub use queries::probed_to_info;
 mod sysinfo;
 
 use std::collections::HashMap;

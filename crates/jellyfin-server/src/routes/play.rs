@@ -103,7 +103,48 @@ async fn transcode_url(st: &JfState, dto_in: &PlaybackInfoDto, p: &Params, file:
     }
     let profile = client_profile(dp, dto_in.max_streaming_bitrate.or_else(|| p.get("maxstreamingbitrate").and_then(|v| v.parse().ok())));
     let ext = file.path.rsplit('.').next().unwrap_or("");
-    let mut info = media::MediaInfo { container: norm_container(file.container.as_deref().unwrap_or(ext)), duration_ms: file.duration_ms, ..Default::default() };
+    let mut container = file.container.clone();
+    let mut duration_ms = file.duration_ms;
+    // Not probed yet: probe now (the open index is built first, so this is quick) and keep it.
+    let probed: Vec<store::StreamRow>;
+    let rows = if rows.is_empty() {
+        match pb.probe(&file.source, &file.path).await {
+            Ok(r) => {
+                let infos: Vec<tachyon_catalog::StreamInfo> = r.streams.iter().map(tachyon_api::probed_to_info).collect();
+                let dur = r.duration_ms.or(duration_ms).unwrap_or(0);
+                if let Err(e) = tachyon_catalog::Catalog::from_pool(st.pool().clone()).record_probe(tachyon_catalog::FileId(file.id), dur, &r.container, &infos).await {
+                    tracing::warn!(file = file.id, "storing probe failed: {e}");
+                }
+                duration_ms = Some(dur).filter(|d| *d > 0).or(duration_ms);
+                container = Some(r.container.clone());
+                probed = r
+                    .streams
+                    .iter()
+                    .map(|s| store::StreamRow {
+                        file_id: file.id,
+                        idx: s.index,
+                        kind: s.kind.clone(),
+                        codec: Some(s.codec.clone()),
+                        language: s.language.clone(),
+                        channels: s.channels,
+                        bitrate: s.bitrate,
+                        width: s.width,
+                        height: s.height,
+                        hdr: s.hdr.clone(),
+                        is_default: s.default,
+                    })
+                    .collect();
+                &probed[..]
+            }
+            Err(e) => {
+                tracing::warn!(path = %file.path, "probe for jellyfin playback failed: {e}");
+                rows
+            }
+        }
+    } else {
+        rows
+    };
+    let mut info = media::MediaInfo { container: norm_container(container.as_deref().unwrap_or(ext)), duration_ms, ..Default::default() };
     for s in rows {
         let codec = s.codec.clone().unwrap_or_default();
         match s.kind.as_str() {

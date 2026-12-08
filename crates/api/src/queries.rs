@@ -1010,7 +1010,7 @@ pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
     eps.iter().find(|e| e.2 != Some(true)).or(eps.first()).map(|e| e.0)
 }
 
-pub(crate) fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_catalog::StreamInfo {
+pub fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_catalog::StreamInfo {
     use tachyon_catalog::StreamKind;
     tachyon_catalog::StreamInfo {
         idx: p.index,

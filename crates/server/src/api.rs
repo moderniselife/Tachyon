@@ -175,8 +175,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     server_name: String,
     server_id: String,
     livetv: Option<Arc<tachyon_livetv::LiveTv>>,
+    ai: Arc<tachyon_ai::AiService>,
 ) -> Router<S> {
-    let mut state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone()).with_art(art.clone()).with_admin(admin);
+    let mut state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone()).with_art(art.clone()).with_admin(admin).with_ai(ai);
     if let Some(tv) = livetv {
         state = state.with_livetv(tv);
     }

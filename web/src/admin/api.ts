@@ -64,7 +64,7 @@ export function errorMessage(e: unknown): string {
 }
 
 /** A mutation that refetches what it changed and tells the admin how it went. */
-function useAct<V, R = unknown>(fn: (v: V) => Promise<R>, invalidate: QueryKey[], ok?: string | ((r: R, v: V) => string)) {
+export function useAct<V, R = unknown>(fn: (v: V) => Promise<R>, invalidate: QueryKey[], ok?: string | ((r: R, v: V) => string)) {
   const qc = useQueryClient();
   const toast = useToast();
   return useMutation({

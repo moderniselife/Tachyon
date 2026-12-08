@@ -1,0 +1,209 @@
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
+import type { ProposalDetail } from '../lib/ai';
+import { useAct } from './api';
+
+export type AiFeature = 'subtitles' | 'translation' | 'organise' | 'search' | 'recap';
+export const AI_FEATURES: { key: AiFeature; label: string; description: string; unit: string }[] = [
+  { key: 'subtitles', label: 'AI subtitles', description: 'Transcribe the audio of a file that has no subtitles in the viewer’s language (needs speech-to-text).', unit: 'audio minutes' },
+  { key: 'translation', label: 'AI translation', description: 'Translate any text subtitle track into another language.', unit: 'tokens' },
+  { key: 'organise', label: 'Organisation assistant', description: 'Propose fixes for unmatched and mis-filed files, for you to review.', unit: 'tokens' },
+  { key: 'search', label: 'Natural-language search and collections', description: 'Turn “90s heist films we haven’t seen” into rules; make smart collections from a sentence.', unit: 'tokens' },
+  { key: 'recap', label: '“Previously on” recaps', description: 'Spoiler-free recaps built from the episodes a profile has watched.', unit: 'tokens' },
+];
+
+export const LLM_PROVIDERS = [
+  { id: 'anthropic', label: 'Anthropic (Claude)', hint: 'api.anthropic.com, needs an API key' },
+  { id: 'openai', label: 'OpenAI', hint: 'api.openai.com, needs an API key' },
+  { id: 'openai-compatible', label: 'OpenAI-compatible endpoint', hint: 'LM Studio, Ollama, OpenRouter, vLLM: set the base URL' },
+  { id: 'anthropic-compatible', label: 'Anthropic-compatible endpoint', hint: 'A gateway that speaks the Messages API: set the base URL' },
+] as const;
+
+export const STT_PROVIDERS = [
+  { id: 'openai', label: 'OpenAI Whisper', hint: 'api.openai.com, model whisper-1' },
+  { id: 'openai-compatible', label: 'OpenAI-compatible endpoint', hint: '/v1/audio/transcriptions, for example faster-whisper-server' },
+  { id: 'whisper-cpp', label: 'whisper.cpp server', hint: 'A local whisper.cpp server (/inference)' },
+] as const;
+
+/** What the server shows of the AI settings. Keys are never included, only `hasKey`. */
+export interface AiConfig {
+  killSwitch: boolean;
+  configured: boolean;
+  sttConfigured: boolean;
+  llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
+  stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  timeoutSecs: number;
+  sttTimeoutSecs: number;
+  retries: number;
+  features: Record<AiFeature, boolean>;
+  budgets: Record<AiFeature, number | null>;
+  available: Record<AiFeature, boolean>;
+  autoApply: { enabled: boolean; threshold: number };
+}
+
+export interface AiUsageEntry {
+  inputTokens: number;
+  outputTokens: number;
+  audioSeconds: number;
+  requests: number;
+  used: number;
+  budget: number | null;
+  unit: string;
+}
+
+export interface AiConfigResponse {
+  config: AiConfig;
+  usage: { month: string; features: Record<AiFeature, AiUsageEntry> };
+  proposals: { pending: number; accepted: number; rejected: number; undone: number };
+}
+
+export interface AiDraft {
+  killSwitch: boolean;
+  llm: { provider: string; baseUrl: string; model: string; apiKey: string; clearKey: boolean };
+  stt: { provider: string; baseUrl: string; model: string; apiKey: string; language: string; clearKey: boolean };
+  timeoutSecs: string;
+  retries: string;
+  features: Record<AiFeature, boolean>;
+  /** Empty = no limit. */
+  budgets: Record<AiFeature, string>;
+  autoApply: { enabled: boolean; threshold: string };
+}
+
+export function draftFromConfig(c: AiConfig): AiDraft {
+  const budgets = {} as Record<AiFeature, string>;
+  for (const f of AI_FEATURES) budgets[f.key] = c.budgets[f.key] === null ? '' : String(c.budgets[f.key]);
+  return {
+    killSwitch: c.killSwitch,
+    llm: { provider: c.llm.provider ?? '', baseUrl: c.llm.baseUrl, model: c.llm.model, apiKey: '', clearKey: false },
+    stt: { provider: c.stt.provider ?? '', baseUrl: c.stt.baseUrl, model: c.stt.model, apiKey: '', language: c.stt.language, clearKey: false },
+    timeoutSecs: String(c.timeoutSecs),
+    retries: String(c.retries),
+    features: { ...c.features },
+    budgets,
+    autoApply: { enabled: c.autoApply.enabled, threshold: String(c.autoApply.threshold) },
+  };
+}
+
+const wholeNumber = (s: string) => /^\d+$/.test(s.trim());
+
+/** What is wrong with a draft, by field; empty when it can be saved. */
+export function draftErrors(d: AiDraft): Record<string, string> {
+  const e: Record<string, string> = {};
+  const url = (k: string, v: string) => {
+    if (v.trim() && !/^https?:\/\/\S+$/.test(v.trim())) e[k] = 'Start with http:// or https://';
+  };
+  url('llm.baseUrl', d.llm.baseUrl);
+  url('stt.baseUrl', d.stt.baseUrl);
+  if (d.llm.apiKey && /\s/.test(d.llm.apiKey.trim())) e['llm.apiKey'] = 'That does not look like an API key.';
+  if (d.stt.apiKey && /\s/.test(d.stt.apiKey.trim())) e['stt.apiKey'] = 'That does not look like an API key.';
+  if (!wholeNumber(d.timeoutSecs) || Number(d.timeoutSecs) < 5 || Number(d.timeoutSecs) > 600) e.timeoutSecs = 'Between 5 and 600 seconds.';
+  if (!wholeNumber(d.retries) || Number(d.retries) > 6) e.retries = 'Between 0 and 6.';
+  for (const f of AI_FEATURES) if (d.budgets[f.key].trim() && !wholeNumber(d.budgets[f.key])) e[`budgets.${f.key}`] = 'A whole number, or leave empty for no limit.';
+  const t = Number(d.autoApply.threshold);
+  if (!Number.isFinite(t) || t < 0.5 || t > 1) e.threshold = 'Between 0.5 and 1.';
+  return e;
+}
+
+/** The body of PUT /admin/ai/config: only what changed. A key is sent only when one was typed. */
+export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (d.killSwitch !== c.killSwitch) out.killSwitch = d.killSwitch;
+  const section = (name: 'llm' | 'stt', cur: AiConfig['llm'] | AiConfig['stt'], now: AiDraft['llm'] | AiDraft['stt']) => {
+    const s: Record<string, unknown> = {};
+    if (now.provider !== (cur.provider ?? '')) s.provider = now.provider;
+    if (now.baseUrl.trim() !== cur.baseUrl) s.baseUrl = now.baseUrl.trim();
+    if (now.model.trim() !== cur.model) s.model = now.model.trim();
+    if ('language' in now && 'language' in cur && now.language.trim() !== cur.language) s.language = now.language.trim();
+    if (now.clearKey) s.clearKey = true;
+    else if (now.apiKey.trim()) s.apiKey = now.apiKey.trim();
+    if (Object.keys(s).length) out[name] = s;
+  };
+  section('llm', c.llm, d.llm);
+  section('stt', c.stt, d.stt);
+  if (Number(d.timeoutSecs) !== c.timeoutSecs) out.timeoutSecs = Number(d.timeoutSecs);
+  if (Number(d.retries) !== c.retries) out.retries = Number(d.retries);
+  const features: Record<string, boolean> = {};
+  const budgets: Record<string, number | null> = {};
+  for (const f of AI_FEATURES) {
+    if (d.features[f.key] !== c.features[f.key]) features[f.key] = d.features[f.key];
+    const b = d.budgets[f.key].trim() === '' ? null : Number(d.budgets[f.key]);
+    if (b !== c.budgets[f.key]) budgets[f.key] = b;
+  }
+  if (Object.keys(features).length) out.features = features;
+  if (Object.keys(budgets).length) out.budgets = budgets;
+  const auto: Record<string, unknown> = {};
+  if (d.autoApply.enabled !== c.autoApply.enabled) auto.enabled = d.autoApply.enabled;
+  if (Number(d.autoApply.threshold) !== c.autoApply.threshold) auto.threshold = Number(d.autoApply.threshold);
+  if (Object.keys(auto).length) out.autoApply = auto;
+  return out;
+}
+
+export interface AiTestResult {
+  llm?: { ok: boolean; ms: number; model?: string; reply?: string; error?: string };
+  stt?: { ok: boolean; ms: number; error?: string };
+}
+
+export const useAiConfig = () => useQuery({ queryKey: ['admin', 'ai', 'config'], queryFn: ({ signal }) => api.get<AiConfigResponse>('/admin/ai/config', undefined, signal), staleTime: 5_000 });
+export const useSaveAiConfig = () => useAct((body: Record<string, unknown>) => api.put<AiConfigResponse>('/admin/ai/config', body), [['admin', 'ai'], ['ai', 'status']], 'AI settings saved.');
+export const useTestAi = () => useAct((body: Record<string, unknown>) => api.post<AiTestResult>('/admin/ai/test', body), []);
+
+// ---- review queue ----
+
+export type ProposalStatus = 'pending' | 'accepted' | 'rejected' | 'undone';
+
+export interface Proposal {
+  id: number;
+  status: ProposalStatus;
+  reason: 'unmatched' | 'misfiled' | 'low-confidence';
+  fileId: number;
+  path: string;
+  source: string | null;
+  current: { id: number; name: string | null; kind: string | null; year: number | null } | null;
+  proposal: ProposalDetail;
+  confidence: number;
+  explanation: string;
+  model: string | null;
+  auto: boolean;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface ProposalsResponse {
+  items: Proposal[];
+  counts: Record<ProposalStatus, number>;
+}
+
+export interface AuditItem {
+  id: number;
+  proposalId: number | null;
+  fileId: number;
+  path: string | null;
+  action: 'accept' | 'auto-apply' | 'undo';
+  before: { titleId?: number | null };
+  after: { titleId?: number | null; created?: number[]; removed?: number[] };
+  at: string;
+  actor: string | null;
+}
+
+export interface ScanStatus {
+  running: boolean;
+  last: { reviewed: number; queued: number; autoApplied: number; undecided: number; failed: number; stopped: string | null } | null;
+}
+
+export const useProposals = (status: ProposalStatus) =>
+  useQuery({ queryKey: ['admin', 'ai', 'proposals', status], queryFn: ({ signal }) => api.get<ProposalsResponse>('/admin/ai/proposals', { status, limit: 100 }, signal), staleTime: 2_000 });
+export const useAudit = () => useQuery({ queryKey: ['admin', 'ai', 'audit'], queryFn: ({ signal }) => api.get<{ items: AuditItem[] }>('/admin/ai/audit', undefined, signal), staleTime: 5_000 });
+export const useScanStatus = () =>
+  useQuery({ queryKey: ['admin', 'ai', 'scan'], queryFn: ({ signal }) => api.get<ScanStatus>('/admin/ai/organise/status', undefined, signal), refetchInterval: (q) => (q.state.data?.running ? 2000 : false), staleTime: 1000 });
+
+const queue = [['admin', 'ai']];
+export const useScan = () => useAct(() => api.post<{ started: boolean }>('/admin/ai/organise/scan'), queue, 'Scan started. New proposals appear as the model answers.');
+export const useDecide = () =>
+  useAct(
+    ({ id, action }: { id: number; action: 'accept' | 'reject' | 'undo' }) => api.post(`/admin/ai/proposals/${id}/${action}`),
+    [...queue, ['admin', 'dashboard'], ['libraries']],
+    (_, v) => (v.action === 'accept' ? 'Applied.' : v.action === 'undo' ? 'Undone: the file is back where it was.' : 'Dismissed.'),
+  );
+
+/** A smart collection from a sentence (the collection editor). */
+export const useSentenceRules = () => useAct((sentence: string) => api.post<{ rules: Record<string, unknown>; name: string; explanation: string; count: number }>('/admin/ai/collection-rules', { sentence }), []);

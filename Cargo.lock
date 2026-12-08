@@ -2282,6 +2282,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tachyon-ai",
  "tachyon-analysis",
  "tachyon-api",
  "tachyon-catalog",
@@ -2297,6 +2298,30 @@ dependencies = [
  "toml",
  "tower",
  "tower-http",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "tachyon-ai"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "hex",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tachyon-catalog",
+ "tachyon-playback",
+ "tachyon-release-parser",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -2334,10 +2359,12 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tachyon-ai",
  "tachyon-catalog",
  "tachyon-livetv",
  "tachyon-metadata",
  "tachyon-playback",
+ "tachyon-release-parser",
  "tempfile",
  "tokio",
  "tower",

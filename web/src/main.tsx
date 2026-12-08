@@ -15,6 +15,7 @@ import './styles/player.css';
 import './styles/lists.css';
 import './styles/tv.css';
 import './styles/livetv.css';
+import './styles/ai.css';
 import App from './App';
 import { ApiError } from './api/client';
 import { AuthProvider } from './lib/auth';

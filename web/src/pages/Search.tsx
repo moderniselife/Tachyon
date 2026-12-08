@@ -1,41 +1,92 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useAiSearch, useAiStatus } from '../api/ai';
 import { useSearch } from '../api/hooks';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconSearch } from '../components/Icons';
+import { describeRules } from '../lib/ai';
 import { usePageTitle } from '../lib/usePageTitle';
 
 export default function Search() {
   const [params, setParams] = useSearchParams();
   const urlQ = params.get('q') ?? '';
+  const ai = useAiStatus();
+  const canAsk = !!ai.data?.features.search;
+  const ask = canAsk && params.get('mode') === 'ask';
   const [value, setValue] = useState(urlQ);
   const [debounced, setDebounced] = useState(urlQ);
+  // Natural-language questions cost a model call, so they run on Enter, not on every keystroke.
+  const [asked, setAsked] = useState(ask ? urlQ : '');
   usePageTitle(urlQ ? `Search: ${urlQ}` : 'Search');
 
   useEffect(() => setValue(urlQ), [urlQ]);
   useEffect(() => {
+    if (ask) return;
     const t = setTimeout(() => {
       setDebounced(value);
       if (value !== urlQ) setParams(value ? { q: value } : {}, { replace: true });
     }, 250);
     return () => clearTimeout(t);
-  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, ask]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const q = useSearch(debounced);
-  const items = q.data?.items ?? [];
-  const has = debounced.trim().length > 0;
+  const setMode = (m: 'text' | 'ask') => {
+    const next: Record<string, string> = {};
+    if (value) next.q = value;
+    if (m === 'ask') next.mode = 'ask';
+    setParams(next, { replace: true });
+    if (m === 'ask') setAsked(value.trim());
+    else setDebounced(value);
+  };
+  const submit = () => {
+    const q = value.trim();
+    if (!ask) return;
+    setAsked(q);
+    setParams(q ? { q, mode: 'ask' } : { mode: 'ask' }, { replace: true });
+  };
+
+  const text = useSearch(ask ? '' : debounced);
+  const smart = useAiSearch(asked, ask);
+  const q = ask ? smart : text;
+  const items = (ask ? smart.data?.items : text.data?.items) ?? [];
+  const active = (ask ? asked : debounced).trim();
+  const has = active.length > 0;
+  const chips = ask && smart.data?.mode === 'ai' ? describeRules(smart.data.rules) : [];
 
   return (
     <div className="search-page">
-      <form className="searchbox searchbox-page" role="search" onSubmit={(e) => e.preventDefault()}>
+      <form className="searchbox searchbox-page" role="search" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <IconSearch size={20} />
-        <label className="sr-only" htmlFor="page-search">Search titles</label>
-        <input id="page-search" type="search" placeholder="Search shows, movies and anime" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />
+        <label className="sr-only" htmlFor="page-search">{ask ? 'Describe what you want to watch' : 'Search titles'}</label>
+        <input
+          id="page-search"
+          type="search"
+          placeholder={ask ? 'Describe it: 90s heist films we haven’t seen' : 'Search shows, movies and anime'}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          autoComplete="off"
+          autoFocus={!urlQ}
+        />
       </form>
+      {canAsk && (
+        <div className="search-modes" role="group" aria-label="Search mode">
+          <button type="button" className={`chip focusable ${!ask ? 'is-on' : ''}`} aria-pressed={!ask} onClick={() => setMode('text')}>Titles</button>
+          <button type="button" className={`chip focusable ${ask ? 'is-on' : ''}`} aria-pressed={ask} onClick={() => setMode('ask')}>Ask</button>
+          {ask && <span className="search-hint">Press Enter to ask</span>}
+        </div>
+      )}
       <div aria-live="polite" className="search-status">
-        {has && q.data && `${items.length} result${items.length === 1 ? '' : 's'} for “${debounced.trim()}”`}
+        {has && q.data && `${items.length} result${items.length === 1 ? '' : 's'} for “${active}”`}
+        {ask && has && !q.data && !q.isError && 'Thinking…'}
       </div>
-      {!has && <p className="empty">Type to search every library.</p>}
+      {chips.length > 0 && (
+        <div className="search-understood" aria-label="How the search was understood">
+          <span>Looking for</span>
+          {chips.map((c) => <span key={c} className="chip is-static">{c}</span>)}
+        </div>
+      )}
+      {ask && smart.data?.mode === 'ai' && smart.data.explanation && <p className="search-note">{smart.data.explanation}</p>}
+      {ask && smart.data?.fallback && <p className="search-note" role="status">Could not interpret that, so this is a plain title search instead.</p>}
+      {!has && <p className="empty">{ask ? 'Describe what you are in the mood for and press Enter.' : 'Type to search every library.'}</p>}
       {has && q.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}
       <div className="grid" aria-busy={q.isFetching}>
         {has && !q.data && !q.isError && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}

@@ -29,14 +29,14 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Locked fields, NFO import, manual edit
 - ⬜ Auto-analysis like Plex/Silo, but in parallel: probe streams/chapters, loudness, intro/credits fingerprints, thumbnails, without ever blocking Play
 - ⬜ Organisation better than Plex and Silo: confidence-scored matching with a review queue, version merging with quality-aware picking, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files, edition detection (Director's Cut, IMAX, Extended), duplicate reports
-- ⬜ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable
+- ✅ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable
 
 ## Phase 3 — Streaming and transcoding 🔨
 - ✅ Direct play → remux (HLS/fMP4) → audio-only transcode → video transcode, per client profile
 - ✅ ffmpeg HLS with NVENC/VAAPI/QSV, HDR→SDR tone-mapping, audio downmix; seek restarts at the segment (hardware paths untested on a GPU)
 - ✅ Subtitles: embedded → WebVTT, sidecar SRT/ASS, image-subtitle burn-in; ⬜ OpenSubtitles search
-- ⬜ AI subtitles: live transcription for anything without subtitles (OpenAI-compatible speech-to-text such as Whisper, or local whisper.cpp), cached once made
-- ⬜ AI translation of any subtitle track into the viewer's language through the configured LLM
+- ✅ AI subtitles: live transcription for anything without subtitles (OpenAI-compatible speech-to-text such as Whisper, or local whisper.cpp), cached once made
+- ✅ AI translation of any subtitle track into the viewer's language through the configured LLM
 - ✅ Priority indexer: on-play, next-up episodes, new arrivals, then everything while idle
 - ✅ Background probe of indexed files; on-demand probe on Play
 - ⬜ Bandwidth/quality selection, remote access limits
@@ -56,7 +56,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Invites, per-user library access, profiles; ⬜ PINs, parental rating enforcement
 - 🔨 Watchlist, playlists, ratings (done); requests via Seerr and the SchroDrive *arr bridge (to do)
 - ✅ Trickplay thumbnails, intro/credits detection with skip buttons
-- ⬜ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers
+- ✅ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers
 - ✅ Web admin panel (like Plex/Jellyfin/Silo server settings): dashboard, now playing, libraries and sources, users and invites, playback/transcode settings, scheduled tasks, indexer/metadata progress, source health, logs
 
 ## Phase 6 — Live TV and DVR 🔨  (gate: Plex DVR can stop)

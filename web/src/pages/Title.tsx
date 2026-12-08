@@ -7,6 +7,7 @@ import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { PlayLink } from '../components/PlayLink';
+import { RecapCard } from '../components/Recap';
 import { Skel } from '../components/Skeleton';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -221,6 +222,8 @@ export default function Title() {
           <PlaylistMenu titleId={id} />
           <Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} />
         </div>
+
+        {(t.kind === 'episode' || (t.kind === 'show' && next)) && <RecapCard episodeId={t.kind === 'episode' ? t.id : next?.id} code={t.kind === 'episode' ? undefined : next?.code} />}
 
         {seasons.length > 0 && (
           <div className="seasons" role="group" aria-label="Season">

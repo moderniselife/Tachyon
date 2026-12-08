@@ -36,6 +36,7 @@ tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
 tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
+tachyon-ai = { path = "../ai" }
 reqwest.workspace = true
 percent-encoding.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

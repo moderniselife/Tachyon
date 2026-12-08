@@ -29,6 +29,7 @@ tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
 tachyon-livetv = { path = "../livetv" }
+tachyon-ai = { path = "../ai" }
 bytes.workspace = true
 
 [dev-dependencies]
@@ -37,3 +38,4 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 async-trait.workspace = true
+tachyon-release-parser = { path = "../release-parser" }

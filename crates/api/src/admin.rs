@@ -550,6 +550,7 @@ pub fn router() -> Router<ApiState> {
         .route("/about", get(about))
         .merge(crate::collections::admin_router())
         .merge(crate::livetv::admin_router())
+        .merge(crate::ai::admin_router())
 }
 
 /// The public invite routes, mounted at `/auth/invite/:code` by the main router.

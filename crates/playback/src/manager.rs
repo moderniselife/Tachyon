@@ -279,6 +279,16 @@ impl PlaybackService {
         Some(s)
     }
 
+    /// The `/stream` URL ffmpeg reads a file from (through the read-ahead and index cache).
+    pub fn loopback_url(&self, source: &str, path: &str) -> String {
+        self.backend.loopback_url(source, path)
+    }
+
+    /// The `(source, path)` of the file a session plays.
+    pub fn session_file(&self, id: &str) -> Option<(String, String)> {
+        self.session(id).map(|s| (s.source.clone(), s.path.clone()))
+    }
+
     pub fn has_session(&self, id: &str) -> bool {
         self.sessions.lock().unwrap().contains_key(id)
     }

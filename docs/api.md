@@ -180,6 +180,8 @@ interface SubtitleTrack {
   external: boolean;             // a file next to the media
   forced: boolean;
   default: boolean;
+  generated?: "ai-transcription" | "ai-translation"; // made by the configured LLM / speech-to-text
+  state?: "pending" | "ready";   // generated tracks only
 }
 
 interface ServerStatus {
@@ -379,6 +381,8 @@ read-ahead and open-index cache, and loopback needs no token.
   optional language and flags in the name (`Movie (2020).en.srt`, `Movie (2020).forced.fre.ass`,
   `Movie.English.SDH.vtt`) are numbered from 1000 with `external: true`. The folder is listed once
   (a directory read for local sources, one `PROPFIND` for WebDAV) and cached for five minutes.
+- **AI** tracks (see [AI features](#ai-features-bring-your-own-llm)) carry `generated: "ai-transcription"` or
+  `"ai-translation"` and `external: true`; their `state` is `pending` or `ready`.
 - **Image** tracks aren't in `subtitles[]`; they stay in `tracks[]` and are selected for burn-in with
   `subtitleIndex`.
 
@@ -462,6 +466,96 @@ interface BadgeConfig {
   tags: { resolution: boolean; hdr: boolean; audio: boolean; minHeight4k: number };
 }
 ```
+
+## AI features (bring your own LLM)
+
+Everything here is off until an admin configures a provider **and** switches the feature on. The API key lives
+on the server only (in the `ai` row of the settings table): no route returns it, only `hasKey`, and it is
+masked as `****` in logs and error messages. The kill switch stops every call at once.
+
+### Configuration
+
+Admin settings (`PUT /admin/ai/config`) win over the optional `[ai]` table of the config file:
+
+```toml
+[ai]
+provider = "anthropic"   # anthropic | openai | openai-compatible | anthropic-compatible
+base_url = ""            # required for the *-compatible providers (LM Studio, Ollama, OpenRouter, vLLM, a gateway)
+model = "claude-sonnet-4-5"
+api_key = ""
+stt_provider = "openai-compatible"   # openai | openai-compatible | whisper-cpp
+stt_base_url = "http://localhost:8080"
+stt_model = "whisper-1"
+stt_api_key = ""
+stt_language = ""        # optional ISO code; empty detects it
+timeout_secs = 90        # 5..600
+retries = 2              # 0..6, for 429, 5xx and timeouts (honours Retry-After)
+```
+
+Providers: Anthropic Messages (`POST /v1/messages`), OpenAI Chat Completions, or any endpoint that speaks either, by
+`base_url`. Speech to text: `POST /v1/audio/transcriptions` (OpenAI and compatible) or a whisper.cpp server (`/inference`).
+
+Budgets are counted per calendar month and feature: audio minutes for `subtitles`, tokens for the rest. `null` is
+unlimited, `0` blocks the feature. A feature over budget answers 429 `budget` and falls back (plain search, no recap).
+
+| Route | |
+| --- | --- |
+| `GET /admin/ai/config` | `{config, usage, proposals}` |
+| `PUT /admin/ai/config` | partial update, see below; answers like GET. An empty or missing `apiKey` keeps the saved key |
+| `POST /admin/ai/test` | `{target: "llm"\|"stt"\|"all", ...same fields as PUT}` (tries unsaved values) → `{llm?: {ok, ms, model?, reply?, error?}, stt?: {ok, ms, error?}}` |
+| `GET /admin/ai/proposals?status=&limit=&offset=` | `{items: Proposal[], counts}`; status is `pending`, `accepted`, `rejected`, `undone` or `all`; pending first, most confident first |
+| `POST /admin/ai/proposals/{id}/accept` | applies it (relinks the file, creating titles if needed), writes the audit log |
+| `POST /admin/ai/proposals/{id}/reject` | → 204 |
+| `POST /admin/ai/proposals/{id}/undo` | restores the previous link, removes titles the accept created if unused; 409 unless accepted |
+| `POST /admin/ai/organise/scan` | → 202 `{started}` (`?wait=true` waits and returns the summary); 409 while one runs. Also runs every six hours |
+| `GET /admin/ai/organise/status` | `{running, last}` |
+| `GET /admin/ai/audit` | `{items: Audit[]}` newest first |
+| `POST /admin/ai/collection-rules` | `{sentence}` → `{rules, name, explanation, count}`; 422 if the model's answer is not valid rules |
+
+```ts
+interface AiConfig {
+  killSwitch: boolean; configured: boolean; sttConfigured: boolean;
+  llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };       // never the key
+  stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  timeoutSecs: number; sttTimeoutSecs: number; retries: number;
+  features: Record<"subtitles" | "translation" | "organise" | "search" | "recap", boolean>;
+  budgets: Record<Feature, number | null>;
+  available: Record<Feature, boolean>;                 // switched on AND usable right now
+  autoApply: { enabled: boolean; threshold: number };  // off by default; threshold 0.5..1, default 0.95
+}
+// PUT body: any of {killSwitch, llm: {provider, baseUrl, model, apiKey, clearKey}, stt: {...same, language},
+//   timeoutSecs, retries, features: {...}, budgets: {...}, autoApply: {enabled, threshold}}
+interface Proposal { id; status; reason: "unmatched" | "misfiled" | "low-confidence"; fileId; path; source;
+  current: {id, name, kind, year} | null; confidence: number; explanation: string; auto: boolean;
+  proposal: { action: "match" | "create" | "none"; titleId?; titleName?; kind?; name?; year?; show?; season?; episode?; episodeName? } }
+```
+
+Proposals are made by a scan of unmatched files, files whose release name disagrees with their title (an episode
+in Movies), and low-confidence matches. Nothing is applied unless an admin accepts it, or `autoApply` is on and
+the confidence is at least `threshold`. Every accept, auto-apply and undo is in the audit log.
+
+### Viewer routes
+
+| Route | |
+| --- | --- |
+| `GET /ai/status` | `{enabled, features, languages: [{code, iso3, name}]}`; never an error |
+| `POST /ai/search` | `{query}` → `{mode: "ai", rules, explanation, items}` or `{mode: "text", fallback: true, reason, items}`. The model's rules are validated strictly (unknown keys are rejected); any failure falls back to plain title search |
+| `GET /titles/{id}/recap` | `{available, text?, cached?}`: a spoiler-free "previously on" from what the profile has watched, cached per profile and episode |
+| `GET /preferences`, `PUT /preferences` | `{subtitleLanguage: string \| null}` the profile's preferred subtitle language (`null` clears it) |
+| `POST /ai/subtitles/translate` | `{session, from, language}` → `SubtitleTrack` (`generated: "ai-translation"`) |
+| `GET /ai/subtitles/{session}/{file}` | WebVTT (the session id is the credential, as for `/subtitles`) |
+
+**AI subtitles.** When the subtitles feature is available and the file has no track in the viewer's language,
+`PlaySession.subtitles` gains `{index: 2000, external: true, generated: "ai-transcription", state}`. Fetching its
+URL starts transcription: the audio is extracted with ffmpeg in chunks (60 s, then 120 s, then 300 s), each chunk
+is sent to the speech-to-text endpoint, and the results are stitched with the chunk offsets into one WebVTT that
+grows as it is made and is cached per file. While it runs the response carries `x-tachyon-ai-state`
+(`running`, `done`, `failed`), `x-tachyon-ai-progress` (0..1) and, on failure, `x-tachyon-ai-error`.
+
+**AI translation.** Any text track can be translated: cues are sent in batches, the model must answer a strict JSON
+array with the same numbering, which is validated and retried (a failing batch is split down to single cues; one
+that still fails keeps its original text). Translated tracks are indices `3000 + n`, cached per file and language,
+and progressive like AI subtitles.
 
 ## Live TV and DVR
 

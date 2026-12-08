@@ -1,0 +1,29 @@
+[package]
+name = "tachyon-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tachyon bring-your-own-LLM features: providers, AI subtitles, translation, organisation assistant, natural-language search and recaps"
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "chrono"] }
+tachyon-catalog = { path = "../catalog" }
+tachyon-playback = { path = "../playback" }
+tachyon-release-parser = { path = "../release-parser" }
+
+[dev-dependencies]
+axum.workspace = true
+tempfile = "3"
+tracing-subscriber.workspace = true

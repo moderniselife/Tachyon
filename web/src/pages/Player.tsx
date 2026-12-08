@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, mediaUrl } from '../api/client';
+import { useAiStatus, usePreferences } from '../api/ai';
 import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep, TrickplayManifest } from '../api/types';
 import { activeSkip } from '../lib/markers';
 import { locateTile, sheetUrl } from '../lib/trickplay';
@@ -9,6 +10,8 @@ import { Art } from '../components/Art';
 import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Skel } from '../components/Skeleton';
+import { progressLabel, translateTargets } from '../lib/ai';
+import { useGeneratedTracks } from '../lib/aiSubtitles';
 import { clientProfile } from '../lib/capabilities';
 import { isBackKey } from '../lib/focus';
 import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
@@ -42,7 +45,7 @@ function trackLabel(t: PlayTrack): string {
 function subLabel(t: PlaySubtitle): string {
   const lang = t.language ? LANG[t.language.toLowerCase()] ?? t.language.toUpperCase() : null;
   const base = t.title && lang && !t.title.toLowerCase().includes(lang.toLowerCase()) ? `${lang} · ${t.title}` : t.title ?? lang ?? `Subtitle ${t.index}`;
-  return t.external ? `${base} (file)` : base;
+  return t.external && !t.generated ? `${base} (file)` : base;
 }
 
 /** The thumbnail for a scrub position, cut from a trickplay sheet. */
@@ -522,15 +525,21 @@ function PlayerInner({ id }: { id: string }) {
     setBuffered(end * 1000);
   };
 
+  // AI subtitles: generated tracks grow while they are made, and can be translated.
+  const aiStatus = useAiStatus();
+  const prefs = usePreferences();
+  const gen = useGeneratedTracks(session, subIdx);
+  const trackSig = gen.subtitles.map((t) => `${t.index}:${gen.version(t.index)}`).join(',');
+
   // Text subtitles are <track> elements (WebVTT from the server); show the chosen one.
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !session) return;
-    session.subtitles.forEach((t, i) => {
+    gen.subtitles.forEach((t, i) => {
       const tt = v.textTracks[i];
       if (tt) tt.mode = t.index === subIdx ? 'showing' : 'disabled';
     });
-  }, [session, subIdx]);
+  }, [session, subIdx, trackSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tracks = session?.tracks ?? [];
   const audioItems: MenuItem[] = tracks.filter((t) => t.type === 'audio').map((t) => ({
@@ -542,21 +551,59 @@ function PlayerInner({ id }: { id: string }) {
     const sel = session && subIdx !== null ? tracks.find((t) => t.index === subIdx) : undefined;
     return session && sel && isBurnIn(session, sel) ? sel.index : null;
   };
-  const textSubs = session?.subtitles ?? [];
+  const textSubs = gen.subtitles;
+  // What "Translate to ..." works on: the selected text track, else the first real one, else the AI transcription.
+  const translateSource: PlaySubtitle | undefined =
+    textSubs.find((t) => t.index === subIdx && t.generated !== 'ai-translation') ?? textSubs.find((t) => !t.generated) ?? textSubs.find((t) => t.generated === 'ai-transcription');
+  const startTranslation = (language: string) => {
+    if (!translateSource || !language) return;
+    void gen.translate(translateSource.index, language).then((idx) => setSubIdx(idx), () => undefined);
+  };
   const burnSubs = tracks.filter((t) => t.type === 'subtitle' && session && isBurnIn(session, t));
   const subItems: MenuItem[] = [
     { key: 'off', label: 'Off', selected: subIdx === null, onSelect: () => { const had = burnedRef() !== null; setSubIdx(null); if (had) switchTo(audioIdx, null); } },
     ...textSubs.map((t) => ({
-      key: String(t.index), label: subLabel(t), hint: t.codec.toUpperCase(), selected: t.index === subIdx,
+      key: String(t.index),
+      label: subLabel(t),
+      hint: t.generated ? (progressLabel(gen.progress[t.index]) || (t.state === 'ready' ? 'AI' : 'AI \u00b7 on demand')) : t.codec.toUpperCase(),
+      selected: t.index === subIdx,
       onSelect: () => { const had = burnedRef() !== null; setSubIdx(t.index); if (had) switchTo(audioIdx, null); },
     })),
+    ...(aiStatus.data?.features.translation && prefs.data?.subtitleLanguage && textSubs.length > 0 && translateSource
+      ? [{
+          key: 'translate-pref',
+          label: `Translate to ${(aiStatus.data.languages.find((l) => l.code === prefs.data?.subtitleLanguage)?.name) ?? prefs.data.subtitleLanguage}`,
+          hint: 'AI',
+          onSelect: () => startTranslation(prefs.data?.subtitleLanguage ?? ''),
+        }]
+      : []),
     ...burnSubs.map((t) => ({
       key: `burn-${t.index}`, label: trackLabel(t), hint: 'BURN-IN', selected: t.index === subIdx,
       onSelect: () => { if (t.index !== subIdx) { setSubIdx(t.index); switchTo(audioIdx, t.index); } },
     })),
   ];
   const audioNote = <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>;
-  const subNote = <p className="menu-note">{burnSubs.length > 0 ? 'Picture subtitles are burned into the video, which restarts the stream.' : ''}</p>;
+  const translating = Object.entries(gen.progress).some(([i, p]) => p.state === 'running' && gen.subtitles.find((t) => t.index === Number(i))?.generated === 'ai-translation');
+  const subNote = (
+    <>
+      {aiStatus.data?.features.translation && translateSource && (
+        <label className="menu-translate">
+          <span>Translate {translateSource.generated ? 'these subtitles' : 'the selected track'} to</span>
+          <select
+            className="field focusable"
+            value=""
+            disabled={translating}
+            onChange={(e) => { if (e.target.value) startTranslation(e.target.value); e.currentTarget.value = ''; }}
+          >
+            <option value="">Choose a language</option>
+            {translateTargets(aiStatus.data.languages, prefs.data?.subtitleLanguage, translateSource.language).map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+          </select>
+        </label>
+      )}
+      {gen.error && <p className="menu-note is-error" role="alert">{gen.error}</p>}
+      <p className="menu-note">{burnSubs.length > 0 ? 'Picture subtitles are burned into the video, which restarts the stream.' : ''}</p>
+    </>
+  );
 
   const title = session?.title;
   const ep = title && isEpisode(title as EpisodeCard) ? (title as EpisodeCard) : null;
@@ -642,8 +689,8 @@ function PlayerInner({ id }: { id: string }) {
           onVolumeChange={(e) => setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
           onError={() => setMediaError(usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.")}
         >
-          {session.subtitles.map((t) => (
-            <track key={`${session.id}-${t.index}`} kind="subtitles" src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
+          {gen.subtitles.map((t) => (
+            <track key={`${session.id}-${t.index}-${gen.version(t.index)}`} kind="subtitles" src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
           ))}
         </video>
       )}

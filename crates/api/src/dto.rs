@@ -241,6 +241,13 @@ pub struct SubtitleDto {
     pub external: bool,
     pub forced: bool,
     pub default: bool,
+    /// `ai-transcription` or `ai-translation` for tracks the server generates with the
+    /// configured LLM / speech-to-text; absent for real subtitle files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<String>,
+    /// For generated tracks: `pending` (made when first loaded) or `ready` (cached).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

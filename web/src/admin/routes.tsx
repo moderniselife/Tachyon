@@ -17,6 +17,7 @@ const AI = lazy(() => import('./pages/AI'));
 const Review = lazy(() => import('./pages/Review'));
 const Duplicates = lazy(() => import('./pages/Duplicates'));
 const Requests = lazy(() => import('./pages/Requests'));
+const Trakt = lazy(() => import('./pages/Trakt'));
 const LiveTvAdmin = lazy(() => import('./pages/LiveTv'));
 const Remote = lazy(() => import('./pages/Remote'));
 const About = lazy(() => import('./pages/About'));
@@ -41,6 +42,7 @@ export default function AdminRoutes() {
         <Route path="review" element={<Review />} />
         <Route path="duplicates" element={<Duplicates />} />
         <Route path="requests" element={<Requests />} />
+        <Route path="trakt" element={<Trakt />} />
         <Route path="livetv" element={<LiveTvAdmin />} />
         <Route path="remote" element={<Remote />} />
         <Route path="about" element={<About />} />

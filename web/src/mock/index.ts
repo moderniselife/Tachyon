@@ -9,6 +9,7 @@ import { extrasFor, handlePeople } from './people';
 import { handleMedia, installMediaOverride } from './media';
 import { handleRequests } from './requests';
 import { handleSubtitles } from './subtitles';
+import { handleTrakt } from './trakt';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -32,6 +33,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
 
   const req = handleRequests(method, path, q, body);
   if (req) return req;
+  const trakt = handleTrakt(method, path, q, body);
+  if (trakt) return trakt;
   const subs = handleSubtitles(method, path, q, body);
   if (subs) return subs;
   // `?firstrun` in the page address shows the first-run wizard.

@@ -4,6 +4,7 @@ import { IconBack, IconCheck } from '../components/Icons';
 import { useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
+import TraktSection from './TraktSection';
 
 const ACCENT_NAMES: Record<string, string> = { '#7C9CFF': 'Periwinkle', '#5EEAD4': 'Mint', '#F0B35A': 'Amber', '#F472B6': 'Rose' };
 const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
@@ -73,6 +74,8 @@ export default function Settings() {
         </p>
         {setLang.isError && <p className="set-note" role="alert">Could not save that.</p>}
       </section>
+
+      <TraktSection />
 
       <section className="set-section" aria-labelledby="set-acct">
         <h2 id="set-acct">Account</h2>

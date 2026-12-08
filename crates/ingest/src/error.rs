@@ -5,6 +5,10 @@ pub enum IngestError {
     Catalog(#[from] tachyon_catalog::Error),
     #[error("walk {location}: {message}")]
     Walk { location: String, message: String },
+    /// One folder of a source (path relative to the source root) could not be listed; the rest of
+    /// the walk carried on.
+    #[error("folder {dir:?}: {message}")]
+    Folder { dir: String, message: String },
     #[error("bad event payload: {0}")]
     Decode(#[from] serde_json::Error),
     #[error("unknown source: {0}")]

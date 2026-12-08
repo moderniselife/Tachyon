@@ -111,7 +111,30 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
 ///
 /// `every` of zero turns the schedule off (the admin panel's "run now" still works).
 /// Progress is reported to `tasks`; `wake` starts a pass early.
-pub fn spawn_reconcile(ingester: Arc<Ingester>, sources: Vec<SourceConfig>, every: Duration, tasks: Arc<Tasks>, wake: Arc<Notify>) {
+/// A walk pace for a source: before each folder listing, wait (up to two minutes) while streams
+/// are using more than half of the source's connections, so a reconcile never slows playback.
+pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_ingest::Pace> {
+    let src = src?;
+    Some(tachyon_ingest::Pace(Arc::new(move || {
+        let src = src.clone();
+        Box::pin(async move {
+            let want = src.config().max_connections.div_ceil(2);
+            let started = std::time::Instant::now();
+            while src.free_connections() < want && started.elapsed() < Duration::from_secs(120) {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        })
+    })))
+}
+
+pub fn spawn_reconcile(
+    ingester: Arc<Ingester>,
+    sources: Vec<SourceConfig>,
+    live: std::collections::HashMap<String, Arc<tachyon_source::Source>>,
+    every: Duration,
+    tasks: Arc<Tasks>,
+    wake: Arc<Notify>,
+) {
     tokio::spawn(async move {
         // let the server settle before the first walk
         let settle = Duration::from_secs(600);
@@ -130,7 +153,7 @@ pub fn spawn_reconcile(ingester: Arc<Ingester>, sources: Vec<SourceConfig>, ever
             let (mut ok, mut failed) = (0, 0);
             for s in &sources {
                 let t = std::time::Instant::now();
-                match ingester.sync_source(s).await {
+                match ingester.sync_source_paced(s, stream_pace(live.get(&s.name).cloned())).await {
                     Ok(st) => {
                         ok += 1;
                         tracing::info!(source = %s.name, secs = t.elapsed().as_secs(), "reconciled: {st:?}")

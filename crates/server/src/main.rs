@@ -927,6 +927,7 @@ async fn main() -> anyhow::Result<()> {
                 events::spawn_reconcile(
                     ingester.clone(),
                     cfg.sources.clone(),
+                    app.sources.clone(),
                     Duration::from_secs_f64(reconcile_hours.max(0.0) * 3600.0),
                     admin.tasks.clone(),
                     admin.reconcile_now.clone(),

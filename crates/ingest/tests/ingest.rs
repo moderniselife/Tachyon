@@ -699,3 +699,66 @@ async fn catalog_batch_apis_are_idempotent() {
     assert_eq!(c.available_paths(src).await.unwrap(), vec!["b.mkv".to_string()]);
     db.finish().await;
 }
+
+/// A tiny WebDAV server: folders `A` and `B` with one file each; `B` can be broken (500s) and
+/// `A` emptied.
+#[derive(Clone, Default)]
+struct MiniDav {
+    break_b: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    empty_a: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+async fn mini_dav(axum::extract::State(s): axum::extract::State<MiniDav>, uri: axum::http::Uri) -> (axum::http::StatusCode, String) {
+    let resp = |href: &str, dir: bool| {
+        let rt = if dir { "<D:resourcetype><D:collection/></D:resourcetype>" } else { "<D:resourcetype/><D:getcontentlength>10</D:getcontentlength>" };
+        format!("<D:response><D:href>{href}</D:href><D:propstat><D:prop>{rt}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>")
+    };
+    let rel = uri.path().trim_start_matches("/dav").trim_matches('/').to_string();
+    let mut body = String::from("<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\">");
+    match rel.as_str() {
+        "" => body += &(resp("/dav/", true) + &resp("/dav/A/", true) + &resp("/dav/B/", true)),
+        "A" => {
+            body += &resp("/dav/A/", true);
+            if !s.empty_a.load(Ordering::SeqCst) {
+                body += &resp("/dav/A/Alien.1979.1080p.mkv", false);
+            }
+        }
+        "B" if s.break_b.load(Ordering::SeqCst) => return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, String::new()),
+        "B" => body += &(resp("/dav/B/", true) + &resp("/dav/B/Aliens.1986.1080p.mkv", false)),
+        _ => return (axum::http::StatusCode::NOT_FOUND, String::new()),
+    }
+    body += "</D:multistatus>";
+    (axum::http::StatusCode::MULTI_STATUS, body)
+}
+
+#[tokio::test]
+async fn webdav_sync_keeps_files_under_unlisted_folders_and_paces() {
+    let db = db!();
+    let c = &db.cat;
+    let dav = MiniDav::default();
+    let app = axum::Router::new().fallback(mini_dav).with_state(dav.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/dav", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let cfg: tachyon_source::SourceConfig = serde_json::from_value(json!({"name": "dav", "kind": "http", "base_url": url})).unwrap();
+    let src = c.upsert_source("dav", SourceKind::Http, &json!({})).await.unwrap();
+    let ing = Ingester::new(c.clone());
+
+    let paced = std::sync::Arc::new(AtomicU32::new(0));
+    let p2 = paced.clone();
+    let pace = Pace(std::sync::Arc::new(move || {
+        p2.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {})
+    }));
+    let st = ing.sync_source_paced(&cfg, Some(pace)).await.unwrap();
+    assert_eq!(st.added, 2);
+    assert_eq!(paced.load(Ordering::SeqCst), 3, "one wait per folder listing");
+
+    // B can't be listed and A's file is gone: A's file goes missing, B's stays.
+    dav.break_b.store(true, Ordering::SeqCst);
+    dav.empty_a.store(true, Ordering::SeqCst);
+    let st = ing.sync_source(&cfg).await.unwrap();
+    assert_eq!(st.removed, 1);
+    assert_eq!(c.available_paths(src).await.unwrap(), ["B/Aliens.1986.1080p.mkv"]);
+    db.finish().await;
+}

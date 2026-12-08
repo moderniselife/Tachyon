@@ -17,7 +17,7 @@ use crate::event::{decode_nats_message, FileEvent, FileEventKind};
 use crate::filter::{is_hidden_path, skip_path};
 use crate::plan::{plan, EpisodeRef, Plan, TopRef};
 use crate::rules::LibraryRules;
-use crate::walk::{walk_source, walk_source_all};
+use crate::walk::walk_source;
 
 #[derive(Debug, Clone)]
 pub struct IngestConfig {
@@ -157,14 +157,22 @@ impl Ingester {
         Ok(stats)
     }
 
-    /// Walk a source, ingest everything found and, when the walk had no errors, mark files the
-    /// walk no longer finds as missing. The source must exist in the catalog (by `cfg.name`).
+    /// Walk a source, ingest everything found and mark files the walk no longer finds as missing.
+    /// A folder that could not be listed keeps everything under it; any other walk error keeps
+    /// every file. The source must exist in the catalog (by `cfg.name`).
     pub async fn sync_source(&self, cfg: &SourceConfig) -> Result<IngestStats> {
+        self.sync_source_paced(cfg, None).await
+    }
+
+    /// [`Self::sync_source`] that awaits `pace` before each WebDAV folder listing (to stay out of
+    /// the way of streams).
+    pub async fn sync_source_paced(&self, cfg: &SourceConfig, pace: Option<crate::walk::Pace>) -> Result<IngestStats> {
         let source_id = self.source_id(&mut *self.state.lock().await, &cfg.name).await?;
         let mut stats = IngestStats::default();
         let mut seen: HashSet<String> = HashSet::new();
-        let mut errors = 0u64;
-        let mut chunks = Box::pin(walk_source_all(cfg)?.chunks(self.cfg.batch_size.max(1)));
+        let mut failed_dirs: Vec<String> = Vec::new();
+        let mut fatal = 0u64;
+        let mut chunks = Box::pin(crate::walk::walk_source_all_paced(cfg, pace)?.chunks(self.cfg.batch_size.max(1)));
         while let Some(chunk) = chunks.next().await {
             let mut evs = Vec::with_capacity(chunk.len());
             for item in chunk {
@@ -173,20 +181,29 @@ impl Ingester {
                         seen.insert(e.path.clone());
                         evs.push(e);
                     }
+                    Err(IngestError::Folder { dir, message }) => {
+                        tracing::warn!(source = %cfg.name, dir = %dir, error = %message, "folder not listed; keeping its files");
+                        failed_dirs.push(dir);
+                    }
                     Err(e) => {
                         tracing::warn!(source = %cfg.name, error = %e, "walk error");
-                        errors += 1;
+                        fatal += 1;
                     }
                 }
             }
             stats += self.ingest_events(evs).await?;
         }
-        if errors > 0 {
-            tracing::warn!(source = %cfg.name, errors, "walk was incomplete; not marking unseen files missing");
+        if fatal > 0 || failed_dirs.iter().any(String::is_empty) {
+            tracing::warn!(source = %cfg.name, errors = fatal, "walk was incomplete; not marking unseen files missing");
             return Ok(stats);
         }
-        let gone: Vec<String> =
-            self.catalog.available_paths(source_id).await?.into_iter().filter(|p| !seen.contains(p)).collect();
+        let gone: Vec<String> = self
+            .catalog
+            .available_paths(source_id)
+            .await?
+            .into_iter()
+            .filter(|p| !seen.contains(p) && !under_any(p, &failed_dirs))
+            .collect();
         for part in gone.chunks(self.cfg.batch_size.max(1)) {
             stats.removed += self.catalog.mark_files_missing_batch(source_id, part).await?;
         }
@@ -575,4 +592,20 @@ fn release_json(r: &tachyon_release_parser::Release) -> Value {
         m.retain(|_, x| !(x.is_null() || x.as_array().is_some_and(Vec::is_empty) || *x == Value::Bool(false)));
     }
     v
+}
+
+/// Whether `path` is inside one of `dirs` (paths relative to the source root, no trailing slash).
+fn under_any(path: &str, dirs: &[String]) -> bool {
+    dirs.iter().any(|d| path.len() > d.len() && path.starts_with(d.as_str()) && path.as_bytes()[d.len()] == b'/')
+}
+
+#[cfg(test)]
+mod under_tests {
+    #[test]
+    fn under_any_matches_whole_segments() {
+        let dirs = vec!["shows/A".to_string()];
+        assert!(super::under_any("shows/A/s1/e1.mkv", &dirs));
+        assert!(!super::under_any("shows/AB/e1.mkv", &dirs));
+        assert!(!super::under_any("shows/A", &dirs));
+    }
 }

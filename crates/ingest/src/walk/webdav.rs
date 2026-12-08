@@ -18,6 +18,16 @@ const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>"#;
 
+/// Awaited before each folder listing, so a walk can wait while the source is busy streaming.
+#[derive(Clone)]
+pub struct Pace(pub std::sync::Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>);
+
+impl std::fmt::Debug for Pace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pace")
+    }
+}
+
 /// How to reach a WebDAV server.
 #[derive(Debug, Clone)]
 pub struct WebDavConfig {
@@ -32,6 +42,7 @@ pub struct WebDavConfig {
     pub attempts: u32,
     /// Report audio, photos and books as well as video (the ingester keeps what each library takes).
     pub all_media: bool,
+    pub pace: Option<Pace>,
 }
 
 impl WebDavConfig {
@@ -44,6 +55,7 @@ impl WebDavConfig {
             timeout: Duration::from_secs(60),
             attempts: 4,
             all_media: false,
+            pace: None,
         }
     }
 
@@ -267,6 +279,12 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
         let mut inflight = FuturesUnordered::new();
         loop {
             while inflight.len() < cfg.concurrency.max(1) {
+                if pending.is_empty() {
+                    break;
+                }
+                if let Some(p) = &cfg.pace {
+                    (p.0)().await;
+                }
                 let Some(dir) = pending.pop_front() else { break };
                 let (client, cfg) = (&client, &cfg);
                 inflight.push(async move {
@@ -277,6 +295,7 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
             let Some((dir, res)) = inflight.next().await else { break };
             match res {
                 Err(e) => {
+                    let e = IngestError::Folder { dir: dir.clone(), message: e.to_string() };
                     if tx.send(Err(e)).await.is_err() {
                         return;
                     }

@@ -149,14 +149,142 @@ struct LoginView: View {
     }
 }
 
+/// Numeric PIN pad for a PIN-protected profile (4 to 8 digits). Works with touch and the Siri Remote.
+struct PinPadView: View {
+    @Environment(AppModel.self) private var app
+    let profile: Profile
+    let onCancel: () -> Void
+    @State private var pin = PinEntry()
+    @State private var error: String?
+    @State private var busy = false
+
+    private let keys: [[String]] = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
+
+    private var keySize: CGFloat { Metrics.pick(64, pad: 72, tv: 100) }
+
+    var body: some View {
+        VStack(spacing: Metrics.pick(18, tv: 28)) {
+            Text(String(profile.name.prefix(1)).uppercased())
+                .display(Metrics.pick(34, tv: 64), weight: 700)
+                .foregroundStyle(Palette.bg)
+                .frame(width: Metrics.pick(72, tv: 130), height: Metrics.pick(72, tv: 130))
+                .background(Color(hex: profile.color ?? app.accent.hex), in: Circle())
+                .accessibilityHidden(true)
+            Text("Enter PIN for \(profile.name)")
+                .display(Metrics.pick(22, tv: 40), weight: 700, scaled: true)
+                .foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
+            dots
+            Text(error ?? " ")
+                .bodyText(Metrics.pick(14, tv: 22))
+                .foregroundStyle(Color(hex: "#F87171"))
+                .accessibilityHidden(error == nil)
+            VStack(spacing: Metrics.pick(12, tv: 18)) {
+                ForEach(keys, id: \.self) { row in
+                    HStack(spacing: Metrics.pick(12, tv: 18)) {
+                        ForEach(row, id: \.self) { key in digit(key) }
+                    }
+                }
+                HStack(spacing: Metrics.pick(12, tv: 18)) {
+                    Button { pin.deleteLast(); error = nil } label: {
+                        Image(systemName: "delete.left").frame(width: keySize, height: keySize)
+                    }
+                    .buttonStyle(KeyStyle())
+                    .accessibilityLabel("Delete")
+                    digit("0")
+                    Button { Task { await submit() } } label: {
+                        Image(systemName: "checkmark").frame(width: keySize, height: keySize)
+                    }
+                    .buttonStyle(KeyStyle())
+                    .disabled(!pin.canSubmit || busy)
+                    .accessibilityLabel("Unlock")
+                }
+            }
+            Button("Cancel", action: onCancel)
+                .buttonStyle(SecondaryButtonStyle())
+        }
+        .padding(Metrics.pick(24, tv: 60))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.bg)
+    }
+
+    private var dots: some View {
+        HStack(spacing: 12) {
+            ForEach(0..<max(PinEntry.minLength, pin.count), id: \.self) { i in
+                Circle()
+                    .fill(i < pin.count ? Palette.text : Color.clear)
+                    .overlay(Circle().strokeBorder(Palette.muted, lineWidth: 1.5))
+                    .frame(width: Metrics.pick(14, tv: 22), height: Metrics.pick(14, tv: 22))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(pin.count) digits entered")
+    }
+
+    private func digit(_ key: String) -> some View {
+        Button {
+            if let ch = key.first { pin.append(ch) }
+            error = nil
+        } label: {
+            Text(key).display(Metrics.pick(26, tv: 40), weight: 600).frame(width: keySize, height: keySize)
+        }
+        .buttonStyle(KeyStyle())
+        .accessibilityLabel(key)
+    }
+
+    private func submit() async {
+        guard pin.canSubmit, !busy else { return }
+        busy = true
+        let message = await app.unlock(profile, pin: pin.digits)
+        busy = false
+        if let message {
+            error = message
+            pin.clear()
+        }
+    }
+}
+
+private struct KeyStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Inner(configuration: configuration)
+    }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accent) private var accent
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isEnabled ? Palette.text : Palette.muted)
+                .background(Palette.surface2, in: Circle())
+                .overlay {
+                    if isFocused { Circle().strokeBorder(accent, lineWidth: 3).padding(-4) }
+                }
+                .scaleEffect(isFocused ? 1.08 : (configuration.isPressed ? 0.94 : 1))
+                .animation(.easeOut(duration: 0.12), value: isFocused)
+        }
+    }
+}
+
 struct ProfilePickerView: View {
     @Environment(AppModel.self) private var app
+    @State private var pending: Profile?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Metrics.pick(110, tv: 220)), spacing: Metrics.pick(20, tv: 48))]
     }
 
     var body: some View {
+        if let p = pending {
+            PinPadView(profile: p) { pending = nil }
+        } else {
+            picker
+        }
+    }
+
+    private var picker: some View {
         ScrollView {
             VStack(spacing: Metrics.pick(28, tv: 56)) {
                 Wordmark()
@@ -166,13 +294,24 @@ struct ProfilePickerView: View {
                     .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: columns, spacing: Metrics.pick(24, tv: 56)) {
                     ForEach(app.profiles) { p in
-                        Button { app.select(p) } label: {
+                        Button {
+                            if p.needsPin { pending = p } else { app.select(p) }
+                        } label: {
                             VStack(spacing: 12) {
                                 Text(String(p.name.prefix(1)).uppercased())
                                     .display(Metrics.pick(40, tv: 84), weight: 700)
                                     .foregroundStyle(Palette.bg)
                                     .frame(width: Metrics.pick(92, tv: 180), height: Metrics.pick(92, tv: 180))
                                     .background(Color(hex: p.color ?? app.accent.hex), in: Circle())
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if p.needsPin {
+                                            Image(systemName: "lock.fill")
+                                                .font(.system(size: Metrics.pick(13, tv: 26)))
+                                                .foregroundStyle(Palette.text)
+                                                .padding(Metrics.pick(6, tv: 12))
+                                                .background(Palette.surface2, in: Circle())
+                                        }
+                                    }
                                 Text(p.name)
                                     .bodyText(Metrics.pick(16, tv: 26), weight: 500, style: .headline)
                                     .foregroundStyle(Palette.text)
@@ -181,7 +320,7 @@ struct ProfilePickerView: View {
                             .padding(Metrics.pick(6, tv: 14))
                         }
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(16, tv: 30)))
-                        .accessibilityLabel("Profile \(p.name)")
+                        .accessibilityLabel(p.needsPin ? "Profile \(p.name), PIN protected" : "Profile \(p.name)")
                     }
                 }
                 .frame(maxWidth: Metrics.isTV ? 1200 : 520)

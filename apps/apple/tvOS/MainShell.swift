@@ -27,10 +27,11 @@ private struct TopBar: View {
     @Binding var selection: AppSection
 
     var body: some View {
-        HStack(spacing: 56) {
+        HStack(spacing: 40) {
             Wordmark()
-            HStack(spacing: 24) {
-                ForEach(AppSection.allCases) { section in
+            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(app.visibleSections) { section in
                     Button { selection = section } label: {
                         Group {
                             if section == .search {
@@ -54,7 +55,11 @@ private struct TopBar: View {
                     .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])
                 }
             }
-            Spacer()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 14)
+            }
+            .scrollClipDisabled()
+            Spacer(minLength: 0)
             Text(Date.now, style: .time)
                 .bodyText(22)
                 .foregroundStyle(Palette.muted)

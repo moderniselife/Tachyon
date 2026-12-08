@@ -15,8 +15,12 @@ struct MainShell: View {
 }
 
 private struct PhoneTabs: View {
+    @Environment(AppModel.self) private var app
     @State private var selection: AppSection = .home
-    private let tabs: [AppSection] = [.home, .shows, .movies, .anime, .search]
+    private var tabs: [AppSection] {
+        let visible = Set(app.visibleSections)
+        return AppSection.phoneOrder.filter { visible.contains($0) }
+    }
 
     var body: some View {
         TabView(selection: $selection) {
@@ -37,11 +41,12 @@ private struct PhoneTabs: View {
 }
 
 private struct SidebarShell: View {
+    @Environment(AppModel.self) private var app
     @State private var selection: AppSection? = .home
 
     var body: some View {
         NavigationSplitView {
-            List(AppSection.allCases, selection: $selection) { section in
+            List(app.visibleSections, selection: $selection) { section in
                 Label(section.title, systemImage: section.symbol)
                     .tag(section)
                     .accessibilityLabel(section.title)

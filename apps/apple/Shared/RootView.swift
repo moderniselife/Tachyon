@@ -21,18 +21,41 @@ struct RootView: View {
         .tint(app.accentColor)
         .preferredColorScheme(.dark)
         .task { await app.bootstrap() }
-        .task(id: app.phase) { if app.phase == .ready { await app.loadLibraries() } }
+        .task(id: app.phase) { if app.phase == .ready { await app.loadServerFeatures() } }
         .fullScreenCover(item: $bindable.playing, onDismiss: { app.refreshToken += 1 }) { target in
-            PlayerScreen(titleId: target.titleId)
+            PlayerScreen(titleId: target.titleId, queue: target.queue)
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(item: $bindable.livePlaying) { target in
+            LivePlayerScreen(channelId: target.channelId)
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $bindable.showNowPlaying) {
+            NowPlayingView()
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $bindable.showAudiobook) {
+            AudiobookPlayerView()
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
+        .alert("Tachyon", isPresented: Binding(get: { app.notice != nil }, set: { if !$0 { app.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(app.notice ?? "")
         }
     }
 }
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case home, shows, movies, anime, search, settings
+    case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, settings
 
     var id: String { rawValue }
 
@@ -42,6 +65,13 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .shows: return "Shows"
         case .movies: return "Movies"
         case .anime: return "Anime"
+        case .liveTV: return "Live TV"
+        case .music: return "Music"
+        case .photos: return "Photos"
+        case .books: return "Books"
+        case .watchlist: return "Watchlist"
+        case .collections: return "Collections"
+        case .playlists: return "Playlists"
         case .search: return "Search"
         case .settings: return "Settings"
         }
@@ -53,10 +83,20 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .shows: return "tv"
         case .movies: return "film"
         case .anime: return "sparkles.tv"
+        case .liveTV: return "antenna.radiowaves.left.and.right"
+        case .music: return "music.note"
+        case .photos: return "photo.on.rectangle"
+        case .books: return "books.vertical"
+        case .watchlist: return "bookmark"
+        case .collections: return "square.stack"
+        case .playlists: return "list.bullet"
         case .search: return "magnifyingglass"
         case .settings: return "gearshape"
         }
     }
+
+    /// Order of the phone tab bar: the first four stay visible, the rest go under "More".
+    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .search, .anime, .liveTV, .music, .photos, .books, .watchlist, .collections, .playlists, .settings]
 }
 
 /// Content for one section, plus the pushed destinations every section shares.
@@ -64,11 +104,23 @@ struct SectionContent: View {
     let section: AppSection
 
     var body: some View {
+        content.miniPlayerInset()
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch section {
         case .home: HomeView()
         case .shows: LibraryKindView(kind: .shows, name: "Shows")
         case .movies: LibraryKindView(kind: .movies, name: "Movies")
         case .anime: LibraryKindView(kind: .anime, name: "Anime")
+        case .liveTV: LiveTVView()
+        case .music: MusicView()
+        case .photos: PhotosView()
+        case .books: BooksView()
+        case .watchlist: WatchlistView()
+        case .collections: CollectionsView()
+        case .playlists: PlaylistsView()
         case .search: SearchView()
         case .settings: SettingsView()
         }
@@ -81,6 +133,11 @@ extension View {
             switch route {
             case .title(let id): TitleView(id: id)
             case .library(let lib): LibraryView(library: lib)
+            case .collection(let id): CollectionView(id: id)
+            case .playlist(let id): PlaylistView(id: id)
+            case .album(let id): AlbumView(id: id)
+            case .artist(let id): ArtistView(id: id)
+            case .book(let id): BookView(id: id)
             }
         }
     }

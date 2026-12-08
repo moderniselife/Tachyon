@@ -33,6 +33,14 @@ public enum Format {
         return "\(max(1, mins)) min left"
     }
 
+    /// "1.25", "2" or "1": a number without trailing zeros (series index, playback speed).
+    public static func trimmedNumber(_ v: Double) -> String {
+        if v == v.rounded() { return String(Int(v)) }
+        var s = String(format: "%.2f", v)
+        while s.hasSuffix("0") { s.removeLast() }
+        return s
+    }
+
     /// 0...1 clamped progress.
     public static func clamp(_ p: Double?) -> Double {
         guard let p, p.isFinite else { return 0 }

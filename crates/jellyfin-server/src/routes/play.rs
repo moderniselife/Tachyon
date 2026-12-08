@@ -42,18 +42,104 @@ pub async fn playback_info(State(st): State<JfState>, a: Auth, Path(id): Path<St
     if files.is_empty() {
         return Ok(Json(PlaybackInfoResponse { media_sources: Vec::new(), play_session_id: Some(play_session_id), error_code: Some(PlaybackErrorCode::NoCompatibleStream) }));
     }
-    let wanted = dto_in.media_source_id.or_else(|| p.get("mediasourceid").map(str::to_owned));
+    let wanted = dto_in.media_source_id.clone().or_else(|| p.get("mediasourceid").map(str::to_owned));
     let selected: Vec<(usize, &FileRow)> = match wanted.as_deref().and_then(|w| select_index(&files, title, w)) {
         Some(i) => vec![(i, &files[i])],
         None => files.iter().enumerate().collect(),
     };
     let streams = store::streams_for(st.pool(), &files.iter().map(|f| f.id).collect::<Vec<_>>()).await?;
     let item = ids::title(title);
-    let media_sources = selected.iter().map(|(i, f)| dto::media_source(item, f, *i == 0, streams.get(&f.id).map(Vec::as_slice).unwrap_or(&[]), true)).collect();
+    let mut media_sources: Vec<MediaSourceInfo> =
+        selected.iter().map(|(i, f)| dto::media_source(item, f, *i == 0, streams.get(&f.id).map(Vec::as_slice).unwrap_or(&[]), true)).collect();
+    // A client that sent a device profile it can't direct-play this file with gets an HLS
+    // remux or transcode (NVENC when configured) of the first selected version.
+    if let (Some(first), Some(&(_, file))) = (media_sources.first_mut(), selected.first()) {
+        let rows = streams.get(&file.id).map(Vec::as_slice).unwrap_or(&[]);
+        if let Some(url) = transcode_url(&st, &dto_in, &p, file, rows, &play_session_id).await {
+            first.supports_direct_play = false;
+            first.supports_direct_stream = false;
+            first.supports_transcoding = true;
+            first.transcoding_url = Some(url);
+            first.transcoding_sub_protocol = MediaStreamProtocol::Hls;
+            first.transcoding_container = Some("mp4".into());
+        }
+    }
     // Warm the open index of this file and the next episodes, like Tachyon's own play call.
     let upcoming = store::following_n(st.pool(), title, 3).await.unwrap_or_default();
     st.hooks.on_play(title, upcoming);
     Ok(Json(PlaybackInfoResponse { media_sources, play_session_id: Some(play_session_id), error_code: None }))
+}
+
+/// The client's direct-play abilities, from its Jellyfin device profile.
+fn client_profile(dp: &DeviceProfile, max_bitrate: Option<i32>) -> tachyon_api::tachyon_playback::ClientProfile {
+    let split = |s: Option<&str>, out: &mut Vec<String>| {
+        for c in s.unwrap_or("").split(',').map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty()) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    };
+    let mut p = tachyon_api::tachyon_playback::ClientProfile::default();
+    for d in dp.direct_play_profiles.iter().filter(|d| format!("{:?}", d.profile_type) == "Video") {
+        split(Some(&d.container), &mut p.containers);
+        split(d.video_codec.as_deref(), &mut p.video_codecs);
+        split(d.audio_codec.as_deref(), &mut p.audio_codecs);
+    }
+    p.max_bitrate_kbps = max_bitrate.or(dp.max_streaming_bitrate).filter(|b| *b > 0).map(|b| b as i64 / 1000);
+    p.hdr = true;
+    p.subtitles = vec!["srt".into(), "subrip".into(), "ass".into(), "ssa".into(), "vtt".into()];
+    p.hls = true;
+    p
+}
+
+/// Starts an HLS session when the client's profile can't take the file as it is, and returns
+/// the playlist URL. None means direct play (or no transcoder on this server).
+async fn transcode_url(st: &JfState, dto_in: &PlaybackInfoDto, p: &Params, file: &FileRow, rows: &[store::StreamRow], sid: &str) -> Option<String> {
+    use tachyon_api::tachyon_playback::{decide, media, profile::norm_container, Method, PlayRequest, Selection, StartRequest};
+    let pb = st.hooks.playback()?;
+    let dp = dto_in.device_profile.as_ref()?;
+    if dto_in.enable_transcoding == Some(false) || dp.direct_play_profiles.is_empty() {
+        return None;
+    }
+    let profile = client_profile(dp, dto_in.max_streaming_bitrate.or_else(|| p.get("maxstreamingbitrate").and_then(|v| v.parse().ok())));
+    let ext = file.path.rsplit('.').next().unwrap_or("");
+    let mut info = media::MediaInfo { container: norm_container(file.container.as_deref().unwrap_or(ext)), duration_ms: file.duration_ms, ..Default::default() };
+    for s in rows {
+        let codec = s.codec.clone().unwrap_or_default();
+        match s.kind.as_str() {
+            "video" if info.video.is_none() => {
+                info.video = Some(media::VideoStream { index: s.idx, codec, width: s.width, height: s.height, bitrate_kbps: s.bitrate.map(|b| b / 1000), hdr: s.hdr.clone() })
+            }
+            "audio" => info.audio.push(media::AudioStream {
+                index: s.idx,
+                codec,
+                language: s.language.clone(),
+                title: None,
+                channels: s.channels,
+                bitrate_kbps: s.bitrate.map(|b| b / 1000),
+                default: s.is_default,
+            }),
+            "subtitle" => info.subs.push(media::SubStream { index: s.idx, codec, language: s.language.clone(), title: None, default: s.is_default, forced: false }),
+            _ => {}
+        }
+    }
+    let audio_index = dto_in.audio_stream_index.or_else(|| p.get("audiostreamindex").and_then(|v| v.parse().ok()));
+    let subtitle_index = dto_in.subtitle_stream_index.or_else(|| p.get("subtitlestreamindex").and_then(|v| v.parse().ok())).filter(|i| *i >= 0);
+    let sel = Selection { audio_index, subtitle_index, no_video_copy: None };
+    // Not probed yet: let the session start probe it; probed and direct-playable: nothing to do.
+    if info.video.is_some() && decide(&info, &profile, &sel).method == Method::Direct {
+        return None;
+    }
+    let start_ms = dto_in.start_time_ticks.or_else(|| p.get("starttimeticks").and_then(|v| v.parse().ok())).map(|t| t / 10_000).unwrap_or(0);
+    let request = PlayRequest { profile: Some(profile), audio_index, subtitle_index, start_ms: Some(start_ms) };
+    match pb.start(StartRequest { id: sid.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms }).await {
+        Ok(started) if started.decision.method != Method::Direct => Some(format!("/api/v1/hls/{sid}/master.m3u8")),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!(path = %file.path, "jellyfin transcode session: {e}");
+            None
+        }
+    }
 }
 
 /// Index of the file a `mediaSourceId` names: the item's own id means the best file, a file GUID that file.
@@ -186,6 +272,11 @@ pub async fn apply(st: &JfState, profile: i64, r: &Report, phase: Phase) -> JfRe
 
 async fn report(st: &JfState, a: &Auth, body: &Bytes, p: &Params, phase: Phase) -> JfResult<StatusCode> {
     let v = json_value(body);
+    if phase == Phase::Stop {
+        if let (Some(pb), Some(sid)) = (st.hooks.playback(), v.get("PlaySessionId").and_then(Value::as_str)) {
+            pb.stop(sid).await;
+        }
+    }
     if let Some(r) = parse_report(&v, p) {
         let profile = profile_for(st, a, p.get("userid")).await?;
         apply(st, profile, &r, phase).await?;
@@ -257,6 +348,26 @@ mod tests {
         assert_eq!(parse_report(&Value::Null, &q).unwrap().position_ticks, Some(99));
         assert!(parse_report(&json!({"ItemId": "garbage"}), &Params::default()).is_none());
         assert!(parse_report(&json!({"ItemId": ids::library(1).to_string()}), &Params::default()).is_none());
+    }
+
+    #[test]
+    fn device_profile_maps_to_client_profile() {
+        let dp: DeviceProfile = serde_json::from_value(serde_json::json!({
+            "MaxStreamingBitrate": 20000000,
+            "DirectPlayProfiles": [
+                {"Container": "webm", "Type": "Video", "VideoCodec": "vp8,vp9,av1", "AudioCodec": "vorbis,opus"},
+                {"Container": "mp4,m4v", "Type": "Video", "VideoCodec": "h264,vp9,av1", "AudioCodec": "aac,mp3,opus,flac"},
+                {"Container": "mp3", "Type": "Audio"}
+            ],
+            "TranscodingProfiles": [], "ContainerProfiles": [], "CodecProfiles": [], "SubtitleProfiles": []
+        }))
+        .unwrap();
+        let p = client_profile(&dp, None);
+        assert_eq!(p.containers, ["webm", "mp4", "m4v"], "audio-only profiles are ignored");
+        assert!(p.video_codecs.contains(&"h264".to_string()) && !p.video_codecs.contains(&"hevc".to_string()));
+        assert_eq!(p.audio_codecs.iter().filter(|c| *c == "opus").count(), 1, "deduplicated");
+        assert_eq!(p.max_bitrate_kbps, Some(20_000));
+        assert_eq!(client_profile(&dp, Some(8_000_000)).max_bitrate_kbps, Some(8_000), "the request's cap wins");
     }
 
     #[test]

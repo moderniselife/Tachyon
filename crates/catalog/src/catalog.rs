@@ -41,8 +41,12 @@ impl Catalog {
     }
 
     /// Apply pending migrations (idempotent).
+    /// Applies pending migrations. Migrations the database has but this build doesn't know (a
+    /// newer build ran here before) are tolerated, so rolling back to an older binary works.
     pub async fn migrate(&self) -> Result<()> {
-        crate::MIGRATOR.run(&self.pool).await?;
+        let mut m = sqlx::migrate!("./migrations");
+        m.set_ignore_missing(true);
+        m.run(&self.pool).await?;
         Ok(())
     }
 

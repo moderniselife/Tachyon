@@ -1,0 +1,247 @@
+package dev.tachyon.android.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import dev.tachyon.android.AppContainer
+import dev.tachyon.android.data.*
+import dev.tachyon.android.util.Urls
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class VmFactory<T : ViewModel>(private val make: () -> T) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <V : ViewModel> create(modelClass: Class<V>): V = make() as V
+}
+
+// ---- connect / auth ----
+
+class ConnectVm(private val app: AppContainer) : ViewModel() {
+    var input by mutableStateOf("")
+    var checking by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var found by mutableStateOf<List<String>>(emptyList())
+    var scanning by mutableStateOf(false)
+
+    fun connect(onDone: () -> Unit) {
+        val base = Urls.normalizeServer(input)
+        if (base == null) { error = "Enter a server address, like 192.168.1.20"; return }
+        viewModelScope.launch {
+            checking = true; error = null
+            try {
+                app.api.setupNeeded(base)
+                app.store.setServer(base)
+                onDone()
+            } catch (e: Exception) {
+                error = friendly(e)
+            } finally { checking = false }
+        }
+    }
+
+    /** LAN discovery placeholder: probes well-known hostnames on the default port (mDNS/UDP discovery comes later). */
+    fun scan() {
+        viewModelScope.launch {
+            scanning = true; found = emptyList()
+            val candidates = listOf("tachyon.local", "tachyon", "homeserver.local", "schrodrive.local", "10.0.2.2")
+            val hits = mutableListOf<String>()
+            for (host in candidates) {
+                val base = "http://$host:${Urls.DEFAULT_PORT}"
+                val ok = runCatching { app.api.setupNeeded(base); true }.getOrDefault(false)
+                if (ok) hits += base
+            }
+            found = hits
+            scanning = false
+            if (hits.isEmpty()) error = "No Tachyon server found automatically. Type its address, e.g. 192.168.1.20 (port ${Urls.DEFAULT_PORT})."
+        }
+    }
+}
+
+class AuthVm(private val app: AppContainer) : ViewModel() {
+    var needsSetup by mutableStateOf<Boolean?>(null)
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+
+    init {
+        viewModelScope.launch { needsSetup = runCatching { app.api.setupNeeded() }.getOrDefault(false) }
+    }
+
+    fun submit(username: String, password: String) {
+        if (username.isBlank() || password.isEmpty()) { error = "Enter a username and password"; return }
+        viewModelScope.launch {
+            busy = true; error = null
+            try {
+                val res = if (needsSetup == true) app.api.setup(username.trim(), password) else app.api.login(username.trim(), password)
+                app.store.setLogin(res)
+            } catch (e: Exception) { error = friendly(e) } finally { busy = false }
+        }
+    }
+}
+
+// ---- browsing ----
+
+class HomeVm(private val app: AppContainer) : ViewModel() {
+    var state by mutableStateOf<Load<HomeData>>(Load.Loading)
+    var libraries by mutableStateOf<List<Library>>(emptyList())
+    init { refresh() }
+    fun refresh() {
+        viewModelScope.launch {
+            if (state is Load.Err) state = Load.Loading
+            state = loading { app.api.home() }
+            runCatching { libraries = app.api.libraries() }
+        }
+    }
+}
+
+class LibrariesVm(private val app: AppContainer) : ViewModel() {
+    var state by mutableStateOf<Load<List<Library>>>(Load.Loading)
+    init { refresh() }
+    fun refresh() { viewModelScope.launch { state = loading { app.api.libraries() } } }
+}
+
+class LibraryVm(private val app: AppContainer, private val libraryId: String) : ViewModel() {
+    var filter by mutableStateOf("all"); private set
+    var sort by mutableStateOf("added"); private set
+    var items by mutableStateOf<List<TitleCard>>(emptyList()); private set
+    var loading by mutableStateOf(false); private set
+    var error by mutableStateOf<String?>(null); private set
+    var done by mutableStateOf(false); private set
+    var name by mutableStateOf<String?>(null); private set
+
+    private val pager = Pager { cursor -> app.api.libraryTitles(libraryId, filter, sort, cursor) }
+    private var job: Job? = null
+
+    init {
+        reload()
+        viewModelScope.launch { runCatching { name = app.api.libraries().firstOrNull { it.id == libraryId }?.name } }
+    }
+
+    fun applyFilter(f: String) { if (f != filter) { filter = f; reload() } }
+    fun applySort(s: String) { if (s != sort) { sort = s; reload() } }
+
+    private fun reload() {
+        job?.cancel()
+        pager.reset(); items = emptyList(); done = false; error = null
+        loadMore()
+    }
+
+    fun loadMore() {
+        if (pager.loading || pager.done) return
+        job = viewModelScope.launch {
+            loading = true
+            try { pager.loadMore(); items = pager.items; done = pager.done; error = null }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { error = friendly(e) }
+            finally { loading = false }
+        }
+    }
+}
+
+class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
+    var detail by mutableStateOf<Load<TitleDetail>>(Load.Loading)
+    var selectedSeason by mutableStateOf<TitleCard?>(null)
+    var episodes by mutableStateOf<Load<List<TitleCard>>>(Load.Loading)
+    var watchedBusy by mutableStateOf(false)
+
+    init { refresh(first = true) }
+
+    fun refresh(first: Boolean = false) {
+        viewModelScope.launch {
+            val d = loading { app.api.title(id) }
+            detail = d
+            if (d is Load.Ok) {
+                val t = d.value
+                when {
+                    t.kind == "show" || t.seasons.isNotEmpty() -> {
+                        val seasons = t.seasons
+                        val pick = selectedSeason?.let { s -> seasons.firstOrNull { it.id == s.id } }
+                            ?: seasons.firstOrNull { it.id == t.next?.let { n -> seasonOf(n, seasons) } }
+                            ?: seasons.firstOrNull()
+                        if (pick != null) selectSeason(pick) else episodes = Load.Ok(emptyList())
+                    }
+                    t.kind == "season" -> episodes = loading { app.api.children(id) }
+                    else -> episodes = Load.Ok(emptyList())
+                }
+            }
+        }
+    }
+
+    private fun seasonOf(ep: TitleCard, seasons: List<TitleCard>): String? =
+        seasons.firstOrNull { it.number != null && it.number == ep.seasonNumber }?.id
+
+    fun selectSeason(s: TitleCard) {
+        selectedSeason = s
+        episodes = Load.Loading
+        viewModelScope.launch { episodes = loading { app.api.children(s.id) } }
+    }
+
+    fun toggleWatched(target: String, watched: Boolean) {
+        viewModelScope.launch {
+            watchedBusy = true
+            runCatching { app.api.setWatched(target, watched) }
+            watchedBusy = false
+            refresh()
+        }
+    }
+}
+
+class SearchVm(private val app: AppContainer) : ViewModel() {
+    var query by mutableStateOf("")
+        private set
+    var results by mutableStateOf<Load<List<TitleCard>>?>(null)
+        private set
+    private var job: Job? = null
+
+    fun onQuery(q: String) {
+        query = q
+        job?.cancel()
+        if (q.isBlank()) { results = null; return }
+        job = viewModelScope.launch {
+            delay(250)
+            results = Load.Loading
+            results = loading { app.api.search(q.trim()) }
+        }
+    }
+}
+
+class SettingsVm(private val app: AppContainer) : ViewModel() {
+    var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
+    init { viewModelScope.launch { status = loading { app.api.status() } } }
+    fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
+    fun signOut() { viewModelScope.launch { app.store.signOut() } }
+    fun changeServer() { viewModelScope.launch { app.store.clearServer() } }
+    fun selectProfile(id: String) { viewModelScope.launch { app.store.setProfile(id) } }
+}
+
+class ProfilesVm(private val app: AppContainer) : ViewModel() {
+    fun select(id: String) { viewModelScope.launch { app.store.setProfile(id) } }
+    fun refresh() { viewModelScope.launch { runCatching { app.store.refreshAccount(app.api.me()) } } }
+}
+
+// ---- player ----
+
+class PlayerVm(private val app: AppContainer, startId: String) : ViewModel() {
+    var session by mutableStateOf<Load<PlaySession>>(Load.Loading)
+    var currentId = startId
+        private set
+
+    init { load(startId) }
+
+    fun load(id: String) {
+        currentId = id
+        session = Load.Loading
+        viewModelScope.launch { session = loading { app.api.play(id, app.deviceProfile) } }
+    }
+
+    // Fire-and-forget on the app scope so the final stop survives the screen leaving.
+    fun report(sessionId: String, positionMs: Long, paused: Boolean) {
+        app.scope.launch { runCatching { app.api.progress(sessionId, positionMs, paused) } }
+    }
+
+    fun stop(sessionId: String, positionMs: Long) {
+        app.scope.launch { runCatching { app.api.stop(sessionId, positionMs) } }
+    }
+}

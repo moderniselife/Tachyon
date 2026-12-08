@@ -1,0 +1,5 @@
+{"id":"s1","title":{"id":"e1","kind":"episode","title":"Pilot","year":null,"badge":null,"art":{"poster":null,"backdrop":null,"thumb":null,"bg":"#222222","ink":"#ffffff"},"meta":"","progress":null,"playable":true,"showId":"t","showTitle":"Show","seasonNumber":1,"episodeNumber":1,"absoluteNumber":null,"code":"S01 E01","durationMs":1500000,"positionMs":null,"watched":false,"ready":true,"overview":null},
+ "url":"/stream/src/a/b.mkv?token=xyz","mime":"video/x-matroska","container":"mkv","startMs":120000,"durationMs":1500000,"ready":true,
+ "tracks":[{"index":0,"type":"video","codec":"hevc","language":null,"title":null,"default":true},{"index":1,"type":"audio","codec":"ac3","language":"eng","title":"Surround","default":true},{"index":2,"type":"subtitle","codec":"subrip","language":"eng","title":null,"default":false}],
+ "video":{"codec":"hevc","width":1920,"height":1080,"bitrateKbps":8000},"sourceLabel":"WebDAV · indexed",
+ "next":null}

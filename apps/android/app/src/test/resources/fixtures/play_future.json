@@ -1,0 +1,2 @@
+{"id":"s2","title":{"id":"m1","kind":"movie","title":"Heat","badge":null,"art":{"bg":"#000000","ink":"#ffffff"},"meta":""},"url":"/stream/x","mime":"video/mp4","container":"mp4","startMs":0,"durationMs":null,"ready":false,"tracks":[],"video":null,"sourceLabel":"","next":null,
+ "method":"remux","hlsUrl":"/hls/s2/master.m3u8","subtitles":[{"url":"/subs/1.vtt","format":"vtt","language":"eng","title":"English","default":true}]}

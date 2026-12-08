@@ -85,7 +85,7 @@ impl Core {
     async fn get_bytes(&self, url: &str) -> anyhow::Result<bytes::Bytes> {
         let res = self.http.get(url).send().await.map_err(|e| anyhow::anyhow!("fetching {url}: {e}"))?;
         anyhow::ensure!(res.status().is_success(), "{url} answered {}", res.status());
-        Ok(res.bytes().await.map_err(|e| anyhow::anyhow!("reading {url}: {e}"))?)
+        res.bytes().await.map_err(|e| anyhow::anyhow!("reading {url}: {e}"))
     }
 
     /// The lineup and, for HDHomeRun, the tuner count.

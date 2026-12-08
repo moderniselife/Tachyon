@@ -625,7 +625,7 @@ mod tests {
         Recording {
             id: 1, rule_id: None, channel_id: Some(1), programme_id: None, channel_name: "x".into(), title: title.into(), subtitle: sub.map(str::to_string), description: None, episode_num: None,
             season, episode, icon: None, is_new: false, start_at: t(19, 30), stop_at: t(20, 0), pad_before_secs: 0, pad_after_secs: 0, state: "scheduled".into(), detail: None,
-            file_path: None, size_bytes: None, started_at: None, finished_at: None, created_at: t(0, 0),
+            file_path: None, size_bytes: None, started_at: None, finished_at: None, created_at: t(0, 0), title_id: None,
         }
     }
 

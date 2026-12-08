@@ -102,6 +102,9 @@ struct Sess {
     last_seen: Instant,
 }
 
+/// When a channel was probed, and the video codec and height found.
+type ProbeEntry = (Instant, Option<String>, Option<i32>);
+
 #[derive(Default)]
 struct State {
     sessions: HashMap<String, Sess>,
@@ -112,7 +115,7 @@ pub struct LiveManager {
     cfg: LiveConfig,
     slots: Arc<Slots>,
     state: Mutex<State>,
-    probes: Mutex<HashMap<i64, (Instant, Option<String>, Option<i32>)>>,
+    probes: Mutex<HashMap<i64, ProbeEntry>>,
 }
 
 fn profile_sig(p: Option<&ClientProfile>) -> String {

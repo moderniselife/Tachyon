@@ -1,7 +1,7 @@
 import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
-import { handleAdmin } from './admin';
+import { handleAdmin, mockHealth } from './admin';
 import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
 import { handleLiveTv } from './livetv';
@@ -28,9 +28,11 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   const q = url.searchParams;
   let m: RegExpExecArray | null;
 
-  if (method === 'GET' && path === '/auth/setup') return json({ needed: false });
   const req = handleRequests(method, path, q, body);
   if (req) return req;
+  // `?firstrun` in the page address shows the first-run wizard.
+  if (method === 'GET' && path === '/auth/setup') return json({ needed: new URLSearchParams(window.location.search).has('firstrun') });
+  if (method === 'GET' && path === '/health') return json(mockHealth(q.get('nonce')));
   if (method === 'POST' && path === '/auth/profile') {
     const b = (body ?? {}) as { profileId?: string; pin?: string };
     // mock PIN for the 'Joe' profile is 1234
@@ -138,7 +140,7 @@ export function installMockApi(): void {
     const hdr = new Headers(init?.headers);
     const delay = /^\/progress|\/stop/.test(url.pathname) || url.pathname.includes('/sessions/') ? 10 : 120 + Math.random() * 140;
     await wait(delay, init?.signal ?? undefined);
-    if (!url.pathname.startsWith(`${API_BASE}/auth/`) && !hdr.get('Authorization')) {
+    if (!url.pathname.startsWith(`${API_BASE}/auth/`) && url.pathname !== `${API_BASE}/health` && !hdr.get('Authorization')) {
       return json({ error: { code: 'unauthorized', message: 'Sign in required' } }, 401);
     }
     return handle(method, url, body);

@@ -6,6 +6,7 @@ import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
+  RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo,
 } from './types';
 
 export const POLL_MS = 5000;
@@ -145,3 +146,27 @@ export const useSaveBadges = () => useAct((c: BadgeConfig) => api.put<BadgeConfi
 /** Titles with redundant copies and the space they use (read-only). */
 export const useDuplicates = (offset: number, limit = 25) =>
   useQuery({ queryKey: ['admin', 'duplicates', offset, limit], queryFn: ({ signal }) => api.get<DuplicateReport>('/admin/duplicates', { offset, limit }, signal), staleTime: 30_000, placeholderData: (prev) => prev });
+
+// ---- first-run setup ----
+
+const setupKey = ['admin', 'setup'];
+export const useSetupStatus = () => useQuery({ queryKey: setupKey, queryFn: ({ signal }) => api.get<SetupStatus>('/admin/setup', undefined, signal), staleTime: 0 });
+/** Try a source without saving it. */
+export const useTestNewSource = () => useAct((b: SourceInput) => api.post<ProbeResult>('/admin/sources/test', b), []);
+export const useAddSource = () =>
+  useAct((b: SourceInput) => api.post<{ name: string; restartRequired: boolean }>('/admin/sources', b), [setupKey, ak.sources, ak.libraries, dash], (r) => `Added ${r.name}.`);
+export const useRemoveSource = () => useAct((name: string) => api.del(`/admin/sources/${encodeURIComponent(name)}`), [setupKey, ak.sources, ak.libraries, dash], 'Source removed.');
+export const useSetTmdbKey = () =>
+  useAct((apiKey: string) => api.post<{ configured: boolean; verified?: boolean; restartRequired: boolean }>('/admin/setup/tmdb', { apiKey }), [setupKey], (r) =>
+    !r.configured ? 'Key removed.' : r.verified ? 'TMDB accepted the key.' : 'Key saved (TMDB could not be reached to check it).',
+  );
+export const useRestartServer = () => useAct(() => api.post('/admin/restart'), []);
+
+// ---- remote access and updates ----
+
+export const useRemoteInfo = () => useQuery({ queryKey: ['admin', 'remote'], queryFn: ({ signal }) => api.get<RemoteInfo>('/admin/remote', undefined, signal), staleTime: 5_000 });
+export const useRemoteNonce = () => useAct((publicUrl?: string) => api.post<RemoteNonce>('/admin/remote/nonce', publicUrl ? { publicUrl } : {}), []);
+export const useRemoteCheck = () => useAct((b: { nonce: string; ok: boolean; error?: string }) => api.post<RemoteCheck>('/admin/remote/check', b), []);
+/** The server checks GitHub at most every 12 hours; asking more often just reads its answer. */
+export const useUpdate = () =>
+  useQuery({ queryKey: ['admin', 'update'], queryFn: ({ signal }) => api.get<UpdateInfo>('/admin/update', undefined, signal), staleTime: 10 * 60_000, refetchInterval: 30 * 60_000, retry: false });

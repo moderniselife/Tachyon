@@ -132,10 +132,12 @@ export interface LibraryRule {
   all: boolean;
 }
 
+export type LibraryKind = 'movies' | 'shows' | 'anime' | 'mixed' | 'music' | 'photos' | 'books';
+
 export interface AdminLibrary {
   id: string;
   name: string;
-  kind: 'movies' | 'shows' | 'anime' | 'mixed';
+  kind: LibraryKind;
   rules: LibraryRule[];
   titles: number;
   files: number;
@@ -372,4 +374,73 @@ export interface DuplicateReport {
   offset: number;
   limit: number;
   items: DuplicateItem[];
+}
+
+// ---- first-run setup, remote access, updates ----
+
+/** The body of POST /admin/sources and /admin/sources/test. */
+export interface SourceInput {
+  name: string;
+  kind: 'local' | 'http';
+  root?: string;
+  baseUrl?: string;
+  user?: string;
+  password?: string;
+  maxConnections?: number;
+}
+
+export interface SetupStatus {
+  sources: string[];
+  addedInWebApp: string[];
+  libraries: number;
+  tmdb: { configured: boolean; pendingRestart: boolean };
+  restartRequired: boolean;
+  canRestart: boolean;
+}
+
+export interface RemoteWarning {
+  level: 'info' | 'warning';
+  text: string;
+}
+
+export interface RemoteInfo {
+  listen: string;
+  lanUrls: string[];
+  publicUrl: string | null;
+  publicUrlSource: 'setting' | 'config' | 'none';
+  trustedProxies: string[];
+  remoteMaxBitrateKbps: number;
+  you: { ip: string | null; lan: boolean; viaTrustedProxy: boolean; host: string };
+  warnings: RemoteWarning[];
+  snippets: { caddy: string; nginx: string; traefik: string; tailscale: string };
+  healthPath: string;
+}
+
+export interface RemoteNonce {
+  nonce: string;
+  /** The address the browser fetches: `<public URL>/api/v1/health?nonce=...` */
+  url: string;
+  expiresInSecs: number;
+}
+
+export interface RemoteCheck {
+  reachable: boolean;
+  arrived: boolean;
+  arrivedVia: string | null;
+  arrivedFrom: string | null;
+  message: string;
+  browserError: string | null;
+  note: string | null;
+}
+
+export interface UpdateInfo {
+  enabled: boolean;
+  current: string;
+  latest: string | null;
+  updateAvailable: boolean;
+  url: string | null;
+  notes: string | null;
+  checkedAt: string | null;
+  error: string | null;
+  install: { method: 'docker' | 'script' | 'unknown'; command: string; alternative?: string; note: string };
 }

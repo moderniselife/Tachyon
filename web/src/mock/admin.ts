@@ -1,7 +1,7 @@
 // Realistic, mutable admin data for `npm run dev:mock`. Mirrors /api/v1/admin/*.
 import type {
   About, ActivityStats, AdminLibrary, DuplicateCopy, DuplicateItem, DuplicateReport, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
-  LogLevel, LogLine, SettingItem, SettingValue, SyncJob, TaskInfo,
+  LogLevel, LogLine, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SettingItem, SettingValue, SourceInput, SyncJob, TaskInfo, UpdateInfo,
 } from '../admin/types';
 
 const T0 = Date.now();
@@ -186,11 +186,147 @@ const nameOf = (id: string) => libraries.find((l) => l.id === id)?.name ?? id;
 const inviteView = (i: Invite): Invite => ({ ...i, status: i.uses >= i.maxUses ? 'used' : new Date(i.expiresAt) < new Date() ? 'expired' : 'active' });
 void nameOf;
 
+
+// ---- first-run setup, remote access, updates (mirrors crates/api/src/ops.rs) --------------------
+
+const addedInWebApp: string[] = [];
+let tmdbSaved = false;
+const nonces = new Map<string, { host: string; from: string } | null>();
+
+/** What a source test answers: folders under /missing and addresses without "example" are unreachable. */
+export function mockProbe(b: SourceInput): { ok: boolean; error: string | null } {
+  if (b.kind === 'local') return b.root?.includes('missing') ? { ok: false, error: 'No such file or directory (os error 2)' } : { ok: true, error: null };
+  return b.baseUrl?.includes('example') ? { ok: true, error: null } : { ok: false, error: 'dns error: failed to lookup address information' };
+}
+
+function sourceProblem(b: SourceInput, needName: boolean): string | null {
+  if (needName && !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(b.name ?? '')) return 'name: use lowercase letters, digits, - and _ (40 characters at most, starting with a letter or digit)';
+  if (b.kind === 'local' && !(b.root ?? '').startsWith('/')) return 'root: give the absolute path of the folder, for example /mnt/media';
+  if (b.kind === 'http' && !/^https?:\/\/\S+$/.test(b.baseUrl ?? '')) return 'baseUrl: must start with http:// or https://';
+  if (b.kind !== 'local' && b.kind !== 'http') return 'kind must be local or http';
+  return null;
+}
+
+const publicUrlNow = () => String(settingDefs.find((s) => s.key === 'public_url')?.value ?? '').replace(/\/+$/, '');
+
+function remoteInfo(): RemoteInfo {
+  const pub = publicUrlNow() || null;
+  const cap = Number(settingDefs.find((s) => s.key === 'remote_max_bitrate_kbps')?.value ?? 0);
+  const warnings: RemoteInfo['warnings'] = [];
+  if (!pub) warnings.push({ level: 'info', text: 'No public URL is set. Set public_url (below or in tachyon.toml) once the server is reachable from outside, so invite links and the app use it.' });
+  else if (pub.startsWith('http://')) warnings.push({ level: 'warning', text: 'The public URL is plain http. Passwords and tokens cross the internet unencrypted; put it behind HTTPS (see the proxy snippets).' });
+  if (pub && cap === 0) warnings.push({ level: 'info', text: 'Remote clients are not limited. Set remote_max_bitrate_kbps to cap what people outside your network can pull.' });
+  const host = pub ? pub.replace(/^https?:\/\//, '').split('/')[0] : 'tachyon.example.com';
+  return {
+    listen: '0.0.0.0:8790',
+    lanUrls: ['http://192.168.1.10:8790', 'http://localhost:8790'],
+    publicUrl: pub,
+    publicUrlSource: pub ? 'setting' : 'none',
+    trustedProxies: ['127.0.0.0/8', '::1/128'],
+    remoteMaxBitrateKbps: cap,
+    you: { ip: '192.168.1.24', lan: true, viaTrustedProxy: false, host: 'localhost:5173' },
+    warnings,
+    snippets: {
+      caddy: `${host} {\n    reverse_proxy 127.0.0.1:8790 {\n        flush_interval -1\n    }\n}\n`,
+      nginx: `server {\n    server_name ${host};\n    location / {\n        proxy_pass http://127.0.0.1:8790;\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Range $http_range;\n        proxy_buffering off;\n    }\n}\n`,
+      traefik: `http:\n  routers:\n    tachyon:\n      rule: "Host(\`${host}\`)"\n      service: tachyon\n`,
+      tailscale: 'tailscale serve --bg 8790\n',
+    },
+    healthPath: '/api/v1/health',
+  };
+}
+
+/** `GET /health?nonce=`: answers like the server does, and notes that the nonce arrived. */
+export function mockHealth(nonce: string | null): { ok: true; nonce: string | null } {
+  const known = nonce !== null && nonces.has(nonce);
+  if (known) nonces.set(nonce, { host: window.location.host, from: '192.168.1.24' });
+  return { ok: true, nonce: known ? nonce : null };
+}
+
+function setupHandlers(method: string, p: string, b: Record<string, any>): Reply | null { // eslint-disable-line @typescript-eslint/no-explicit-any
+  let m: RegExpExecArray | null;
+  if (method === 'GET' && p === '/setup') {
+    const s: SetupStatus = {
+      sources: sources.map((x) => x.name), addedInWebApp: [...addedInWebApp], libraries: libraries.length,
+      tmdb: { configured: tmdbSaved, pendingRestart: tmdbSaved }, restartRequired: addedInWebApp.length > 0 || tmdbSaved, canRestart: true,
+    };
+    return ok(s);
+  }
+  if (method === 'POST' && p === '/sources/test') {
+    const bad = sourceProblem(b as SourceInput, false);
+    if (bad) return err(400, 'bad_request', bad);
+    const r = mockProbe(b as SourceInput);
+    return ok({ ok: r.ok, health: r.ok ? 'healthy' : 'down', status: null, latencyMs: 24, error: r.error, method: b.kind === 'local' ? 'stat' : 'PROPFIND', checkedAt: new Date().toISOString() });
+  }
+  if (method === 'POST' && p === '/sources') {
+    const bad = sourceProblem(b as SourceInput, true);
+    if (bad) return err(400, 'bad_request', bad);
+    if (sources.some((x) => x.name === b.name)) return err(409, 'conflict', 'a source with that name already exists');
+    sources.push({ id: nid('s'), name: b.name, kind: b.kind, health: 'unknown' as AdminSource['health'], latencyP50Ms: null, latencyP95Ms: null, checkedAt: new Date().toISOString(), files: 0, bytes: 0, baseUrl: b.baseUrl ?? null, root: b.root ?? null, hasAuth: !!b.user, maxConnections: null, startChunkSeconds: null, connections: null });
+    SOURCE_NAMES.push(b.name);
+    addedInWebApp.push(b.name);
+    return { status: 201, body: { name: b.name, kind: b.kind, restartRequired: true } };
+  }
+  if (method === 'DELETE' && (m = /^\/sources\/([^/]+)$/.exec(p))) {
+    const name = decodeURIComponent(m[1]);
+    const at = addedInWebApp.indexOf(name);
+    if (at < 0) return err(404, 'not_found', 'no source with that name was added in the web app (sources from tachyon.toml are edited in the file)');
+    addedInWebApp.splice(at, 1);
+    sources.splice(sources.findIndex((x) => x.name === name), 1);
+    SOURCE_NAMES.splice(SOURCE_NAMES.indexOf(name), 1);
+    return ok();
+  }
+  if (method === 'POST' && p === '/setup/tmdb') {
+    const key = String(b.apiKey ?? '').trim();
+    if (!key) {
+      tmdbSaved = false;
+      return ok({ configured: false, restartRequired: true });
+    }
+    if (/\s/.test(key)) return err(400, 'bad_request', 'that does not look like a TMDB API key');
+    if (key.startsWith('0000')) return err(400, 'bad_request', 'TMDB rejected that key');
+    tmdbSaved = true;
+    return ok({ configured: true, verified: true, restartRequired: true });
+  }
+  if (method === 'POST' && p === '/restart') return { status: 202 };
+  if (method === 'GET' && p === '/remote') return ok(remoteInfo());
+  if (method === 'POST' && p === '/remote/nonce') {
+    const url = String(b.publicUrl ?? '').trim().replace(/\/+$/, '') || publicUrlNow();
+    if (!url) return err(400, 'bad_request', 'set a public URL first');
+    const nonce = Array.from({ length: 32 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+    nonces.set(nonce, null);
+    // The mock answers on this origin, whatever the public URL says.
+    const n: RemoteNonce = { nonce, url: `/api/v1/health?nonce=${nonce}`, expiresInSecs: 600 };
+    return ok(n);
+  }
+  if (method === 'POST' && p === '/remote/check') {
+    const arrival = nonces.get(String(b.nonce)) ?? null;
+    const reachable = !!arrival && !!b.ok;
+    const r: RemoteCheck = {
+      reachable, arrived: !!arrival, arrivedVia: arrival?.host ?? null, arrivedFrom: arrival?.from ?? null,
+      message: reachable ? 'Reachable: the public URL answered, and the request arrived at this server.' : 'The public URL did not answer. Check DNS, the router\'s port forward or tunnel, the firewall and the reverse proxy.',
+      browserError: b.error ?? null, note: null,
+    };
+    return ok(r);
+  }
+  if (method === 'GET' && p === '/update') {
+    const u: UpdateInfo = {
+      enabled: true, current: about().version, latest: '0.9.0', updateAvailable: true, url: 'https://github.com/moderniselife/Tachyon/releases/tag/v0.9.0',
+      notes: '## What\'s new\n- Faster first frame on cold sources\n- **Remote access** page with a reachability test\n- Fixes for HEVC tone mapping\n\nFull Changelog: https://example.test',
+      checkedAt: new Date(Date.now() - 3600_000).toISOString(), error: null,
+      install: { method: 'docker', command: 'docker compose pull && docker compose up -d', note: 'Run it in the folder with your docker-compose.yml.' },
+    };
+    return ok(u);
+  }
+  return null;
+}
+
 export function handleAdmin(method: string, path: string, q: URLSearchParams, body: unknown): Reply | null {
   const b = (body ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   let m: RegExpExecArray | null;
   if (!path.startsWith('/admin')) return null;
   const p = path.slice('/admin'.length);
+  const setupReply = setupHandlers(method, p, b);
+  if (setupReply) return setupReply;
 
   if (method === 'GET' && p === '/dashboard') return ok(dashboard());
   if (method === 'GET' && p === '/sessions') return ok({ sessions: sessions() });

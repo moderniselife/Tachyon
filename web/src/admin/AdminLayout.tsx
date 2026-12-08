@@ -22,6 +22,7 @@ const NAV = [
   { to: '/admin/review', label: 'AI Review', icon: <IChart /> },
   { to: '/admin/duplicates', label: 'Duplicates', icon: <ILibrary /> },
   { to: '/admin/requests', label: 'Requests', icon: <IUsers /> },
+  { to: '/admin/remote', label: 'Remote access', icon: <IServer /> },
   { to: '/admin/settings', label: 'Settings', icon: <ICog /> },
   { to: '/admin/about', label: 'About', icon: <IAbout /> },
 ];

@@ -33,7 +33,7 @@ fn ai_of(st: &ApiState) -> Result<&Arc<AiService>, ApiError> {
 fn ai_err(e: AiError) -> ApiError {
     match e {
         AiError::Off | AiError::FeatureOff(_) | AiError::NotConfigured(_) => ApiError::unavailable(&e.to_string()),
-        AiError::Budget(_) => ApiError { status: StatusCode::TOO_MANY_REQUESTS, code: "budget_exhausted", message: e.to_string() },
+        AiError::Budget(_) => ApiError { status: StatusCode::TOO_MANY_REQUESTS, code: "budget_exhausted", message: e.to_string(), retry_after: None },
         AiError::Timeout => ApiError::timeout(&e.to_string()),
         AiError::Http { .. } | AiError::Transport(_) | AiError::Invalid(_) => ApiError::bad_gateway(&e.to_string()),
         AiError::Other(m) => ApiError::bad_gateway(&m),

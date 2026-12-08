@@ -26,6 +26,8 @@ export default function Login() {
   }, []);
 
   if (token) return <Navigate to="/" replace />;
+  // First run: the guided setup creates the admin account.
+  if (needsSetup) return <Navigate to="/setup" replace />;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

@@ -39,7 +39,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ AI translation of any subtitle track into the viewer's language through the configured LLM
 - ✅ Priority indexer: on-play, next-up episodes, new arrivals, then everything while idle
 - ✅ Background probe of indexed files; on-demand probe on Play
-- ⬜ Bandwidth/quality selection, remote access limits
+- ✅ Bandwidth/quality selection; remote access limits (`remote_max_bitrate_kbps`, Phase 9)
 - ⬜ Stateless GPU transcode workers on other machines
 
 ## Phase 4 — Sources layer: SchroDrive grown up 🔨  (gate: Plex can stop streaming)
@@ -75,6 +75,11 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Photo timelines (month/day), folder albums, EXIF, cached thumbnails, lightbox
 - ✅ Books, comics and audiobooks with per-profile progress; epub.js, comic and audiobook readers
 
-## Phase 9 — Public release ⬜
-- ✅ Docker image, compose, systemd unit, CI and release workflows; ⬜ installer, remote access, in-app updates
-- ⬜ Docs site, signed apps and store listings, trademark check
+## Phase 9 — Public release 🟨
+- ✅ Docker image, compose, systemd unit, CI and release workflows
+- ✅ Installer: `deploy/install.sh` (Docker Compose or the release binary under systemd; idempotent, `--dry-run`, `--uninstall [--purge]`, GPU detection; shellcheck and dry runs in CI)
+- ✅ First-run wizard in the web app: admin account, source (with test connection), libraries, TMDB key, restart
+- ✅ Remote access: `public_url`, Remote access admin page with a browser-driven reachability test, proxy snippets (Caddy, nginx, Traefik, Tailscale), `trusted_proxies`, login rate limiting, `remote_max_bitrate_kbps` for non-LAN clients
+- ✅ In-app update notice (GitHub latest release, every 12 h at most, can be turned off) with the upgrade command for the install; no self-replacing binaries
+- ✅ Docs site (`docs/site`, plain static HTML built from `docs/*.md` by `build.py`; GitHub Pages workflow)
+- ⬜ Signed apps and store listings, trademark check

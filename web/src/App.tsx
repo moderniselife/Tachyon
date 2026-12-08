@@ -27,6 +27,7 @@ import Reader from './pages/media/Reader';
 
 const AdminRoutes = lazy(() => import('./admin/routes'));
 const Invite = lazy(() => import('./admin/Invite'));
+const Setup = lazy(() => import('./admin/Setup'));
 
 function RequireAuth() {
   const { token } = useAuth();
@@ -39,6 +40,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/setup" element={<Suspense fallback={null}><Setup /></Suspense>} />
       <Route path="/invite/:code" element={<Suspense fallback={null}><Invite /></Suspense>} />
       <Route element={<RequireAuth />}>
         <Route path="/profiles" element={<Profiles />} />

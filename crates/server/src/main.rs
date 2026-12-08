@@ -68,6 +68,7 @@ struct Config {
     /// Build the index in the background the first time a file is opened.
     #[serde(default = "default_true")]
     auto_index: bool,
+    #[serde(default)]
     sources: Vec<SourceConfig>,
     /// Postgres URL of the catalog. Enables `/api/v1`, the web app and stream auth.
     #[serde(default)]
@@ -146,6 +147,22 @@ struct Config {
     /// admin panel, which also overrides these.
     #[serde(default)]
     ai: tachyon_ai::FileConfig,
+    /// Where people reach this server from outside, e.g. `https://tachyon.example.com`. Shown in
+    /// the admin panel's Remote access page and used in invite links. The `public_url` saved in the
+    /// admin panel wins.
+    #[serde(default)]
+    public_url: Option<String>,
+    /// Reverse proxies (addresses or CIDR ranges) whose `X-Forwarded-For` is believed. Default:
+    /// this machine only (`127.0.0.0/8`, `::1`). `[]` trusts none.
+    #[serde(default)]
+    trusted_proxies: Option<Vec<String>>,
+    /// Bitrate cap (kbps) for clients outside the local network (RFC 1918, loopback, ULA); 0 = none.
+    /// The admin panel's setting wins once saved.
+    #[serde(default)]
+    remote_max_bitrate_kbps: u32,
+    /// Ask GitHub for the latest release every 12 hours and show a notice in the admin panel.
+    #[serde(default = "default_true")]
+    update_check: bool,
 }
 
 fn default_index_workers() -> usize {
@@ -178,6 +195,15 @@ impl Config {
             }
         }
         self
+    }
+
+    fn remote(&self) -> anyhow::Result<tachyon_api::remote::RemoteConfig> {
+        Ok(tachyon_api::remote::RemoteConfig {
+            public_url: self.public_url.as_deref().map(|u| u.trim().trim_end_matches('/').to_owned()).filter(|u| !u.is_empty()),
+            trusted_proxies: tachyon_api::remote::parse_proxies(self.trusted_proxies.as_deref()).map_err(|e| anyhow::anyhow!("trusted_proxies: {e}"))?,
+            remote_max_bitrate_kbps: self.remote_max_bitrate_kbps,
+            update_check: self.update_check,
+        })
     }
 
     fn art_dir(&self) -> PathBuf {
@@ -710,8 +736,38 @@ fn stream_router(app: Arc<App>) -> Router {
 }
 
 fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
+    load_with(path, Vec::new())
+}
+
+/// Sources added in the web app (stored in the catalog's settings) and the TMDB key entered there.
+/// Anything that goes wrong reading them is logged and ignored: the config file still works.
+async fn web_additions(cfg: &Config) -> (Vec<SourceConfig>, Option<String>) {
+    let Some(url) = cfg.database_url.as_deref() else { return (Vec::new(), None) };
+    let catalog = match api::connect(url).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("could not read sources added in the web app: {e}");
+            return (Vec::new(), None);
+        }
+    };
+    let mut extra = Vec::new();
+    if let Some(list) = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::EXTRA_SOURCES).await.and_then(|v| v.as_array().cloned()) {
+        for v in list {
+            match serde_json::from_value::<SourceConfig>(v) {
+                Ok(s) if cfg.sources.iter().any(|c| c.name == s.name) => tracing::warn!(source = %s.name, "a source added in the web app has the name of one in the config file; ignored"),
+                Ok(s) => extra.push(s),
+                Err(e) => tracing::warn!("a source added in the web app is invalid: {e}"),
+            }
+        }
+    }
+    let tmdb = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::TMDB_KEY).await.and_then(|v| v.as_str().map(str::to_owned)).filter(|k| !k.is_empty());
+    (extra, tmdb)
+}
+
+fn load_with(path: &std::path::Path, extra: Vec<SourceConfig>) -> anyhow::Result<Arc<App>> {
     let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-    let cfg: Config = toml::from_str::<Config>(&text)?.with_recordings_source();
+    let mut cfg: Config = toml::from_str::<Config>(&text)?.with_recordings_source();
+    cfg.sources.extend(extra);
     let mut sources = HashMap::new();
     for s in cfg.sources {
         sources.insert(s.name.clone(), Arc::new(Source::new(s)?));
@@ -855,6 +911,17 @@ async fn main() -> anyhow::Result<()> {
             metadata_cli::run(catalog, &cfg, cmd).await?;
         }
         Cmd::Serve => {
+            let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?.with_recordings_source();
+            let (extra, saved_tmdb) = web_additions(&cfg).await;
+            if !extra.is_empty() {
+                tracing::info!("{} source(s) added in the web app: {}", extra.len(), extra.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "));
+            }
+            let app = load_with(&cli.config, extra.clone())?;
+            cfg.sources.extend(extra);
+            if cfg.tmdb_api_key.is_none() {
+                cfg.tmdb_api_key = saved_tmdb;
+            }
+            let remote = cfg.remote()?;
             let sweeper = app.clone();
             tokio::spawn(async move {
                 loop {
@@ -862,7 +929,6 @@ async fn main() -> anyhow::Result<()> {
                     sweeper.sweep();
                 }
             });
-            let cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?.with_recordings_source();
             let listen = cfg.listen.clone();
             // The same `/stream` handler without the token layer: the Jellyfin API authenticates
             // its own requests and calls this in process (exact Range semantics, no redirect).
@@ -968,7 +1034,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                     });
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai));
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra);

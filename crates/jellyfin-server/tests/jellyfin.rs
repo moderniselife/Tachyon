@@ -336,6 +336,32 @@ async fn server_info_branding_and_errors() {
 }
 
 #[tokio::test]
+async fn sign_in_is_rate_limited_like_the_tachyon_api() {
+    let t = t!();
+    t.user().await;
+    let try_login = |pw: &'static str, ip: Option<&'static str>| {
+        let t = &t;
+        async move {
+            let auth = r#"MediaBrowser Client="Test", Device="Rig", DeviceId="D1", Version="1.0""#;
+            let mut h = vec![("authorization", auth)];
+            if let Some(ip) = ip {
+                h.push(("x-forwarded-for", ip));
+            }
+            t.send("POST", "/Users/AuthenticateByName", &h, Some(json!({"Username": "joe", "Pw": pw}))).await
+        }
+    };
+    for _ in 0..5 {
+        assert_eq!(try_login("wrong", Some("198.51.100.1")).await.status, StatusCode::UNAUTHORIZED);
+    }
+    let locked = try_login(PASSWORD, Some("198.51.100.1")).await;
+    assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS, "even the right password is refused while locked");
+    assert!(locked.headers.get("retry-after").is_some());
+    // another client behind the same (loopback, trusted) proxy is not affected
+    assert_eq!(try_login(PASSWORD, Some("198.51.100.2")).await.status, StatusCode::OK);
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn authentication_and_users() {
     let mut t = t!();
     t.user().await;

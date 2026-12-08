@@ -7,3 +7,4 @@ web/dist
 web/tsconfig.tsbuildinfo
 deploy/config/
 deploy/.env
+docs/site/public/

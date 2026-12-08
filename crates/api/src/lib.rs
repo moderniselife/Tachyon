@@ -24,6 +24,9 @@ mod queries;
 pub mod parental;
 pub use queries::probed_to_info;
 mod sysinfo;
+pub mod ops;
+pub mod remote;
+pub mod update;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -117,11 +120,16 @@ pub struct ApiState {
     media: Arc<media::MediaState>,
     /// The bring-your-own-LLM features; their routes answer 404 without it.
     pub ai: Option<Arc<tachyon_ai::AiService>>,
+    /// Remote access settings: public URL, trusted proxies, remote bitrate cap, update checks.
+    pub remote: Arc<remote::RemoteConfig>,
+    login_limiter: Arc<remote::LoginLimiter>,
+    nonces: Arc<remote::Nonces>,
+    updates: Arc<update::UpdateChecker>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default() }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -144,6 +152,23 @@ impl ApiState {
     /// Plug in the AI features (`/ai/*`, `/admin/ai/*`, recaps, AI subtitle tracks).
     pub fn with_ai(mut self, ai: Arc<tachyon_ai::AiService>) -> Self {
         self.ai = Some(ai);
+        self
+    }
+
+    /// Remote access settings from the config file (`public_url`, `trusted_proxies`, ...).
+    pub fn with_remote(mut self, cfg: remote::RemoteConfig) -> Self {
+        self.remote = Arc::new(cfg);
+        self
+    }
+
+    /// The sign-in limiter, to share with the Jellyfin-compatible API so both doors lock together.
+    pub fn login_limiter(&self) -> Arc<remote::LoginLimiter> {
+        self.login_limiter.clone()
+    }
+
+    /// Where to look for the latest release (tests point this at a local server).
+    pub fn with_update_url(mut self, url: &str) -> Self {
+        self.updates = Arc::new(update::UpdateChecker::new(url));
         self
     }
 
@@ -183,6 +208,7 @@ where
     let playback = state.hooks.playback();
     let r = Router::new()
         .merge(admin::invite_router())
+        .merge(ops::public_router())
         .nest("/admin", admin::router())
         .merge(collections::router())
         .merge(lists::router())
@@ -323,15 +349,25 @@ pub(crate) async fn issue_login(state: &ApiState, user_id: i64) -> Result<LoginR
     Ok(LoginResponse { token, user, profiles })
 }
 
-async fn login(State(state): State<ApiState>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+async fn login(State(state): State<ApiState>, ci: admin::ClientInfo, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+    let ip = ci.ip.clone().unwrap_or_else(|| "unknown".into());
+    if let Err(wait) = state.login_limiter.check(&ip, &c.username, Instant::now()) {
+        tracing::warn!(%ip, user = %c.username, wait, "sign-in locked out after repeated failures");
+        return Err(ApiError::too_many_requests(&format!("too many failed sign-ins; try again in {wait} seconds"), wait));
+    }
+    let wrong = |state: &ApiState| {
+        state.login_limiter.failure(&ip, &c.username, Instant::now());
+        ApiError::unauthorized("wrong username or password")
+    };
     let Some((id, hash)) = state.q().user_by_name(&c.username).await? else {
         // Spend the same time as a real check so names can't be probed by timing.
         let _ = auth::verify_password(&c.password, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-        return Err(ApiError::unauthorized("wrong username or password"));
+        return Err(wrong(&state));
     };
     if !auth::verify_password(&c.password, &hash) {
-        return Err(ApiError::unauthorized("wrong username or password"));
+        return Err(wrong(&state));
     }
+    state.login_limiter.success(&ip, &c.username);
     Ok(Json(issue_login(&state, id).await?))
 }
 
@@ -470,6 +506,8 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     } else {
         Some(serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?)
     };
+    // People outside the local network get the remote bitrate cap, if one is set.
+    let req = if ci.lan { req } else { remote::cap_for_remote(req, state.remote_max_bitrate_kbps().await) };
     let id = parse_id(&id)?;
     let target = state.qa(&a).await?.playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());

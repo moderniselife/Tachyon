@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { useSaveSettings, useSettings } from '../api';
 import { validateNumber, validatePublicUrl } from '../validate';
@@ -113,13 +114,9 @@ export default function Settings() {
         {(d) => (
           <div className="ad-stack">
             <SettingsForm data={d} groups={['general']} title="General" />
-            <SettingsForm data={d} groups={['remote']} title="Remote access">
-              <dl className="ad-kv ad-kv-grid">
-                <div><dt>This server listens on</dt><dd className="ad-mono">{d.remote.listen ?? 'unknown'}</dd></div>
-                <div><dt>Public address</dt><dd className="ad-mono">{d.remote.publicUrl || 'not set'}</dd></div>
-              </dl>
-              <p className="ad-hint">Tachyon does not open ports on your router. To reach it from outside, forward the port above or put a reverse proxy in front, then enter the address people will use.</p>
-            </SettingsForm>
+            <Card title="Remote access" actions={<Link to="/admin/remote" className="btn btn-sm focusable">Open</Link>}>
+              <p className="ad-note">Public address: <span className="ad-mono">{d.remote.publicUrl || 'not set'}</span>. Reachability test, reverse proxy snippets, trusted proxies and the remote bitrate cap are on the Remote access page.</p>
+            </Card>
             <Card title="Config file" pad={false} actions={<Pill tone="warn">Restart required</Pill>}>
               <p className="ad-note ad-note-in">These come from the server&apos;s config file and are read when it starts. Edit the file and restart to change them. Secrets are hidden.</p>
               <DataTable columns={configCols} rows={d.config} rowKey={(c) => c.key} caption="Config file settings" />

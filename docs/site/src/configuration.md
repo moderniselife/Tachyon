@@ -1,0 +1,150 @@
+# Configuration
+
+Tachyon reads one TOML file: `tachyon -c /path/to/tachyon.toml serve` (or the `TACHYON_CONFIG` environment variable; the default is `tachyon.toml` in the working directory). Paths used by the installer: `/etc/tachyon/tachyon.toml` (binary) and `/opt/tachyon/config/tachyon.toml` (Docker). Restart after editing. Tachyon does not read environment variables for individual values.
+
+Keep the file private: it holds the token key, the database password and source logins. A fully commented example is [deploy/tachyon.example.toml](https://github.com/moderniselife/Tachyon/blob/main/deploy/tachyon.example.toml).
+
+Some values can also be changed at run time in **Admin, Settings**; those saved there win over the file and are noted below.
+
+## Minimal file
+
+```toml
+listen = "0.0.0.0:8790"
+cache_dir = "/var/lib/tachyon/index"
+web_dir = "/opt/tachyon/web"
+database_url = "postgres://tachyon:PASSWORD@127.0.0.1:5432/tachyon"
+token_key = "a long random secret"      # openssl rand -hex 32
+sources = []                            # add them in the web app, or [[sources]] below
+```
+
+## Server
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | `"0.0.0.0:8790"` | Address and port. Inside a container it must be `0.0.0.0`. Use `127.0.0.1:8790` when a reverse proxy on the same machine fronts it. |
+| `cache_dir` | required | Where open indexes (about 1 MB per file) are cached. Put it on fast local disk. Created if missing. |
+| `web_dir` | none | The built web app, served at `/` with a single-page fallback. The Docker image sets `/app/web`. |
+| `server_name` | `"tachyon"` | Name shown to Jellyfin apps and in discovery. Settings overrides it for the admin panel. |
+| `database_url` | none | Postgres URL of the catalog. Setting it turns on the client API, the web app, the Jellyfin API and token-gated streams. Without it only the stream server runs. |
+| `token_key` | none | Secret that signs sign-in tokens. Required with `database_url`. Changing it signs everyone out. |
+| `token_days` | `90` | Token lifetime in days. |
+| `ingest_key` | none | Shared secret for `POST /api/v1/events` from other machines (calls from this machine need none). |
+| `path_map` | `[]` | `[[path_map]]` entries `prefix` (an absolute local path) and `source`, for events that carry only a path. |
+
+## Streaming
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `segment_mb` | `8` | Size of each read-ahead segment fetched from a source. |
+| `prefetch_segments` | `4` | Segments fetched ahead of the one being read. |
+| `parallel_per_stream` | `3` | Connections one stream may use at once. |
+| `start_chunk_mb` | `0` | Media bytes cached after each file's header with its index (0 = index only). |
+| `start_chunk_seconds` | `0` | Instead of megabytes: seconds of media cached after the header, sized from the file's bitrate. Wins over `start_chunk_mb`; a source's own value wins over both. |
+| `auto_index` | `true` | Build a file's index in the background the first time it is opened. |
+| `index_workers` | `4` | Open indexes built at once by the priority indexer (0 = off). Settings overrides it. |
+| `reconcile_hours` | `12` | Hours between full re-syncs of every source (0 = off). Settings overrides it. |
+| `art_dir` | `<cache_dir>/art` | Artwork cache (originals and resized copies). |
+
+## Sources
+
+`[[sources]]` tables; see [Sources](sources.html).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | required | Unique; used in stream addresses. |
+| `kind` | `"http"` | `"http"` or `"local"`. |
+| `base_url` | | http only: every path is appended to it. |
+| `user`, `password` | none | http only: basic auth. |
+| `root` | | local only: the folder paths are relative to. |
+| `max_connections` | `16` | Most connections open to this source at once. |
+| `start_chunk_seconds` | none | Per-source start chunk. |
+| `slow_ms` | `8000` | p95 time to first byte above which the source counts as degraded. |
+
+## Playback
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `ffmpeg_path` | `"ffmpeg"` | Name on `PATH` or a full path. |
+| `ffprobe_path` | next to ffmpeg, else `PATH` | |
+| `transcode_dir` | `<cache_dir>/transcode` | Transcode segments and extracted subtitles. Use fast local disk. |
+| `hwaccel` | `"none"` | `none`, `vaapi`, `qsv` or `nvenc`. The admin setting `transcode_hw_accel` can prefer one at run time. |
+| `hwaccel_device` | none | Render node for vaapi/qsv (`/dev/dri/renderD128`) or the GPU number for nvenc. |
+| `max_transcodes` | `4` | Video re-encodes at once (remux is not counted). |
+| `probe_per_minute` | `30` | Files probed per minute by the background worker (0 = off). |
+| `trickplay_per_hour` | `12` | Scrub-preview thumbnail sheets generated per hour (0 = off). |
+| `markers_per_hour` | `30` | Episodes analysed per hour for intro and credits markers (0 = off). |
+| `trickplay_dir` | `<cache_dir>/trickplay` | Where the sheets go. |
+
+## Metadata
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `tmdb_api_key` | none | Enables TMDB enrichment and its background worker. A key entered in the first-run setup is used when this is not set. |
+| `plex_url`, `plex_token` | none | The Plex server to migrate from (`tachyon metadata plex-import`). |
+| `plex_path_rules` | `[]` | `[[plex_path_rules]]` with `plex_prefix`, `source`, optional `strip` and `add`: how Plex file paths map to Tachyon paths. |
+
+## Music, photos and books
+
+A `[media]` table.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Read tags of music, photo and book libraries in the background. |
+| `tag_workers` | `2` | Files tagged at once. |
+| `files_per_minute` | `1200` | Files tagged per minute (0 = no limit). |
+| `read_budget_mb` | `16` | Most megabytes read from a source to tag one file. |
+| `online_lookups` | `false` | Look missing covers up on MusicBrainz, the Cover Art Archive and Open Library (one request a second). |
+
+## Jellyfin clients
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `jellyfin_discovery` | `true` | Answer Jellyfin apps' auto-discovery on UDP 7359. Needs `database_url`. |
+| `jellyfin_public_url` | none | The address to announce in discovery replies instead of the LAN address (behind a reverse proxy). |
+
+## Remote access and updates
+
+See [Remote access](remote-access.html).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `public_url` | none | Where people reach this server from outside, for example `https://tachyon.example.com`. Used in invite links and the Remote access page. The value saved in Settings wins. |
+| `trusted_proxies` | `["127.0.0.0/8", "::1/128"]` | Addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is believed. `[]` trusts none. |
+| `remote_max_bitrate_kbps` | `0` | Bitrate cap for clients outside the local network (0 = no cap). Settings overrides it once saved. |
+| `update_check` | `true` | Ask GitHub for the latest release at most every 12 hours. Settings has a second switch; either one off stops the check. |
+
+## AI
+
+An `[ai]` table with keys `provider`, `base_url`, `model`, `api_key`, `stt_provider`, `stt_base_url`, `stt_model`, `stt_api_key`, `stt_language`, `timeout_secs` and `retries`. Everything stays off until features are switched on in **Admin, AI**, which also overrides these. See [AI features](ai.html).
+
+## Live TV
+
+See [Live TV and DVR](live-tv.html).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `[[tuners]]` | none | `name`, `kind` (`hdhomerun` or `m3u`), `url`, optional `xmltv_url` and `tuner_count`. |
+| `recordings_dir` | none | Where recordings go. Without it live TV works but recording does not. |
+| `recording_container` | `"mkv"` | `mkv` or `ts`. |
+| `guide_refresh_hours` | `6` | Hours between lineup and guide refreshes (0 = on demand only). |
+| `dvr_pad_before_secs` | `60` | Seconds recorded before a programme starts. |
+| `dvr_pad_after_secs` | `180` | Seconds recorded after it ends. |
+| `live_dir` | `<cache_dir>/live` | Live HLS segments. |
+
+## Settings in the admin panel
+
+These are stored in the database and take effect without a restart unless marked.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `server_name` | Tachyon | Shown in clients and on the dashboard. |
+| `index_workers`, `reconcile_hours` | 4, 12 | Apply at the next start. |
+| `invites_enabled` | on | When off, invite links stop working. |
+| `update_check_enabled` | on | The update notice. |
+| `transcode_enabled` | on | Allow transcoding. |
+| `transcode_max_sessions` | 2 | Transcodes at once (0 = none). |
+| `transcode_max_bitrate_kbps` | 20000 | Cap for transcoded video (0 = none). |
+| `transcode_hw_accel` | auto | `auto`, `none`, `nvenc`, `vaapi`, `qsv`. |
+| `transcode_threads` | 0 | Threads for software encodes (0 = let ffmpeg decide). |
+| `public_url`, `remote_access_enabled` | | See Remote access. |
+| `remote_max_bitrate_kbps` | 0 | Cap for clients outside the local network. |

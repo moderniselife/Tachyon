@@ -149,6 +149,18 @@ pub trait AdminHooks: Send + Sync + 'static {
     }
     /// A runtime setting was saved.
     fn setting_changed(&self, _key: &str, _value: &Value) {}
+    /// Probe a source that is not saved yet (the first-run wizard's "test connection").
+    async fn probe_config(&self, _cfg: &tachyon_source::SourceConfig) -> Option<ProbeResult> {
+        None
+    }
+    /// Whether `restart` works here (the server runs under something that starts it again).
+    fn can_restart(&self) -> bool {
+        false
+    }
+    /// Exit cleanly after a moment so the supervisor (systemd, Docker) starts the server again.
+    fn restart(&self) -> Result<(), String> {
+        Err("restart is not available on this server".into())
+    }
 }
 
 struct NoAdmin;
@@ -221,29 +233,39 @@ where
 
 // ---- who is calling -----------------------------------------------------------------------
 
-/// The client name and address of a request, for "now playing" and history.
+/// The client name and address of a request, for "now playing" and history, rate limits and the
+/// remote bitrate cap. Forwarded addresses are only believed from `trusted_proxies`.
 #[derive(Debug, Clone, Default)]
 pub struct ClientInfo {
     pub client: String,
     pub ip: Option<String>,
+    /// The connection's own peer address (the proxy, when there is one).
+    pub peer: Option<SocketAddrIp>,
+    /// On the local network (loopback, RFC 1918, link-local, unique-local); unknown counts as local.
+    pub lan: bool,
 }
 
+/// An IP address (named so the field reads well).
+pub type SocketAddrIp = std::net::IpAddr;
+
 #[axum::async_trait]
-impl<S: Send + Sync> FromRequestParts<S> for ClientInfo {
+impl<S> FromRequestParts<S> for ClientInfo
+where
+    ApiState: FromRef<S>,
+    S: Send + Sync,
+{
     type Rejection = Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Infallible> {
+        let st = ApiState::from_ref(state);
         let h = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty());
         let client = match h("x-tachyon-client") {
             Some(c) => c.chars().take(64).collect(),
             None => friendly_client(h("user-agent").unwrap_or("")),
         };
-        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
-        // Behind a reverse proxy the peer is the proxy; believe the forwarded address then.
-        let behind_proxy = peer.is_none_or(|p| p.is_loopback());
-        let forwarded = h("x-forwarded-for").and_then(|v| v.split(',').next()).or_else(|| h("x-real-ip")).map(|s| s.trim().to_owned());
-        let ip = if behind_proxy { forwarded.or_else(|| peer.map(|p| p.to_string())) } else { peer.map(|p| p.to_string()) };
-        Ok(ClientInfo { client, ip })
+        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_canonical());
+        let ip = crate::remote::client_ip(peer, h("x-forwarded-for"), h("x-real-ip"), &st.remote.trusted_proxies);
+        Ok(ClientInfo { client, ip: ip.map(|i| i.to_string()), peer, lan: ip.is_none_or(|i| crate::remote::is_lan(&i)) })
     }
 }
 
@@ -465,6 +487,8 @@ fn defs() -> Vec<Def> {
             ..d("transcode_hw_accel", "Hardware acceleration", "playback", Ty::Select, json!("auto"), false, "Encoder to prefer; auto picks what ffmpeg finds.")
         },
         Def { min: Some(0.0), max: Some(64.0), ..d("transcode_threads", "Software encoder threads", "playback", Ty::Int, json!(0), false, "Threads for software encodes (0 = let ffmpeg decide).") },
+        Def { min: Some(0.0), max: Some(200_000.0), ..d("remote_max_bitrate_kbps", "Remote bitrate cap (kbps)", "remote", Ty::Int, json!(0), false, "Most a client outside your local network may pull (0 = no cap). Files above it are transcoded when transcoding is on.") },
+        d("update_check_enabled", "Check for updates", "general", Ty::Bool, json!(true), false, "Ask GitHub once every 12 hours whether a newer release exists, and show a notice on the dashboard."),
         d("remote_access_enabled", "Remote access", "remote", Ty::Bool, json!(false), false, "Record that the server is reachable from outside your network."),
         d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
     ]
@@ -552,6 +576,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::livetv::admin_router())
         .merge(crate::ai::admin_router())
         .merge(crate::versions::admin_router())
+        .merge(crate::ops::admin_router())
 }
 
 /// The public invite routes, mounted at `/auth/invite/:code` by the main router.

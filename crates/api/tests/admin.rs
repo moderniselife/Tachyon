@@ -624,7 +624,7 @@ async fn now_playing_and_history() {
     let viewer = t.login("viewer", "viewer password").await;
     assert_eq!(t.get("/admin/sessions").await["sessions"].as_array().unwrap().len(), 0);
 
-    let hdr = [("x-tachyon-client", "Tachyon Web"), ("x-forwarded-for", "203.0.113.7, 10.0.0.1")];
+    let hdr = [("x-tachyon-client", "Tachyon Web"), ("x-forwarded-for", "203.0.113.7")];
     let (s, play) = t.send("POST", &format!("/titles/{}/play", show.0), Some(json!({})), Some(&viewer), &hdr).await;
     assert_eq!(s, StatusCode::OK, "{play}");
     let sid = play["id"].as_str().unwrap().to_owned();
@@ -639,7 +639,7 @@ async fn now_playing_and_history() {
     assert_eq!(a["user"], "viewer");
     assert_eq!(a["profile"], "viewer");
     assert_eq!(a["client"], "Tachyon Web");
-    assert_eq!(a["ip"], "203.0.113.7", "no peer address in tests, so the forwarded one is used");
+    assert_eq!(a["ip"], "203.0.113.7", "no peer address in tests (this machine), a trusted proxy, so the forwarded one is used");
     assert_eq!(a["method"], "direct");
     assert_eq!(a["state"], "playing");
     assert_eq!(a["kind"], "episode");

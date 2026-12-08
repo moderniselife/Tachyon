@@ -8,13 +8,15 @@ use axum::Json;
 pub struct JfError {
     pub status: StatusCode,
     pub message: String,
+    /// Seconds to wait (sent as `Retry-After`).
+    pub retry_after: Option<u64>,
 }
 
 pub type JfResult<T> = Result<T, JfError>;
 
 impl JfError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self { status, message: message.into(), retry_after: None }
     }
     pub fn bad_request(m: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, m)
@@ -25,6 +27,9 @@ impl JfError {
     }
     pub fn not_found(m: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, m)
+    }
+    pub fn too_many_requests(m: impl Into<String>, retry_after: u64) -> Self {
+        Self { retry_after: Some(retry_after), ..Self::new(StatusCode::TOO_MANY_REQUESTS, m) }
     }
     pub fn internal(m: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, m)
@@ -41,7 +46,11 @@ impl IntoResponse for JfError {
             "title": self.message,
             "status": self.status.as_u16(),
         });
-        (self.status, Json(body)).into_response()
+        let mut res = (self.status, Json(body)).into_response();
+        if let Some(secs) = self.retry_after {
+            res.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(secs));
+        }
+        res
     }
 }
 

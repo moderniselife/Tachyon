@@ -235,6 +235,12 @@ fn stats_json(s: &IngestStats) -> Value {
     })
 }
 
+/// Whether something will start the server again when it exits: a systemd service
+/// (`INVOCATION_ID`) or a container (Docker's restart policy, which Compose sets).
+fn supervised() -> bool {
+    std::env::var_os("INVOCATION_ID").is_some() || std::path::Path::new("/.dockerenv").exists()
+}
+
 /// A message with URLs' credentials and query strings removed.
 fn scrub(msg: &str) -> String {
     msg.split_whitespace().map(|w| if w.contains("://") { tachyon_api::admin::redact_url(w.trim_matches(['(', ')', '"', '\'', ','])) } else { w.to_owned() }).collect::<Vec<_>>().join(" ")
@@ -335,6 +341,27 @@ impl AdminHooks for ServerAdmin {
 
     async fn probe_source(&self, name: &str) -> Option<ProbeResult> {
         Some(probe(self.cfg(name)?).await)
+    }
+
+    async fn probe_config(&self, cfg: &SourceConfig) -> Option<ProbeResult> {
+        Some(probe(cfg).await)
+    }
+
+    fn can_restart(&self) -> bool {
+        supervised()
+    }
+
+    fn restart(&self) -> Result<(), String> {
+        if !supervised() {
+            return Err("Tachyon is not running under systemd or Docker, so nothing would start it again. Restart it yourself.".into());
+        }
+        tracing::warn!("restart requested from the admin panel; exiting so the supervisor starts the server again");
+        tokio::spawn(async {
+            // Let the HTTP answer go out first.
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            std::process::exit(0);
+        });
+        Ok(())
     }
 
     fn start_sync(&self, sources: Option<Vec<String>>) -> Result<Vec<SyncJob>, String> {
@@ -548,6 +575,10 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("reconcile_hours", json!(cfg.reconcile_hours), "Config-file value; the Settings page overrides it once saved."),
         e("trickplay_per_hour", json!(cfg.trickplay_per_hour), "Files that get scrub-preview thumbnails per hour (0 = off)."),
         e("markers_per_hour", json!(cfg.markers_per_hour), "Episodes analysed per hour for intro and credits markers (0 = off)."),
+        e("public_url", cfg.public_url.clone().map(Value::from).unwrap_or(Value::Null), "Where people reach this server from outside. The Remote access page can override it."),
+        e("trusted_proxies", cfg.trusted_proxies.clone().map(|v| json!(v)).unwrap_or(json!(["127.0.0.0/8", "::1/128"])), "Reverse proxies whose X-Forwarded-For is believed (default: this machine only)."),
+        e("remote_max_bitrate_kbps", json!(cfg.remote_max_bitrate_kbps), "Bitrate cap for clients outside the local network (0 = none). The Settings page overrides it once saved."),
+        e("update_check", json!(cfg.update_check), "Ask GitHub for the latest release every 12 hours."),
         e("trickplay_dir", json!(cfg.trickplay_dir().display().to_string()), "Where scrub-preview sheets are stored."),
     ]
 }

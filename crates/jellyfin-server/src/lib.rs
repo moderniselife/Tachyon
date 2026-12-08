@@ -52,6 +52,9 @@ pub struct JfState {
     /// `http://host:port` clients should use; derived from the `Host` header when unset.
     pub local_address: Option<String>,
     prefs: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    /// Remote access settings (trusted proxies) and the sign-in limiter shared with the Tachyon API.
+    pub remote: Arc<tachyon_api::remote::RemoteConfig>,
+    pub login_limiter: Arc<tachyon_api::remote::LoginLimiter>,
 }
 
 impl JfState {
@@ -67,6 +70,8 @@ impl JfState {
             version: DEFAULT_VERSION.to_owned(),
             local_address: None,
             prefs: Default::default(),
+            remote: Default::default(),
+            login_limiter: Default::default(),
         }
     }
 
@@ -77,6 +82,13 @@ impl JfState {
 
     pub fn with_stream(mut self, stream: Router) -> Self {
         self.stream = Some(stream);
+        self
+    }
+
+    /// Use the same remote settings and sign-in limiter as the Tachyon API (one lock-out for both doors).
+    pub fn with_remote(mut self, remote: tachyon_api::remote::RemoteConfig, limiter: Arc<tachyon_api::remote::LoginLimiter>) -> Self {
+        self.remote = Arc::new(remote);
+        self.login_limiter = limiter;
         self
     }
 

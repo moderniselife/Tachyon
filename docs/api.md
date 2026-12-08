@@ -11,7 +11,7 @@ Findroid and Android TV) are separate and described in `jellyfin-api.md`.
 - IDs are opaque strings.
 - Lists are cursor-paged: `?limit=` (default 60, max 200) and `?cursor=`; responses are
   `{items, nextCursor}` (`nextCursor` is `null` on the last page).
-- Errors: `{error: {code, message}}` with 400/401/403/404/409/5xx.
+- Errors: `{error: {code, message}}` with 400/401/403/404/409/429/5xx (`429` carries `Retry-After`).
 
 ## Shared shapes
 
@@ -649,17 +649,49 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | `DELETE /admin/users/{id}` | Delete. The last admin cannot be deleted. |
 | `POST /admin/users/{id}/profiles`, `PATCH /admin/profiles/{id}`, `DELETE /admin/profiles/{id}` | Profile CRUD. A user keeps at least one profile. |
 | `GET /admin/invites`, `POST /admin/invites`, `DELETE /admin/invites/{code}` | Create `{expiresInHours, maxUses, libraries, note?}`. Codes are 12 unambiguous characters. Each invite has `status` of `active`, `used` or `expired`, and a `path` (`/invite/{code}`) to turn into a link. |
-| `GET /admin/settings`, `PUT /admin/settings` | Typed settings (`server_name`, `invites_enabled`, `index_workers`, `reconcile_hours`, `transcode_*`, `remote_access_enabled`, `public_url`) with `min`/`max`, defaults and `restart` flags, plus a read-only, secret-redacted view of the config file. `PUT` takes `{key: value}`, validates every value, and returns `{saved, restartRequired}`. Stored in the `settings` table. |
+| `GET /admin/settings`, `PUT /admin/settings` | Typed settings (`server_name`, `invites_enabled`, `index_workers`, `reconcile_hours`, `transcode_*`, `remote_access_enabled`, `public_url`, `remote_max_bitrate_kbps`, `update_check_enabled`) with `min`/`max`, defaults and `restart` flags, plus a read-only, secret-redacted view of the config file. `PUT` takes `{key: value}`, validates every value, and returns `{saved, restartRequired}`. Stored in the `settings` table. |
 | `GET /admin/tasks`, `POST /admin/tasks/{id}/run` | Scheduled tasks (re-sync, indexer, health checks, library refresh, ...) with last/next run and result. "Run now" returns `409` for a task that is already running or cannot be run by hand. |
 | `GET /admin/logs?level=&q=&after=&limit=` | The last 5,000 server log lines (ring buffer fed by a tracing layer), filtered by minimum level and text; `after` is a sequence number for polling. |
 | `GET /admin/logs/stream?level=&q=&token=` | Server-sent events: one `log` event per new line (JSON `LogLine`). |
 | `GET /admin/duplicates?offset=&limit=` | Read-only duplicate report: titles with redundant copies, i.e. a file of the same edition for which another copy has a higher score and is the same or better in resolution, HDR, release type, codec, bitrate and audio. `{titles, redundantFiles, reclaimableBytes, offset, limit, items}`, items sorted by space used (`limit` 1..200, default 50). Each item is `{titleId, kind, title, showTitle, code, year, reclaimableBytes, copies}`; every copy is a `Version` plus `path`, `redundant` and `keptBy` (the `fileId` that makes it redundant). Nothing is deleted. |
+| `GET /admin/setup`, `POST /admin/sources/test`, `POST /admin/sources`, `DELETE /admin/sources/{name}`, `POST /admin/setup/tmdb`, `POST /admin/restart` | First-run setup and sources added in the web app; see [Setup](#setup-remote-access-and-updates). |
+| `GET /admin/remote`, `POST /admin/remote/nonce`, `POST /admin/remote/check` | Remote access page and reachability test. |
+| `GET /admin/update` | Latest release and the upgrade command for this install. |
 | `GET /admin/about` | Version, license, OS/arch, uptime, database version, cache dir, log buffer fill. |
 
 Public (no token): `GET /auth/invite/{code}` returns `{valid, expiresAt, serverName}` (`404` for an invalid, expired or used-up code, or when invites are off), and `POST /auth/invite/{code}` with `{username, password}` creates the account with the invite's library access, redeems one use atomically, and returns the same body as `POST /auth/login`.
 
 Clients may send `X-Tachyon-Client: <name>` on play and progress requests; it is shown in Now Playing and history (otherwise the `User-Agent` is summarised).
 
+
+### Setup, remote access and updates
+
+**First run.** `GET /auth/setup` answers `{needed: true}` while the server has no users; `POST /auth/setup` `{username, password}` (8+ characters) then creates the admin account and signs it in (`409` afterwards). The web app's wizard (`/setup`) goes on with admin routes: sources, libraries, a metadata key, restart.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /admin/setup` | `{sources, addedInWebApp, libraries, tmdb: {configured, pendingRestart}, restartRequired, canRestart}`. |
+| `POST /admin/sources/test` | Try a source without saving it. Body `{kind: "local"\|"http", root, baseUrl, user?, password?}`; answers like `POST /admin/sources/{name}/test`. `400` for a malformed source. Credentials are never echoed. |
+| `POST /admin/sources` | Add a source `{name, kind, root \| baseUrl, user?, password?, maxConnections?}` (`name`: lowercase letters, digits, `-`, `_`, 40 characters). It is registered in the catalog at once, so libraries can use it, and starts serving after the next restart: `201 {name, kind, restartRequired: true}`. `409` on a taken name. The config is stored in the `settings` table (key `extra_sources`) and added to the config file's sources at startup; it is never shown by `GET /admin/settings`. |
+| `DELETE /admin/sources/{name}` | Forget a source added this way (`204`; `404` for one from `tachyon.toml`). Its catalog entry and files stay. |
+| `POST /admin/setup/tmdb` | `{apiKey}` (v3 key or v4 read token). Checked against TMDB (`400` if rejected; kept, with `verified: false`, if TMDB cannot be reached), stored, used at the next start unless `tmdb_api_key` is in the file. An empty key removes it. |
+| `POST /admin/restart` | `202`; the process exits cleanly a moment later so systemd or Docker starts it again. `409` when neither supervises it (`canRestart: false`). |
+
+**Remote access.** Config keys (all in `tachyon.toml`): `public_url`, `trusted_proxies` (addresses or CIDR ranges; default loopback only; `[]` trusts none), `remote_max_bitrate_kbps` (0 = no cap), `update_check`. The Settings values `public_url` and `remote_max_bitrate_kbps` override the file once saved.
+
+- **Client address.** `X-Forwarded-For` (then `X-Real-IP`) is believed only when the connection comes from a trusted proxy; the chain is read from the right, skipping trusted proxies, so a client cannot invent its address. Anyone else is judged by the connection itself.
+- **Local network.** Loopback, RFC 1918 (`10/8`, `172.16/12`, `192.168/16`), link-local and IPv6 unique-local / link-local addresses are LAN. Tailscale (`100.64.0.0/10`) is not.
+- **Remote bitrate cap.** `POST /titles/{id}/play` from a non-LAN client gets `profile.maxBitrateKbps = min(client's, cap)` (an empty profile if it sent none), so the normal decision transcodes what is above the cap, when transcoding is available.
+- **Sign-in limits.** `POST /auth/login` counts failures per address and user name (5 free, then locked 5 s, 10 s, 20 s ... up to 15 min) and per address across names (20 free). A locked caller gets `429 too_many_requests` with `Retry-After` even with the right password; a good sign-in clears the pair. Counters live in memory.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /admin/remote` | `{listen, lanUrls, publicUrl, publicUrlSource, trustedProxies, remoteMaxBitrateKbps, you: {ip, lan, viaTrustedProxy, host}, warnings: [{level, text}], snippets: {caddy, nginx, traefik, tailscale}, healthPath}`. `you` is how the server sees this request; `warnings` flag plain-http public URLs and forwarded headers from untrusted peers. |
+| `POST /admin/remote/nonce` | Optional body `{publicUrl}` (else the saved one; `400` if none). Returns `{nonce, url, expiresInSecs}`: a one-time code (10 minutes) and `<publicUrl>/api/v1/health?nonce=...` for the browser to fetch. |
+| `GET /health?nonce=` | Public. `{ok: true, nonce}` where `nonce` echoes only a code this server issued (else `null`); CORS `*`, never cached. Notes the host and address the request arrived from. |
+| `POST /admin/remote/check` | `{nonce, ok, error?}` where `ok` says the browser read the nonce back. Returns `{reachable, arrived, arrivedVia, arrivedFrom, message, browserError, note}`; `reachable` needs both the browser's `ok` and the server having seen the request arrive. |
+
+**Updates.** `GET /admin/update` returns `{enabled, current, latest, updateAvailable, url, notes, checkedAt, error, install: {method, command, alternative?, note}}`. The server asks `https://api.github.com/repos/moderniselife/Tachyon/releases/latest` lazily, at most once every 12 hours (an hour after a failure); `update_check = false` in the file or `update_check_enabled = false` in Settings turns it off (nothing is fetched). Pre-releases and drafts are ignored. Nothing is downloaded or replaced: `install.method` is `docker` (`docker compose pull && docker compose up -d`), `script` (re-run `install.sh`) or `unknown`, from `TACHYON_INSTALL_METHOD`, set by the Docker image and `install.sh`.
 
 ### Collections and badges
 

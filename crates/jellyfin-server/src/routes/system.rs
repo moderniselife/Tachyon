@@ -135,21 +135,39 @@ async fn find_login(st: &JfState, name: &str) -> JfResult<Option<(i64, String, O
 
 const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-pub async fn authenticate_by_name(State(st): State<JfState>, headers: HeaderMap, body: Bytes) -> JfResult<Json<AuthenticationResult>> {
+pub async fn authenticate_by_name(
+    State(st): State<JfState>,
+    peer: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> JfResult<Json<AuthenticationResult>> {
     let v = json_value(&body);
     let username = v["Username"].as_str().unwrap_or("").trim().to_owned();
     let password = v["Pw"].as_str().or_else(|| v["Password"].as_str()).unwrap_or("").to_owned();
     if username.is_empty() {
         return Err(JfError::bad_request("Username is required"));
     }
+    // The same lock-out as `POST /api/v1/auth/login`, keyed by the real client address.
+    let header = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
+    let ip = tachyon_api::remote::client_ip(peer.map(|p| p.0.ip()), header("x-forwarded-for"), header("x-real-ip"), &st.remote.trusted_proxies)
+        .map(|i| i.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    if let Err(wait) = st.login_limiter.check(&ip, &username, std::time::Instant::now()) {
+        return Err(JfError::too_many_requests(format!("Too many failed sign-ins; try again in {wait} seconds"), wait));
+    }
+    let wrong = || {
+        st.login_limiter.failure(&ip, &username, std::time::Instant::now());
+        JfError::unauthorized("Invalid username or password")
+    };
     let Some((user, hash, profile_name)) = find_login(&st, &username).await? else {
         // Spend the time of a real check so names cannot be probed by timing.
         let _ = tachyon_api::auth::verify_password(&password, DUMMY_HASH);
-        return Err(JfError::unauthorized("Invalid username or password"));
+        return Err(wrong());
     };
     if !tachyon_api::auth::verify_password(&password, &hash) {
-        return Err(JfError::unauthorized("Invalid username or password"));
+        return Err(wrong());
     }
+    st.login_limiter.success(&ip, &username);
     let mut profiles = store::profiles_of(st.pool(), user).await?;
     if profiles.is_empty() {
         // An account made without a profile still has to log in.

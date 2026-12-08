@@ -84,6 +84,34 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  installer:
+    name: Installer (shellcheck, dry run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -s sh deploy/install.sh
+      - name: Syntax check with dash and busybox
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq dash busybox-static
+          dash -n deploy/install.sh
+          busybox sh -n deploy/install.sh
+      - name: Dry run in clean containers
+        run: |
+          set -eu
+          for image in debian:bookworm-slim ubuntu:24.04 alpine:3.20; do
+            echo "::group::$image"
+            # Piped, the way people run it: curl ... | sh -s -- <options>
+            for opts in "--dry-run --docker --yes" "--dry-run --binary --yes --database-url postgres://u:p@db/tachyon" "--dry-run --uninstall" "--dry-run --uninstall --purge"; do
+              docker run --rm -i "$image" sh -s -- $opts < deploy/install.sh
+            done
+            # The installer refuses what it cannot do
+            if docker run --rm -i "$image" sh -s -- --purge < deploy/install.sh; then echo "--purge alone should fail"; exit 1; fi
+            echo "::endgroup::"
+          done
+
   android:
     name: Android (debug build, unit tests)
     needs: detect

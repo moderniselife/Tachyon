@@ -42,6 +42,8 @@ COPY --from=web /src/web/dist /app/web
 
 WORKDIR /app
 USER tachyon
+# The admin panel shows the matching upgrade command (docker compose pull).
+ENV TACHYON_INSTALL_METHOD=docker
 
 # /config holds tachyon.toml; /cache holds the open-index cache.
 VOLUME ["/config", "/cache"]

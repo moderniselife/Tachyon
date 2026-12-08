@@ -93,7 +93,7 @@ public struct QueueRequest: Encodable, Hashable, Sendable {
 }
 
 /// Where a client is in a server play queue. Applies the answers of `next`, `previous` and `position`.
-public struct QueueCursor: Equatable, Sendable {
+public struct QueueCursor: Hashable, Sendable {
     public let id: String
     public private(set) var index: Int
     public private(set) var count: Int

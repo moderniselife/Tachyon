@@ -189,7 +189,7 @@ async fn setup(root: &Path) -> Option<(T, SourceConfig)> {
         password: None,
         max_connections: 4,
         start_chunk_seconds: None,
-        slow_ms: None,
+        slow_ms: None, link_cache_secs: None,
     };
     cat.upsert_source("disk", SourceKind::Local, &json!({"root": root})).await.unwrap();
     let art_dir = tempfile::tempdir().unwrap();

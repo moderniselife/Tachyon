@@ -68,6 +68,11 @@ pub struct SourceConfig {
     /// Time to first byte (ms, p95) above which the source counts as degraded. Default 8000.
     #[serde(default)]
     pub slow_ms: Option<u32>,
+    /// HTTP sources that redirect file reads (SchroDrive's WebDAV bridge and many debrid
+    /// services answer with a 302 to a CDN): how long to keep reading from the URL a file
+    /// redirected to before asking the source again. Default 1800 seconds; 0 = always ask.
+    #[serde(default)]
+    pub link_cache_secs: Option<u32>,
 }
 
 fn default_connections() -> usize {
@@ -101,6 +106,8 @@ pub struct Source {
     client: reqwest::Client,
     permits: Arc<Semaphore>,
     health: Arc<health::Health>,
+    /// path -> (the URL its reads redirected to, when that was learned)
+    links: std::sync::Mutex<std::collections::HashMap<String, (String, Instant)>>,
 }
 
 impl Source {
@@ -116,7 +123,7 @@ impl Source {
             .build()?;
         let permits = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
         let health = Arc::new(health::Health::new(cfg.slow_ms.unwrap_or(8000)));
-        Ok(Self { cfg, client, permits, health })
+        Ok(Self { cfg, client, permits, health, links: Default::default() })
     }
 
     pub fn name(&self) -> &str {
@@ -153,7 +160,64 @@ impl Source {
 
     /// Sends a range request, retrying busy and failing answers. The permit
     /// is held for as long as the caller reads the body.
+    fn link_ttl(&self) -> Duration {
+        Duration::from_secs(self.cfg.link_cache_secs.unwrap_or(1800) as u64)
+    }
+
+    /// The URL `path` last redirected to, while fresh.
+    fn cached_link(&self, path: &str) -> Option<String> {
+        let ttl = self.link_ttl();
+        if ttl.is_zero() {
+            return None;
+        }
+        let mut links = self.links.lock().unwrap();
+        match links.get(path) {
+            Some((u, at)) if at.elapsed() < ttl => Some(u.clone()),
+            Some(_) => {
+                links.remove(path);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn remember_link(&self, path: &str, asked: &str, res: &reqwest::Response) {
+        let landed = res.url().as_str();
+        if landed == asked || self.link_ttl().is_zero() {
+            return;
+        }
+        let mut links = self.links.lock().unwrap();
+        if links.len() > 20_000 {
+            let ttl = self.link_ttl();
+            links.retain(|_, (_, at)| at.elapsed() < ttl);
+        }
+        links.insert(path.to_string(), (landed.to_string(), Instant::now()));
+    }
+
+    /// One read straight from a cached CDN link; any failure forgets the link (the caller then
+    /// asks the source again).
+    async fn send_direct(&self, path: &str, link: &str, range: &str) -> Option<(reqwest::Response, OwnedSemaphorePermit)> {
+        let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+        let sent = Instant::now();
+        // No source credentials: the link is a different host.
+        match self.client.get(link).header(reqwest::header::RANGE, range).send().await {
+            Ok(res) if matches!(res.status().as_u16(), 200 | 206) => {
+                self.health.success(sent.elapsed());
+                Some((res, permit))
+            }
+            _ => {
+                self.links.lock().unwrap().remove(path);
+                None
+            }
+        }
+    }
+
     async fn send(&self, path: &str, range: String) -> Result<(reqwest::Response, OwnedSemaphorePermit)> {
+        if let Some(link) = self.cached_link(path) {
+            if let Some(hit) = self.send_direct(path, &link, &range).await {
+                return Ok(hit);
+            }
+        }
         let url = self.url(path);
         let mut delay = Duration::from_millis(500);
         let mut last = SourceError::Request(url.clone(), "no attempt".into());
@@ -170,6 +234,7 @@ impl Source {
                     let status = res.status().as_u16();
                     if status == 200 || status == 206 {
                         self.health.success(sent.elapsed());
+                        self.remember_link(path, &url, &res);
                         return Ok((res, permit));
                     }
                     if status == 404 || status == 410 {
@@ -422,11 +487,69 @@ mod tests {
     use super::*;
 
     fn source(base: &str) -> Source {
-        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None }).unwrap()
+        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None }).unwrap()
     }
 
     fn local(root: &std::path::Path) -> Source {
-        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None }).unwrap()
+        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None }).unwrap()
+    }
+
+    /// A bridge that redirects every file to a CDN path, and the CDN, which can be told to fail.
+    async fn redirecting_server() -> (String, Arc<std::sync::atomic::AtomicUsize>, Arc<std::sync::atomic::AtomicBool>) {
+        use axum::http::{header, HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let bridge_hits = Arc::new(AtomicUsize::new(0));
+        let cdn_down = Arc::new(AtomicBool::new(false));
+        let (hits, down) = (bridge_hits.clone(), cdn_down.clone());
+        let data: Arc<Vec<u8>> = Arc::new((0..100_000u32).map(|i| (i % 253) as u8).collect());
+        let app = axum::Router::new()
+            .route("/dav/*p", axum::routing::get(move |axum::extract::Path(p): axum::extract::Path<String>| {
+                let hits = hits.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    (StatusCode::FOUND, [(header::LOCATION, format!("/cdn/{p}?sig=abc"))]).into_response()
+                }
+            }))
+            .route("/cdn/*p", axum::routing::get(move |headers: HeaderMap| {
+                let (down, data) = (down.clone(), data.clone());
+                async move {
+                    if down.load(Ordering::SeqCst) {
+                        return StatusCode::FORBIDDEN.into_response();
+                    }
+                    let r = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("bytes=0-").trim_start_matches("bytes=").to_string();
+                    let (a, b) = r.split_once('-').unwrap();
+                    let a: usize = a.parse().unwrap();
+                    let b: usize = b.parse().unwrap_or(data.len() - 1).min(data.len() - 1);
+                    (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, format!("bytes {a}-{b}/{}", data.len()))], data[a..=b].to_vec()).into_response()
+                }
+            }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/dav", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (base, bridge_hits, cdn_down)
+    }
+
+    #[tokio::test]
+    async fn redirect_links_are_cached_and_dropped_when_they_fail() {
+        use std::sync::atomic::Ordering;
+        let (base, hits, down) = redirecting_server().await;
+        let s = source(&base);
+        assert_eq!(&s.read("shows/a.mkv", 10, 5).await.unwrap()[..], &[10, 11, 12, 13, 14]);
+        assert_eq!(s.read("shows/a.mkv", 300, 3).await.unwrap().len(), 3);
+        assert_eq!(s.size("shows/a.mkv").await.unwrap(), 100_000);
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "later reads go straight to the CDN link");
+        // the link stops working: the source is asked again, and the new link is used
+        down.store(true, Ordering::SeqCst);
+        assert!(s.read("shows/a.mkv", 0, 4).await.is_err());
+        down.store(false, Ordering::SeqCst);
+        assert_eq!(s.read("shows/a.mkv", 0, 4).await.unwrap().len(), 4);
+        assert!(hits.load(Ordering::SeqCst) >= 2);
+        // another file has its own link
+        s.read("shows/b.mkv", 0, 1).await.unwrap();
+        let before = hits.load(Ordering::SeqCst);
+        s.read("shows/b.mkv", 1, 1).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), before);
     }
 
     #[tokio::test]

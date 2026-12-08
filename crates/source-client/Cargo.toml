@@ -14,3 +14,6 @@ futures.workspace = true
 serde.workspace = true
 tracing.workspace = true
 percent-encoding.workspace = true
+
+[dev-dependencies]
+axum.workspace = true

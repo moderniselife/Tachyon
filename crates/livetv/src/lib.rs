@@ -1,0 +1,656 @@
+//! Live TV and DVR for Tachyon.
+//!
+//! - [`xmltv`], [`m3u`], [`hdhr`], [`matching`]: parsing tuner lineups and guides.
+//! - [`store`]: Postgres (migration `0300_livetv.sql` in the catalog crate).
+//! - [`refresh`]: lineup and guide refresh per tuner.
+//! - [`live`]: live playback (ffmpeg MPEG-TS to HLS fMP4, shared per channel, tuner limits).
+//! - [`dvr`]: recording rules, conflicts, the scheduler and the recorder.
+//!
+//! [`LiveTv`] ties them together; the API crate serves it under `/api/v1/livetv`.
+
+pub mod dvr;
+pub mod hdhr;
+pub mod live;
+pub mod m3u;
+pub mod matching;
+pub mod model;
+pub mod refresh;
+pub mod slots;
+pub mod store;
+pub mod xmltv;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use sqlx::PgPool;
+use tachyon_playback::{ClientProfile, FetchError};
+use tokio::sync::Notify;
+
+pub use live::{ChannelRef, LiveConfig, LiveError, LiveManager, LiveSession};
+pub use model::*;
+pub use refresh::RefreshReport;
+use slots::Slots;
+use store::{NewRecording, NewRule, Store};
+
+/// Where finished recordings are announced, so the server can add them to the catalog.
+#[async_trait]
+pub trait RecordingSink: Send + Sync + 'static {
+    /// A file (path relative to `recordings_dir`) is complete.
+    async fn recorded(&self, rel_path: &str, size: u64);
+    /// A file was deleted.
+    async fn removed(&self, rel_path: &str);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Container {
+    #[default]
+    Mkv,
+    Ts,
+}
+
+impl Container {
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Mkv => "mkv",
+            Self::Ts => "ts",
+        }
+    }
+    pub fn format(self) -> &'static str {
+        match self {
+            Self::Mkv => "matroska",
+            Self::Ts => "mpegts",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub tuners: Vec<TunerConfig>,
+    pub recordings_dir: Option<PathBuf>,
+    /// Name of the catalog source that points at `recordings_dir`.
+    pub recordings_source: String,
+    pub container: Container,
+    /// Hours between guide refreshes (0 = only on demand).
+    pub refresh_hours: f64,
+    /// Guide data older than this is deleted.
+    pub keep_guide_hours: i64,
+    pub pad_before_secs: i32,
+    pub pad_after_secs: i32,
+    pub ffmpeg_path: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { tuners: vec![], recordings_dir: None, recordings_source: "recordings".into(), container: Container::Mkv, refresh_hours: 6.0, keep_guide_hours: 24, pad_before_secs: 60, pad_after_secs: 180, ffmpeg_path: "ffmpeg".into() }
+    }
+}
+
+#[derive(Debug)]
+pub enum LiveTvError {
+    NotFound(&'static str),
+    Invalid(String),
+    Conflict(String),
+    Unavailable(String),
+    /// Every tuner slot is taken.
+    Busy(String),
+    Failed(String),
+    Db(sqlx::Error),
+}
+
+impl std::fmt::Display for LiveTvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(w) => write!(f, "no such {w}"),
+            Self::Invalid(m) | Self::Conflict(m) | Self::Unavailable(m) | Self::Busy(m) | Self::Failed(m) => write!(f, "{m}"),
+            Self::Db(e) => write!(f, "database: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LiveTvError {}
+
+impl From<sqlx::Error> for LiveTvError {
+    fn from(e: sqlx::Error) -> Self {
+        match &e {
+            sqlx::Error::Database(d) if d.is_unique_violation() => Self::Conflict("already exists".into()),
+            _ => Self::Db(e),
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, LiveTvError>;
+
+/// Shared state; the recorder and refresher tasks hold it too.
+pub struct Core {
+    pub store: Store,
+    pub settings: Settings,
+    pub live: Option<Arc<LiveManager>>,
+    pub slots: Arc<Slots>,
+    pub sink: Option<Arc<dyn RecordingSink>>,
+    pub(crate) http: reqwest::Client,
+    pub(crate) refresh_lock: tokio::sync::Mutex<()>,
+    pub(crate) dvr_dirty: AtomicBool,
+    pub(crate) running: Mutex<HashMap<i64, Arc<Notify>>>,
+    pub(crate) discovered: Mutex<HashMap<i64, i32>>,
+}
+
+#[derive(Clone)]
+pub struct LiveTv {
+    core: Arc<Core>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScheduleRequest {
+    pub programme_id: Option<String>,
+    pub channel_id: Option<String>,
+    pub start: Option<DateTime<Utc>>,
+    pub stop: Option<DateTime<Utc>>,
+    pub title: Option<String>,
+    pub pad_before_secs: Option<i32>,
+    pub pad_after_secs: Option<i32>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RuleRequest {
+    pub kind: Option<String>,
+    pub programme_id: Option<String>,
+    pub title: Option<String>,
+    pub keyword: Option<String>,
+    pub channel_id: Option<String>,
+    pub new_only: Option<bool>,
+    pub pad_before_secs: Option<i32>,
+    pub pad_after_secs: Option<i32>,
+    pub keep_last: Option<i32>,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TunerPatch {
+    pub name: Option<String>,
+    pub url: Option<String>,
+    /// An empty string clears it.
+    pub xmltv_url: Option<String>,
+    pub tuner_count: Option<i32>,
+    pub enabled: Option<bool>,
+}
+
+pub struct LivePlay {
+    pub session: LiveSession,
+    pub channel: Channel,
+    pub now: Option<Programme>,
+    pub next: Option<Programme>,
+}
+
+pub fn parse_id(s: &str, what: &'static str) -> Result<i64> {
+    s.trim().parse().map_err(|_| LiveTvError::NotFound(what))
+}
+
+fn clamp_pad(v: i32) -> i32 {
+    v.clamp(0, 6 * 3600)
+}
+
+impl LiveTv {
+    pub fn new(pool: PgPool, settings: Settings, live: Option<LiveConfig>, sink: Option<Arc<dyn RecordingSink>>) -> Self {
+        let slots = Arc::new(Slots::default());
+        let live = live.map(|c| LiveManager::new(c, slots.clone()));
+        Self {
+            core: Arc::new(Core {
+                store: Store::new(pool),
+                settings,
+                live,
+                slots,
+                sink,
+                http: refresh::http_client(),
+                refresh_lock: tokio::sync::Mutex::new(()),
+                dvr_dirty: AtomicBool::new(true),
+                running: Mutex::new(HashMap::new()),
+                discovered: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    pub fn core(&self) -> &Arc<Core> {
+        &self.core
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.core.store
+    }
+
+    pub fn recordings_enabled(&self) -> bool {
+        self.core.settings.recordings_dir.is_some()
+    }
+
+    pub fn can_play(&self) -> bool {
+        self.core.live.is_some()
+    }
+
+    /// Syncs the config's tuners into the database and starts the background tasks: guide
+    /// refresh, the DVR scheduler and the live-run sweeper.
+    pub async fn start(&self) -> Result<()> {
+        let c = &self.core;
+        for t in &c.settings.tuners {
+            c.store.upsert_config_tuner(t).await?;
+        }
+        let names: Vec<String> = c.settings.tuners.iter().map(|t| t.name.clone()).collect();
+        c.store.remove_config_tuners_except(&names).await?;
+        if let Err(e) = c.recover_recordings().await {
+            tracing::warn!("recovering recordings: {e}");
+        }
+        if let Some(live) = c.live.clone() {
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    live.sweep().await;
+                }
+            });
+        }
+        let me = c.clone();
+        tokio::spawn(async move {
+            // first refresh shortly after start, then on the schedule
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let every = Duration::from_secs_f64((me.settings.refresh_hours * 3600.0).max(60.0));
+            loop {
+                me.refresh_all().await;
+                if me.settings.refresh_hours <= 0.0 {
+                    return;
+                }
+                tokio::time::sleep(every).await;
+            }
+        });
+        let me = c.clone();
+        tokio::spawn(async move {
+            let mut last_eval = Instant::now() - Duration::from_secs(3600);
+            loop {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let evaluate = me.dvr_dirty.swap(false, Ordering::Relaxed) || last_eval.elapsed() > Duration::from_secs(600);
+                if evaluate {
+                    last_eval = Instant::now();
+                }
+                me.dvr_tick(evaluate).await;
+            }
+        });
+        Ok(())
+    }
+
+    // ---- tuners -------------------------------------------------------------------------
+
+    pub async fn tuner_status(&self) -> Result<Vec<TunerStatus>> {
+        let c = &self.core;
+        Ok(c.store
+            .tuners()
+            .await?
+            .into_iter()
+            .map(|t| {
+                let mut chans = c.slots.channels(t.id);
+                if let Some(l) = &c.live {
+                    chans.extend(l.live_channels(t.id));
+                }
+                TunerStatus { in_use: chans.len(), live_viewers: c.live.as_ref().map_or(0, |l| l.viewers(t.id)), recordings: c.slots.recording_count(t.id), tuner: t }
+            })
+            .collect())
+    }
+
+    pub fn live_runs(&self) -> Vec<live::RunInfo> {
+        self.core.live.as_ref().map(|l| l.runs()).unwrap_or_default()
+    }
+
+    fn check_tuner(c: &TunerConfig) -> Result<()> {
+        if c.name.trim().is_empty() {
+            return Err(LiveTvError::Invalid("a tuner needs a name".into()));
+        }
+        if !(c.url.starts_with("http://") || c.url.starts_with("https://")) {
+            return Err(LiveTvError::Invalid("url must start with http:// or https://".into()));
+        }
+        if c.xmltv_url.as_deref().is_some_and(|u| !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://"))) {
+            return Err(LiveTvError::Invalid("xmltvUrl must start with http:// or https://".into()));
+        }
+        if c.tuner_count.is_some_and(|n| !(1..=64).contains(&n)) {
+            return Err(LiveTvError::Invalid("tunerCount must be between 1 and 64".into()));
+        }
+        Ok(())
+    }
+
+    /// Adds a tuner and refreshes it in the background.
+    pub async fn create_tuner(&self, c: TunerConfig) -> Result<Tuner> {
+        Self::check_tuner(&c)?;
+        let id = self.core.store.create_tuner(&c).await.map_err(|e| match LiveTvError::from(e) {
+            LiveTvError::Conflict(_) => LiveTvError::Conflict(format!("a tuner named {} already exists", c.name)),
+            o => o,
+        })?;
+        let core = self.core.clone();
+        tokio::spawn(async move {
+            core.refresh_tuner(id).await;
+            core.dvr_dirty.store(true, Ordering::Relaxed);
+        });
+        self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))
+    }
+
+    pub async fn update_tuner(&self, id: i64, p: TunerPatch) -> Result<Tuner> {
+        let cur = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        if cur.origin == "config" && (p.name.is_some() || p.url.is_some() || p.xmltv_url.is_some() || p.tuner_count.is_some()) {
+            return Err(LiveTvError::Conflict("this tuner is defined in the config file; edit it there (only enabled can be changed here)".into()));
+        }
+        if p.tuner_count.is_some_and(|n| !(1..=64).contains(&n)) {
+            return Err(LiveTvError::Invalid("tunerCount must be between 1 and 64".into()));
+        }
+        if p.url.as_deref().is_some_and(|u| !(u.starts_with("http://") || u.starts_with("https://"))) {
+            return Err(LiveTvError::Invalid("url must start with http:// or https://".into()));
+        }
+        let x = p.xmltv_url.as_deref().map(|u| if u.is_empty() { None } else { Some(u) });
+        self.core.store.update_tuner(id, p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()), p.url.as_deref(), x, p.tuner_count, p.enabled).await?;
+        self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))
+    }
+
+    pub async fn delete_tuner(&self, id: i64) -> Result<()> {
+        let cur = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        if cur.origin == "config" {
+            return Err(LiveTvError::Conflict("this tuner is defined in the config file; remove it there".into()));
+        }
+        self.core.store.delete_tuner(id).await?;
+        Ok(())
+    }
+
+    /// Refreshes one tuner (or all) and waits for it.
+    pub async fn refresh(&self, tuner: Option<i64>) -> Result<Vec<RefreshReport>> {
+        match tuner {
+            Some(id) => {
+                self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+                let r = self.core.refresh_tuner(id).await;
+                self.core.dvr_dirty.store(true, Ordering::Relaxed);
+                Ok(vec![r])
+            }
+            None => Ok(self.core.refresh_all().await),
+        }
+    }
+
+    /// Starts a refresh without waiting for it.
+    pub fn refresh_in_background(&self, tuner: Option<i64>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _ = me.refresh(tuner).await;
+        });
+    }
+
+    // ---- channels and guide -------------------------------------------------------------
+
+    pub async fn channels(&self, profile: i64, all: bool) -> Result<Vec<Channel>> {
+        Ok(self.core.store.channels(profile, !all).await?)
+    }
+
+    pub async fn channel(&self, profile: i64, id: i64) -> Result<Channel> {
+        self.core.store.channel(profile, id).await?.ok_or(LiveTvError::NotFound("channel"))
+    }
+
+    pub async fn set_favourite(&self, profile: i64, id: i64, on: bool) -> Result<Channel> {
+        self.channel(profile, id).await?;
+        self.core.store.set_favourite(profile, id, on).await?;
+        self.channel(profile, id).await
+    }
+
+    pub async fn set_channel_enabled(&self, id: i64, enabled: bool) -> Result<()> {
+        if !self.core.store.set_channel_enabled(id, enabled).await? {
+            return Err(LiveTvError::NotFound("channel"));
+        }
+        Ok(())
+    }
+
+    pub async fn guide(&self, start: DateTime<Utc>, end: DateTime<Utc>, channels: &[i64]) -> Result<Guide> {
+        if end <= start {
+            return Err(LiveTvError::Invalid("end must be after start".into()));
+        }
+        if end - start > chrono::Duration::hours(72) {
+            return Err(LiveTvError::Invalid("the window can be at most 72 hours".into()));
+        }
+        let progs = self.core.store.guide(start, end, channels).await?;
+        let mut out: Vec<GuideChannel> = vec![];
+        for p in progs {
+            match out.last_mut() {
+                Some(c) if c.channel_id == p.channel_id => c.programmes.push(p),
+                _ => out.push(GuideChannel { channel_id: p.channel_id, programmes: vec![p] }),
+            }
+        }
+        Ok(Guide { start, end, channels: out })
+    }
+
+    pub async fn now_next(&self, channels: &[i64]) -> Result<Vec<NowNext>> {
+        Ok(self.core.store.now_next(Utc::now(), channels).await?)
+    }
+
+    pub async fn programme(&self, id: i64) -> Result<Programme> {
+        self.core.store.programme(id).await?.ok_or(LiveTvError::NotFound("programme"))
+    }
+
+    // ---- live ---------------------------------------------------------------------------
+
+    pub async fn play(&self, profile: i64, channel: i64, client: Option<&ClientProfile>) -> Result<LivePlay> {
+        let live = self.core.live.as_ref().ok_or_else(|| LiveTvError::Unavailable("live playback needs ffmpeg, which is not available".into()))?;
+        let ch = self.channel(profile, channel).await?;
+        let tuner = self.core.store.tuner(ch.tuner_id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        if !ch.enabled || !tuner.enabled {
+            return Err(LiveTvError::Conflict("this channel is disabled".into()));
+        }
+        let cref = ChannelRef { id: ch.id, tuner_id: ch.tuner_id, tuner_name: tuner.name.clone(), tuner_count: tuner.tuner_count as usize, url: ch.stream_url.clone() };
+        let session = live.play(&cref, client).await.map_err(|e| match e {
+            LiveError::Busy { .. } => LiveTvError::Busy(e.to_string()),
+            LiveError::Failed(m) => LiveTvError::Failed(m),
+        })?;
+        let nn = self.core.store.now_next(Utc::now(), &[ch.id]).await.unwrap_or_default().into_iter().next();
+        Ok(LivePlay { session, channel: ch, now: nn.as_ref().and_then(|n| n.now.clone()), next: nn.and_then(|n| n.next) })
+    }
+
+    pub async fn hls_file(&self, session: &str, name: &str) -> std::result::Result<(Bytes, &'static str), FetchError> {
+        match &self.core.live {
+            Some(l) => l.file(session, name).await,
+            None => Err(FetchError::NotFound),
+        }
+    }
+
+    pub async fn stop_session(&self, session: &str) {
+        if let Some(l) = &self.core.live {
+            l.stop(session).await;
+        }
+    }
+
+    // ---- recordings ---------------------------------------------------------------------
+
+    async fn with_titles(&self, mut recs: Vec<Recording>) -> Result<Vec<Recording>> {
+        let paths: Vec<String> = recs.iter().filter(|r| r.state == "recorded" || r.state == "failed").filter_map(|r| r.file_path.clone()).collect();
+        if !paths.is_empty() {
+            let titles = self.core.store.recording_titles(&self.core.settings.recordings_source, &paths).await?;
+            for r in recs.iter_mut() {
+                r.title_id = r.file_path.as_ref().and_then(|p| titles.get(p)).copied();
+            }
+        }
+        Ok(recs)
+    }
+
+    pub async fn recordings(&self, states: &[String]) -> Result<Vec<Recording>> {
+        let recs = self.core.store.recordings(states).await?;
+        self.with_titles(recs).await
+    }
+
+    pub async fn recording(&self, id: i64) -> Result<Recording> {
+        let rec = self.core.store.recording(id).await?.ok_or(LiveTvError::NotFound("recording"))?;
+        Ok(self.with_titles(vec![rec]).await?.remove(0))
+    }
+
+    fn need_dir(&self) -> Result<()> {
+        if self.core.settings.recordings_dir.is_none() {
+            return Err(LiveTvError::Unavailable("recording is not set up: set recordings_dir in the config".into()));
+        }
+        Ok(())
+    }
+
+    /// Schedules one recording, from a guide programme or by hand (channel, start, stop, title).
+    pub async fn schedule(&self, r: ScheduleRequest) -> Result<Recording> {
+        self.need_dir()?;
+        let s = &self.core.settings;
+        let (before, after) = (clamp_pad(r.pad_before_secs.unwrap_or(s.pad_before_secs)), clamp_pad(r.pad_after_secs.unwrap_or(s.pad_after_secs)));
+        let new = if let Some(pid) = &r.programme_id {
+            let p = self.programme(parse_id(pid, "programme")?).await?;
+            let ch = self.core.store.channel(0, p.channel_id).await?.ok_or(LiveTvError::NotFound("channel"))?;
+            let (season, episode) = self.core.store.programme_numbers(p.id).await?;
+            NewRecording {
+                rule_id: None,
+                channel_id: ch.id,
+                programme_id: Some(p.id),
+                channel_name: ch.name,
+                title: p.title,
+                subtitle: p.subtitle,
+                description: p.description,
+                episode_num: p.episode_num,
+                season,
+                episode,
+                icon: p.icon,
+                is_new: p.is_new || p.is_premiere,
+                start_at: p.start_at,
+                stop_at: p.stop_at,
+                pad_before_secs: before,
+                pad_after_secs: after,
+            }
+        } else {
+            let (Some(cid), Some(start), Some(stop)) = (&r.channel_id, r.start, r.stop) else {
+                return Err(LiveTvError::Invalid("give a programmeId, or channelId with start and stop".into()));
+            };
+            let ch = self.channel(0, parse_id(cid, "channel")?).await?;
+            let title = r.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| LiveTvError::Invalid("title is required".into()))?;
+            if stop <= start {
+                return Err(LiveTvError::Invalid("stop must be after start".into()));
+            }
+            if stop - start > chrono::Duration::hours(12) {
+                return Err(LiveTvError::Invalid("a recording can be at most 12 hours".into()));
+            }
+            NewRecording { rule_id: None, channel_id: ch.id, programme_id: None, channel_name: ch.name, title: title.into(), subtitle: None, description: None, episode_num: None, season: None, episode: None, icon: None, is_new: false, start_at: start, stop_at: stop, pad_before_secs: before, pad_after_secs: after }
+        };
+        if new.stop_at + chrono::Duration::seconds(new.pad_after_secs as i64) <= Utc::now() {
+            return Err(LiveTvError::Invalid("that programme is already over".into()));
+        }
+        let rec = self.core.store.insert_recording(&new, false).await?.ok_or(LiveTvError::Conflict("already scheduled".into()))?;
+        self.core.assign_conflicts().await?;
+        self.core.dvr_dirty.store(true, Ordering::Relaxed);
+        self.recording(rec.id).await
+    }
+
+    /// Cancels a waiting recording, stops a running one (keeping what it has), or deletes a
+    /// finished one together with its file.
+    pub async fn delete_recording(&self, id: i64) -> Result<()> {
+        let c = &self.core;
+        let rec = self.recording(id).await?;
+        match rec.state.as_str() {
+            "scheduled" | "conflict" => {
+                if rec.rule_id.is_some() {
+                    c.store.set_recording_state(id, "cancelled", None).await?;
+                } else {
+                    c.store.delete_recording(id).await?;
+                }
+            }
+            "recording" => {
+                if !c.stop_recording(id) {
+                    c.store.set_recording_state(id, "scheduled", None).await?;
+                }
+            }
+            "cancelled" => {
+                if rec.rule_id.is_none() {
+                    c.store.delete_recording(id).await?;
+                }
+            }
+            _ => {
+                if let Some(dir) = &c.settings.recordings_dir {
+                    c.remove_recording_files(&rec, dir).await;
+                }
+                c.store.delete_recording(id).await?;
+            }
+        }
+        c.assign_conflicts().await?;
+        Ok(())
+    }
+
+    // ---- rules --------------------------------------------------------------------------
+
+    pub async fn rules(&self) -> Result<Vec<Rule>> {
+        Ok(self.core.store.rules().await?)
+    }
+
+    fn build_rule(&self, cur: Option<&Rule>, r: &RuleRequest, from_programme: Option<&Programme>) -> Result<NewRule> {
+        let s = &self.core.settings;
+        let kind = cur.map(|c| c.kind.clone()).or_else(|| r.kind.clone()).unwrap_or_else(|| if r.keyword.is_some() && r.title.is_none() && from_programme.is_none() { "keyword".into() } else { "series".into() });
+        if kind != "series" && kind != "keyword" {
+            return Err(LiveTvError::Invalid("kind must be series or keyword".into()));
+        }
+        let trim = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let title = trim(&r.title).or_else(|| from_programme.map(|p| p.title.clone())).or_else(|| cur.and_then(|c| c.title.clone()));
+        let keyword = trim(&r.keyword).or_else(|| cur.and_then(|c| c.keyword.clone()));
+        match kind.as_str() {
+            "series" if title.is_none() => return Err(LiveTvError::Invalid("a series rule needs a title (or a programmeId)".into())),
+            "keyword" if keyword.is_none() => return Err(LiveTvError::Invalid("a keyword rule needs a keyword".into())),
+            _ => {}
+        }
+        let channel_id = match &r.channel_id {
+            Some(c) if c.is_empty() => None,
+            Some(c) => Some(parse_id(c, "channel")?),
+            None => cur.and_then(|c| c.channel_id),
+        };
+        if r.keep_last.is_some_and(|k| k < 0) {
+            return Err(LiveTvError::Invalid("keepLast must be positive".into()));
+        }
+        Ok(NewRule {
+            kind: kind.clone(),
+            title: if kind == "series" { title } else { None },
+            keyword: if kind == "keyword" { keyword } else { None },
+            channel_id,
+            new_only: r.new_only.or(cur.map(|c| c.new_only)).unwrap_or(false),
+            pad_before_secs: clamp_pad(r.pad_before_secs.or(cur.map(|c| c.pad_before_secs)).unwrap_or(s.pad_before_secs)),
+            pad_after_secs: clamp_pad(r.pad_after_secs.or(cur.map(|c| c.pad_after_secs)).unwrap_or(s.pad_after_secs)),
+            keep_last: match r.keep_last {
+                Some(0) => None,
+                Some(k) => Some(k),
+                None => cur.and_then(|c| c.keep_last),
+            },
+            enabled: r.enabled.or(cur.map(|c| c.enabled)).unwrap_or(true),
+        })
+    }
+
+    pub async fn create_rule(&self, r: RuleRequest) -> Result<Rule> {
+        self.need_dir()?;
+        let prog = match &r.programme_id {
+            Some(p) => Some(self.programme(parse_id(p, "programme")?).await?),
+            None => None,
+        };
+        let new = self.build_rule(None, &r, prog.as_ref())?;
+        let rule = self.core.store.create_rule(&new).await?;
+        self.core.evaluate_rules().await?;
+        self.core.assign_conflicts().await?;
+        self.core.dvr_dirty.store(true, Ordering::Relaxed);
+        Ok(rule)
+    }
+
+    pub async fn update_rule(&self, id: i64, r: RuleRequest) -> Result<Rule> {
+        let cur = self.core.store.rule(id).await?.ok_or(LiveTvError::NotFound("rule"))?;
+        let new = self.build_rule(Some(&cur), &r, None)?;
+        let rule = self.core.store.update_rule(id, &new).await?.ok_or(LiveTvError::NotFound("rule"))?;
+        self.core.evaluate_rules().await?;
+        self.core.assign_conflicts().await?;
+        self.core.dvr_dirty.store(true, Ordering::Relaxed);
+        Ok(rule)
+    }
+
+    pub async fn delete_rule(&self, id: i64) -> Result<()> {
+        if !self.core.store.delete_rule(id).await? {
+            return Err(LiveTvError::NotFound("rule"));
+        }
+        self.core.assign_conflicts().await?;
+        Ok(())
+    }
+}

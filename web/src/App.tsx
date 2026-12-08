@@ -6,11 +6,14 @@ import Collection from './pages/Collection';
 import Collections from './pages/Collections';
 import Home from './pages/Home';
 import Library from './pages/Library';
+import LivePlayer from './pages/LivePlayer';
+import LiveTv from './pages/LiveTv';
 import Login from './pages/Login';
 import Player from './pages/Player';
 import Playlist from './pages/Playlist';
 import Playlists from './pages/Playlists';
 import Profiles from './pages/Profiles';
+import Recordings from './pages/Recordings';
 import Search from './pages/Search';
 import Settings from './pages/Settings';
 import Title from './pages/Title';
@@ -46,6 +49,9 @@ export default function App() {
           <Route path="playlists/:id" element={<Playlist />} />
           <Route path="settings" element={<Settings />} />
           <Route path="play/:id" element={<Player />} />
+          <Route path="live" element={<LiveTv />} />
+          <Route path="live/:id" element={<LivePlayer />} />
+          <Route path="recordings" element={<Recordings />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

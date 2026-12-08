@@ -12,6 +12,7 @@ mod api;
 mod catalog_cli;
 mod events;
 mod indexer;
+mod livetv;
 mod metadata_cli;
 mod playback;
 mod logging;
@@ -117,6 +118,10 @@ struct Config {
     /// Where trickplay sheets go; default `<cache_dir>/trickplay`.
     #[serde(default)]
     trickplay_dir: Option<PathBuf>,
+    /// Live TV and DVR: `[[tuners]]`, `recordings_dir`, `recording_container`,
+    /// `guide_refresh_hours`, `dvr_pad_before_secs`, `dvr_pad_after_secs`, `live_dir`.
+    #[serde(flatten)]
+    livetv: livetv::LiveTvSettings,
     /// Name shown to Jellyfin apps (`/System/Info/Public`, discovery); default `tachyon`.
     #[serde(default)]
     server_name: Option<String>,
@@ -148,6 +153,16 @@ fn default_reconcile_hours() -> f64 {
 impl Config {
     fn trickplay_dir(&self) -> PathBuf {
         self.trickplay_dir.clone().unwrap_or_else(|| self.cache_dir.join("trickplay"))
+    }
+
+    /// The recordings folder is a local source (`recordings`), added here when the config has none.
+    fn with_recordings_source(mut self) -> Self {
+        if let Some(dir) = &self.livetv.recordings_dir {
+            if !self.sources.iter().any(|s| s.name == livetv::RECORDINGS_SOURCE) {
+                self.sources.push(livetv::recordings_source(dir));
+            }
+        }
+        self
     }
 
     fn art_dir(&self) -> PathBuf {
@@ -664,7 +679,7 @@ fn stream_router(app: Arc<App>) -> Router {
 
 fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
     let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-    let cfg: Config = toml::from_str(&text)?;
+    let cfg: Config = toml::from_str::<Config>(&text)?.with_recordings_source();
     let mut sources = HashMap::new();
     for s in cfg.sources {
         sources.insert(s.name.clone(), Arc::new(Source::new(s)?));
@@ -765,7 +780,7 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
 
 /// Connects to the configured catalog and registers the configured sources in it.
 async fn open_catalog(path: &std::path::Path) -> anyhow::Result<(tachyon_catalog::Catalog, Config)> {
-    let cfg: Config = toml::from_str(&std::fs::read_to_string(path)?)?;
+    let cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(path)?)?.with_recordings_source();
     let url = cfg.database_url.as_deref().ok_or_else(|| anyhow::anyhow!("set database_url in the config"))?;
     let catalog = api::connect(url).await?;
     catalog_cli::register_sources(&catalog, &cfg.sources).await?;
@@ -815,7 +830,7 @@ async fn main() -> anyhow::Result<()> {
                     sweeper.sweep();
                 }
             });
-            let cfg: Config = toml::from_str(&std::fs::read_to_string(&cli.config)?)?;
+            let cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?.with_recordings_source();
             let listen = cfg.listen.clone();
             // The same `/stream` handler without the token layer: the Jellyfin API authenticates
             // its own requests and calls this in process (exact Range semantics, no redirect).
@@ -834,7 +849,8 @@ async fn main() -> anyhow::Result<()> {
                 spawn_health_writer(app.clone(), catalog.clone());
                 hooks.set_trickplay_dir(cfg.trickplay_dir());
                 let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
-                if let Some(pb) = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port).await {
+                let playback_service = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port).await;
+                if let Some(pb) = playback_service.clone() {
                     hooks.set_playback(pb.clone());
                     playback::spawn_probe_worker(catalog.clone(), app.clone(), pb, cfg.playback.probe_per_minute);
                 }
@@ -850,6 +866,7 @@ async fn main() -> anyhow::Result<()> {
                 catalog_cli::register_sources(&catalog, &cfg.sources).await?;
                 let ingester = Arc::new(tachyon_ingest::Ingester::new(catalog.clone()));
                 ingester.refresh_libraries().await?;
+                let livetv = livetv::start(&cfg.livetv, &catalog, ingester.clone(), playback_service, &cfg.playback.ffmpeg_path, &cfg.cache_dir).await?;
                 let admin = admin_hooks::ServerAdmin::new(admin_hooks::Init {
                     catalog: catalog.clone(),
                     ingester: ingester.clone(),
@@ -914,7 +931,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                     });
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id));
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv)));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra);

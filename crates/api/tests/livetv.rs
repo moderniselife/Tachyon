@@ -1,0 +1,473 @@
+//! Live TV and DVR end to end: a fake HDHomeRun tuner (lineup, XMLTV, an MPEG-TS stream made by
+//! ffmpeg) behind the real routes and Postgres (`TACHYON_TEST_DATABASE_URL`; skipped without it,
+//! and the ffmpeg tests are skipped when ffmpeg is missing).
+
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::Router;
+use chrono::{Duration as D, Utc};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
+use tachyon_catalog::Catalog;
+use tachyon_livetv::{LiveConfig, LiveTv, RecordingSink, Settings};
+use tachyon_playback::ffmpeg::FfmpegConfig;
+use tokio::io::AsyncReadExt;
+use tower::ServiceExt;
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+struct Hooks;
+impl MediaHooks for Hooks {
+    fn is_ready(&self, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
+#[derive(Default)]
+struct Sink(Mutex<Vec<String>>);
+#[async_trait::async_trait]
+impl RecordingSink for Sink {
+    async fn recorded(&self, rel: &str, _size: u64) {
+        self.0.lock().unwrap().push(rel.to_string());
+    }
+    async fn removed(&self, rel: &str) {
+        self.0.lock().unwrap().retain(|p| p != rel);
+    }
+}
+
+fn have_ffmpeg() -> bool {
+    std::process::Command::new("ffmpeg").arg("-version").output().is_ok()
+}
+
+fn ts(t: chrono::DateTime<Utc>) -> String {
+    t.format("%Y%m%d%H%M%S +0000").to_string()
+}
+
+/// A tuner emulating an HDHomeRun: two channels, a guide around now, and a live TS stream.
+async fn fake_tuner() -> String {
+    let now = Utc::now();
+    let prog = |ch: &str, a: i64, b: i64, title: &str, ep: &str, new: bool| {
+        format!(
+            "<programme start=\"{}\" stop=\"{}\" channel=\"{ch}\"><title>{title}</title><sub-title>Sub {ep}</sub-title><desc>About {title}</desc><category>Drama</category><episode-num system=\"onscreen\">{ep}</episode-num>{}</programme>",
+            ts(now + D::minutes(a)),
+            ts(now + D::minutes(b)),
+            if new { "<new/>" } else { "" }
+        )
+    };
+    let xml = format!(
+        "<tv><channel id=\"one.au\"><display-name>One</display-name></channel><channel id=\"two.au\"><display-name>Two HD</display-name></channel>{}{}{}{}{}</tv>",
+        prog("one.au", -30, 30, "Show A", "S01E01", true),
+        prog("one.au", 30, 90, "Show B", "S01E01", false),
+        prog("one.au", 90, 150, "Show A", "S01E02", true),
+        prog("two.au", -30, 30, "Other", "S01E01", false),
+        prog("two.au", 30, 90, "Two Show", "S01E01", false),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let lineup = json!([
+        {"GuideNumber": "1", "GuideName": "One", "URL": format!("{base}/stream/1"), "HD": 1, "lineupIdentifier": "one.au"},
+        {"GuideNumber": "2", "GuideName": "Two", "URL": format!("{base}/stream/2"), "HD": 0, "Logo": "http://logo/2.png"},
+    ]);
+    let app = Router::new()
+        .route("/discover.json", get(|| async { axum::Json(json!({"TunerCount": 1, "DeviceID": "TEST"})) }))
+        .route("/lineup.json", get(move || { let l = lineup.clone(); async move { axum::Json(l) } }))
+        .route("/epg.xml", get(move || { let x = xml.clone(); async move { x } }))
+        .route("/stream/:n", get(|| async {
+            let mut child = tokio::process::Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts", "-"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let out = child.stdout.take().unwrap();
+            let stream = futures::stream::unfold((out, child), |(mut out, child)| async move {
+                let mut buf = vec![0u8; 32 * 1024];
+                match out.read(&mut buf).await {
+                    Ok(n) if n > 0 => {
+                        buf.truncate(n);
+                        Some((Ok::<_, std::io::Error>(bytes::Bytes::from(buf)), (out, child)))
+                    }
+                    _ => None,
+                }
+            });
+            ([("content-type", "video/mp2t")], Body::from_stream(stream)).into_response()
+        }));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    base
+}
+
+struct T {
+    app: Router,
+    cat: Catalog,
+    admin: sqlx::PgPool,
+    name: String,
+    token: String,
+    tv: Arc<LiveTv>,
+    sink: Arc<Sink>,
+    rec_dir: tempfile::TempDir,
+    _work: tempfile::TempDir,
+}
+
+macro_rules! t {
+    ($($a:tt)*) => {
+        match T::new($($a)*).await {
+            Some(t) => t,
+            None => return,
+        }
+    };
+}
+
+impl T {
+    async fn new(ffmpeg: bool, recordings: bool) -> Option<Self> {
+        let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
+            Ok(u) if !u.is_empty() => u,
+            _ => {
+                eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+                return None;
+            }
+        };
+        if ffmpeg && !have_ffmpeg() {
+            eprintln!("SKIP: ffmpeg not installed");
+            return None;
+        }
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("SKIP: {e}");
+                return None;
+            }
+        };
+        let name = format!("tachyon_tv_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
+        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let cat = Catalog::from_pool(pool.clone());
+        cat.migrate().await.unwrap();
+        let rec_dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let sink = Arc::new(Sink::default());
+        let settings = Settings { recordings_dir: recordings.then(|| rec_dir.path().to_path_buf()), pad_before_secs: 0, pad_after_secs: 0, ..Default::default() };
+        let mut live = LiveConfig::new(FfmpegConfig::software("ffmpeg"), "ffprobe".into(), work.path().to_path_buf());
+        live.run_grace = Duration::from_millis(200);
+        let tv = Arc::new(LiveTv::new(pool, settings, ffmpeg.then_some(live), Some(sink.clone() as Arc<dyn RecordingSink>)));
+        let state = ApiState::new(cat.clone(), Tokens::new(b"k".to_vec(), 3600), Arc::new(Hooks)).with_livetv(tv.clone());
+        let app = Router::new().nest("/api/v1", router(state));
+        let mut t = Self { app, cat, admin, name, token: String::new(), tv, sink, rec_dir, _work: work };
+        let (s, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        t.token = v["token"].as_str().unwrap().into();
+        Some(t)
+    }
+
+    async fn finish(self) {
+        if let Some(l) = self.tv.core().live.clone() {
+            l.stop_all().await;
+        }
+        self.cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+    }
+
+    async fn raw(&self, method: &str, path: &str, body: Option<Value>, auth: bool) -> (StatusCode, bytes::Bytes) {
+        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        if auth {
+            req = req.header("authorization", format!("Bearer {}", self.token));
+        }
+        let req = match body {
+            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        (res.status(), res.into_body().collect().await.unwrap().to_bytes())
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let (s, b) = self.raw(method, path, body, true).await;
+        (s, if b.is_empty() { Value::Null } else { serde_json::from_slice(&b).unwrap_or(Value::Null) })
+    }
+
+    async fn ok(&self, method: &str, path: &str, body: Option<Value>) -> Value {
+        let (s, v) = self.call(method, path, body).await;
+        assert!(s.is_success(), "{method} {path}: {s} {v}");
+        v
+    }
+
+    /// Adds the fake tuner and refreshes it; returns its id.
+    async fn add_tuner(&self, base: &str) -> String {
+        let v = self.ok("POST", "/admin/livetv/tuners", Some(json!({"name": "Fake", "kind": "hdhomerun", "url": base}))).await;
+        let id = v["id"].as_str().unwrap().to_string();
+        let r = self.ok("POST", &format!("/admin/livetv/tuners/{id}/refresh?wait=true"), None).await;
+        assert!(r["items"][0]["error"].is_null(), "{r}");
+        id
+    }
+}
+
+#[tokio::test]
+async fn tuner_refresh_channels_and_guide() {
+    let t = t!(false, true);
+    let base = fake_tuner().await;
+    let id = t.add_tuner(&base).await;
+
+    let tuners = t.ok("GET", "/admin/livetv/tuners", None).await;
+    assert_eq!(tuners["items"][0]["tunerCount"], 1, "from discover.json");
+    assert_eq!(tuners["items"][0]["channelCount"], 2);
+    assert_eq!(tuners["items"][0]["programmeCount"], 5);
+    assert!(tuners["items"][0]["lastError"].is_null());
+
+    let ch = t.ok("GET", "/livetv/channels?nowNext=true", None).await;
+    let items = ch["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["number"], "1");
+    assert_eq!(items[0]["now"]["title"], "Show A");
+    assert_eq!(items[0]["next"]["title"], "Show B");
+    assert_eq!(items[1]["name"], "Two");
+    assert_eq!(items[1]["now"]["title"], "Other", "matched by display name 'Two HD'");
+    assert_eq!(items[1]["logo"], "http://logo/2.png");
+    assert!(items[0].get("streamUrl").is_none(), "the tuner URL stays server side");
+
+    // guide window, indexed by channel
+    let c1 = items[0]["id"].as_str().unwrap();
+    let start = (Utc::now() - D::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let end = (Utc::now() + D::hours(4)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let g = t.ok("GET", &format!("/livetv/guide?start={start}&end={end}&channelIds={c1}"), None).await;
+    assert_eq!(g["channels"].as_array().unwrap().len(), 1);
+    assert_eq!(g["channels"][0]["programmes"].as_array().unwrap().len(), 3);
+    assert_eq!(g["channels"][0]["programmes"][0]["episodeNum"], "S01E01");
+    assert_eq!(g["channels"][0]["programmes"][0]["isNew"], true);
+    let all = t.ok("GET", &format!("/livetv/guide?start={start}&end={end}"), None).await;
+    assert_eq!(all["channels"].as_array().unwrap().len(), 2);
+    let (s, _) = t.call("GET", &format!("/livetv/guide?start={end}&end={start}"), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let nn = t.ok("GET", "/livetv/now", None).await;
+    assert_eq!(nn["items"].as_array().unwrap().len(), 2);
+
+    // favourites are per profile
+    let f = t.ok("PUT", &format!("/livetv/channels/{c1}/favourite"), None).await;
+    assert_eq!(f["favourite"], true);
+    assert_eq!(t.ok("GET", "/livetv/channels?favourites=true", None).await["items"].as_array().unwrap().len(), 1);
+    t.ok("DELETE", &format!("/livetv/channels/{c1}/favourite"), None).await;
+    assert_eq!(t.ok("GET", "/livetv/channels?favourites=true", None).await["items"].as_array().unwrap().len(), 0);
+
+    // a second refresh keeps programme ids and does not duplicate
+    let before = t.ok("GET", &format!("/livetv/guide?start={start}&end={end}&channelIds={c1}"), None).await;
+    t.ok("POST", &format!("/admin/livetv/tuners/{id}/refresh?wait=true"), None).await;
+    let after = t.ok("GET", &format!("/livetv/guide?start={start}&end={end}&channelIds={c1}"), None).await;
+    assert_eq!(before["channels"][0]["programmes"], after["channels"][0]["programmes"]);
+
+    // disabling a channel hides it; admin API
+    t.ok("PATCH", &format!("/admin/livetv/channels/{c1}"), Some(json!({"enabled": false}))).await;
+    assert_eq!(t.ok("GET", "/livetv/channels", None).await["items"].as_array().unwrap().len(), 1);
+    // validation and unauthenticated access
+    let (s, _) = t.call("POST", "/admin/livetv/tuners", Some(json!({"name": "x", "kind": "m3u", "url": "ftp://nope"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t.call("POST", "/admin/livetv/tuners", Some(json!({"name": "Fake", "kind": "m3u", "url": "http://x/y.m3u"}))).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = t.raw("GET", "/livetv/channels", None, false).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    t.ok("DELETE", &format!("/admin/livetv/tuners/{id}"), None).await;
+    assert_eq!(t.ok("GET", "/livetv/channels", None).await["items"].as_array().unwrap().len(), 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn m3u_tuner_with_xmltv_url() {
+    let t = t!(false, false);
+    let base = fake_tuner().await;
+    // an M3U whose tvg-ids are the XMLTV ids of the fake guide
+    let m3u_app = Router::new().route("/p.m3u", get(|| async { "#EXTM3U\n#EXTINF:-1 tvg-id=\"one.au\" tvg-chno=\"5\" tvg-logo=\"http://l/1.png\" group-title=\"G\",Channel One\nhttp://127.0.0.1:1/a\n#EXTINF:-1 tvg-id=\"zzz\",No Guide\nhttp://127.0.0.1:1/b\n" }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let m3u = format!("http://{}/p.m3u", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, m3u_app).await.unwrap() });
+    let v = t.ok("POST", "/admin/livetv/tuners", Some(json!({"name": "Tunarr", "kind": "m3u", "url": m3u, "xmltvUrl": format!("{base}/epg.xml"), "tunerCount": 3}))).await;
+    let id = v["id"].as_str().unwrap();
+    assert_eq!(v["tunerCount"], 3);
+    t.ok("POST", &format!("/admin/livetv/tuners/{id}/refresh?wait=true"), None).await;
+    let ch = t.ok("GET", "/livetv/channels?nowNext=true", None).await;
+    let items = ch["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["number"], "2", "numbers sort numerically; a channel without tvg-chno gets its position");
+    assert!(items[0]["now"].is_null());
+    assert_eq!(items[1]["number"], "5");
+    assert_eq!(items[1]["now"]["title"], "Show A");
+    assert_eq!(items[1]["logo"], "http://l/1.png");
+    assert_eq!(items[1]["groupTitle"], "G");
+    // no recordings_dir: scheduling says so
+    let pid = items[1]["next"]["id"].as_str().unwrap();
+    let (s, _) = t.call("POST", "/livetv/recordings", Some(json!({"programmeId": pid}))).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn dvr_schedule_conflicts_rules() {
+    let t = t!(false, true);
+    let base = fake_tuner().await;
+    t.add_tuner(&base).await;
+    let ch = t.ok("GET", "/livetv/channels", None).await;
+    let (c1, c2) = (ch["items"][0]["id"].as_str().unwrap().to_string(), ch["items"][1]["id"].as_str().unwrap().to_string());
+    let start = (Utc::now() - D::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let end = (Utc::now() + D::hours(4)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let g = t.ok("GET", &format!("/livetv/guide?start={start}&end={end}"), None).await;
+    let prog = |ch: usize, i: usize| g["channels"][ch]["programmes"][i]["id"].as_str().unwrap().to_string();
+
+    // Show B on channel 1 (+30..+90) is recorded; "Two Show" on channel 2 overlaps it on a one-slot tuner
+    let r1 = t.ok("POST", "/livetv/recordings", Some(json!({"programmeId": prog(0, 1)}))).await;
+    assert_eq!(r1["state"], "scheduled");
+    assert_eq!(r1["title"], "Show B");
+    let r2 = t.ok("POST", "/livetv/recordings", Some(json!({"programmeId": prog(1, 1)}))).await;
+    assert_eq!(r2["state"], "conflict", "{r2}");
+    assert!(r2["detail"].as_str().unwrap().contains("Show B"));
+    let conflicts = t.ok("GET", "/livetv/recordings?state=conflict", None).await;
+    assert_eq!(conflicts["items"].as_array().unwrap().len(), 1);
+    // the guide shows the recording state
+    let g = t.ok("GET", &format!("/livetv/guide?start={start}&end={end}&channelIds={c1}"), None).await;
+    assert_eq!(g["channels"][0]["programmes"][1]["recordingState"], "scheduled");
+    // cancelling the first frees the tuner: the conflict resolves
+    let id1 = r1["id"].as_str().unwrap();
+    t.ok("DELETE", &format!("/livetv/recordings/{id1}"), None).await;
+    let r2 = t.ok("GET", &format!("/livetv/recordings/{}", r2["id"].as_str().unwrap()), None).await;
+    assert_eq!(r2["state"], "scheduled");
+    // the same programme twice is a conflict error
+    let (s, _) = t.call("POST", "/livetv/recordings", Some(json!({"programmeId": prog(1, 1)}))).await;
+    assert!(s.is_success(), "re-scheduling the same programme is idempotent");
+    // by hand
+    let (s, _) = t.call("POST", "/livetv/recordings", Some(json!({"channelId": c1, "start": start, "stop": start, "title": "x"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // series rule on "Show A": schedules the second episode (the first is on now, already started -> still upcoming until it ends)
+    let rule = t.ok("POST", "/livetv/rules", Some(json!({"programmeId": prog(0, 2), "newOnly": true, "keepLast": 3, "padBeforeSecs": 60, "padAfterSecs": 120}))).await;
+    assert_eq!(rule["kind"], "series");
+    assert_eq!(rule["title"], "Show A");
+    assert_eq!(rule["keepLast"], 3);
+    let recs = t.ok("GET", "/livetv/recordings", None).await;
+    let from_rule: Vec<&Value> = recs["items"].as_array().unwrap().iter().filter(|r| r["title"] == "Show A").collect();
+    assert_eq!(from_rule.len(), 2, "both new episodes of Show A: {recs}");
+    assert!(from_rule.iter().all(|r| r["padBeforeSecs"] == 60 && r["padAfterSecs"] == 120));
+    // keyword rule
+    let kw = t.ok("POST", "/livetv/rules", Some(json!({"keyword": "about two"}))).await;
+    assert_eq!(kw["kind"], "keyword");
+    assert_eq!(t.ok("GET", "/livetv/rules", None).await["items"].as_array().unwrap().len(), 2);
+    let (s, _) = t.call("POST", "/livetv/rules", Some(json!({"kind": "series"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let upd = t.ok("PATCH", &format!("/livetv/rules/{}", rule["id"].as_str().unwrap()), Some(json!({"enabled": false, "newOnly": false}))).await;
+    assert_eq!(upd["enabled"], false);
+    // deleting the rule removes its waiting recordings
+    t.ok("DELETE", &format!("/livetv/rules/{}", rule["id"].as_str().unwrap()), None).await;
+    let recs = t.ok("GET", "/livetv/recordings", None).await;
+    assert!(recs["items"].as_array().unwrap().iter().all(|r| r["title"] != "Show A"));
+    let _ = c2;
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn live_hls_is_shared_limited_and_cleaned_up() {
+    let t = t!(true, false);
+    let base = fake_tuner().await;
+    t.add_tuner(&base).await;
+    let ch = t.ok("GET", "/livetv/channels", None).await;
+    let (c1, c2) = (ch["items"][0]["id"].as_str().unwrap().to_string(), ch["items"][1]["id"].as_str().unwrap().to_string());
+
+    let a = t.ok("POST", &format!("/livetv/channels/{c1}/play"), Some(json!({"profile": {"videoCodecs": ["h264"], "hls": true}}))).await;
+    assert_eq!(a["live"], true);
+    assert_eq!(a["method"], "remux", "H.264 is copied");
+    assert_eq!(a["channel"]["name"], "One");
+    let url = a["hlsUrl"].as_str().unwrap().strip_prefix("/api/v1").unwrap().to_string();
+    // sliding-window live playlist, not VOD
+    let (s, pl) = t.raw("GET", &url, None, false).await;
+    assert_eq!(s, StatusCode::OK);
+    let pl = String::from_utf8(pl.to_vec()).unwrap();
+    assert!(pl.starts_with("#EXTM3U") && pl.contains("#EXT-X-MAP") && !pl.contains("#EXT-X-ENDLIST") && !pl.contains("PLAYLIST-TYPE:VOD"), "{pl}");
+    let seg = pl.lines().find(|l| l.starts_with("seg_")).unwrap();
+    let base_path = url.rsplit_once('/').unwrap().0;
+    let (s, init) = t.raw("GET", &format!("{base_path}/init.mp4"), None, false).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(&init[4..8], b"ftyp");
+    let (s, body) = t.raw("GET", &format!("{base_path}/{seg}"), None, false).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.len() > 1000);
+    let (s, _) = t.raw("GET", &format!("{base_path}/../x"), None, false).await;
+    assert_ne!(s, StatusCode::OK);
+    let (s, _) = t.raw("GET", &format!("{base_path}/ffmpeg.log"), None, false).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // a second viewer of the same channel shares the run: no second tuner slot is used
+    let b = t.ok("POST", &format!("/livetv/channels/{c1}/play"), Some(json!({"profile": {"videoCodecs": ["h264"], "hls": true}}))).await;
+    assert_ne!(a["id"], b["id"]);
+    let runs = t.ok("GET", "/admin/livetv/sessions", None).await;
+    assert_eq!(runs["items"].as_array().unwrap().len(), 1);
+    assert_eq!(runs["items"][0]["viewers"], 2);
+    // the tuner has one slot: another channel is refused
+    let (s, v) = t.call("POST", &format!("/livetv/channels/{c2}/play"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["code"], "tuner_busy");
+    let st = t.ok("GET", "/livetv/status", None).await;
+    assert_eq!(st["tuners"][0]["inUse"], 1);
+
+    // a client that cannot play H.264 gets a transcode (still H.264 here, from a different profile = its own run -> busy on a 1-slot tuner is not an issue: same channel)
+    let c = t.ok("POST", &format!("/livetv/channels/{c1}/play"), Some(json!({"profile": {"videoCodecs": ["hevc"], "hls": true}}))).await;
+    assert_eq!(c["method"], "transcode");
+    assert!(!c["reasons"].as_array().unwrap().is_empty());
+
+    // everyone leaves: runs stop and their files are removed
+    for s in [&a, &b, &c] {
+        let (st, _) = t.raw("POST", &format!("/livetv/sessions/{}/stop", s["id"].as_str().unwrap()), None, true).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+    let live = t.tv.core().live.clone().unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    live.sweep().await;
+    assert!(live.runs().is_empty());
+    let leftover: Vec<_> = std::fs::read_dir(live.config().work_dir.clone()).unwrap().collect();
+    assert!(leftover.is_empty(), "work dir is cleaned: {leftover:?}");
+    let (s, _) = t.raw("GET", &url, None, false).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn records_a_programme_and_hands_it_to_the_catalog_sink() {
+    let t = t!(true, true);
+    let base = fake_tuner().await;
+    t.add_tuner(&base).await;
+    let ch = t.ok("GET", "/livetv/channels", None).await;
+    let c1 = ch["items"][0]["id"].as_str().unwrap().to_string();
+    // a 16-second programme starting now, recorded by hand
+    let start = Utc::now() - D::seconds(1);
+    let stop = Utc::now() + D::seconds(15);
+    let r = t.ok("POST", "/livetv/recordings", Some(json!({"channelId": c1, "start": start, "stop": stop, "title": "Test: Show"}))).await;
+    assert_eq!(r["state"], "scheduled");
+    let id = r["id"].as_str().unwrap().to_string();
+    t.tv.core().dvr_tick(false).await;
+    let mut state = String::new();
+    for _ in 0..90 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        state = t.ok("GET", &format!("/livetv/recordings/{id}"), None).await["state"].as_str().unwrap().to_string();
+        if state != "recording" && state != "scheduled" {
+            break;
+        }
+    }
+    let rec = t.ok("GET", &format!("/livetv/recordings/{id}"), None).await;
+    assert_eq!(state, "recorded", "{rec}");
+    let rel = rec["filePath"].as_str().unwrap();
+    assert!(rel.starts_with("Test Show/") && rel.ends_with(".mkv"), "{rel}");
+    let file = t.rec_dir.path().join(rel);
+    assert!(std::fs::metadata(&file).unwrap().len() > 10_000);
+    assert_eq!(t.sink.0.lock().unwrap().as_slice(), [rel.to_string()], "ingest was requested");
+    // deleting removes the file and tells the catalog
+    t.ok("DELETE", &format!("/livetv/recordings/{id}"), None).await;
+    assert!(!file.exists());
+    assert!(t.sink.0.lock().unwrap().is_empty());
+    assert!(!t.rec_dir.path().join("Test Show").exists(), "empty folder removed");
+    t.finish().await;
+}

@@ -1,0 +1,188 @@
+//! Live TV and DVR wiring: builds the [`LiveTv`] from the config, makes sure the recordings
+//! folder is a source and a library, and ingests finished recordings into the catalog.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use tachyon_catalog::{Catalog, LibraryKind};
+use tachyon_ingest::{FileEvent, Ingester};
+use tachyon_livetv::{Container, LiveConfig, LiveTv, RecordingSink, Settings, TunerConfig};
+use tachyon_playback::PlaybackService;
+use tachyon_source::{SourceConfig, SourceKind};
+
+/// The catalog source (and the library rule) that points at `recordings_dir`.
+pub const RECORDINGS_SOURCE: &str = "recordings";
+
+/// The live TV part of the config file: `[[tuners]]`, `recordings_dir`, and a few knobs.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct LiveTvSettings {
+    /// `[[tuners]]`: `name`, `kind = "hdhomerun" | "m3u"`, `url`, optional `xmltv_url` and `tuner_count`.
+    #[serde(default)]
+    pub tuners: Vec<TunerConfig>,
+    /// Where recordings are written. Without it live TV works but recording does not. It is
+    /// added as a local source named `recordings` and a "Recordings" TV library when missing.
+    #[serde(default)]
+    pub recordings_dir: Option<PathBuf>,
+    /// `mkv` (default) or `ts`.
+    #[serde(default)]
+    pub recording_container: Container,
+    /// Hours between lineup and guide refreshes (0 = on demand only).
+    #[serde(default = "default_refresh_hours")]
+    pub guide_refresh_hours: f64,
+    /// Seconds recorded before a programme starts, unless the request says otherwise.
+    #[serde(default = "default_pad_before")]
+    pub dvr_pad_before_secs: i32,
+    /// Seconds recorded after a programme ends.
+    #[serde(default = "default_pad_after")]
+    pub dvr_pad_after_secs: i32,
+    /// Where live HLS segments are written; default `<cache_dir>/live`.
+    #[serde(default)]
+    pub live_dir: Option<PathBuf>,
+}
+
+fn default_refresh_hours() -> f64 {
+    6.0
+}
+fn default_pad_before() -> i32 {
+    60
+}
+fn default_pad_after() -> i32 {
+    180
+}
+
+impl Default for LiveTvSettings {
+    fn default() -> Self {
+        Self {
+            tuners: vec![],
+            recordings_dir: None,
+            recording_container: Container::Mkv,
+            guide_refresh_hours: default_refresh_hours(),
+            dvr_pad_before_secs: default_pad_before(),
+            dvr_pad_after_secs: default_pad_after(),
+            live_dir: None,
+        }
+    }
+}
+
+/// The recordings folder as a local source, unless the config already has a source by that name.
+pub fn recordings_source(dir: &std::path::Path) -> SourceConfig {
+    SourceConfig {
+        name: RECORDINGS_SOURCE.into(),
+        kind: SourceKind::Local,
+        base_url: String::new(),
+        root: Some(dir.to_path_buf()),
+        user: None,
+        password: None,
+        max_connections: 4,
+        start_chunk_seconds: None,
+        slow_ms: None,
+    }
+}
+
+/// Adds finished recordings to the catalog (and removes deleted ones).
+pub struct IngestSink {
+    pub ingester: Arc<Ingester>,
+}
+
+#[async_trait]
+impl RecordingSink for IngestSink {
+    async fn recorded(&self, rel_path: &str, size: u64) {
+        let ev = FileEvent::added(RECORDINGS_SOURCE, rel_path, Some(size));
+        match self.ingester.ingest_events(vec![ev]).await {
+            Ok(s) => tracing::info!(path = rel_path, "recording ingested: {s:?}"),
+            Err(e) => tracing::warn!(path = rel_path, "ingesting the recording failed: {e}"),
+        }
+    }
+
+    async fn removed(&self, rel_path: &str) {
+        if let Err(e) = self.ingester.ingest_events(vec![FileEvent::removed(RECORDINGS_SOURCE, rel_path)]).await {
+            tracing::warn!(path = rel_path, "removing the recording from the catalog failed: {e}");
+        }
+    }
+}
+
+/// Creates the "Recordings" TV library when no library takes files of the recordings source yet.
+pub async fn ensure_library(catalog: &Catalog) -> anyhow::Result<()> {
+    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM libraries WHERE rules::text LIKE $1").bind(format!("%\"{RECORDINGS_SOURCE}\"%")).fetch_one(catalog.pool()).await?;
+    if taken == 0 {
+        catalog.upsert_library("Recordings", LibraryKind::Shows, &serde_json::json!({ "rules": [{ "sources": [RECORDINGS_SOURCE] }] })).await?;
+        tracing::info!("created the Recordings library");
+    }
+    Ok(())
+}
+
+/// Builds Live TV, syncs the configured tuners and starts its background tasks.
+pub async fn start(
+    s: &LiveTvSettings,
+    catalog: &Catalog,
+    ingester: Arc<Ingester>,
+    playback: Option<Arc<PlaybackService>>,
+    ffmpeg_path: &str,
+    cache_dir: &std::path::Path,
+) -> anyhow::Result<Arc<LiveTv>> {
+    if s.recordings_dir.is_some() {
+        ensure_library(catalog).await?;
+        ingester.refresh_libraries().await?;
+    }
+    let live = playback.map(|pb| {
+        let c = pb.config();
+        let dir = s.live_dir.clone().unwrap_or_else(|| cache_dir.join("live"));
+        // leftovers of a crashed run
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        LiveConfig::new(c.ffmpeg.clone(), c.ffprobe_path.clone(), dir)
+    });
+    if live.is_none() {
+        tracing::warn!("ffmpeg is not available: live TV playback is disabled (recording needs ffmpeg too)");
+    }
+    let settings = Settings {
+        tuners: s.tuners.clone(),
+        recordings_dir: s.recordings_dir.clone(),
+        recordings_source: RECORDINGS_SOURCE.into(),
+        container: s.recording_container,
+        refresh_hours: s.guide_refresh_hours,
+        keep_guide_hours: 24,
+        pad_before_secs: s.dvr_pad_before_secs,
+        pad_after_secs: s.dvr_pad_after_secs,
+        ffmpeg_path: ffmpeg_path.to_string(),
+    };
+    let sink: Option<Arc<dyn RecordingSink>> = s.recordings_dir.is_some().then(|| Arc::new(IngestSink { ingester }) as Arc<dyn RecordingSink>);
+    let tv = LiveTv::new(catalog.pool().clone(), settings, live, sink);
+    tv.start().await.map_err(|e| anyhow::anyhow!("starting live TV: {e}"))?;
+    tracing::info!(tuners = s.tuners.len(), recordings = s.recordings_dir.is_some(), "live TV enabled");
+    Ok(Arc::new(tv))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tuners_parse_from_toml() {
+        let s: LiveTvSettings = toml::from_str(
+            r#"
+            recordings_dir = "/mnt/recordings"
+            recording_container = "ts"
+            guide_refresh_hours = 3
+            [[tuners]]
+            name = "10 Play"
+            kind = "hdhomerun"
+            url = "http://192.168.1.124:5005"
+            [[tuners]]
+            name = "Tunarr"
+            kind = "m3u"
+            url = "http://192.168.1.124:8010/api/channels.m3u"
+            xmltv_url = "http://192.168.1.124:8010/api/xmltv.xml"
+            tuner_count = 6
+            "#,
+        )
+        .unwrap();
+        assert_eq!(s.tuners.len(), 2);
+        assert_eq!(s.tuners[1].tuner_count, Some(6));
+        assert_eq!(s.tuners[0].xmltv_url, None);
+        assert_eq!(s.recording_container, Container::Ts);
+        assert_eq!(s.dvr_pad_after_secs, 180);
+        assert_eq!(recordings_source(std::path::Path::new("/r")).name, "recordings");
+    }
+}

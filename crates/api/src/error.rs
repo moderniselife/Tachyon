@@ -29,6 +29,9 @@ impl ApiError {
     pub fn conflict(m: &str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", m)
     }
+    pub fn busy(m: &str) -> Self {
+        Self::new(StatusCode::CONFLICT, "tuner_busy", m)
+    }
     pub fn bad_gateway(m: &str) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "bad_gateway", m)
     }

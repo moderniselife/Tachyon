@@ -60,8 +60,8 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Web admin panel (like Plex/Jellyfin/Silo server settings): dashboard, now playing, libraries and sources, users and invites, playback/transcode settings, scheduled tasks, indexer/metadata progress, source health, logs
 
 ## Phase 6 — Live TV and DVR 🔨  (gate: Plex DVR can stop)
-- ⬜ HDHomeRun/M3U tuners: 7plus, 10, 9now, Tunarr; XMLTV guide
-- ⬜ Guide grid in every client, channel surfing, recordings, series and keyword rules
+- ✅ HDHomeRun/M3U tuners: 7plus, 10, 9now, Tunarr; XMLTV guide; live HLS; recordings, series and keyword rules (see `docs/api.md`)
+- 🔨 Guide grid in the web app (done); native clients, tuner management screen in the admin panel
 
 ## Phase 7 — Native apps ✅/🔨
 - ✅ Android phone + Android TV (Kotlin, Compose, Media3); ⬜ tested on devices

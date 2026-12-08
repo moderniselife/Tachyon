@@ -462,3 +462,152 @@ interface BadgeConfig {
   tags: { resolution: boolean; hdr: boolean; audio: boolean; minHeight4k: number };
 }
 ```
+
+## Live TV and DVR
+
+Tuners, a programme guide, live playback and a DVR. All routes are under `/api/v1/livetv` (admin ones
+under `/api/v1/admin/livetv`) and need a token, except the HLS files, where the session id is the
+credential. Without Live TV set up, `GET /livetv/status` answers `{enabled: false, ...}` and the other
+routes `404`.
+
+### Config
+
+```toml
+recordings_dir = "/mnt/recordings"      # enables recording; added as local source "recordings" + a "Recordings" TV library
+recording_container = "mkv"             # or "ts"
+guide_refresh_hours = 6                 # lineup + guide refresh (0 = only on demand); old guide data is pruned after 24 h
+dvr_pad_before_secs = 60                # default padding for new recordings and rules
+dvr_pad_after_secs = 180
+# live_dir = "/var/cache/tachyon/live"   # live HLS segments; default <cache_dir>/live
+
+[[tuners]]                               # HDHomeRun-style device (also the emulators for 10 Play, 9Now, 7plus)
+name = "10 Play"
+kind = "hdhomerun"
+url = "http://192.168.1.124:5005"        # /discover.json (TunerCount), /lineup.json and /epg.xml are read from here
+# xmltv_url = "..."                      # default for hdhomerun: <url>/epg.xml
+# tuner_count = 2                        # default: TunerCount from discover.json
+
+[[tuners]]                               # M3U playlist (Tunarr)
+name = "Tunarr"
+kind = "m3u"
+url = "http://192.168.1.124:8010/api/channels.m3u"
+xmltv_url = "http://192.168.1.124:8010/api/xmltv.xml"
+tuner_count = 4                          # default for m3u: 4
+```
+
+Tuners can also be added at runtime with the admin routes below (they are stored in the database;
+tuners from the config file are read-only there).
+
+**Guide matching.** A lineup channel takes its guide from the XMLTV channel whose id equals its
+`lineupIdentifier` / `tvg-id`, else its guide number, else whose `<display-name>` equals the channel name
+(letters and digits only, case-insensitive, with or without "HD"), else the guide number. XMLTV times like
+`20261209063000 +1100` are converted to UTC. A programme without a stop time ends when the next one starts.
+
+**Tuner slots.** A slot is a channel, not a connection: any number of viewers and recordings of the same
+channel share one. A tuner with `tuner_count = 2` can stream two different channels at once.
+
+### Shapes
+
+```ts
+interface Channel {
+  id: string; tunerId: string; tunerName: string;
+  number: string;            // "10", "7.1"; channels are sorted numerically
+  name: string; logo: string | null; hd: boolean; groupTitle: string | null;
+  enabled: boolean;
+  favourite: boolean;        // per profile
+  now?: Programme | null; next?: Programme | null;   // with ?nowNext=true
+}
+
+interface Programme {
+  id: string; channelId: string;
+  start: string; stop: string;                 // ISO 8601 UTC
+  title: string; subtitle: string | null; description: string | null;
+  episodeNum: string | null;                   // "S02E05"
+  categories: string[]; icon: string | null;
+  isNew: boolean; isPremiere: boolean;
+  recordingId: string | null;                  // the recording covering it, if any
+  recordingState: RecordingState | null;
+}
+
+type RecordingState = "scheduled" | "conflict" | "recording" | "recorded" | "failed" | "cancelled";
+
+interface Recording {
+  id: string; ruleId: string | null; channelId: string | null; programmeId: string | null;
+  channelName: string; title: string; subtitle: string | null; description: string | null;
+  episodeNum: string | null; icon: string | null; isNew: boolean;
+  start: string; stop: string;                 // the programme; the recorder adds the padding
+  padBeforeSecs: number; padAfterSecs: number;
+  state: RecordingState;
+  detail: string | null;                       // why it is in conflict or failed
+  filePath: string | null;                     // relative to recordings_dir
+  sizeBytes: number | null;
+  titleId: string | null;                      // catalog episode once ingested: play it with POST /titles/{id}/play
+  startedAt: string | null; finishedAt: string | null; createdAt: string;
+}
+
+interface Rule {
+  id: string; kind: "series" | "keyword";
+  title: string | null;       // series: exact title, case-insensitive
+  keyword: string | null;     // keyword: substring of title, subtitle, description or a category
+  channelId: string | null;   // only on this channel
+  newOnly: boolean;           // only programmes flagged new or premiere
+  padBeforeSecs: number; padAfterSecs: number;
+  keepLast: number | null;    // keep the newest N recorded episodes, delete older ones
+  enabled: boolean; createdAt: string;
+}
+
+interface LivePlaySession {
+  id: string; live: true;
+  channel: Channel; now: Programme | null; next: Programme | null;
+  url: string; hlsUrl: string;     // /api/v1/livetv/hls/{session}/index.m3u8 (equal)
+  mime: "application/vnd.apple.mpegurl";
+  method: "remux" | "transcode";   // remux = the video is copied
+  reasons: string[];               // why the video is re-encoded
+  startMs: 0; durationMs: null;
+}
+```
+
+### Routes
+
+| Route | Returns |
+| --- | --- |
+| `GET /livetv/status` | `{enabled, canPlay, canRecord, tuners: [{id, name, tunerCount, inUse, recordings, enabled, channels}]}` |
+| `GET /livetv/channels?nowNext=&favourites=` | `{items: Channel[]}` (enabled channels, in number order) |
+| `GET /livetv/channels/{id}` | `Channel` with `now` and `next` |
+| `PUT` / `DELETE /livetv/channels/{id}/favourite` | the `Channel`, favourited or not for the active profile |
+| `POST /livetv/channels/{id}/play` | `LivePlaySession`; optional body `PlayRequest` (only `profile` is used). Starts ffmpeg for the channel or joins the one that is running. `409 tuner_busy` when every slot of the tuner is used by other channels; `502` when the stream does not start. |
+| `GET /livetv/hls/{session}/{index.m3u8,init.mp4,seg_N.m4s}` | The live HLS fMP4 stream: a sliding-window playlist (about 16 s, no `ENDLIST`), segments of about 2 s. Video is copied when the client plays the stream's codec (the codec is probed once per channel and cached), otherwise encoded to H.264 with the configured hardware path; audio is always AAC stereo. One ffmpeg serves all viewers of a channel with the same client class. |
+| `POST /livetv/sessions/{id}/stop` | 204. A viewer left; the ffmpeg stops about 10 s after the last viewer and its files are deleted. Viewers that fetch nothing for 30 s are dropped. |
+| `GET /livetv/guide?start=&end=&channelIds=` | `{start, end, channels: [{channelId, programmes}]}` for programmes overlapping the window (default: from 1 h ago for 6 h; at most 72 h; `channelIds` comma separated, default all enabled channels). Indexed by channel and start. |
+| `GET /livetv/now?channelIds=` | `{items: [{channelId, now, next}]}` |
+| `GET /livetv/programmes/{id}` | `Programme` |
+| `GET /livetv/recordings?state=` | `{items: Recording[]}`, newest first; `state` is a comma separated list, for example `conflict` to list the recordings that could not get a tuner |
+| `POST /livetv/recordings` | `201 Recording`. Body `{programmeId, padBeforeSecs?, padAfterSecs?}` or by hand `{channelId, start, stop, title, ...}`. A recording that fits no tuner slot at some moment is stored with `state: "conflict"` and a `detail` naming what blocks it; it is scheduled automatically when a slot frees up. `503` without `recordings_dir`. |
+| `GET /livetv/recordings/{id}` | `Recording` |
+| `DELETE /livetv/recordings/{id}` | 204. Cancels a scheduled one, stops a running one (keeping what it has), deletes a finished one with its file (and from the catalog). |
+| `GET /livetv/rules`, `POST /livetv/rules` | `{items: Rule[]}`; `POST` takes `{kind?, programmeId? \| title? \| keyword?, channelId?, newOnly?, padBeforeSecs?, padAfterSecs?, keepLast?, enabled?}` and returns `201 Rule`. With a `programmeId` the rule is a series rule for that programme's title. |
+| `PATCH /livetv/rules/{id}` | Change any field except `kind`; returns the `Rule`. |
+| `DELETE /livetv/rules/{id}` | 204. Its not-yet-started recordings are removed; recorded ones stay. |
+
+**Rules and the scheduler.** Rules are resolved against the guide after every refresh, when a rule changes,
+and every 10 minutes. A programme is scheduled once: not again when a recording for that channel and start
+time exists (even a cancelled one), and not for an episode (same title and episode number) that is already
+scheduled or recorded. Conflicts are decided by priority: a running recording, then one asked for by hand,
+then rule recordings (older rules first), then earlier start. A recording starts `padBeforeSecs` before and ends
+`padAfterSecs` after the programme, with `ffmpeg -c copy` into `recordings_dir/Show/Season 02/Show - S02E05 - Subtitle.mkv`
+(programmes without an episode number: `Show/Show - 2026-12-09 1930.mkv`). When it finishes the file is added
+to the catalog through the ingester (library "Recordings", kind shows, created when missing), then
+`keepLast` is applied. A recording that starts while live viewers hold the tuner stops those viewers.
+
+### Admin
+
+| Route | Returns |
+| --- | --- |
+| `GET /admin/livetv/tuners` | `{items: [Tuner + {inUse, liveViewers, recordings}], recordingsDir}`; a tuner has `id, name, kind, url, xmltvUrl, tunerCount, enabled, origin ("config" or "admin"), lastRefreshAt, lastError, channelCount, programmeCount` |
+| `POST /admin/livetv/tuners` | `{name, kind: "hdhomerun" \| "m3u", url, xmltvUrl?, tunerCount?}` → `201 Tuner`; refreshes in the background. `409` on a taken name. |
+| `PATCH /admin/livetv/tuners/{id}` | `{name?, url?, xmltvUrl?, tunerCount?, enabled?}`. Tuners from the config file only accept `enabled`. |
+| `DELETE /admin/livetv/tuners/{id}` | 204; removes its channels and guide. `409` for a config tuner. |
+| `POST /admin/livetv/tuners/{id}/refresh`, `POST /admin/livetv/refresh` | Refresh lineup and guide now. `202 {started}`; with `?wait=true` it waits and returns `{items: [{tuner, channels, matched, programmes, error}]}`. |
+| `GET /admin/livetv/channels` | All channels including disabled ones. |
+| `PATCH /admin/livetv/channels/{id}` | `{enabled}`. |
+| `GET /admin/livetv/sessions` | Running live ffmpeg processes: channel, tuner, viewers, method, age. |

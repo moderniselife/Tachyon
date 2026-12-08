@@ -195,7 +195,9 @@ impl ServerAdmin {
         let mut stats = IngestStats::default();
         let mut seen: HashSet<String> = HashSet::new();
         let mut errors = 0u64;
-        let mut chunks = Box::pin(self.ingester.walk_source(cfg)?.chunks(BATCH));
+        // Paced like the scheduled re-sync, so a manual one never starves playback either.
+        let pace = crate::events::stream_pace(self.live.get(&cfg.name).cloned());
+        let mut chunks = Box::pin(tachyon_ingest::walk_source_all_paced(cfg, pace)?.chunks(BATCH));
         while let Some(chunk) = chunks.next().await {
             let mut evs = Vec::with_capacity(chunk.len());
             for item in chunk {

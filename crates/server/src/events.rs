@@ -120,7 +120,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
 /// `every` of zero turns the schedule off (the admin panel's "run now" still works).
 /// Progress is reported to `tasks`; `wake` starts a pass early.
 /// A walk pace for a source: before each folder listing, wait (up to two minutes) while streams
-/// are using more than half of the source's connections, so a reconcile never slows playback.
+/// are using more than half of the source's connections or the source is backing off after a
+/// 429, so a reconcile never slows playback.
 pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_ingest::Pace> {
     let src = src?;
     Some(tachyon_ingest::Pace(Arc::new(move || {
@@ -128,7 +129,9 @@ pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_i
         Box::pin(async move {
             let want = src.config().max_connections.div_ceil(2);
             let started = std::time::Instant::now();
-            while src.free_connections() < want && started.elapsed() < Duration::from_secs(120) {
+            // Also while the source is telling someone to slow down (429): its rate limit is
+            // shared with playback, which matters more than a walk.
+            while (src.free_connections() < want || src.health().backing_off_ms > 0) && started.elapsed() < Duration::from_secs(120) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         })

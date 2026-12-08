@@ -49,7 +49,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ⬜ Invites, per-user libraries, managed profiles, PINs, parental ratings
 - ⬜ Watchlist, playlists, ratings; requests via Seerr and the SchroDrive *arr bridge
 - ⬜ Trickplay thumbnails, intro/credits detection with skip buttons
-- ⬜ Admin dashboard: sessions, logs, indexer and metadata progress, source health
+- 🔨 Web admin panel (like Plex/Jellyfin/Silo server settings): dashboard, now playing, libraries and sources, users and invites, playback/transcode settings, scheduled tasks, indexer/metadata progress, source health, logs
 
 ## Phase 6 — Live TV and DVR ⬜  (gate: Plex DVR can stop)
 - ⬜ HDHomeRun/M3U tuners: 7plus, 10, 9now, Tunarr; XMLTV guide

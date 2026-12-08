@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, mediaUrl } from '../api/client';
-import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack } from '../api/types';
+import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep, TrickplayManifest } from '../api/types';
+import { activeSkip } from '../lib/markers';
+import { locateTile, sheetUrl } from '../lib/trickplay';
 import { isEpisode } from '../api/types';
 import { Art } from '../components/Art';
 import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
@@ -43,7 +45,20 @@ function subLabel(t: PlaySubtitle): string {
   return t.external ? `${base} (file)` : base;
 }
 
-function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled }: { pos: number; dur: number; buffered: number; onSeek: (ms: number) => void; onPreview?: (ms: number | null) => void; disabled?: boolean }) {
+/** The thumbnail for a scrub position, cut from a trickplay sheet. */
+function ScrubPreview({ m, ms, left }: { m: TrickplayManifest; ms: number; left: number }) {
+  const t = locateTile(m, ms);
+  const url = mediaUrl(sheetUrl(m, t.sheet));
+  return (
+    <span
+      className="scrub-preview"
+      aria-hidden="true"
+      style={{ left: `${left}%`, width: m.tileWidth, height: m.tileHeight, backgroundImage: url ? `url(${url})` : undefined, backgroundPosition: `-${t.x}px -${t.y}px`, backgroundSize: `${m.columns * m.tileWidth}px ${m.rows * m.tileHeight}px` }}
+    />
+  );
+}
+
+function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled, trickplay }: { pos: number; dur: number; buffered: number; onSeek: (ms: number) => void; onPreview?: (ms: number | null) => void; disabled?: boolean; trickplay?: TrickplayManifest }) {
   const track = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -110,8 +125,9 @@ function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled }: { pos: numbe
         <i className="scrub-buf" style={{ width: `${bufPct}%` }} />
         <i className="scrub-fill" style={{ width: `${pct}%` }} />
         <i className="scrub-thumb" style={{ left: `${pct}%` }} />
+        {(hover !== null || drag !== null) && dur > 0 && trickplay && <ScrubPreview m={trickplay} ms={drag ?? hover!} left={Math.min(96, Math.max(4, ((drag ?? hover!) / dur) * 100))} />}
         {(hover !== null || drag !== null) && dur > 0 && (
-          <span className="scrub-tip" style={{ left: `${((drag ?? hover!) / dur) * 100}%` }}>{fmtClock(drag ?? hover!)}</span>
+          <span className={`scrub-tip ${trickplay ? 'has-preview' : ''}`} style={{ left: `${((drag ?? hover!) / dur) * 100}%` }}>{fmtClock(drag ?? hover!)}</span>
         )}
       </div>
     </div>
@@ -163,6 +179,8 @@ function PlayerInner({ id }: { id: string }) {
   const { mode } = useSettings();
   const navigate = useNavigate();
   const location = useLocation();
+  const [search] = useSearchParams();
+  const queueId = search.get('queue');
   const mobile = mode === 'mobile';
   const t0 = useMemo(() => {
     const s = (location.state as { t0?: number } | null)?.t0;
@@ -381,21 +399,41 @@ function PlayerInner({ id }: { id: string }) {
     return () => document.removeEventListener('fullscreenchange', on);
   }, []);
 
+  // With a queue (playlist, collection, shuffle) the server decides what comes next.
+  const [queueNext, setQueueNext] = useState<EpisodeCard | null>(null);
+  useEffect(() => {
+    setQueueNext(null);
+    if (!queueId) return;
+    // peek: the queue is advanced only when the next title actually starts
+    let gone = false;
+    void api.get<{ index: number; items: (EpisodeCard | PlaySession['title'])[] }>(`/queues/${queueId}`).then((q) => {
+      const n = q.items[q.index + 1];
+      if (!gone && n) setQueueNext(n as EpisodeCard);
+    }).catch(() => undefined);
+    return () => { gone = true; };
+  }, [queueId, id]);
+  const nextItem: EpisodeCard | null = queueId ? queueNext : session?.next ?? null;
   const playNext = useCallback(() => {
+    if (queueId) {
+      void api.post<QueueStep>(`/queues/${queueId}/next`).then((step) => {
+        if (step.item) navigate(`/play/${step.item.id}?queue=${queueId}`, { replace: true, state: { t0: performance.now() } });
+      });
+      return;
+    }
     const n = sessionRef.current?.next;
     if (n) navigate(`/play/${n.id}`, { replace: true, state: { t0: performance.now() } });
-  }, [navigate]);
+  }, [navigate, queueId]);
 
   // autoplay countdown after the episode ends
   useEffect(() => {
-    if (!ended || !session?.next || nextDismissed) {
+    if (!ended || !nextItem || nextDismissed) {
       setCountdown(null);
       return;
     }
     setCountdown(AUTOPLAY_SECS);
     const t = window.setInterval(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
     return () => window.clearInterval(t);
-  }, [ended, session, nextDismissed]);
+  }, [ended, nextItem, nextDismissed]);
   useEffect(() => {
     if (countdown === 0) playNext();
   }, [countdown, playNext]);
@@ -525,9 +563,16 @@ function PlayerInner({ id }: { id: string }) {
   const total = dur || session?.durationMs || 0;
   const shownPos = preview ?? pos;
   const remaining = Math.max(0, total - shownPos);
-  const nextCardOn = !!session?.next && !nextDismissed && (ended || (total > 0 && total - pos <= NEXT_CARD_MS && pos > 0));
+  const nextCardOn = !!nextItem && !nextDismissed && (ended || (total > 0 && total - pos <= NEXT_CARD_MS && pos > 0));
   const playLabel = paused ? 'Play' : 'Pause';
   const controlsOn = visible || paused || mobile;
+  const skip = activeSkip(session?.markers, pos, total);
+  // Skip credits plays the next episode when there is one; otherwise it jumps to the end.
+  const doSkip = () => {
+    if (!skip) return;
+    if (skip.kind === 'credits' && nextItem) playNext();
+    else seekTo(skip.toMs);
+  };
 
   if (error) {
     return (
@@ -629,7 +674,7 @@ function PlayerInner({ id }: { id: string }) {
           {!noMedia && center}
         </div>
         <div className="pm-scrub">
-          <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} />
+          <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} />
           <div className="pm-times"><span>{fmtClock(shownPos)}</span><span>{fmtRemaining(remaining)}</span></div>
         </div>
         {session && <FactsCard s={session} startedIn={startedIn} />}
@@ -638,19 +683,19 @@ function PlayerInner({ id }: { id: string }) {
           {subMenu('pm-btn', 'Subtitles')}
           <button type="button" className="pm-btn focusable" onClick={toggleFs} disabled={noMedia}>Fullscreen</button>
         </div>
-        {session?.next && (
+        {nextItem && (
           <div className="pm-next">
             <span className="facts-h">UP NEXT</span>
             <button type="button" className="pm-next-row focusable" onClick={playNext}>
-              <Art art={session.next.art} variant="thumb" showTitle={false} className="pm-next-thumb" width={240} />
+              <Art art={nextItem.art} variant="thumb" showTitle={false} className="pm-next-thumb" width={240} />
               <span className="pm-next-text">
-                <span>{session.next.code} {'·'} {session.next.title}</span>
-                <span className="is-hl">{session.next.ready ? 'Warmed · starts instantly' : session.next.showTitle}</span>
+                <span>{nextItem.code} {'·'} {nextItem.title}</span>
+                <span className="is-hl">{nextItem.ready ? 'Warmed · starts instantly' : nextItem.showTitle}</span>
               </span>
             </button>
           </div>
         )}
-        {ended && session?.next && countdown !== null && (
+        {ended && nextItem && countdown !== null && (
           <div className="pm-countdown" role="status">Playing next episode in {countdown} s <button type="button" className="focusable" onClick={() => setNextDismissed(true)}>Cancel</button></div>
         )}
       </div>
@@ -681,12 +726,18 @@ function PlayerInner({ id }: { id: string }) {
         <button type="button" className="pl-hugeplay focusable" aria-label="Play" onClick={toggle}><IconPlay size={44} /></button>
       )}
 
-      {nextCardOn && session?.next && (
-        <NextCard next={session.next} countdown={countdown} onPlay={playNext} onCancel={() => setNextDismissed(true)} />
+      {skip && !nextCardOn && (
+        <div className="pl-skip">
+          <button type="button" className="btn focusable" onClick={doSkip}>{skip.kind === 'intro' ? 'Skip intro' : nextItem ? 'Next episode' : 'Skip credits'}</button>
+        </div>
+      )}
+
+      {nextCardOn && nextItem && (
+        <NextCard next={nextItem} countdown={countdown} onPlay={playNext} onCancel={() => setNextDismissed(true)} />
       )}
 
       <div className="pl-bottom pl-controls" aria-hidden={!controlsOn}>
-        <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} />
+        <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} />
         <div className="pl-row">
           <button type="button" className="pl-btn pl-play focusable" aria-label={playLabel} onClick={toggle} disabled={noMedia}>
             {paused ? <IconPlay size={24} /> : <IconPause size={24} />}

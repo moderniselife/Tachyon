@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
 use tachyon_catalog::{ProfileId, TitleId};
@@ -21,6 +21,8 @@ pub(crate) struct Q<'a> {
     pub hooks: &'a dyn MediaHooks,
     /// Libraries the caller may see; `None` = all (see `admin::allowed_libraries`).
     pub allowed: Option<Vec<i64>>,
+    /// Badge and stream-tag rules (`badges.rs`).
+    pub badges: std::sync::Arc<crate::badges::BadgeConfig>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +46,7 @@ impl Filter {
         })
     }
 
-    fn sql(self) -> &'static str {
+    pub(crate) fn sql(self) -> &'static str {
         // $2 is the profile id. `sub` is every title in t's tree (itself, seasons, episodes).
         const SUB: &str = "(SELECT t.id UNION ALL SELECT s.id FROM titles s WHERE s.parent_id = t.id
                             UNION ALL SELECT e.id FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)";
@@ -111,7 +113,7 @@ impl Sort {
     }
 }
 
-const PLAYABLE: &str = "CASE
+pub(crate) const PLAYABLE: &str = "CASE
     WHEN t.kind IN ('movie', 'episode') THEN EXISTS (SELECT 1 FROM files f WHERE f.title_id = t.id AND f.state = 'available')
     WHEN t.kind = 'season' THEN EXISTS (SELECT 1 FROM titles e JOIN files f ON f.title_id = e.id
                                         WHERE e.parent_id = t.id AND f.state = 'available')
@@ -196,23 +198,10 @@ pub(crate) fn episode_code(season: Option<i32>, episode: Option<i32>, absolute: 
     }
 }
 
+/// The default badge rules (what `BadgeConfig::default()` does); kept for the tests.
+#[cfg(test)]
 pub(crate) fn badge_for(kind: Kind, added: DateTime<Utc>, latest: Option<DateTime<Utc>>, status: Option<&str>, now: DateTime<Utc>) -> Option<Badge> {
-    if kind != Kind::Show {
-        return None;
-    }
-    if let Some(l) = latest {
-        if now - l < Duration::days(7) && l - added > Duration::days(1) {
-            return Some(Badge::NewEpisode);
-        }
-    }
-    if now - added < Duration::days(14) {
-        return Some(Badge::NewSeries);
-    }
-    match status {
-        Some("Ended") | Some("Canceled") => Some(Badge::BingeReady),
-        Some("Returning Series") | Some("Continuing") => Some(Badge::Returning),
-        _ => None,
-    }
+    crate::badges::BadgeConfig::default().badge(kind, added, latest, status, now)
 }
 
 fn art_for(name: &str, meta: &Value) -> Art {
@@ -230,7 +219,7 @@ fn art_for(name: &str, meta: &Value) -> Art {
 }
 
 impl CardRow {
-    fn card(&self, now: DateTime<Utc>) -> TitleCard {
+    fn card(&self, now: DateTime<Utc>, cfg: &crate::badges::BadgeConfig) -> TitleCard {
         let kind = kind_of(&self.kind);
         let art_name = self.show_name.as_deref().unwrap_or(&self.name);
         let meta = match kind {
@@ -256,7 +245,7 @@ impl CardRow {
             kind,
             title: self.name.clone(),
             year: self.year,
-            badge: badge_for(kind, self.added_at, self.latest_added, self.metadata.get("status").and_then(Value::as_str), now),
+            badge: cfg.badge(kind, self.added_at, self.latest_added, self.metadata.get("status").and_then(Value::as_str), now),
             art: art_for(art_name, &self.metadata),
             meta,
             progress,
@@ -335,7 +324,7 @@ impl Q<'_> {
     fn episode_from(&self, r: &CardRow, best: Option<&BestFile>, now: DateTime<Utc>) -> EpisodeCard {
         let ready = best.is_some_and(|b| self.hooks.is_ready(&b.source, &b.path));
         EpisodeCard {
-            card: r.card(now),
+            card: r.card(now, &self.badges),
             show_id: r.show_id.map(|i| i.to_string()).unwrap_or_default(),
             show_title: r.show_name.clone().unwrap_or_default(),
             season_number: r.ep_season,
@@ -363,16 +352,16 @@ impl Q<'_> {
                 if r.kind == "episode" {
                     Card::Episode(Box::new(self.episode_from(r, best.get(&r.id), now)))
                 } else {
-                    Card::Title(r.card(now))
+                    Card::Title(r.card(now, &self.badges))
                 }
             })
             .collect())
     }
 
-    async fn title_cards(&self, ids: &[i64], profile: ProfileId) -> Result<Vec<TitleCard>, ApiError> {
+    pub(crate) async fn title_cards(&self, ids: &[i64], profile: ProfileId) -> Result<Vec<TitleCard>, ApiError> {
         let rows = self.rows(ids, profile).await?;
         let now = Utc::now();
-        Ok(ids.iter().filter_map(|id| rows.get(id)).map(|r| r.card(now)).collect())
+        Ok(ids.iter().filter_map(|id| rows.get(id)).map(|r| r.card(now, &self.badges)).collect())
     }
 
     pub async fn episode_card(&self, id: TitleId, profile: ProfileId) -> Result<Option<EpisodeCard>, ApiError> {
@@ -515,7 +504,7 @@ impl Q<'_> {
         let rows = self.rows(&[id.0], profile).await?;
         let r = rows.get(&id.0).ok_or_else(|| ApiError::not_found("no such title"))?;
         let now = Utc::now();
-        let card = r.card(now);
+        let card = r.card(now, &self.badges);
         let meta = &r.metadata;
         let strings = |k: &str| -> Vec<String> {
             meta.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
@@ -563,28 +552,17 @@ impl Q<'_> {
                     .bind(b.file_id)
                     .fetch_all(self.pool)
                     .await?;
-                    for (kind, codec, height, channels, hdr) in streams {
-                        match kind.as_str() {
-                            "video" => {
-                                if let Some(h) = height {
-                                    tags.push(match h { h if h >= 2000 => "4K".into(), h => format!("{h}p") });
-                                }
-                                if let Some(h) = hdr {
-                                    tags.push(h);
-                                }
-                            }
-                            "audio" => {
-                                let c = codec.unwrap_or_default().to_uppercase();
-                                tags.push(match channels { Some(6) => format!("{c} 5.1"), Some(8) => format!("{c} 7.1"), _ => c });
-                            }
-                            _ => {}
-                        }
-                    }
+                    tags = self.badges.stream_tags(&streams);
                 }
                 (Vec::new(), None, ready, tags, r.air_date.map(|d| d.to_string()), None)
             }
         };
+        let (in_watchlist, favorite, user_rating) = self.user_state(id, profile).await?;
         Ok(TitleDetail {
+            in_watchlist,
+            favorite,
+            user_rating,
+            rating: meta.get("rating").and_then(Value::as_f64),
             overview: r.overview.clone(),
             genres: strings("genres"),
             runtime_ms: r.duration_ms,
@@ -672,6 +650,8 @@ impl Q<'_> {
         if !continue_items.is_empty() {
             rows.push(Row { id: "continue".into(), title: "Continue watching".into(), style: "landscape".into(), items: continue_items });
         }
+        rows.extend(self.watchlist_row(profile).await?);
+        rows.extend(self.collection_rows(profile).await?);
         let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id").fetch_all(self.pool).await?;
         let mut recent_hero: Option<i64> = None;
         for (lib, name) in libs.into_iter().filter(|(id, _)| self.lib_ok(*id)) {
@@ -872,6 +852,8 @@ impl Q<'_> {
             hls_url: None,
             reasons: vec![],
             subtitles: vec![],
+            markers: self.markers_of(target).await?,
+            trickplay: self.trickplay_of(target).await?,
         };
         let Some(pb) = playback else {
             if req.as_ref().is_some_and(|r| r.profile.is_some()) {
@@ -1033,6 +1015,7 @@ pub(crate) fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachy
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration;
 
     #[test]
     fn codes() {

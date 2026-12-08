@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { EpisodeCard, HomeData, Library, LibraryFilter, LibrarySort, ServerStatus, TitleCard, TitleDetail } from './types';
+import type { CollectionSummary, EpisodeCard, HomeData, Library, LibraryFilter, LibrarySort, Marks, Page, PlayQueue, PlaylistDetail, PlaylistSummary, ServerStatus, TitleCard, TitleDetail } from './types';
 
 export const keys = {
   home: ['home'] as const,
@@ -55,3 +55,71 @@ export function useMarkWatched(id: string) {
     },
   });
 }
+
+// ---- collections, watchlist, playlists ----
+
+export const useCollections = () => useQuery({ queryKey: ['collections'], queryFn: ({ signal }) => api.get<CollectionSummary[]>('/collections', undefined, signal), staleTime: 30_000 });
+export const useCollection = (id: string) => useQuery({ queryKey: ['collection', id], queryFn: ({ signal }) => api.get<CollectionSummary>(`/collections/${id}`, undefined, signal) });
+export function useCollectionTitles(id: string) {
+  return useInfiniteQuery({
+    queryKey: ['collection-titles', id],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => api.page<TitleCard>(`/collections/${id}/titles`, { cursor: pageParam, limit: 60, signal }),
+    getNextPageParam: (last: Page<TitleCard>) => last.nextCursor,
+  });
+}
+
+export const useMarks = () => useQuery({ queryKey: ['marks'], queryFn: ({ signal }) => api.get<Marks>('/marks', undefined, signal), staleTime: 30_000 });
+export const useWatchlistItems = () => useQuery({ queryKey: ['watchlist'], queryFn: ({ signal }) => api.get<Page<TitleCard>>('/watchlist', { limit: 200 }, signal) });
+
+function invalidateMarks(qc: ReturnType<typeof useQueryClient>) {
+  for (const k of ['marks', 'watchlist', 'title', 'home', 'favorites']) void qc.invalidateQueries({ queryKey: [k] });
+}
+
+/** Add to or remove from the watchlist. */
+export function useToggleWatchlist() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => (on ? api.put(`/titles/${id}/watchlist`, {}) : api.del(`/titles/${id}/watchlist`)),
+    onSuccess: () => invalidateMarks(qc),
+  });
+}
+
+export function useToggleFavorite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => (on ? api.put(`/titles/${id}/favorite`, {}) : api.del(`/titles/${id}/favorite`)),
+    onSuccess: () => invalidateMarks(qc),
+  });
+}
+
+export function useRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, rating }: { id: string; rating: number | null }) => (rating ? api.put(`/titles/${id}/rating`, { rating }) : api.del(`/titles/${id}/rating`)),
+    onSuccess: () => invalidateMarks(qc),
+  });
+}
+
+export const usePlaylists = () => useQuery({ queryKey: ['playlists'], queryFn: ({ signal }) => api.get<PlaylistSummary[]>('/playlists', undefined, signal) });
+export const usePlaylist = (id: string) => useQuery({ queryKey: ['playlist', id], queryFn: ({ signal }) => api.get<PlaylistDetail>(`/playlists/${id}`, undefined, signal) });
+
+export function usePlaylistActions() {
+  const qc = useQueryClient();
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: ['playlists'] });
+    void qc.invalidateQueries({ queryKey: ['playlist'] });
+  };
+  return {
+    create: useMutation({ mutationFn: (b: { name: string; titleIds?: string[] }) => api.post<PlaylistDetail>('/playlists', b), onSuccess: done }),
+    rename: useMutation({ mutationFn: ({ id, name }: { id: string; name: string }) => api.patch<PlaylistDetail>(`/playlists/${id}`, { name }), onSuccess: done }),
+    remove: useMutation({ mutationFn: (id: string) => api.del(`/playlists/${id}`), onSuccess: done }),
+    add: useMutation({ mutationFn: ({ id, titleIds }: { id: string; titleIds: string[] }) => api.post<PlaylistDetail>(`/playlists/${id}/items`, { titleIds }), onSuccess: done }),
+    removeItem: useMutation({ mutationFn: ({ id, itemId }: { id: string; itemId: string }) => api.del(`/playlists/${id}/items/${itemId}`), onSuccess: done }),
+    reorder: useMutation({ mutationFn: ({ id, itemIds }: { id: string; itemIds: string[] }) => api.put<PlaylistDetail>(`/playlists/${id}/order`, { itemIds }), onSuccess: done }),
+  };
+}
+
+/** Make a server-side queue ("play all" / "shuffle"). */
+export const createQueue = (body: { playlistId?: string; collectionId?: string; titleId?: string; titleIds?: string[]; shuffle?: boolean; startTitleId?: string; startItemId?: string }) =>
+  api.post<PlayQueue>('/queues', body);

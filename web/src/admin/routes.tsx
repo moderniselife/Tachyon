@@ -6,6 +6,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const NowPlaying = lazy(() => import('./pages/NowPlaying'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Libraries = lazy(() => import('./pages/Libraries'));
+const Collections = lazy(() => import('./pages/Collections'));
 const Sources = lazy(() => import('./pages/Sources'));
 const Users = lazy(() => import('./pages/Users'));
 const Playback = lazy(() => import('./pages/Playback'));
@@ -23,6 +24,7 @@ export default function AdminRoutes() {
         <Route path="now-playing" element={<NowPlaying />} />
         <Route path="activity" element={<Activity />} />
         <Route path="libraries" element={<Libraries />} />
+        <Route path="collections" element={<Collections />} />
         <Route path="sources" element={<Sources />} />
         <Route path="users" element={<Users />} />
         <Route path="playback" element={<Playback />} />

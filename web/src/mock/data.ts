@@ -495,3 +495,7 @@ export function recordProgress(sid: string, positionMs: number): boolean {
   if (!s.movie) s.def.resume = { s: s.s, e: s.e, p: positionMs / epDurationMs(s.def) };
   return true;
 }
+
+/** Every mock title, for the lists mock. */
+export const allDefs = (): Def[] => DEFS;
+export const cardOf = card;

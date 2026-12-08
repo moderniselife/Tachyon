@@ -29,6 +29,9 @@ function AccountMenu() {
     <Menu
       heading={profile?.name ?? user?.name ?? 'Account'}
       items={[
+        { key: 'collections', label: 'Collections', href: '/collections' },
+        { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
+        { key: 'playlists', label: 'Playlists', href: '/playlists' },
         { key: 'profiles', label: 'Switch profile', href: '/profiles' },
         { key: 'settings', label: 'Settings', href: '/settings' },
         ...(user?.admin ? [{ key: 'admin', label: 'Server admin', href: '/admin' }] : []),
@@ -93,6 +96,9 @@ function Sidebar({ libraries }: { libraries: Library[] | undefined }) {
       </Link>
       <nav aria-label="Libraries" className="side-nav">
         <NavLink to="/" end className="side-link focusable"><span>Home</span></NavLink>
+        <NavLink to="/collections" className="side-link focusable"><span>Collections</span></NavLink>
+        <NavLink to="/watchlist" className="side-link focusable"><span>Watchlist</span></NavLink>
+        <NavLink to="/playlists" className="side-link focusable"><span>Playlists</span></NavLink>
         {libraries
           ? libraries.map((l) => (
               <NavLink key={l.id} to={`/library/${l.id}`} className="side-link focusable">
@@ -127,6 +133,7 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
       </Link>
       <div className="tvnav-links">
         <NavLink to="/" end className="tvnav-link focusable">Home</NavLink>
+        <NavLink to="/collections" className="tvnav-link focusable">Collections</NavLink>
         {tabs.map((l) => <NavLink key={l.id} to={`/library/${l.id}`} className="tvnav-link focusable">{l.name}</NavLink>)}
         <NavLink to="/search" className="tvnav-link focusable" aria-label="Search"><IconSearch size={24} /></NavLink>
       </div>

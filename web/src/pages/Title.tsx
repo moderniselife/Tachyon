@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useChildren, useMarkWatched, useStatus, useTitle } from '../api/hooks';
+import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
 import type { EpisodeCard, TitleCard } from '../api/types';
 import { Art } from '../components/Art';
 import { Badge } from '../components/Badge';
-import { IconBack, IconCheck, IconPlay, IconShuffle } from '../components/Icons';
+import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
+import { Menu } from '../components/Menu';
 import { PlayLink } from '../components/PlayLink';
 import { Skel } from '../components/Skeleton';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
@@ -57,6 +58,38 @@ function EpisodeSkeletons() {
   );
 }
 
+function Stars({ value, onRate }: { value: number | null | undefined; onRate: (r: number | null) => void }) {
+  // Ten steps (half stars out of five): each star button sets its right or left half on shift.
+  const stars = [1, 2, 3, 4, 5];
+  const v = value ?? 0;
+  return (
+    <span className="rating" role="group" aria-label="Your rating">
+      {stars.map((n) => (
+        <button key={n} type="button" className={`focusable ${v >= n * 2 ? 'is-on' : ''}`} aria-label={`${n} star${n > 1 ? 's' : ''}`} aria-pressed={v === n * 2} onClick={() => onRate(v === n * 2 ? null : n * 2)}>
+          <IconStar size={22} />
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function PlaylistMenu({ titleId }: { titleId: string }) {
+  const { data } = usePlaylists();
+  const { add, create } = usePlaylistActions();
+  return (
+    <Menu
+      heading="Add to playlist"
+      placement="bottom"
+      align="start"
+      items={[
+        ...(data ?? []).map((p) => ({ key: p.id, label: p.name, hint: `${p.count}`, onSelect: () => add.mutate({ id: p.id, titleIds: [titleId] }) })),
+        { key: 'new', label: 'New playlist…', onSelect: () => { const name = window.prompt('Playlist name'); if (name?.trim()) create.mutate({ name: name.trim(), titleIds: [titleId] }); } },
+      ]}
+      button={({ props }) => <button type="button" className="btn focusable" {...props}><IconList size={20} />Playlist</button>}
+    />
+  );
+}
+
 export default function Title() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -64,6 +97,9 @@ export default function Title() {
   const { data: t, isError, error } = useTitle(id);
   const { data: status } = useStatus();
   const watchedMut = useMarkWatched(id);
+  const watchlistMut = useToggleWatchlist();
+  const favoriteMut = useToggleFavorite();
+  const rateMut = useRate();
   usePageTitle(t?.title);
 
   const seasons: TitleCard[] = useMemo(() => t?.seasons ?? [], [t]);
@@ -123,11 +159,11 @@ export default function Title() {
   const next = t.next;
   const playId = next?.id ?? t.id;
   const resumeLabel = next ? `${next.positionMs ? 'Resume' : 'Play'} ${next.code}` : (t.progress ?? 0) > 0 ? 'Resume' : 'Play';
-  const shuffle = () => {
-    const list = (eps.data ?? []).filter((e) => e.playable);
-    if (list.length === 0) return;
-    const pick = list[Math.floor(Math.random() * list.length)];
-    navigate(`/play/${pick.id}`, { state: { t0: performance.now() } });
+  const shuffle = async () => {
+    // A server-side queue over the whole show, in random order.
+    const q = await createQueue({ titleId: id, shuffle: true });
+    const first = q.items[q.index];
+    if (first) navigate(`/play/${first.id}?queue=${q.id}`, { state: { t0: performance.now() } });
   };
   const toggleWatched = () => {
     const to = !isWatched;
@@ -167,11 +203,23 @@ export default function Title() {
           {t.playable && (
             <PlayLink id={playId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
           )}
-          {!isMovie && <button type="button" className="btn focusable" onClick={shuffle} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
+          {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
           <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
             {isWatched && <IconCheck size={20} />}
             {isWatched ? 'Watched' : 'Mark watched'}
           </button>
+        </div>
+
+        <div className="tp-actions" aria-label="Your list">
+          <button type="button" className="btn focusable" aria-pressed={!!t.inWatchlist} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
+            {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
+            {t.inWatchlist ? 'On watchlist' : 'Watchlist'}
+          </button>
+          <button type="button" className="btn focusable" aria-pressed={!!t.favorite} onClick={() => favoriteMut.mutate({ id, on: !t.favorite })}>
+            <IconHeart size={20} />{t.favorite ? 'Favourited' : 'Favourite'}
+          </button>
+          <PlaylistMenu titleId={id} />
+          <Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} />
         </div>
 
         {seasons.length > 0 && (

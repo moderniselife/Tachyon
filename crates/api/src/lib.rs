@@ -5,10 +5,14 @@
 
 pub mod admin;
 mod admin_queries;
+mod analysis;
 pub mod art;
 pub mod auth;
+pub mod badges;
+pub mod collections;
 pub mod dto;
 mod error;
+mod lists;
 pub mod logbuf;
 mod queries;
 mod sysinfo;
@@ -67,6 +71,11 @@ pub trait MediaHooks: Send + Sync + 'static {
     fn playback(&self) -> Option<Arc<PlaybackService>> {
         None
     }
+
+    /// Where trickplay sheets are kept (`<dir>/<file id>/sheet-<n>.jpg`), when generated at all.
+    fn trickplay_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// An open playback session.
@@ -88,11 +97,13 @@ pub struct ApiState {
     pub art: Option<ArtStore>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     admin: Arc<admin::AdminState>,
+    /// Badge rules (the `badge_rules` setting), refreshed every 30 seconds.
+    badges: Arc<Mutex<(Option<Instant>, Arc<badges::BadgeConfig>)>>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()) }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default() }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -107,11 +118,27 @@ impl ApiState {
     }
 
     fn q(&self) -> queries::Q<'_> {
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None }
+        let badges = self.badges.lock().expect("badges lock").1.clone();
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges }
+    }
+
+    /// The badge rules, reloaded from the settings when the copy is over 30 seconds old.
+    pub(crate) async fn badge_config(&self) -> Arc<badges::BadgeConfig> {
+        let fresh = self.badges.lock().expect("badges lock").0.is_some_and(|t| t.elapsed().as_secs() < 30);
+        if !fresh {
+            let saved = admin::saved_setting(&self.catalog, badges::SETTING_KEY).await;
+            *self.badges.lock().expect("badges lock") = (Some(Instant::now()), Arc::new(badges::BadgeConfig::from_value(saved.as_ref())));
+        }
+        self.badges.lock().expect("badges lock").1.clone()
+    }
+
+    pub(crate) fn set_badge_config(&self, cfg: badges::BadgeConfig) {
+        *self.badges.lock().expect("badges lock") = (Some(Instant::now()), Arc::new(cfg));
     }
 
     /// Queries as seen by this caller: titles outside the libraries they may use are hidden.
     async fn qa(&self, a: &Authed) -> Result<queries::Q<'_>, ApiError> {
+        self.badge_config().await;
         let perms = admin_queries::permissions_of(self.catalog.pool(), a.user).await?.ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
         Ok(queries::Q { allowed: admin::allowed_libraries(&perms), ..self.q() })
     }
@@ -126,6 +153,8 @@ where
     let r = Router::new()
         .merge(admin::invite_router())
         .nest("/admin", admin::router())
+        .merge(collections::router())
+        .merge(lists::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
@@ -136,6 +165,9 @@ where
         .route("/titles/:id/children", get(children))
         .route("/titles/:id/next", get(next_up))
         .route("/titles/:id/play", post(play))
+        .route("/titles/:id/markers", get(analysis::markers))
+        .route("/titles/:id/trickplay", get(analysis::trickplay_manifest))
+        .route("/titles/:id/trickplay/:file", get(analysis::trickplay_sheet))
         .route("/titles/:id/watched", post(mark_watched).delete(unmark_watched))
         .route("/sessions/:id/progress", post(progress))
         .route("/sessions/:id/stop", post(stop))

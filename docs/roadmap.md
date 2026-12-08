@@ -51,11 +51,11 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 
 ## Phase 5 — Jellyfin compatibility and Plex parity ⬜
 - ⬜ Jellyfin-compatible API (sign-in, users, libraries, items, images, PlaybackInfo, streaming, sessions)
-- ⬜ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
+- ✅ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
 - ⬜ Built-in Tautulli: play history, stats, now playing
 - ⬜ Invites, per-user libraries, managed profiles, PINs, parental ratings
-- ⬜ Watchlist, playlists, ratings; requests via Seerr and the SchroDrive *arr bridge
-- ⬜ Trickplay thumbnails, intro/credits detection with skip buttons
+- 🔨 Watchlist, playlists, ratings (done); requests via Seerr and the SchroDrive *arr bridge (to do)
+- ✅ Trickplay thumbnails, intro/credits detection with skip buttons
 - ⬜ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers
 - 🔨 Web admin panel (like Plex/Jellyfin/Silo server settings): dashboard, now playing, libraries and sources, users and invites, playback/transcode settings, scheduled tasks, indexer/metadata progress, source health, logs
 

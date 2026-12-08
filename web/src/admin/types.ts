@@ -287,3 +287,58 @@ export interface About {
   cacheDir: string | null;
   logBuffer: { lines: number; capacity: number };
 }
+
+// ---- collections and badges ----
+
+export interface CollectionRules {
+  library?: number | null;
+  kind?: 'movie' | 'show' | null;
+  genres?: string[];
+  yearMin?: number | null;
+  yearMax?: number | null;
+  ratingMin?: number | null;
+  ratingMax?: number | null;
+  addedWithinDays?: number | null;
+  networks?: string[];
+  keywords?: string[];
+  status?: string[];
+  watched?: 'watched' | 'unwatched' | 'in-progress' | null;
+  titleRegex?: string | null;
+  tmdbCollection?: string | null;
+  sort?: string | null;
+  limit?: number | null;
+}
+
+export interface AdminCollection {
+  id: string;
+  name: string;
+  description: string | null;
+  kind: 'smart' | 'manual' | 'tmdb';
+  rules: CollectionRules;
+  pinned: boolean;
+  homePosition: number;
+  count: number;
+  titleIds: string[];
+}
+
+export interface CollectionInput {
+  name: string;
+  description?: string | null;
+  kind: 'smart' | 'manual' | 'tmdb';
+  rules?: CollectionRules;
+  pinned: boolean;
+  titleIds?: string[];
+}
+
+export interface BadgeRule {
+  badge: 'new-episode' | 'new-series' | 'binge-ready' | 'returning' | 'ended';
+  enabled: boolean;
+  withinDays?: number | null;
+  minGapDays?: number | null;
+  statuses?: string[];
+}
+
+export interface BadgeConfig {
+  rules: BadgeRule[];
+  tags: { resolution: boolean; hdr: boolean; audio: boolean; minHeight4k: number };
+}

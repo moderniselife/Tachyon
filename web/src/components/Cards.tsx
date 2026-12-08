@@ -9,6 +9,7 @@ import { Skel } from './Skeleton';
 import { IconChevronDown } from './Icons';
 import { PlayLink } from './PlayLink';
 import { useSettings } from '../lib/settings';
+import { useMarks, useToggleWatchlist } from '../api/hooks';
 
 export function titleHref(t: TitleCard): string {
   return isEpisode(t) ? `/title/${t.showId}` : `/title/${t.id}`;
@@ -43,12 +44,35 @@ export function LandscapeCard({ item }: { item: TitleCard | EpisodeCard }) {
   );
 }
 
+/** The "+" on a poster: add to or remove from the watchlist. */
+function WatchlistButton({ id }: { id: string }) {
+  const { data } = useMarks();
+  const toggle = useToggleWatchlist();
+  const on = data?.watchlist.includes(id) ?? false;
+  return (
+    <button
+      type="button"
+      className={`mark-btn ${on ? 'is-on' : ''}`}
+      aria-label={on ? 'Remove from watchlist' : 'Add to watchlist'}
+      aria-pressed={on}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggle.mutate({ id, on: !on });
+      }}
+    >
+      {on ? '✓' : '+'}
+    </button>
+  );
+}
+
 /** 2:3 poster. `caption` adds name and meta underneath (library grid). */
 export function PosterCard({ item, caption = false, badge = true }: { item: TitleCard; caption?: boolean; badge?: boolean }) {
   return (
     <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}`}>
       <Art art={item.art} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
         {badge && item.badge && <Badge badge={item.badge} className="card-badge" />}
+        {(item.kind === 'movie' || item.kind === 'show') && <WatchlistButton id={item.id} />}
         {item.progress != null && item.progress > 0 && item.progress < 1 && (
           <div className="pbar" aria-hidden="true">
             <i style={{ width: `${Math.round(item.progress * 100)}%` }} />

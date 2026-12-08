@@ -12,6 +12,7 @@ import './styles/shell.css';
 import './styles/cards.css';
 import './styles/pages.css';
 import './styles/player.css';
+import './styles/lists.css';
 import './styles/tv.css';
 import App from './App';
 import { ApiError } from './api/client';

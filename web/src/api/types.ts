@@ -79,6 +79,12 @@ export interface TitleDetail extends TitleCard {
   tags: string[];
   next: EpisodeCard | null;
   seasons: TitleCard[];
+  inWatchlist?: boolean;
+  favorite?: boolean;
+  /** This profile's rating, 1..10. */
+  userRating?: number | null;
+  /** Community rating, 0..10. */
+  rating?: number | null;
 }
 
 export interface PlayTrack {
@@ -140,6 +146,74 @@ export interface PlaySession {
   hlsUrl: string | null;         // HLS master playlist when method is remux or transcode (same as url)
   reasons: string[];             // why the file is not played directly
   subtitles: PlaySubtitle[];     // text subtitles as WebVTT; image subtitles are only in tracks (burn-in)
+  markers?: Markers;             // intro and credits, when detected
+  trickplay?: TrickplayManifest; // scrub previews, when generated
+}
+
+export interface Markers {
+  introStartMs?: number;
+  introEndMs?: number;
+  creditsStartMs?: number;
+}
+
+export interface TrickplayManifest {
+  intervalMs: number;
+  tileWidth: number;
+  tileHeight: number;
+  columns: number;
+  rows: number;
+  thumbCount: number;
+  sheetCount: number;
+  /** `{n}` stands for the sheet index. */
+  sheetUrl: string;
+}
+
+export interface CollectionSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  kind: 'smart' | 'manual' | 'tmdb';
+  pinned: boolean;
+  count: number;
+  art: Art[];
+}
+
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  count: number;
+  durationMs: number;
+  art: Art[];
+}
+
+export interface PlaylistItem {
+  itemId: string;
+  title: TitleCard | EpisodeCard;
+}
+
+export interface PlaylistDetail extends PlaylistSummary {
+  items: PlaylistItem[];
+}
+
+export interface PlayQueue {
+  id: string;
+  index: number;
+  count: number;
+  shuffle: boolean;
+  items: (TitleCard | EpisodeCard)[];
+}
+
+export interface QueueStep {
+  index: number;
+  count: number;
+  item: TitleCard | EpisodeCard | null;
+}
+
+export interface Marks {
+  watchlist: string[];
+  favorites: string[];
+  ratings: Record<string, number>;
 }
 
 export interface ServerStatus {

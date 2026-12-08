@@ -66,6 +66,11 @@ public struct PinChange: Equatable, Sendable {
     public struct Request: Equatable, Sendable {
         public let pin: String?
         public let currentPin: String?
+
+        public init(pin: String?, currentPin: String?) {
+            self.pin = pin
+            self.currentPin = currentPin
+        }
     }
 
     public let action: Action

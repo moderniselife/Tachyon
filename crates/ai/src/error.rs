@@ -1,0 +1,36 @@
+//! One error type for everything the AI features can run into.
+
+#[derive(Debug, thiserror::Error)]
+pub enum AiError {
+    /// The kill switch is on, or nothing is configured.
+    #[error("AI features are turned off")]
+    Off,
+    #[error("AI is not set up: {0}")]
+    NotConfigured(String),
+    #[error("the {0} feature is turned off")]
+    FeatureOff(&'static str),
+    #[error("the monthly budget for {0} is used up")]
+    Budget(&'static str),
+    #[error("the provider answered {status}: {message}")]
+    Http { status: u16, message: String },
+    #[error("the provider did not answer in time")]
+    Timeout,
+    #[error("could not reach the provider: {0}")]
+    Transport(String),
+    /// The model's answer could not be used (not JSON, wrong shape, wrong counts).
+    #[error("unusable answer from the model: {0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Other(String),
+    #[error("database error")]
+    Db(#[from] sqlx::Error),
+}
+
+pub type Result<T> = std::result::Result<T, AiError>;
+
+impl AiError {
+    /// Worth asking again (a different sample may fix it).
+    pub fn is_invalid(&self) -> bool {
+        matches!(self, AiError::Invalid(_))
+    }
+}

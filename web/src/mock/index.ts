@@ -2,6 +2,7 @@ import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 import { handleAdmin } from './admin';
+import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
 import { handleLiveTv } from './livetv';
 import { handleMedia, installMediaOverride } from './media';
@@ -55,6 +56,10 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     });
   }
   if (method === 'GET' && /^\/auth\/invite\/[^/]+$/.test(path)) return json({ valid: true, serverName: 'Tachyon' });
+  const sub = method === 'GET' ? aiSubtitleResponse(path) : null;
+  if (sub) return sub;
+  const aiReply = handleAi(method, path, q, body);
+  if (aiReply) return aiReply.body === undefined ? new Response(null, { status: aiReply.status }) : json(aiReply.body, aiReply.status);
   const listReply = handleLists(method, path, q, body);
   if (listReply) return listReply.body === undefined ? new Response(null, { status: listReply.status }) : json(listReply.body, listReply.status);
   const tvReply = handleLiveTv(method, path, q, body);

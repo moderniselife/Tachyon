@@ -934,6 +934,8 @@ impl Q<'_> {
                 external: s.external,
                 forced: s.forced,
                 default: s.default,
+                generated: None,
+                state: None,
             })
             .collect();
         out.reasons = started.decision.reasons.clone();

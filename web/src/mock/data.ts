@@ -1,4 +1,5 @@
 import type { Art, Badge, ClientProfile, EpisodeCard, Hero, HomeData, Library, PlayMethod, PlayRequest, PlaySession, ServerStatus, TitleCard, TitleDetail } from '../api/types';
+import { API_BASE } from '../api/client';
 
 type LibId = 'shows' | 'movies' | 'anime';
 
@@ -483,6 +484,7 @@ export function play(id: string, req?: PlayRequest): PlaySession | null {
       { index: 4, language: 'eng', title: 'English (signs & songs)', codec: 'ass', url: vtt('Signs and songs (mock)'), external: false, forced: false, default: false },
       { index: 5, language: 'spa', title: 'Spanish', codec: 'subrip', url: vtt('Subtitulo en espanol (mock)'), external: false, forced: false, default: false },
       { index: 1000, language: 'eng', title: null, codec: 'srt', url: vtt('Sidecar file subtitle (mock)'), external: true, forced: false, default: false },
+      { index: 2000, language: 'fre', title: 'AI subtitles', codec: 'webvtt', url: `${API_BASE}/ai/subtitles/${sid}/ai.vtt`, external: true, forced: false, default: false, generated: 'ai-transcription', state: 'pending' },
     ],
   };
 }

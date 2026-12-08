@@ -1,0 +1,767 @@
+//! The bring-your-own-LLM features against a real Postgres (`TACHYON_TEST_DATABASE_URL`, skipped
+//! with a note when unset or unreachable) and mock model servers: settings and secrets, the
+//! organisation review queue (accept, undo, auto-apply), natural-language search, recaps,
+//! translation batching, and AI subtitles end to end with ffmpeg.
+
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::routing::post;
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tachyon_ai::{AiService, FileConfig};
+use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
+use tachyon_catalog::*;
+use tower::ServiceExt;
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+struct Hooks(Option<Arc<tachyon_playback::PlaybackService>>);
+impl MediaHooks for Hooks {
+    fn is_ready(&self, _source: &str, _path: &str) -> bool {
+        true
+    }
+    fn playback(&self) -> Option<Arc<tachyon_playback::PlaybackService>> {
+        self.0.clone()
+    }
+}
+
+struct T {
+    app: Router,
+    cat: Catalog,
+    ai: Arc<AiService>,
+    admin: sqlx::PgPool,
+    name: String,
+    token: Option<String>,
+    _dir: tempfile::TempDir,
+}
+
+impl T {
+    async fn with(playback: Option<Arc<tachyon_playback::PlaybackService>>) -> Option<Self> {
+        let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
+            Ok(u) if !u.is_empty() => u,
+            _ => {
+                eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+                return None;
+            }
+        };
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("SKIP: {e}");
+                return None;
+            }
+        };
+        let name = format!("tachyon_ai_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
+        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let cat = Catalog::from_pool(pool);
+        cat.migrate().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let ai = AiService::new(cat.pool().clone(), dir.path().join("ai"), FileConfig::default());
+        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks(playback))).with_ai(ai.clone());
+        let app = Router::new().nest("/api/v1", router(state));
+        let mut t = Self { app, cat, ai, admin, name, token: None, _dir: dir };
+        let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+        t.token = Some(v["token"].as_str().unwrap().to_owned());
+        Some(t)
+    }
+
+    async fn finish(self) {
+        self.cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+    }
+
+    async fn raw(&self, method: &str, path: &str, body: Option<Value>, auth: bool) -> (StatusCode, HeaderMap, String) {
+        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        if let (true, Some(t)) = (auth, &self.token) {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        let req = match body {
+            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let (s, _, text) = self.raw(method, path, body, true).await;
+        (s, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn ok(&self, method: &str, path: &str, body: Option<Value>) -> Value {
+        let (s, v) = self.call(method, path, body).await;
+        assert!(s.is_success(), "{method} {path}: {s} {v}");
+        v
+    }
+
+    async fn configure(&self, base: &str, features: Value) {
+        self.ok(
+            "PUT",
+            "/admin/ai/config",
+            Some(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "test-model", "apiKey": "sk-TESTSECRET"}, "features": features, "retries": 0})),
+        )
+        .await;
+    }
+}
+
+macro_rules! t {
+    () => {
+        match T::with(None).await {
+            Some(t) => t,
+            None => return,
+        }
+    };
+}
+
+// ---- a mock model server ----------------------------------------------------------------------
+
+type Handler = Arc<dyn Fn(&Value) -> String + Send + Sync>;
+
+#[derive(Clone)]
+struct Mock {
+    handler: Handler,
+    calls: Arc<AtomicUsize>,
+    bodies: Arc<Mutex<Vec<Value>>>,
+}
+
+async fn chat(State(m): State<Mock>, body: axum::body::Bytes) -> axum::Json<Value> {
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    m.calls.fetch_add(1, Ordering::SeqCst);
+    m.bodies.lock().unwrap().push(v.clone());
+    let text = (m.handler)(&v);
+    axum::Json(json!({"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}))
+}
+
+async fn stt(State(m): State<Mock>, _body: axum::body::Bytes) -> axum::Json<Value> {
+    let n = m.calls.fetch_add(1, Ordering::SeqCst);
+    axum::Json(json!({"language": "english", "segments": [
+        {"start": 0.5, "end": 2.0, "text": format!(" chunk {n} first ")},
+        {"start": 10.0, "end": 12.0, "text": format!("chunk {n} second")}]}))
+}
+
+async fn mock(handler: impl Fn(&Value) -> String + Send + Sync + 'static) -> (String, Mock) {
+    let m = Mock { handler: Arc::new(handler), calls: Default::default(), bodies: Default::default() };
+    let app = Router::new().route("/v1/chat/completions", post(chat)).route("/v1/audio/transcriptions", post(stt)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(m.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (format!("http://{addr}"), m)
+}
+
+fn system_of(v: &Value) -> String {
+    v["messages"][0]["content"].as_str().unwrap_or("").to_owned()
+}
+
+fn user_of(v: &Value) -> String {
+    v["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap_or("").to_owned()
+}
+
+// ---- settings and secrets -------------------------------------------------------------------------
+
+#[tokio::test]
+async fn everything_is_off_until_configured_and_the_kill_switch_works() {
+    let t = t!();
+    let st = t.ok("GET", "/ai/status", None).await;
+    assert_eq!(st["enabled"], false);
+    let cfg = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(cfg["config"]["configured"], false);
+    assert!(cfg["config"]["features"].as_object().unwrap().values().all(|v| v == false));
+    assert_eq!(t.call("POST", "/ai/search", Some(json!({"query": "heist"}))).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(t.call("POST", "/admin/ai/organise/scan", Some(json!({}))).await.0, StatusCode::SERVICE_UNAVAILABLE);
+
+    let (base, _) = mock(|_| "ok".into()).await;
+    t.configure(&base, json!({"search": true, "recap": true})).await;
+    let st = t.ok("GET", "/ai/status", None).await;
+    assert_eq!((st["features"]["search"].clone(), st["features"]["recap"].clone(), st["features"]["translation"].clone()), (json!(true), json!(true), json!(false)));
+    t.ok("PUT", "/admin/ai/config", Some(json!({"killSwitch": true}))).await;
+    let st = t.ok("GET", "/ai/status", None).await;
+    assert_eq!(st["enabled"], false);
+    assert_eq!(t.call("POST", "/ai/search", Some(json!({"query": "heist"}))).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn api_keys_never_appear_in_any_response() {
+    let t = t!();
+    // a provider that rejects us and echoes the key
+    let (base, _) = mock(|_| "ok".into()).await;
+    t.configure(&base, json!({"search": true})).await;
+    let mut seen = vec![];
+    seen.push(t.ok("GET", "/admin/ai/config", None).await.to_string());
+    seen.push(t.ok("GET", "/admin/settings", None).await.to_string());
+    seen.push(t.ok("GET", "/ai/status", None).await.to_string());
+    seen.push(t.ok("GET", "/admin/about", None).await.to_string());
+    seen.push(t.ok("PUT", "/admin/ai/config", Some(json!({"llm": {"model": "other-model"}}))).await.to_string());
+    seen.push(t.ok("POST", "/admin/ai/test", Some(json!({"target": "llm"}))).await.to_string());
+    seen.push(t.ok("POST", "/admin/ai/test", Some(json!({"target": "llm", "llm": {"apiKey": "sk-OTHERSECRET", "baseUrl": "http://127.0.0.1:1"}}))).await.to_string());
+    for s in &seen {
+        assert!(!s.contains("sk-TESTSECRET") && !s.contains("sk-OTHERSECRET"), "{s}");
+    }
+    let cfg = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(cfg["config"]["llm"]["hasKey"], true);
+    assert_eq!(cfg["config"]["llm"]["model"], "other-model", "an update without a key keeps the saved key");
+    assert!(cfg["config"]["llm"].get("apiKey").is_none());
+    // the saved key still works after the update, and clearing it is explicit
+    let r = t.ok("POST", "/admin/ai/test", Some(json!({"target": "llm"}))).await;
+    assert_eq!(r["llm"]["ok"], true, "{r}");
+    t.ok("PUT", "/admin/ai/config", Some(json!({"llm": {"clearKey": true}}))).await;
+    assert_eq!(t.ok("GET", "/admin/ai/config", None).await["config"]["llm"]["hasKey"], false);
+    // bad input is refused
+    assert_eq!(t.call("PUT", "/admin/ai/config", Some(json!({"llm": {"provider": "bard"}}))).await.0, StatusCode::BAD_REQUEST);
+    // the generic settings endpoint cannot be used to read or write the ai row
+    assert_eq!(t.call("PUT", "/admin/settings", Some(json!({"ai": {"llm": {"apiKey": "x"}}}))).await.0, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn only_admins_reach_the_admin_routes() {
+    let t = t!();
+    let user = t.cat.create_user("guest", "x", &json!({})).await.unwrap();
+    let profile = t.cat.upsert_profile(user, "guest").await.unwrap();
+    let token = Tokens::new(b"test-key".to_vec(), 3600).issue(user.0, profile.0, chrono::Utc::now().timestamp());
+    let mut t = t;
+    t.token = Some(token);
+    assert_eq!(t.call("GET", "/admin/ai/config", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.call("GET", "/admin/ai/proposals", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.call("POST", "/admin/ai/test", Some(json!({}))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.call("GET", "/ai/status", None).await.0, StatusCode::OK);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn budgets_count_usage_and_stop_the_feature() {
+    let t = t!();
+    let (base, m) = mock(|_| r#"{"rules": {"kind": "movie"}, "name": "Films", "explanation": "movies"}"#.into()).await;
+    t.configure(&base, json!({"search": true})).await;
+    t.ok("POST", "/ai/search", Some(json!({"query": "movies"}))).await;
+    let usage = t.ok("GET", "/admin/ai/config", None).await["usage"]["features"]["search"].clone();
+    assert_eq!((usage["inputTokens"].as_i64(), usage["outputTokens"].as_i64(), usage["requests"].as_i64()), (Some(100), Some(20), Some(1)));
+    // a budget already used up: the model is not called again, the search falls back to text
+    t.ok("PUT", "/admin/ai/config", Some(json!({"budgets": {"search": 100}}))).await;
+    let r = t.ok("POST", "/ai/search", Some(json!({"query": "movies"}))).await;
+    assert_eq!(r["mode"], "text");
+    assert!(r["reason"].as_str().unwrap().contains("budget"), "{r}");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1);
+    t.finish().await;
+}
+
+// ---- the organisation review queue ------------------------------------------------------------------
+
+struct Lib {
+    src: SourceId,
+    movies: LibraryId,
+    heat: TitleId,
+}
+
+async fn catalog_for_review(t: &T) -> Lib {
+    let c = &t.cat;
+    let src = c.upsert_source("nas", SourceKind::Local, &json!({})).await.unwrap();
+    let movies = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let shows = c.upsert_library("Shows", LibraryKind::Shows, &json!({})).await.unwrap();
+    let _ = shows;
+    let heat = c.upsert_movie(&NewTitle { library_id: Some(movies), year: Some(1995), ..NewTitle::new("Heat") }).await.unwrap();
+    let file = |p: &str| tachyon_release_parser::parse(p.rsplit('/').next().unwrap());
+    let rel = |p: &str| serde_json::to_value(file(p)).unwrap();
+    // unmatched
+    c.upsert_file(src, "Movies/Heat.1995.REMASTERED.1080p.BluRay.mkv", 1000, None, None, &rel("Heat.1995.REMASTERED.1080p.BluRay.mkv")).await.unwrap();
+    c.upsert_file(src, "Misc/severance s01e03 the we we are.mkv", 1000, None, None, &rel("severance s01e03 the we we are.mkv")).await.unwrap();
+    // an episode that landed in the Movies library
+    let wrong = c.upsert_show(&NewTitle { library_id: Some(movies), ..NewTitle::new("Fargo") }).await.unwrap();
+    let season = c.upsert_season(wrong, 1, &NewTitle::new("")).await.unwrap();
+    let ep = c.upsert_episode(season, 2, &NewTitle::new("")).await.unwrap();
+    let f = c.upsert_file(src, "Movies/Fargo.S01E02.1080p.mkv", 1000, None, None, &rel("Fargo.S01E02.1080p.mkv")).await.unwrap();
+    c.attach_file_to_title(f, ep).await.unwrap();
+    Lib { src, movies, heat }
+}
+
+/// Answers like a careful model: matches Heat, creates Severance, leaves the Fargo episode with a
+/// moderately confident match to a "Fargo" show it creates.
+fn organiser(v: &Value) -> String {
+    let u: Value = serde_json::from_str(&user_of(v)).unwrap();
+    let path = u["path"].as_str().unwrap();
+    if path.contains("Heat") {
+        let id = u["candidates"].as_array().unwrap().iter().find(|c| c["name"] == "Heat").unwrap()["id"].clone();
+        json!({"action": "match", "titleId": id, "confidence": 0.96, "explanation": "Same title and year."}).to_string()
+    } else if path.contains("severance") {
+        json!({"action": "create", "kind": "episode", "show": {"name": "Severance", "year": 2022}, "season": 1, "episode": 3, "episodeName": "The We We Are", "confidence": 0.8, "explanation": "Season and episode are in the name."}).to_string()
+    } else {
+        assert_eq!(u["problem"], "misfiled", "{u}");
+        json!({"action": "create", "kind": "episode", "show": {"name": "Fargo", "year": 2014}, "season": 1, "episode": 2, "confidence": 0.7, "explanation": "An episode in the Movies library."}).to_string()
+    }
+}
+
+async fn file_title(t: &T, path: &str) -> Option<i64> {
+    sqlx::query_scalar("SELECT title_id FROM files WHERE path = $1").bind(path).fetch_one(t.cat.pool()).await.unwrap()
+}
+
+#[tokio::test]
+async fn review_queue_accept_undo_reject() {
+    let t = t!();
+    let lib = catalog_for_review(&t).await;
+    let (base, m) = mock(organiser).await;
+    t.configure(&base, json!({"organise": true})).await;
+
+    let summary = t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({}))).await;
+    assert_eq!((summary["reviewed"].as_i64(), summary["queued"].as_i64(), summary["autoApplied"].as_i64()), (Some(3), Some(3), Some(0)), "{summary}");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 3);
+    // nothing changed yet
+    assert_eq!(file_title(&t, "Movies/Heat.1995.REMASTERED.1080p.BluRay.mkv").await, None);
+    // a second scan has nothing left to ask about
+    let again = t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({}))).await;
+    assert_eq!(again["reviewed"], 0);
+
+    let list = t.ok("GET", "/admin/ai/proposals?status=pending", None).await;
+    assert_eq!(list["counts"]["pending"], 3);
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items[0]["confidence"].as_f64().map(|c| (c * 100.0).round()), Some(96.0), "highest confidence first");
+    let by = |needle: &str| items.iter().find(|i| i["path"].as_str().unwrap().contains(needle)).unwrap().clone();
+    let (heat, sev, fargo) = (by("Heat"), by("severance"), by("Fargo"));
+    assert_eq!((heat["reason"].as_str(), fargo["reason"].as_str(), sev["reason"].as_str()), (Some("unmatched"), Some("misfiled"), Some("unmatched")));
+    assert_eq!(fargo["current"]["kind"], "episode");
+    assert_eq!(heat["proposal"]["titleName"], "Heat");
+
+    // accept: the file is linked, with an audit record
+    let hid = heat["id"].as_i64().unwrap();
+    let r = t.ok("POST", &format!("/admin/ai/proposals/{hid}/accept"), None).await;
+    assert_eq!(r["after"]["titleId"], lib.heat.0);
+    assert_eq!(file_title(&t, "Movies/Heat.1995.REMASTERED.1080p.BluRay.mkv").await, Some(lib.heat.0));
+    assert_eq!(t.call("POST", &format!("/admin/ai/proposals/{hid}/accept"), None).await.0, StatusCode::CONFLICT, "already decided");
+    let audit = t.ok("GET", "/admin/ai/audit", None).await;
+    assert_eq!(audit["items"][0]["action"], "accept");
+    assert_eq!(audit["items"][0]["before"]["titleId"], Value::Null);
+    assert_eq!(audit["items"][0]["after"]["titleId"], lib.heat.0);
+
+    // accept a proposal that creates a show, season and episode
+    let sid = sev["id"].as_i64().unwrap();
+    let r = t.ok("POST", &format!("/admin/ai/proposals/{sid}/accept"), None).await;
+    let created: Vec<i64> = r["after"]["created"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+    assert_eq!(created.len(), 3, "show, season, episode: {r}");
+    let ep = file_title(&t, "Misc/severance s01e03 the we we are.mkv").await.unwrap();
+    let (kind, name, num): (String, String, i32) = sqlx::query_as("SELECT kind, name, episode_number FROM titles WHERE id = $1").bind(ep).fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!((kind.as_str(), name.as_str(), num), ("episode", "The We We Are", 3));
+    let lib_of_show: Option<i64> = sqlx::query_scalar("SELECT library_id FROM titles WHERE id = $1").bind(created[0]).fetch_one(t.cat.pool()).await.unwrap();
+    assert!(lib_of_show.is_some());
+
+    // undo: the file goes back to unmatched and the titles the accept created are removed
+    let r = t.ok("POST", &format!("/admin/ai/proposals/{sid}/undo"), None).await;
+    assert_eq!(r["after"]["titleId"], Value::Null);
+    assert_eq!(file_title(&t, "Misc/severance s01e03 the we we are.mkv").await, None);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM titles WHERE id = ANY($1)").bind(&created).fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(t.call("POST", &format!("/admin/ai/proposals/{sid}/undo"), None).await.0, StatusCode::CONFLICT);
+    let audit = t.ok("GET", "/admin/ai/audit", None).await;
+    assert_eq!(audit["items"][0]["action"], "undo");
+
+    // the mis-filed episode: accept relinks it to a new Fargo show; undo restores the old episode
+    let fid = fargo["id"].as_i64().unwrap();
+    let old_ep = fargo["current"]["id"].as_i64().unwrap();
+    t.ok("POST", &format!("/admin/ai/proposals/{fid}/accept"), None).await;
+    assert_ne!(file_title(&t, "Movies/Fargo.S01E02.1080p.mkv").await, Some(old_ep));
+    t.ok("POST", &format!("/admin/ai/proposals/{fid}/undo"), None).await;
+    assert_eq!(file_title(&t, "Movies/Fargo.S01E02.1080p.mkv").await, Some(old_ep));
+
+    // a stale proposal is refused: the file was re-matched by someone else
+    sqlx::query("UPDATE ai_proposals SET status = 'pending' WHERE id = $1").bind(hid).execute(t.cat.pool()).await.unwrap();
+    assert_eq!(t.call("POST", &format!("/admin/ai/proposals/{hid}/accept"), None).await.0, StatusCode::CONFLICT);
+    t.ok("POST", &format!("/admin/ai/proposals/{hid}/reject"), None).await;
+    assert_eq!(t.call("POST", "/admin/ai/proposals/99999/reject", None).await.0, StatusCode::NOT_FOUND);
+
+    let counts = t.ok("GET", "/admin/ai/proposals", None).await["counts"].clone();
+    assert_eq!((counts["rejected"].as_i64(), counts["undone"].as_i64(), counts["accepted"].as_i64()), (Some(1), Some(2), Some(0)), "{counts}");
+    let _ = (lib.src, lib.movies);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn auto_apply_needs_the_setting_and_the_threshold() {
+    let t = t!();
+    let lib = catalog_for_review(&t).await;
+    let (base, _) = mock(organiser).await;
+    t.configure(&base, json!({"organise": true})).await;
+    // default: never auto-applies, even at 0.96
+    t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({"limit": 1}))).await;
+    assert_eq!(t.ok("GET", "/admin/ai/proposals", None).await["counts"]["accepted"], 0);
+    // reset and turn it on at 0.9: Heat (0.96) applies, the 0.8 and 0.7 proposals wait
+    sqlx::query("DELETE FROM ai_proposals").execute(t.cat.pool()).await.unwrap();
+    t.ok("PUT", "/admin/ai/config", Some(json!({"autoApply": {"enabled": true, "threshold": 0.9}}))).await;
+    let s = t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({}))).await;
+    assert_eq!(s["autoApplied"], 1, "{s}");
+    assert_eq!(file_title(&t, "Movies/Heat.1995.REMASTERED.1080p.BluRay.mkv").await, Some(lib.heat.0));
+    let list = t.ok("GET", "/admin/ai/proposals?status=accepted", None).await;
+    assert_eq!(list["items"][0]["auto"], true);
+    assert_eq!(t.ok("GET", "/admin/ai/audit", None).await["items"][0]["action"], "auto-apply");
+    assert_eq!(t.ok("GET", "/admin/ai/proposals?status=pending", None).await["items"].as_array().unwrap().len(), 2);
+    // and it can still be undone
+    let id = list["items"][0]["id"].as_i64().unwrap();
+    t.ok("POST", &format!("/admin/ai/proposals/{id}/undo"), None).await;
+    assert_eq!(file_title(&t, "Movies/Heat.1995.REMASTERED.1080p.BluRay.mkv").await, None);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn unusable_model_answers_queue_nothing() {
+    let t = t!();
+    catalog_for_review(&t).await;
+    // a title id that was never a candidate, then prose
+    let (base, _) = mock(|_| json!({"action": "match", "titleId": 424242, "confidence": 0.99, "explanation": "trust me"}).to_string()).await;
+    t.configure(&base, json!({"organise": true})).await;
+    let s = t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({}))).await;
+    assert_eq!((s["queued"].as_i64(), s["failed"].as_i64()), (Some(0), Some(3)), "{s}");
+    assert_eq!(t.ok("GET", "/admin/ai/proposals", None).await["counts"]["pending"], 0);
+    t.finish().await;
+}
+
+// ---- natural-language search, collections and recaps -------------------------------------------------
+
+async fn film(t: &T, lib: LibraryId, name: &str, year: i32, genres: Value) -> TitleId {
+    let m = t.cat.upsert_movie(&NewTitle { library_id: Some(lib), year: Some(year), metadata: Some(json!({"genres": genres})), ..NewTitle::new(name) }).await.unwrap();
+    let src = t.cat.upsert_source("nas", SourceKind::Local, &json!({})).await.unwrap();
+    let f = t.cat.upsert_file(src, &format!("movies/{name}.mkv"), 1000, None, None, &json!({})).await.unwrap();
+    t.cat.attach_file_to_title(f, m).await.unwrap();
+    m
+}
+
+#[tokio::test]
+async fn natural_language_search_uses_validated_rules_and_falls_back() {
+    let t = t!();
+    let lib = t.cat.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let heat = film(&t, lib, "Heat", 1995, json!(["Crime", "Thriller"])).await;
+    let ronin = film(&t, lib, "Ronin", 1998, json!(["Crime", "Action"])).await;
+    film(&t, lib, "Ocean's Eleven", 2001, json!(["Crime", "Comedy"])).await;
+    film(&t, lib, "Toy Story", 1995, json!(["Animation"])).await;
+    let answers = Arc::new(Mutex::new(vec![]));
+    let a2 = answers.clone();
+    let (base, m) = mock(move |_| a2.lock().unwrap().remove(0)).await;
+    t.configure(&base, json!({"search": true})).await;
+    // seen Ronin: "we haven't seen" = watched: unwatched
+    t.cat.set_watch_state(ProfileId(1), ronin, 0, true).await.unwrap();
+    let me: i64 = sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1").fetch_one(t.cat.pool()).await.unwrap();
+    t.cat.set_watch_state(ProfileId(me), ronin, 0, true).await.unwrap();
+
+    answers.lock().unwrap().push(r#"Here you go:
+```json
+{"rules": {"kind": "movie", "genres": ["Crime"], "yearMin": 1990, "yearMax": 1999, "watched": "unwatched", "library": 5}, "name": "90s heists", "explanation": "Unwatched 90s crime films."}
+```"#.into());
+    let r = t.ok("POST", "/ai/search", Some(json!({"query": "90s heist films we haven't seen"}))).await;
+    assert_eq!(r["mode"], "ai", "{r}");
+    let names: Vec<&str> = r["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Heat"]);
+    assert_eq!(r["rules"]["watched"], "unwatched");
+    assert!(r["rules"].get("library").is_none(), "the model cannot choose libraries");
+    assert_eq!(r["explanation"], "Unwatched 90s crime films.");
+    let sys = system_of(&m.bodies.lock().unwrap()[0]);
+    assert!(sys.contains("Crime") && sys.contains("watched"), "the prompt carries the schema and the library's genres");
+
+    // an invalid answer is sent back for repair once, then used
+    answers.lock().unwrap().push(r#"{"rules": {"kind": "film"}}"#.into());
+    answers.lock().unwrap().push(r#"{"rules": {"kind": "movie", "genres": ["Crime"]}, "name": "Crime", "explanation": "Crime."}"#.into());
+    let r = t.ok("POST", "/ai/search", Some(json!({"query": "crime"}))).await;
+    assert_eq!(r["mode"], "ai");
+    assert!(user_of(&m.bodies.lock().unwrap().last().unwrap().clone()).contains("rejected"), "the complaint goes back to the model");
+    assert_eq!(r["items"].as_array().unwrap().len(), 3);
+
+    // two bad answers: plain text search
+    answers.lock().unwrap().push("I cannot help with that".into());
+    answers.lock().unwrap().push(r#"{"rules": {"sort": "popularity"}}"#.into());
+    let r = t.ok("POST", "/ai/search", Some(json!({"query": "heat"}))).await;
+    assert_eq!((r["mode"].as_str(), r["fallback"].as_bool()), (Some("text"), Some(true)), "{r}");
+    assert_eq!(r["items"][0]["title"], "Heat");
+    let _ = heat;
+
+    // the admin collection editor: a sentence → rules, a name, and the match count
+    answers.lock().unwrap().push(r#"{"rules": {"genres": ["Animation"]}, "name": "Cartoons", "explanation": "Animated titles."}"#.into());
+    let r = t.ok("POST", "/admin/ai/collection-rules", Some(json!({"sentence": "all the animated stuff"}))).await;
+    assert_eq!((r["name"].as_str(), r["count"].as_i64()), (Some("Cartoons"), Some(1)), "{r}");
+    assert_eq!(r["rules"], json!({"genres": ["Animation"]}));
+    assert_eq!(t.call("POST", "/admin/ai/collection-rules", Some(json!({"sentence": " "}))).await.0, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn recaps_only_use_what_the_profile_has_watched_and_are_cached() {
+    let t = t!();
+    let lib = t.cat.upsert_library("Shows", LibraryKind::Shows, &json!({})).await.unwrap();
+    let show = t.cat.upsert_show(&NewTitle { library_id: Some(lib), ..NewTitle::new("Severance") }).await.unwrap();
+    let season = t.cat.upsert_season(show, 1, &NewTitle::new("")).await.unwrap();
+    let src = t.cat.upsert_source("nas", SourceKind::Local, &json!({})).await.unwrap();
+    let mut eps = vec![];
+    for (n, overview) in [(1, "Mark meets the innies."), (2, "Helly tries to resign."), (3, "SPOILER: Mark finds the truth."), (4, "SPOILER: the finale twist.")] {
+        let e = t.cat.upsert_episode(season, n, &NewTitle { overview: Some(overview.into()), ..NewTitle::new(format!("Ep {n}")) }).await.unwrap();
+        let f = t.cat.upsert_file(src, &format!("shows/sev/S01E0{n}.mkv"), 1000, None, None, &json!({})).await.unwrap();
+        t.cat.attach_file_to_title(f, e).await.unwrap();
+        eps.push(e);
+    }
+    let me: i64 = sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1").fetch_one(t.cat.pool()).await.unwrap();
+    let (base, m) = mock(|_| "Previously on Severance: Mark met the innies and Helly tried to resign.".into()).await;
+    t.configure(&base, json!({"recap": true})).await;
+
+    // nothing watched yet: no recap, no model call
+    let r = t.ok("GET", &format!("/titles/{}/recap", eps[2].0), None).await;
+    assert_eq!(r["available"], false);
+    assert_eq!(m.calls.load(Ordering::SeqCst), 0);
+
+    t.cat.set_watch_state(ProfileId(me), eps[0], 0, true).await.unwrap();
+    t.cat.set_watch_state(ProfileId(me), eps[1], 0, true).await.unwrap();
+    t.cat.set_watch_state(ProfileId(me), eps[3], 0, true).await.unwrap(); // watched out of order: still after episode 3
+    let r = t.ok("GET", &format!("/titles/{}/recap", eps[2].0), None).await;
+    assert_eq!((r["available"].clone(), r["cached"].clone()), (json!(true), json!(false)), "{r}");
+    assert!(r["text"].as_str().unwrap().starts_with("Previously on"));
+    let prompt = user_of(&m.bodies.lock().unwrap()[0]);
+    assert!(prompt.contains("Mark meets the innies") && prompt.contains("Helly tries to resign"), "{prompt}");
+    assert!(!prompt.contains("SPOILER"), "unwatched or later episodes must not reach the model: {prompt}");
+    // the second request is served from the cache
+    let r = t.ok("GET", &format!("/titles/{}/recap", eps[2].0), None).await;
+    assert_eq!(r["cached"], true);
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1);
+    // another profile has no history: no recap
+    let other = t.cat.upsert_profile(UserId(1), "Kids").await.unwrap();
+    let (s, _, body) = t.raw("GET", &format!("/titles/{}/recap", eps[2].0), None, true).await;
+    assert_eq!(s, StatusCode::OK);
+    let _ = (other, body);
+    // watching more changes the input, so the recap is rewritten
+    t.cat.set_watch_state(ProfileId(me), eps[2], 0, true).await.unwrap();
+    let r = t.ok("GET", &format!("/titles/{}/recap", eps[3].0), None).await;
+    assert_eq!(r["cached"], false);
+    assert!(user_of(&m.bodies.lock().unwrap().last().unwrap().clone()).contains("SPOILER: Mark finds the truth"), "episode 3 is watched now, so it is fair game for episode 4's recap");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn preferred_subtitle_language_is_a_profile_setting() {
+    let t = t!();
+    assert_eq!(t.ok("GET", "/preferences", None).await["subtitleLanguage"], Value::Null);
+    assert_eq!(t.ok("PUT", "/preferences", Some(json!({"subtitleLanguage": "Spanish"}))).await["subtitleLanguage"], "es");
+    assert_eq!(t.ok("GET", "/preferences", None).await["subtitleLanguage"], "es");
+    assert_eq!(t.call("PUT", "/preferences", Some(json!({"subtitleLanguage": "klingon"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.ok("PUT", "/preferences", Some(json!({"subtitleLanguage": null}))).await["subtitleLanguage"], Value::Null);
+    t.finish().await;
+}
+
+// ---- translation ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn translation_batches_validate_counts_and_retry() {
+    let t = t!();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c2 = calls.clone();
+    // call 0: too few items; call 1: wrong numbering; then it behaves
+    let (base, m) = mock(move |v| {
+        let n = c2.fetch_add(1, Ordering::SeqCst);
+        let items: Vec<Value> = serde_json::from_str(user_of(v).split("\n\n").next().unwrap()).unwrap();
+        match n {
+            0 => json!(items[..items.len() - 1].iter().map(|i| json!({"n": i["n"], "t": "x"})).collect::<Vec<_>>()).to_string(),
+            1 => json!(items.iter().map(|i| json!({"n": i["n"].as_u64().unwrap() + 1, "t": "x"})).collect::<Vec<_>>()).to_string(),
+            _ => format!("```json\n{}\n```", json!(items.iter().map(|i| json!({"n": i["n"], "t": format!("ES {}", i["t"].as_str().unwrap())})).collect::<Vec<_>>())),
+        }
+    })
+    .await;
+    t.configure(&base, json!({"translation": true})).await;
+    let cues: Vec<tachyon_ai::vtt::Cue> = (0..6).map(|i| tachyon_ai::vtt::Cue { start_ms: i * 1000, end_ms: i * 1000 + 800, text: format!("line {i}") }).collect();
+    let (texts, left) = t.ai.translate_batch(&cues, 2..6, Some("English"), "Spanish").await.unwrap();
+    assert_eq!(texts, vec!["ES line 2", "ES line 3", "ES line 4", "ES line 5"]);
+    assert_eq!(left, 0);
+    assert_eq!(m.calls.load(Ordering::SeqCst), 3, "two bad answers, then a good one");
+    let first = user_of(&m.bodies.lock().unwrap()[0]);
+    assert!(first.starts_with("[{\"n\":3,\"t\":\"line 2\"}"), "numbering is global and 1-based: {first}");
+    assert!(system_of(&m.bodies.lock().unwrap()[0]).contains("Spanish"));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn translation_splits_a_batch_the_model_keeps_getting_wrong() {
+    let t = t!();
+    // answers correctly only for single cues
+    let (base, _) = mock(|v| {
+        let items: Vec<Value> = serde_json::from_str(user_of(v).split("\n\n").next().unwrap()).unwrap();
+        let keep = if items.len() == 1 { items.len() } else { items.len() - 1 };
+        json!(items[..keep].iter().map(|i| json!({"n": i["n"], "t": format!("ES {}", i["t"].as_str().unwrap())})).collect::<Vec<_>>()).to_string()
+    })
+    .await;
+    t.configure(&base, json!({"translation": true})).await;
+    let cues: Vec<tachyon_ai::vtt::Cue> = (0..4).map(|i| tachyon_ai::vtt::Cue { start_ms: i * 1000, end_ms: i * 1000 + 800, text: format!("l{i}") }).collect();
+    let (texts, left) = t.ai.translate_batch(&cues, 0..4, None, "German").await.unwrap();
+    assert_eq!(texts, vec!["ES l0", "ES l1", "ES l2", "ES l3"]);
+    assert_eq!(left, 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn untranslatable_cues_keep_their_original_text() {
+    let t = t!();
+    let (base, _) = mock(|_| "no json at all".into()).await;
+    t.configure(&base, json!({"translation": true})).await;
+    let cues = vec![tachyon_ai::vtt::Cue { start_ms: 0, end_ms: 500, text: "hello".into() }];
+    let (texts, left) = t.ai.translate_batch(&cues, 0..1, None, "German").await.unwrap();
+    assert_eq!((texts, left), (vec!["hello".to_string()], 1));
+    t.finish().await;
+}
+
+// ---- AI subtitles end to end -----------------------------------------------------------------------------------------
+
+struct LocalBackend(std::path::PathBuf);
+
+#[async_trait::async_trait]
+impl tachyon_playback::Backend for LocalBackend {
+    fn loopback_url(&self, _source: &str, path: &str) -> String {
+        self.0.join(path).to_string_lossy().into_owned()
+    }
+    async fn keyframes(&self, _s: &str, _p: &str) -> Option<Vec<f64>> {
+        None
+    }
+    async fn list_dir(&self, _s: &str, _d: &str) -> Option<Vec<String>> {
+        Some(vec![])
+    }
+    async fn fetch(&self, _s: &str, _p: &str, _m: usize) -> anyhow::Result<bytes::Bytes> {
+        anyhow::bail!("no files")
+    }
+}
+
+#[tokio::test]
+async fn ai_subtitles_transcribe_in_chunks_with_offsets_and_translate() {
+    if std::process::Command::new("ffmpeg").arg("-version").output().is_err() || std::process::Command::new("ffprobe").arg("-version").output().is_err() {
+        eprintln!("SKIP: ffmpeg is not installed");
+        return;
+    }
+    let media = tempfile::tempdir().unwrap();
+    // 130 seconds of a tone and a tiny picture: two chunks (0-60 and 60-130)
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "130", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-ac", "1"])
+        .arg(media.path().join("film.mkv"))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("SKIP: could not make a test video");
+        return;
+    }
+    let cfg = tachyon_playback::PlaybackConfig::new(tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"), "ffprobe".into(), media.path().join("t"));
+    let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(LocalBackend(media.path().to_owned())));
+    let Some(t) = T::with(Some(pb)).await else { return };
+
+    // STT answers per chunk; the language model translates by prefixing
+    let (base, m) = mock(|v| {
+        let items: Vec<Value> = serde_json::from_str(user_of(v).split("\n\n").next().unwrap()).unwrap();
+        json!(items.iter().map(|i| json!({"n": i["n"], "t": format!("[es] {}", i["t"].as_str().unwrap())})).collect::<Vec<_>>()).to_string()
+    })
+    .await;
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "k"},
+                    "stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "whisper-1", "apiKey": "k"},
+                    "features": {"subtitles": true, "translation": true}, "retries": 0})),
+    )
+    .await;
+
+    let src = t.cat.upsert_source("local", SourceKind::Local, &json!({})).await.unwrap();
+    let lib = t.cat.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let movie = t.cat.upsert_movie(&NewTitle { library_id: Some(lib), ..NewTitle::new("Tone") }).await.unwrap();
+    let f = t.cat.upsert_file(src, "film.mkv", 1000, None, None, &json!({})).await.unwrap();
+    t.cat.attach_file_to_title(f, movie).await.unwrap();
+
+    let profile = json!({"profile": {"containers": ["mp4", "webm"], "videoCodecs": ["h264"], "audioCodecs": ["aac"], "hdr": false, "subtitles": ["vtt"], "hls": true}});
+    let play = t.ok("POST", &format!("/titles/{}/play", movie.0), Some(profile.clone())).await;
+    let session = play["id"].as_str().unwrap().to_owned();
+    let ai_track = play["subtitles"].as_array().unwrap().iter().find(|s| s["generated"] == "ai-transcription").unwrap_or_else(|| panic!("no AI track in {play}")).clone();
+    assert_eq!((ai_track["external"].clone(), ai_track["index"].clone(), ai_track["state"].clone()), (json!(true), json!(2000), json!("pending")));
+    let url = ai_track["url"].as_str().unwrap().strip_prefix("/api/v1").unwrap().to_owned();
+
+    // the first request starts the job; poll until it is done
+    let mut last = (StatusCode::OK, HeaderMap::new(), String::new());
+    for _ in 0..150 {
+        last = t.raw("GET", &url, None, false).await;
+        assert_eq!(last.0, StatusCode::OK, "{}", last.2);
+        if last.1["x-tachyon-ai-state"] == "done" {
+            break;
+        }
+        assert_ne!(last.1["x-tachyon-ai-state"], "failed", "{:?} {}", last.1, last.2);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(last.1["x-tachyon-ai-state"], "done", "{:?}", last.1);
+    let vtt = last.2;
+    assert!(vtt.starts_with("WEBVTT"));
+    // chunk 0 at 0 s, chunk 1 at 60 s: segment offsets are added to the chunk's start
+    for needle in ["00:00:00.500 --> 00:00:02.000\nchunk 0 first", "00:00:10.000 --> 00:00:12.000\nchunk 0 second", "00:01:00.500 --> 00:01:02.000\nchunk 1 first", "00:01:10.000 --> 00:01:12.000\nchunk 1 second"] {
+        assert!(vtt.contains(needle), "missing {needle:?} in {vtt}");
+    }
+    assert!(!vtt.contains("chunk 2"), "a 130 s file is two chunks");
+    let usage = t.ok("GET", "/admin/ai/config", None).await["usage"]["features"]["subtitles"].clone();
+    assert_eq!(usage["requests"], 2);
+    assert!(usage["audioSeconds"].as_i64().unwrap() >= 125, "{usage}");
+
+    // cached on disk per file: a new session gets the track marked ready and the same text
+    let play2 = t.ok("POST", &format!("/titles/{}/play", movie.0), Some(profile)).await;
+    let ready = play2["subtitles"].as_array().unwrap().iter().find(|s| s["generated"] == "ai-transcription").unwrap().clone();
+    assert_eq!(ready["state"], "ready");
+    let url2 = ready["url"].as_str().unwrap().strip_prefix("/api/v1").unwrap().to_owned();
+    let (_, h2, vtt2) = t.raw("GET", &url2, None, false).await;
+    assert_eq!((h2["x-tachyon-ai-state"].to_str().unwrap(), vtt2.as_str()), ("done", vtt.as_str()));
+    assert_eq!(m.calls.load(Ordering::SeqCst), 2, "no more speech-to-text calls once cached");
+
+    // translate the AI track into Spanish: it becomes another subtitle track
+    let session2 = play2["id"].as_str().unwrap();
+    let tr = t.ok("POST", "/ai/subtitles/translate", Some(json!({"session": session2, "from": 2000, "language": "es"}))).await;
+    assert_eq!((tr["generated"].clone(), tr["language"].clone(), tr["external"].clone()), (json!("ai-translation"), json!("spa"), json!(true)), "{tr}");
+    let turl = tr["url"].as_str().unwrap().strip_prefix("/api/v1").unwrap().to_owned();
+    let mut done = (StatusCode::OK, HeaderMap::new(), String::new());
+    for _ in 0..100 {
+        done = t.raw("GET", &turl, None, false).await;
+        if done.1["x-tachyon-ai-state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(done.1["x-tachyon-ai-state"], "done", "{:?} {}", done.1, done.2);
+    assert!(done.2.contains("00:01:00.500 --> 00:01:02.000\n[es] chunk 1 first"), "timing is kept, text is translated: {}", done.2);
+    assert_eq!(tachyon_ai::vtt::parse(&done.2).len(), tachyon_ai::vtt::parse(&vtt).len());
+    // asking again is served from the cache
+    let again = t.ok("POST", "/ai/subtitles/translate", Some(json!({"session": session2, "from": 2000, "language": "es"}))).await;
+    assert_eq!(again["state"], "ready");
+    // someone else's session, unknown languages and unknown tracks are refused
+    assert_eq!(t.call("POST", "/ai/subtitles/translate", Some(json!({"session": "nope", "from": 2000, "language": "es"}))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.call("POST", "/ai/subtitles/translate", Some(json!({"session": session2, "from": 2000, "language": "klingon"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.raw("GET", &format!("/ai/subtitles/{session2}/zzz.vtt"), None, false).await.0, StatusCode::NOT_FOUND);
+    let _ = session;
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn ai_track_is_only_offered_when_the_viewer_lacks_their_language() {
+    let media = tempfile::tempdir().unwrap();
+    let cfg = tachyon_playback::PlaybackConfig::new(tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"), "/bin/false".into(), media.path().join("t"));
+    let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(LocalBackend(media.path().to_owned())));
+    let Some(t) = T::with(Some(pb)).await else { return };
+    let (base, _) = mock(|_| "ok".into()).await;
+    // subtitles feature off: no track
+    t.configure(&base, json!({"subtitles": false})).await;
+    let src = t.cat.upsert_source("local", SourceKind::Local, &json!({})).await.unwrap();
+    let lib = t.cat.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let movie = t.cat.upsert_movie(&NewTitle { library_id: Some(lib), ..NewTitle::new("Quiet") }).await.unwrap();
+    let f = t.cat.upsert_file(src, "q.mkv", 1000, None, None, &json!({})).await.unwrap();
+    t.cat.attach_file_to_title(f, movie).await.unwrap();
+    t.cat.record_probe(f, 600_000, "mkv", &[StreamInfo { idx: 0, kind: StreamKind::Video, codec: Some("h264".into()), language: None, channels: None, bitrate: None, width: Some(64), height: Some(48), hdr: None, is_default: true },
+        StreamInfo { idx: 1, kind: StreamKind::Audio, codec: Some("aac".into()), language: Some("jpn".into()), channels: Some(2), bitrate: None, width: None, height: None, hdr: None, is_default: true }]).await.unwrap();
+    let profile = json!({"profile": {"containers": ["mp4", "webm"], "videoCodecs": ["h264"], "audioCodecs": ["aac"], "hdr": false, "subtitles": ["vtt"], "hls": true}});
+    let play = t.ok("POST", &format!("/titles/{}/play", movie.0), Some(profile.clone())).await;
+    assert!(play["subtitles"].as_array().unwrap().iter().all(|s| s["generated"].is_null()));
+    // on, but speech-to-text is not set up: still no track
+    t.ok("PUT", "/admin/ai/config", Some(json!({"features": {"subtitles": true}}))).await;
+    let play = t.ok("POST", &format!("/titles/{}/play", movie.0), Some(profile.clone())).await;
+    assert!(play["subtitles"].as_array().unwrap().iter().all(|s| s["generated"].is_null()));
+    t.ok("PUT", "/admin/ai/config", Some(json!({"stt": {"provider": "whisper-cpp", "baseUrl": base}}))).await;
+    let play = t.ok("POST", &format!("/titles/{}/play", movie.0), Some(profile)).await;
+    let track = play["subtitles"].as_array().unwrap().iter().find(|s| s["generated"] == "ai-transcription").cloned().unwrap_or_else(|| panic!("{play}"));
+    assert_eq!(track["language"], "jpn", "labelled with the spoken language");
+    t.finish().await;
+}

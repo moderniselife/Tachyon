@@ -1,0 +1,211 @@
+import { API_BASE } from '../api/client';
+import { search } from './data';
+
+/** Mock of the AI endpoints: a server with every feature switched on. */
+
+type Reply = { status: number; body?: unknown };
+const ok = (body?: unknown): Reply => ({ status: body === undefined ? 204 : 200, body });
+
+const LANGS = [
+  { code: 'en', iso3: 'eng', name: 'English' },
+  { code: 'es', iso3: 'spa', name: 'Spanish' },
+  { code: 'fr', iso3: 'fre', name: 'French' },
+  { code: 'de', iso3: 'ger', name: 'German' },
+  { code: 'ja', iso3: 'jpn', name: 'Japanese' },
+];
+
+let preferred: string | null = null;
+
+interface Config {
+  killSwitch: boolean;
+  llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
+  stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  timeoutSecs: number;
+  sttTimeoutSecs: number;
+  retries: number;
+  features: Record<string, boolean>;
+  budgets: Record<string, number | null>;
+  autoApply: { enabled: boolean; threshold: number };
+}
+
+let cfg: Config = {
+  killSwitch: false,
+  llm: { provider: 'anthropic', baseUrl: '', model: 'claude-sonnet-4-5', hasKey: true },
+  stt: { provider: 'openai-compatible', baseUrl: 'http://localhost:8080', model: 'whisper-1', hasKey: false, language: '' },
+  timeoutSecs: 90,
+  sttTimeoutSecs: 300,
+  retries: 2,
+  features: { subtitles: true, translation: true, organise: true, search: true, recap: true },
+  budgets: { subtitles: 1200, translation: 3_000_000, organise: 500_000, search: 500_000, recap: 500_000 },
+  autoApply: { enabled: false, threshold: 0.95 },
+};
+const USED: Record<string, number> = { subtitles: 212, translation: 640_000, organise: 120_500, search: 18_200, recap: 9_400 };
+
+function view() {
+  const llmOn = !cfg.killSwitch && !!cfg.llm.provider;
+  const sttOn = !cfg.killSwitch && !!cfg.stt.provider;
+  const available: Record<string, boolean> = {};
+  const usage: Record<string, unknown> = {};
+  for (const f of Object.keys(cfg.features)) {
+    available[f] = cfg.features[f] && (f === 'subtitles' ? sttOn : llmOn);
+    usage[f] = { inputTokens: 0, outputTokens: 0, audioSeconds: 0, requests: 12, used: USED[f], budget: cfg.budgets[f], unit: f === 'subtitles' ? 'audio minutes' : 'tokens' };
+  }
+  return {
+    config: { ...cfg, configured: llmOn, sttConfigured: sttOn, available },
+    usage: { month: new Date().toISOString().slice(0, 7), features: usage },
+    proposals: { pending: proposals.filter((p) => p.status === 'pending').length, accepted: proposals.filter((p) => p.status === 'accepted').length, rejected: proposals.filter((p) => p.status === 'rejected').length, undone: proposals.filter((p) => p.status === 'undone').length },
+  };
+}
+
+interface MockProposal {
+  id: number;
+  status: 'pending' | 'accepted' | 'rejected' | 'undone';
+  reason: string;
+  fileId: number;
+  path: string;
+  source: string | null;
+  current: { id: number; name: string; kind: string; year: number | null } | null;
+  proposal: Record<string, unknown>;
+  confidence: number;
+  explanation: string;
+  model: string;
+  auto: boolean;
+  createdAt: string;
+  decidedAt: string | null;
+}
+const now = Date.now();
+const proposals: MockProposal[] = [
+  { id: 1, status: 'pending', reason: 'misfiled', fileId: 101, path: '/media/Movies/Fargo.S01E03.1080p.mkv', source: 'NAS', current: { id: 40, name: 'Fargo', kind: 'movie', year: 1996 }, proposal: { action: 'create', kind: 'episode', show: { name: 'Fargo', year: 2014 }, season: 1, episode: 3 }, confidence: 0.93, explanation: 'The file name has an episode code and the Movies copy of Fargo is the 1996 film.', model: 'claude-sonnet-4-5', auto: false, createdAt: new Date(now - 3_600_000).toISOString(), decidedAt: null },
+  { id: 2, status: 'pending', reason: 'unmatched', fileId: 102, path: '/media/Downloads/the.expanse.s02e05.web.mkv', source: 'NAS', current: null, proposal: { action: 'match', titleId: 55, titleName: 'The Expanse', season: 2, episode: 5 }, confidence: 0.78, explanation: 'Matches the existing show The Expanse.', model: 'claude-sonnet-4-5', auto: false, createdAt: new Date(now - 7_200_000).toISOString(), decidedAt: null },
+  { id: 3, status: 'pending', reason: 'low-confidence', fileId: 103, path: '/media/Movies/Alien (1979) [Directors Cut].mkv', source: 'NAS', current: { id: 61, name: 'Aliens', kind: 'movie', year: 1986 }, proposal: { action: 'match', titleId: 62, titleName: 'Alien', year: 1979 }, confidence: 0.55, explanation: 'The year 1979 points at Alien, not Aliens.', model: 'claude-sonnet-4-5', auto: false, createdAt: new Date(now - 9_000_000).toISOString(), decidedAt: null },
+];
+const audit: unknown[] = [];
+
+const RULE_WORDS: Array<[RegExp, Record<string, unknown>, string]> = [
+  [/heist/i, { genres: ['Crime', 'Thriller'], keywords: ['heist'] }, 'heist'],
+  [/horror/i, { genres: ['Horror'] }, 'horror'],
+  [/comedy|funny/i, { genres: ['Comedy'] }, 'comedy'],
+  [/anime/i, { genres: ['Animation'] }, 'anime'],
+  [/sci-?fi|space/i, { genres: ['Science Fiction'] }, 'sci-fi'],
+];
+
+function sentenceToRules(text: string): Record<string, unknown> {
+  const rules: Record<string, unknown> = {};
+  for (const [re, r] of RULE_WORDS) if (re.test(text)) Object.assign(rules, r);
+  const decade = /\b(19|20)(\d)0s\b/.exec(text);
+  if (decade) {
+    rules.yearMin = Number(`${decade[1]}${decade[2]}0`);
+    rules.yearMax = Number(`${decade[1]}${decade[2]}9`);
+  }
+  if (/haven'?t (seen|watched)|unwatched|new to me/i.test(text)) rules.watched = 'unwatched';
+  if (/top|best|highly rated/i.test(text)) rules.ratingMin = 7.5;
+  return rules;
+}
+
+const generated = new Map<string, number>();
+const recapText = 'Last time, the crew found out the shipment never left the harbour, and Marta realised the person she trusted had been reading her messages. The episode ended with the two of them agreeing to meet at the old depot.';
+
+export function handleAi(method: string, path: string, q: URLSearchParams, body: unknown): Reply | null {
+  const b = (body ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let m: RegExpExecArray | null;
+
+  if (method === 'GET' && path === '/ai/status') return ok({ enabled: true, features: { ...cfg.features }, languages: LANGS });
+  if (method === 'GET' && path === '/preferences') return ok({ subtitleLanguage: preferred });
+  if (method === 'PUT' && path === '/preferences') {
+    preferred = typeof b.subtitleLanguage === 'string' ? b.subtitleLanguage : null;
+    return ok({ subtitleLanguage: preferred });
+  }
+  if (method === 'POST' && path === '/ai/search') {
+    const text = String(b.query ?? '');
+    const rules = sentenceToRules(text);
+    if (Object.keys(rules).length === 0) return ok({ mode: 'text', fallback: true, reason: 'the model could not turn that into rules', items: search(text) });
+    return ok({ mode: 'ai', rules, explanation: 'Looked for matching genres, years and what you have not watched yet.', items: search('a').slice(0, 12) });
+  }
+  if (method === 'GET' && /^\/titles\/[^/]+\/recap$/.test(path)) return ok({ available: true, text: recapText, cached: true });
+  if (method === 'POST' && path === '/ai/subtitles/translate') {
+    const lang = String(b.language ?? 'es');
+    const from = Number(b.from ?? 0);
+    const slot = LANGS.findIndex((l) => l.code === lang);
+    const index = 3000 + Math.max(0, slot) * 50;
+    const file = `tr-${from}-${lang}.vtt`;
+    generated.set(`${b.session}/${file}`, Date.now());
+    const name = LANGS.find((l) => l.code === lang)?.name ?? lang;
+    return ok({ index, language: LANGS[Math.max(0, slot)].iso3, title: `${name} (AI translation)`, codec: 'webvtt', url: `${API_BASE}/ai/subtitles/${b.session}/${file}`, external: true, forced: false, default: false, generated: 'ai-translation', state: 'pending' });
+  }
+
+  if (!path.startsWith('/admin/ai')) return null;
+  const p = path.slice('/admin/ai'.length);
+  if (method === 'GET' && p === '/config') return ok(view());
+  if (method === 'PUT' && p === '/config') {
+    const next = structuredClone(cfg);
+    if (typeof b.killSwitch === 'boolean') next.killSwitch = b.killSwitch;
+    for (const s of ['llm', 'stt'] as const) {
+      const u = b[s];
+      if (!u) continue;
+      if ('provider' in u) next[s].provider = u.provider || null;
+      for (const k of ['baseUrl', 'model', 'language']) if (k in u && k in next[s]) (next[s] as Record<string, unknown>)[k] = u[k];
+      if (u.clearKey) next[s].hasKey = false;
+      else if (u.apiKey) next[s].hasKey = true;
+    }
+    for (const k of ['timeoutSecs', 'retries'] as const) if (typeof b[k] === 'number') next[k] = b[k];
+    Object.assign(next.features, b.features ?? {});
+    Object.assign(next.budgets, b.budgets ?? {});
+    Object.assign(next.autoApply, b.autoApply ?? {});
+    cfg = next;
+    return ok(view());
+  }
+  if (method === 'POST' && p === '/test') {
+    const out: Record<string, unknown> = {};
+    if (b.target !== 'stt') out.llm = cfg.llm.provider ? { ok: true, ms: 420, model: cfg.llm.model, reply: 'ok' } : { ok: false, ms: 1, error: 'no provider is configured' };
+    if (b.target !== 'llm') out.stt = cfg.stt.provider ? { ok: true, ms: 310 } : { ok: false, ms: 1, error: 'no provider is configured' };
+    return ok(out);
+  }
+  if (method === 'GET' && p === '/proposals') {
+    const want = q.get('status');
+    const items = proposals.filter((x) => !want || want === 'all' || x.status === want);
+    const counts = view().proposals;
+    return ok({ items, counts });
+  }
+  if (method === 'POST' && (m = /^\/proposals\/(\d+)\/(accept|reject|undo)$/.exec(p))) {
+    const row = proposals.find((x) => x.id === Number(m![1]));
+    if (!row) return { status: 404, body: { error: { code: 'not_found', message: 'Proposal not found' } } };
+    const action = m[2];
+    if (action === 'undo' && row.status !== 'accepted') return { status: 409, body: { error: { code: 'conflict', message: 'Only an applied change can be undone' } } };
+    if (action !== 'undo' && row.status !== 'pending') return { status: 409, body: { error: { code: 'conflict', message: 'Already decided' } } };
+    row.status = action === 'accept' ? 'accepted' : action === 'reject' ? 'rejected' : 'undone';
+    row.decidedAt = new Date().toISOString();
+    if (action !== 'reject') audit.unshift({ id: audit.length + 1, proposalId: row.id, fileId: row.fileId, path: row.path, action: action === 'accept' ? 'accept' : 'undo', before: { titleId: row.current?.id ?? null }, after: { titleId: 900 + row.id, created: [] }, at: row.decidedAt, actor: 'admin' });
+    return action === 'reject' ? ok() : ok({ ok: true });
+  }
+  if (method === 'POST' && p === '/organise/scan') return { status: 202, body: { started: true } };
+  if (method === 'GET' && p === '/organise/status') return ok({ running: false, last: { reviewed: 14, queued: 3, autoApplied: 0, undecided: 9, failed: 0, stopped: null } });
+  if (method === 'GET' && p === '/audit') return ok({ items: audit });
+  if (method === 'POST' && p === '/collection-rules') {
+    const sentence = String(b.sentence ?? '');
+    const rules = sentenceToRules(sentence);
+    if (Object.keys(rules).length === 0) return { status: 422, body: { error: { code: 'unprocessable', message: 'The model could not turn that into rules. Try describing genres, years or ratings.' } } };
+    const name = sentence.replace(/^\w/, (c) => c.toUpperCase()).slice(0, 60);
+    return ok({ rules, name, explanation: 'Built from the genres, years and watch state in your sentence.', count: 18 });
+  }
+  return null;
+}
+
+/** GET /ai/subtitles/:session/:file: a WebVTT that grows for a few seconds, like the real thing. */
+export function aiSubtitleResponse(path: string): Response | null {
+  const m = /^\/ai\/subtitles\/([^/]+)\/([^/]+\.vtt)$/.exec(path);
+  if (!m) return null;
+  const key = `${m[1]}/${m[2]}`;
+  if (!generated.has(key)) generated.set(key, Date.now());
+  const progress = Math.min(1, (Date.now() - (generated.get(key) ?? 0)) / 6000);
+  const translated = m[2].startsWith('tr-');
+  const cues = Math.max(1, Math.round(progress * 6));
+  let text = 'WEBVTT\n\n';
+  for (let i = 0; i < cues; i++) {
+    const s = 2 + i * 8;
+    text += `00:00:${String(s).padStart(2, '0')}.000 --> 00:00:${String(s + 6).padStart(2, '0')}.000\n${translated ? 'Subtitulo traducido por IA' : 'AI transcription'} (mock cue ${i + 1})\n\n`;
+  }
+  return new Response(text, {
+    status: 200,
+    headers: { 'Content-Type': 'text/vtt; charset=utf-8', 'x-tachyon-ai-state': progress >= 1 ? 'done' : 'running', 'x-tachyon-ai-progress': progress.toFixed(3) },
+  });
+}

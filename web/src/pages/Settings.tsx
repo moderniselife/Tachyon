@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useAiStatus, usePreferences, useSetSubtitleLanguage } from '../api/ai';
 import { IconBack, IconCheck } from '../components/Icons';
 import { useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
@@ -15,6 +16,9 @@ export default function Settings() {
   const { accent, setAccent, tvSetting, setTvSetting, mode } = useSettings();
   const { user, profile, logout } = useAuth();
   usePageTitle('Settings');
+  const ai = useAiStatus();
+  const prefs = usePreferences();
+  const setLang = useSetSubtitleLanguage();
   return (
     <div className="settings">
       <Link to="/" className="back-link focusable"><IconBack size={20} />Home</Link>
@@ -42,6 +46,23 @@ export default function Settings() {
           ))}
         </div>
         <p className="set-note">Current layout: {mode}.</p>
+      </section>
+
+      <section className="set-section" aria-labelledby="set-subs">
+        <h2 id="set-subs">Subtitles</h2>
+        <label className="set-field" htmlFor="set-sublang">
+          <span>Preferred subtitle language for {profile?.name ?? 'this profile'}</span>
+          <select id="set-sublang" className="field focusable" value={prefs.data?.subtitleLanguage ?? ''} disabled={prefs.isPending || setLang.isPending} onChange={(e) => setLang.mutate(e.target.value || null)}>
+            <option value="">No preference</option>
+            {(ai.data?.languages ?? []).map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+          </select>
+        </label>
+        <p className="set-note">
+          {ai.data?.features.subtitles || ai.data?.features.translation
+            ? 'When a film has no subtitles in this language, the player offers AI subtitles and AI translation.'
+            : 'Used to pick subtitles. AI subtitles and translation appear here when the server has them set up.'}
+        </p>
+        {setLang.isError && <p className="set-note" role="alert">Could not save that.</p>}
       </section>
 
       <section className="set-section" aria-labelledby="set-acct">

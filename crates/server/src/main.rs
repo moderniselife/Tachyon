@@ -7,6 +7,7 @@
 //! - `GET /stats`: open files and source connections.
 
 mod admin_hooks;
+mod ai_tasks;
 mod analysis;
 mod api;
 mod catalog_cli;
@@ -135,6 +136,12 @@ struct Config {
     /// Base URL to announce in discovery replies instead of the LAN address (reverse proxy).
     #[serde(default)]
     jellyfin_public_url: Option<String>,
+    /// Bring-your-own-LLM defaults (`[ai]`: `provider`, `base_url`, `model`, `api_key`,
+    /// `stt_provider`, `stt_base_url`, `stt_model`, `stt_api_key`, `stt_language`,
+    /// `timeout_secs`, `retries`). Everything stays off until features are turned on in the
+    /// admin panel, which also overrides these.
+    #[serde(default)]
+    ai: tachyon_ai::FileConfig,
 }
 
 fn default_index_workers() -> usize {
@@ -902,6 +909,9 @@ async fn main() -> anyhow::Result<()> {
                 });
                 admin.install();
                 admin.spawn_health_loop();
+                let ai = tachyon_ai::AiService::new(catalog.pool().clone(), cfg.cache_dir.join("ai"), cfg.ai.clone());
+                ai.load().await;
+                ai_tasks::spawn(ai.clone(), admin.tasks.clone());
                 analysis::spawn(
                     app.clone(),
                     catalog.clone(),
@@ -954,7 +964,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                     });
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv)));
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra);

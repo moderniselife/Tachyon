@@ -13,6 +13,8 @@ const Playback = lazy(() => import('./pages/Playback'));
 const Tasks = lazy(() => import('./pages/Tasks'));
 const Logs = lazy(() => import('./pages/Logs'));
 const Settings = lazy(() => import('./pages/Settings'));
+const AI = lazy(() => import('./pages/AI'));
+const Review = lazy(() => import('./pages/Review'));
 const About = lazy(() => import('./pages/About'));
 
 /** Mounted at /admin/* (lazily: none of this ships to people who never open the admin panel). */
@@ -31,6 +33,8 @@ export default function AdminRoutes() {
         <Route path="tasks" element={<Tasks />} />
         <Route path="logs" element={<Logs />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="ai" element={<AI />} />
+        <Route path="review" element={<Review />} />
         <Route path="about" element={<About />} />
         <Route path="*" element={<Dashboard />} />
       </Route>

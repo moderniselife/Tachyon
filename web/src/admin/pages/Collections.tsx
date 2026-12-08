@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { useAdminCollections, useAdminLibraries, useBadgeConfig, useDeleteCollection, useOrderCollections, usePreview, useSaveBadges, useSaveCollection, useSyncTmdbCollections } from '../api';
+import { useAiConfig, useSentenceRules } from '../ai';
 import { formFromRules, parseList, rulesFromForm, shift, type RuleForm } from '../collections';
 import { Async, Card, Check, DataTable, Empty, Field, Modal, PageHeader, Pill, useConfirm, useDebounced, type Column } from '../ui';
 import type { AdminCollection, BadgeConfig, BadgeRule } from '../types';
@@ -45,6 +46,20 @@ function Editor({ existing, onClose }: { existing?: AdminCollection; onClose: ()
   const [pinned, setPinned] = useState(existing?.pinned ?? false);
   const [form, setForm] = useState<RuleForm>(formFromRules(existing?.rules));
   const [ids, setIds] = useState(existing?.titleIds.join(', ') ?? '');
+  const ai = useAiConfig();
+  const sentence = useSentenceRules();
+  const [ask, setAsk] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const aiOn = ai.data?.config.available.search === true;
+  const describe = () =>
+    sentence.mutate(ask.trim(), {
+      onSuccess: (r) => {
+        setKind('smart');
+        setForm(formFromRules(r.rules as AdminCollection['rules']));
+        setName((n) => n || r.name);
+        setNote(r.explanation || `${r.count} titles match.`);
+      },
+    });
   const set = (k: keyof RuleForm) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const titleIds = useMemo(() => parseList(ids), [ids]);
   const submit = () =>
@@ -65,6 +80,17 @@ function Editor({ existing, onClose }: { existing?: AdminCollection; onClose: ()
         </>
       }
     >
+      {!existing && aiOn && (
+        <div className="cl-ai">
+          <Field label="Describe it in a sentence" hint="The model turns it into the rules below, which you can still adjust. For example: 90s heist films we have not watched.">
+            <div className="cl-ai-row">
+              <input className="ad-input" value={ask} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (ask.trim() && !sentence.isPending) describe(); } }} maxLength={300} />
+              <button type="button" className="btn focusable" disabled={!ask.trim() || sentence.isPending} onClick={describe}>{sentence.isPending ? 'Thinking...' : 'Fill the rules'}</button>
+            </div>
+          </Field>
+          {note && <p className="ad-hint" role="status">{note}</p>}
+        </div>
+      )}
       <div className="cl-grid">
         <Field label="Name"><input className="ad-input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></Field>
         <Field label="Type">

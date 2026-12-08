@@ -4,6 +4,7 @@
 //! only it knows: whether a file's open index is cached, and how to build its stream URL.
 
 pub mod admin;
+pub mod ai;
 mod admin_queries;
 mod analysis;
 pub mod art;
@@ -112,11 +113,13 @@ pub struct ApiState {
     /// Live TV and DVR; the routes answer 404 without it.
     pub livetv: Option<Arc<tachyon_livetv::LiveTv>>,
     media: Arc<media::MediaState>,
+    /// The bring-your-own-LLM features; their routes answer 404 without it.
+    pub ai: Option<Arc<tachyon_ai::AiService>>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default() }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -133,6 +136,12 @@ impl ApiState {
     /// Plug in Live TV and the DVR (`/livetv/*`).
     pub fn with_livetv(mut self, tv: Arc<tachyon_livetv::LiveTv>) -> Self {
         self.livetv = Some(tv);
+        self
+    }
+
+    /// Plug in the AI features (`/ai/*`, `/admin/ai/*`, recaps, AI subtitle tracks).
+    pub fn with_ai(mut self, ai: Arc<tachyon_ai::AiService>) -> Self {
+        self.ai = Some(ai);
         self
     }
 
@@ -175,6 +184,7 @@ where
         .nest("/admin", admin::router())
         .merge(collections::router())
         .merge(lists::router())
+        .merge(ai::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
@@ -220,7 +230,7 @@ where
     Router::new().route("/hls/:session/:file", get(hls_file)).route("/subtitles/:session/:file", get(subtitle_file)).with_state(svc)
 }
 
-fn fetch_err(e: FetchError) -> ApiError {
+pub(crate) fn fetch_err(e: FetchError) -> ApiError {
     match e {
         FetchError::NotFound => ApiError::not_found("no such session or file"),
         FetchError::Unsupported(m) => ApiError::bad_request(&m),
@@ -349,7 +359,7 @@ async fn me(State(state): State<ApiState>, a: Authed) -> Result<Json<LoginRespon
 
 // ---- browsing ---------------------------------------------------------------------------
 
-fn parse_id(s: &str) -> Result<TitleId, ApiError> {
+pub(crate) fn parse_id(s: &str) -> Result<TitleId, ApiError> {
     s.parse().map(TitleId).map_err(|_| ApiError::not_found("no such title"))
 }
 
@@ -461,7 +471,8 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     let id = parse_id(&id)?;
     let target = state.qa(&a).await?.playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());
-    let play = state.q().play_session(target, a.profile, &a.token, &session_id, req).await?;
+    let mut play = state.q().play_session(target, a.profile, &a.token, &session_id, req).await?;
+    ai::add_tracks(&state, a.profile, &session_id, &mut play).await;
     let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
     state.hooks.on_play(target.0, upcoming);
     let meta = admin::session_started(&state, &a, &ci, &session_id, target.0, &play).await;
@@ -474,7 +485,7 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     Ok(Json(play))
 }
 
-fn session_for(state: &ApiState, a: &Authed, id: &str) -> Result<Session, ApiError> {
+pub(crate) fn session_for(state: &ApiState, a: &Authed, id: &str) -> Result<Session, ApiError> {
     let mut sessions = state.sessions.lock().expect("sessions lock");
     let s = sessions.get_mut(id).ok_or_else(|| ApiError::not_found("no such session"))?;
     if s.profile != a.profile {

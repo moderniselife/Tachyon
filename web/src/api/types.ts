@@ -127,6 +127,10 @@ export interface PlaySubtitle {
   external: boolean;
   forced: boolean;
   default: boolean;
+  /** Made by the server's configured LLM / speech-to-text rather than read from a file. */
+  generated?: 'ai-transcription' | 'ai-translation';
+  /** For generated tracks: `pending` (made when first loaded) or `ready` (cached). */
+  state?: 'pending' | 'ready';
 }
 
 export interface PlaySession {

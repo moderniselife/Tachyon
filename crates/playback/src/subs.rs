@@ -11,7 +11,8 @@ pub struct SidecarName {
 
 const EXTS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
 
-const LANGS: &[(&str, &str, &str)] = &[
+/// (ISO 639-1, ISO 639-2/B, English name) of the languages Tachyon knows by name.
+pub const LANGS: &[(&str, &str, &str)] = &[
     ("en", "eng", "English"), ("es", "spa", "Spanish"), ("fr", "fre", "French"), ("de", "ger", "German"), ("it", "ita", "Italian"),
     ("pt", "por", "Portuguese"), ("ja", "jpn", "Japanese"), ("ko", "kor", "Korean"), ("zh", "chi", "Chinese"), ("ru", "rus", "Russian"),
     ("nl", "dut", "Dutch"), ("sv", "swe", "Swedish"), ("pl", "pol", "Polish"), ("tr", "tur", "Turkish"), ("ar", "ara", "Arabic"),
@@ -19,6 +20,12 @@ const LANGS: &[(&str, &str, &str)] = &[
     ("el", "gre", "Greek"), ("he", "heb", "Hebrew"), ("hu", "hun", "Hungarian"), ("id", "ind", "Indonesian"), ("th", "tha", "Thai"),
     ("uk", "ukr", "Ukrainian"), ("vi", "vie", "Vietnamese"),
 ];
+
+/// A token naming a language (any code or its English name) → `(two, three, name)`.
+pub fn language_info(token: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let three = language_code(token)?;
+    LANGS.iter().find(|(_, t, _)| *t == three).copied()
+}
 
 /// A token naming a language → its three-letter code.
 pub fn language_code(token: &str) -> Option<String> {

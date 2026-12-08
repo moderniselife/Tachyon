@@ -16,6 +16,7 @@ mod indexer;
 mod livetv;
 mod metadata_cli;
 mod media_job;
+mod nats;
 mod playback;
 mod logging;
 mod readahead;
@@ -92,6 +93,9 @@ struct Config {
     /// Hours between full re-syncs of every source (0 = off).
     #[serde(default = "default_reconcile_hours")]
     reconcile_hours: f64,
+    /// Optional NATS JetStream intake for file events (`[nats]`).
+    #[serde(default)]
+    nats: Option<nats::NatsConfig>,
     /// Artwork cache (originals and resized variants); default `<cache_dir>/art`.
     #[serde(default)]
     art_dir: Option<PathBuf>,
@@ -932,12 +936,11 @@ async fn main() -> anyhow::Result<()> {
                     admin.tasks.clone(),
                     admin.reconcile_now.clone(),
                 );
-                extra = extra.merge(events::routes(events::Events {
-                    ingester,
-                    indexer: indexer.clone(),
-                    key: cfg.ingest_key.clone(),
-                    map: Arc::new(cfg.path_map.clone()),
-                }));
+                let evs = events::Events { ingester, indexer: indexer.clone(), key: cfg.ingest_key.clone(), map: Arc::new(cfg.path_map.clone()) };
+                if let Some(n) = cfg.nats.clone() {
+                    nats::spawn(n, evs.clone());
+                }
+                extra = extra.merge(events::routes(evs));
                 let ix = indexer.clone();
                 extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));

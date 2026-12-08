@@ -65,6 +65,13 @@ async fn post_events(
     let raw = match body {
         Body::Wrapped { events } | Body::List(events) => events,
     };
+    let (stats, unmapped) = apply(&ev, raw).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "stats": format!("{stats:?}"), "unmapped": unmapped })))
+}
+
+/// Maps, ingests and queues indexing for a batch of events (from the webhook or NATS). Returns
+/// the ingest stats and how many events matched no `path_map` entry.
+pub async fn apply(ev: &Events, raw: Vec<FileEvent>) -> Result<(tachyon_ingest::IngestStats, usize), tachyon_ingest::IngestError> {
     let mut events = Vec::with_capacity(raw.len());
     let mut unmapped = 0;
     for mut e in raw {
@@ -84,8 +91,7 @@ async fn post_events(
     }
     let added: Vec<(String, String)> =
         events.iter().filter(|e| e.kind != FileEventKind::Removed).map(|e| (e.source.clone(), e.path.clone())).collect();
-    let stats = ev.ingester.ingest_events(events).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    // New files are likely to be watched soon: index them ahead of the back catalogue.
+    let stats = ev.ingester.ingest_events(events).await?;
     for (source, path) in added {
         let id: Option<i64> = sqlx::query_scalar(
             "SELECT f.id FROM files f JOIN sources s ON s.id = f.source_id WHERE s.name = $1 AND f.path = $2 AND f.state = 'available'",
@@ -100,7 +106,7 @@ async fn post_events(
             ev.indexer.push(Priority::New, id, &source, &path);
         }
     }
-    Ok(Json(serde_json::json!({ "stats": format!("{stats:?}"), "unmapped": unmapped })))
+    Ok((stats, unmapped))
 }
 
 pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {

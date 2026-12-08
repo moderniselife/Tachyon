@@ -15,7 +15,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Client API v1, auth, profiles, first-run setup; LAN serving with token-gated streams
 - ✅ Web app from the approved design (home, libraries, title pages, search, player, TV mode)
 - ✅ SchroDrive file events → Tachyon within seconds (SchroDrive v0.14.7 webhook, path_map)
-- ⬜ NATS JetStream event bus (`tachyon.files.<source>`), durable replay
+- ✅ NATS JetStream event intake (`[nats]` config, `tachyon.files.<source>`, durable pull consumer, replay after downtime, same path_map as the webhook); ⬜ tested against a live NATS server
 - ✅ Scheduled re-sync of every source (reconcile_hours), paced so it waits while streams need the source, and a folder that can't be listed only protects its own files (the rest of the source is still cleaned up). Skipping unchanged folders by change time is left out on purpose: a WebDAV folder's time doesn't change when something deeper changes, so live changes come from SchroDrive's events instead
 - ✅ Merge duplicates: every copy is a version under one item (quality score, label, edition; `fileId` on play; one Jellyfin MediaSource per version); ⬜ version picker in the native clients
 - ⬜ Unsure matches go to a review queue (fix-match UI)

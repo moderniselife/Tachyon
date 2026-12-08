@@ -85,3 +85,13 @@ name = "media"
 kind = "local"
 root = "/mnt/media"
 max_connections = 16
+
+# Optional: take file events from NATS JetStream as well as POST /api/v1/events. Publish JSON
+# events ({"kind": "added", "path": "...", "size": 123}) on tachyon.files.<source>; events sent
+# while Tachyon is down are replayed when it starts.
+# [nats]
+# url = "nats://127.0.0.1:4222"
+# stream = "TACHYON"            # created when missing (subjects tachyon.files.>)
+# consumer = "tachyon-ingest"   # durable
+# max_age_days = 7
+# creds = "/etc/tachyon/nats.creds"

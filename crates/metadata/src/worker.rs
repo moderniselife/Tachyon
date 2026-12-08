@@ -86,9 +86,18 @@ pub async fn run_forever(e: Enricher, pool: PgPool, progress: Arc<Progress>, cfg
         if let Err(err) = progress.refresh(&pool).await {
             tracing::warn!("metadata progress: {err}");
         }
-        if n == 0 {
+        // People, ratings, logos and anime numbering: after titles, in small steps.
+        let extra = match e.run_extras(cfg.batch).await {
+            Ok(x) => x,
+            Err(err) => {
+                tracing::warn!("metadata extras: {err}");
+                0
+            }
+        };
+        if n == 0 && extra == 0 {
             // Retry failures after the idle pause.
             failed.clear();
+            e.reset_failures();
             tokio::time::sleep(cfg.idle_pause).await;
         } else {
             tokio::time::sleep(cfg.busy_pause).await;

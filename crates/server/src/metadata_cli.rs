@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use tachyon_catalog::Catalog;
-use tachyon_metadata::{ArtStore, Enricher, ImportOptions, Outcome, PlexClient, PlexImporter, TmdbClient};
+use tachyon_metadata::{ArtStore, ImportOptions, Outcome, PlexClient, PlexImporter};
 
 use crate::{Config, MetadataCmd};
 
@@ -46,8 +46,7 @@ async fn plex_import(catalog: Catalog, cfg: &Config, art: ArtStore, profile: Opt
 }
 
 async fn refresh(catalog: Catalog, cfg: &Config, art: ArtStore, title: Option<i64>, all: bool) -> anyhow::Result<()> {
-    let key = cfg.tmdb_api_key.as_deref().ok_or_else(|| anyhow::anyhow!("set tmdb_api_key in the config"))?;
-    let enricher = Enricher::new(catalog.pool().clone(), TmdbClient::new(key, None, None)?, art);
+    let enricher = cfg.metadata().enricher(catalog.pool().clone(), art)?.ok_or_else(|| anyhow::anyhow!("set tmdb_api_key in the config"))?;
     let ids: Vec<i64> = match (title, all) {
         (Some(id), _) => vec![enricher.root_of(id).await?.ok_or_else(|| anyhow::anyhow!("no movie or show for title {id}"))?],
         (None, true) => sqlx::query_scalar("SELECT id FROM titles WHERE kind IN ('movie', 'show') ORDER BY added_at DESC, id DESC").fetch_all(catalog.pool()).await?,

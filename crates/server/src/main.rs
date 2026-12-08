@@ -112,6 +112,20 @@ struct Config {
     /// Enables TMDB enrichment (and the background worker with `database_url`).
     #[serde(default)]
     tmdb_api_key: Option<String>,
+    /// Optional metadata sources, each off without its key or switch: `omdb_api_key` (IMDb,
+    /// Rotten Tomatoes, Metacritic ratings), `fanart_api_key` (logos, clear art, banners),
+    /// `anilist` (anime titles and absolute numbering). `metadata_language` (default `en-US`) and
+    /// `metadata_country` (age ratings; default AU, then US) shape what TMDB returns.
+    #[serde(default)]
+    omdb_api_key: Option<String>,
+    #[serde(default)]
+    fanart_api_key: Option<String>,
+    #[serde(default)]
+    metadata_language: Option<String>,
+    #[serde(default)]
+    metadata_country: Option<String>,
+    #[serde(default)]
+    anilist: bool,
     /// ffmpeg playback: `ffmpeg_path`, `ffprobe_path`, `transcode_dir`, `hwaccel`,
     /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
     #[serde(flatten)]
@@ -183,6 +197,19 @@ fn default_reconcile_hours() -> f64 {
 
 
 impl Config {
+    /// The metadata settings the worker and `tachyon metadata` use.
+    fn metadata(&self) -> tachyon_metadata::MetadataConfig {
+        tachyon_metadata::MetadataConfig {
+            tmdb_api_key: self.tmdb_api_key.clone(),
+            omdb_api_key: self.omdb_api_key.clone(),
+            fanart_api_key: self.fanart_api_key.clone(),
+            metadata_language: self.metadata_language.clone(),
+            metadata_country: self.metadata_country.clone(),
+            anilist: self.anilist,
+            ..Default::default()
+        }
+    }
+
     fn trickplay_dir(&self) -> PathBuf {
         self.trickplay_dir.clone().unwrap_or_else(|| self.cache_dir.join("trickplay"))
     }
@@ -1011,9 +1038,7 @@ async fn main() -> anyhow::Result<()> {
                 extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
                 let art = tachyon_metadata::ArtStore::new(cfg.art_dir())?;
-                if let Some(key) = cfg.tmdb_api_key.as_deref() {
-                    let tmdb = tachyon_metadata::TmdbClient::new(key, None, None)?;
-                    let enricher = tachyon_metadata::Enricher::new(catalog.pool().clone(), tmdb, art.clone());
+                if let Some(enricher) = cfg.metadata().enricher(catalog.pool().clone(), art.clone())? {
                     let progress = hooks.metadata_progress();
                     tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
                     tracing::info!("TMDB metadata worker enabled");

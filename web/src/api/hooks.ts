@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { CollectionSummary, EpisodeCard, HomeData, Library, LibraryFilter, LibrarySort, Marks, Page, PlayQueue, PlaylistDetail, PlaylistSummary, ServerStatus, TitleCard, TitleDetail } from './types';
+import type { CollectionSummary, EpisodeCard, HomeData, Library, LibraryFilter, LibrarySort, Marks, Page, PlayQueue, PlaylistDetail, PersonDetail, PlaylistSummary, ServerStatus, TitleCard, TitleDetail } from './types';
 
 export const keys = {
   home: ['home'] as const,
@@ -16,6 +16,8 @@ export const useHome = () => useQuery({ queryKey: keys.home, queryFn: ({ signal 
 export const useLibraries = () => useQuery({ queryKey: keys.libraries, queryFn: ({ signal }) => api.get<Library[]>('/libraries', undefined, signal), staleTime: 60_000 });
 export const useStatus = () => useQuery({ queryKey: keys.status, queryFn: ({ signal }) => api.get<ServerStatus>('/status', undefined, signal), staleTime: 30_000 });
 export const useTitle = (id: string) => useQuery({ queryKey: keys.title(id), queryFn: ({ signal }) => api.get<TitleDetail>(`/titles/${id}`, undefined, signal) });
+
+export const usePerson = (id: string) => useQuery({ queryKey: ['person', id], queryFn: ({ signal }) => api.get<PersonDetail>(`/people/${id}`, undefined, signal) });
 
 export function useChildren<T extends TitleCard = EpisodeCard>(id: string | undefined) {
   return useQuery({

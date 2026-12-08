@@ -1,18 +1,272 @@
-{"id":603,"title":"The Matrix","overview":"Set in the 22nd century, The Matrix tells the story of a computer hacker who joins a group of underground insurgents.","tagline":"Welcome to the Real World.","status":"Released","release_date":"1999-03-30","runtime":136,"vote_average":8.2,
- "imdb_id":"tt0133093","poster_path":"/en_poster.jpg","backdrop_path":"/backdrop.jpg",
- "genres":[{"id":28,"name":"Action"},{"id":878,"name":"Science Fiction"}],
- "production_companies":[{"id":79,"name":"Village Roadshow Pictures"}],
- "credits":{"cast":[
-   {"name":"Laurence Fishburne","character":"Morpheus","order":1,"profile_path":"/lf.jpg"},
-   {"name":"Keanu Reeves","character":"Thomas A. Anderson / Neo","order":0,"profile_path":"/kr.jpg"}]},
- "release_dates":{"results":[
-   {"iso_3166_1":"DE","release_dates":[{"certification":"16"}]},
-   {"iso_3166_1":"US","release_dates":[{"certification":""},{"certification":"R"}]}]},
- "images":{
-   "posters":[{"file_path":"/fr_poster.jpg","iso_639_1":"fr","vote_average":9.9,"width":2000},
-              {"file_path":"/en_poster.jpg","iso_639_1":"en","vote_average":5.5,"width":2000},
-              {"file_path":"/neutral_poster.jpg","iso_639_1":null,"vote_average":3.0,"width":1000}],
-   "backdrops":[{"file_path":"/backdrop.jpg","iso_639_1":null,"vote_average":5.1,"width":1920}],
-   "logos":[{"file_path":"/logo_en.png","iso_639_1":"en","vote_average":4.0,"width":500},
-            {"file_path":"/logo_ja.png","iso_639_1":"ja","vote_average":8.0,"width":500}]},
- "external_ids":{"imdb_id":"tt0133093"}}
+{
+ "id": 603,
+ "title": "The Matrix",
+ "overview": "Set in the 22nd century, The Matrix tells the story of a computer hacker who joins a group of underground insurgents.",
+ "tagline": "Welcome to the Real World.",
+ "status": "Released",
+ "release_date": "1999-03-30",
+ "runtime": 136,
+ "vote_average": 8.2,
+ "imdb_id": "tt0133093",
+ "poster_path": "/en_poster.jpg",
+ "backdrop_path": "/backdrop.jpg",
+ "genres": [
+  {
+   "id": 28,
+   "name": "Action"
+  },
+  {
+   "id": 878,
+   "name": "Science Fiction"
+  }
+ ],
+ "production_companies": [
+  {
+   "id": 79,
+   "name": "Village Roadshow Pictures"
+  }
+ ],
+ "credits": {
+  "cast": [
+   {
+    "name": "Laurence Fishburne",
+    "character": "Morpheus",
+    "order": 1,
+    "profile_path": "/lf.jpg",
+    "id": 2975
+   },
+   {
+    "name": "Keanu Reeves",
+    "character": "Thomas A. Anderson / Neo",
+    "order": 0,
+    "profile_path": "/kr.jpg",
+    "id": 6384
+   }
+  ],
+  "crew": [
+   {
+    "id": 9340,
+    "name": "Lana Wachowski",
+    "job": "Director",
+    "department": "Directing",
+    "profile_path": "/lw.jpg"
+   },
+   {
+    "id": 9340,
+    "name": "Lana Wachowski",
+    "job": "Writer",
+    "department": "Writing",
+    "profile_path": "/lw.jpg"
+   },
+   {
+    "id": 9341,
+    "name": "Lilly Wachowski",
+    "job": "Director",
+    "department": "Directing"
+   },
+   {
+    "id": 9341,
+    "name": "Lilly Wachowski",
+    "job": "Writer",
+    "department": "Writing"
+   },
+   {
+    "id": 1000,
+    "name": "Bill Pope",
+    "job": "Director of Photography",
+    "department": "Camera"
+   }
+  ]
+ },
+ "release_dates": {
+  "results": [
+   {
+    "iso_3166_1": "DE",
+    "release_dates": [
+     {
+      "certification": "16"
+     }
+    ]
+   },
+   {
+    "iso_3166_1": "US",
+    "release_dates": [
+     {
+      "certification": ""
+     },
+     {
+      "certification": "R"
+     }
+    ]
+   },
+   {
+    "iso_3166_1": "AU",
+    "release_dates": [
+     {
+      "certification": "MA15+"
+     }
+    ]
+   }
+  ]
+ },
+ "images": {
+  "posters": [
+   {
+    "file_path": "/fr_poster.jpg",
+    "iso_639_1": "fr",
+    "vote_average": 9.9,
+    "width": 2000
+   },
+   {
+    "file_path": "/en_poster.jpg",
+    "iso_639_1": "en",
+    "vote_average": 5.5,
+    "width": 2000
+   },
+   {
+    "file_path": "/neutral_poster.jpg",
+    "iso_639_1": null,
+    "vote_average": 3.0,
+    "width": 1000
+   }
+  ],
+  "backdrops": [
+   {
+    "file_path": "/backdrop.jpg",
+    "iso_639_1": null,
+    "vote_average": 5.1,
+    "width": 1920
+   }
+  ],
+  "logos": [
+   {
+    "file_path": "/logo_en.png",
+    "iso_639_1": "en",
+    "vote_average": 4.0,
+    "width": 500
+   },
+   {
+    "file_path": "/logo_ja.png",
+    "iso_639_1": "ja",
+    "vote_average": 8.0,
+    "width": 500
+   }
+  ]
+ },
+ "external_ids": {
+  "imdb_id": "tt0133093"
+ },
+ "original_title": "The Matrix",
+ "original_language": "en",
+ "belongs_to_collection": {
+  "id": 2344,
+  "name": "The Matrix Collection",
+  "poster_path": "/coll_poster.jpg",
+  "backdrop_path": "/coll_back.jpg"
+ },
+ "keywords": {
+  "keywords": [
+   {
+    "id": 310,
+    "name": "artificial intelligence (a.i.)"
+   },
+   {
+    "id": 1721,
+    "name": "cyberpunk"
+   },
+   {
+    "id": 4563,
+    "name": "dystopia"
+   }
+  ]
+ },
+ "videos": {
+  "results": [
+   {
+    "key": "vKQi3bBA1y8",
+    "name": "Official Trailer",
+    "site": "YouTube",
+    "type": "Trailer",
+    "official": true,
+    "iso_639_1": "en"
+   },
+   {
+    "key": "teaser12345",
+    "name": "Teaser",
+    "site": "YouTube",
+    "type": "Teaser",
+    "official": false,
+    "iso_639_1": "en"
+   },
+   {
+    "key": "vimeo123456",
+    "name": "On Vimeo",
+    "site": "Vimeo",
+    "type": "Trailer",
+    "official": true,
+    "iso_639_1": "en"
+   },
+   {
+    "key": "bad key!",
+    "name": "Bad",
+    "site": "YouTube",
+    "type": "Trailer",
+    "official": true,
+    "iso_639_1": "en"
+   },
+   {
+    "key": "featur12345",
+    "name": "Featurette",
+    "site": "YouTube",
+    "type": "Featurette",
+    "official": true,
+    "iso_639_1": "en"
+   }
+  ]
+ },
+ "recommendations": {
+  "results": [
+   {
+    "id": 604
+   },
+   {
+    "id": 605
+   },
+   {
+    "id": 9999
+   }
+  ]
+ },
+ "similar": {
+  "results": [
+   {
+    "id": 604
+   },
+   {
+    "id": 28
+   }
+  ]
+ },
+ "translations": {
+  "translations": [
+   {
+    "iso_639_1": "de",
+    "iso_3166_1": "DE",
+    "data": {
+     "title": "Matrix",
+     "overview": "Der Hacker Neo entdeckt die Wahrheit.",
+     "tagline": "Willkommen in der Wirklichkeit."
+    }
+   },
+   {
+    "iso_639_1": "fr",
+    "iso_3166_1": "FR",
+    "data": {
+     "title": "Matrix",
+     "overview": "",
+     "tagline": ""
+    }
+   }
+  ]
+ }
+}

@@ -22,6 +22,7 @@ pub mod logbuf;
 pub mod lyrics;
 mod requests;
 mod opensubs;
+mod people;
 mod queries;
 pub mod parental;
 pub use queries::probed_to_info;
@@ -217,6 +218,7 @@ where
         .merge(ai::router())
         .merge(requests::router())
         .merge(opensubs::router())
+        .merge(people::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
@@ -464,7 +466,21 @@ struct SearchQuery {
 
 async fn search(State(state): State<ApiState>, a: Authed, Query(sq): Query<SearchQuery>) -> Result<Json<serde_json::Value>, ApiError> {
     let hits = state.catalog.search(&sq.q, 40).await?;
-    let ids: Vec<i64> = hits.iter().map(|h| h.title.id.0).collect();
+    let mut ids: Vec<i64> = hits.iter().map(|h| h.title.id.0).collect();
+    // A keyword chip on a title page searches for that keyword: titles carrying it match too.
+    let kw: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM titles WHERE kind IN ('movie', 'show') AND (metadata->'keywords' @> to_jsonb($1::text) OR metadata->'keywords' @> to_jsonb(lower($1::text)))
+         ORDER BY added_at DESC, id DESC LIMIT 40",
+    )
+    .bind(sq.q.trim())
+    .fetch_all(state.catalog.pool())
+    .await?;
+    for k in kw {
+        if !ids.contains(&k) {
+            ids.push(k);
+        }
+    }
+    ids.truncate(60);
     let q = state.qa(&a).await?;
     let ids = q.visible(ids).await?;
     let items = q.cards(&ids, a.profile).await?;

@@ -523,6 +523,12 @@ impl Q<'_> {
         Ok(pick_next(&eps).map(TitleId))
     }
 
+    /// The clear logo of a title (fanart.tv's, else TMDB's), if it has one.
+    async fn logo_of(&self, id: &str) -> Option<String> {
+        let id: i64 = id.parse().ok()?;
+        sqlx::query_scalar("SELECT coalesce(nullif(metadata->>'clearlogo', ''), nullif(metadata->>'logo', '')) FROM titles WHERE id = $1").bind(id).fetch_optional(self.pool).await.ok().flatten().flatten()
+    }
+
     pub async fn detail(&self, id: TitleId, profile: ProfileId) -> Result<TitleDetail, ApiError> {
         self.check_title(id).await?;
         let rows = self.rows(&[id.0], profile).await?;
@@ -587,7 +593,21 @@ impl Q<'_> {
         } else {
             Vec::new()
         };
+        let x = self.detail_extras(id.0, r.kind.as_str(), meta, profile).await?;
         Ok(TitleDetail {
+            cast: x.cast,
+            crew: x.crew,
+            keywords: x.keywords,
+            trailers: x.trailers,
+            ratings: x.ratings,
+            collection: x.collection,
+            more_like_this: x.more_like_this,
+            logo: x.logo,
+            clear_art: x.clearart,
+            banner: x.banner,
+            certifications: x.certifications,
+            original_title: x.original_title,
+            localized_title: x.localized_title,
             versions,
             in_watchlist,
             favorite,
@@ -665,14 +685,19 @@ impl Q<'_> {
         let hero = match continue_items.first() {
             Some(Card::Episode(e)) => {
                 let show = self.title_cards(&[e.show_id.parse().unwrap_or(0)], profile).await?.into_iter().next();
+                let logo = match &show {
+                    Some(c) => self.logo_of(&c.id).await,
+                    None => None,
+                };
                 show.map(|card| Hero {
+                    logo,
                     label: if card.badge == Some(Badge::NewEpisode) { "New episode".into() } else { "Continue watching".into() },
                     overview: None,
                     next: Some((**e).clone()),
                     card,
                 })
             }
-            Some(Card::Title(t)) => Some(Hero { card: t.clone(), overview: None, label: "Continue watching".into(), next: None }),
+            Some(Card::Title(t)) => Some(Hero { logo: self.logo_of(&t.id).await, card: t.clone(), overview: None, label: "Continue watching".into(), next: None }),
             None => None,
         };
 
@@ -704,7 +729,7 @@ impl Q<'_> {
             (Some(h), _) => Some(h),
             (None, Some(id)) => {
                 let d = self.detail(TitleId(id), profile).await?;
-                Some(Hero { label: "Recently added".into(), overview: d.overview, next: d.next, card: d.card })
+                Some(Hero { label: "Recently added".into(), overview: d.overview, next: d.next, logo: d.logo, card: d.card })
             }
             (None, None) => None,
         };

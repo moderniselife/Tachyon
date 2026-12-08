@@ -80,8 +80,15 @@ sources = []                            # add them in the web app, or [[sources]
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `tmdb_api_key` | none | Enables TMDB enrichment and its background worker. A key entered in the first-run setup is used when this is not set. |
+| `metadata_language` | `en-US` | Language of titles, overviews, trailers and artwork from TMDB (`de`, `fr-CA`, ...). Missing translations fall back to English. |
+| `metadata_country` | `AU` | Country whose age rating is shown first. Order: this country, then AU, then US, then any. |
+| `omdb_api_key` | none | Turns on IMDb, Rotten Tomatoes and Metacritic ratings on title pages (free key from omdbapi.com; the free tier allows 1000 requests a day, and Tachyon backs off for hours when it is used up). Needs `tmdb_api_key`, which supplies the IMDb ids. |
+| `fanart_api_key` | none | Turns on fanart.tv clear logos, clear art and banners (the logo replaces the title text on the home hero and title page). |
+| `anilist` | `false` | Turns on AniList lookups for anime shows (no key): romaji and English titles, and absolute episode numbers. |
 | `plex_url`, `plex_token` | none | The Plex server to migrate from (`tachyon metadata plex-import`). |
 | `plex_path_rules` | `[]` | `[[plex_path_rules]]` with `plex_prefix`, `source`, optional `strip` and `add`: how Plex file paths map to Tachyon paths. |
+
+With a TMDB key, titles also get cast and crew (with people pages), keywords, trailers, recommendations and TMDB collections (a Tachyon collection is made for each collection with two or more films, and the films you lack are listed on it). Titles enriched by an older version are fetched once more. OMDb, fanart.tv and AniList run in the same background worker, politely rate limited, with answers cached for days; none of them is ever on a playback path.
 
 ## Music, photos and books
 

@@ -95,3 +95,20 @@ max_connections = 16
 # consumer = "tachyon-ingest"   # durable
 # max_age_days = 7
 # creds = "/etc/tachyon/nats.creds"
+
+# ---- Metadata (all optional) ------------------------------------------------------------
+# TMDB: artwork, descriptions, cast and crew with people pages, keywords, trailers,
+# recommendations, collections. A key entered in the web setup is used when this is unset.
+# tmdb_api_key = "..."          # a v3 key or a v4 read token
+
+# Language of titles/overviews/artwork (TMDB codes, e.g. "en-US", "de", "fr-CA"). Default "en-US".
+# metadata_language = "en-US"
+# Country whose age rating is shown first (then AU, then US). Default "AU".
+# metadata_country = "AU"
+
+# OMDb (omdbapi.com, free key): IMDb, Rotten Tomatoes and Metacritic ratings. Off without a key.
+# omdb_api_key = "..."
+# fanart.tv personal key: clear logos, clear art, banners. Off without a key.
+# fanart_api_key = "..."
+# AniList (no key): anime romaji/English titles and absolute episode numbers. Default false.
+# anilist = true

@@ -1,10 +1,14 @@
 //! Metadata for the Tachyon catalog: the artwork store, the Plex migration importer and the TMDB
 //! provider. See the crate README.
 
+pub mod anilist;
 pub mod art;
 pub mod config;
+pub mod deepen;
 pub mod enrich;
+pub mod fanart;
 pub mod media_tagger;
+pub mod omdb;
 pub mod palette;
 pub mod plex;
 pub mod plex_import;

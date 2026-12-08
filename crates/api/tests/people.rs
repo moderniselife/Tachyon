@@ -1,0 +1,282 @@
+//! People, credits, TMDB collections, keywords, trailers and more-like-this on the v1 routes, against a real
+//! Postgres (`TACHYON_TEST_DATABASE_URL`; skipped with a note when unset or unreachable).
+
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
+use tachyon_catalog::*;
+use tower::ServiceExt;
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+
+struct Hooks;
+impl MediaHooks for Hooks {
+    fn is_ready(&self, _source: &str, _path: &str) -> bool {
+        false
+    }
+}
+
+struct T {
+    app: Router,
+    cat: Catalog,
+    admin: sqlx::PgPool,
+    name: String,
+    token: String,
+}
+
+impl T {
+    async fn new() -> Option<Self> {
+        let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
+            Ok(u) if !u.is_empty() => u,
+            _ => {
+                eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+                return None;
+            }
+        };
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("SKIP: {e}");
+                return None;
+            }
+        };
+        let name = format!("tachyon_people_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
+        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let cat = Catalog::from_pool(pool);
+        cat.migrate().await.unwrap();
+        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks));
+        let mut t = Self { app: Router::new().nest("/api/v1", router(state)), cat, admin, name, token: String::new() };
+        let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+        t.token = v["token"].as_str().unwrap().to_owned();
+        Some(t)
+    }
+
+    async fn finish(self) {
+        self.cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        if !self.token.is_empty() {
+            req = req.header("authorization", format!("Bearer {}", self.token));
+        }
+        let req = match body {
+            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) })
+    }
+}
+
+
+async fn movie(t: &T, lib: LibraryId, name: &str, year: i32, tmdb: i64, meta: Value) -> TitleId {
+    let c = &t.cat;
+    let id = c.upsert_movie(&NewTitle { library_id: Some(lib), year: Some(year), tmdb_id: Some(tmdb), ..NewTitle::new(name) }).await.unwrap();
+    let src = c.upsert_source("s", SourceKind::Local, &json!({})).await.unwrap();
+    let f = c.upsert_file(src, &format!("m/{name}.mkv"), 1000, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f, id).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb WHERE id = $1").bind(id.0).bind(meta).execute(c.pool()).await.unwrap();
+    id
+}
+
+async fn person(t: &T, tmdb: i64, name: &str, extra: Value) -> i64 {
+    let id: i64 = sqlx::query_scalar("INSERT INTO people (tmdb_id, name, photo) VALUES ($1, $2, 'https://img.example/p.jpg') RETURNING id").bind(tmdb).bind(name).fetch_one(t.cat.pool()).await.unwrap();
+    if let Some(f) = extra.get("filmography") {
+        sqlx::query("UPDATE people SET filmography = $2, biography = 'Bio.', birthday = '1964-09-02', detail_at = now() WHERE id = $1").bind(id).bind(f).execute(t.cat.pool()).await.unwrap();
+    }
+    id
+}
+
+async fn credit(t: &T, title: TitleId, person: i64, role: &str, character: Option<&str>, job: Option<&str>, pos: i32) {
+    sqlx::query("INSERT INTO credits (title_id, person_id, role, character, job, position) VALUES ($1, $2, $3, $4, $5, $6)")
+        .bind(title.0)
+        .bind(person)
+        .bind(role)
+        .bind(character)
+        .bind(job)
+        .bind(pos)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+}
+
+struct Seed {
+    matrix: TitleId,
+    reloaded: TitleId,
+    keanu: i64,
+    lana: i64,
+    collection: i64,
+}
+
+async fn seed(t: &T) -> Seed {
+    let c = &t.cat;
+    let lib = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+    let matrix = movie(
+        t,
+        lib,
+        "The Matrix",
+        1999,
+        603,
+        json!({"keywords": ["cyberpunk", "dystopia"], "videos": [{"key": "vKQi3bBA1y8", "name": "Official Trailer", "type": "Trailer"}],
+               "recommendations": [9999, 604], "similar": [604], "collection": {"id": 2344, "name": "The Matrix Collection"},
+               "ratings": {"imdb": 8.7, "imdbVotes": 2100000, "rottenTomatoes": 83, "metacritic": 73},
+               "certifications": {"AU": "MA15+", "US": "R"}, "clearlogo": "/api/v1/art/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "originalTitle": "The Matrix",
+               "cast": [{"name": "Old Format", "character": "X"}]}),
+    )
+    .await;
+    let reloaded = movie(t, lib, "The Matrix Reloaded", 2003, 604, json!({"keywords": ["cyberpunk"], "collection": {"id": 2344, "name": "The Matrix Collection"}})).await;
+    let film = |tmdb: i64, kind: &str, title: &str, year: i32, dept: &str, character: Option<&str>, job: Option<&str>| {
+        json!({"tmdbId": tmdb, "kind": kind, "title": title, "year": year, "poster": null, "department": dept, "character": character, "job": job})
+    };
+    let keanu = person(
+        t,
+        6384,
+        "Keanu Reeves",
+        json!({"filmography": [
+            film(245891, "movie", "John Wick", 2014, "cast", Some("John Wick"), None),
+            film(604, "movie", "The Matrix Reloaded", 2003, "cast", Some("Neo"), None),
+            film(603, "movie", "The Matrix", 1999, "cast", Some("Neo"), None),
+            film(1234, "movie", "Producer Credit", 1986, "crew", None, Some("Producer"))]}),
+    )
+    .await;
+    let lana = person(t, 9340, "Lana Wachowski", json!({})).await;
+    credit(t, matrix, keanu, "cast", Some("Thomas A. Anderson / Neo"), None, 0).await;
+    credit(t, matrix, lana, "director", None, Some("Director"), 0).await;
+    credit(t, matrix, lana, "writer", None, Some("Writer"), 1).await;
+    credit(t, reloaded, keanu, "cast", Some("Neo"), None, 0).await;
+    let coll: i64 = sqlx::query_scalar("INSERT INTO collections (name, kind, rules) VALUES ('The Matrix Collection', 'tmdb', '{\"tmdbCollection\": \"The Matrix Collection\", \"tmdbCollectionId\": 2344, \"kind\": \"movie\", \"sort\": \"year-asc\"}') RETURNING id")
+        .fetch_one(c.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO tmdb_collections (tmdb_id, name, parts, collection_id) VALUES (2344, 'The Matrix Collection',
+         '[{\"tmdbId\": 603, \"title\": \"The Matrix\", \"year\": 1999, \"releaseDate\": \"1999-03-30\"},
+           {\"tmdbId\": 604, \"title\": \"The Matrix Reloaded\", \"year\": 2003, \"releaseDate\": \"2003-05-15\"},
+           {\"tmdbId\": 624860, \"title\": \"The Matrix Resurrections\", \"year\": 2021, \"releaseDate\": \"2021-12-16\"},
+           {\"tmdbId\": 605, \"title\": \"The Matrix Revolutions\", \"year\": 2003, \"releaseDate\": \"2003-11-05\"}]', $1)",
+    )
+    .bind(coll)
+    .execute(c.pool())
+    .await
+    .unwrap();
+    Seed { matrix, reloaded, keanu, lana, collection: coll }
+}
+
+#[tokio::test]
+async fn title_detail_carries_people_trailers_keywords_ratings_and_more_like_this() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let (st, d) = t.call("GET", &format!("/titles/{}", s.matrix.0), None).await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    assert_eq!(d["cast"][0]["name"], "Keanu Reeves");
+    assert_eq!(d["cast"][0]["character"], "Thomas A. Anderson / Neo");
+    assert_eq!(d["cast"][0]["personId"], s.keanu.to_string());
+    assert_eq!(d["cast"][0]["photo"], "https://img.example/p.jpg");
+    let crew: Vec<(&str, &str)> = d["crew"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap(), c["job"].as_str().unwrap())).collect();
+    assert_eq!(crew, vec![("Lana Wachowski", "Director"), ("Lana Wachowski", "Writer")]);
+    assert_eq!(d["keywords"], json!(["cyberpunk", "dystopia"]));
+    assert_eq!(d["trailers"][0], json!({"key": "vKQi3bBA1y8", "name": "Official Trailer", "type": "Trailer"}));
+    assert_eq!(d["ratings"], json!({"imdb": 8.7, "imdbVotes": 2100000, "rottenTomatoes": 83, "metacritic": 73}));
+    assert_eq!(d["collection"], json!({"id": s.collection.to_string(), "name": "The Matrix Collection"}));
+    assert_eq!(d["certifications"]["AU"], "MA15+");
+    assert_eq!(d["logo"], "/api/v1/art/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    // Recommendations the library lacks (9999) are left out; the one it has is listed once.
+    let more: Vec<&str> = d["moreLikeThis"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(more, vec![s.reloaded.0.to_string()]);
+
+    // A title without any of it still answers, with empty lists.
+    let (st, d2) = t.call("GET", &format!("/titles/{}", s.reloaded.0), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(d2["cast"][0]["name"], "Keanu Reeves");
+    assert!(d2.get("ratings").is_none());
+    assert_eq!(d2["collection"]["name"], "The Matrix Collection");
+    assert_eq!(d2["moreLikeThis"], json!([]));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn old_style_cast_in_metadata_is_the_fallback() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    sqlx::query("DELETE FROM credits WHERE title_id = $1").bind(s.matrix.0).execute(t.cat.pool()).await.unwrap();
+    let (_, d) = t.call("GET", &format!("/titles/{}", s.matrix.0), None).await;
+    assert_eq!(d["cast"][0]["name"], "Old Format");
+    assert_eq!(d["cast"][0]["personId"], Value::Null);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn person_page_splits_the_filmography_by_library() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let (st, p) = t.call("GET", &format!("/people/{}", s.keanu), None).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["name"], "Keanu Reeves");
+    assert_eq!(p["biography"], "Bio.");
+    assert_eq!(p["birthday"], "1964-09-02");
+    let lib: Vec<(&str, &str)> = p["filmography"]["inLibrary"].as_array().unwrap().iter().map(|i| (i["title"].as_str().unwrap(), i["character"].as_str().unwrap())).collect();
+    assert_eq!(lib, vec![("The Matrix Reloaded", "Neo"), ("The Matrix", "Neo")]);
+    assert_eq!(p["filmography"]["inLibrary"][0]["card"]["id"], s.reloaded.0.to_string());
+    assert_eq!(p["filmography"]["inLibrary"][0]["titleId"], s.reloaded.0.to_string());
+    let not: Vec<&str> = p["filmography"]["notInLibrary"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+    assert_eq!(not, vec!["John Wick", "Producer Credit"]);
+    assert_eq!(p["filmography"]["notInLibrary"][0]["titleId"], Value::Null);
+
+    // A person whose own page has not been fetched still lists the library titles they are credited on.
+    let (_, l) = t.call("GET", &format!("/people/{}", s.lana), None).await;
+    let lib: Vec<(&str, &str)> = l["filmography"]["inLibrary"].as_array().unwrap().iter().map(|i| (i["title"].as_str().unwrap(), i["department"].as_str().unwrap())).collect();
+    assert_eq!(lib, vec![("The Matrix", "crew"), ("The Matrix", "crew")]);
+    assert_eq!(l["biography"], Value::Null);
+
+    assert_eq!(t.call("GET", "/people/999999", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.call("GET", "/people/abc", None).await.0, StatusCode::NOT_FOUND);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn tmdb_collection_lists_the_films_the_library_lacks() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let (st, c) = t.call("GET", &format!("/collections/{}", s.collection), None).await;
+    assert_eq!(st, StatusCode::OK, "{c}");
+    assert_eq!(c["kind"], "tmdb");
+    assert_eq!(c["count"], 2);
+    let missing: Vec<&str> = c["missing"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap()).collect();
+    assert_eq!(missing, vec!["The Matrix Revolutions", "The Matrix Resurrections"], "oldest first");
+    // The list view stays light.
+    let (_, all) = t.call("GET", "/collections", None).await;
+    assert!(all[0].get("missing").is_none());
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn keyword_chips_search_by_keyword_and_hero_shows_the_logo() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let (_, r) = t.call("GET", "/search?q=dystopia", None).await;
+    let ids: Vec<&str> = r["items"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec![s.matrix.0.to_string()]);
+    let (_, r) = t.call("GET", "/search?q=cyberpunk", None).await;
+    assert_eq!(r["items"].as_array().unwrap().len(), 2);
+
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"clearlogo\": \"/api/v1/art/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}'").execute(t.cat.pool()).await.unwrap();
+    let (st, h) = t.call("GET", "/home", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(h["hero"]["logo"], "/api/v1/art/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    t.finish().await;
+}

@@ -16,6 +16,7 @@ import Profiles from './pages/Profiles';
 import Recordings from './pages/Recordings';
 import Search from './pages/Search';
 import Settings from './pages/Settings';
+import Person from './pages/Person';
 import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
 import Requests from './pages/Requests';
@@ -49,6 +50,7 @@ export default function App() {
           <Route index element={<Home />} />
           <Route path="library/:id" element={<Library />} />
           <Route path="title/:id" element={<Title />} />
+          <Route path="people/:id" element={<Person />} />
           <Route path="album/:id" element={<AlbumPage />} />
           <Route path="artist/:id" element={<ArtistPage />} />
           <Route path="book/:id" element={<BookPage />} />

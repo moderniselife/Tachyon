@@ -1,0 +1,37 @@
+{
+ "id": 2344,
+ "name": "The Matrix Collection",
+ "overview": "A hacker discovers reality is a simulation.",
+ "poster_path": "/coll_poster.jpg",
+ "backdrop_path": "/coll_back.jpg",
+ "parts": [
+  {
+   "id": 603,
+   "title": "The Matrix",
+   "release_date": "1999-03-30",
+   "poster_path": "/en_poster.jpg",
+   "overview": "Neo wakes."
+  },
+  {
+   "id": 604,
+   "title": "The Matrix Reloaded",
+   "release_date": "2003-05-15",
+   "poster_path": "/reloaded.jpg",
+   "overview": "Zion."
+  },
+  {
+   "id": 605,
+   "title": "The Matrix Revolutions",
+   "release_date": "2003-11-05",
+   "poster_path": "/revs.jpg",
+   "overview": "The end."
+  },
+  {
+   "id": 624860,
+   "title": "The Matrix Resurrections",
+   "release_date": "2021-12-16",
+   "poster_path": null,
+   "overview": "Back."
+  }
+ ]
+}

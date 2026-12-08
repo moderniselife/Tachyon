@@ -37,7 +37,11 @@ export function Hero({ hero }: { hero: HeroT }) {
           <span>{hero.meta}</span>
           {next && (<><span aria-hidden="true">{'·'}</span><span>{next.positionMs ? 'Resume' : 'Up next'} {next.code}</span></>)}
         </div>
-        <h1 className="hero-title">{hero.title}</h1>
+        {hero.logo ? (
+          <h1 className="hero-title hero-title-logo"><img src={mediaUrl(hero.logo) ?? ''} alt={hero.title} /></h1>
+        ) : (
+          <h1 className="hero-title">{hero.title}</h1>
+        )}
         {hero.overview && <p className="hero-overview">{hero.overview}</p>}
         <div className="hero-actions">
           <PlayLink id={playId} className="btn btn-primary hero-play focusable">

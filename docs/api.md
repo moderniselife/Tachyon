@@ -66,6 +66,7 @@ interface EpisodeCard extends TitleCard {
 | `GET /libraries` | `Library[]` |
 | `GET /libraries/{id}/titles?filter=&sort=` | paged `TitleCard[]` |
 | `GET /titles/{id}` | `TitleDetail` |
+| `GET /people/{id}` | `PersonDetail`: a person's page ([People and deeper metadata](#people-and-deeper-metadata)). `404` for an unknown id. |
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
 | `GET /titles/{id}/next` | `EpisodeCard \| null`: resume or next unwatched |
 | `POST /titles/{id}/play` | `PlaySession`; optional body `PlayRequest` ([Playback](#playback-profiles-hls-and-subtitles)) |
@@ -140,6 +141,16 @@ interface TitleDetail extends TitleCard {
   userRating: number | null;     // this profile's 1..10
   rating: number | null;         // community rating (TMDB)
   versions: Version[];           // movies and episodes: every available copy, best first (see "Versions"); [] otherwise
+  // Deeper metadata (movies and shows; see "People and deeper metadata")
+  cast: Credit[]; crew: Credit[];
+  keywords: string[];
+  trailers: Trailer[];
+  ratings?: { imdb?: number; imdbVotes?: number; rottenTomatoes?: number; metacritic?: number };  // OMDb, when configured
+  collection?: { id: string; name: string };  // films: the Tachyon collection ("Part of the X collection")
+  moreLikeThis: TitleCard[];     // TMDB recommendations and similar titles that are in the library
+  logo?: string; clearArt?: string; banner?: string;  // fanart.tv, else TMDB's logo
+  certifications?: Record<string, string>;     // age rating per country, e.g. {"AU": "MA15+", "US": "R"}
+  originalTitle?: string; localizedTitle?: string;
 }
 
 interface PlaySession {
@@ -201,6 +212,42 @@ interface ServerStatus {
 }
 ```
 
+## People and deeper metadata
+
+With a TMDB key the metadata worker fetches, in one `append_to_response` call per title: credits, keywords, videos,
+recommendations, similar titles, translations, per-country certifications and the collection a film belongs to. Titles enriched
+by an older server are fetched once more to fill this in. Keywords, trailers (YouTube ids only), recommendation ids and
+certifications are kept in the title's metadata; credits go to the `people` and `credits` tables; collections to
+`tmdb_collections` (every film of the collection, so missing ones can be listed) and, once, a Tachyon collection of kind `tmdb`
+(only when the collection has two or more films). A person's own page (biography, dates, filmography) is fetched afterwards,
+a few at a time.
+
+```ts
+interface Credit { personId: string | null; name: string; photo: string | null;
+                   character: string | null;   // cast
+                   job: string | null }        // crew: Director, Writer, Screenplay, Creator
+interface Trailer { key: string; name: string; type: "Trailer" | "Teaser" }  // play from https://www.youtube-nocookie.com/embed/{key}
+interface PersonDetail {
+  id: string; tmdbId: number; name: string; photo: string | null; biography: string | null;
+  birthday: string | null; deathday: string | null; placeOfBirth: string | null; knownForDepartment: string | null;
+  knownFor: { tmdbId: number; kind: "movie" | "show"; title: string; year: number | null; poster: string | null; titleId: string | null }[];
+  filmography: { inLibrary: FilmographyItem[]; notInLibrary: FilmographyItem[] };
+}
+interface FilmographyItem { tmdbId: number | null; kind: "movie" | "show"; title: string; year: number | null; poster: string | null;
+                            department: "cast" | "crew"; character: string | null; job: string | null;
+                            titleId: string | null;       // set for titles in the library (that the profile may see)
+                            card?: TitleCard }            // in-library items only
+interface MissingFilm { tmdbId: number; title: string; year: number | null; releaseDate: string | null; poster: string | null; overview: string | null }
+```
+
+`filmography.inLibrary` lists playable titles the profile may see (newest first); `notInLibrary` is capped at 120 entries.
+`GET /search?q=` also returns titles carrying `q` as a keyword (the keyword chips on a title page link to it). `GET /home`'s
+`hero` has an optional `logo` (a clear logo, shown in place of the title text). Rating limits apply to every list above.
+
+Optional sources, each off without its key or setting, all run in the metadata worker (never on a playback path, rate limited,
+responses cached in `external_cache`): OMDb (`ratings`), fanart.tv (`logo`, `clearArt`, `banner`) and AniList (romaji and English
+titles in the title's metadata, and absolute episode numbers for anime episodes that have none). See [Configuration](../deploy/tachyon.example.toml).
+
 ## Collections, lists and queues
 
 ```ts
@@ -210,6 +257,7 @@ interface CollectionSummary {
   pinned: boolean;          // shown as a Home row
   count: number;
   art: Art[];               // up to 4, for a mosaic
+  missing?: MissingFilm[];  // GET /collections/{id} on a "tmdb" collection only: films of it the library lacks, oldest first
 }
 interface PlaylistSummary { id: string; name: string; description: string | null; count: number; durationMs: number; art: Art[] }
 interface PlaylistDetail extends PlaylistSummary { items: { itemId: string; title: TitleCard | EpisodeCard }[] }

@@ -1,6 +1,7 @@
 // Mock of collections, watchlist, favourites, ratings, playlists, queues and the admin collection editor.
 import * as db from './data';
 import type { CollectionSummary, EpisodeCard, PlaylistDetail, PlaylistSummary, PlayQueue, TitleCard } from '../api/types';
+import { MISSING_FILMS } from './people';
 import type { AdminCollection, BadgeConfig, CollectionRules } from '../admin/types';
 
 type Reply = { status: number; body?: unknown };
@@ -16,6 +17,7 @@ interface Coll { id: string; name: string; description: string | null; kind: 'sm
 let seq = 10;
 const colls: Coll[] = [
   { id: '1', name: 'Binge ready', description: 'Finished series, ready to watch end to end.', kind: 'smart', rules: { kind: 'show', status: ['Ended'], sort: 'rating' }, pinned: true, pos: 0, titleIds: [] },
+  { id: '3', name: 'Blade Runner Collection', description: 'Replicants and the people who hunt them.', kind: 'tmdb', rules: { titleRegex: '^Blade Runner', kind: 'movie', sort: 'year' }, pinned: false, pos: 2, titleIds: [] },
   { id: '2', name: 'Recent anime', description: null, kind: 'smart', rules: { addedWithinDays: 30, sort: 'added', limit: 20 }, pinned: false, pos: 1, titleIds: [] },
 ];
 
@@ -102,7 +104,7 @@ export function handleLists(method: string, path: string, q: URLSearchParams, bo
   if (method === 'GET' && path === '/collections') return ok(sorted().map(summary));
   if (method === 'GET' && (m = /^\/collections\/([^/]+)$/.exec(path))) {
     const c = colls.find((x) => x.id === m![1]);
-    return c ? ok(summary(c)) : err(404, 'Collection not found');
+    return c ? ok(c.kind === 'tmdb' ? { ...summary(c), missing: MISSING_FILMS } : summary(c)) : err(404, 'Collection not found');
   }
   if (method === 'GET' && (m = /^\/collections\/([^/]+)\/titles$/.exec(path))) {
     const c = colls.find((x) => x.id === m![1]);

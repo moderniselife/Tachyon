@@ -12,6 +12,7 @@ const NAV = [
   { to: '/admin/now-playing', label: 'Now Playing', icon: <IPlay /> },
   { to: '/admin/activity', label: 'Activity', icon: <IChart /> },
   { to: '/admin/libraries', label: 'Libraries', icon: <ILibrary /> },
+  { to: '/admin/collections', label: 'Collections', icon: <ILibrary /> },
   { to: '/admin/sources', label: 'Sources', icon: <IServer /> },
   { to: '/admin/users', label: 'Users & Invites', icon: <IUsers /> },
   { to: '/admin/playback', label: 'Playback', icon: <ISliders /> },

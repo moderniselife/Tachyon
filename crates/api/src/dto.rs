@@ -134,6 +134,18 @@ pub struct TitleDetail {
     pub tags: Vec<String>,
     pub next: Option<EpisodeCard>,
     pub seasons: Vec<TitleCard>,
+    /// On this profile's watchlist.
+    #[serde(default)]
+    pub in_watchlist: bool,
+    /// A favourite of this profile.
+    #[serde(default)]
+    pub favorite: bool,
+    /// This profile's rating, 1..10 (half stars out of five).
+    #[serde(default)]
+    pub user_rating: Option<i32>,
+    /// Community rating (TMDB), 0..10.
+    #[serde(default)]
+    pub rating: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +192,40 @@ pub struct PlaySession {
     pub reasons: Vec<String>,
     /// Text subtitles (embedded and sidecar files) the client can load as WebVTT.
     pub subtitles: Vec<SubtitleDto>,
+    /// Intro and credits positions, when detected (episodes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markers: Option<Markers>,
+    /// Scrub preview sheets, when generated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trickplay: Option<TrickplayManifest>,
+}
+
+/// Where the intro and the credits are. Any may be missing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Markers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intro_start_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intro_end_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits_start_ms: Option<i64>,
+}
+
+/// Scrub previews: `thumbCount` thumbnails of `tileWidth` x `tileHeight`, one every
+/// `intervalMs`, packed row by row into `columns` x `rows` JPEG sheets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrickplayManifest {
+    pub interval_ms: i32,
+    pub tile_width: i32,
+    pub tile_height: i32,
+    pub columns: i32,
+    pub rows: i32,
+    pub thumb_count: i32,
+    pub sheet_count: i32,
+    /// `/api/v1/titles/{id}/trickplay/{n}.jpg` with `{n}` for the sheet index (from 0); needs the token.
+    pub sheet_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

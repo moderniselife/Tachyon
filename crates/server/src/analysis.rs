@@ -1,0 +1,338 @@
+//! Background media analysis: scrub-preview (trickplay) sheets and intro/credits markers.
+//!
+//! Both jobs are budgeted (files or episodes per hour), only touch files whose open index is
+//! already cached (so reads are cheap to start), wait while someone is streaming, and look at
+//! what people are about to watch first: the next episodes of shows watched in the last 60
+//! days, then the newest titles. ffmpeg reads the files through this server's own `/stream`.
+//!
+//! Results: `<cache_dir>/trickplay/<file id>/sheet-<n>.jpg` plus a `trickplay` row, and a
+//! `media_markers` row per episode. A third loop keeps TMDB collections in step with metadata.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tachyon_analysis::fingerprint::{self, Fingerprint, MatchParams, Method};
+use tachyon_analysis::markers::{self, TailScan};
+use tachyon_analysis::trickplay::{self, Layout};
+use tachyon_catalog::Catalog;
+use tachyon_playback::Backend;
+
+use crate::admin_hooks::Tasks;
+use crate::playback::LoopbackBackend;
+use crate::App;
+
+pub struct Settings {
+    pub ffmpeg: String,
+    pub dir: PathBuf,
+    /// Files per hour (0 = off).
+    pub trickplay_per_hour: u32,
+    /// Episodes per hour (0 = off).
+    pub markers_per_hour: u32,
+}
+
+/// Register the tasks and start the loops.
+pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc<Tasks>) {
+    tasks.register("trickplay", "Trickplay thumbnails", "Scrub-preview thumbnail sheets for indexed files, next-up and newest first.", "continuous", None, false);
+    tasks.register("markers", "Intro and credits detection", "Finds the intro and credits of episodes by comparing the audio of a season.", "continuous", None, false);
+    tasks.register("tmdb-collections", "TMDB collections", "Creates a collection for every TMDB collection two or more movies belong to.", "interval", Some(Duration::from_secs(3600)), false);
+    let backend = Arc::new(LoopbackBackend { app: app.clone(), port });
+    {
+        let (catalog, tasks) = (catalog.clone(), tasks.clone());
+        tokio::spawn(async move {
+            loop {
+                tasks.start("tmdb-collections");
+                let r = match tachyon_api::collections::sync_tmdb_collections(catalog.pool()).await {
+                    Ok((created, existing)) => format!("{created} created, {existing} already there"),
+                    Err(e) => format!("failed: {}", e.message),
+                };
+                tasks.finish("tmdb-collections", r);
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+    }
+    let s = Arc::new(s);
+    tokio::spawn(async move {
+        if !tachyon_analysis::ffmpeg::available(&s.ffmpeg).await {
+            tracing::warn!("cannot run {}: trickplay and intro detection are off", s.ffmpeg);
+            return;
+        }
+        if s.trickplay_per_hour > 0 {
+            tokio::spawn(trickplay_loop(app.clone(), catalog.clone(), backend.clone(), s.clone(), tasks.clone()));
+        }
+        if s.markers_per_hour > 0 {
+            let method = if tachyon_analysis::ffmpeg::has_chromaprint(&s.ffmpeg).await { Method::Chromaprint } else { Method::Spectral };
+            tracing::info!(?method, "intro detection enabled");
+            tokio::spawn(markers_loop(app, catalog, backend, s, tasks, method));
+        }
+    });
+}
+
+fn busy(app: &App) -> bool {
+    app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+}
+
+async fn wait_until_idle(app: &App) {
+    while busy(app) {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+/// Titles watched in the last 60 days: the next three unwatched episodes after the latest one.
+const UPCOMING: &str = "upcoming AS (
+    SELECT u.id FROM (
+        SELECT e2.id, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
+        FROM (SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n
+              FROM watch_state w JOIN titles e ON e.id = w.title_id AND e.kind = 'episode' JOIN titles se ON se.id = e.parent_id
+              WHERE w.last_played > now() - interval '60 days'
+              ORDER BY w.profile_id, se.parent_id, w.last_played DESC) a
+        JOIN titles se2 ON se2.parent_id = a.show AND se2.season_number > 0
+        JOIN titles e2 ON e2.parent_id = se2.id
+        WHERE (se2.season_number, e2.episode_number) >= (a.s, a.n)) u
+    WHERE u.rn <= 3)";
+
+// ---- trickplay ----------------------------------------------------------------------------
+
+type Candidate = (i64, i64, String, String, i64, Option<i32>, Option<i32>);
+
+async fn next_trickplay(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {UPCOMING}
+         SELECT f.id, f.title_id, s.name, f.path, f.duration_ms, st.width, st.height
+         FROM files f JOIN sources s ON s.id = f.source_id
+         JOIN titles t ON t.id = f.title_id AND t.kind IN ('movie', 'episode')
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         LEFT JOIN LATERAL (SELECT width, height FROM streams WHERE file_id = f.id AND kind = 'video' ORDER BY is_default DESC, idx LIMIT 1) st ON true
+         WHERE f.state = 'available' AND f.duration_ms > 60000
+           AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.file_id = f.id AND (tp.status = 'ready' OR tp.created_at > now() - interval '7 days'))
+           AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.title_id = t.id AND tp.status = 'ready')
+         ORDER BY EXISTS (SELECT 1 FROM upcoming u WHERE u.id = t.id) DESC, t.added_at DESC, f.id
+         LIMIT 1"
+    ))
+    .fetch_optional(catalog.pool())
+    .await
+}
+
+async fn trickplay_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBackend>, s: Arc<Settings>, tasks: Arc<Tasks>) {
+    let pause = Duration::from_secs_f64(3600.0 / s.trickplay_per_hour as f64);
+    tracing::info!(per_hour = s.trickplay_per_hour, dir = %s.dir.display(), "trickplay generation enabled");
+    // let the indexer get ahead first
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    loop {
+        wait_until_idle(&app).await;
+        let cand = match next_trickplay(&catalog).await {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("trickplay: {e}");
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                continue;
+            }
+        };
+        let (file, title, source, path, duration_ms, w, h) = cand;
+        let Some(layout) = Layout::plan(duration_ms as u64, w.map(|w| w as u32), h.map(|h| h as u32)) else {
+            tokio::time::sleep(pause).await;
+            continue;
+        };
+        tasks.start("trickplay");
+        let url = backend.loopback_url(&source, &path);
+        let started = Instant::now();
+        let result = trickplay::generate(&s.ffmpeg, &url, layout, &s.dir.join(file.to_string()), Duration::from_secs(1800)).await;
+        let (status, made, error) = match &result {
+            Ok(l) => ("ready", *l, None),
+            Err(e) => ("failed", layout, Some(e.to_string())),
+        };
+        let stored = sqlx::query(
+            "INSERT INTO trickplay (file_id, title_id, status, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count, error)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             ON CONFLICT (file_id) DO UPDATE SET status = EXCLUDED.status, interval_ms = EXCLUDED.interval_ms, tile_width = EXCLUDED.tile_width,
+                 tile_height = EXCLUDED.tile_height, tile_columns = EXCLUDED.tile_columns, tile_rows = EXCLUDED.tile_rows,
+                 thumb_count = EXCLUDED.thumb_count, sheet_count = EXCLUDED.sheet_count, error = EXCLUDED.error, created_at = now()",
+        )
+        .bind(file)
+        .bind(title)
+        .bind(status)
+        .bind(made.interval_ms as i32)
+        .bind(made.tile_width as i32)
+        .bind(made.tile_height as i32)
+        .bind(made.columns as i32)
+        .bind(made.rows as i32)
+        .bind(made.thumb_count as i32)
+        .bind(made.sheet_count as i32)
+        .bind(&error)
+        .execute(catalog.pool())
+        .await;
+        if let Err(e) = stored {
+            tracing::warn!(file, "storing trickplay: {e}");
+        }
+        match &error {
+            None => tasks.finish("trickplay", format!("{path}: {} sheets in {}s", made.sheet_count, started.elapsed().as_secs())),
+            Some(e) => {
+                tracing::warn!(%path, "trickplay failed: {e}");
+                tasks.finish("trickplay", format!("{path}: failed ({e})"));
+            }
+        }
+        tokio::time::sleep(pause).await;
+    }
+}
+
+// ---- markers ------------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct Ep {
+    title: i64,
+    url: String,
+    duration_ms: i64,
+}
+
+/// The season most worth analysing next: episodes without markers, preferring what is about to
+/// be watched, then the newest. Returns its id.
+async fn next_season(catalog: &Catalog, skip: &[i64]) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "WITH {UPCOMING}
+         SELECT se.id FROM titles se
+         JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
+         JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         LEFT JOIN media_markers m ON m.title_id = e.id
+         WHERE se.kind = 'season' AND se.season_number > 0 AND NOT (e.id = ANY($1))
+         GROUP BY se.id
+         HAVING count(DISTINCT e.id) >= 2 AND count(DISTINCT e.id) FILTER (WHERE m.title_id IS NULL) > 0
+         ORDER BY bool_or(EXISTS (SELECT 1 FROM upcoming u WHERE u.id = e.id)) DESC, max(e.added_at) DESC, se.id
+         LIMIT 1"
+    ))
+    .bind(skip)
+    .fetch_optional(catalog.pool())
+    .await
+}
+
+/// Up to `limit` indexed episodes of a season in watch order, those still without markers
+/// first chosen, kept in order.
+async fn season_episodes(catalog: &Catalog, backend: &LoopbackBackend, season: i64, skip: &[i64], limit: usize) -> Result<Vec<Ep>, sqlx::Error> {
+    let rows: Vec<(i64, String, String, i64, bool)> = sqlx::query_as(
+        "SELECT DISTINCT ON (e.episode_number, e.id) e.id, s.name, f.path, f.duration_ms, m.title_id IS NULL
+         FROM titles e JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
+         JOIN sources s ON s.id = f.source_id
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         LEFT JOIN media_markers m ON m.title_id = e.id
+         WHERE e.parent_id = $1 AND e.kind = 'episode' AND NOT (e.id = ANY($2))
+         ORDER BY e.episode_number, e.id, f.size DESC",
+    )
+    .bind(season)
+    .bind(skip)
+    .fetch_all(catalog.pool())
+    .await?;
+    // the first `limit` entries starting at the first one that still needs markers
+    let first = rows.iter().position(|r| r.4).unwrap_or(0);
+    let start = first.min(rows.len().saturating_sub(limit));
+    Ok(rows.into_iter().skip(start).take(limit).map(|(title, source, path, d, _)| Ep { title, url: backend.loopback_url(&source, &path), duration_ms: d }).collect())
+}
+
+struct Probed {
+    ep: Ep,
+    intro: Fingerprint,
+    tail: Option<Fingerprint>,
+    scan: TailScan,
+}
+
+async fn markers_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBackend>, s: Arc<Settings>, tasks: Arc<Tasks>, method: Method) {
+    let pause = Duration::from_secs_f64(3600.0 / s.markers_per_hour as f64);
+    let mut failed: HashMap<i64, Instant> = HashMap::new();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    loop {
+        failed.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
+        let skip: Vec<i64> = failed.keys().copied().collect();
+        wait_until_idle(&app).await;
+        let season = match next_season(&catalog, &skip).await {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("markers: {e}");
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                continue;
+            }
+        };
+        let eps = match season_episodes(&catalog, &backend, season, &skip, 6).await {
+            Ok(e) if e.len() >= 2 => e,
+            _ => {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                continue;
+            }
+        };
+        tasks.start("markers");
+        let mut probed = Vec::new();
+        for ep in eps {
+            wait_until_idle(&app).await;
+            match probe_episode(&s.ffmpeg, &ep, method).await {
+                Ok(p) => probed.push(p),
+                Err(e) => {
+                    tracing::warn!(title = ep.title, "intro detection: {e}");
+                    failed.insert(ep.title, Instant::now());
+                }
+            }
+            tokio::time::sleep(pause).await;
+        }
+        if probed.len() < 2 {
+            for p in &probed {
+                failed.insert(p.ep.title, Instant::now());
+            }
+            tasks.finish("markers", "not enough readable episodes".into());
+            continue;
+        }
+        let found = store(&catalog, &probed, method).await;
+        tasks.finish("markers", format!("season {season}: {} of {} episodes got markers", found, probed.len()));
+    }
+}
+
+async fn probe_episode(ffmpeg: &str, ep: &Ep, method: Method) -> anyhow::Result<Probed> {
+    let dur = ep.duration_ms as u64;
+    let intro = fingerprint::fingerprint(ffmpeg, &ep.url, 0, markers::INTRO_WINDOW_MS.min(dur / 2), method).await?;
+    let tail_start = dur.saturating_sub(markers::TAIL_WINDOW_MS);
+    let tail = fingerprint::fingerprint(ffmpeg, &ep.url, tail_start, dur - tail_start, method).await.ok();
+    let scan = markers::scan_tail(ffmpeg, &ep.url, dur, markers::TAIL_WINDOW_MS).await.unwrap_or_default();
+    Ok(Probed { ep: ep.clone(), intro, tail, scan })
+}
+
+/// Work out and save the markers; returns how many episodes got any.
+async fn store(catalog: &Catalog, probed: &[Probed], method: Method) -> usize {
+    let params = MatchParams::for_method(method);
+    let intros = markers::consensus(&probed.iter().map(|p| (p.ep.title, p.intro.clone())).collect::<Vec<_>>(), params, markers::INTRO_LEN_MS);
+    let tails: Vec<(i64, Fingerprint)> = probed.iter().filter_map(|p| p.tail.clone().map(|t| (p.ep.title, t))).collect();
+    let shared = markers::consensus(&tails, params, markers::CREDITS_LEN_MS);
+    let mut any = 0;
+    for p in probed {
+        let dur = p.ep.duration_ms;
+        let tail_start = (dur - markers::TAIL_WINDOW_MS as i64).max(0);
+        let intro = intros.get(&p.ep.title).map(|(s, e)| ((*s as i64).max(0), (*e as i64).min(dur)));
+        let audio = shared.get(&p.ep.title).map(|(s, e)| (tail_start + *s as i64, tail_start + *e as i64));
+        let credits = markers::pick_credits(dur, audio, &p.scan);
+        let source = credits.map(|c| c.1).unwrap_or("audio");
+        if intro.is_some() || credits.is_some() {
+            any += 1;
+        }
+        let r = sqlx::query(
+            "INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms, source) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (title_id) DO UPDATE SET intro_start_ms = EXCLUDED.intro_start_ms, intro_end_ms = EXCLUDED.intro_end_ms,
+                 credits_start_ms = EXCLUDED.credits_start_ms, source = EXCLUDED.source, detected_at = now()
+             WHERE media_markers.source <> 'manual'",
+        )
+        .bind(p.ep.title)
+        .bind(intro.map(|i| i.0))
+        .bind(intro.map(|i| i.1))
+        .bind(credits.map(|c| c.0))
+        .bind(source)
+        .execute(catalog.pool())
+        .await;
+        if let Err(e) = r {
+            tracing::warn!(title = p.ep.title, "storing markers: {e}");
+        }
+    }
+    any
+}

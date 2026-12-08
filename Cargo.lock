@@ -2282,6 +2282,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tachyon-analysis",
  "tachyon-api",
  "tachyon-catalog",
  "tachyon-container",
@@ -2297,6 +2298,16 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "tachyon-analysis"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

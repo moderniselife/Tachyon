@@ -72,6 +72,27 @@ interface EpisodeCard extends TitleCard {
 | `POST /sessions/{id}/progress` | `{positionMs, paused}` → 204 |
 | `POST /sessions/{id}/stop` | `{positionMs}` → 204 |
 | `POST /titles/{id}/watched` / `DELETE` | mark/unmark watched → 204 |
+| `GET /collections` | `CollectionSummary[]` visible to the profile (empty ones are left out) |
+| `GET /collections/{id}` | `CollectionSummary` |
+| `GET /collections/{id}/titles` | paged `TitleCard[]` (offset cursor) |
+| `GET /watchlist` | paged `TitleCard[]`, newest first |
+| `PUT /titles/{id}/watchlist` / `DELETE` | add/remove (an episode or season maps to its show) → 204 |
+| `GET /favorites` | paged `TitleCard[]` |
+| `PUT /titles/{id}/favorite` / `DELETE` | favourite/unfavourite → 204 |
+| `PUT /titles/{id}/rating` | `{rating: 1..10}` → 204; `DELETE` clears it |
+| `GET /marks` | `{watchlist: id[], favorites: id[], ratings: {id: n}}` for the profile, for painting buttons on cards |
+| `GET /playlists`, `POST /playlists` | `PlaylistSummary[]`; create with `{name, description?, titleIds?}` |
+| `GET/PATCH/DELETE /playlists/{id}` | `PlaylistDetail`; patch `{name?, description?}` |
+| `POST /playlists/{id}/items` | `{titleIds}` appended; a show expands to its episodes |
+| `DELETE /playlists/{id}/items/{itemId}` | → 204 |
+| `PUT /playlists/{id}/order` | `{itemIds}` the new order |
+| `POST /queues` | start a play queue, see [Collections, lists and queues](#collections-lists-and-queues) |
+| `GET /queues/{id}` | `PlayQueue` |
+| `POST /queues/{id}/next`, `/previous` | `QueueStep`; moves and returns the entry to play |
+| `PUT /queues/{id}/position` | `{index}` → `QueueStep` |
+| `GET /titles/{id}/markers` | `Markers` (`{}` when none) |
+| `GET /titles/{id}/trickplay` | `TrickplayManifest`, or 404 until generated |
+| `GET /titles/{id}/trickplay/{n}.jpg` | sheet `n` (from 0), needs the token |
 | `GET /search?q=` | `{items: TitleCard[]}` |
 | `GET /status` | `ServerStatus` |
 | `GET /art/{key}?w=` | image bytes, see below |
@@ -112,6 +133,10 @@ interface TitleDetail extends TitleCard {
   tags: string[];                // ["1080p", "Dolby Digital 5.1"]
   next: EpisodeCard | null;
   seasons: TitleCard[];          // for shows; [] otherwise
+  inWatchlist: boolean;
+  favorite: boolean;
+  userRating: number | null;     // this profile's 1..10
+  rating: number | null;         // community rating (TMDB)
 }
 
 interface PlaySession {
@@ -131,6 +156,19 @@ interface PlaySession {
   hlsUrl: string | null;         // HLS master playlist when method != "direct" (and then equal to url)
   reasons: string[];             // why the file is not played directly; [] for direct play
   subtitles: SubtitleTrack[];    // text subtitles, as WebVTT
+  markers?: Markers;             // present when intro/credits were detected
+  trickplay?: TrickplayManifest; // present when scrub thumbnails exist
+}
+
+// Millisecond positions; each field is left out when unknown.
+interface Markers { introStartMs?: number; introEndMs?: number; creditsStartMs?: number }
+
+// One thumbnail every intervalMs, row by row in columns x rows JPEG sheets.
+// Thumbnail i is in sheet floor(i / (columns*rows)), at tile i % (columns*rows).
+interface TrickplayManifest {
+  intervalMs: number; tileWidth: number; tileHeight: number;
+  columns: number; rows: number; thumbCount: number; sheetCount: number;
+  sheetUrl: string;              // ".../titles/{id}/trickplay/{n}.jpg": replace {n}; add ?token=
 }
 
 interface SubtitleTrack {
@@ -155,6 +193,73 @@ interface ServerStatus {
   metadataTotal?: number;
 }
 ```
+
+## Collections, lists and queues
+
+```ts
+interface CollectionSummary {
+  id: string; name: string; description: string | null;
+  kind: "smart" | "manual" | "tmdb";
+  pinned: boolean;          // shown as a Home row
+  count: number;
+  art: Art[];               // up to 4, for a mosaic
+}
+interface PlaylistSummary { id: string; name: string; description: string | null; count: number; durationMs: number; art: Art[] }
+interface PlaylistDetail extends PlaylistSummary { items: { itemId: string; title: TitleCard | EpisodeCard }[] }
+interface PlayQueue { id: string; index: number; count: number; shuffle: boolean; items: (TitleCard | EpisodeCard)[] }
+interface QueueStep { index: number; count: number; item: TitleCard | EpisodeCard | null }  // item is null past the end
+```
+
+Collections are evaluated per request against the libraries the user may see, so counts and members differ between users. Pinned
+collections appear on `GET /home` after "Continue watching", in the admin-set order, as rows with id `collection:{id}`; a non-empty
+watchlist adds a row with id `watchlist` before them.
+
+Playlists hold movies and episodes in a user-chosen order and are private to the profile. Adding a show adds its episodes.
+
+`POST /queues` body: one source of `playlistId`, `collectionId`, `titleId` (a show plays its episodes) or `titleIds`;
+optional `shuffle` and `startTitleId` / `startItemId` (shuffle plays the start first). The queue lives on the server
+(`play_queues`), so any client can resume it with `GET /queues/{id}`. `next` and `previous` clamp to the ends; `next` from the
+last entry returns `item: null`.
+
+### Smart collection rules
+
+`rules` is JSON; every field is optional and they are ANDed. Unknown fields are ignored.
+
+| Field | Meaning |
+| --- | --- |
+| `library` | library id |
+| `kind` | `movie` or `show` |
+| `genres` | any of these genres |
+| `yearMin`, `yearMax` | release year range |
+| `ratingMin`, `ratingMax` | community rating range |
+| `addedWithinDays` | added to the catalog in the last N days |
+| `networks` | any of these networks or studios |
+| `keywords` | any of these keywords |
+| `status` | show status is one of (`Ended`, `Returning Series`, ...) |
+| `watched` | `watched`, `unwatched` or `in-progress`, for the requesting profile |
+| `titleRegex` | case-insensitive regular expression on the title (invalid pattern is a 400) |
+| `tmdbCollection` | the TMDB collection name |
+| `sort` | `added` (default), `title`, `year`, `year-asc`, `rating`, `random` (stable for a day) |
+| `limit` | at most 500 |
+
+Rules are turned into one SQL query with every value bound as a parameter. Manual collections store ordered title ids; TMDB
+collections are smart collections on `tmdbCollection`, created by a sync (hourly, or from the admin page) for every collection
+shared by two or more movies.
+
+### Badges
+
+`badge` on cards comes from the badge rules in the `badge_rules` setting (`GET/PUT /admin/badges`). The first enabled
+matching rule wins. Defaults match the original behaviour: New Episode (latest episode added within 7 days and more than a day after the
+show), New Series (show added within 14 days), Binge Ready (status Ended or Canceled), Returning (Returning Series or Continuing).
+`tags` on `TitleDetail` (resolution, HDR, audio) can be switched off per kind.
+
+### Trickplay and intro detection
+
+Both are background jobs (see the config keys below) that run only for files with a cached index, and not while someone streams.
+Trickplay sheets are 10 x 10 tiles of 160 px wide thumbnails, one every 10 s, cut by ffmpeg from the loopback stream URL and
+kept under `<cache_dir>/trickplay/{file id}/`. Markers come from comparing the first minutes of the episodes of a season
+(Chromaprint when ffmpeg has it, else a built-in spectral fingerprint); credits from black frames and silence near the end
+combined with matching audio in other episodes. A season needs at least two episodes with a matching intro.
 
 ## Artwork
 
@@ -288,6 +393,9 @@ read-ahead and open-index cache, and loopback needs no token.
 | `hwaccel_device` | | render node for vaapi/qsv (`/dev/dri/renderD128`), GPU number for nvenc |
 | `max_transcodes` | `4` | video re-encodes at once; remux and direct play are not counted |
 | `probe_per_minute` | `30` | background probe budget (0 = off) |
+| `trickplay_per_hour` | `12` | files given scrub thumbnails per hour (0 = off) |
+| `markers_per_hour` | `30` | episodes scanned for intro and credits per hour (0 = off) |
+| `trickplay_dir` | `<cache_dir>/trickplay` | thumbnail sheets |
 
 HDR to SDR uses `zscale` + `tonemap` (software), `tonemap_vaapi` or `tonemap_cuda`, or `vpp_qsv=tonemap=1`. Without
 the needed filter the picture is converted without tone mapping, and a warning is logged at start-up.
@@ -329,3 +437,28 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 Public (no token): `GET /auth/invite/{code}` returns `{valid, expiresAt, serverName}` (`404` for an invalid, expired or used-up code, or when invites are off), and `POST /auth/invite/{code}` with `{username, password}` creates the account with the invite's library access, redeems one use atomically, and returns the same body as `POST /auth/login`.
 
 Clients may send `X-Tachyon-Client: <name>` on play and progress requests; it is shown in Now Playing and history (otherwise the `User-Agent` is summarised).
+
+
+### Collections and badges
+
+| Route | |
+| --- | --- |
+| `GET /admin/collections` | `{collections: AdminCollection[], sorts: string[]}`; all collections, pinned first in home order |
+| `POST /admin/collections` | `{name, description?, kind?, rules?, pinned?, titleIds?}` → 201 `AdminCollection` |
+| `PUT /admin/collections/{id}` | same body; replaces the collection |
+| `DELETE /admin/collections/{id}` | → 204 |
+| `PUT /admin/collections/order` | `{ids}` home order |
+| `POST /admin/collections/preview` | `{kind, rules, titleIds}` → `{count, items: TitleCard[]}` (first 24), nothing saved; the editor's live preview |
+| `POST /admin/collections/sync-tmdb` | `{created, existing}` |
+| `GET /admin/badges` | `{config, defaults}` |
+| `PUT /admin/badges` | `BadgeConfig`; applied to cards within seconds |
+
+```ts
+interface AdminCollection { id: string; name: string; description: string | null; kind: "smart" | "manual" | "tmdb"; rules: object;
+  pinned: boolean; homePosition: number; count: number; titleIds: string[] /* manual members, in order */ }
+interface BadgeConfig {
+  rules: { badge: "new-episode" | "new-series" | "binge-ready" | "returning" | "ended"; enabled: boolean;
+           withinDays?: number; minGapDays?: number; statuses?: string[] }[];
+  tags: { resolution: boolean; hdr: boolean; audio: boolean; minHeight4k: number };
+}
+```

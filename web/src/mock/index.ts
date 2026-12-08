@@ -2,6 +2,7 @@ import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 import { handleAdmin } from './admin';
+import { handleLists, homeRows } from './lists';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -38,9 +39,15 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     });
   }
   if (method === 'GET' && /^\/auth\/invite\/[^/]+$/.test(path)) return json({ valid: true, serverName: 'Tachyon' });
+  const listReply = handleLists(method, path, q, body);
+  if (listReply) return listReply.body === undefined ? new Response(null, { status: listReply.status }) : json(listReply.body, listReply.status);
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
-  if (method === 'GET' && path === '/home') return json(db.home());
+  if (method === 'GET' && path === '/home') {
+    const h = db.home();
+    h.rows.splice(1, 0, ...homeRows());
+    return json(h);
+  }
   if (method === 'GET' && path === '/libraries') return json(db.LIBRARIES);
   if (method === 'GET' && path === '/status') return json(db.STATUS);
   if (method === 'GET' && path === '/search') return json({ items: db.search(q.get('q') ?? '') });

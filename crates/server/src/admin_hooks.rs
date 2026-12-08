@@ -546,5 +546,8 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("auto_index", json!(cfg.auto_index), "Build an index in the background the first time a file is opened."),
         e("index_workers", json!(cfg.index_workers), "Config-file value; the Settings page overrides it once saved."),
         e("reconcile_hours", json!(cfg.reconcile_hours), "Config-file value; the Settings page overrides it once saved."),
+        e("trickplay_per_hour", json!(cfg.trickplay_per_hour), "Files that get scrub-preview thumbnails per hour (0 = off)."),
+        e("markers_per_hour", json!(cfg.markers_per_hour), "Episodes analysed per hour for intro and credits markers (0 = off)."),
+        e("trickplay_dir", json!(cfg.trickplay_dir().display().to_string()), "Where scrub-preview sheets are stored."),
     ]
 }

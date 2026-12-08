@@ -7,6 +7,7 @@
 //! - `GET /stats`: open files and source connections.
 
 mod admin_hooks;
+mod analysis;
 mod api;
 mod catalog_cli;
 mod events;
@@ -107,6 +108,15 @@ struct Config {
     /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
     #[serde(flatten)]
     playback: playback::PlaybackSettings,
+    /// Scrub-preview thumbnail sheets generated per hour (0 = off); stored in `trickplay_dir`.
+    #[serde(default = "default_trickplay_per_hour")]
+    trickplay_per_hour: u32,
+    /// Episodes analysed per hour for intro and credits markers (0 = off).
+    #[serde(default = "default_markers_per_hour")]
+    markers_per_hour: u32,
+    /// Where trickplay sheets go; default `<cache_dir>/trickplay`.
+    #[serde(default)]
+    trickplay_dir: Option<PathBuf>,
     /// Name shown to Jellyfin apps (`/System/Info/Public`, discovery); default `tachyon`.
     #[serde(default)]
     server_name: Option<String>,
@@ -122,12 +132,24 @@ fn default_index_workers() -> usize {
     4
 }
 
+fn default_trickplay_per_hour() -> u32 {
+    12
+}
+
+fn default_markers_per_hour() -> u32 {
+    30
+}
+
 fn default_reconcile_hours() -> f64 {
     12.0
 }
 
 
 impl Config {
+    fn trickplay_dir(&self) -> PathBuf {
+        self.trickplay_dir.clone().unwrap_or_else(|| self.cache_dir.join("trickplay"))
+    }
+
     fn art_dir(&self) -> PathBuf {
         self.art_dir.clone().unwrap_or_else(|| self.cache_dir.join("art"))
     }
@@ -810,6 +832,7 @@ async fn main() -> anyhow::Result<()> {
                 let _ = app.hooks.set(hooks.clone());
                 let _ = app.catalog.set(catalog.clone());
                 spawn_health_writer(app.clone(), catalog.clone());
+                hooks.set_trickplay_dir(cfg.trickplay_dir());
                 let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
                 if let Some(pb) = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port).await {
                     hooks.set_playback(pb.clone());
@@ -840,6 +863,18 @@ async fn main() -> anyhow::Result<()> {
                 });
                 admin.install();
                 admin.spawn_health_loop();
+                analysis::spawn(
+                    app.clone(),
+                    catalog.clone(),
+                    port,
+                    analysis::Settings {
+                        ffmpeg: cfg.playback.ffmpeg_path.clone(),
+                        dir: cfg.trickplay_dir(),
+                        trickplay_per_hour: cfg.trickplay_per_hour,
+                        markers_per_hour: cfg.markers_per_hour,
+                    },
+                    admin.tasks.clone(),
+                );
                 events::spawn_reconcile(
                     ingester.clone(),
                     cfg.sources.clone(),

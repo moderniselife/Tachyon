@@ -1,0 +1,15 @@
+[package]
+name = "tachyon-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tachyon media analysis: trickplay thumbnail sheets, audio fingerprints, intro and credits detection (ffmpeg)"
+
+[dependencies]
+anyhow.workspace = true
+tokio = { workspace = true, features = ["process", "time", "io-util", "fs"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

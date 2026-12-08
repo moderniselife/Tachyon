@@ -53,6 +53,9 @@ export const IconSubtitles = (p: P) => <Svg {...p}><rect x="3" y="5" width="18" 
 export const IconFullscreen = (p: P) => <Svg {...p}><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></Svg>;
 export const IconInfo = (p: P) => <Svg {...p}><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></Svg>;
 export const IconShuffle = (p: P) => <Svg {...p}><path d="M3 7h3.5c3 0 4 2 5.5 5s2.5 5 5.5 5H21M3 17h3.5c1.4 0 2.3-.4 3-1M14 8c.8-.6 1.8-1 3.500-1H21" /><path d="M18 4l3 3-3 3M18 14l3 3-3 3" /></Svg>;
+export const IconHeart = (p: P) => <Svg {...p}><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.600-7 10-7 10z" /></Svg>;
+export const IconStar = (p: P) => <Svg {...p}><path d="M12 4l2.4 5 5.600.7-4.100 3.900 1 5.500L12 16.400 7.100 19.100l1-5.500L4 9.700 9.600 9z" /></Svg>;
+export const IconList = (p: P) => <Svg {...p}><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></Svg>;
 export const IconUser = (p: P) => <Svg {...p}><circle cx="12" cy="8" r="4" /><path d="M4 20c1-4 4-6 8-6s7 2 8 6" /></Svg>;
 
 export function Logo({ size = 34 }: { size?: number }) {

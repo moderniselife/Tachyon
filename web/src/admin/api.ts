@@ -1,7 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ApiError } from '../api/client';
 import { useToast } from './toast';
+import type { TitleCard } from '../api/types';
 import type {
+  AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
 } from './types';
@@ -112,3 +114,30 @@ export const useSaveSettings = () =>
   );
 
 export const useRunTask = () => useAct((id: string) => api.post(`/admin/tasks/${id}/run`), [ak.tasks], 'Task started.');
+
+// ---- collections and badges ----
+
+export const useAdminCollections = () =>
+  useQuery({ queryKey: ['admin', 'collections'], queryFn: ({ signal }) => api.get<{ collections: AdminCollection[]; sorts: string[] }>('/admin/collections', undefined, signal), staleTime: 5_000 });
+
+const colls = ['admin', 'collections'];
+const homeKeys = [['collections'], ['home']];
+export const useSaveCollection = () =>
+  useAct(({ id, input }: { id?: string; input: CollectionInput }) => (id ? api.put<AdminCollection>(`/admin/collections/${id}`, input) : api.post<AdminCollection>('/admin/collections', input)), [colls, ...homeKeys], (_, v) => (v.id ? 'Collection saved.' : 'Collection created.'));
+export const useDeleteCollection = () => useAct((id: string) => api.del(`/admin/collections/${id}`), [colls, ...homeKeys], 'Collection deleted.');
+export const useOrderCollections = () => useAct((ids: string[]) => api.put('/admin/collections/order', { ids }), [colls, ...homeKeys]);
+export const useSyncTmdbCollections = () =>
+  useAct(() => api.post<{ created: number; existing: number }>('/admin/collections/sync-tmdb'), [colls, ...homeKeys], (r) => `${r.created} TMDB collections created, ${r.existing} already there.`);
+
+/** Live preview: what these rules select right now. */
+export function usePreview(kind: string, rules: CollectionRules, titleIds: string[]) {
+  return useQuery({
+    queryKey: ['admin', 'collection-preview', kind, rules, titleIds],
+    queryFn: () => api.post<{ count: number; items: TitleCard[] }>('/admin/collections/preview', { kind, rules, titleIds }),
+    placeholderData: (prev) => prev,
+    retry: false,
+  });
+}
+
+export const useBadgeConfig = () => useQuery({ queryKey: ['admin', 'badges'], queryFn: ({ signal }) => api.get<{ config: BadgeConfig; defaults: BadgeConfig }>('/admin/badges', undefined, signal) });
+export const useSaveBadges = () => useAct((c: BadgeConfig) => api.put<BadgeConfig>('/admin/badges', c), [['admin', 'badges'], ['libraries'], ['home']], 'Badge rules saved.');

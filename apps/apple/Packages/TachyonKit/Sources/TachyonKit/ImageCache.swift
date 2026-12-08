@@ -22,7 +22,8 @@ public final class ImageCache: @unchecked Sendable {
     /// Cache key ignores the token so a re-login does not refetch every image.
     public static func key(for url: URL) -> String {
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        comps?.queryItems = comps?.queryItems?.filter { $0.name != "token" }
+        let kept = comps?.queryItems?.filter { $0.name != "token" }
+        comps?.queryItems = kept
         let s = comps?.url?.absoluteString ?? url.absoluteString
         let digest = SHA256.hash(data: Data(s.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()

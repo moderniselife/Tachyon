@@ -54,7 +54,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Built-in Kometa: rule-based collections and badges (Binge Ready, New Episode, Returning)
 - ✅ Built-in Tautulli: play history, stats, now playing (admin panel)
 - ✅ Invites, per-user library access, profiles, profile PINs, parental rating limits (US/AU/UK/EU ratings), enforced in both the Tachyon API and the Jellyfin API (views, items, playback, streams)
-- 🔨 Watchlist, playlists, ratings (done); requests via Seerr (done: search, request, status, admin setup; limited profiles can't request); SchroDrive *arr bridge (to do)
+- ✅ Watchlist, playlists, ratings (done); requests via Seerr (done: search, request, status, admin setup; limited profiles can't request); ✅ SchroDrive *arr bridge: Seerr → Radarr/Sonarr → SchroDrive's qBittorrent bridge → debrid → mount, and SchroDrive's file events bring new files straight into Tachyon (no extra code needed)
 - ✅ Trakt scrobbling and sync: per-profile linking (device code), scrobble start/pause/stop from both APIs through a retrying queue, watched history both ways and optional watchlist import every 12 h
 - ✅ Trickplay thumbnails, intro/credits detection with skip buttons
 - ✅ AI features through the configured LLM: natural-language search ("90s heist films we haven't seen"), smart collections from a sentence, "previously on" recaps without spoilers

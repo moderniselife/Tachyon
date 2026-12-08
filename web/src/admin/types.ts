@@ -1,0 +1,289 @@
+// Types mirror the admin section of docs/api.md (/api/v1/admin/*).
+
+export type Method = 'direct' | 'remux' | 'transcode';
+export type Health = 'unknown' | 'healthy' | 'degraded' | 'down';
+
+export interface AdminSession {
+  id: string;
+  user: string;
+  userId: string;
+  profile: string;
+  title: string;
+  group: string;
+  kind: 'movie' | 'episode';
+  titleId: string;
+  state: 'playing' | 'paused';
+  method: Method;
+  positionMs: number;
+  durationMs: number | null;
+  bitrateKbps: number | null;
+  client: string;
+  ip: string | null;
+  startedAt: string;
+  lastSeenSecs: number;
+  sourceLabel: string;
+}
+
+export interface SystemInfo {
+  cpus: number;
+  cpuPercent: number | null;
+  load: [number, number, number] | null;
+  memTotal: number | null;
+  memUsed: number | null;
+  processRss: number | null;
+  disk: { path: string; total: number; free: number } | null;
+}
+
+export interface IndexerStats {
+  queued: number;
+  queuedByPriority: Record<string, number>;
+  running: number;
+  built: number;
+  failed: number;
+  perMinute: number;
+}
+
+export interface SourceConnections {
+  inUse: number;
+  max: number;
+}
+
+export interface AdminSource {
+  id: string;
+  name: string;
+  kind: 'http' | 'local';
+  health: Health;
+  latencyP50Ms: number | null;
+  latencyP95Ms: number | null;
+  checkedAt: string;
+  files: number;
+  bytes: number;
+  baseUrl: string | null;
+  root: string | null;
+  hasAuth: boolean;
+  maxConnections: number | null;
+  startChunkSeconds: number | null;
+  connections: SourceConnections | null;
+}
+
+export interface DashLibrary {
+  id: string;
+  name: string;
+  kind: string;
+  titles: number;
+  files: number;
+  bytes: number;
+}
+
+export interface HistoryItem {
+  id: string;
+  user: string;
+  profile: string;
+  title: string;
+  group: string;
+  kind: string;
+  startedAt: string;
+  endedAt: string | null;
+  positionMs: number;
+  durationMs: number | null;
+  watchedSecs: number | null;
+  client: string;
+  ip: string | null;
+  method: Method;
+}
+
+export interface Addition {
+  id: string;
+  kind: string;
+  title: string;
+  year: number | null;
+  library: string | null;
+  addedAt: string;
+}
+
+export interface Dashboard {
+  server: { name: string; version: string; uptimeSecs: number; startedAt: string; listen: string | null };
+  system: SystemInfo;
+  cache: { entries: number; bytes: number; dir: string | null };
+  libraries: DashLibrary[];
+  unassigned: { titles: number; files: number; bytes: number };
+  totals: { titles: number; files: number; bytes: number };
+  indexer: IndexerStats | null;
+  sources: AdminSource[];
+  nowPlaying: AdminSession[];
+  recentPlays: HistoryItem[];
+  recentAdditions: Addition[];
+}
+
+export interface ActivityStats {
+  days: number;
+  totals: { plays: number; minutes: number; users: number };
+  perDay: { day: string; plays: number; minutes: number }[];
+  topTitles: { title: string; kind: string; plays: number; users: number }[];
+  perUser: { user: string; plays: number; minutes: number; lastPlayed: string | null }[];
+  byClient: { client: string; plays: number }[];
+  byMethod: { method: Method; plays: number }[];
+}
+
+export interface LibraryRule {
+  sources: string[];
+  pathPrefixes: string[];
+  excludePrefixes: string[];
+  all: boolean;
+}
+
+export interface AdminLibrary {
+  id: string;
+  name: string;
+  kind: 'movies' | 'shows' | 'anime' | 'mixed';
+  rules: LibraryRule[];
+  titles: number;
+  files: number;
+  bytes: number;
+  createdAt: string;
+}
+
+export interface LibrariesResponse {
+  libraries: AdminLibrary[];
+  unassigned: { titles: number; files: number; bytes: number } | null;
+  sources: string[];
+}
+
+export interface LibraryInput {
+  name: string;
+  kind: AdminLibrary['kind'];
+  rules: LibraryRule[];
+}
+
+export interface SyncJob {
+  id: number;
+  source: string;
+  state: 'queued' | 'running' | 'done' | 'failed';
+  startedAt: string | null;
+  finishedAt: string | null;
+  scanned: number;
+  stats: Record<string, number> | null;
+  error: string | null;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  health: Health;
+  status: number | null;
+  latencyMs: number;
+  error: string | null;
+  method: string;
+  checkedAt: string;
+}
+
+export interface AdminProfile {
+  id: string;
+  name: string;
+}
+
+export interface AdminUser {
+  id: string;
+  name: string;
+  admin: boolean;
+  /** null = every library */
+  libraries: string[] | null;
+  maxRating: string | null;
+  createdAt: string;
+  lastPlayed: string | null;
+  profiles: AdminProfile[];
+}
+
+export interface Invite {
+  code: string;
+  note: string | null;
+  libraries: string[] | null;
+  maxUses: number;
+  uses: number;
+  expiresAt: string;
+  createdAt: string;
+  createdBy: string | null;
+  status: 'active' | 'used' | 'expired';
+  path: string;
+  url: string | null;
+}
+
+export interface NewUserInput {
+  name: string;
+  password: string;
+  admin: boolean;
+  libraries: string[] | null;
+  maxRating?: string | null;
+}
+
+export interface NewInviteInput {
+  expiresInHours: number;
+  maxUses: number;
+  libraries: string[] | null;
+  note?: string;
+}
+
+export type SettingValue = string | number | boolean;
+
+export interface SettingItem {
+  key: string;
+  label: string;
+  group: 'general' | 'playback' | 'remote';
+  type: 'string' | 'bool' | 'int' | 'number' | 'select';
+  description: string;
+  value: SettingValue;
+  default: SettingValue;
+  restart: boolean;
+  min: number | null;
+  max: number | null;
+  options: string[];
+}
+
+export interface ConfigEntry {
+  key: string;
+  value: unknown;
+  note: string;
+}
+
+export interface SettingsResponse {
+  settings: SettingItem[];
+  config: ConfigEntry[];
+  remote: { listen: string | null; publicUrl: string; enabled: boolean };
+}
+
+export interface TaskInfo {
+  id: string;
+  name: string;
+  description: string;
+  schedule: 'interval' | 'continuous' | 'manual';
+  intervalSecs: number | null;
+  lastRun: string | null;
+  lastDurationMs: number | null;
+  lastResult: string | null;
+  nextRun: string | null;
+  state: 'idle' | 'running' | 'disabled';
+  runnable: boolean;
+}
+
+export type LogLevel = 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
+
+export interface LogLine {
+  seq: number;
+  time: string;
+  level: LogLevel;
+  target: string;
+  message: string;
+}
+
+export interface About {
+  name: string;
+  version: string;
+  license: string;
+  repository: string;
+  os: string;
+  arch: string;
+  startedAt: string;
+  uptimeSecs: number;
+  database: string;
+  cacheDir: string | null;
+  logBuffer: { lines: number; capacity: number };
+}

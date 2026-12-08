@@ -66,6 +66,7 @@ async function parseError(res: Response): Promise<ApiError> {
 
 async function request<T>(method: string, path: string, opts: { params?: Params; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
   const h = headers(opts.body !== undefined ? { 'Content-Type': 'application/json' } : undefined);
+  h.set('X-Tachyon-Client', 'Tachyon Web');
   const res = await fetch(buildUrl(path, opts.params), {
     method,
     headers: h,
@@ -86,6 +87,8 @@ async function request<T>(method: string, path: string, opts: { params?: Params;
 export const api = {
   get: <T>(path: string, params?: Params, signal?: AbortSignal) => request<T>('GET', path, { params, signal }),
   post: <T = void>(path: string, body?: unknown, opts?: { keepalive?: boolean }) => request<T>('POST', path, { body: body ?? {}, keepalive: opts?.keepalive }),
+  put: <T = void>(path: string, body: unknown) => request<T>('PUT', path, { body }),
+  patch: <T = void>(path: string, body: unknown) => request<T>('PATCH', path, { body }),
   del: <T = void>(path: string) => request<T>('DELETE', path),
   /** One page of a cursor-paged list. */
   page: <T>(path: string, opts: { cursor?: string | null; limit?: number; params?: Params; signal?: AbortSignal } = {}) =>

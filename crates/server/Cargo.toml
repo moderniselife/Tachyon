@@ -34,3 +34,4 @@ tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
 reqwest.workspace = true
 percent-encoding.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

@@ -1,0 +1,114 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { api, ApiError } from '../api/client';
+import { useToast } from './toast';
+import type {
+  About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
+  NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
+} from './types';
+
+export const POLL_MS = 5000;
+
+export const ak = {
+  dashboard: ['admin', 'dashboard'] as const,
+  sessions: ['admin', 'sessions'] as const,
+  stats: (days: number) => ['admin', 'stats', days] as const,
+  history: (q: string, user: string) => ['admin', 'history', q, user] as const,
+  libraries: ['admin', 'libraries'] as const,
+  sources: ['admin', 'sources'] as const,
+  users: ['admin', 'users'] as const,
+  invites: ['admin', 'invites'] as const,
+  settings: ['admin', 'settings'] as const,
+  tasks: ['admin', 'tasks'] as const,
+  about: ['admin', 'about'] as const,
+};
+
+/** Live data: refetched every few seconds while the tab is visible. */
+function live<T>(key: QueryKey, path: string, every = POLL_MS) {
+  return {
+    queryKey: key,
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.get<T>(`/admin${path}`, undefined, signal),
+    refetchInterval: every,
+    staleTime: Math.min(2000, every),
+  };
+}
+
+export const useDashboard = () => useQuery(live<Dashboard>(ak.dashboard, '/dashboard'));
+export const useSessions = () => useQuery({ ...live<{ sessions: AdminSession[] }>(ak.sessions, '/sessions'), select: (d: { sessions: AdminSession[] }) => d.sessions });
+export const useTasks = () => useQuery({ ...live<{ tasks: TaskInfo[] }>(ak.tasks, '/tasks'), select: (d: { tasks: TaskInfo[] }) => d.tasks });
+export const useStats = (days: number) =>
+  useQuery({ queryKey: ak.stats(days), queryFn: ({ signal }) => api.get<ActivityStats>('/admin/activity/stats', { days }, signal), staleTime: 15_000 });
+
+export function useHistory(q: string, user: string) {
+  return useInfiniteQuery({
+    queryKey: ak.history(q, user),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => api.page<HistoryItem>('/admin/activity/history', { cursor: pageParam, limit: 25, params: { q, user }, signal }),
+    getNextPageParam: (last) => last.nextCursor,
+    staleTime: 10_000,
+  });
+}
+
+export const useAdminLibraries = () => useQuery({ queryKey: ak.libraries, queryFn: ({ signal }) => api.get<LibrariesResponse>('/admin/libraries', undefined, signal), staleTime: 10_000 });
+export const useAdminSources = () => useQuery(live<{ sources: AdminSource[]; jobs: SyncJob[] }>(ak.sources, '/sources', 3000));
+export const useAdminUsers = () => useQuery({ queryKey: ak.users, queryFn: ({ signal }) => api.get<{ users: AdminUser[] }>('/admin/users', undefined, signal), select: (d) => d.users, staleTime: 10_000 });
+export const useInvites = () => useQuery({ queryKey: ak.invites, queryFn: ({ signal }) => api.get<{ invites: Invite[] }>('/admin/invites', undefined, signal), select: (d) => d.invites, staleTime: 10_000 });
+export const useSettings = () => useQuery({ queryKey: ak.settings, queryFn: ({ signal }) => api.get<SettingsResponse>('/admin/settings', undefined, signal), staleTime: 10_000 });
+export const useAbout = () => useQuery({ queryKey: ak.about, queryFn: ({ signal }) => api.get<About>('/admin/about', undefined, signal), staleTime: 30_000 });
+
+export function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  if (e instanceof Error) return e.message;
+  return 'Something went wrong.';
+}
+
+/** A mutation that refetches what it changed and tells the admin how it went. */
+function useAct<V, R = unknown>(fn: (v: V) => Promise<R>, invalidate: QueryKey[], ok?: string | ((r: R, v: V) => string)) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (r, v) => {
+      for (const k of invalidate) void qc.invalidateQueries({ queryKey: k });
+      const msg = typeof ok === 'function' ? ok(r, v) : ok;
+      if (msg) toast.success(msg);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+}
+
+const libs = ['admin', 'libraries'];
+const dash = ['admin', 'dashboard'];
+
+export const useSaveLibrary = () =>
+  useAct(
+    ({ id, input }: { id?: string; input: LibraryInput }) => (id ? api.put(`/admin/libraries/${id}`, input) : api.post('/admin/libraries', input)),
+    [libs, dash, ['libraries']],
+    (_, v) => (v.id ? 'Library saved.' : 'Library created.'),
+  );
+export const useDeleteLibrary = () => useAct((id: string) => api.del(`/admin/libraries/${id}`), [libs, dash, ['libraries'], ['admin', 'users']], 'Library deleted. Its titles are kept, unassigned.');
+export const useRefreshLibraries = () =>
+  useAct(() => api.post<{ reassigned: number }>('/admin/libraries/refresh'), [libs, dash, ['libraries']], (r) => `Library assignment refreshed (${r.reassigned.toLocaleString('en-US')} titles moved).`);
+
+export const useTestSource = () => useAct((name: string) => api.post<ProbeResult>(`/admin/sources/${encodeURIComponent(name)}/test`), [ak.sources, dash]);
+export const useSyncSources = () =>
+  useAct((names: string[] | null) => api.post<{ jobs: SyncJob[] }>(names && names.length === 1 ? `/admin/sources/${encodeURIComponent(names[0])}/sync` : '/admin/sources/sync', names ? { sources: names } : {}), [ak.sources, ak.tasks], (r) => `Re-sync started for ${r.jobs.length} ${r.jobs.length === 1 ? 'source' : 'sources'}.`);
+
+const users = ['admin', 'users'];
+export const useCreateUser = () => useAct((u: NewUserInput) => api.post<AdminUser>('/admin/users', u), [users], (u) => `Created ${u.name}.`);
+export const useUpdateUser = () =>
+  useAct(({ id, ...patch }: { id: string; name?: string; admin?: boolean; libraries?: string[] | null; maxRating?: string | null }) => api.patch<AdminUser>(`/admin/users/${id}`, patch), [users, ['admin', 'invites']], 'User saved.');
+export const useResetPassword = () => useAct(({ id, password }: { id: string; password: string }) => api.post(`/admin/users/${id}/password`, { password }), [], 'Password changed.');
+export const useDeleteUser = () => useAct((id: string) => api.del(`/admin/users/${id}`), [users, dash], 'User deleted.');
+export const useAddProfile = () => useAct(({ userId, name }: { userId: string; name: string }) => api.post(`/admin/users/${userId}/profiles`, { name }), [users], 'Profile added.');
+export const useRenameProfile = () => useAct(({ id, name }: { id: string; name: string }) => api.patch(`/admin/profiles/${id}`, { name }), [users], 'Profile renamed.');
+export const useDeleteProfile = () => useAct((id: string) => api.del(`/admin/profiles/${id}`), [users], 'Profile deleted.');
+
+export const useCreateInvite = () => useAct((i: NewInviteInput) => api.post<Invite>('/admin/invites', i), [['admin', 'invites']]);
+export const useRevokeInvite = () => useAct((code: string) => api.del(`/admin/invites/${code}`), [['admin', 'invites']], 'Invite revoked.');
+
+export const useSaveSettings = () =>
+  useAct((values: Record<string, SettingValue>) => api.put<{ saved: string[]; restartRequired: string[] }>('/admin/settings', values), [ak.settings, dash], (r) =>
+    r.restartRequired.length ? 'Settings saved. Some changes apply after a restart.' : 'Settings saved.',
+  );
+
+export const useRunTask = () => useAct((id: string) => api.post(`/admin/tasks/${id}/run`), [ak.tasks], 'Task started.');

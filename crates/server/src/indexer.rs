@@ -107,6 +107,10 @@ impl Indexer {
         self.notify.notify_one();
     }
 
+    pub fn workers(&self) -> usize {
+        self.workers
+    }
+
     pub fn stats(&self) -> IndexerStats {
         let q = self.q.lock().unwrap();
         let mut by = HashMap::new();

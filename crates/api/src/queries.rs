@@ -19,6 +19,8 @@ type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Optio
 pub(crate) struct Q<'a> {
     pub pool: &'a PgPool,
     pub hooks: &'a dyn MediaHooks,
+    /// Libraries the caller may see; `None` = all (see `admin::allowed_libraries`).
+    pub allowed: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +267,29 @@ impl CardRow {
 }
 
 impl Q<'_> {
+    // ---- library access ---------------------------------------------------------------
+
+    fn lib_ok(&self, library: i64) -> bool {
+        self.allowed.as_ref().is_none_or(|a| a.contains(&library))
+    }
+
+    /// 404 unless the title belongs to a library the caller may see.
+    pub async fn check_title(&self, id: TitleId) -> Result<(), ApiError> {
+        let Some(allowed) = &self.allowed else { return Ok(()) };
+        match crate::admin_queries::title_library(self.pool, id.0).await? {
+            Some(Some(lib)) if allowed.contains(&lib) => Ok(()),
+            _ => Err(ApiError::not_found("no such title")),
+        }
+    }
+
+    /// The ids the caller may see, in the given order.
+    pub async fn visible(&self, ids: Vec<i64>) -> Result<Vec<i64>, ApiError> {
+        match &self.allowed {
+            None => Ok(ids),
+            Some(a) => crate::admin_queries::ids_in_libraries(self.pool, &ids, a).await,
+        }
+    }
+
     async fn rows(&self, ids: &[i64], profile: ProfileId) -> Result<HashMap<i64, CardRow>, ApiError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
@@ -406,6 +431,7 @@ impl Q<'_> {
         .await?;
         Ok(rows
             .into_iter()
+            .filter(|r| self.lib_ok(r.0))
             .map(|(id, name, kind, n)| Library { id: id.to_string(), name, kind, count: n, count_label: compact(n) })
             .collect())
     }
@@ -419,6 +445,9 @@ impl Q<'_> {
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<TitleCard>, bool), ApiError> {
+        if !self.lib_ok(lib) {
+            return Err(ApiError::not_found("no such library"));
+        }
         let sql = format!(
             "SELECT t.id FROM titles t
              WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {PLAYABLE} {}
@@ -439,6 +468,7 @@ impl Q<'_> {
     }
 
     pub async fn children(&self, id: TitleId, profile: ProfileId) -> Result<Vec<Card>, ApiError> {
+        self.check_title(id).await?;
         let ids: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM titles WHERE parent_id = $1
              ORDER BY (season_number = 0), season_number NULLS LAST, episode_number NULLS LAST, id",
@@ -481,6 +511,7 @@ impl Q<'_> {
     }
 
     pub async fn detail(&self, id: TitleId, profile: ProfileId) -> Result<TitleDetail, ApiError> {
+        self.check_title(id).await?;
         let rows = self.rows(&[id.0], profile).await?;
         let r = rows.get(&id.0).ok_or_else(|| ApiError::not_found("no such title"))?;
         let now = Utc::now();
@@ -596,6 +627,14 @@ impl Q<'_> {
         .fetch_all(self.pool)
         .await?;
 
+        let in_progress = {
+            let ok: std::collections::HashSet<i64> = self.visible(in_progress.iter().map(|r| r.0).collect()).await?.into_iter().collect();
+            in_progress.into_iter().filter(|r| ok.contains(&r.0)).collect::<Vec<_>>()
+        };
+        let finished = {
+            let ok: std::collections::HashSet<i64> = self.visible(finished.iter().map(|r| r.0).collect()).await?.into_iter().collect();
+            finished.into_iter().filter(|r| ok.contains(&r.0)).collect::<Vec<_>>()
+        };
         let mut entries: Vec<(i64, DateTime<Utc>)> = Vec::new();
         let mut shows_seen = std::collections::HashSet::new();
         for (title, show, at) in &in_progress {
@@ -635,7 +674,7 @@ impl Q<'_> {
         }
         let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id").fetch_all(self.pool).await?;
         let mut recent_hero: Option<i64> = None;
-        for (lib, name) in libs {
+        for (lib, name) in libs.into_iter().filter(|(id, _)| self.lib_ok(*id)) {
             let ids: Vec<i64> = sqlx::query_scalar(&format!(
                 "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {PLAYABLE}
                  ORDER BY t.added_at DESC, t.id DESC LIMIT 24"
@@ -700,6 +739,7 @@ impl Q<'_> {
 
     /// A movie or episode to play for any title id.
     pub async fn playable_target(&self, id: TitleId, profile: ProfileId) -> Result<Option<TitleId>, ApiError> {
+        self.check_title(id).await?;
         let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?;
         match kind.as_deref() {
             None => Err(ApiError::not_found("no such title")),
@@ -918,6 +958,7 @@ impl Q<'_> {
     }
 
     pub async fn set_watched_tree(&self, id: TitleId, profile: ProfileId, watched: bool) -> Result<(), ApiError> {
+        self.check_title(id).await?;
         if !self.exists(id).await? {
             return Err(ApiError::not_found("no such title"));
         }

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Shell } from './components/Shell';
 import { useAuth } from './lib/auth';
@@ -10,6 +11,9 @@ import Search from './pages/Search';
 import Settings from './pages/Settings';
 import Title from './pages/Title';
 
+const AdminRoutes = lazy(() => import('./admin/routes'));
+const Invite = lazy(() => import('./admin/Invite'));
+
 function RequireAuth() {
   const { token } = useAuth();
   const location = useLocation();
@@ -21,8 +25,10 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/invite/:code" element={<Suspense fallback={null}><Invite /></Suspense>} />
       <Route element={<RequireAuth />}>
         <Route path="/profiles" element={<Profiles />} />
+        <Route path="/admin/*" element={<Suspense fallback={null}><AdminRoutes /></Suspense>} />
         <Route element={<Shell />}>
           <Route index element={<Home />} />
           <Route path="library/:id" element={<Library />} />

@@ -6,12 +6,14 @@
 //! - `DELETE /index/{source}/{path}`: forgets it (to measure cold starts).
 //! - `GET /stats`: open files and source connections.
 
+mod admin_hooks;
 mod api;
 mod catalog_cli;
 mod events;
 mod indexer;
 mod metadata_cli;
 mod playback;
+mod logging;
 mod readahead;
 
 use axum::{
@@ -673,9 +675,16 @@ async fn open_catalog(path: &std::path::Path) -> anyhow::Result<(tachyon_catalog
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        // The last 5,000 lines are also kept in memory for the admin panel's log viewer.
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+            .with(tracing_subscriber::fmt::layer())
+            .with(logging::LogLayer)
+            .init();
+    }
     let cli = Cli::parse();
     let app = load(&cli.config)?;
     match cli.cmd {
@@ -725,17 +734,37 @@ async fn main() -> anyhow::Result<()> {
                     playback::spawn_probe_worker(catalog.clone(), app.clone(), pb, cfg.playback.probe_per_minute);
                 }
                 hooks.spawn_indexed_counter(catalog.clone());
-                let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), cfg.index_workers);
-                if cfg.index_workers > 0 {
+                // Settings saved in the admin panel win over the config file (applied at start).
+                let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers").await.and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(cfg.index_workers);
+                let reconcile_hours = tachyon_api::admin::saved_setting(&catalog, "reconcile_hours").await.and_then(|v| v.as_f64()).unwrap_or(cfg.reconcile_hours);
+                let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), index_workers);
+                if index_workers > 0 {
                     indexer.start();
                 }
                 hooks.set_indexer(indexer.clone());
                 catalog_cli::register_sources(&catalog, &cfg.sources).await?;
                 let ingester = Arc::new(tachyon_ingest::Ingester::new(catalog.clone()));
                 ingester.refresh_libraries().await?;
-                if cfg.reconcile_hours > 0.0 {
-                    events::spawn_reconcile(ingester.clone(), cfg.sources.clone(), Duration::from_secs_f64(cfg.reconcile_hours * 3600.0));
-                }
+                let admin = admin_hooks::ServerAdmin::new(admin_hooks::Init {
+                    catalog: catalog.clone(),
+                    ingester: ingester.clone(),
+                    indexer: indexer.clone(),
+                    sources: cfg.sources.clone(),
+                    live: app.sources.clone(),
+                    cache_dir: cfg.cache_dir.clone(),
+                    listen: cfg.listen.clone(),
+                    config: admin_hooks::config_entries(&cfg),
+                    reconcile_hours,
+                });
+                admin.install();
+                admin.spawn_health_loop();
+                events::spawn_reconcile(
+                    ingester.clone(),
+                    cfg.sources.clone(),
+                    Duration::from_secs_f64(reconcile_hours.max(0.0) * 3600.0),
+                    admin.tasks.clone(),
+                    admin.reconcile_now.clone(),
+                );
                 extra = extra.merge(events::routes(events::Events {
                     ingester,
                     indexer: indexer.clone(),
@@ -753,7 +782,7 @@ async fn main() -> anyhow::Result<()> {
                     tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
                     tracing::info!("TMDB metadata worker enabled");
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), art));
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art));
                 tracing::info!("client API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra);

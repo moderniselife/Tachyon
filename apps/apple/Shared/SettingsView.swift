@@ -56,6 +56,10 @@ struct SettingsView: View {
                     #endif
                 }
 
+                #if os(iOS)
+                group("Downloads") { DownloadSettingsRows() }
+                #endif
+
                 group("Profile") {
                     row("Watching as", value: app.profile?.name ?? "")
                     if app.profiles.count > 1 {

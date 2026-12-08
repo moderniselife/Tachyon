@@ -55,7 +55,7 @@ struct RootView: View {
 }
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, requests, settings
+    case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, requests, downloads, settings
 
     var id: String { rawValue }
 
@@ -74,6 +74,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .playlists: return "Playlists"
         case .search: return "Search"
         case .requests: return "Requests"
+        case .downloads: return "Downloads"
         case .settings: return "Settings"
         }
     }
@@ -93,12 +94,13 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .playlists: return "list.bullet"
         case .search: return "magnifyingglass"
         case .requests: return "tray.and.arrow.down"
+        case .downloads: return "arrow.down.circle"
         case .settings: return "gearshape"
         }
     }
 
     /// Order of the phone tab bar: the first four stay visible, the rest go under "More".
-    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .search, .anime, .liveTV, .music, .photos, .books, .watchlist, .collections, .playlists, .requests, .settings]
+    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .downloads, .search, .anime, .liveTV, .music, .photos, .books, .watchlist, .collections, .playlists, .requests, .settings]
 }
 
 /// Content for one section, plus the pushed destinations every section shares.
@@ -125,6 +127,12 @@ struct SectionContent: View {
         case .playlists: PlaylistsView()
         case .search: SearchView()
         case .requests: RequestsView()
+        case .downloads:
+            #if os(iOS)
+            DownloadsView()
+            #else
+            EmptyView()
+            #endif
         case .settings: SettingsView()
         }
     }

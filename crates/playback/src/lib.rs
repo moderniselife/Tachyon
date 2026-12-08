@@ -2,6 +2,7 @@
 //!
 //! - [`decision`]: client capability profile + file facts → direct play, remux or transcode.
 //! - [`plan`] and [`hls`]: segment plans and m3u8 text.
+//! - [`download`]: offline downloads (quality ladder, one-MP4 ffmpeg arguments).
 //! - [`ffmpeg`]: ffmpeg argument building (software, VAAPI, QSV, NVENC, tone mapping).
 //! - [`fmp4`]: turns ffmpeg's segment files into HLS fMP4 segments with absolute timestamps.
 //! - [`vtt`] and [`subs`]: subtitles to WebVTT; sidecar discovery.
@@ -11,6 +12,7 @@
 //! - [`manager`]: the transcode manager (sessions, ffmpeg processes, limits, cleanup).
 
 pub mod decision;
+pub mod download;
 pub mod ffmpeg;
 pub mod fmp4;
 pub mod hls;

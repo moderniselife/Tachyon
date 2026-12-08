@@ -1,0 +1,53 @@
+[
+  {
+    "id": "12",
+    "titleId": "812",
+    "kind": "episode",
+    "title": "Severance",
+    "subtitle": "S01E02 · Half Loop",
+    "art": {"poster": "/api/v1/art/a1", "backdrop": null, "thumb": null, "bg": "#16202B", "ink": "#E8EEF5"},
+    "year": 2022,
+    "quality": "medium",
+    "requestedQuality": "original",
+    "state": "ready",
+    "progress": 1.0,
+    "sizeBytes": 812000000,
+    "estimatedBytes": 840000000,
+    "durationMs": 3120000,
+    "fileUrl": "/api/v1/downloads/12/file?token=tok",
+    "subtitles": [{"index": 2, "language": "eng", "title": "English", "url": "/api/v1/downloads/12/subtitles/2.vtt?token=tok"}],
+    "error": null,
+    "createdAt": "2026-12-01T10:00:00Z",
+    "readyAt": "2026-12-01T10:05:00Z",
+    "expiresAt": "2026-12-08T10:05:00Z",
+    "reasons": ["this device cannot play the original file, so it is converted (high quality)"]
+  },
+  {
+    "id": "13",
+    "titleId": "77",
+    "kind": "movie",
+    "title": "Heat",
+    "subtitle": null,
+    "quality": "original",
+    "requestedQuality": "original",
+    "state": "ready",
+    "progress": 1.0,
+    "sizeBytes": 5000000000,
+    "durationMs": 10200000,
+    "fileUrl": "/stream/local/movies/Heat.mkv?token=tok",
+    "subtitles": [],
+    "createdAt": "2026-12-01T11:00:00Z",
+    "unknownFutureField": true
+  },
+  {
+    "id": "14",
+    "titleId": "78",
+    "kind": "movie",
+    "title": "Alien",
+    "quality": "low",
+    "state": "preparing",
+    "progress": 0.42,
+    "estimatedBytes": 700000000,
+    "fileUrl": null
+  }
+]

@@ -57,4 +57,10 @@ public final class AppSettings: @unchecked Sendable {
         get { defaults.object(forKey: "tachyon.showCast") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "tachyon.showCast") }
     }
+
+    /// Download over Wi-Fi only (`allowsCellularAccess` off for downloads). On unless switched off.
+    public var downloadWifiOnly: Bool {
+        get { defaults.object(forKey: "tachyon.downloadWifiOnly") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "tachyon.downloadWifiOnly") }
+    }
 }

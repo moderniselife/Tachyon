@@ -39,6 +39,7 @@ function AccountMenu() {
         { key: 'collections', label: 'Collections', href: '/collections' },
         { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
         { key: 'playlists', label: 'Playlists', href: '/playlists' },
+        { key: 'downloads', label: 'Downloads', href: '/downloads' },
         { key: 'requests', label: 'Requests', href: '/requests' },
         { key: 'profiles', label: 'Switch profile', href: '/profiles' },
         { key: 'settings', label: 'Settings', href: '/settings' },

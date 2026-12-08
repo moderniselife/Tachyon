@@ -67,7 +67,8 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 ## Phase 7 — Native apps ✅/🔨
 - ✅ Android phone + Android TV (Kotlin, Compose, Media3): HLS with capability profile, skip intro/credits, trickplay, profile PINs, watchlist/collections/playlists, Live TV guide and DVR, music with background playback, photos, audiobooks; ⬜ tested on devices
 - ✅ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), green on GitHub macOS runners; ⬜ tested on devices, signing
-- ✅ Chromecast (web, Android phone) and AirPlay (web, iOS); untested on real devices; ⬜ offline downloads
+- ✅ Chromecast (web, Android phone) and AirPlay (web, iOS); untested on real devices
+- ✅ offline downloads ("Plex Downloads"): the server converts one MP4 per request or hands out the original, with a queue that yields to live playback and a cache budget; web saves the file, Android (WorkManager) and iOS/iPadOS (background URLSession) keep it in app storage, play it with no network and sync offline progress later; "Wi-Fi only" by default
 
 ## Phase 8 — Music, photos and books ✅
 - ✅ Music: tags, artists/albums/tracks, play queue, gapless playback, ReplayGain, AAC/Opus transcode fallback

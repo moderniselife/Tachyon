@@ -12,6 +12,7 @@ pub mod art;
 pub mod auth;
 pub mod badges;
 pub mod collections;
+pub mod downloads;
 pub mod dto;
 mod edit;
 mod error;
@@ -98,6 +99,11 @@ pub trait MediaHooks: Send + Sync + 'static {
     fn source(&self, _name: &str) -> Option<Arc<tachyon_source::Source>> {
         None
     }
+
+    /// Where finished offline downloads (`<id>.mp4`) are kept. None: only `original` downloads work.
+    fn downloads_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// An open playback session.
@@ -133,11 +139,13 @@ pub struct ApiState {
     login_limiter: Arc<remote::LoginLimiter>,
     nonces: Arc<remote::Nonces>,
     updates: Arc<update::UpdateChecker>,
+    /// The offline-downloads queue (see [`downloads::spawn_runner`]).
+    pub(crate) downloads: Arc<downloads::Runner>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, enricher: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default() }
+        Self { catalog, tokens, hooks, art: None, enricher: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default(), downloads: Default::default() }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -230,6 +238,7 @@ where
         .merge(requests::router())
         .merge(trakt::router())
         .merge(opensubs::router())
+        .merge(downloads::router())
         .merge(people::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))

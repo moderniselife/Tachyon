@@ -2,6 +2,7 @@ import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 import { handleAdmin, mockHealth } from './admin';
+import { handleDownloads } from './downloads';
 import { handleEdit } from './edit';
 import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
@@ -34,6 +35,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
 
   const req = handleRequests(method, path, q, body);
   if (req) return req;
+  const dl = handleDownloads(method, path, body);
+  if (dl) return dl;
   const trakt = handleTrakt(method, path, q, body);
   if (trakt) return trakt;
   const subs = handleSubtitles(method, path, q, body);

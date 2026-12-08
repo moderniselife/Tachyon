@@ -28,6 +28,7 @@ pub struct Hooks {
     metadata_enabled: std::sync::atomic::AtomicBool,
     playback: std::sync::OnceLock<Arc<tachyon_playback::PlaybackService>>,
     trickplay_dir: std::sync::OnceLock<PathBuf>,
+    downloads_dir: std::sync::OnceLock<PathBuf>,
     sources: std::sync::OnceLock<std::collections::HashMap<String, Arc<tachyon_source::Source>>>,
 }
 
@@ -42,6 +43,7 @@ impl Hooks {
             metadata_enabled: std::sync::atomic::AtomicBool::new(false),
             playback: Default::default(),
             trickplay_dir: Default::default(),
+            downloads_dir: Default::default(),
             sources: Default::default(),
         })
     }
@@ -58,6 +60,10 @@ impl Hooks {
 
     pub fn set_trickplay_dir(&self, dir: PathBuf) {
         let _ = self.trickplay_dir.set(dir);
+    }
+
+    pub fn set_downloads_dir(&self, dir: PathBuf) {
+        let _ = self.downloads_dir.set(dir);
     }
 
     pub fn set_sources(&self, s: std::collections::HashMap<String, Arc<tachyon_source::Source>>) {
@@ -125,6 +131,10 @@ impl MediaHooks for Hooks {
 
     fn trickplay_dir(&self) -> Option<PathBuf> {
         self.trickplay_dir.get().cloned()
+    }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        self.downloads_dir.get().cloned()
     }
 
     fn source(&self, name: &str) -> Option<Arc<tachyon_source::Source>> {
@@ -196,6 +206,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     if let Some(e) = enricher {
         state = state.with_enricher(e);
     }
+    tachyon_api::downloads::spawn_runner(state.clone());
     let jellyfin = tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name).with_art(art).with_stream(stream).with_remote(state.remote.as_ref().clone(), state.login_limiter());
     let r = Router::new().nest("/api/v1", tachyon_api::router(state)).merge(tachyon_jellyfin_server::router(jellyfin));
     let spa = web_dir.map(|dir| {

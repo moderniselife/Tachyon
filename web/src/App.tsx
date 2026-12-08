@@ -4,6 +4,7 @@ import { Shell } from './components/Shell';
 import { useAuth } from './lib/auth';
 import Collection from './pages/Collection';
 import Collections from './pages/Collections';
+import Downloads from './pages/Downloads';
 import Home from './pages/Home';
 import Library from './pages/Library';
 import LivePlayer from './pages/LivePlayer';
@@ -62,6 +63,7 @@ export default function App() {
           <Route path="collections" element={<Collections />} />
           <Route path="collections/:id" element={<Collection />} />
           <Route path="watchlist" element={<Watchlist />} />
+          <Route path="downloads" element={<Downloads />} />
           <Route path="requests" element={<Requests />} />
           <Route path="playlists" element={<Playlists />} />
           <Route path="playlists/:id" element={<Playlist />} />

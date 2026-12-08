@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { QUALITIES, stateLabel, useAdminDeleteDownload, useAdminDownloads, type AdminDownloads } from '../../api/downloads';
+import { fmtBytes } from '../../lib/format';
 import type { SubtitlesConfig, SubtitlesConfigInput, SubtitlesTest } from '../../api/subtitles';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct, useSessions, useSettings, useStats, useWorkers } from '../api';
@@ -45,6 +47,9 @@ export default function Playback() {
         </div>
         <div className="ad-span-3">
           <WorkersCard />
+        </div>
+        <div className="ad-span-3">
+          <DownloadsCard />
         </div>
         <div className="ad-span-3">
           <OpenSubtitlesCard />
@@ -116,6 +121,62 @@ function WorkersBody({ data }: { data: WorkersResponse }) {
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+/** Offline downloads: every profile's jobs, the cache budget, and whether viewers are holding conversions back. */
+function DownloadsCard() {
+  const q = useAdminDownloads();
+  return (
+    <Card title="Offline downloads">
+      <Async q={q}>{(d) => <DownloadsBody data={d} />}</Async>
+    </Card>
+  );
+}
+
+function DownloadsBody({ data }: { data: AdminDownloads }) {
+  const del = useAdminDeleteDownload();
+  const pct = data.budgetBytes > 0 ? Math.min(100, Math.round((data.usedBytes / data.budgetBytes) * 100)) : 0;
+  return (
+    <>
+      <p className="ad-muted">
+        {`${fmtBytes(data.usedBytes, 1)} of ${fmtBytes(data.budgetBytes, 0)} used (${pct}%). Up to ${data.transcodes} conversion${data.transcodes === 1 ? '' : 's'} at a time; ${data.running} running${data.paused ? ', paused because viewers are using every transcode slot' : ''}. Finished downloads nobody has fetched for 7 days are removed when space is needed.`}
+      </p>
+      {data.items.length === 0 ? (
+        <Empty>No one has downloaded anything yet.</Empty>
+      ) : (
+        <div className="ad-table-wrap">
+          <table className="ad-table ad-table-tight">
+            <caption className="sr-only">Offline downloads</caption>
+            <thead>
+              <tr>
+                <th scope="col">Title</th>
+                <th scope="col">Profile</th>
+                <th scope="col">Quality</th>
+                <th scope="col" className="is-r">Size</th>
+                <th scope="col">Status</th>
+                <th scope="col"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((j) => (
+                <tr key={j.id}>
+                  <td>
+                    <strong>{j.title}</strong>
+                    {j.subtitle && <div className="ad-muted">{j.subtitle}</div>}
+                  </td>
+                  <td>{j.profile}<div className="ad-muted">{j.user}</div></td>
+                  <td>{QUALITIES[j.quality].label}</td>
+                  <td className="is-r">{j.sizeBytes ?? j.estimatedBytes ? fmtBytes((j.sizeBytes ?? j.estimatedBytes) as number, 1) : '\u2014'}</td>
+                  <td><Pill tone={j.state === 'ready' ? 'ok' : j.state === 'failed' ? 'bad' : 'warn'}>{stateLabel(j)}</Pill></td>
+                  <td className="is-r"><button type="button" className="btn focusable" disabled={del.isPending} onClick={() => del.mutate(j.id)}>Delete</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }

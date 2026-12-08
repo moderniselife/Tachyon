@@ -989,6 +989,7 @@ async fn main() -> anyhow::Result<()> {
                 spawn_health_writer(app.clone(), catalog.clone());
                 tachyon_api::trakt::spawn_workers(catalog.pool().clone());
                 hooks.set_trickplay_dir(cfg.trickplay_dir());
+                hooks.set_downloads_dir(tachyon_api::downloads::dir_in(&cfg.cache_dir));
                 let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
                 let playback_service = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port, Some(tokens.clone())).await;
                 if let Some(pb) = playback_service.clone() {

@@ -14,7 +14,7 @@ use crate::error::ApiError;
 use crate::MediaHooks;
 
 type TagRow = (String, Option<String>, Option<i32>, Option<i32>, Option<String>);
-type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Option<i32>, Option<i32>, bool, Option<i32>, Option<String>);
+pub(crate) type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Option<i32>, Option<i32>, bool, Option<i32>, Option<String>);
 
 pub(crate) struct Q<'a> {
     pub pool: &'a PgPool,
@@ -1005,7 +1005,7 @@ impl Q<'_> {
 
     /// The version to play: the one asked for (`fileId`), else healthy source, then one the
     /// client's profile direct-plays, then score, then size.
-    async fn choose_version<'v>(
+    pub(crate) async fn choose_version<'v>(
         &self,
         all: &'v [tachyon_catalog::Version],
         req: Option<&tachyon_playback::PlayRequest>,
@@ -1069,7 +1069,7 @@ impl Q<'_> {
         Ok(all.iter().find(|v| v.file_id == picked.file_id).expect("picked from these"))
     }
 
-    async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {
+    pub(crate) async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {
         Ok(sqlx::query_as(
             "SELECT idx, kind, codec, language, bitrate, width, height, is_default, channels, hdr FROM streams WHERE file_id = $1 ORDER BY idx",
         )
@@ -1132,7 +1132,7 @@ pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
 }
 
 /// Describes a probed file to the decision engine.
-fn media_info(container: &str, duration_ms: Option<i64>, streams: &[TrackRow]) -> tachyon_playback::media::MediaInfo {
+pub(crate) fn media_info(container: &str, duration_ms: Option<i64>, streams: &[TrackRow]) -> tachyon_playback::media::MediaInfo {
     use tachyon_playback::media;
     let mut info = media::MediaInfo { container: tachyon_playback::profile::norm_container(container), duration_ms, ..Default::default() };
     for s in streams {

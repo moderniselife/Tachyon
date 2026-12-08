@@ -59,6 +59,11 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
             }
         }
         item {
+            Group("Downloads") {
+                ToggleRow("Download on Wi-Fi only", "Offline downloads wait for Wi-Fi instead of using mobile data.", settings.downloadWifiOnly, vm::setDownloadWifiOnly)
+            }
+        }
+        item {
             Group("Account") {
                 Text("${settings.user?.name ?: "Signed in"}  ·  profile ${settings.profile?.name ?: "-"}", color = TColors.Muted2)
                 Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

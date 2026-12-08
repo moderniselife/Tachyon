@@ -5,7 +5,7 @@ import { activeLine } from '../lib/lyrics';
 import { mediaUrl } from '../api/client';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { fmtClock } from '../lib/format';
-import { IconChevronDown, IconClose, IconLyrics, IconMusic, IconNext, IconPause, IconPlay, IconPrev, IconQueue, IconRepeat, IconShuffle, IconTrash, IconUp } from './Icons';
+import { IconCast, IconChevronDown, IconClose, IconLyrics, IconMusic, IconNext, IconPause, IconPlay, IconPrev, IconQueue, IconRepeat, IconShuffle, IconTrash, IconUp } from './Icons';
 
 function Cover({ src, size = 48 }: { src: string | null; size?: number }) {
   const url = src ? mediaUrl(src) : null;
@@ -103,6 +103,7 @@ export function MiniPlayer() {
           <div className="mp-text">
             <Link to={`/album/${t.albumId}`} className="mp-title focusable">{t.title}</Link>
             <Link to={`/artist/${t.artistId}`} className="mp-artist focusable">{t.artist}</Link>
+            {p.casting && <span className="mp-casting" role="status">Casting to {p.castDevice ?? 'your device'}</span>}
           </div>
         </div>
         <div className="mp-center">
@@ -122,6 +123,16 @@ export function MiniPlayer() {
         </div>
         <div className="mp-side">
           {p.error && <span className="mp-error" role="alert">{p.error}</span>}
+          {p.castAvailable && (
+            <button
+              type="button"
+              className={`mp-btn focusable ${p.casting ? 'is-casting' : ''}`}
+              aria-label={p.casting ? `Stop casting to ${p.castDevice ?? 'device'}` : 'Cast'}
+              aria-pressed={p.casting}
+              title={p.casting ? `Casting to ${p.castDevice ?? 'device'}` : 'Cast to a device'}
+              onClick={p.toggleCast}
+            ><IconCast size={18} /></button>
+          )}
           <button type="button" className="mp-btn focusable" aria-label={`Repeat: ${p.queue.repeat}`} aria-pressed={p.queue.repeat !== 'off'} onClick={p.cycleRepeat}>
             <IconRepeat size={18} />{p.queue.repeat === 'one' && <sup>1</sup>}
           </button>

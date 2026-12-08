@@ -66,7 +66,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 ## Phase 7 — Native apps ✅/🔨
 - ✅ Android phone + Android TV (Kotlin, Compose, Media3): HLS with capability profile, skip intro/credits, trickplay, profile PINs, watchlist/collections/playlists, Live TV guide and DVR, music with background playback, photos, audiobooks; ⬜ tested on devices
 - ✅ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), green on GitHub macOS runners; ⬜ tested on devices, signing
-- ⬜ Offline downloads, Chromecast, AirPlay
+- ⬜ Offline downloads and native-app casting; ✅ Chromecast and AirPlay in the web app (Chromecast untested on real devices)
 
 ## Phase 8 — Music, photos and books 🟨
 - ✅ Music: tags, artists/albums/tracks, play queue, gapless playback, ReplayGain, AAC/Opus transcode fallback

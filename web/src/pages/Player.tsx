@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, mediaUrl } from '../api/client';
+import { api, getToken, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
 import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
 import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep, TrickplayManifest } from '../api/types';
@@ -8,6 +8,7 @@ import { activeSkip } from '../lib/markers';
 import { locateTile, sheetUrl } from '../lib/trickplay';
 import { isEpisode } from '../api/types';
 import { Art } from '../components/Art';
+import { CastButtons } from '../components/CastButton';
 import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
@@ -15,6 +16,11 @@ import { Skel } from '../components/Skeleton';
 import { progressLabel, translateTargets } from '../lib/ai';
 import { useGeneratedTracks } from '../lib/aiSubtitles';
 import { clientProfile } from '../lib/capabilities';
+import {
+  activeTrackIds, castLoad, castPlayPause, castProfile, castSeek, castSetSubtitles, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, getCastState, isLocalOrigin,
+  subtitlesToCastTracks,
+} from '../lib/cast';
+import { useCast } from '../lib/useCast';
 import { isBackKey } from '../lib/focus';
 import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
 import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
@@ -28,6 +34,12 @@ const REPORT_MS = 10_000;
 const NEXT_CARD_MS = 30_000;
 const AUTOPLAY_SECS = 8;
 const HIDE_MS = 3200;
+
+/** Artwork for the Cast device: absolute, with the token on the query (images can't send headers). */
+function absoluteArt(poster: string, origin: string): string | null {
+  const u = mediaUrl(poster, 600);
+  return u ? new URL(u, origin).toString() : null;
+}
 
 type VideoEx = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
 
@@ -242,6 +254,14 @@ function PlayerInner({ id }: { id: string }) {
   const pendingSub = useRef<{ before: number[] } | null>(null);
   const restartedAt = useRef<number | null>(null);
   const jsHls = useRef(false);
+  // Casting: a second play session (Chromecast profile) feeds the remote player; the local video stays paused.
+  const cast = useCast();
+  const castSess = useRef<PlaySession | null>(null);
+  const castingRef = useRef(false);
+  const subRef = useRef<number | null>(null);
+  const [casting, setCasting] = useState(false);
+  const [castError, setCastError] = useState<string | null>(null);
+  subRef.current = subIdx;
 
   const noMedia = !!session && session.url.startsWith('mock:');
   usePageTitle(session ? (isEpisode(session.title as EpisodeCard) ? `${(session.title as EpisodeCard).showTitle} ${(session.title as EpisodeCard).code}` : session.title.title) : 'Playing');
@@ -286,7 +306,7 @@ function PlayerInner({ id }: { id: string }) {
     const v = videoRef.current;
     const s = sessionRef.current;
     if (!s) return;
-    const startMs = v && v.currentTime > 0 ? v.currentTime * 1000 : s.startMs;
+    const startMs = castingRef.current ? getCastState().position * 1000 : v && v.currentTime > 0 ? v.currentTime * 1000 : s.startMs;
     stop();
     wanted.current = { audio, sub, startMs };
     restartedAt.current = performance.now();
@@ -358,6 +378,11 @@ function PlayerInner({ id }: { id: string }) {
 
   // ---- progress reporting ----
   const report = useCallback((paused: boolean, keepalive = false) => {
+    const cs = castSess.current;
+    if (cs && castingRef.current) {
+      void api.post(`/sessions/${cs.id}/progress`, { positionMs: Math.round(getCastState().position * 1000), paused }, { keepalive }).catch(() => undefined);
+      return;
+    }
     const s = sessionRef.current;
     const v = videoRef.current;
     if (!s || !v || stopped.current || s.url.startsWith('mock:')) return;
@@ -365,11 +390,20 @@ function PlayerInner({ id }: { id: string }) {
   }, []);
 
   const stop = useCallback(() => {
+    const cs = castSess.current;
+    const castMs = Math.round(getCastState().position * 1000);
+    if (cs) {
+      castSess.current = null;
+      castingRef.current = false;
+      setCasting(false);
+      void api.post(`/sessions/${cs.id}/stop`, { positionMs: castMs }, { keepalive: true }).catch(() => undefined);
+      castStopMedia();
+    }
     const s = sessionRef.current;
     const v = videoRef.current;
     if (!s || stopped.current) return;
     stopped.current = true;
-    const positionMs = v && v.currentTime > 0 ? Math.round(v.currentTime * 1000) : s.startMs;
+    const positionMs = cs ? castMs : v && v.currentTime > 0 ? Math.round(v.currentTime * 1000) : s.startMs;
     void api.post(`/sessions/${s.id}/stop`, { positionMs }, { keepalive: true }).catch(() => undefined);
   }, []);
 
@@ -387,6 +421,105 @@ function PlayerInner({ id }: { id: string }) {
       stop();
     };
   }, [stop]);
+
+  // ---- casting ----
+  // Connected (or already connected when the page opens): start a Chromecast-profile session at the
+  // current position, load it on the device and keep the local video paused.
+  useEffect(() => {
+    if (!cast.connected || !session || noMedia) return;
+    if (isLocalOrigin(window.location.origin)) {
+      setCastError('Open Tachyon at its network address (not localhost) so the Cast device can reach the server.');
+      endCastSession();
+      return;
+    }
+    let cancelled = false;
+    const prev = castSess.current;
+    if (prev) void api.post(`/sessions/${prev.id}/stop`, { positionMs: Math.round(getCastState().position * 1000) }).catch(() => undefined);
+    const w = wanted.current;
+    const startMs = Math.round(castingRef.current ? getCastState().position * 1000 : (videoRef.current?.currentTime ?? 0) > 0 ? videoRef.current!.currentTime * 1000 : session.startMs);
+    const body: PlayRequest = { profile: castProfile({ uhd: cast.uhd }), startMs };
+    if (fileParam) body.fileId = fileParam;
+    if (w.audio !== null) body.audioIndex = w.audio;
+    if (w.sub !== null) body.subtitleIndex = w.sub;
+    videoRef.current?.pause();
+    castSess.current = null;
+    castingRef.current = true;
+    setCasting(true);
+    setCastError(null);
+    setWaiting(true);
+    void (async () => {
+      let cs: PlaySession | null = null;
+      try {
+        cs = await api.post<PlaySession>(`/titles/${id}/play`, body);
+        if (cancelled || !getCastState().connected) {
+          void api.post(`/sessions/${cs.id}/stop`, { positionMs: startMs }).catch(() => undefined);
+          return;
+        }
+        castSess.current = cs;
+        const origin = window.location.origin;
+        const tracks = subtitlesToCastTracks(cs.subtitles ?? [], origin);
+        const t = cs.title;
+        const e = isEpisode(t as EpisodeCard) ? (t as EpisodeCard) : null;
+        await castLoad({
+          source: castSource(cs, origin, getToken()),
+          startSec: startMs / 1000,
+          title: e ? `${e.showTitle} ${e.code} · ${e.title}` : t.title,
+          subtitle: e ? undefined : t.meta,
+          image: t.art?.poster ? absoluteArt(t.art.poster, origin) : null,
+          tracks,
+          activeTrackIds: activeTrackIds(subRef.current, tracks),
+        });
+      } catch (e) {
+        if (cancelled) return;
+        if (cs) void api.post(`/sessions/${cs.id}/stop`, { positionMs: startMs }).catch(() => undefined);
+        castSess.current = null;
+        castingRef.current = false;
+        setCasting(false);
+        setCastError(e instanceof Error ? e.message : 'Could not start casting');
+        endCastSession();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cast.connected, session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The device went away: stop its session and carry on locally from where it got to.
+  useEffect(() => {
+    if (cast.connected || !castSess.current) return;
+    const cs = castSess.current;
+    const ms = Math.round(getCastState().position * 1000);
+    castSess.current = null;
+    castingRef.current = false;
+    setCasting(false);
+    void api.post(`/sessions/${cs.id}/stop`, { positionMs: ms }).catch(() => undefined);
+    const v = videoRef.current;
+    if (v && ms > 0) v.currentTime = ms / 1000;
+    void v?.play().catch(() => undefined);
+  }, [cast.connected]);
+
+  // Mirror the remote player into the UI state the controls read.
+  useEffect(() => {
+    if (!casting) return;
+    setPos(cast.position * 1000);
+    setPaused(cast.paused);
+    if (cast.duration > 0) setDur(cast.duration * 1000);
+    setMuted(cast.muted || cast.volume === 0);
+    const loaded = cast.playerState === 'PLAYING' || cast.playerState === 'PAUSED';
+    setWaiting(!loaded && !cast.ended);
+    if (loaded) setStartedIn((x) => x ?? performance.now() - t0);
+  }, [casting, cast.position, cast.paused, cast.duration, cast.muted, cast.volume, cast.playerState, cast.ended, t0]);
+  useEffect(() => {
+    if (!casting || !cast.ended) return;
+    setEnded(true);
+    setPaused(true);
+    stop();
+  }, [casting, cast.ended, stop]);
+  useEffect(() => {
+    const cs = castSess.current;
+    if (!casting || !cs) return;
+    castSetSubtitles(activeTrackIds(subIdx, subtitlesToCastTracks(cs.subtitles ?? [], window.location.origin)));
+  }, [casting, subIdx]);
 
   // ---- controls visibility ----
   const wake = useCallback(() => {
@@ -410,11 +543,21 @@ function PlayerInner({ id }: { id: string }) {
   // ---- actions ----
   const toggle = useCallback(() => {
     const v = videoRef.current;
+    if (castingRef.current) {
+      castPlayPause();
+      return;
+    }
     if (!v || !sessionRef.current || sessionRef.current.url.startsWith('mock:')) return;
     if (v.paused || v.ended) void v.play().catch(() => undefined);
     else v.pause();
   }, []);
   const seekTo = useCallback((ms: number) => {
+    if (castingRef.current) {
+      castSeek(Math.max(0, ms) / 1000);
+      setPos(Math.max(0, ms));
+      setEnded(false);
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     const total = (v.duration && isFinite(v.duration) ? v.duration * 1000 : sessionRef.current?.durationMs) ?? 0;
@@ -422,7 +565,15 @@ function PlayerInner({ id }: { id: string }) {
     setPos(v.currentTime * 1000);
     setEnded(false);
   }, []);
-  const seekBy = useCallback((delta: number) => seekTo((videoRef.current?.currentTime ?? 0) * 1000 + delta), [seekTo]);
+  const seekBy = useCallback((delta: number) => seekTo((castingRef.current ? getCastState().position : videoRef.current?.currentTime ?? 0) * 1000 + delta), [seekTo]);
+  const toggleMute = useCallback(() => {
+    if (castingRef.current) castToggleMute();
+    else if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
+  }, []);
+  const nudgeVolume = useCallback((d: number) => {
+    if (castingRef.current) castSetVolume(getCastState().volume + d);
+    else if (videoRef.current) videoRef.current.volume = Math.min(1, Math.max(0, videoRef.current.volume + d));
+  }, []);
   const goBack = useCallback(() => {
     const s = sessionRef.current;
     if (location.key !== 'default') navigate(-1);
@@ -519,7 +670,7 @@ function PlayerInner({ id }: { id: string }) {
           toggleFs();
           break;
         case 'm':
-          if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
+          toggleMute();
           break;
         case 'i':
           setInfo((x) => !x);
@@ -541,9 +692,9 @@ function PlayerInner({ id }: { id: string }) {
               e.preventDefault();
               stageRef.current?.querySelector<HTMLElement>('.pl-play')?.focus();
             }
-          } else if (videoRef.current && !onButton) {
+          } else if (!onButton) {
             e.preventDefault();
-            videoRef.current.volume = Math.min(1, Math.max(0, videoRef.current.volume + (e.key === 'ArrowUp' ? 0.1 : -0.1)));
+            nudgeVolume(e.key === 'ArrowUp' ? 0.1 : -0.1);
           }
           break;
         }
@@ -554,7 +705,7 @@ function PlayerInner({ id }: { id: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [wake, toggle, seekBy, toggleFs, goBack]);
+  }, [wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume]);
 
   // ---- video events ----
   const syncBuffered = () => {
@@ -677,7 +828,7 @@ function PlayerInner({ id }: { id: string }) {
   }
 
   const volBtn = (
-    <button type="button" className="pl-btn focusable" aria-label={muted ? 'Unmute' : 'Mute'} onClick={() => { if (videoRef.current) videoRef.current.muted = !videoRef.current.muted; }}>
+    <button type="button" className="pl-btn focusable" aria-label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
       {muted ? <IconMute size={22} /> : <IconVolume size={22} />}
     </button>
   );
@@ -708,6 +859,7 @@ function PlayerInner({ id }: { id: string }) {
           className="pl-video"
           src={usesHls(session) ? undefined : mediaUrl(session.url) ?? undefined}
           playsInline
+          x-webkit-airplay="allow"
           preload="auto"
           autoPlay
           onClick={toggle}
@@ -718,21 +870,25 @@ function PlayerInner({ id }: { id: string }) {
             if (!jsHls.current && session.startMs > 0 && (!isFinite(v.duration) || session.startMs < v.duration * 1000 - 5000)) v.currentTime = session.startMs / 1000;
           }}
           onDurationChange={(e) => isFinite(e.currentTarget.duration) && setDur(e.currentTarget.duration * 1000)}
-          onTimeUpdate={(e) => { setPos(e.currentTarget.currentTime * 1000); syncBuffered(); }}
+          onTimeUpdate={(e) => { if (castingRef.current) return; setPos(e.currentTarget.currentTime * 1000); syncBuffered(); }}
           onProgress={syncBuffered}
-          onPlay={() => setPaused(false)}
-          onPlaying={() => {
+          onPlay={() => !castingRef.current && setPaused(false)}
+          onPlaying={(e) => {
+            if (castingRef.current) {
+              e.currentTarget.pause();
+              return;
+            }
             setPaused(false);
             setWaiting(false);
             setEnded(false);
             setStartedIn((s) => s ?? performance.now() - (restartedAt.current ?? t0));
           }}
-          onPause={(e) => { setPaused(true); if (!e.currentTarget.ended) report(true); }}
-          onWaiting={() => setWaiting(true)}
-          onCanPlay={() => setWaiting(false)}
-          onSeeked={() => { syncBuffered(); report(pausedRef.current); }}
-          onEnded={() => { setEnded(true); setPaused(true); stop(); }}
-          onVolumeChange={(e) => setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
+          onPause={(e) => { if (castingRef.current) return; setPaused(true); if (!e.currentTarget.ended) report(true); }}
+          onWaiting={() => !castingRef.current && setWaiting(true)}
+          onCanPlay={() => !castingRef.current && setWaiting(false)}
+          onSeeked={() => { if (castingRef.current) return; syncBuffered(); report(pausedRef.current); }}
+          onEnded={() => { if (castingRef.current) return; setEnded(true); setPaused(true); stop(); }}
+          onVolumeChange={(e) => !castingRef.current && setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
           onError={() => setMediaError(usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.")}
         >
           {gen.subtitles.map((t) => (
@@ -740,6 +896,13 @@ function PlayerInner({ id }: { id: string }) {
           ))}
         </video>
       )}
+      {casting && (
+        <div className="pl-casting" role="status">
+          <strong>Casting to {cast.device ?? 'your device'}</strong>
+          <span>{ep ? `${ep.showTitle} ${ep.code}` : title?.title ?? ''}</span>
+        </div>
+      )}
+      {castError && <div className="pl-nomedia" role="alert"><strong>Couldn't cast</strong><span>{castError}</span></div>}
       {!session && <Skel className="pl-skel" />}
       {noMedia && (
         <div className="pl-nomedia" role="status">
@@ -748,7 +911,7 @@ function PlayerInner({ id }: { id: string }) {
         </div>
       )}
       {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
-      {session && !noMedia && waiting && !mediaError && !ended && <div className="pl-spinner" role="status" aria-label="Buffering" />}
+      {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
     </>
   );
 
@@ -775,6 +938,7 @@ function PlayerInner({ id }: { id: string }) {
         <div className="pm-buttons">
           {audioMenu('pm-btn', 'Audio')}
           {subMenu('pm-btn', 'Subtitles')}
+          <CastButtons media={videoRef} dep={session?.id} className="pm-btn" />
           <button type="button" className="pm-btn focusable" onClick={toggleFs} disabled={noMedia}>Fullscreen</button>
         </div>
         {nextItem && (
@@ -840,10 +1004,12 @@ function PlayerInner({ id }: { id: string }) {
           <button type="button" className="pl-btn focusable" aria-label="Back 10 seconds" onClick={() => seekBy(-SEEK_MS)}><IconSeekBack size={24} /></button>
           <button type="button" className="pl-btn focusable" aria-label="Forward 10 seconds" onClick={() => seekBy(SEEK_MS)}><IconSeekFwd size={24} /></button>
           {volBtn}
+          {casting && <input type="range" className="pl-vol focusable" aria-label="Volume" min={0} max={1} step={0.05} value={cast.muted ? 0 : cast.volume} onChange={(e) => castSetVolume(Number(e.target.value))} />}
           <span className="pl-time">{fmtClock(shownPos)} <span aria-hidden="true">/</span> {fmtClock(total)}</span>
           <span className="pl-spacer" />
           {audioMenu('pl-btn', <><IconAudio size={22} /><span className="pl-btn-l">Audio</span></>)}
           {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
+          <CastButtons media={videoRef} dep={session?.id} />
           <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>

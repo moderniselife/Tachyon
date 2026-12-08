@@ -11,6 +11,9 @@ interface Settings {
   tvSetting: TvSetting;
   setTvSetting: (t: TvSetting) => void;
   mode: Mode;
+  /** Show the Chromecast / AirPlay buttons (and load the Cast SDK). */
+  castEnabled: boolean;
+  setCastEnabled: (on: boolean) => void;
 }
 
 const Ctx = createContext<Settings | null>(null);
@@ -50,6 +53,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return a && (ACCENTS as readonly string[]).includes(a) ? a : ACCENTS[0];
   });
   const [tvSetting, setTvState] = useState<TvSetting>(initialTvSetting);
+  const [castEnabled, setCastState] = useState(() => readStore('tachyon.cast') !== 'off');
   const [size, setSize] = useState(() => ({ w: window.innerWidth, fine: query('(pointer: fine)') }));
 
   useEffect(() => {
@@ -80,7 +84,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     writeStore('tachyon.tv', t === 'auto' ? null : t);
   }, []);
 
-  const value = useMemo(() => ({ accent, setAccent, tvSetting, setTvSetting, mode }), [accent, setAccent, tvSetting, setTvSetting, mode]);
+  const setCastEnabled = useCallback((on: boolean) => {
+    setCastState(on);
+    writeStore('tachyon.cast', on ? null : 'off');
+  }, []);
+
+  const value = useMemo(
+    () => ({ accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled }),
+    [accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled],
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

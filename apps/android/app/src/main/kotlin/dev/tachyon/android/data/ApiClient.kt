@@ -97,6 +97,14 @@ class ApiClient(
     suspend fun selectProfile(profileId: String, pin: String?) =
         post("/auth/profile", LoginResponse.serializer(), json.encodeToString(ProfileSelect.serializer(), ProfileSelect(profileId, pin?.takeIf { it.isNotEmpty() })))
 
+    // ---- profile PIN and rating ----
+    /** PUT /profiles/{id}/pin. A null [pin] clears it. Explicit nulls must be sent, so the body is built by hand. */
+    suspend fun setProfilePin(profileId: String, pin: String?, currentPin: String?) =
+        putUnit("/profiles/$profileId/pin", ProfileBodies.pin(pin, currentPin))
+    /** PUT /profiles/{id}/rating. A null [maxRating] removes the limit. */
+    suspend fun setProfileRating(profileId: String, maxRating: String?) =
+        putUnit("/profiles/$profileId/rating", ProfileBodies.rating(maxRating))
+
     // ---- browsing ----
     suspend fun home() = get("/home", HomeData.serializer())
     suspend fun libraries() = get("/libraries", ListSerializer(Library.serializer()))
@@ -111,8 +119,8 @@ class ApiClient(
     suspend fun status() = get("/status", ServerStatus.serializer())
 
     // ---- playback ----
-    suspend fun play(id: String, profile: DeviceProfile, audioIndex: Int? = null, subtitleIndex: Int? = null, startMs: Long? = null) =
-        post("/titles/$id/play", PlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile, audioIndex, subtitleIndex, startMs)))
+    suspend fun play(id: String, profile: DeviceProfile, audioIndex: Int? = null, subtitleIndex: Int? = null, startMs: Long? = null, fileId: String? = null) =
+        post("/titles/$id/play", PlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile, audioIndex, subtitleIndex, startMs, fileId)))
     suspend fun progress(sessionId: String, positionMs: Long, paused: Boolean) =
         postUnit("/sessions/$sessionId/progress", json.encodeToString(ProgressBody.serializer(), ProgressBody(positionMs, paused)))
     suspend fun stop(sessionId: String, positionMs: Long) =
@@ -202,3 +210,15 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont 
 }
 
 object Api { const val BASE = "/api/v1" }
+
+/** Request bodies for the profile endpoints, where `null` is meaningful and must be written out. */
+object ProfileBodies {
+    fun pin(pin: String?, currentPin: String?): String = kotlinx.serialization.json.buildJsonObject {
+        put("pin", pin?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+        if (!currentPin.isNullOrEmpty()) put("currentPin", kotlinx.serialization.json.JsonPrimitive(currentPin))
+    }.toString()
+
+    fun rating(maxRating: String?): String = kotlinx.serialization.json.buildJsonObject {
+        put("maxRating", maxRating?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+    }.toString()
+}

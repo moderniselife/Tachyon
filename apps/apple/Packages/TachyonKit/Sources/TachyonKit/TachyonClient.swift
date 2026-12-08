@@ -192,8 +192,9 @@ public final class TachyonClient: @unchecked Sendable {
 
     // MARK: Playback
 
-    public func play(id: String, profile: PlayProfile? = nil) async throws -> PlaySession {
-        try await post("/titles/\(Self.segment(id))/play", body: PlayRequestBody(profile: profile))
+    /// `fileId` plays exactly that version; `startMs` resumes there (used when switching version mid-playback).
+    public func play(id: String, profile: PlayProfile? = nil, fileId: String? = nil, startMs: Int? = nil) async throws -> PlaySession {
+        try await post("/titles/\(Self.segment(id))/play", body: PlayRequestBody(profile: profile, startMs: startMs, fileId: fileId))
     }
 
     private struct ProgressBody: Encodable {

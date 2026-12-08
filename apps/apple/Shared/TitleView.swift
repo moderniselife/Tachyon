@@ -12,6 +12,8 @@ final class TitleModel {
     var loadingEpisodes = false
     var watchedOverride: Bool?
     var watchlistOverride: Bool?
+    /// The version picked on the title page; nil plays the server's default.
+    var pickedFile: String?
 
     func load(id: String, app: AppModel) async {
         guard let client = app.client else { return }
@@ -118,6 +120,49 @@ struct TitleView: View {
 
     private func playId(_ d: TitleDetail) -> String { d.next?.id ?? d.id }
 
+    /// The version chooser is for a movie or episode with more than one file.
+    private func chosenVersion(_ d: TitleDetail) -> Version? {
+        guard d.next == nil, d.versions.count > 1 else { return nil }
+        return VersionPicker.resolve(d.versions, picked: model.pickedFile)
+    }
+
+    /// Only a version other than the server's default needs to be sent.
+    private func playFileId(_ d: TitleDetail) -> String? {
+        guard let v = chosenVersion(d), v.fileId != VersionPicker.defaultVersion(d.versions)?.fileId else { return nil }
+        return v.fileId
+    }
+
+    @ViewBuilder
+    private func versionRows(_ g: VersionPicker.Group, chosen: Version) -> some View {
+        ForEach(g.versions) { v in
+            Button {
+                model.pickedFile = v.fileId
+            } label: {
+                Label(VersionPicker.text(v), systemImage: v.fileId == chosen.fileId ? "checkmark" : "film")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func versionMenu(_ d: TitleDetail) -> some View {
+        if let chosen = chosenVersion(d) {
+            let groups = VersionPicker.groups(d.versions)
+            Menu {
+                ForEach(groups) { g in
+                    if groups.count > 1 {
+                        Section(g.name) { versionRows(g, chosen: chosen) }
+                    } else {
+                        versionRows(g, chosen: chosen)
+                    }
+                }
+            } label: {
+                Label(chosen.label, systemImage: "film.stack")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .accessibilityLabel("Version: \(chosen.label)")
+        }
+    }
+
     private func isWatched(_ d: TitleDetail) -> Bool {
         model.watchedOverride ?? (d.kind == .movie && Format.clamp(d.card.progress) >= 0.95)
     }
@@ -144,11 +189,13 @@ struct TitleView: View {
 
     private func buttonRow(_ d: TitleDetail) -> some View {
         HStack(spacing: Metrics.pick(10, tv: 18)) {
-            Button { app.play(playId(d)) } label: {
+            Button { app.play(playId(d), fileId: playFileId(d)) } label: {
                 Label(Format.playLabel(next: d.next, progress: d.card.progress), systemImage: "play.fill")
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(!d.card.playable && d.next == nil)
+
+            versionMenu(d)
 
             if d.kind != .movie, model.episodes.contains(where: { $0.playable }) {
                 Button {

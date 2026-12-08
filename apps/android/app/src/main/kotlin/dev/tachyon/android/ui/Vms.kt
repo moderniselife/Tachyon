@@ -223,7 +223,7 @@ class ProfilesVm(private val app: AppContainer) : ViewModel() {
 
 // ---- player ----
 
-class PlayerVm(private val app: AppContainer, startId: String, private val queueId: String? = null) : ViewModel() {
+class PlayerVm(private val app: AppContainer, startId: String, private val queueId: String? = null, startFileId: String? = null) : ViewModel() {
     var session by mutableStateOf<Load<PlaySession>>(Load.Loading)
     var currentId = startId
         private set
@@ -234,6 +234,8 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     var audioIndex by mutableStateOf<Int?>(null); private set
     /** Image subtitle picked for burn-in; null = none (text subtitles are client-side). */
     var subtitleIndex by mutableStateOf<Int?>(null); private set
+    /** Version (file) picked by the viewer; null = the server's default one. Reset when the title changes. */
+    var fileId by mutableStateOf(startFileId); private set
 
     val inQueue: Boolean get() = queue != null
     val nextCard: TitleCard? get() = queue?.upcoming ?: (session as? Load.Ok)?.value?.next?.takeIf { queue == null }
@@ -248,19 +250,26 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     }
 
     fun load(id: String, audio: Int? = null, subtitle: Int? = null, startMs: Long? = null) {
-        if (id != currentId) { audioIndex = null; subtitleIndex = null }
+        if (id != currentId) { audioIndex = null; subtitleIndex = null; fileId = null }
         currentId = id
         if (audio != null) audioIndex = audio
         if (subtitle != null) subtitleIndex = subtitle
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs) } }
+        viewModelScope.launch { session = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId) } }
     }
 
     /** New play call for the same title with a different audio track or burned-in subtitle, resuming at [startMs]. */
     fun reload(audioIndex: Int? = this.audioIndex, subtitleIndex: Int? = null, startMs: Long) {
         this.audioIndex = audioIndex; this.subtitleIndex = subtitleIndex
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs) } }
+        viewModelScope.launch { session = loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs, fileId) } }
+    }
+
+    /** Another version of the same title at the same position. Track picks are per file, so they reset. */
+    fun switchVersion(newFileId: String, startMs: Long) {
+        fileId = newFileId; audioIndex = null; subtitleIndex = null
+        session = Load.Loading
+        viewModelScope.launch { session = loading { app.api.play(currentId, app.deviceProfile, null, null, startMs, newFileId) } }
     }
 
     /** Next entry of the queue, or the next episode the server prepared. */

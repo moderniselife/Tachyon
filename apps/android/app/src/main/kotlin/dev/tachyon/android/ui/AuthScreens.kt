@@ -159,33 +159,53 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
 /** PIN entry for a protected profile: touch keypad, D-pad focusable keys, and hardware number keys. */
 @Composable
 fun PinPad(vm: PinVm) {
+    val p = vm.target ?: return
+    PinEntry(
+        title = "Enter PIN for ${p.name}", name = p.name, color = p.color, digits = vm.digits, error = vm.error,
+        onDigit = vm::digit, onBackspace = vm::backspace, onSubmit = vm::submit, onCancel = vm::cancel,
+    )
+}
+
+/** The shared keypad: used to unlock a profile and to set, change or remove its PIN in Settings. */
+@Composable
+fun PinEntry(
+    title: String,
+    name: String,
+    color: String?,
+    digits: String,
+    error: String?,
+    onDigit: (Char) -> Unit,
+    onBackspace: () -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit,
+    cancelLabel: String = "Back",
+) {
     val tv = LocalIsTv.current
     val accent = LocalAccent.current
-    val p = vm.target ?: return
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    BackHandler { vm.cancel() }
+    BackHandler { onCancel() }
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             val k = e.nativeKeyEvent.keyCode
             when {
-                k in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 -> { vm.digit('0' + (k - android.view.KeyEvent.KEYCODE_0)); true }
-                k in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 -> { vm.digit('0' + (k - android.view.KeyEvent.KEYCODE_NUMPAD_0)); true }
-                k == android.view.KeyEvent.KEYCODE_DEL -> { vm.backspace(); true }
+                k in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 -> { onDigit('0' + (k - android.view.KeyEvent.KEYCODE_0)); true }
+                k in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 -> { onDigit('0' + (k - android.view.KeyEvent.KEYCODE_NUMPAD_0)); true }
+                k == android.view.KeyEvent.KEYCODE_DEL -> { onBackspace(); true }
                 else -> false
             }
         },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Avatar(p.name, 64.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
-            Text("Enter PIN for ${p.name}", style = MaterialTheme.typography.headlineMedium)
+            Avatar(name, 64.dp, color = dev.tachyon.android.util.Format.parseColor(color, TColors.Surface2))
+            Text(title, style = MaterialTheme.typography.headlineMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                val n = maxOf(PinVm.MIN_LEN, vm.digits.length)
-                repeat(n) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < vm.digits.length) accent else TColors.Fill)) }
+                val n = maxOf(PinVm.MIN_LEN, digits.length)
+                repeat(n) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < digits.length) accent else TColors.Fill)) }
             }
-            Text(vm.error ?: " ", color = Color(0xFFFF8A80), fontSize = 14.sp, modifier = Modifier.height(20.dp))
+            Text(error ?: " ", color = Color(0xFFFF8A80), fontSize = 14.sp, modifier = Modifier.widthIn(max = 320.dp).heightIn(min = 20.dp))
             val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK")
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 keys.chunked(3).forEachIndexed { r, row ->
@@ -194,7 +214,7 @@ fun PinPad(vm: PinVm) {
                             Box(
                                 Modifier.size(width = if (tv) 64.dp else 72.dp, height = if (tv) 48.dp else 56.dp)
                                     .then(if (r == 0 && c == 0) Modifier.focusRequester(first) else Modifier)
-                                    .tvClickable(12f, tv) { when (k) { "<" -> vm.backspace(); "OK" -> vm.submit(); else -> vm.digit(k[0]) } }
+                                    .tvClickable(12f, tv) { when (k) { "<" -> onBackspace(); "OK" -> onSubmit(); else -> onDigit(k[0]) } }
                                     .clip(RoundedCornerShape(12.dp)).background(if (k == "OK") TColors.Text else TColors.Fill),
                                 contentAlignment = Alignment.Center,
                             ) { Text(k, color = if (k == "OK") TColors.Ground else TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp) }
@@ -202,7 +222,7 @@ fun PinPad(vm: PinVm) {
                     }
                 }
             }
-            TButton("Back", { vm.cancel() })
+            TButton(cancelLabel, onCancel)
         }
     }
 }

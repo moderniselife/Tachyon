@@ -86,10 +86,13 @@ private object Routes {
     const val READER = "reader/{id}"
     const val LIBRARY = "library/{id}"
     const val TITLE = "title/{id}"
-    const val PLAYER = "player/{id}?queue={queue}"
+    const val PLAYER = "player/{id}?queue={queue}&file={file}"
     fun library(id: String) = "library/$id"
     fun title(id: String) = "title/$id"
-    fun player(id: String, queue: String? = null) = "player/$id" + (queue?.let { "?queue=$it" } ?: "")
+    fun player(id: String, queue: String? = null, file: String? = null): String {
+        val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) })
+        return "player/$id" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
+    }
     fun collection(id: String) = "collection/$id"
     fun playlist(id: String) = "playlist/$id"
     fun music(id: String) = "music/$id"
@@ -173,7 +176,14 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             composable(Routes.MORE) { shell(Routes.MORE) { header -> MoreScreen(features, header) { nav.navigate(it) } } }
             composable(Routes.SETTINGS) {
                 val vm: SettingsVm = viewModel(factory = VmFactory { SettingsVm(app) })
-                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, settings) { nav.navigate(Routes.PROFILES) } }
+                val profiles: ProfileAdminVm = viewModel(factory = VmFactory {
+                    ProfileAdminVm(
+                        putPin = { id, pin, current -> app.api.setProfilePin(id, pin, current) },
+                        putRating = { id, rating -> app.api.setProfileRating(id, rating) },
+                        refresh = { app.store.refreshAccount(app.api.me()) },
+                    )
+                })
+                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings) { nav.navigate(Routes.PROFILES) } }
             }
             composable(Routes.PROFILES) {
                 ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })
@@ -264,15 +274,20 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val actions: TitleActionsVm = viewModel(key = "title-actions-$id", factory = VmFactory { TitleActionsVm(app, id) })
                 var first by remember { mutableStateOf(true) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
-                TitleScreen(vm, actions, onPlay = { nav.navigate(Routes.player(it)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onBack = { nav.popBackStack() })
+                TitleScreen(vm, actions, onPlay = { id, file -> nav.navigate(Routes.player(id, file = file)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onBack = { nav.popBackStack() })
             }
             composable(
                 Routes.PLAYER,
-                listOf(navArgument("id") { type = NavType.StringType }, navArgument("queue") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                listOf(
+                    navArgument("id") { type = NavType.StringType },
+                    navArgument("queue") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("file") { type = NavType.StringType; nullable = true; defaultValue = null },
+                ),
             ) { e ->
                 val id = e.arg("id")
                 val queue = e.arguments?.getString("queue")
-                val vm: PlayerVm = viewModel(key = "play-$id-$queue", factory = VmFactory { PlayerVm(app, id, queue) })
+                val file = e.arguments?.getString("file")
+                val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file) })
                 PlayerScreen(vm, onExit = { nav.popBackStack() })
             }
         }

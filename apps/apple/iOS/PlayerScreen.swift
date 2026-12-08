@@ -7,6 +7,7 @@ struct PlayerScreen: View {
     @Environment(AppModel.self) private var app
     let titleId: String
     var queue: QueueCursor?
+    var fileId: String?
     @State private var controller = PlaybackController()
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
@@ -40,14 +41,14 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
-                    onRetry: { Task { await controller.start(titleId: titleId, app: app, queue: queue) } },
+                    onRetry: { Task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )
             }
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .task { await controller.start(titleId: titleId, app: app, queue: queue) }
+        .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }
@@ -93,6 +94,21 @@ struct PlayerScreen: View {
                 Text(factsLine).bodyText(12, style: .caption1).foregroundStyle(Palette.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
+            if controller.versions.count > 1 {
+                let groups = VersionPicker.groups(controller.versions)
+                Menu {
+                    ForEach(groups) { g in
+                        if groups.count > 1 {
+                            Section(g.name) { versionRows(g) }
+                        } else {
+                            versionRows(g)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "film.stack").frame(width: 44, height: 44).foregroundStyle(.white)
+                }
+                .accessibilityLabel("Version")
+            }
             if controller.audioOptions.count > 1 {
                 Menu {
                     ForEach(controller.audioOptions) { opt in
@@ -225,6 +241,17 @@ struct PlayerScreen: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private func versionRows(_ g: VersionPicker.Group) -> some View {
+        ForEach(g.versions) { v in
+            Button {
+                Task { await controller.switchVersion(v.fileId) }
+            } label: {
+                Label(VersionPicker.text(v), systemImage: controller.currentFileId == v.fileId ? "checkmark" : "film")
+            }
+        }
     }
 
     private func subtitleOverlay(_ text: String) -> some View {

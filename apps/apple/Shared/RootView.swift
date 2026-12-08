@@ -23,7 +23,7 @@ struct RootView: View {
         .task { await app.bootstrap() }
         .task(id: app.phase) { if app.phase == .ready { await app.loadServerFeatures() } }
         .fullScreenCover(item: $bindable.playing, onDismiss: { app.refreshToken += 1 }) { target in
-            PlayerScreen(titleId: target.titleId, queue: target.queue)
+            PlayerScreen(titleId: target.titleId, queue: target.queue, fileId: target.fileId)
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)

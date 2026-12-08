@@ -257,10 +257,12 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let favorite: Bool
     public let userRating: Int?
     public let rating: Double?
+    /// Every available copy of a movie or episode, best first; empty when the server has no version list.
+    public let versions: [Version]
 
     private enum Keys: String, CodingKey {
         case overview, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
-        case inWatchlist, favorite, userRating, rating
+        case inWatchlist, favorite, userRating, rating, versions
     }
 
     public init(from decoder: Decoder) throws {
@@ -281,6 +283,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         userRating = try c.decodeIfPresent(Int.self, forKey: .userRating)
         rating = try c.decodeIfPresent(Double.self, forKey: .rating)
+        versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
     }
 
     public var id: String { card.id }
@@ -366,10 +369,14 @@ public struct PlaySession: Decodable, Hashable, Sendable {
     public let markers: Markers?
     /// Present when scrub thumbnails exist.
     public let trickplay: TrickplayManifest?
+    /// The file being played (one of `versions`).
+    public let fileId: String?
+    /// All versions of the title when there is more than one.
+    public let versions: [Version]
 
     private enum Keys: String, CodingKey {
         case id, title, url, mime, container, startMs, durationMs, ready, tracks, video, sourceLabel, next
-        case method, hlsUrl, subtitles, reasons, markers, trickplay
+        case method, hlsUrl, subtitles, reasons, markers, trickplay, fileId, versions
     }
 
     public init(from decoder: Decoder) throws {
@@ -393,6 +400,8 @@ public struct PlaySession: Decodable, Hashable, Sendable {
         reasons = (try? c.decodeIfPresent([String].self, forKey: .reasons)) ?? []
         markers = (try? c.decodeIfPresent(Markers.self, forKey: .markers)) ?? nil
         trickplay = (try? c.decodeIfPresent(TrickplayManifest.self, forKey: .trickplay)) ?? nil
+        fileId = try? c.decodeIfPresent(String.self, forKey: .fileId)
+        versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
     }
 }
 
@@ -444,11 +453,14 @@ public struct PlayRequestBody: Encodable, Sendable {
     public let audioIndex: Int?
     public let subtitleIndex: Int?
     public let startMs: Int?
-    public init(profile: PlayProfile?, audioIndex: Int? = nil, subtitleIndex: Int? = nil, startMs: Int? = nil) {
+    /// Play exactly this version (a `Version.fileId`) instead of the best one.
+    public let fileId: String?
+    public init(profile: PlayProfile?, audioIndex: Int? = nil, subtitleIndex: Int? = nil, startMs: Int? = nil, fileId: String? = nil) {
         self.profile = profile
         self.audioIndex = audioIndex
         self.subtitleIndex = subtitleIndex
         self.startMs = startMs
+        self.fileId = fileId
     }
 }
 

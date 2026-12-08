@@ -178,4 +178,37 @@ class ApiClientV2Test {
         val r = server.takeRequest()
         assertEquals("/api/v1/livetv/recordings", r.path); assertEquals("{\"programmeId\":\"p2\"}", r.body.readUtf8())
     }
+
+    @Test fun playPostsFileId() = runBlocking {
+        server.enqueue(ok(fixture("play_versions.json")))
+        val dp = DeviceProfile(listOf("mp4"), listOf("h264"), listOf("aac"), 1080, false, listOf("vtt"), true)
+        val s = api.play("m1", dp, startMs = 90_000, fileId = "103")
+        val req = server.takeRequest()
+        assertEquals("POST", req.method); assertEquals("/api/v1/titles/m1/play", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"fileId\":\"103\"")); assertTrue(body.contains("\"startMs\":90000"))
+        assertEquals("103", s.fileId)
+    }
+
+    @Test fun pinAndRatingBodiesCarryExplicitNulls() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204)); server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setResponseCode(204)); server.enqueue(MockResponse().setResponseCode(204))
+        api.setProfilePin("p1", "4321", "1234")
+        var r = server.takeRequest()
+        assertEquals("PUT", r.method); assertEquals("/api/v1/profiles/p1/pin", r.path)
+        assertEquals("{\"pin\":\"4321\",\"currentPin\":\"1234\"}", r.body.readUtf8())
+        api.setProfilePin("p1", null, "4321")
+        assertEquals("{\"pin\":null,\"currentPin\":\"4321\"}", server.takeRequest().body.readUtf8())
+        api.setProfileRating("p2", "PG")
+        r = server.takeRequest(); assertEquals("/api/v1/profiles/p2/rating", r.path); assertEquals("{\"maxRating\":\"PG\"}", r.body.readUtf8())
+        api.setProfileRating("p2", null)
+        assertEquals("{\"maxRating\":null}", server.takeRequest().body.readUtf8())
+    }
+
+    @Test fun forbiddenPinChangeKeepsServerMessage() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("{\"error\":{\"code\":\"forbidden\",\"message\":\"a limited profile can't change its PIN\"}}"))
+        try { api.setProfilePin("p2", "1234", null); fail() } catch (e: ApiException) {
+            assertEquals(403, e.status); assertEquals("a limited profile can't change its PIN", e.message)
+        }
+    }
 }

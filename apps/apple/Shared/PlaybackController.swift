@@ -62,14 +62,21 @@ final class PlaybackController {
     @ObservationIgnored private var finished = false
     @ObservationIgnored private var cues: [VTTCue] = []
     @ObservationIgnored private var cueTask: Task<Void, Never>?
+    @ObservationIgnored private var currentTitleId: String?
+
+    /// All versions of the title when it has more than one.
+    var versions: [Version] { session?.versions ?? [] }
+    var currentFileId: String? { session?.fileId ?? VersionPicker.defaultVersion(versions)?.fileId }
 
     var hasNext: Bool { next != nil || (queue?.hasNext ?? false) }
     var trickplay: TrickplayManifest? { session?.trickplay }
 
     // MARK: Start
 
-    func start(titleId: String, app: AppModel, queue: QueueCursor? = nil) async {
+    /// `fileId` plays one specific version; `startMs` resumes there (switching version mid-playback).
+    func start(titleId: String, app: AppModel, queue: QueueCursor? = nil, fileId: String? = nil, startMs: Int? = nil) async {
         self.app = app
+        currentTitleId = titleId
         guard let client = app.client else { return }
         self.client = client
         resetForNewItem()
@@ -79,7 +86,7 @@ final class PlaybackController {
         do {
             // Always send the Apple capability profile: AVPlayer cannot open MKV, so the server must
             // answer with an HLS remux (hlsUrl) for those files.
-            let s = try await client.play(id: titleId, profile: .apple)
+            let s = try await client.play(id: titleId, profile: .apple, fileId: fileId, startMs: startMs)
             if Task.isCancelled {
                 try? await client.stop(sessionId: s.id, positionMs: 0)
                 return
@@ -319,6 +326,17 @@ final class PlaybackController {
         }
         selectedSubtitle = id
         if id != nil, selectedExternal != nil { selectExternalSubtitle(nil) }
+    }
+
+    // MARK: Version
+
+    /// Another version of the same title: a new play session that resumes at the current position.
+    func switchVersion(_ fileId: String) async {
+        guard let app, let id = currentTitleId, fileId != currentFileId else { return }
+        let pos = positionMs
+        let q = queue
+        stop()
+        await start(titleId: id, app: app, queue: q, fileId: fileId, startMs: pos)
     }
 
     // MARK: Transport

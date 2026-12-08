@@ -62,6 +62,7 @@ import dev.tachyon.android.data.*
 import dev.tachyon.android.util.Format
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
+import dev.tachyon.android.util.Versions
 import kotlinx.coroutines.delay
 
 @Composable
@@ -82,7 +83,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val onSe
 
 private enum class Skip { None, Intro, Credits }
 
-private enum class Menu { None, Audio, Subs }
+private enum class Menu { None, Audio, Subs, Version }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit) {
@@ -297,6 +298,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         if (vm.hasPrevious) TButton("Previous", { stopAndLeave { vm.back() } })
                         TButton("Audio", { menu = Menu.Audio; poke() })
                         TButton("Subtitles", { menu = Menu.Subs; poke() })
+                        if (session.versions.size > 1) TButton("Version", { menu = Menu.Version; poke() })
                         if (next != null) TButton("Next", { playNext() })
                     }
                 }
@@ -335,8 +337,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
         // ---- track menus ----
         if (menu != Menu.None) {
-            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex) {
-                if (menu == Menu.Subs) subtitleOptions(player, tracks, session, vm) else audioOptions(player, tracks, session, vm, position)
+            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId) {
+                if (menu == Menu.Subs) subtitleOptions(player, tracks, session, vm) else if (menu == Menu.Version) versionOptions(session, vm, position) else audioOptions(player, tracks, session, vm, position)
             }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 Column(
@@ -344,7 +346,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(if (menu == Menu.Subs) "Subtitles" else "Audio", style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
                     val first = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -516,4 +518,16 @@ private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession
         }
     }
     return out
+}
+
+/** Versions grouped by edition (best first), as one flat list; choosing one restarts it at the current position. */
+private fun versionOptions(session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {
+    val groups = Versions.groupByEdition(session.versions)
+    val current = session.fileId ?: Versions.default(session.versions)?.fileId
+    return groups.flatMap { g ->
+        g.versions.map { v ->
+            val label = if (groups.size > 1) "${g.name}: ${Versions.text(v)}" else Versions.text(v)
+            MenuOption(label, v.fileId == current) { if (v.fileId != current) vm.switchVersion(v.fileId, position) }
+        }
+    }
 }

@@ -111,6 +111,27 @@ data class TitleDetail(
     val favorite: Boolean = false,
     val userRating: Int? = null,
     val rating: Double? = null,
+    /** Every available copy of a movie or episode, best first. */
+    val versions: List<Version> = emptyList(),
+)
+
+/** One playable copy (file) of a title; see "Versions, editions and picking" in docs/api.md. */
+@Serializable
+data class Version(
+    val fileId: String,
+    val label: String = "",
+    val edition: String? = null,
+    val source: String? = null,
+    val storage: String = "",
+    val size: Long = 0,
+    val score: Int = 0,
+    val resolution: Int? = null,
+    val hdr: String? = null,
+    val videoCodec: String? = null,
+    val audioChannels: Int? = null,
+    val atmos: Boolean = false,
+    val bitrateKbps: Int? = null,
+    val preferred: Boolean = false,
 )
 
 @Serializable
@@ -157,6 +178,10 @@ data class PlaySession(
     val subtitles: List<SubtitleTrack> = emptyList(),
     val markers: Markers? = null,
     val trickplay: TrickplayManifest? = null,
+    /** The file being played (one of [versions]). */
+    val fileId: String? = null,
+    /** All versions of the title when there is more than one. */
+    val versions: List<Version> = emptyList(),
 ) {
     /** The URL to hand the player: HLS whenever the server did not choose direct play. */
     val playbackUrl: String get() = if (method != "direct" && !hlsUrl.isNullOrBlank()) hlsUrl else url
@@ -252,6 +277,8 @@ data class PlayRequest(
     val audioIndex: Int? = null,
     val subtitleIndex: Int? = null,
     val startMs: Long? = null,
+    /** Play exactly this version (a [Version.fileId]) instead of the best one. */
+    val fileId: String? = null,
 )
 
 @Serializable

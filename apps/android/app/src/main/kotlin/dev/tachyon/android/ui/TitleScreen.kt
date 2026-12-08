@@ -24,10 +24,12 @@ import dev.tachyon.android.data.Load
 import dev.tachyon.android.data.TitleCard
 import dev.tachyon.android.data.TitleDetail
 import dev.tachyon.android.data.TitleLogic
+import dev.tachyon.android.data.Version
 import dev.tachyon.android.util.Format
+import dev.tachyon.android.util.Versions
 
 @Composable
-fun TitleScreen(vm: TitleVm, actions: TitleActionsVm, onPlay: (String) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
+fun TitleScreen(vm: TitleVm, actions: TitleActionsVm, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
     LoadView(vm.detail, onRetry = { vm.refresh() }) { d ->
         LaunchedEffect(d) { actions.sync(d) }
         TitleBody(vm, actions, d, onPlay, onShuffle, onBack)
@@ -36,8 +38,14 @@ fun TitleScreen(vm: TitleVm, actions: TitleActionsVm, onPlay: (String) -> Unit, 
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPlay: (String) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
+private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onBack: () -> Unit) {
     var picker by remember { mutableStateOf(false) }
+    var versionPicker by remember { mutableStateOf(false) }
+    var picked by remember(d.id) { mutableStateOf<String?>(null) }
+    val multi = d.versions.size > 1
+    val chosen = if (multi) Versions.resolve(d.versions, picked) else null
+    // Only a version that is not the server's default needs to be sent.
+    val pickedFile = chosen?.fileId?.takeIf { it != Versions.default(d.versions)?.fileId }
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     val focus = remember { FocusRequester() }
@@ -74,11 +82,13 @@ private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPl
                     Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
                 }
                 if (picker) PlaylistPicker(actions, onDismiss = { picker = false })
+                if (versionPicker) VersionPicker(d.versions, chosen?.fileId, onPick = { picked = it }, onDismiss = { versionPicker = false })
                 actions.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
                 FlowRow(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (playTarget != null && d.playable) {
-                        TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget) }, Modifier.focusRequester(focus), primary = true)
+                        TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
                     }
+                    if (chosen != null) TButton("Version: ${chosen.label}", { versionPicker = true })
                     if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { vm.toggleWatched(d.id, !watched) })
                     else TButton("Mark all watched", { vm.toggleWatched(d.id, true) })
                     val onList = actions.inWatchlist == true
@@ -98,7 +108,7 @@ private fun TitleBody(vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPl
             is Load.Loading -> if (d.seasons.isNotEmpty() || d.kind == "season") item { Box(Modifier.fillMaxWidth().height(120.dp)) { Spinner() } }
             is Load.Err -> item { Text(eps.message, color = TColors.Muted2, modifier = Modifier.padding(horizontal = pad)) }
             is Load.Ok -> items(eps.value, key = { it.id }) { ep ->
-                EpisodeRow(ep, onPlay = { onPlay(ep.id) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, modifier = Modifier.padding(horizontal = pad).offset(y = (-32).dp))
+                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, modifier = Modifier.padding(horizontal = pad).offset(y = (-32).dp))
             }
         }
     }
@@ -145,5 +155,32 @@ private fun PlaylistPicker(actions: TitleActionsVm, onDismiss: () -> Unit) {
             TButton("Create", { actions.createPlaylist(name); onDismiss() }, primary = true, enabled = name.isNotBlank())
             TButton("Cancel", onDismiss)
         }
+    }
+}
+
+/** Versions of a movie or episode, grouped by edition. */
+@Composable
+private fun VersionPicker(versions: List<Version>, selected: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val tv = LocalIsTv.current
+    val groups = Versions.groupByEdition(versions)
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    TDialog("Version", onDismiss) {
+        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            groups.forEach { g ->
+                if (groups.size > 1) item(key = "g-${g.edition}") { Text(g.name, color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 4.dp)) }
+                items(g.versions, key = { it.fileId }) { v ->
+                    val on = v.fileId == selected
+                    Text(
+                        Versions.text(v) + if (v.preferred) "  ·  default" else "",
+                        fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().then(if (on) Modifier.focusRequester(first) else Modifier)
+                            .tvClickable(10f, tv) { onPick(v.fileId); onDismiss() }
+                            .clip(RoundedCornerShape(10.dp)).background(if (on) LocalAccent.current.copy(alpha = 0.2f) else TColors.Fill).padding(12.dp),
+                    )
+                }
+            }
+        }
+        TButton("Cancel", onDismiss)
     }
 }

@@ -1,0 +1,49 @@
+{
+ "name": "The Matrix",
+ "tmdb_id": "603",
+ "imdb_id": "tt0133093",
+ "hdmovielogo": [
+  {
+   "id": "1",
+   "url": "https://assets.fanart.tv/fanart/movies/603/hdmovielogo/matrix-en-low.png",
+   "lang": "en",
+   "likes": "2"
+  },
+  {
+   "id": "2",
+   "url": "https://assets.fanart.tv/fanart/movies/603/hdmovielogo/matrix-en-best.png",
+   "lang": "en",
+   "likes": "11"
+  },
+  {
+   "id": "3",
+   "url": "https://assets.fanart.tv/fanart/movies/603/hdmovielogo/matrix-de.png",
+   "lang": "de",
+   "likes": "1"
+  }
+ ],
+ "movielogo": [
+  {
+   "id": "4",
+   "url": "https://assets.fanart.tv/fanart/movies/603/movielogo/matrix-sd.png",
+   "lang": "en",
+   "likes": "30"
+  }
+ ],
+ "hdmovieclearart": [
+  {
+   "id": "5",
+   "url": "https://assets.fanart.tv/fanart/movies/603/hdmovieclearart/matrix-art.png",
+   "lang": "en",
+   "likes": "4"
+  }
+ ],
+ "moviebanner": [
+  {
+   "id": "6",
+   "url": "https://assets.fanart.tv/fanart/movies/603/moviebanner/matrix-banner.jpg",
+   "lang": "en",
+   "likes": "3"
+  }
+ ]
+}

@@ -1,0 +1,95 @@
+{
+ "data": {
+  "Page": {
+   "media": [
+    {
+     "id": 16498,
+     "format": "TV",
+     "episodes": 25,
+     "seasonYear": 2013,
+     "startDate": {
+      "year": 2013
+     },
+     "title": {
+      "romaji": "Shingeki no Kyojin",
+      "english": "Attack on Titan",
+      "native": "\u9032\u6483\u306e\u5de8\u4eba"
+     },
+     "synonyms": [
+      "AoT"
+     ],
+     "relations": {
+      "edges": [
+       {
+        "relationType": "SEQUEL",
+        "node": {
+         "id": 25777,
+         "format": "TV",
+         "episodes": 12,
+         "seasonYear": 2017,
+         "startDate": {
+          "year": 2017
+         },
+         "title": {
+          "romaji": "Shingeki no Kyojin Season 2",
+          "english": "Attack on Titan Season 2",
+          "native": "\u9032\u6483\u306e\u5de8\u4eba Season2"
+         }
+        }
+       },
+       {
+        "relationType": "ADAPTATION",
+        "node": {
+         "id": 1,
+         "format": "MANGA",
+         "episodes": null,
+         "title": {
+          "romaji": "Shingeki no Kyojin",
+          "english": "Attack on Titan",
+          "native": "\u9032\u6483\u306e\u5de8\u4eba"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": 20958,
+     "format": "MOVIE",
+     "episodes": 1,
+     "seasonYear": 2015,
+     "startDate": {
+      "year": 2015
+     },
+     "title": {
+      "romaji": "Shingeki no Kyojin Movie 1",
+      "english": "Attack on Titan: Part 1",
+      "native": "x"
+     },
+     "synonyms": [],
+     "relations": {
+      "edges": []
+     }
+    },
+    {
+     "id": 99999,
+     "format": "TV",
+     "episodes": 12,
+     "seasonYear": 2020,
+     "startDate": {
+      "year": 2020
+     },
+     "title": {
+      "romaji": "Attack on Titan: Junior High",
+      "english": "Attack on Titan",
+      "native": "x"
+     },
+     "synonyms": [],
+     "relations": {
+      "edges": []
+     }
+    }
+   ]
+  }
+ }
+}

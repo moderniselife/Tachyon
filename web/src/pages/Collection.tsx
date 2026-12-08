@@ -1,4 +1,5 @@
 import { useNavigate, useParams } from 'react-router-dom';
+import { mediaUrl } from '../api/client';
 import { createQueue, useCollection, useCollectionTitles } from '../api/hooks';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconPlay, IconShuffle } from '../components/Icons';
@@ -33,6 +34,20 @@ export default function Collection() {
         {q.isLoading && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}
         {items.map((t) => <PosterCard key={t.id} item={t} caption />)}
       </div>
+      {c?.missing && c.missing.length > 0 && (
+        <section aria-labelledby="missing-films">
+          <h2 id="missing-films" className="row-title">Not in your library</h2>
+          <ul className="credit-list">
+            {c.missing.map((f) => (
+              <li key={f.tmdbId} className="credit-row">
+                {f.poster ? <img src={mediaUrl(f.poster, 160) ?? ''} alt="" loading="lazy" className="credit-poster" /> : <span className="credit-poster credit-poster-empty" aria-hidden="true" />}
+                <span className="credit-title">{f.title}</span>
+                <span className="credit-sub">{f.year ?? 'Unreleased'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {q.hasNextPage && <button type="button" className="btn focusable more-btn" onClick={() => void q.fetchNextPage()}>Show more</button>}
       {q.isError && <p className="empty" role="alert">Couldn't load this collection.</p>}
     </div>

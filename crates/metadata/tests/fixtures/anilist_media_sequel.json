@@ -1,0 +1,36 @@
+{
+ "data": {
+  "Media": {
+   "id": 25777,
+   "format": "TV",
+   "episodes": 12,
+   "seasonYear": 2017,
+   "startDate": {
+    "year": 2017
+   },
+   "title": {
+    "romaji": "Shingeki no Kyojin Season 2",
+    "english": "Attack on Titan Season 2",
+    "native": "\u9032\u6483\u306e\u5de8\u4eba Season2"
+   },
+   "synonyms": [],
+   "relations": {
+    "edges": [
+     {
+      "relationType": "PREQUEL",
+      "node": {
+       "id": 16498,
+       "format": "TV",
+       "episodes": 25,
+       "title": {
+        "romaji": "Shingeki no Kyojin",
+        "english": "Attack on Titan",
+        "native": "\u9032\u6483\u306e\u5de8\u4eba"
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

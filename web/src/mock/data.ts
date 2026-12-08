@@ -4,7 +4,7 @@ import { downloadedSubtitles } from './subtitles';
 
 type LibId = 'shows' | 'movies' | 'anime';
 
-interface Def {
+export interface Def {
   id: string;
   lib: LibId;
   kind: 'show' | 'movie';

@@ -26,6 +26,49 @@ pub struct MetadataConfig {
     pub tmdb_base_url: Option<String>,
     /// Override of the TMDB image base.
     pub tmdb_image_base: Option<String>,
+    /// OMDb key: turns on IMDb / Rotten Tomatoes / Metacritic ratings.
+    pub omdb_api_key: Option<String>,
+    /// fanart.tv personal key: turns on clear logos, clear art and banners.
+    pub fanart_api_key: Option<String>,
+    /// Language of titles, overviews and artwork, e.g. `en-US`, `de`.
+    pub metadata_language: Option<String>,
+    /// Country whose age rating is preferred, e.g. `AU` (then AU, then US).
+    pub metadata_country: Option<String>,
+    /// AniList lookups for anime (no key needed).
+    pub anilist: bool,
+    /// Overrides of the API bases (tests, proxies).
+    pub omdb_base_url: Option<String>,
+    pub fanart_base_url: Option<String>,
+    pub anilist_url: Option<String>,
+}
+
+impl MetadataConfig {
+    /// The TMDB client with the configured language, when there is a key.
+    pub fn tmdb(&self) -> Result<Option<crate::TmdbClient>, crate::tmdb::TmdbError> {
+        let Some(key) = self.tmdb_api_key.as_deref().filter(|k| !k.is_empty()) else { return Ok(None) };
+        let c = crate::TmdbClient::new(key, self.tmdb_base_url.as_deref(), self.tmdb_image_base.as_deref())?;
+        Ok(Some(match self.metadata_language.as_deref() {
+            Some(l) if !l.trim().is_empty() => c.with_language(l),
+            _ => c,
+        }))
+    }
+
+    /// The optional sources that are switched on. People pages come with TMDB itself.
+    pub fn extras(&self) -> anyhow::Result<crate::deepen::Extras> {
+        let key = |k: &Option<String>| k.clone().filter(|k| !k.trim().is_empty());
+        Ok(crate::deepen::Extras {
+            omdb: key(&self.omdb_api_key).map(|k| crate::omdb::OmdbClient::new(&k, self.omdb_base_url.as_deref())).transpose()?,
+            fanart: key(&self.fanart_api_key).map(|k| crate::fanart::FanartClient::new(&k, self.fanart_base_url.as_deref())).transpose()?,
+            anilist: if self.anilist { Some(crate::anilist::AniListClient::new(self.anilist_url.as_deref())?) } else { None },
+            people: true,
+        })
+    }
+
+    /// A ready enricher (TMDB plus the enabled extras); `None` without a TMDB key.
+    pub fn enricher(&self, pool: sqlx::PgPool, art: crate::ArtStore) -> anyhow::Result<Option<crate::Enricher>> {
+        let Some(tmdb) = self.tmdb()? else { return Ok(None) };
+        Ok(Some(crate::Enricher::new(pool, tmdb, art).with_extras(self.extras()?).with_country(self.metadata_country.clone())))
+    }
 }
 
 impl PathRule {

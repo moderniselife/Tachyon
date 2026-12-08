@@ -43,6 +43,8 @@ export interface Hero extends TitleCard {
   overview: string | null;
   label: string;
   next: EpisodeCard | null;
+  /** Clear logo shown in place of the title text, when the title has one. */
+  logo?: string;
 }
 
 export interface Row {
@@ -87,6 +89,87 @@ export interface TitleDetail extends TitleCard {
   rating?: number | null;
   /** Every available copy of a movie or episode, best first. */
   versions?: Version[];
+  /** Billed cast, linked to people pages. */
+  cast?: Credit[];
+  /** Directors, writers and creators. */
+  crew?: Credit[];
+  keywords?: string[];
+  /** YouTube trailers and teasers, best first. */
+  trailers?: Trailer[];
+  /** IMDb, Rotten Tomatoes and Metacritic (when the server has an OMDb key). */
+  ratings?: ExternalRatings;
+  /** The collection this film is part of. */
+  collection?: { id: string; name: string };
+  /** Recommended and similar titles that are in the library. */
+  moreLikeThis?: TitleCard[];
+  logo?: string;
+  clearArt?: string;
+  banner?: string;
+  certifications?: Record<string, string>;
+  originalTitle?: string;
+  localizedTitle?: string;
+}
+
+export interface Credit {
+  /** Null for credits not linked to a person page yet. */
+  personId: string | null;
+  name: string;
+  photo: string | null;
+  /** Role played (cast). */
+  character: string | null;
+  /** Director, Writer, Creator... (crew). */
+  job: string | null;
+}
+
+export interface Trailer {
+  /** YouTube video id. */
+  key: string;
+  name: string;
+  type: string;
+}
+
+export interface ExternalRatings {
+  imdb?: number | null;
+  imdbVotes?: number | null;
+  rottenTomatoes?: number | null;
+  metacritic?: number | null;
+}
+
+export interface FilmographyItem {
+  tmdbId: number | null;
+  kind: 'movie' | 'show';
+  title: string;
+  year: number | null;
+  poster: string | null;
+  department: 'cast' | 'crew';
+  character: string | null;
+  job: string | null;
+  /** Set for titles in the library. */
+  titleId: string | null;
+  card?: TitleCard | null;
+}
+
+export interface PersonDetail {
+  id: string;
+  tmdbId: number;
+  name: string;
+  photo: string | null;
+  biography: string | null;
+  birthday: string | null;
+  deathday: string | null;
+  placeOfBirth: string | null;
+  knownForDepartment: string | null;
+  knownFor: { tmdbId: number; kind: 'movie' | 'show'; title: string; year: number | null; poster: string | null; titleId: string | null }[];
+  filmography: { inLibrary: FilmographyItem[]; notInLibrary: FilmographyItem[] };
+}
+
+export interface MissingFilm {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  releaseDate: string | null;
+  poster: string | null;
+  overview: string | null;
 }
 
 /** One playable copy (file) of a title. */
@@ -211,6 +294,8 @@ export interface CollectionSummary {
   pinned: boolean;
   count: number;
   art: Art[];
+  /** TMDB collections: films the library does not have. */
+  missing?: MissingFilm[];
 }
 
 export interface PlaylistSummary {

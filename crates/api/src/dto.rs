@@ -83,6 +83,9 @@ pub struct Hero {
     pub overview: Option<String>,
     pub label: String,
     pub next: Option<EpisodeCard>,
+    /// Clear logo to show instead of the title text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +152,41 @@ pub struct TitleDetail {
     /// Every available copy of a movie or episode, best first (empty for shows and seasons).
     #[serde(default)]
     pub versions: Vec<VersionDto>,
+    /// Billed cast, linked to people pages (movies and shows).
+    #[serde(default)]
+    pub cast: Vec<crate::people::CreditDto>,
+    /// Directors, writers and creators.
+    #[serde(default)]
+    pub crew: Vec<crate::people::CreditDto>,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// YouTube trailers and teasers, best first.
+    #[serde(default)]
+    pub trailers: Vec<crate::people::TrailerDto>,
+    /// IMDb / Rotten Tomatoes / Metacritic, when OMDb is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratings: Option<crate::people::RatingsDto>,
+    /// The Tachyon collection a film belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<crate::people::CollectionLink>,
+    /// Recommended and similar titles the library has.
+    #[serde(default)]
+    pub more_like_this: Vec<TitleCard>,
+    /// Clear logo (fanart.tv, else TMDB), for the hero and title page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_art: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    /// Age rating per country (as TMDB lists them).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub certifications: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
+    /// The title in the configured metadata language, when it differs from the library name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub localized_title: Option<String>,
 }
 
 /// One playable copy (file) of a title.

@@ -84,6 +84,8 @@ pub struct Named {
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct CastMember {
     #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub character: Option<String>,
@@ -97,6 +99,112 @@ pub struct CastMember {
 pub struct Credits {
     #[serde(default)]
     pub cast: Vec<CastMember>,
+    #[serde(default)]
+    pub crew: Vec<CrewMember>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct CrewMember {
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub job: Option<String>,
+    #[serde(default)]
+    pub profile_path: Option<String>,
+}
+
+/// A TMDB person reference (show creators).
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct PersonRef {
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub profile_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct CollectionRef {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+}
+
+/// Movies list keywords under `keywords`, shows under `results`.
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct Keywords {
+    #[serde(default)]
+    pub keywords: Vec<Named>,
+    #[serde(default)]
+    pub results: Vec<Named>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct Video {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub site: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub official: bool,
+    #[serde(default)]
+    pub iso_639_1: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct Videos {
+    #[serde(default)]
+    pub results: Vec<Video>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct IdList {
+    #[serde(default)]
+    pub results: Vec<IdOnly>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct IdOnly {
+    pub id: i64,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct TranslationData {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub tagline: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct Translation {
+    #[serde(default)]
+    pub iso_639_1: String,
+    #[serde(default)]
+    pub iso_3166_1: String,
+    #[serde(default)]
+    pub data: TranslationData,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct Translations {
+    #[serde(default)]
+    pub translations: Vec<Translation>,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
@@ -214,6 +322,51 @@ pub struct Details {
     pub release_dates: Option<ReleaseDates>,
     #[serde(default)]
     pub content_ratings: Option<ContentRatings>,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub original_name: Option<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
+    #[serde(default)]
+    pub belongs_to_collection: Option<CollectionRef>,
+    #[serde(default)]
+    pub created_by: Vec<PersonRef>,
+    #[serde(default)]
+    pub keywords: Option<Keywords>,
+    #[serde(default)]
+    pub videos: Option<Videos>,
+    #[serde(default)]
+    pub recommendations: Option<IdList>,
+    #[serde(default)]
+    pub similar: Option<IdList>,
+    #[serde(default)]
+    pub translations: Option<Translations>,
+}
+
+/// Roles a crew job counts as in Tachyon's credits.
+pub fn crew_role(job: &str) -> Option<&'static str> {
+    match job {
+        "Director" => Some("director"),
+        "Writer" | "Screenplay" | "Story" | "Novel" | "Teleplay" => Some("writer"),
+        _ => None,
+    }
+}
+
+/// Where `Details::certification` looks, in order: the configured country, then AU, then US.
+pub fn country_order(prefer: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in prefer.into_iter().chain(["AU", "US"]) {
+        let c = c.trim().to_uppercase();
+        if !c.is_empty() && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn valid_youtube_key(k: &str) -> bool {
+    (6..=20).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 impl Details {
@@ -240,23 +393,81 @@ impl Details {
         self.runtime.filter(|&m| m > 0).or_else(|| self.episode_run_time.first().copied().filter(|&m| m > 0)).map(|m| m * 60_000)
     }
 
-    /// US certification where there is one, else the first non-empty.
-    pub fn certification(&self) -> Option<String> {
+    /// Certification of every country TMDB lists (first non-empty one per country).
+    pub fn certifications(&self) -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
         if let Some(rd) = &self.release_dates {
-            let pick = |c: &ReleaseCountry| c.release_dates.iter().map(|r| r.certification.clone()).find(|s| !s.is_empty());
-            if let Some(c) = rd.results.iter().find(|c| c.iso_3166_1 == "US").and_then(pick) {
-                return Some(c);
-            }
-            if let Some(c) = rd.results.iter().find_map(pick) {
-                return Some(c);
+            for c in &rd.results {
+                if let Some(cert) = c.release_dates.iter().map(|r| r.certification.trim()).find(|s| !s.is_empty()) {
+                    out.entry(c.iso_3166_1.to_uppercase()).or_insert_with(|| cert.to_owned());
+                }
             }
         }
-        let cr = self.content_ratings.as_ref()?;
-        cr.results
+        if let Some(cr) = &self.content_ratings {
+            for c in cr.results.iter().filter(|c| !c.rating.trim().is_empty()) {
+                out.entry(c.iso_3166_1.to_uppercase()).or_insert_with(|| c.rating.trim().to_owned());
+            }
+        }
+        out
+    }
+
+    /// The certification of the first of `countries` that has one, else any (US first).
+    pub fn certification_for(&self, countries: &[String]) -> Option<String> {
+        let all = self.certifications();
+        countries.iter().find_map(|c| all.get(c)).cloned().or_else(|| all.get("US").cloned()).or_else(|| all.values().next().cloned())
+    }
+
+    /// US certification where there is one, else the first non-empty.
+    pub fn certification(&self) -> Option<String> {
+        self.certification_for(&["US".to_owned()])
+    }
+
+    pub fn keyword_names(&self) -> Vec<String> {
+        let Some(k) = &self.keywords else { return Vec::new() };
+        let mut out: Vec<String> = Vec::new();
+        for n in k.keywords.iter().chain(k.results.iter()).map(|n| n.name.trim()).filter(|n| !n.is_empty()) {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+                out.push(n.to_owned());
+            }
+        }
+        out
+    }
+
+    /// YouTube trailers and teasers, trailers first, official first, at most `n`.
+    pub fn trailers(&self, n: usize) -> Vec<&Video> {
+        let mut v: Vec<&Video> = self
+            .videos
             .iter()
-            .find(|c| c.iso_3166_1 == "US" && !c.rating.is_empty())
-            .or_else(|| cr.results.iter().find(|c| !c.rating.is_empty()))
-            .map(|c| c.rating.clone())
+            .flat_map(|v| v.results.iter())
+            .filter(|v| v.site.eq_ignore_ascii_case("YouTube") && valid_youtube_key(&v.key) && matches!(v.kind.as_str(), "Trailer" | "Teaser"))
+            .collect();
+        v.sort_by_key(|v| (v.kind != "Trailer", !v.official));
+        v.truncate(n);
+        v
+    }
+
+    pub fn recommended_ids(&self) -> Vec<i64> {
+        self.recommendations.iter().flat_map(|r| r.results.iter()).map(|r| r.id).collect()
+    }
+
+    pub fn similar_ids(&self) -> Vec<i64> {
+        self.similar.iter().flat_map(|r| r.results.iter()).map(|r| r.id).collect()
+    }
+
+    /// The translation for a language (`en`, or `en-AU` which prefers the region), if there is one.
+    pub fn translation(&self, lang: &str) -> Option<&TranslationData> {
+        let (l, region) = match lang.split_once('-') {
+            Some((l, r)) => (l.to_lowercase(), Some(r.to_uppercase())),
+            None => (lang.to_lowercase(), None),
+        };
+        let all = &self.translations.as_ref()?.translations;
+        let mut same = all.iter().filter(|t| t.iso_639_1.to_lowercase() == l);
+        let first = same.clone().next();
+        region.and_then(|r| same.find(|t| t.iso_3166_1.to_uppercase() == r)).or(first).map(|t| &t.data)
+    }
+
+    pub fn original_display_name(&self) -> Option<&str> {
+        self.original_title.as_deref().or(self.original_name.as_deref()).filter(|s| !s.is_empty())
     }
 
     pub fn top_cast(&self, n: usize) -> Vec<&CastMember> {
@@ -313,6 +524,106 @@ pub struct SeasonDetails {
     pub poster_path: Option<String>,
     #[serde(default)]
     pub episodes: Vec<EpisodeInfo>,
+}
+
+/// One credit on a person's page (`combined_credits`).
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct PersonCredit {
+    pub id: i64,
+    #[serde(default)]
+    pub media_type: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub first_air_date: Option<String>,
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub job: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub popularity: f64,
+}
+
+impl PersonCredit {
+    pub fn display_name(&self) -> &str {
+        self.title.as_deref().or(self.name.as_deref()).unwrap_or("")
+    }
+
+    pub fn year(&self) -> Option<i32> {
+        year_of(self.release_date.as_deref().or(self.first_air_date.as_deref()))
+    }
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct CombinedCredits {
+    #[serde(default)]
+    pub cast: Vec<PersonCredit>,
+    #[serde(default)]
+    pub crew: Vec<PersonCredit>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct PersonDetails {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub biography: Option<String>,
+    #[serde(default)]
+    pub birthday: Option<String>,
+    #[serde(default)]
+    pub deathday: Option<String>,
+    #[serde(default)]
+    pub place_of_birth: Option<String>,
+    #[serde(default)]
+    pub profile_path: Option<String>,
+    #[serde(default)]
+    pub known_for_department: Option<String>,
+    #[serde(default)]
+    pub combined_credits: Option<CombinedCredits>,
+}
+
+/// A film in a TMDB collection.
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct CollectionPart {
+    pub id: i64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct CollectionDetails {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default)]
+    pub parts: Vec<CollectionPart>,
+}
+
+pub fn parse_person(body: &[u8]) -> Result<PersonDetails, TmdbError> {
+    serde_json::from_slice(body).map_err(|e| TmdbError::Parse(e.to_string()))
+}
+
+pub fn parse_collection(body: &[u8]) -> Result<CollectionDetails, TmdbError> {
+    serde_json::from_slice(body).map_err(|e| TmdbError::Parse(e.to_string()))
 }
 
 pub fn parse_details(body: &[u8]) -> Result<Details, TmdbError> {
@@ -423,6 +734,8 @@ pub struct TmdbClient {
     key: String,
     http: reqwest::Client,
     limiter: RateLimiter,
+    /// `language` sent with detail requests (`en-US`, `de`, ...); TMDB's default when empty.
+    language: String,
 }
 
 impl TmdbClient {
@@ -438,7 +751,28 @@ impl TmdbClient {
             key: api_key.to_owned(),
             http,
             limiter: RateLimiter::per_second(RATE_PER_SEC),
+            language: String::new(),
         })
+    }
+
+    /// Ask for titles, overviews and artwork in this language (`metadata_language`).
+    pub fn with_language(mut self, language: &str) -> Self {
+        self.language = language.trim().to_owned();
+        self
+    }
+
+    pub fn language(&self) -> &str {
+        &self.language
+    }
+
+    /// The language's two-letter code (`en` from `en-AU`), `en` when none is set.
+    pub fn language_code(&self) -> String {
+        self.language.split('-').next().filter(|l| !l.is_empty()).unwrap_or("en").to_lowercase()
+    }
+
+    fn image_languages(&self) -> String {
+        let code = self.language_code();
+        if code == "en" { "en,null".to_owned() } else { format!("{code},en,null") }
     }
 
     /// `https://image.tmdb.org/t/p/<size>/<file>` for a TMDB image path.
@@ -513,14 +847,46 @@ impl TmdbClient {
         parse_search(&self.get("/search/tv", &q).await?)
     }
 
+    fn with_lang<'a>(&'a self, q: &mut Vec<(&'a str, &'a str)>) {
+        if !self.language.is_empty() {
+            q.push(("language", &self.language));
+        }
+    }
+
     pub async fn movie(&self, id: i64) -> Result<Details, TmdbError> {
-        let q = [("append_to_response", "credits,release_dates,images,external_ids"), ("include_image_language", "en,null")];
+        let (img, vid) = (self.image_languages(), self.image_languages());
+        let mut q = vec![
+            ("append_to_response", "credits,release_dates,images,external_ids,keywords,videos,recommendations,similar,translations"),
+            ("include_image_language", img.as_str()),
+            ("include_video_language", vid.as_str()),
+        ];
+        self.with_lang(&mut q);
         parse_details(&self.get(&format!("/movie/{id}"), &q).await?)
     }
 
     pub async fn tv(&self, id: i64) -> Result<Details, TmdbError> {
-        let q = [("append_to_response", "credits,content_ratings,images,external_ids"), ("include_image_language", "en,null")];
+        let (img, vid) = (self.image_languages(), self.image_languages());
+        let mut q = vec![
+            ("append_to_response", "credits,content_ratings,images,external_ids,keywords,videos,recommendations,similar,translations"),
+            ("include_image_language", img.as_str()),
+            ("include_video_language", vid.as_str()),
+        ];
+        self.with_lang(&mut q);
         parse_details(&self.get(&format!("/tv/{id}"), &q).await?)
+    }
+
+    /// A person with their whole filmography.
+    pub async fn person(&self, id: i64) -> Result<PersonDetails, TmdbError> {
+        let mut q = vec![("append_to_response", "combined_credits")];
+        self.with_lang(&mut q);
+        parse_person(&self.get(&format!("/person/{id}"), &q).await?)
+    }
+
+    /// A collection with all its films.
+    pub async fn collection(&self, id: i64) -> Result<CollectionDetails, TmdbError> {
+        let mut q = Vec::new();
+        self.with_lang(&mut q);
+        parse_collection(&self.get(&format!("/collection/{id}"), &q).await?)
     }
 
     pub async fn season(&self, show: i64, season: i32) -> Result<SeasonDetails, TmdbError> {

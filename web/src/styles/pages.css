@@ -217,3 +217,45 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .req-mine li { display: flex; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); }
 .req-status.req-available { color: #7be495; }
 .req-status.req-declined, .req-status.req-failed { color: #ff8a8a; }
+
+/* ---- people, trailers, keywords, ratings -------------------------------------------------- */
+.tp-h1-logo img { display: block; max-width: min(100%, 520px); max-height: 140px; object-fit: contain; object-position: left center; }
+.hero-title-logo img { display: block; max-width: min(100%, 560px); max-height: 180px; object-fit: contain; object-position: left center; }
+.tp-original { margin: -4px 0 0; color: var(--muted); font-size: 15px; }
+.tp-collection { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
+.tp-collection a { color: var(--text); text-decoration: underline; }
+.crew-line { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 12px 0 0; font-size: 14px; }
+.crew-line div { display: flex; gap: 8px; }
+.crew-line dt { color: var(--muted); }
+.crew-line dd { margin: 0; }
+.crew-line a:hover { text-decoration: underline; }
+.ext-ratings { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; margin: 10px 0 0; padding: 0; }
+.ext-ratings li { display: flex; flex-direction: column; padding: 8px 14px; border-radius: 10px; background: var(--fill); }
+.ext-rating-value { font-family: var(--font-head); font-weight: 700; font-size: 18px; }
+.ext-rating-name { font-size: 12px; color: var(--muted); }
+.cast-card { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 120px; flex: none; text-align: center; border-radius: 12px; padding: 6px; }
+.cast-photo { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: var(--fill); }
+.cast-initial { display: flex; align-items: center; justify-content: center; font-size: 32px; color: var(--muted); }
+.cast-name { font-size: 14px; font-weight: 600; line-height: 1.2; }
+.cast-role { font-size: 12px; color: var(--muted); line-height: 1.2; }
+.keyword-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
+.keyword-chips .chip { padding: 6px 12px; border-radius: 999px; background: var(--fill); font-size: 13px; color: var(--text); }
+.trailer-scrim { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.8); padding: 24px; }
+.trailer-modal { position: relative; width: min(100%, 1080px); aspect-ratio: 16 / 9; background: #000; border-radius: 14px; }
+.trailer-frame { width: 100%; height: 100%; border: 0; border-radius: 14px; }
+.trailer-close { position: absolute; top: -52px; right: 0; }
+.person-page { display: flex; flex-direction: column; gap: 24px; }
+.person-head { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
+.person-photo { width: 200px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 16px; background: var(--fill); }
+.person-info h1 { margin: 0 0 6px; }
+.person-meta { color: var(--muted); margin: 0 0 12px; }
+.person-bio { white-space: pre-line; max-height: 14em; overflow: auto; }
+.person-known { color: var(--muted); font-size: 14px; }
+.credit-card { display: flex; flex-direction: column; gap: 4px; }
+.credit-sub { font-size: 13px; color: var(--muted); }
+.credit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.credit-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.credit-poster { width: 40px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; background: var(--fill); }
+.credit-title { font-weight: 600; }
+[data-mode='mobile'] .person-head { grid-template-columns: 110px minmax(0, 1fr); gap: 16px; }
+[data-mode='mobile'] .person-photo { width: 110px; }

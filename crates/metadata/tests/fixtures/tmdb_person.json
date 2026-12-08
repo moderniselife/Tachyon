@@ -1,0 +1,70 @@
+{
+ "id": 6384,
+ "name": "Keanu Reeves",
+ "biography": "Keanu Charles Reeves is a Canadian actor.",
+ "birthday": "1964-09-02",
+ "deathday": null,
+ "place_of_birth": "Beirut, Lebanon",
+ "profile_path": "/kr_full.jpg",
+ "known_for_department": "Acting",
+ "combined_credits": {
+  "cast": [
+   {
+    "id": 603,
+    "media_type": "movie",
+    "title": "The Matrix",
+    "release_date": "1999-03-30",
+    "character": "Neo",
+    "poster_path": "/en_poster.jpg",
+    "popularity": 80.0
+   },
+   {
+    "id": 604,
+    "media_type": "movie",
+    "title": "The Matrix Reloaded",
+    "release_date": "2003-05-15",
+    "character": "Neo",
+    "poster_path": "/reloaded.jpg",
+    "popularity": 60.0
+   },
+   {
+    "id": 245891,
+    "media_type": "movie",
+    "title": "John Wick",
+    "release_date": "2014-10-22",
+    "character": "John Wick",
+    "poster_path": "/wick.jpg",
+    "popularity": 95.0
+   },
+   {
+    "id": 37854,
+    "media_type": "tv",
+    "name": "One Piece",
+    "first_air_date": "1999-10-20",
+    "character": "Guest",
+    "poster_path": "/op.jpg",
+    "popularity": 10.0
+   }
+  ],
+  "crew": [
+   {
+    "id": 1234,
+    "media_type": "movie",
+    "title": "Top Gun Producer Credit",
+    "release_date": "1986-05-16",
+    "job": "Producer",
+    "poster_path": "/tg.jpg",
+    "popularity": 5.0
+   },
+   {
+    "id": 603,
+    "media_type": "movie",
+    "title": "The Matrix",
+    "release_date": "1999-03-30",
+    "job": "Stunts",
+    "poster_path": "/en_poster.jpg",
+    "popularity": 80.0
+   }
+  ]
+ }
+}

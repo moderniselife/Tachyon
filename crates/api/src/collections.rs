@@ -286,6 +286,10 @@ pub struct CollectionDto {
     pub count: i64,
     /// Artwork of the first few titles (for the collection tile).
     pub art: Vec<Art>,
+    /// TMDB collections: films of the collection the library does not have, oldest first
+    /// (`GET /collections/{id}` only): `[{tmdbId, title, year, releaseDate, poster, overview}]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<Value>,
 }
 
 impl Q<'_> {
@@ -336,7 +340,7 @@ impl Q<'_> {
         let ids = self.collection_ids(c, profile).await?;
         let first: Vec<i64> = ids.iter().copied().take(3).collect();
         let art = self.title_cards(&first, profile).await?.into_iter().map(|t| t.art).collect();
-        Ok(CollectionDto { id: c.id.to_string(), name: c.name.clone(), description: c.description.clone(), kind: c.kind.clone(), pinned: c.pinned, count: ids.len() as i64, art })
+        Ok(CollectionDto { id: c.id.to_string(), name: c.name.clone(), description: c.description.clone(), kind: c.kind.clone(), pinned: c.pinned, count: ids.len() as i64, art, missing: Vec::new() })
     }
 
     /// Non-empty collections, pinned ones first.
@@ -392,7 +396,9 @@ async fn list(State(state): State<ApiState>, a: Authed) -> Result<Json<Vec<Colle
 async fn detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<CollectionDto>, ApiError> {
     let q = state.qa(&a).await?;
     let c = q.collection(parse_cid(&id)?).await?;
-    Ok(Json(q.collection_dto(&c, a.profile).await?))
+    let mut dto = q.collection_dto(&c, a.profile).await?;
+    dto.missing = q.collection_missing(&c).await?;
+    Ok(Json(dto))
 }
 
 #[derive(Deserialize)]

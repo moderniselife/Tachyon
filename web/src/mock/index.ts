@@ -5,6 +5,7 @@ import { handleAdmin, mockHealth } from './admin';
 import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
 import { handleLiveTv, handleLiveTvAdmin } from './livetv';
+import { extrasFor, handlePeople } from './people';
 import { handleMedia, installMediaOverride } from './media';
 import { handleRequests } from './requests';
 import { handleSubtitles } from './subtitles';
@@ -76,6 +77,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (tvAdmin) return tvAdmin.body === undefined ? new Response(null, { status: tvAdmin.status }) : json(tvAdmin.body, tvAdmin.status);
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
+  const peopleReply = handlePeople(method, path);
+  if (peopleReply) return json(peopleReply.body, peopleReply.status);
   const media = handleMedia(method, path, q, body);
   if (media) {
     if (media instanceof Response) return media;
@@ -109,7 +112,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   }
   if (method === 'GET' && (m = /^\/titles\/([^/]+)$/.exec(path))) {
     const def = db.find(m[1]);
-    return def ? json(db.detail(def)) : notFound('Title');
+    return def ? json({ ...db.detail(def), ...extrasFor(def) }) : notFound('Title');
   }
   if (method === 'POST' && (m = /^\/titles\/([^/]+)\/play$/.exec(path))) {
     const s = db.play(m[1], (body ?? undefined) as PlayRequest | undefined);

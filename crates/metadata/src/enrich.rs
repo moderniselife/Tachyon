@@ -19,6 +19,9 @@ pub enum EnrichError {
     Tmdb(#[from] TmdbError),
     #[error("database: {0}")]
     Db(#[from] sqlx::Error),
+    /// OMDb, fanart.tv or AniList.
+    #[error("{0}")]
+    Source(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,8 +54,14 @@ pub fn pick_match<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32>) -> O
         })
 }
 
+struct Localized {
+    title: Option<String>,
+    overview: Option<String>,
+    tagline: Option<String>,
+}
+
 #[derive(Debug, sqlx::FromRow)]
-struct TitleRow {
+pub(crate) struct TitleRow {
     id: i64,
     kind: String,
     name: String,
@@ -97,16 +106,35 @@ UPDATE titles t SET
 FROM jsonb_to_recordset($1::jsonb) AS r(id bigint, name text, overview text, air_date date, absolute_number int, put jsonb, fill jsonb)
 WHERE t.id = r.id";
 
+/// How deep a title's TMDB metadata goes; titles enriched at a lower depth are fetched again once
+/// (people, keywords, trailers, collections, ...).
+pub const DEPTH: i64 = 2;
+
 #[derive(Clone)]
 pub struct Enricher {
-    pool: PgPool,
-    tmdb: TmdbClient,
-    art: ArtStore,
+    pub(crate) pool: PgPool,
+    pub(crate) tmdb: TmdbClient,
+    pub(crate) art: ArtStore,
+    pub(crate) extras: crate::deepen::Extras,
+    /// Country whose certification is preferred (`metadata_country`).
+    pub(crate) country: Option<String>,
+    pub(crate) state: std::sync::Arc<crate::deepen::State>,
 }
 
 impl Enricher {
     pub fn new(pool: PgPool, tmdb: TmdbClient, art: ArtStore) -> Self {
-        Self { pool, tmdb, art }
+        Self { pool, tmdb, art, extras: Default::default(), country: None, state: Default::default() }
+    }
+
+    /// Turn on the optional sources (OMDb, fanart.tv, AniList).
+    pub fn with_extras(mut self, extras: crate::deepen::Extras) -> Self {
+        self.extras = extras;
+        self
+    }
+
+    pub fn with_country(mut self, country: Option<String>) -> Self {
+        self.country = country.filter(|c| !c.trim().is_empty());
+        self
     }
 
     /// `(enriched, total)` movies and shows.
@@ -118,7 +146,9 @@ impl Enricher {
     pub async fn pending(&self, limit: i64, exclude: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT id FROM titles
-             WHERE kind IN ('movie', 'show') AND NOT (metadata ? 'enrichedAt') AND id <> ALL($2)
+             WHERE kind IN ('movie', 'show') AND id <> ALL($2)
+               AND (NOT (metadata ? 'enrichedAt')
+                    OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2))
              ORDER BY added_at DESC, id DESC LIMIT $1",
         )
         .bind(limit)
@@ -173,10 +203,37 @@ impl Enricher {
             Err(e) => return Err(e.into()),
         };
         self.apply_details(&t, is_show, &details).await?;
-        if is_show {
+        self.apply_credits(t.id, &details).await?;
+        if !is_show {
+            if let Some(c) = &details.belongs_to_collection {
+                // A broken collection lookup must not fail the title.
+                if let Err(e) = self.ensure_collection(c).await {
+                    tracing::warn!("tmdb collection {} for title {}: {e}", c.id, t.id);
+                }
+            }
+        }
+        // A title refreshed only for the deeper metadata keeps its seasons as they are.
+        let refresh = t.metadata.get("enrichedAt").is_some();
+        if is_show && !refresh {
             self.apply_seasons(&t, &details).await?;
         }
         Ok(Outcome::Matched { tmdb_id })
+    }
+
+    /// Title, overview and tagline in the configured language: what TMDB answered for it, else
+    /// the translation for that language, else the English one.
+    fn localized(&self, d: &Details) -> Localized {
+        let pick = |own: Option<&str>, f: &dyn Fn(&tmdb::TranslationData) -> Option<String>| -> Option<String> {
+            own.filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| d.translation(self.tmdb.language()).and_then(f).filter(|s| !s.is_empty()))
+                .or_else(|| d.translation("en").and_then(f).filter(|s| !s.is_empty()))
+        };
+        Localized {
+            title: pick(Some(d.display_name()), &|t| t.title.clone().or_else(|| t.name.clone())),
+            overview: pick(d.overview.as_deref(), &|t| t.overview.clone()),
+            tagline: pick(d.tagline.as_deref(), &|t| t.tagline.clone()),
+        }
     }
 
     async fn find(&self, t: &TitleRow, is_show: bool) -> Result<Option<i64>, TmdbError> {
@@ -195,7 +252,7 @@ impl Enricher {
         Ok(pick_match(&search(None).await?, &t.name, t.year).map(|h| h.id))
     }
 
-    async fn fetch_art(&self, size: &str, path: &str) -> Option<String> {
+    pub(crate) async fn fetch_art(&self, size: &str, path: &str) -> Option<String> {
         let url = self.tmdb.image_url(size, path);
         match self.art.fetch(&format!("tmdb:{size}{path}"), &url, &[]).await {
             Ok(k) => Some(k),
@@ -242,8 +299,37 @@ impl Enricher {
         if !companies.is_empty() {
             set.insert("studios".into(), json!(companies));
         }
-        if let Some(c) = d.certification() {
+        let countries = tmdb::country_order(self.country.as_deref());
+        if let Some(c) = d.certification_for(&countries) {
             fill.insert("contentRating".into(), json!(c));
+        }
+        let certs = d.certifications();
+        if !certs.is_empty() {
+            set.insert("certifications".into(), json!(certs));
+        }
+        set.insert("tmdbDepth".into(), json!(DEPTH));
+        let keywords = d.keyword_names();
+        if !keywords.is_empty() {
+            set.insert("keywords".into(), json!(keywords));
+        }
+        let trailers: Vec<Value> = d.trailers(6).into_iter().map(|v| json!({"key": v.key, "name": v.name, "type": v.kind})).collect();
+        if !trailers.is_empty() {
+            set.insert("videos".into(), json!(trailers));
+        }
+        set.insert("recommendations".into(), json!(d.recommended_ids()));
+        set.insert("similar".into(), json!(d.similar_ids()));
+        if let Some(o) = d.original_display_name() {
+            set.insert("originalTitle".into(), json!(o));
+        }
+        if let Some(l) = d.original_language.as_deref().filter(|l| !l.is_empty()) {
+            set.insert("originalLanguage".into(), json!(l));
+        }
+        if let Some(c) = &d.belongs_to_collection {
+            set.insert("collection".into(), json!({"id": c.id, "name": c.name}));
+        }
+        let local = self.localized(d);
+        if let Some(title) = local.title.as_deref().filter(|n| *n != t.name) {
+            set.insert("localizedTitle".into(), json!(title));
         }
         if let Some(r) = d.runtime_ms() {
             fill.insert("runtimeMs".into(), json!(r));
@@ -257,7 +343,7 @@ impl Enricher {
         if let Some(date) = d.last_air_date.as_deref().filter(|s| !s.is_empty()) {
             set.insert("lastAirDate".into(), json!(date));
         }
-        if let Some(tag) = d.tagline.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(tag) = local.tagline.as_deref().filter(|s| !s.is_empty()) {
             fill.insert("tagline".into(), json!(tag));
         }
 
@@ -317,7 +403,7 @@ impl Enricher {
         .bind(tmdb_col)
         .bind(d.imdb())
         .bind(if is_show { d.tvdb() } else { None })
-        .bind(d.overview.clone())
+        .bind(local.overview.clone())
         .bind(air)
         .bind(Value::Object(fill))
         .bind(Value::Object(set))

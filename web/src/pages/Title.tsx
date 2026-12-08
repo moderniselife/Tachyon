@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
-import type { EpisodeCard, TitleCard, Version } from '../api/types';
+import { mediaUrl } from '../api/client';
+import type { EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
 import { Art } from '../components/Art';
 import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { PlayLink } from '../components/PlayLink';
 import { RecapCard } from '../components/Recap';
+import { CastRow, CrewLine, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
+import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -132,6 +135,7 @@ export default function Title() {
   const [startOverride, setStartOverride] = useState<number | null>(null);
   const [watched, setWatched] = useState<boolean | null>(null);
   const [pickedFile, setPickedFile] = useState<string | null>(null);
+  const [trailer, setTrailer] = useState<Trailer | null>(null);
 
   // Default to the season holding the next-up episode.
   const defaultSeason = useMemo(() => {
@@ -225,11 +229,22 @@ export default function Title() {
       </aside>
 
       <div className="tp-main">
-        <h1 className="tp-h1">{t.title}</h1>
+        {t.logo ? (
+          <h1 className="tp-h1 tp-h1-logo"><img src={mediaUrl(t.logo) ?? ''} alt={t.title} /></h1>
+        ) : (
+          <h1 className="tp-h1">{t.title}</h1>
+        )}
+        {t.originalTitle && t.originalTitle !== t.title && <p className="tp-original">{t.originalTitle}</p>}
+        <RatingsBar ratings={t.ratings} />
         {t.overview && <p className="tp-overview">{t.overview}</p>}
+        <CrewLine crew={t.crew ?? []} />
+        {t.collection && <p className="tp-collection">Part of the <Link to={`/collections/${t.collection.id}`}>{t.collection.name}</Link></p>}
         <div className="tp-actions">
           {t.playable && (
             <PlayLink id={playId} fileId={t.kind === 'show' ? null : fileId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
+          )}
+          {(t.trailers?.length ?? 0) > 0 && (
+            <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
           )}
           {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
           {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
@@ -292,7 +307,12 @@ export default function Title() {
             )}
           </div>
         )}
+
+        <CastRow cast={t.cast ?? []} />
+        <KeywordChips keywords={t.keywords ?? []} />
+        <MoreLikeThis items={t.moreLikeThis ?? []} />
       </div>
+      {trailer && <TrailerModal keyId={trailer.key} title={t.title} onClose={() => setTrailer(null)} />}
     </div>
   );
 }

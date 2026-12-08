@@ -284,8 +284,6 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         userRating = try c.decodeIfPresent(Int.self, forKey: .userRating)
         rating = try c.decodeIfPresent(Double.self, forKey: .rating)
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
-        chapters = ((try? c.decodeIfPresent([Chapter].self, forKey: .chapters)) ?? nil) ?? []
-        loudness = (try? c.decodeIfPresent(Loudness.self, forKey: .loudness)) ?? nil
     }
 
     public var id: String { card.id }
@@ -408,6 +406,8 @@ public struct PlaySession: Decodable, Hashable, Sendable {
         trickplay = (try? c.decodeIfPresent(TrickplayManifest.self, forKey: .trickplay)) ?? nil
         fileId = try? c.decodeIfPresent(String.self, forKey: .fileId)
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
+        chapters = ((try? c.decodeIfPresent([Chapter].self, forKey: .chapters)) ?? nil) ?? []
+        loudness = (try? c.decodeIfPresent(Loudness.self, forKey: .loudness)) ?? nil
     }
 }
 

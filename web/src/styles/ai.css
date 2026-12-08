@@ -17,6 +17,8 @@
 
 .menu-translate { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 4px; font-size: 13px; color: var(--muted); }
 .set-field { display: flex; flex-direction: column; gap: 6px; max-width: 360px; font-size: 14px; color: var(--muted-2); }
+.set-field.set-check { flex-direction: row; align-items: center; gap: 10px; max-width: none; color: var(--text); cursor: pointer; }
+.set-field.set-check input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
 [data-mode='tv'] .search-hint, [data-mode='tv'] .search-note, [data-mode='tv'] .search-understood, [data-mode='tv'] .recap-text, [data-mode='tv'] .set-field { font-size: 2.2rem; }
 [data-mode='tv'] .recap-card { max-width: none; padding: 2.4rem; border-radius: 2rem; }
 [data-mode='tv'] .recap-h { font-size: 3rem; }

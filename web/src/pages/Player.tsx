@@ -404,7 +404,16 @@ function PlayerInner({ id }: { id: string }) {
           recovered = true;
           h.recoverMediaError();
         } else {
-          streamFailedRef.current(`The stream stopped: ${d.details}. The server may be out of transcode slots or ffmpeg failed.`);
+          // Say what actually went wrong: a codec this browser lacks is not the server's fault.
+          const codec = /codec|addsourcebuffer|bufferincompatible/i.test(d.details);
+          const network = d.type === Hls.ErrorTypes.NETWORK_ERROR;
+          streamFailedRef.current(
+            codec
+              ? "This browser can't decode this video. Try another browser or the Tachyon app."
+              : network
+                ? `The server stopped sending the stream (${d.details}). It may be busy transcoding or the source may be down.`
+                : `The stream stopped (${d.details}).`,
+          );
         }
       });
       h.loadSource(url);
@@ -968,7 +977,19 @@ function PlayerInner({ id }: { id: string }) {
           <span>The mock API has no video to stream. Open the app with <code>?media=&lt;video url&gt;</code> or set <code>VITE_MOCK_MEDIA_URL</code> to try the real player.</span>
         </div>
       )}
-      {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
+      {mediaError && (
+        <div className="pl-nomedia" role="alert">
+          <strong>Playback failed</strong>
+          <span>{mediaError}</span>
+          <button type="button" className="btn btn-sm focusable pl-retry" onClick={() => {
+            if (sessionRef.current) switchTo(audioIdx, subIdx);
+            else {
+              setMediaError(null);
+              setRestartKey((k) => k + 1);
+            }
+          }}>Try again</button>
+        </div>
+      )}
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
     </>
@@ -986,7 +1007,7 @@ function PlayerInner({ id }: { id: string }) {
         </header>
         <div className="pm-stage" style={{ '--art-bg': title?.art.bg ?? '#10131B' } as React.CSSProperties}>
           {video}
-          {!noMedia && center}
+          {!noMedia && !mediaError && center}
         </div>
         <div className="pm-scrub">
           <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} chapters={session?.chapters} />
@@ -1040,7 +1061,7 @@ function PlayerInner({ id }: { id: string }) {
       </div>
       {findOpen && session && <FindSubtitles className="is-float" titleId={id} fileId={session.fileId} defaultLanguage={findLang} onClose={() => setFindOpen(false)} onDownloaded={onDownloaded} />}
 
-      {controlsOn && paused && !noMedia && session && !ended && (
+      {controlsOn && paused && !noMedia && session && !ended && !mediaError && (
         <button type="button" className="pl-hugeplay focusable" aria-label="Play" onClick={toggle}><IconPlay size={44} /></button>
       )}
 

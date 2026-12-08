@@ -134,7 +134,34 @@ pub fn parse(path: &str) -> Release {
         (f.title.clone(), f.episode_title.clone())
     };
 
-    let year = f.year.or_else(|| ds.iter().find_map(|d| d.year));
+    let mut year = f.year.or_else(|| ds.iter().find_map(|d| d.year));
+    let (mut title, mut episode_title) = (title, episode_title);
+
+    // An episode under a more specific show folder: "The Office (US)/…/The.Office.Extended.Cut.S01E01"
+    // is The Office (US), not a second "The Office". The outermost such folder is the show's own.
+    if (f.has_episode_marker || season.is_some()) && !title.is_empty() {
+        let key = normalize_title(&title);
+        if let Some(d) = ds.iter().rev().find(|d| !d.title.is_empty() && d.season.is_none() && normalize_title(&d.title).starts_with(&format!("{key} "))) {
+            title = d.title.clone();
+            if d.year.is_some() {
+                year = d.year;
+            }
+        }
+    }
+
+    // A film in a Plex-style "Title (Year)" folder: the folder is the curated name, the file name
+    // is whatever the release group called it ("090.Full.Metal.Jacket…", "00003.m2ts",
+    // "A.vif.2015.Burnt…" for Burnt). Trust the folder unless the file is clearly an episode.
+    if season.is_none() && !f.has_episode_marker && f.absolute.is_none() && f.air_date.is_none() && !f.special {
+        if let Some(c) = folders.last().and_then(|d| RE_PLEX_MOVIE_DIR.captures(d)) {
+            let name = c[1].trim();
+            if !name.is_empty() && ds.first().is_some_and(|d| !d.multi_season && d.season.is_none()) {
+                title = name.to_string();
+                year = c[2].parse().ok();
+                episode_title = None;
+            }
+        }
+    }
 
     macro_rules! pick {
         ($field:ident) => {

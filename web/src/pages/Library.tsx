@@ -91,13 +91,14 @@ function VideoLibrary() {
           {lib ? <h1>{lib.name}</h1> : <div className="skel lib-title-sk" />}
           {lib ? <span>{lib.countLabel} {NOUN[lib.kind]}</span> : <div className="skel skel-text" style={{ width: 120 }} />}
         </div>
+        {/* Outside the chip row: that row scrolls sideways on phones, which hid the sort and clipped its menu. */}
+        {mode !== 'desktop' && <div className="lib-sort">{sortMenu}</div>}
         <div className="chips" role="group" aria-label="Filter">
           {FILTERS.map((f) => (
             <button key={f.value} type="button" className={`chip focusable ${f.value === filter ? 'is-on' : ''}`} aria-pressed={f.value === filter} onClick={() => setParam('filter', f.value, 'all')}>
               {f.label}
             </button>
           ))}
-          {mode !== 'desktop' && sortMenu}
         </div>
       </header>
 

@@ -44,6 +44,7 @@ pub fn router() -> Router<ApiState> {
         .route("/status", get(status))
         .route("/channels", get(channels))
         .route("/channels/:id", get(channel))
+        .route("/channels/:id/logo", get(channel_logo))
         .route("/channels/:id/favourite", axum::routing::put(favourite_on).delete(favourite_off))
         .route("/channels/:id/play", post(play))
         .route("/sessions/:id/stop", post(stop_session))
@@ -116,6 +117,42 @@ async fn channel(State(state): State<ApiState>, a: Authed, Path(cid): Path<Strin
     v["now"] = serde_json::to_value(nn.as_ref().and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
     v["next"] = serde_json::to_value(nn.as_ref().and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
     Ok(Json(v))
+}
+
+/// Channel logos, fetched by the server and kept for a day (a failure for ten minutes), so clients
+/// outside the house, or on a page served over HTTPS, never load a tuner's LAN address directly.
+async fn channel_logo(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Response, ApiError> {
+    use std::sync::OnceLock;
+    type Entry = (std::time::Instant, Option<(String, bytes::Bytes)>);
+    static CACHE: OnceLock<tokio::sync::Mutex<std::collections::HashMap<String, Entry>>> = OnceLock::new();
+    let tv = tv(&state)?;
+    let c = tv.channel(a.profile.0, id(&cid, "channel")?).await?;
+    let url = c.logo.filter(|u| u.starts_with("http://") || u.starts_with("https://")).ok_or_else(|| ApiError::not_found("this channel has no logo"))?;
+    let cache = CACHE.get_or_init(Default::default);
+    let hit = cache.lock().await.get(&url).cloned();
+    let entry = match hit {
+        Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 }) => v,
+        _ => {
+            let got = async {
+                let res = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?.get(&url).send().await.ok()?;
+                let ct = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+                if !res.status().is_success() || !ct.starts_with("image/") {
+                    return None;
+                }
+                let b = res.bytes().await.ok()?;
+                (b.len() <= 2 * 1024 * 1024).then_some((ct, b))
+            }
+            .await;
+            let mut m = cache.lock().await;
+            if m.len() > 2000 {
+                m.clear();
+            }
+            m.insert(url, (std::time::Instant::now(), got.clone()));
+            got
+        }
+    };
+    let (ct, b) = entry.ok_or_else(|| ApiError::not_found("the tuner didn't answer for this logo"))?;
+    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "private, max-age=86400".to_owned())], b).into_response())
 }
 
 async fn favourite_on(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Json<tachyon_livetv::Channel>, ApiError> {

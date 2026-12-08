@@ -37,7 +37,7 @@ function BackLink() {
 
 function EpisodeRow({ ep, current, readyMs }: { ep: EpisodeCard; current: boolean; readyMs: number }) {
   const left = !ep.watched ? fmtLeft(ep.durationMs, ep.positionMs) : '';
-  const state = ep.watched ? 'Watched' : left || (ep.ready ? `Ready in ${fmtSeconds(readyMs, 1)}` : '');
+  const state = ep.watched ? 'Watched' : left || (ep.ready && readyMs >= 1000 ? `Starts in ${fmtSeconds(readyMs, 1)}` : '');
   const pct = ep.watched ? 100 : Math.round((ep.progress ?? 0) * 100);
   return (
     <li>
@@ -152,7 +152,8 @@ export default function Title() {
     return seasons[idx >= 0 ? idx : 0].id;
   }, [t, seasons]);
   const activeSeason = seasonId ?? defaultSeason;
-  const episodesOf = t?.kind === 'show' ? activeSeason ?? (seasons.length === 0 ? id : undefined) : undefined;
+  // A season page lists its own episodes; a show lists the chosen season's.
+  const episodesOf = t?.kind === 'season' ? id : t?.kind === 'show' ? activeSeason ?? (seasons.length === 0 ? id : undefined) : undefined;
   const eps = useChildren<EpisodeCard>(episodesOf);
 
   useEffect(() => {
@@ -212,8 +213,8 @@ export default function Title() {
   const meta1 = [t.genres.slice(0, 3).join(', '), yearRange(t.firstAired, t.lastAired, t.year), t.seasonCount ? plural(t.seasonCount, 'season') : '', isMovie ? fmtDuration(t.runtimeMs) : '']
     .filter(Boolean)
     .join(' · ');
-  const allIndexed = t.episodeCount != null && t.readyCount === t.episodeCount;
-  const meta2 = t.episodeCount != null ? `${plural(t.episodeCount, 'episode')}${t.readyCount != null ? (allIndexed ? ', all indexed' : `, ${t.readyCount.toLocaleString('en-US')} indexed`) : ''}` : '';
+  // "Indexed" is server housekeeping, not something viewers need to read.
+  const meta2 = t.episodeCount != null ? plural(t.episodeCount, 'episode') : '';
   const epList = eps.data ?? [];
   // Long absolute-numbered lists open around the next-up episode instead of at E1.
   const nextIdx = next ? epList.findIndex((e) => e.id === next.id) : -1;

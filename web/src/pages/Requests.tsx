@@ -73,7 +73,7 @@ export default function Requests() {
   return (
     <div className="search-page">
       <header className="lib-head"><div className="lib-title"><h1>Requests</h1></div></header>
-      <form className="searchbox searchbox-page" role="search" onSubmit={(e) => e.preventDefault()}>
+      <form className="searchbox searchbox-page searchbox-own" role="search" onSubmit={(e) => e.preventDefault()}>
         <IconSearch size={20} />
         <label className="sr-only" htmlFor="req-search">Find a film or series to request</label>
         <input id="req-search" type="search" placeholder="Find a film or series to request" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />

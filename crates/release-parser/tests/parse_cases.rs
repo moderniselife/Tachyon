@@ -126,6 +126,15 @@ fn check(case: &Case, r: &Release, errs: &mut Vec<String>) {
 fn cases() -> Vec<Case> {
     use Kind::*;
     vec![
+        // Plex-style "Title (Year)" folders beat whatever the release group named the file.
+        movie("movies/Full Metal Jacket (1987)/090.Full.Metal.Jacket.1987.BluRay.1080p.x265.10bit.MNHD-FRDS.mkv", "Full Metal Jacket", 1987),
+        movie("movies/Ladyhawke (1985)/00003.m2ts", "Ladyhawke", 1985),
+        movie("movies/Brooklyn's Finest (2010)/Brooklyn.s.Finest.2010.1080p.AMZN.WEB-DL.AAC2.0.H.265.DUAL-Lup1n.mkv", "Brooklyn's Finest", 2010),
+        movie("movies/Burnt (2015)/A.vif.2015.Burnt.1080p.VFF.EN.X264.AC3-2B1C.mkv", "Burnt", 2015),
+        movie("movies/1992 (2024)/1992.2022.1080p.BluRay.H264-MiMESiS.mkv", "1992", 2024),
+        movie("Movies/Dune (2021) {tmdb-438631}/Dune.2021.2160p.mkv", "Dune", 2021),
+        ep("Shows/Doctor Who (2005)/Season 1/Doctor.Who.2005.S01E01.Rose.mkv", "Doctor Who", 1, &[1]),
+        ep("tvs/The Office (US)/Uncategorized/The.Office.Superfan.Extended.Cut.720p.10bit.WEBRip.x265-budgetbits/The.Office.Extended.Cut.S01.720p.10bit.WEBRip.x265-budgetbits/The.Office.Extended.Cut.S01E01.Pilot.720p.10bit.WEBRip.x265-budgetbits.mkv", "The Office (US)", 1, &[1]),
         // ---------------- scene TV ----------------
         ep("shows/The Office (US)/Season 02/The.Office.US.S02E05.720p.WEB-DL.DD5.1.H.264-NTb.mkv", "The Office (US)", 2, &[5])
             .res(720).src(S::WebDl).audio(A::Ac3, Some("5.1")).vc(V::H264).group("NTb").ext("mkv").no_ep_title(),

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLibraries, useStatus } from '../api/hooks';
 import { useLiveStatus } from '../api/livetv';
@@ -201,7 +201,10 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
 
 export function Shell() {
   const { mode } = useSettings();
-  const { data: libraries } = useLibraries();
+  const { data: allLibraries } = useLibraries();
+  // Empty libraries (an unused DVR "Recordings" library, one still scanning for the first time)
+  // only clutter the navigation; they stay reachable by link and in the admin.
+  const libraries = useMemo(() => (allLibraries && allLibraries.some((l) => l.count > 0) ? allLibraries.filter((l) => l.count > 0) : allLibraries), [allLibraries]);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const location = useLocation();
   const hasMusic = useMusicPlayer().current !== null;

@@ -1,3 +1,4 @@
+import { ChannelLogo } from './ChannelLogo';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Channel, Guide, Programme } from '../api/livetv';
 import { fmtTime } from '../api/livetv';
@@ -29,7 +30,7 @@ const Row = memo(function Row({
     <div className="gg-row" role="row" style={{ top, height: ROW_H }}>
       <button type="button" className="gg-chan focusable" onClick={() => onWatch(channel)} aria-label={`Watch ${channel.name}`}>
         <span className="gg-num">{channel.number}</span>
-        {channel.logo ? <img src={channel.logo} alt="" loading="lazy" className="gg-logo" /> : null}
+        <ChannelLogo channel={channel} className="gg-logo" />
         <span className="gg-name">{channel.name}</span>
       </button>
       {shown.map((c) => {

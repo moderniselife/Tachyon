@@ -220,6 +220,22 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
         let index = dir.join("index.html");
         ServeDir::new(dir).fallback(ServeFile::new(index))
     });
+    // The web app's own `/playlists` and `/collections` pages share their first path segment with
+    // Jellyfin routes. A browser opening one (a reload, a bookmark) asks for HTML, which no
+    // Jellyfin client ever does: give it the web app.
+    let spa_pages = spa.clone();
+    let r = r.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+        let spa = spa_pages.clone();
+        async move {
+            match spa {
+                Some(spa) if is_web_page(&req) => match spa.oneshot(Request::builder().uri("/index.html").body(axum::body::Body::empty()).unwrap()).await {
+                    Ok(res) => res.into_response(),
+                    Err(never) => match never {},
+                },
+                _ => next.run(req).await,
+            }
+        }
+    }));
     // Unmatched Jellyfin paths get a JSON 404 (a catch-all HTML page would be parsed as JSON by
     // every SDK); everything else falls through to the web app, when there is one.
     r.fallback(move |req: Request| {
@@ -237,6 +253,18 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             }
         }
     })
+}
+
+/// A browser navigation (GET for HTML) to one of the web app's pages whose path Jellyfin also uses.
+fn is_web_page(req: &Request) -> bool {
+    if req.method() != axum::http::Method::GET {
+        return false;
+    }
+    let html = req.headers().get(axum::http::header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html"));
+    let p = req.uri().path().trim_end_matches('/');
+    let mut seg = p.trim_start_matches('/').split('/');
+    let (first, rest) = (seg.next().unwrap_or(""), seg.count());
+    html && matches!(first, "playlists" | "collections") && rest <= 1
 }
 
 /// Media paths that cast receivers (Chromecast) and other origins load directly: HLS playlists
@@ -276,6 +304,18 @@ mod cors_tests {
     use super::*;
     use axum::routing::get;
     use tower::ServiceExt;
+
+    #[test]
+    fn browser_pages_that_share_jellyfin_paths() {
+        let req = |m: &str, p: &str, accept: &str| Request::builder().method(m).uri(p).header("accept", accept).body(axum::body::Body::empty()).unwrap();
+        let html = "text/html,application/xhtml+xml,*/*;q=0.8";
+        assert!(is_web_page(&req("GET", "/playlists", html)));
+        assert!(is_web_page(&req("GET", "/collections/12", html)));
+        assert!(!is_web_page(&req("GET", "/playlists", "application/json")), "Jellyfin clients get the API");
+        assert!(!is_web_page(&req("GET", "/playlists/12/items", html)));
+        assert!(!is_web_page(&req("POST", "/playlists", html)));
+        assert!(!is_web_page(&req("GET", "/items", html)));
+    }
 
     #[test]
     fn media_paths() {

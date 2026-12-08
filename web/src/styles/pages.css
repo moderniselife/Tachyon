@@ -46,15 +46,17 @@
 .lib-title span { display: block; margin-top: 6px; font-size: 15px; color: var(--muted); line-height: 20px; }
 .lib-title-sk { width: 200px; height: 48px; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.lib-sort { margin-left: auto; align-self: flex-end; }
 .chip { height: 38px; padding: 0 16px; border-radius: 19px; border: 1px solid var(--line-2); background: transparent; color: var(--muted-2); font-size: 14px; font-weight: 500; }
 .chip:hover { border-color: rgba(255, 255, 255, 0.3); color: var(--text); }
 .chip.is-on { background: var(--text); border-color: var(--text); color: var(--bg); }
 
 .search-page { display: flex; flex-direction: column; gap: 20px; }
 .search-music { display: flex; flex-direction: column; gap: 12px; }
-.searchbox-page { max-width: 640px; height: 52px; }
+.searchbox-page { max-width: 640px; height: 52px; flex: 0 0 auto; }
 .searchbox-page input { font-size: 17px; }
-[data-mode='desktop'] .searchbox-page { display: none; }
+/* Desktop searches from the header; a page-specific search (requests) keeps its own box. */
+[data-mode='desktop'] .searchbox-page:not(.searchbox-own) { display: none; }
 .search-status { color: var(--muted); font-size: 14px; min-height: 20px; }
 
 /* ---- title -------------------------------------------------------------------------------- */

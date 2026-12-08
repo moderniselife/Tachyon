@@ -1274,12 +1274,14 @@ async fn invite_signup(State(st): State<ApiState>, Path(code): Path<String>, Jso
 
 async fn get_settings(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
     let saved: BTreeMap<String, Value> = aq::settings(st.catalog.pool()).await?.into_iter().collect();
+    // Unsaved settings show what the server runs with: the config file's value, else the default.
+    let config: BTreeMap<String, Value> = st.admin.hooks.config_info().into_iter().filter(|c| !c.value.is_null()).map(|c| (c.key, c.value)).collect();
     let items: Vec<Value> = defs()
         .iter()
         .map(|d| {
             json!({
                 "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
-                "value": saved.get(d.key).unwrap_or(&d.default), "default": d.default, "restart": d.restart,
+                "value": saved.get(d.key).or_else(|| config.get(d.key)).unwrap_or(&d.default), "default": d.default, "restart": d.restart,
                 "min": d.min, "max": d.max, "options": d.options,
             })
         })

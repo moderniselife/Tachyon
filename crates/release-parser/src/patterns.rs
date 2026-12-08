@@ -70,6 +70,8 @@ re!(
 );
 re!(RE_ABS, r"[ ._]-[ ._](\d{1,4})(?:v(\d))?");
 re!(RE_ABS2, r"[ ._](\d{1,4})(?:v(\d))?[ ._]?[\[(]");
+// A Plex-style movie folder: "Title (Year)", optionally followed by `{tmdb-1}` / `[imdbid-tt1]` tags.
+re!(RE_PLEX_MOVIE_DIR, r"^(.+?) \(((?:18|19|20)\d\d)\)(?:\s*[\[{][^\]}]*[\]}])*$");
 re!(RE_LEADING_EP, r"^(\d{1,3})(?:[ ._]*-[ ._]*|\.\s+)(\S.*)$");
 re!(RE_VER, r"(?i)(?:s\d{1,3})?(?:e|ep)?\d{1,4}v(\d)");
 re!(RE_AIR_YMD, r"((?:19|20)\d{2})[ ._\-](\d{2})[ ._\-](\d{2})");

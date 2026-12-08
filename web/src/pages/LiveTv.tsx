@@ -1,3 +1,4 @@
+import { ChannelLogo } from '../livetv/ChannelLogo';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { fmtDay, fmtTime, useChannels, useGuide, useLiveStatus, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
@@ -18,7 +19,7 @@ function ChannelList({ channels, onWatch }: { channels: Channel[]; onWatch: (c: 
         <li key={c.id} className="tv-item">
           <button type="button" className="tv-chan focusable" onClick={() => onWatch(c)}>
             <span className="tv-num">{c.number}</span>
-            <span className="tv-logo">{c.logo ? <img src={c.logo} alt="" loading="lazy" /> : c.name.slice(0, 2)}</span>
+            <span className="tv-logo"><ChannelLogo channel={c} fallback={c.name.slice(0, 2)} /></span>
             <span className="tv-text">
               <span className="tv-name">{c.name}{c.hd && <i className="tv-hd">HD</i>}</span>
               <span className="tv-now">{c.now ? c.now.title : 'No guide data'}</span>

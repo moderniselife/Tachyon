@@ -54,6 +54,9 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
           <button type="button" className={`chip focusable ${tab === 'artists' ? 'is-on' : ''}`} aria-pressed={tab === 'artists'} onClick={() => setParam('tab', 'artists', 'albums')}>Artists</button>
           <button type="button" className={`chip focusable ${tab === 'playlists' ? 'is-on' : ''}`} aria-pressed={tab === 'playlists'} onClick={() => setParam('tab', 'playlists', 'albums')}>Playlists</button>
           <button type="button" className="chip focusable" onClick={() => void player.play({ libraryId: lib.id, shuffle: true })}><IconPlay size={12} /> Shuffle all</button>
+        </div>
+        {/* Outside the chip row, which scrolls sideways on phones (hiding them and clipping the menu). */}
+        <div className="lib-sort music-tools">
           {tab === 'albums' && (
             <Menu
               radio heading="Sort by"

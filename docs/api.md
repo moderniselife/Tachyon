@@ -1051,3 +1051,10 @@ from index 2000 (`external: true`, title `OS <release>`).
 | `POST /titles/{id}/subtitles/download` | `{osFileId, language, fileId?, label?}`: downloads for that version (default the best copy). Returns `{saved, remaining, resetTime}`. Start a new play session to see the track. `503` when the day's quota is used up. |
 | `GET /admin/subtitles/config`, `PUT /admin/subtitles/config` | `{enabled, hasKey, username, hasPassword}`; `PUT` takes `{enabled?, apiKey?, username?, password?}` (empty strings clear). |
 | `POST /admin/subtitles/test` | `{ok, account, remaining?, error?}`. |
+
+### Chapters
+
+`PlaySession.chapters` lists the chapters of the file being played (`[{startMs, endMs, title}]`,
+read with the probe). When intro/credits fingerprinting has no markers for a title, chapters
+named like "Opening"/"Intro"/"OP" (at most 4 minutes) and "Credits"/"Ending"/"ED" give
+`markers` instead.

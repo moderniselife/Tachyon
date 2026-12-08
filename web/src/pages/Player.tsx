@@ -3,13 +3,13 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { api, getToken, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
 import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
-import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep, TrickplayManifest } from '../api/types';
+import type { Chapter, EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep, TrickplayManifest } from '../api/types';
 import { activeSkip } from '../lib/markers';
 import { locateTile, sheetUrl } from '../lib/trickplay';
 import { isEpisode } from '../api/types';
 import { Art } from '../components/Art';
 import { CastButtons } from '../components/CastButton';
-import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume } from '../components/Icons';
+import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Skel } from '../components/Skeleton';
@@ -26,6 +26,7 @@ import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds
 import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
 import { defaultSubtitleLanguage, pickDownloadedTrack } from '../lib/subtitles';
 import { editionName, failoverVersion, groupByEdition, versionText } from '../lib/versions';
+import { chapterAt, chapterName, chapterTicks } from '../lib/chapters';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -77,7 +78,7 @@ function ScrubPreview({ m, ms, left }: { m: TrickplayManifest; ms: number; left:
   );
 }
 
-function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled, trickplay }: { pos: number; dur: number; buffered: number; onSeek: (ms: number) => void; onPreview?: (ms: number | null) => void; disabled?: boolean; trickplay?: TrickplayManifest }) {
+function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled, trickplay, chapters }: { pos: number; dur: number; buffered: number; onSeek: (ms: number) => void; onPreview?: (ms: number | null) => void; disabled?: boolean; trickplay?: TrickplayManifest; chapters?: Chapter[] }) {
   const track = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -143,10 +144,13 @@ function Scrub({ pos, dur, buffered, onSeek, onPreview, disabled, trickplay }: {
       <div className="scrub-track" ref={track}>
         <i className="scrub-buf" style={{ width: `${bufPct}%` }} />
         <i className="scrub-fill" style={{ width: `${pct}%` }} />
+        {chapterTicks(chapters, dur).map((p) => <i key={p} className="scrub-chapter" style={{ left: `${p}%` }} />)}
         <i className="scrub-thumb" style={{ left: `${pct}%` }} />
         {(hover !== null || drag !== null) && dur > 0 && trickplay && <ScrubPreview m={trickplay} ms={drag ?? hover!} left={Math.min(96, Math.max(4, ((drag ?? hover!) / dur) * 100))} />}
         {(hover !== null || drag !== null) && dur > 0 && (
-          <span className={`scrub-tip ${trickplay ? 'has-preview' : ''}`} style={{ left: `${((drag ?? hover!) / dur) * 100}%` }}>{fmtClock(drag ?? hover!)}</span>
+          <span className={`scrub-tip ${trickplay ? 'has-preview' : ''}`} style={{ left: `${((drag ?? hover!) / dur) * 100}%` }}>
+            {(() => { const i = chapterAt(chapters, drag ?? hover!); return i >= 0 && chapters ? `${chapterName(chapters[i], i)} · ` : ''; })()}{fmtClock(drag ?? hover!)}
+          </span>
         )}
       </div>
     </div>
@@ -864,6 +868,13 @@ function PlayerInner({ id }: { id: string }) {
     <Menu radio placement="top" align={mobile ? 'start' : 'end'} heading="Audio" items={audioItems} footer={audioNote}
       button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio track" disabled={audioItems.length === 0} {...props}>{content}</button>} />
   );
+  const chapters = session?.chapters ?? [];
+  const nowChapter = chapterAt(chapters, pos);
+  const chapterMenu = (cls: string, content: React.ReactNode) => (
+    <Menu radio placement="top" align="end" heading="Chapters"
+      items={chapters.map((c, i) => ({ key: String(i), label: `${chapterName(c, i)} · ${fmtClock(c.startMs)}`, selected: i === nowChapter, onSelect: () => seekTo(c.startMs) }))}
+      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Chapters" {...props}>{content}</button>} />
+  );
   const subMenu = (cls: string, content: React.ReactNode) => (
     <Menu radio placement="top" align={mobile ? 'end' : 'end'} heading="Subtitles" items={subItems} footer={subNote}
       button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Subtitles" {...props}>{content}</button>} />
@@ -966,7 +977,7 @@ function PlayerInner({ id }: { id: string }) {
           {!noMedia && center}
         </div>
         <div className="pm-scrub">
-          <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} />
+          <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} chapters={session?.chapters} />
           <div className="pm-times"><span>{fmtClock(shownPos)}</span><span>{fmtRemaining(remaining)}</span></div>
         </div>
         {session && <FactsCard s={session} startedIn={startedIn} onVersion={switchVersion} />}
@@ -1032,7 +1043,7 @@ function PlayerInner({ id }: { id: string }) {
       )}
 
       <div className="pl-bottom pl-controls" aria-hidden={!controlsOn}>
-        <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} />
+        <Scrub pos={pos} dur={total} buffered={buffered} onSeek={seekTo} onPreview={setPreview} disabled={noMedia} trickplay={session?.trickplay} chapters={session?.chapters} />
         <div className="pl-row">
           <button type="button" className="pl-btn pl-play focusable" aria-label={playLabel} onClick={toggle} disabled={noMedia}>
             {paused ? <IconPlay size={24} /> : <IconPause size={24} />}
@@ -1045,6 +1056,7 @@ function PlayerInner({ id }: { id: string }) {
           <span className="pl-spacer" />
           {audioMenu('pl-btn', <><IconAudio size={22} /><span className="pl-btn-l">Audio</span></>)}
           {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
+          {chapters.length > 1 && chapterMenu('pl-btn', <><IconQueue size={22} /><span className="pl-btn-l">Chapters</span></>)}
           <CastButtons media={videoRef} dep={session?.id} />
           <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>

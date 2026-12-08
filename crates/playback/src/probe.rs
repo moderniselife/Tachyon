@@ -29,6 +29,33 @@ pub struct ProbeResult {
     pub duration_ms: Option<i64>,
     pub bitrate_kbps: Option<i64>,
     pub streams: Vec<ProbedStream>,
+    pub chapters: Vec<ProbedChapter>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedChapter {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub title: Option<String>,
+}
+
+/// Chapters from ffprobe's `chapters` array, in order; empty or zero-length ones dropped.
+fn parse_chapters(v: &Value) -> Vec<ProbedChapter> {
+    let mut out: Vec<ProbedChapter> = v
+        .get("chapters")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let start = c.get("start_time").and_then(num::<f64>)?;
+            let end = c.get("end_time").and_then(num::<f64>)?;
+            let (start_ms, end_ms) = ((start * 1000.0).round() as i64, (end * 1000.0).round() as i64);
+            (end_ms > start_ms && start_ms >= 0).then(|| ProbedChapter { start_ms, end_ms, title: tag(c, "title").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) })
+        })
+        .collect();
+    out.sort_by_key(|c| c.start_ms);
+    out.truncate(500);
+    out
 }
 
 fn num<T: std::str::FromStr>(v: &Value) -> Option<T> {
@@ -96,14 +123,14 @@ pub fn parse_ffprobe(json: &str) -> anyhow::Result<ProbeResult> {
             forced: disp("forced"),
         });
     }
-    Ok(ProbeResult { container, duration_ms, bitrate_kbps, streams })
+    Ok(ProbeResult { container, duration_ms, bitrate_kbps, streams, chapters: parse_chapters(&v) })
 }
 
 /// Probes `url` (a loopback stream URL). Small analysis limits: the open index is cached, so
 /// the header is all that is read.
 pub async fn run_ffprobe(ffprobe: &str, url: &str, timeout: Duration) -> anyhow::Result<ProbeResult> {
     let child = tokio::process::Command::new(ffprobe)
-        .args(["-v", "error", "-probesize", "5000000", "-analyzeduration", "3000000", "-print_format", "json", "-show_format", "-show_streams", url])
+        .args(["-v", "error", "-probesize", "5000000", "-analyzeduration", "3000000", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", url])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -114,6 +141,17 @@ pub async fn run_ffprobe(ffprobe: &str, url: &str, timeout: Duration) -> anyhow:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chapters_are_parsed() {
+        let p = super::parse_ffprobe(r#"{"format": {"format_name": "matroska,webm", "duration": "1300.0"}, "streams": [],
+            "chapters": [{"start_time": "90.000000", "end_time": "1200.500000", "tags": {"title": "Part A"}},
+                         {"start_time": "0.000000", "end_time": "90.000000", "tags": {"title": " Opening "}},
+                         {"start_time": "5.0", "end_time": "5.0"}]}"#).unwrap();
+        assert_eq!(p.chapters.len(), 2);
+        assert_eq!((p.chapters[0].start_ms, p.chapters[0].end_ms, p.chapters[0].title.as_deref()), (0, 90_000, Some("Opening")));
+        assert_eq!(p.chapters[1].end_ms, 1_200_500);
+    }
+
     use super::*;
 
     const SAMPLE: &str = r#"{

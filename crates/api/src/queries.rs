@@ -859,6 +859,7 @@ impl Q<'_> {
                         let dur = p.duration_ms.unwrap_or(duration.unwrap_or(0));
                         match tachyon_catalog::Catalog::from_pool(self.pool.clone()).record_probe(tachyon_catalog::FileId(file.file_id), dur, &p.container, &infos).await {
                             Ok(()) => {
+                                let _ = tachyon_catalog::Catalog::from_pool(self.pool.clone()).record_chapters(tachyon_catalog::FileId(file.file_id), &crate::chapter_rows(&p)).await;
                                 duration = Some(dur).filter(|d| *d > 0).or(duration);
                                 container_name = Some(p.container.clone());
                                 streams = self.track_rows(file.file_id).await?;
@@ -913,7 +914,18 @@ impl Q<'_> {
             subtitles: vec![],
             markers: self.markers_of(target).await?,
             trickplay: self.trickplay_of(target).await?,
+            chapters: Vec::new(),
         };
+        out.chapters = sqlx::query_as::<_, (i64, i64, Option<String>)>("SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx")
+            .bind(file.file_id)
+            .fetch_all(self.pool)
+            .await?
+            .into_iter()
+            .map(|(start_ms, end_ms, title)| ChapterDto { start_ms, end_ms, title })
+            .collect();
+        if out.markers.is_none() {
+            out.markers = crate::dto::markers_from_chapters(&out.chapters);
+        }
         let Some(pb) = playback else {
             if req.as_ref().is_some_and(|r| r.profile.is_some()) {
                 out.reasons.push("transcoding is not set up on this server, so the file is sent as it is".into());

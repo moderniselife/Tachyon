@@ -255,3 +255,19 @@ async fn a_chosen_edition_is_remembered_per_profile() {
     assert_eq!(p["fileId"], s.far.0.to_string(), "{p}");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn chapters_are_listed_and_name_the_skip_markers() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    t.cat.record_chapters(s.remux, &[(0, 90_000, Some("Opening".into())), (90_000, 6_900_000, Some("Story".into())), (6_900_000, 7_200_000, Some("End Credits".into()))]).await.unwrap();
+    let (st, p) = t.call("POST", &format!("/titles/{}/play", s.movie.0), Some(json!({"fileId": s.remux.0}))).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["chapters"].as_array().unwrap().len(), 3);
+    assert_eq!(p["chapters"][1], json!({"startMs": 90_000, "endMs": 6_900_000, "title": "Story"}));
+    assert_eq!(p["markers"], json!({"introStartMs": 0, "introEndMs": 90_000, "creditsStartMs": 6_900_000}));
+    // another version without chapters has none
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", s.movie.0), Some(json!({"fileId": s.web.0}))).await;
+    assert!(p.get("chapters").is_none() && p.get("markers").is_none(), "{p}");
+    t.finish().await;
+}

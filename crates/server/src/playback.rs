@@ -241,6 +241,8 @@ pub fn spawn_probe_worker(catalog: Catalog, app: Arc<App>, playback: Arc<Playbac
                         if let Err(e) = catalog.record_probe(f.id, p.duration_ms.unwrap_or(0), &p.container, &streams).await {
                             tracing::warn!(path = %f.path, "storing probe: {e}");
                             failed.insert(f.id.0);
+                        } else if let Err(e) = catalog.record_chapters(f.id, &tachyon_api::chapter_rows(&p)).await {
+                            tracing::warn!(path = %f.path, "storing chapters: {e}");
                         }
                     }
                     Err(e) => {

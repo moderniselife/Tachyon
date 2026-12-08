@@ -205,6 +205,29 @@ impl Catalog {
     }
 
     /// Store the result of probing a file; replaces its streams. Errors with `NotFound` for an unknown file.
+    /// Replaces a file's chapters: `(start_ms, end_ms, title)` in order.
+    pub async fn record_chapters(&self, file: FileId, chapters: &[(i64, i64, Option<String>)]) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM file_chapters WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
+        for (i, (start, end, title)) in chapters.iter().enumerate() {
+            sqlx::query("INSERT INTO file_chapters (file_id, idx, start_ms, end_ms, title) VALUES ($1, $2, $3, $4, $5)")
+                .bind(file)
+                .bind(i as i32)
+                .bind(start)
+                .bind(end)
+                .bind(title)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A file's chapters: `(start_ms, end_ms, title)` in order.
+    pub async fn chapters(&self, file: FileId) -> Result<Vec<(i64, i64, Option<String>)>> {
+        Ok(sqlx::query_as("SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx").bind(file).fetch_all(&self.pool).await?)
+    }
+
     pub async fn record_probe(
         &self,
         file: FileId,

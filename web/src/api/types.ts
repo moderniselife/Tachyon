@@ -266,6 +266,7 @@ export interface PlaySession {
   subtitles: PlaySubtitle[];     // text subtitles as WebVTT; image subtitles are only in tracks (burn-in)
   markers?: Markers;             // intro and credits, when detected
   trickplay?: TrickplayManifest; // scrub previews, when generated
+  chapters?: Chapter[];          // chapters of the file, in order
 }
 
 export interface Markers {
@@ -613,4 +614,10 @@ export interface MusicPlaylistItem extends TrackDto {
 
 export interface MusicPlaylistDetail extends MusicPlaylistCard {
   items: MusicPlaylistItem[];
+}
+
+export interface Chapter {
+  startMs: number;
+  endMs: number;
+  title: string | null;
 }

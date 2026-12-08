@@ -249,6 +249,11 @@ where
     }
 }
 
+/// A probe result's chapters as catalog rows (for `Catalog::record_chapters`).
+pub fn chapter_rows(p: &tachyon_playback::probe::ProbeResult) -> Vec<(i64, i64, Option<String>)> {
+    p.chapters.iter().map(|c| (c.start_ms, c.end_ms, c.title.clone())).collect()
+}
+
 /// A probe result as catalog stream rows (for `Catalog::record_probe`).
 pub fn stream_infos(p: &tachyon_playback::probe::ProbeResult) -> Vec<tachyon_catalog::StreamInfo> {
     p.streams.iter().map(queries::probed_to_info).collect()

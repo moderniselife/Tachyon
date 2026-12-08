@@ -147,8 +147,11 @@ async fn transcode_url(st: &JfState, dto_in: &PlaybackInfoDto, p: &Params, file:
             Ok(r) => {
                 let infos: Vec<tachyon_catalog::StreamInfo> = r.streams.iter().map(tachyon_api::probed_to_info).collect();
                 let dur = r.duration_ms.or(duration_ms).unwrap_or(0);
-                if let Err(e) = tachyon_catalog::Catalog::from_pool(st.pool().clone()).record_probe(tachyon_catalog::FileId(file.id), dur, &r.container, &infos).await {
+                let cat = tachyon_catalog::Catalog::from_pool(st.pool().clone());
+                if let Err(e) = cat.record_probe(tachyon_catalog::FileId(file.id), dur, &r.container, &infos).await {
                     tracing::warn!(file = file.id, "storing probe failed: {e}");
+                } else {
+                    let _ = cat.record_chapters(tachyon_catalog::FileId(file.id), &tachyon_api::chapter_rows(&r)).await;
                 }
                 duration_ms = Some(dur).filter(|d| *d > 0).or(duration_ms);
                 container = Some(r.container.clone());

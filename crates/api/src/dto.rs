@@ -300,6 +300,9 @@ pub struct PlaySession {
     /// Scrub preview sheets, when generated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trickplay: Option<TrickplayManifest>,
+    /// Loudness of the file and the gain (dB) that levels it to -20 LUFS, when measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loudness: Option<LoudnessDto>,
     /// Chapters of the file being played, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<ChapterDto>,
@@ -315,6 +318,15 @@ pub struct Markers {
     pub intro_end_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits_start_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoudnessDto {
+    pub integrated_lufs: f64,
+    pub true_peak_db: f64,
+    /// Gain to apply for -20 LUFS, limited so the peak stays under -1 dBTP.
+    pub gain_db: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

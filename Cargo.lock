@@ -2737,6 +2737,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "tachyon-ai",
+ "tachyon-analysis",
  "tachyon-catalog",
  "tachyon-ingest",
  "tachyon-livetv",

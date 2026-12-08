@@ -266,8 +266,12 @@ async fn chapters_are_listed_and_name_the_skip_markers() {
     assert_eq!(p["chapters"].as_array().unwrap().len(), 3);
     assert_eq!(p["chapters"][1], json!({"startMs": 90_000, "endMs": 6_900_000, "title": "Story"}));
     assert_eq!(p["markers"], json!({"introStartMs": 0, "introEndMs": 90_000, "creditsStartMs": 6_900_000}));
+    // a measured file carries its loudness and the levelling gain
+    sqlx::query("INSERT INTO file_loudness (file_id, integrated_lufs, true_peak_db) VALUES ($1, -14.0, -0.5)").bind(s.remux.0).execute(t.cat.pool()).await.unwrap();
+    let (_, p) = t.call("POST", &format!("/titles/{}/play", s.movie.0), Some(json!({"fileId": s.remux.0}))).await;
+    assert_eq!(p["loudness"], json!({"integratedLufs": -14.0, "truePeakDb": -0.5, "gainDb": -6.0}));
     // another version without chapters has none
     let (_, p) = t.call("POST", &format!("/titles/{}/play", s.movie.0), Some(json!({"fileId": s.web.0}))).await;
-    assert!(p.get("chapters").is_none() && p.get("markers").is_none(), "{p}");
+    assert!(p.get("chapters").is_none() && p.get("markers").is_none() && p.get("loudness").is_none(), "{p}");
     t.finish().await;
 }

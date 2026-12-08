@@ -1077,3 +1077,10 @@ from index 2000 (`external: true`, title `OS <release>`).
 read with the probe). When intro/credits fingerprinting has no markers for a title, chapters
 named like "Opening"/"Intro"/"OP" (at most 4 minutes) and "Credits"/"Ending"/"ED" give
 `markers` instead.
+
+### Loudness
+
+`PlaySession.loudness` is `{integratedLufs, truePeakDb, gainDb}` once the background job has
+measured the file (EBU R128 over five 30-second windows, `loudness_per_hour` files an hour,
+default 20). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
+player applies it only when negative (turning loud titles down).

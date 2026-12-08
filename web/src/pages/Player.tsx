@@ -27,6 +27,7 @@ import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
 import { defaultSubtitleLanguage, pickDownloadedTrack } from '../lib/subtitles';
 import { editionName, failoverVersion, groupByEdition, versionText } from '../lib/versions';
 import { chapterAt, chapterName, chapterTicks } from '../lib/chapters';
+import { levelFactor } from '../lib/loudness';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -211,7 +212,9 @@ function NextCard({ next, countdown, onPlay, onCancel }: { next: EpisodeCard; co
 }
 
 function PlayerInner({ id }: { id: string }) {
-  const { mode } = useSettings();
+  const { mode, levelVolume } = useSettings();
+  // The volume the viewer chose; the element plays it times the levelling factor.
+  const userVol = useRef(1);
   const navigate = useNavigate();
   const location = useLocation();
   const [search, setSearch] = useSearchParams();
@@ -366,6 +369,12 @@ function PlayerInner({ id }: { id: string }) {
     const t = window.setTimeout(() => setNotice(null), 8000);
     return () => window.clearTimeout(t);
   }, [notice]);
+
+  // Volume levelling: apply the session's loudness factor on top of the viewer's volume.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (v) v.volume = userVol.current * levelFactor(session?.loudness, levelVolume);
+  }, [session, levelVolume]);
 
   // ---- HLS (remux and transcode): hls.js where the browser can't do it natively ----
   useEffect(() => {
@@ -604,8 +613,11 @@ function PlayerInner({ id }: { id: string }) {
   }, []);
   const nudgeVolume = useCallback((d: number) => {
     if (castingRef.current) castSetVolume(getCastState().volume + d);
-    else if (videoRef.current) videoRef.current.volume = Math.min(1, Math.max(0, videoRef.current.volume + d));
-  }, []);
+    else if (videoRef.current) {
+      userVol.current = Math.min(1, Math.max(0, userVol.current + d));
+      videoRef.current.volume = userVol.current * levelFactor(sessionRef.current?.loudness, levelVolume);
+    }
+  }, [levelVolume]);
   const goBack = useCallback(() => {
     const s = sessionRef.current;
     if (location.key !== 'default') navigate(-1);

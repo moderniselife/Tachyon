@@ -267,6 +267,7 @@ export interface PlaySession {
   markers?: Markers;             // intro and credits, when detected
   trickplay?: TrickplayManifest; // scrub previews, when generated
   chapters?: Chapter[];          // chapters of the file, in order
+  loudness?: Loudness;           // measured loudness and the levelling gain
 }
 
 export interface Markers {
@@ -620,4 +621,10 @@ export interface Chapter {
   startMs: number;
   endMs: number;
   title: string | null;
+}
+
+export interface Loudness {
+  integratedLufs: number;
+  truePeakDb: number;
+  gainDb: number;
 }

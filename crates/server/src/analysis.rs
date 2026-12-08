@@ -30,12 +30,15 @@ pub struct Settings {
     pub trickplay_per_hour: u32,
     /// Episodes per hour (0 = off).
     pub markers_per_hour: u32,
+    /// Files per hour measured for volume levelling (0 = off).
+    pub loudness_per_hour: u32,
 }
 
 /// Register the tasks and start the loops.
 pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc<Tasks>) {
     tasks.register("trickplay", "Trickplay thumbnails", "Scrub-preview thumbnail sheets for indexed files, next-up and newest first.", "continuous", None, false);
     tasks.register("markers", "Intro and credits detection", "Finds the intro and credits of episodes by comparing the audio of a season.", "continuous", None, false);
+    tasks.register("loudness", "Volume levelling", "Measures the loudness of films and episodes (a few sampled minutes each) so players can even out the volume.", "continuous", None, false);
     tasks.register("tmdb-collections", "TMDB collections", "Creates a collection for every TMDB collection two or more movies belong to.", "interval", Some(Duration::from_secs(3600)), false);
     let backend = Arc::new(LoopbackBackend { app: app.clone(), port });
     {
@@ -60,6 +63,9 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
         }
         if s.trickplay_per_hour > 0 {
             tokio::spawn(trickplay_loop(app.clone(), catalog.clone(), backend.clone(), s.clone(), tasks.clone()));
+        }
+        if s.loudness_per_hour > 0 {
+            tokio::spawn(loudness_loop(app.clone(), catalog.clone(), backend.clone(), s.clone(), tasks.clone()));
         }
         if s.markers_per_hour > 0 {
             let method = if tachyon_analysis::ffmpeg::has_chromaprint(&s.ffmpeg).await { Method::Chromaprint } else { Method::Spectral };
@@ -335,4 +341,68 @@ async fn store(catalog: &Catalog, probed: &[Probed], method: Method) -> usize {
         }
     }
     any
+}
+
+// ---- loudness -----------------------------------------------------------------------------
+
+/// The next file to measure: next-up episodes first, then the newest titles; indexed files only
+/// (so the sampled reads are quick).
+async fn next_loudness(catalog: &Catalog) -> Result<Option<(i64, String, String, i64)>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {UPCOMING}
+         SELECT f.id, s.name, f.path, f.duration_ms
+         FROM files f JOIN sources s ON s.id = f.source_id
+         JOIN titles t ON t.id = f.title_id AND t.kind IN ('movie', 'episode')
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         WHERE f.state = 'available' AND f.duration_ms > 120000
+           AND NOT EXISTS (SELECT 1 FROM file_loudness l WHERE l.file_id = f.id AND (l.error IS NULL OR l.measured_at > now() - interval '7 days'))
+         ORDER BY EXISTS (SELECT 1 FROM upcoming u WHERE u.id = t.id) DESC, t.added_at DESC, f.id
+         LIMIT 1"
+    ))
+    .fetch_optional(catalog.pool())
+    .await
+}
+
+async fn loudness_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBackend>, s: Arc<Settings>, tasks: Arc<Tasks>) {
+    let pause = Duration::from_secs_f64(3600.0 / s.loudness_per_hour as f64);
+    tracing::info!(per_hour = s.loudness_per_hour, "volume levelling (loudness) enabled");
+    tokio::time::sleep(Duration::from_secs(180)).await;
+    loop {
+        wait_until_idle(&app).await;
+        let (file, source, path, duration_ms) = match next_loudness(&catalog).await {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("loudness: {e}");
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                continue;
+            }
+        };
+        tasks.start("loudness");
+        let url = backend.loopback_url(&source, &path);
+        let r = tachyon_analysis::loudness::measure(&s.ffmpeg, &url, duration_ms as u64).await;
+        let (lufs, peak, err) = match &r {
+            Ok(l) => (Some(l.integrated_lufs as f32), Some(l.true_peak_db as f32), None),
+            Err(e) => (None, None, Some(e.to_string())),
+        };
+        let _ = sqlx::query(
+            "INSERT INTO file_loudness (file_id, integrated_lufs, true_peak_db, error) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (file_id) DO UPDATE SET integrated_lufs = $2, true_peak_db = $3, error = $4, measured_at = now()",
+        )
+        .bind(file)
+        .bind(lufs)
+        .bind(peak)
+        .bind(&err)
+        .execute(catalog.pool())
+        .await;
+        tasks.finish("loudness", match (&r, &err) {
+            (Ok(l), _) => format!("{path}: {:.1} LUFS, peak {:.1} dBTP", l.integrated_lufs, l.true_peak_db),
+            (_, Some(e)) => format!("{path}: {e}"),
+            _ => String::new(),
+        });
+        tokio::time::sleep(pause).await;
+    }
 }

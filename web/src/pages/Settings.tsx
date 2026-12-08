@@ -14,7 +14,7 @@ const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
 ];
 
 export default function Settings() {
-  const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled } = useSettings();
+  const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume } = useSettings();
   const { user, profile, logout } = useAuth();
   usePageTitle('Settings');
   const ai = useAiStatus();
@@ -47,6 +47,15 @@ export default function Settings() {
           ))}
         </div>
         <p className="set-note">Current layout: {mode}.</p>
+      </section>
+
+      <section className="set-section" aria-labelledby="set-level">
+        <h2 id="set-level">Sound</h2>
+        <label className="set-field set-check" htmlFor="set-level-btn">
+          <input id="set-level-btn" type="checkbox" className="focusable" checked={levelVolume} onChange={(e) => setLevelVolume(e.target.checked)} />
+          <span>Even out volume between titles</span>
+        </label>
+        <p className="set-note">Titles mastered much louder than usual are turned down to a common level. The server measures each file in the background, so new titles are levelled once they have been measured.</p>
       </section>
 
       <section className="set-section" aria-labelledby="set-cast">

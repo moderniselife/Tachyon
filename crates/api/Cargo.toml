@@ -29,6 +29,7 @@ rand = "0.8"
 tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
+tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
 tachyon-media = { path = "../media" }
 tachyon-source = { path = "../source-client" }

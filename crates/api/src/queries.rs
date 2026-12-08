@@ -915,7 +915,16 @@ impl Q<'_> {
             markers: self.markers_of(target).await?,
             trickplay: self.trickplay_of(target).await?,
             chapters: Vec::new(),
+            loudness: None,
         };
+        let loud: Option<(Option<f32>, Option<f32>)> = sqlx::query_as("SELECT integrated_lufs, true_peak_db FROM file_loudness WHERE file_id = $1")
+            .bind(file.file_id)
+            .fetch_optional(self.pool)
+            .await?;
+        if let Some((Some(i), Some(p))) = loud {
+            let l = tachyon_analysis::loudness::Loudness { integrated_lufs: i as f64, true_peak_db: p as f64 };
+            out.loudness = Some(LoudnessDto { integrated_lufs: (i as f64 * 10.0).round() / 10.0, true_peak_db: (p as f64 * 10.0).round() / 10.0, gain_db: tachyon_analysis::loudness::gain_db(l, -20.0) });
+        }
         out.chapters = sqlx::query_as::<_, (i64, i64, Option<String>)>("SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx")
             .bind(file.file_id)
             .fetch_all(self.pool)

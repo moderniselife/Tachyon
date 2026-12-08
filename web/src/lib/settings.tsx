@@ -14,6 +14,9 @@ interface Settings {
   /** Show the Chromecast / AirPlay buttons (and load the Cast SDK). */
   castEnabled: boolean;
   setCastEnabled: (on: boolean) => void;
+  /** Turn down titles mastered louder than the rest (from the server's loudness measurement). */
+  levelVolume: boolean;
+  setLevelVolume: (on: boolean) => void;
 }
 
 const Ctx = createContext<Settings | null>(null);
@@ -54,6 +57,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   });
   const [tvSetting, setTvState] = useState<TvSetting>(initialTvSetting);
   const [castEnabled, setCastState] = useState(() => readStore('tachyon.cast') !== 'off');
+  const [levelVolume, setLevelState] = useState(() => readStore('tachyon.level') !== 'off');
   const [size, setSize] = useState(() => ({ w: window.innerWidth, fine: query('(pointer: fine)') }));
 
   useEffect(() => {
@@ -89,9 +93,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     writeStore('tachyon.cast', on ? null : 'off');
   }, []);
 
+  const setLevelVolume = useCallback((on: boolean) => {
+    setLevelState(on);
+    writeStore('tachyon.level', on ? null : 'off');
+  }, []);
+
   const value = useMemo(
-    () => ({ accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled }),
-    [accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled],
+    () => ({ accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume }),
+    [accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

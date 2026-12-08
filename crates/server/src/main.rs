@@ -136,6 +136,9 @@ struct Config {
     /// Episodes analysed per hour for intro and credits markers (0 = off).
     #[serde(default = "default_markers_per_hour")]
     markers_per_hour: u32,
+    /// Files per hour measured for volume levelling (EBU R128 from a few sampled windows; 0 = off).
+    #[serde(default = "default_loudness_per_hour")]
+    loudness_per_hour: u32,
     /// Where trickplay sheets go; default `<cache_dir>/trickplay`.
     #[serde(default)]
     trickplay_dir: Option<PathBuf>,
@@ -189,6 +192,10 @@ fn default_trickplay_per_hour() -> u32 {
 
 fn default_markers_per_hour() -> u32 {
     30
+}
+
+fn default_loudness_per_hour() -> u32 {
+    20
 }
 
 fn default_reconcile_hours() -> f64 {
@@ -1019,6 +1026,7 @@ async fn main() -> anyhow::Result<()> {
                         dir: cfg.trickplay_dir(),
                         trickplay_per_hour: cfg.trickplay_per_hour,
                         markers_per_hour: cfg.markers_per_hour,
+                        loudness_per_hour: cfg.loudness_per_hour,
                     },
                     admin.tasks.clone(),
                 );

@@ -11,4 +11,5 @@
 pub mod ffmpeg;
 pub mod fingerprint;
 pub mod markers;
+pub mod loudness;
 pub mod trickplay;

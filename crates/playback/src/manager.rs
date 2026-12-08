@@ -259,6 +259,11 @@ impl PlaybackService {
         &self.cfg
     }
 
+    /// The URL ffmpeg reads a file from (this server's own `/stream`, no token needed).
+    pub fn loopback_url(&self, source: &str, path: &str) -> String {
+        self.backend.loopback_url(source, path)
+    }
+
     // ---- probing ----
 
     /// ffprobe of a file through the loopback stream.

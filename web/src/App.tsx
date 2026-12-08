@@ -18,6 +18,11 @@ import Search from './pages/Search';
 import Settings from './pages/Settings';
 import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
+import AlbumPage from './pages/media/AlbumPage';
+import ArtistPage from './pages/media/ArtistPage';
+import AudiobookPage from './pages/media/AudiobookPage';
+import BookPage from './pages/media/BookPage';
+import Reader from './pages/media/Reader';
 
 const AdminRoutes = lazy(() => import('./admin/routes'));
 const Invite = lazy(() => import('./admin/Invite'));
@@ -41,6 +46,11 @@ export default function App() {
           <Route index element={<Home />} />
           <Route path="library/:id" element={<Library />} />
           <Route path="title/:id" element={<Title />} />
+          <Route path="album/:id" element={<AlbumPage />} />
+          <Route path="artist/:id" element={<ArtistPage />} />
+          <Route path="book/:id" element={<BookPage />} />
+          <Route path="listen/:id" element={<AudiobookPage />} />
+          <Route path="read/:id" element={<Reader />} />
           <Route path="search" element={<Search />} />
           <Route path="collections" element={<Collections />} />
           <Route path="collections/:id" element={<Collection />} />

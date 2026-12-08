@@ -429,7 +429,12 @@ impl Q<'_> {
     pub async fn libraries(&self) -> Result<Vec<Library>, ApiError> {
         let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
             "SELECT l.id, l.name, l.kind,
-                    (SELECT count(*) FROM titles t WHERE t.library_id = l.id AND t.kind IN ('movie', 'show')) AS n
+                    CASE l.kind
+                        WHEN 'music' THEN (SELECT count(*) FROM music_albums a WHERE a.library_id = l.id)
+                        WHEN 'photos' THEN (SELECT count(*) FROM photos p WHERE p.library_id = l.id)
+                        WHEN 'books' THEN (SELECT count(*) FROM books b WHERE b.library_id = l.id)
+                        ELSE (SELECT count(*) FROM titles t WHERE t.library_id = l.id AND t.kind IN ('movie', 'show'))
+                    END AS n
              FROM libraries l ORDER BY l.id",
         )
         .fetch_all(self.pool)

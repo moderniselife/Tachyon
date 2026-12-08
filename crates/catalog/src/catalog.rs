@@ -260,7 +260,7 @@ impl Catalog {
     pub async fn files_needing_probe(&self, limit: i64) -> Result<Vec<FileToProbe>> {
         Ok(sqlx::query_as(
             "SELECT id, source_id, path, size, etag FROM files
-             WHERE state = 'available' AND probed_at IS NULL
+             WHERE state = 'available' AND probed_at IS NULL AND NOT (release ? 'media')
              ORDER BY added_at, id LIMIT $1",
         )
         .bind(limit)

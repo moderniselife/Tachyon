@@ -28,6 +28,7 @@ pub struct Hooks {
     metadata_enabled: std::sync::atomic::AtomicBool,
     playback: std::sync::OnceLock<Arc<tachyon_playback::PlaybackService>>,
     trickplay_dir: std::sync::OnceLock<PathBuf>,
+    sources: std::sync::OnceLock<std::collections::HashMap<String, Arc<tachyon_source::Source>>>,
 }
 
 impl Hooks {
@@ -41,6 +42,7 @@ impl Hooks {
             metadata_enabled: std::sync::atomic::AtomicBool::new(false),
             playback: Default::default(),
             trickplay_dir: Default::default(),
+            sources: Default::default(),
         })
     }
 
@@ -56,6 +58,10 @@ impl Hooks {
 
     pub fn set_trickplay_dir(&self, dir: PathBuf) {
         let _ = self.trickplay_dir.set(dir);
+    }
+
+    pub fn set_sources(&self, s: std::collections::HashMap<String, Arc<tachyon_source::Source>>) {
+        let _ = self.sources.set(s);
     }
 
     pub fn set_playback(&self, p: Arc<tachyon_playback::PlaybackService>) {
@@ -119,6 +125,10 @@ impl MediaHooks for Hooks {
 
     fn trickplay_dir(&self) -> Option<PathBuf> {
         self.trickplay_dir.get().cloned()
+    }
+
+    fn source(&self, name: &str) -> Option<Arc<tachyon_source::Source>> {
+        self.sources.get().and_then(|m| m.get(name).cloned())
     }
 
     fn median_start_ms(&self) -> Option<u64> {

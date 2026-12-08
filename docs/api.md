@@ -120,6 +120,8 @@ interface Library {
   count: number;
   countLabel: string;       // "41,902", "2.1M"
 }
+// `music`, `photos` and `books` libraries are browsed with the routes in "Music, photos and books";
+// their count is albums, photos and books respectively.
 
 interface TitleDetail extends TitleCard {
   overview: string | null;
@@ -399,6 +401,163 @@ read-ahead and open-index cache, and loopback needs no token.
 
 HDR to SDR uses `zscale` + `tonemap` (software), `tonemap_vaapi` or `tonemap_cuda`, or `vpp_qsv=tonemap=1`. Without
 the needed filter the picture is converted without tone mapping, and a warning is logged at start-up.
+
+## Music, photos and books
+
+Three more library kinds, `music`, `photos` and `books`, share the machinery of video libraries (sources,
+rules, per-user library access) but have their own tables and routes. Hidden items are `404`, as everywhere.
+Ids are opaque strings. Media URLs in responses are tokenless (`/api/v1/...`); add `?token=` like any media URL.
+`GET /libraries` counts albums, photos and books for these kinds.
+
+What goes in which library is decided by file extension (the library's rules still pick the folders):
+
+| Kind | Extensions |
+| --- | --- |
+| `music` | mp3 flac m4a aac ogg oga opus wav aif aiff ape wv mpc wma alac mka |
+| `photos` | jpg jpeg png gif webp bmp tif tiff heic heif avif |
+| `books` | epub pdf (ebook), cbz cbr (comic), m4b and other audio (audiobook) |
+
+In a `books` library one `.m4b` (or any single audio file next to nothing else) is one audiobook; several audio files
+in a folder are the parts of one audiobook, ordered by track number and then natural file name. Hidden names
+(starting with `.`, `@` or `#`, and `$RECYCLE.BIN`) are skipped.
+
+### How files are read
+
+Ingest only lists files and queues them (table `media_files`); it never reads them. A background tagger then
+reads tags with a budget (`[media]` below), so browsing never waits on it and a freshly added folder fills in over
+a few minutes. Local and HTTP/WebDAV sources are read the same way, by byte ranges only:
+
+- audio: ID3, Vorbis comments, MP4 atoms and APE tags via `lofty`; duration, codec, bit rate, sample rate, channels,
+  bit depth, ReplayGain, MusicBrainz ids, lyrics, and the LAME or iTunSMPB encoder delay and padding for gapless playback.
+  Embedded cover art goes to the art store (content-addressed, same as posters). A `cover.jpg`, `folder.jpg`,
+  `front.jpg` or `albumart.jpg` next to the files is used when nothing is embedded.
+- photos: EXIF via `kamadak-exif` (taken date, camera, lens, exposure, GPS, orientation). The image size comes from the
+  header. A photo with no EXIF date is placed by the file's modification time (`takenExif: false`).
+- EPUB: the OPF package (title, author, series, language, ISBN, cover) read from the zip's central directory.
+- CBZ: the page list (natural order) and `ComicInfo.xml`; the first page is the cover. CBR is listed but has no page images.
+- M4B: `chpl` and QuickTime chapter tracks.
+
+A file that cannot be read is retried up to three times and then left as an untagged entry (named after the file).
+
+Optional online lookups (off by default, `media.online_lookups`): missing album covers from MusicBrainz and the Cover
+Art Archive, missing book covers from Open Library. One request per second, a `User-Agent` naming Tachyon and its version,
+and a quiet skip when the network is not reachable.
+
+### Server configuration
+
+```toml
+[media]
+enabled = true            # run the tagger
+tag_workers = 2           # files tagged at once
+files_per_minute = 1200   # background budget (0 = unlimited)
+read_budget_mb = 16       # most that is read from a source to tag one file
+online_lookups = false    # MusicBrainz / Cover Art Archive / Open Library
+```
+
+### Music
+
+```ts
+interface ArtistCard { id; name; albumCount; trackCount; art: Art; meta: string }
+interface AlbumCard  { id; title; artist; artistId; year: number | null; genre: string | null; compilation: boolean;
+                       trackCount; durationMs; art: Art; meta: string }
+interface TrackDto   { id; title; artist; albumArtist; artistId; album; albumId; disc; track: number | null;
+                       durationMs: number | null; codec: string | null; bitrateKbps; sampleRate; channels; bitDepth;
+                       year; genre; art: string | null }          // art is the album's cover URL
+interface Gapless    { encoderDelay: number | null; encoderPadding: number | null; sampleRate: number | null }
+interface ReplayGain { trackGain; trackPeak; albumGain; albumPeak }  // dB and linear peak, each nullable
+interface QueueItem extends TrackDto {
+  url: string;               // stream URL, ready for <audio src> after adding ?token=
+  mime: string;
+  method: "direct" | "transcode";
+  continuesToNext: boolean;  // the next item follows on from this one: no gap should be audible
+  replayGain: ReplayGain | null;
+  gapless: Gapless | null;   // direct items only
+}
+```
+
+| Route | Purpose |
+| --- | --- |
+| `GET /music/artists?library=&q=&limit=&cursor=` | Artists, A to Z (`ArtistCard`, paged). |
+| `GET /music/artists/{id}` | `ArtistCard` plus `albums: AlbumCard[]` (by year). |
+| `GET /music/albums?library=&artist=&genre=&q=&sort=` | Albums, paged. `sort` is `title` (default), `artist`, `year` or `added`. |
+| `GET /music/albums/{id}` | `AlbumCard` plus `discs` and `tracks: TrackDto[]` (disc, then track number). |
+| `GET /music/tracks?library=&genre=&q=` | Tracks, paged (by artist, album, disc, track). |
+| `GET /music/tracks/{id}` | `TrackDto` plus `lyrics`, `replayGain`, `gapless`, `mbid`, `path`. |
+| `GET /music/search?q=` | `{artists, albums, tracks}` matched by fuzzy name (trigram similarity), best first. |
+| `GET /music/tracks/{id}/stream` | The audio. Direct: the original file, `Range`-capable (`206`, `Accept-Ranges`). With `?codec=opus` or `?codec=aac` (and optional `bitrate=` kbps, default 160): ffmpeg re-encodes to Ogg Opus or fragmented MP4 AAC and streams it; the response is not range-seekable, so pass `?start=<seconds>` to begin later. `503` when ffmpeg is not set up or four transcodes are already running. |
+| `POST /music/queue` | Build a play queue (below). |
+
+`POST /music/queue` takes `{albumId | artistId | trackIds | libraryId, shuffle?, startTrackId?, limit?, profile?}` and
+returns `{items: QueueItem[], index}`. `profile` is `{audioCodecs: string[], maxBitrateKbps?}`, the codecs the client plays
+directly (`mp3 aac flac opus vorbis wav ...`). Each item is `direct` when its codec is in the list (or no profile is sent)
+and `transcode` otherwise, with `url` already carrying `codec`. Queues are capped at `limit` (default 500, at most 2000); a shuffled library queue samples the whole library.
+`continuesToNext` is true for consecutive tracks of the same album in album order, never for shuffled queues.
+
+Gapless playback: the client keeps two `<audio>` elements, preloads the next item into the idle one, and for items with
+`continuesToNext` switches `encoderPadding / sampleRate` seconds (plus a small margin) before the end, starting the next
+element at `encoderDelay / sampleRate`. Everything else switches on `ended`. Transcoded items carry no gapless data.
+
+### Photos
+
+```ts
+interface PhotoCard   { id; takenAt: string; takenExif: boolean; width: number | null; height: number | null;  // as displayed
+                        folder: string; name: string; thumb: string }
+interface PhotoDetail extends PhotoCard {
+  path; sizeBytes; cameraMake; cameraModel; lens; iso; fNumber; exposure: string | null; focalLength;
+  gps: { latitude; longitude; altitude: number | null } | null;
+  orientation: number;       // EXIF 1-8
+  exif: object;              // everything else that was read
+  original: string;          // the file
+  large: string;             // screen-sized upright JPEG
+}
+interface PhotoBucket { key: string; count: number }            // "2024-05" or "2024-05-17"
+interface PhotoFolder { path; name; count; latest; coverId; cover: string }
+```
+
+| Route | Purpose |
+| --- | --- |
+| `GET /photos?library=&month=YYYY-MM&day=YYYY-MM-DD&folder=&deep=&sort=` | The timeline, newest first (`sort=oldest` reverses), paged. `folder` lists one folder; `deep=true` includes subfolders. |
+| `GET /photos/months?library=` | Photos per month, newest first. |
+| `GET /photos/days?library=&month=` | Photos per day (within `month` when given). |
+| `GET /photos/folders?library=` | Albums by folder: count, newest date and a cover. |
+| `GET /photos/{id}` | `PhotoDetail`. |
+| `GET /photos/{id}/thumb?w=` | A JPEG at the nearest width of 160, 320, 480, 780, 1280, 1920 or 2560 (default 320), EXIF rotation applied, cached on disk. `ETag`, `304` and a one-year `immutable` cache. |
+| `GET /photos/{id}/image?w=` | The original file with `Range` support. With `w=` the same upright resized JPEG as `thumb`. Browsers rotate JPEGs by EXIF themselves, so the original needs no processing. Formats the image decoder cannot read (HEIC, AVIF) are served as-is; `415` for `w=` on them. |
+
+### Books
+
+```ts
+interface BookCard {
+  id; kind: "ebook" | "comic" | "audiobook"; title; author: string | null; series: string | null; seriesIndex: number | null;
+  format: string;            // "epub" "pdf" "cbz" "cbr" "m4b" "mp3" ...
+  year; pages: number | null; durationMs: number | null; art: Art; meta: string;
+  progress: number | null;   // 0..1 for the current profile, null when not started
+  finished: boolean;
+}
+interface BookDetail extends BookCard {
+  description; publisher; language; isbn;
+  fileUrl: string | null;    // ebooks, comics, single-file audiobooks (Range-capable)
+  mime: string;
+  pagesUrl: string | null;   // comics: /api/v1/books/{id}/pages/{n}, n from 0
+  chapters: { index; title; startMs; endMs: number | null }[];       // audiobooks
+  parts: { index; title; durationMs; startMs; url; mime }[];         // audiobooks: the audio files, in order
+  resume: { position: string; percent: number; finished: boolean; updatedAt: string } | null;
+}
+```
+
+| Route | Purpose |
+| --- | --- |
+| `GET /books?library=&kind=&filter=&sort=&q=&author=&series=` | Books, paged. `kind` is `ebook`, `comic` or `audiobook`; `filter` is `reading`, `unread` or `finished`; `sort` is `title` (default), `author`, `series`, `added` or `recent` (last read first). |
+| `GET /books/series?library=` | Series with their count, author and a cover. |
+| `GET /books/continue?library=` | Books the profile has started and not finished, most recent first. |
+| `GET /books/{id}` | `BookDetail`. |
+| `GET /books/{id}/file` | The EPUB, PDF, CBZ or audiobook file, `Range`-capable (`206`). PDFs are served inline so the browser's own viewer can show them; EPUBs are read by the client (epub.js). |
+| `GET /books/{id}/parts/{n}` | Audio part `n` of a folder audiobook, `Range`-capable. |
+| `GET /books/{id}/pages/{n}?w=` | Page `n` (from 0) of a CBZ as the original image, or an upright JPEG at width `w` (same widths as thumbnails). `404` past the last page, `415` for CBR. |
+| `PUT /books/{id}/progress` | Save `{position, percent, finished?}` for the current profile; `204`. `position` is opaque to the server: an EPUB CFI, a comic page index, or milliseconds into an audiobook. `finished` defaults to `percent >= 0.985`. |
+| `DELETE /books/{id}/progress` | Forget it; `204`. |
+
+Reading progress is per profile, so two profiles on one account keep their own place.
 
 ## Admin
 

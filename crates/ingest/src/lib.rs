@@ -22,6 +22,6 @@ pub use event::{decode_nats_message, decode_nats_payload, source_from_subject, s
 pub use ingester::{IngestConfig, IngestStats, Ingester};
 pub use rules::LibraryRules;
 pub use walk::{
-    parse_list_line, parse_multistatus, source_config_from_row, walk_local, walk_path_list, walk_path_list_file, walk_source,
+    parse_list_line, parse_multistatus, source_config_from_row, walk_local, walk_local_with, walk_path_list, walk_path_list_file, walk_source, walk_source_all,
     walk_webdav, DavEntry, WebDavConfig,
 };

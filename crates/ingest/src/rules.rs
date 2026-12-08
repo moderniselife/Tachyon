@@ -16,7 +16,7 @@
 //! Libraries are tried in id order and the first library with a matching rule wins.
 
 use serde_json::Value;
-use tachyon_catalog::{Library, LibraryId};
+use tachyon_catalog::{Library, LibraryId, LibraryKind};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rule {
@@ -71,28 +71,33 @@ impl Rule {
 /// All libraries' rules, in priority order.
 #[derive(Debug, Clone, Default)]
 pub struct LibraryRules {
-    libraries: Vec<(LibraryId, Vec<Rule>)>,
+    libraries: Vec<(LibraryId, LibraryKind, Vec<Rule>)>,
 }
 
 impl LibraryRules {
     pub fn from_libraries(libs: &[Library]) -> Self {
-        let mut libraries: Vec<(LibraryId, Vec<Rule>)> = libs
+        let mut libraries: Vec<(LibraryId, LibraryKind, Vec<Rule>)> = libs
             .iter()
             .map(|l| {
                 let rules = match l.rules.get("rules").and_then(Value::as_array) {
                     Some(a) => a.iter().map(Rule::from_json).collect(),
                     None => vec![Rule::from_json(&l.rules)],
                 };
-                (l.id, rules)
+                (l.id, l.kind, rules)
             })
             .collect();
-        libraries.sort_by_key(|(id, _)| *id);
+        libraries.sort_by_key(|(id, ..)| *id);
         Self { libraries }
     }
 
     /// The first library with a rule matching this file.
     pub fn resolve(&self, source: &str, path: &str) -> Option<LibraryId> {
-        self.libraries.iter().find(|(_, rules)| rules.iter().any(|r| r.matches(source, path))).map(|(id, _)| *id)
+        self.resolve_kind(source, path).map(|(id, _)| id)
+    }
+
+    /// Like [`resolve`](Self::resolve), with the kind of the library.
+    pub fn resolve_kind(&self, source: &str, path: &str) -> Option<(LibraryId, LibraryKind)> {
+        self.libraries.iter().find(|(_, _, rules)| rules.iter().any(|r| r.matches(source, path))).map(|(id, kind, _)| (*id, *kind))
     }
 
     pub fn is_empty(&self) -> bool {

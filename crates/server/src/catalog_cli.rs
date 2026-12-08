@@ -41,6 +41,7 @@ fn add(total: &mut IngestStats, s: &IngestStats) {
     total.skipped += s.skipped;
     total.unmatched += s.unmatched;
     total.failed += s.failed;
+    total.media += s.media;
 }
 
 /// Ingest a source: from a path list (`path` or `size<TAB>path` per line) or by walking it.

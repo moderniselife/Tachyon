@@ -6,11 +6,13 @@
 mod catalog;
 mod error;
 mod ingest;
+mod media;
 mod model;
 
 pub use catalog::Catalog;
 pub use error::{Error, Result};
 pub use ingest::TopLevelRow;
+pub use media::*;
 pub use model::*;
 
 /// The embedded migrations, in `migrations/`.

@@ -111,13 +111,24 @@ export async function collectPages<T>(path: string, opts: { limit?: number; para
   return out;
 }
 
+/** Lets the mock API stand in for media bytes the dev server doesn't have (see mock/media.ts). */
+let mediaOverride: ((url: string) => string | null) | null = null;
+export function setMediaOverride(fn: ((url: string) => string | null) | null): void {
+  mediaOverride = fn;
+}
+
+/** Endpoints whose image can be asked for at a given width. */
+const SIZED = /\/art\/|\/photos\/[^/]+\/(thumb|image)$|\/books\/[^/]+\/pages\/\d+$/;
+
 /** Image/media URLs can't send headers, so the token rides on the query string. */
 export function mediaUrl(url: string | null, width?: number): string | null {
   if (!url) return null;
+  const faked = mediaOverride?.(url);
+  if (faked) return faked;
   if (!url.startsWith('/') && !url.startsWith(window.location.origin)) return url;
   try {
     const u = new URL(url, window.location.origin);
-    if (width && u.pathname.includes('/art/') && !u.searchParams.has('w')) u.searchParams.set('w', String(width));
+    if (width && SIZED.test(u.pathname) && !u.searchParams.has('w')) u.searchParams.set('w', String(width));
     const token = getToken();
     if (token && !u.searchParams.has('token')) u.searchParams.set('token', token);
     return u.pathname + u.search;

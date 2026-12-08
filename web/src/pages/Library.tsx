@@ -8,6 +8,9 @@ import { IconChevronDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { useTopbarSlot } from '../components/Shell';
 import { usePageTitle } from '../lib/usePageTitle';
+import BooksLibrary from './media/BooksLibrary';
+import MusicLibrary from './media/MusicLibrary';
+import PhotosLibrary from './media/PhotosLibrary';
 import { useSettings } from '../lib/settings';
 
 const FILTERS: { value: LibraryFilter; label: string }[] = [
@@ -43,7 +46,7 @@ function SortMenu({ value, onChange }: { value: LibrarySort; onChange: (v: Libra
   );
 }
 
-export default function Library() {
+function VideoLibrary() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const filter = (FILTERS.find((f) => f.value === params.get('filter'))?.value ?? 'all') as LibraryFilter;
@@ -114,4 +117,15 @@ export default function Library() {
       <div ref={sentinel} className="sentinel" aria-hidden="true" />
     </div>
   );
+}
+
+/** Video libraries share one grid; music, photos and books each have their own page. */
+export default function Library() {
+  const { id = '' } = useParams();
+  const { data: libs } = useLibraries();
+  const lib = libs?.find((l) => l.id === id);
+  if (lib?.kind === 'music') return <MusicLibrary lib={lib} />;
+  if (lib?.kind === 'photos') return <PhotosLibrary lib={lib} />;
+  if (lib?.kind === 'books') return <BooksLibrary lib={lib} />;
+  return <VideoLibrary />;
 }

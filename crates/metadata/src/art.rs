@@ -21,6 +21,9 @@ use crate::palette;
 pub const WIDTHS: [u32; 6] = [160, 320, 480, 780, 1280, 1920];
 const JPEG_QUALITY: u8 = 82;
 const MAX_BYTES: usize = 40 << 20;
+/// Widths photos can be rendered at (the art widths plus a screen-sized one).
+pub const PHOTO_WIDTHS: [u32; 7] = [160, 320, 480, 780, 1280, 1920, 2560];
+
 /// Longest key we accept: the hex of a SHA-256.
 pub const KEY_LEN: usize = 40;
 
@@ -198,6 +201,37 @@ impl ArtStore {
         Ok(Variant { bytes: out, content_type: ct, etag: format!("\"{key}-{w}\"") })
     }
 
+    fn photo_path(&self, hash: &str, w: u32) -> PathBuf {
+        self.dir.join("photos").join(w.to_string()).join(&hash[..2]).join(format!("{hash}.jpg"))
+    }
+
+    /// A resized, upright JPEG of a photo that lives on a source (not in the store). `id` names
+    /// the exact file version (`<file id>-<size>-<mtime>`), so a changed file gets new variants.
+    /// `load` reads the original; it only runs on a cache miss, after a resize slot is free.
+    /// The EXIF `orientation` (1..=8) is applied, so the result needs no rotation by the client.
+    pub async fn photo_variant<F>(&self, id: &str, width: u32, orientation: u8, load: F) -> Result<Variant>
+    where
+        F: std::future::Future<Output = Result<Vec<u8>>>,
+    {
+        let w = PHOTO_WIDTHS.iter().copied().find(|&s| s >= width).unwrap_or(PHOTO_WIDTHS[PHOTO_WIDTHS.len() - 1]);
+        let hash = hex::encode(&Sha256::digest(id.as_bytes())[..KEY_LEN / 2]);
+        let path = self.photo_path(&hash, w);
+        let etag = format!("\"p{hash}-{w}\"");
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            return Ok(Variant { bytes, content_type: "image/jpeg", etag });
+        }
+        let _slot = self.resize_slots.acquire().await.expect("semaphore open");
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            return Ok(Variant { bytes, content_type: "image/jpeg", etag });
+        }
+        let original = load.await?;
+        let out = tokio::task::spawn_blocking(move || render_photo(&original, w, orientation))
+            .await
+            .map_err(|e| ArtError::NotAnImage(e.to_string()))??;
+        write_atomic(&path, &out).await?;
+        Ok(Variant { bytes: out, content_type: "image/jpeg", etag })
+    }
+
     /// Dominant colours of a stored image, as `(bg, ink)` hex.
     pub async fn palette(&self, key: &str) -> Result<(String, String)> {
         let orig = self.original(key).await?;
@@ -236,6 +270,22 @@ fn render(bytes: &[u8], w: u32) -> Result<Option<(Vec<u8>, &'static str, &'stati
             .map_err(|e| ArtError::NotAnImage(e.to_string()))?;
         Ok(Some((out, "jpg", "image/jpeg")))
     }
+}
+
+/// Decode, rotate upright, shrink to at most `w` wide (never up) and encode as JPEG q82.
+fn render_photo(bytes: &[u8], w: u32, orientation: u8) -> Result<Vec<u8>> {
+    let mut img = image::load_from_memory(bytes).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
+    if let Some(o) = image::metadata::Orientation::from_exif(orientation) {
+        img.apply_orientation(o);
+    }
+    if img.width() > w {
+        let h = ((img.height() as f64) * (w as f64) / (img.width() as f64)).round().max(1.0) as u32;
+        img = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
+    }
+    let rgb = img.to_rgb8();
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).encode_image(&rgb).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
+    Ok(out)
 }
 
 async fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

@@ -30,6 +30,8 @@ pub struct WebDavConfig {
     pub timeout: Duration,
     /// Attempts per folder for 429 and 5xx answers and connection errors.
     pub attempts: u32,
+    /// Report audio, photos and books as well as video (the ingester keeps what each library takes).
+    pub all_media: bool,
 }
 
 impl WebDavConfig {
@@ -41,6 +43,7 @@ impl WebDavConfig {
             concurrency: 8,
             timeout: Duration::from_secs(60),
             attempts: 4,
+            all_media: false,
         }
     }
 
@@ -289,7 +292,7 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
                             if !skip_dir(name) && seen.insert(rel.clone()) {
                                 pending.push_back(rel);
                             }
-                        } else if !skip_file(name) {
+                        } else if !(if cfg.all_media { crate::filter::skip_file_any(name) } else { skip_file(name) }) {
                             let mut ev = FileEvent::added(source.clone(), rel, e.size);
                             ev.etag = e.etag;
                             ev.mtime = e.modified;

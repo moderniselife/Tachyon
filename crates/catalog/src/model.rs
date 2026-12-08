@@ -78,7 +78,9 @@ text_enum!(
     SourceHealth { Unknown => "unknown", Healthy => "healthy", Degraded => "degraded", Down => "down" });
 text_enum!(
     /// Kind of library.
-    LibraryKind { Movies => "movies", Shows => "shows", Anime => "anime", Mixed => "mixed" });
+    LibraryKind {
+        Movies => "movies", Shows => "shows", Anime => "anime", Mixed => "mixed",
+        Music => "music", Photos => "photos", Books => "books" });
 text_enum!(
     /// Kind of title.
     TitleKind { Movie => "movie", Show => "show", Season => "season", Episode => "episode" });

@@ -6,7 +6,7 @@ use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 use tachyon_catalog::{
-    Catalog, EpisodeKey, FileChange, FileUpsert, LibraryId, SeasonKey, SourceId, TitleId, TitleKind, TopLevelKey,
+    Catalog, EpisodeKey, FileChange, FileUpsert, LibraryId, MediaQueueItem, SeasonKey, SourceId, TitleId, TitleKind, TopLevelKey,
 };
 use tachyon_release_parser::parse;
 use tachyon_source::SourceConfig;
@@ -14,10 +14,10 @@ use tokio::sync::Mutex;
 
 use crate::error::{IngestError, Result};
 use crate::event::{decode_nats_message, FileEvent, FileEventKind};
-use crate::filter::skip_path;
+use crate::filter::{is_hidden_path, skip_path};
 use crate::plan::{plan, EpisodeRef, Plan, TopRef};
 use crate::rules::LibraryRules;
-use crate::walk::walk_source;
+use crate::walk::{walk_source, walk_source_all};
 
 #[derive(Debug, Clone)]
 pub struct IngestConfig {
@@ -52,6 +52,9 @@ pub struct IngestStats {
     pub unmatched: u64,
     /// Events that could not be applied (unknown source).
     pub failed: u64,
+    /// Files of music, photo and book libraries (also counted in added, changed, ...); their tags
+    /// are read later by the background tagger.
+    pub media: u64,
 }
 
 impl AddAssign for IngestStats {
@@ -65,6 +68,7 @@ impl AddAssign for IngestStats {
         self.skipped += o.skipped;
         self.unmatched += o.unmatched;
         self.failed += o.failed;
+        self.media += o.media;
     }
 }
 
@@ -160,7 +164,7 @@ impl Ingester {
         let mut stats = IngestStats::default();
         let mut seen: HashSet<String> = HashSet::new();
         let mut errors = 0u64;
-        let mut chunks = Box::pin(walk_source(cfg)?.chunks(self.cfg.batch_size.max(1)));
+        let mut chunks = Box::pin(walk_source_all(cfg)?.chunks(self.cfg.batch_size.max(1)));
         while let Some(chunk) = chunks.next().await {
             let mut evs = Vec::with_capacity(chunk.len());
             for item in chunk {
@@ -228,16 +232,25 @@ impl Ingester {
             }
             let mut removed = Vec::new();
             let mut upserts = Vec::new();
+            let mut media_upserts: Vec<(FileEvent, LibraryId, tachyon_media::MediaKind)> = Vec::new();
             for (i, mut e) in evs.into_iter().enumerate() {
                 if last[&e.path] != i {
                     stats.skipped += 1;
                     continue;
                 }
                 e.path = crate::filter::clean_path(&e.path);
-                if skip_path(&e.path) {
+                if e.kind == FileEventKind::Removed {
+                    // only rows that exist change, so any plausible media path may be listed
+                    let name = e.path.rsplit('/').next().unwrap_or("");
+                    if !skip_path(&e.path) || (!is_hidden_path(&e.path) && tachyon_media::kinds::is_any_media(name)) {
+                        removed.push(e.path);
+                    } else {
+                        stats.skipped += 1;
+                    }
+                } else if let Some((lib, kind)) = media_of(&rules, &source, &e.path) {
+                    media_upserts.push((e, lib, kind));
+                } else if skip_path(&e.path) {
                     stats.skipped += 1;
-                } else if e.kind == FileEventKind::Removed {
-                    removed.push(e.path);
                 } else {
                     upserts.push(e);
                 }
@@ -270,7 +283,48 @@ impl Ingester {
                 };
                 stats += part;
             }
+            for part in media_upserts.chunks(self.cfg.batch_size.max(1)) {
+                stats += self.process_media(source_id, part).await?;
+            }
         }
+        Ok(stats)
+    }
+
+    /// Files of music, photo and book libraries: stored like any file (no title, `release.media`
+    /// says what they are, which keeps them out of the video probe and index queues) and put on
+    /// the tagging queue. Their tags are read later, never during ingest.
+    async fn process_media(&self, source: SourceId, items: &[(FileEvent, LibraryId, tachyon_media::MediaKind)]) -> Result<IngestStats> {
+        let mut stats = IngestStats { media: items.len() as u64, ..Default::default() };
+        let files: Vec<FileUpsert> = items
+            .iter()
+            .map(|(e, _, kind)| FileUpsert {
+                path: e.path.clone(),
+                size: e.size.map(|s| s as i64),
+                etag: e.etag.clone(),
+                mtime: e.mtime,
+                release: serde_json::json!({ "media": kind.as_str() }),
+                title_id: None,
+            })
+            .collect();
+        let results = self.catalog.upsert_files_batch(source, &files).await?;
+        let (mut fresh, mut known) = (Vec::new(), Vec::new());
+        for (r, (_, lib, kind)) in results.iter().zip(items) {
+            match r.change {
+                FileChange::Added => stats.added += 1,
+                FileChange::Changed => stats.changed += 1,
+                FileChange::Relinked => stats.relinked += 1,
+                FileChange::Unchanged => stats.unchanged += 1,
+            }
+            let item = MediaQueueItem { file_id: r.id, source_id: source, library_id: *lib, kind: kind.as_str().to_string(), path: r.path.clone() };
+            if matches!(r.change, FileChange::Added | FileChange::Changed) {
+                fresh.push(item);
+            } else {
+                known.push(item);
+            }
+        }
+        self.catalog.queue_media_files(&fresh, true).await?;
+        // files that were ingested before (or whose library was recreated) but never queued
+        self.catalog.queue_media_files(&known, false).await?;
         Ok(stats)
     }
 
@@ -378,6 +432,16 @@ impl Ingester {
         }
         Ok(stats)
     }
+}
+
+/// The library and media kind of a file when it belongs to a music, photo or book library.
+fn media_of(rules: &LibraryRules, source: &str, path: &str) -> Option<(LibraryId, tachyon_media::MediaKind)> {
+    let (lib, lk) = rules.resolve_kind(source, path)?;
+    if is_hidden_path(path) {
+        return None;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    tachyon_media::kind_for(lk.as_str(), name).map(|k| (lib, k))
 }
 
 fn show_id(st: &State, e: &EpisodeRef) -> TitleId {

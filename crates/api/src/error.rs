@@ -36,6 +36,9 @@ impl ApiError {
     pub fn busy(m: &str) -> Self {
         Self::new(StatusCode::CONFLICT, "tuner_busy", m)
     }
+    pub fn unsupported(m: &str) -> Self {
+        Self::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported", m)
+    }
     pub fn bad_gateway(m: &str) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "bad_gateway", m)
     }

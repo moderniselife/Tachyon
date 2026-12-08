@@ -4,6 +4,7 @@ import { API_BASE } from '../api/client';
 import { handleAdmin } from './admin';
 import { handleLists, homeRows } from './lists';
 import { handleLiveTv } from './livetv';
+import { handleMedia, installMediaOverride } from './media';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -60,6 +61,11 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (tvReply) return tvReply.body === undefined ? new Response(null, { status: tvReply.status }) : json(tvReply.body, tvReply.status);
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
+  const media = handleMedia(method, path, q, body);
+  if (media) {
+    if (media instanceof Response) return media;
+    return media.body === undefined ? new Response(null, { status: media.status }) : json(media.body, media.status);
+  }
   if (method === 'GET' && path === '/home') {
     const h = db.home();
     h.rows.splice(1, 0, ...homeRows());
@@ -129,5 +135,6 @@ export function installMockApi(): void {
     }
     return handle(method, url, body);
   };
+  installMediaOverride();
   console.info('[tachyon] mock API enabled (VITE_MOCK=1)');
 }

@@ -7,7 +7,9 @@ import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
 import { clockTime, fmtBytes, fmtSeconds } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
-import { IconFilm, IconHome, IconRadio, IconSearch, IconTv, IconGrid, Logo } from './Icons';
+import { IconBook, IconFilm, IconHome, IconImage, IconMusic, IconRadio, IconSearch, IconTv, IconGrid, Logo } from './Icons';
+import { MiniPlayer } from './MiniPlayer';
+import { useMusicPlayer } from '../lib/musicPlayer';
 import { Menu } from './Menu';
 import { Skel } from './Skeleton';
 
@@ -18,6 +20,9 @@ function libIcon(l: Library) {
   switch (l.kind) {
     case 'movies': return <IconFilm size={18} />;
     case 'live': return <IconRadio size={18} />;
+    case 'music': return <IconMusic size={18} />;
+    case 'photos': return <IconImage size={18} />;
+    case 'books': return <IconBook size={18} />;
     case 'shows': case 'anime': return <IconTv size={18} />;
     default: return <IconGrid size={18} />;
   }
@@ -133,7 +138,7 @@ function useClock(): string {
 function TvNav({ libraries }: { libraries: Library[] | undefined }) {
   const clock = useClock();
   const { data: live } = useLiveStatus();
-  const tabs = (libraries ?? []).filter((l) => ['shows', 'movies', 'anime', 'live'].includes(l.kind));
+  const tabs = (libraries ?? []).filter((l) => ['shows', 'movies', 'anime', 'music', 'photos', 'books', 'live'].includes(l.kind));
   return (
     <nav className="tvnav" aria-label="Main">
       <Link to="/" className="brand focusable" aria-label="Tachyon home">
@@ -164,10 +169,16 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
   const movies = tabFor(libraries, ['movies']);
   const live = tabFor(libraries, ['live']);
   const { data: tv } = useLiveStatus();
+  const music = tabFor(libraries, ['music']);
+  const photos = tabFor(libraries, ['photos']);
+  const books = tabFor(libraries, ['books']);
   const tabs: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
     { to: '/', label: 'Home', icon: <IconHome />, end: true },
     ...(shows ? [{ to: `/library/${shows.id}`, label: 'Shows', icon: <IconTv /> }] : []),
     ...(movies ? [{ to: `/library/${movies.id}`, label: 'Movies', icon: <IconFilm /> }] : []),
+    ...(music ? [{ to: `/library/${music.id}`, label: 'Music', icon: <IconMusic /> }] : []),
+    ...(photos ? [{ to: `/library/${photos.id}`, label: 'Photos', icon: <IconImage /> }] : []),
+    ...(books ? [{ to: `/library/${books.id}`, label: 'Books', icon: <IconBook /> }] : []),
     ...(live ? [{ to: `/library/${live.id}`, label: 'Live', icon: <IconRadio /> }] : tv?.enabled ? [{ to: '/live', label: 'Live', icon: <IconRadio /> }] : []),
     { to: '/search', label: 'Search', icon: <IconSearch /> },
   ];
@@ -188,13 +199,14 @@ export function Shell() {
   const { data: libraries } = useLibraries();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const location = useLocation();
+  const hasMusic = useMusicPlayer().current !== null;
   useSpatialNav(mode === 'tv');
 
   useEffect(() => {
     if (!location.hash) window.scrollTo(0, 0);
   }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isPlayer = location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/');
+  const isPlayer = location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/') || location.pathname.startsWith('/read/');
   const isTitle = location.pathname.startsWith('/title/');
 
   if (isPlayer) {
@@ -209,9 +221,10 @@ export function Shell() {
     return (
       <ShellCtx.Provider value={{ slot }}>
         <a className="skip-link" href="#main">Skip to content</a>
-        <div className="shell shell-tv">
+        <div className={`shell shell-tv ${hasMusic ? 'has-miniplayer' : ''}`}>
           <TvNav libraries={libraries} />
           <main id="main" tabIndex={-1}><Outlet /></main>
+          <MiniPlayer />
         </div>
       </ShellCtx.Provider>
     );
@@ -221,7 +234,7 @@ export function Shell() {
     return (
       <ShellCtx.Provider value={{ slot }}>
         <a className="skip-link" href="#main">Skip to content</a>
-        <div className="shell shell-mobile">
+        <div className={`shell shell-mobile ${hasMusic ? 'has-miniplayer' : ''}`}>
           {!isTitle && (
             <header className="m-header">
               <Link to="/" className="m-brand focusable">TACHYON</Link>
@@ -229,6 +242,7 @@ export function Shell() {
             </header>
           )}
           <main id="main" tabIndex={-1}><Outlet /></main>
+          <MiniPlayer />
           <TabBar libraries={libraries} />
         </div>
       </ShellCtx.Provider>
@@ -238,7 +252,7 @@ export function Shell() {
   return (
     <ShellCtx.Provider value={{ slot }}>
       <a className="skip-link" href="#main">Skip to content</a>
-      <div className="shell shell-desktop">
+      <div className={`shell shell-desktop ${hasMusic ? 'has-miniplayer' : ''}`}>
         <Sidebar libraries={libraries} />
         <div className="d-main">
           <div className="topbar">
@@ -248,6 +262,7 @@ export function Shell() {
           </div>
           <main id="main" tabIndex={-1}><Outlet /></main>
         </div>
+        <MiniPlayer />
       </div>
     </ShellCtx.Provider>
   );

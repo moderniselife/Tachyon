@@ -11,7 +11,7 @@ use crate::error::{IngestError, Result};
 use crate::event::FileEvent;
 
 pub use list::{parse_list_line, walk_path_list, walk_path_list_file};
-pub use local::walk_local;
+pub use local::{walk_local, walk_local_with};
 pub use webdav::{parse_multistatus, walk_webdav, DavEntry, WebDavConfig};
 
 /// Walk a source by its config: a local folder, or a WebDAV server (PROPFIND, depth 1,
@@ -24,6 +24,22 @@ pub fn walk_source(cfg: &SourceConfig) -> Result<BoxStream<'static, Result<FileE
         }
         SourceKind::Http => {
             let dav = WebDavConfig::from_source(cfg)?;
+            Ok(Box::pin(walk_webdav(cfg.name.clone(), dav)))
+        }
+    }
+}
+
+/// [`walk_source`] reporting every kind of media file (video, audio, photos, books), for syncing
+/// sources that feed libraries of any kind.
+pub fn walk_source_all(cfg: &SourceConfig) -> Result<BoxStream<'static, Result<FileEvent>>> {
+    match cfg.kind {
+        SourceKind::Local => {
+            let root = cfg.root.clone().ok_or_else(|| IngestError::Config(format!("{}: root is required", cfg.name)))?;
+            Ok(Box::pin(walk_local_with(root, cfg.name.clone(), crate::filter::skip_file_any)))
+        }
+        SourceKind::Http => {
+            let mut dav = WebDavConfig::from_source(cfg)?;
+            dav.all_media = true;
             Ok(Box::pin(walk_webdav(cfg.name.clone(), dav)))
         }
     }

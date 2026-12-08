@@ -62,3 +62,14 @@ pub fn skip_path(path: &str) -> bool {
 pub fn clean_path(p: &str) -> String {
     p.replace('\\', "/").split('/').filter(|s| !s.is_empty() && *s != ".").collect::<Vec<_>>().join("/")
 }
+
+/// A file the walkers report when libraries of any kind may exist: video, audio, photos or books.
+/// The ingester then keeps only what the file's library takes (see `rules::LibraryRules`).
+pub fn skip_file_any(name: &str) -> bool {
+    is_hidden_name(name) || !(is_video_name(name) || tachyon_media::kinds::is_any_media(name)) || is_sample_file(name) && is_video_name(name)
+}
+
+/// Whether a path is hidden (a dot or junk folder somewhere in it, or a hidden file name).
+pub fn is_hidden_path(path: &str) -> bool {
+    path.split('/').filter(|s| !s.is_empty()).any(is_hidden_name)
+}

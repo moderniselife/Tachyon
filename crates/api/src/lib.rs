@@ -14,6 +14,8 @@ pub mod dto;
 mod error;
 mod lists;
 pub mod livetv;
+pub mod media;
+pub mod media_dto;
 pub mod logbuf;
 mod queries;
 pub mod parental;
@@ -79,6 +81,11 @@ pub trait MediaHooks: Send + Sync + 'static {
     fn trickplay_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
+
+    /// The live client of a source, for serving and reading music, photos and books.
+    fn source(&self, _name: &str) -> Option<Arc<tachyon_source::Source>> {
+        None
+    }
 }
 
 /// An open playback session.
@@ -104,11 +111,12 @@ pub struct ApiState {
     badges: Arc<Mutex<(Option<Instant>, Arc<badges::BadgeConfig>)>>,
     /// Live TV and DVR; the routes answer 404 without it.
     pub livetv: Option<Arc<tachyon_livetv::LiveTv>>,
+    media: Arc<media::MediaState>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default() }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -188,6 +196,7 @@ where
         .route("/status", get(status))
         .route("/art/:key", get(art_image))
         .nest("/livetv", livetv::router())
+        .merge(media::routes())
         .fallback(|| async { ApiError::not_found("no such route") })
         .with_state(state);
     match playback {

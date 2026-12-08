@@ -14,6 +14,11 @@ use crate::filter::{skip_dir, skip_file};
 ///
 /// The walk runs on a blocking thread, so a hung mount stalls only this stream.
 pub fn walk_local(root: PathBuf, source: String) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
+    walk_local_with(root, source, skip_file)
+}
+
+/// [`walk_local`] with another file filter (`true` = skip), e.g. [`crate::filter::skip_file_any`].
+pub fn walk_local_with(root: PathBuf, source: String, skip: fn(&str) -> bool) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
     tokio::task::spawn_blocking(move || {
         let mut stack: Vec<(PathBuf, String)> = vec![(root.clone(), String::new())];
@@ -40,7 +45,7 @@ pub fn walk_local(root: PathBuf, source: String) -> impl Stream<Item = Result<Fi
                     }
                     continue;
                 }
-                if skip_file(&name) {
+                if skip(&name) {
                     continue;
                 }
                 // files and symlinks to files; `metadata` follows the link

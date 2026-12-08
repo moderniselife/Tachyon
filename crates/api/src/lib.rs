@@ -20,6 +20,7 @@ pub mod media;
 pub mod media_dto;
 pub mod logbuf;
 pub mod lyrics;
+mod requests;
 mod queries;
 pub mod parental;
 pub use queries::probed_to_info;
@@ -187,6 +188,7 @@ where
         .merge(collections::router())
         .merge(lists::router())
         .merge(ai::router())
+        .merge(requests::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))

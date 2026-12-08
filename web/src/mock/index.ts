@@ -6,6 +6,7 @@ import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
 import { handleLiveTv } from './livetv';
 import { handleMedia, installMediaOverride } from './media';
+import { handleRequests } from './requests';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -28,6 +29,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   let m: RegExpExecArray | null;
 
   if (method === 'GET' && path === '/auth/setup') return json({ needed: false });
+  const req = handleRequests(method, path, q, body);
+  if (req) return req;
   if (method === 'POST' && path === '/auth/profile') {
     const b = (body ?? {}) as { profileId?: string; pin?: string };
     // mock PIN for the 'Joe' profile is 1234

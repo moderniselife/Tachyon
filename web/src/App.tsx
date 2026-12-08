@@ -18,6 +18,7 @@ import Search from './pages/Search';
 import Settings from './pages/Settings';
 import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
+import Requests from './pages/Requests';
 import AlbumPage from './pages/media/AlbumPage';
 import ArtistPage from './pages/media/ArtistPage';
 import AudiobookPage from './pages/media/AudiobookPage';
@@ -55,6 +56,7 @@ export default function App() {
           <Route path="collections" element={<Collections />} />
           <Route path="collections/:id" element={<Collection />} />
           <Route path="watchlist" element={<Watchlist />} />
+          <Route path="requests" element={<Requests />} />
           <Route path="playlists" element={<Playlists />} />
           <Route path="playlists/:id" element={<Playlist />} />
           <Route path="settings" element={<Settings />} />

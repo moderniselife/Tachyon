@@ -757,3 +757,85 @@ async fn logs_filter_and_stream() {
     assert!(got.contains("event: log"));
     t.finish().await;
 }
+
+/// A stand-in Seerr: checks the key, answers search, details, request create/status/delete.
+async fn fake_seerr(headers: axum::http::HeaderMap, method: axum::http::Method, uri: axum::http::Uri, body: String) -> (StatusCode, axum::Json<Value>) {
+    if headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some("sk") {
+        return (StatusCode::UNAUTHORIZED, axum::Json(json!({"message": "bad key"})));
+    }
+    let path = uri.path().trim_start_matches("/api/v1");
+    let v = match (method.as_str(), path) {
+        ("GET", "/status") => json!({"version": "2.7.0"}),
+        ("GET", "/settings/main") => json!({}),
+        ("GET", "/search") => {
+            assert!(uri.query().unwrap_or("").contains("query=matrix"), "{uri}");
+            json!({"page": 1, "totalPages": 1, "results": [
+                {"id": 603, "mediaType": "movie", "title": "The Matrix", "releaseDate": "1999-03-30", "posterPath": "/m.jpg", "mediaInfo": {"status": 5}},
+                {"id": 604, "mediaType": "movie", "title": "The Matrix Reloaded", "releaseDate": "2003-05-15"},
+                {"id": 1, "mediaType": "person", "name": "Keanu"}
+            ]})
+        }
+        ("GET", "/movie/604") => json!({"id": 604, "title": "The Matrix Reloaded", "releaseDate": "2003-05-15", "posterPath": "/r.jpg"}),
+        ("POST", "/request") => {
+            let b: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!((b["mediaType"].as_str(), b["mediaId"].as_i64()), (Some("movie"), Some(604)));
+            json!({"id": 77, "status": 1})
+        }
+        ("GET", "/request/77") => json!({"id": 77, "status": 2, "media": {"status": 3}}),
+        ("DELETE", "/request/77") => json!({}),
+        _ => return (StatusCode::NOT_FOUND, axum::Json(json!({"message": "nope"}))),
+    };
+    (StatusCode::OK, axum::Json(v))
+}
+
+#[tokio::test]
+async fn requests_through_seerr() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (_, _, _, movie) = t.seed().await;
+    sqlx::query("UPDATE titles SET tmdb_id = 603 WHERE id = $1").bind(movie.0).execute(t.cat.pool()).await.unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, Router::new().fallback(fake_seerr)).await.unwrap() });
+
+    // Off until configured.
+    assert_eq!(t.get("/requests/status").await, json!({"enabled": false, "canRequest": false}));
+    assert_eq!(t.call("GET", "/requests/search?q=matrix", None).await.0, StatusCode::NOT_FOUND);
+
+    // The key is write-only, and the test endpoint reports a bad one.
+    let (s, v) = t.call("PUT", "/admin/requests/config", Some(json!({"enabled": true, "url": format!("{url}/"), "apiKey": "wrong"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v, json!({"enabled": true, "url": url, "hasKey": true}));
+    assert_eq!(t.post_ok("/admin/requests/test", json!({})).await["ok"], false);
+    assert_eq!(t.post_ok("/admin/requests/test", json!({"apiKey": "sk"})).await["ok"], true);
+    t.call("PUT", "/admin/requests/config", Some(json!({"apiKey": "sk"}))).await;
+    assert!(!t.get("/admin/requests/config").await.to_string().contains("sk\""));
+
+    // Search marks what the library already has.
+    let r = t.get("/requests/search?q=matrix").await;
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "people are dropped");
+    assert_eq!((items[0]["status"].as_str(), items[0]["titleId"].as_str()), (Some("available"), Some(movie.0.to_string().as_str())));
+    assert!(items[1]["titleId"].is_null());
+
+    // Request, list (status refreshed from Seerr), cancel.
+    let created = t.post_ok("/requests", json!({"mediaType": "movie", "tmdbId": 604})).await;
+    assert_eq!(created["title"], "The Matrix Reloaded");
+    let mine = t.get("/requests").await;
+    assert_eq!(mine["items"][0]["status"], "approved");
+    assert_eq!(mine["items"][0]["poster"], "https://image.tmdb.org/t/p/w342/r.jpg");
+    assert_eq!(t.get("/requests?scope=all").await["items"].as_array().unwrap().len(), 1);
+    let (s, _) = t.call("POST", "/requests", Some(json!({"mediaType": "music", "tmdbId": 1}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // A limited profile can't request.
+    sqlx::query("UPDATE profiles SET max_rating = 'PG'").execute(t.cat.pool()).await.unwrap();
+    assert_eq!(t.get("/requests/status").await["canRequest"], false);
+    assert_eq!(t.call("POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 604}))).await.0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE profiles SET max_rating = NULL").execute(t.cat.pool()).await.unwrap();
+
+    let id = mine["items"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(t.call("DELETE", &format!("/requests/{id}"), None).await.0, StatusCode::NO_CONTENT);
+    assert!(t.get("/requests").await["items"].as_array().unwrap().is_empty());
+    t.finish().await;
+}

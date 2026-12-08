@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ApiError } from '../api/client';
+import { statusLabel, useCancelRequest, useCreateRequest, useMyRequests, useRequestSearch, useRequestsStatus, type RequestHit } from '../api/requests';
+import { IconSearch } from '../components/Icons';
+import { usePageTitle } from '../lib/usePageTitle';
+
+function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
+  const create = useCreateRequest();
+  const [error, setError] = useState<string | null>(null);
+  const done = create.isSuccess || h.status !== 'none';
+  return (
+    <li className="req-hit">
+      <span className="req-poster" aria-hidden="true">{h.poster ? <img src={h.poster} alt="" loading="lazy" /> : null}</span>
+      <div className="req-text">
+        <strong>{h.title}</strong>
+        <span className="req-meta">{[h.year, h.mediaType === 'tv' ? 'Series' : 'Film'].filter(Boolean).join(' · ')}</span>
+        {h.overview && <p className="req-overview">{h.overview}</p>}
+        <div className="req-actions">
+          {h.titleId ? (
+            <Link className="btn focusable" to={`/title/${h.titleId}`}>Watch now</Link>
+          ) : done ? (
+            <span className="chip is-static">{create.isSuccess ? 'Requested' : statusLabel[h.status]}</span>
+          ) : canRequest ? (
+            <button
+              type="button"
+              className="btn btn-primary focusable"
+              disabled={create.isPending}
+              onClick={() => {
+                setError(null);
+                create.mutate({ mediaType: h.mediaType, tmdbId: h.tmdbId }, { onError: (e) => setError(e instanceof ApiError ? e.message : 'Request failed.') });
+              }}
+            >
+              {create.isPending ? 'Requesting…' : h.mediaType === 'tv' ? 'Request all seasons' : 'Request'}
+            </button>
+          ) : null}
+          {error && <span className="req-error" role="alert">{error}</span>}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+export default function Requests() {
+  usePageTitle('Requests');
+  const [params, setParams] = useSearchParams();
+  const urlQ = params.get('q') ?? '';
+  const [value, setValue] = useState(urlQ);
+  const [q, setQ] = useState(urlQ);
+  const status = useRequestsStatus();
+  const enabled = !!status.data?.enabled;
+  const results = useRequestSearch(q, enabled);
+  const mine = useMyRequests();
+  const cancel = useCancelRequest();
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(value.trim());
+      setParams(value.trim() ? { q: value.trim() } : {}, { replace: true });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (status.data && !enabled) {
+    return (
+      <div className="search-page">
+        <header className="lib-head"><div className="lib-title"><h1>Requests</h1></div></header>
+        <p className="empty">Requests aren’t set up on this server. An admin can connect Seerr under Admin → Requests.</p>
+      </div>
+    );
+  }
+  const items = results.data?.items ?? [];
+  return (
+    <div className="search-page">
+      <header className="lib-head"><div className="lib-title"><h1>Requests</h1></div></header>
+      <form className="searchbox searchbox-page" role="search" onSubmit={(e) => e.preventDefault()}>
+        <IconSearch size={20} />
+        <label className="sr-only" htmlFor="req-search">Find a film or series to request</label>
+        <input id="req-search" type="search" placeholder="Find a film or series to request" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />
+      </form>
+      {status.data && !status.data.canRequest && <p className="search-note">This profile can browse but can’t request.</p>}
+      {results.isError && <p className="empty" role="alert">{results.error instanceof ApiError ? results.error.message : 'Search failed.'}</p>}
+      {q.length > 1 && results.data && items.length === 0 && <p className="empty">No matches.</p>}
+      {items.length > 0 && <ul className="req-list" aria-busy={results.isFetching}>{items.map((h) => <Hit key={`${h.mediaType}-${h.tmdbId}`} h={h} canRequest={!!status.data?.canRequest} />)}</ul>}
+
+      <h2 className="section-title">Your requests</h2>
+      {mine.data && mine.data.items.length === 0 && <p className="empty">Nothing requested yet.</p>}
+      {mine.data && mine.data.items.length > 0 && (
+        <ul className="req-mine">
+          {mine.data.items.map((r) => (
+            <li key={r.id}>
+              <span className="req-poster req-poster-sm" aria-hidden="true">{r.poster ? <img src={r.poster} alt="" loading="lazy" /> : null}</span>
+              <span className="req-text"><strong>{r.title}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span></span>
+              <span className={`chip is-static req-status req-${r.status}`}>{statusLabel[r.status] ?? r.status}</span>
+              {r.titleId ? (
+                <Link className="btn focusable" to={`/title/${r.titleId}`}>Watch</Link>
+              ) : (
+                <button type="button" className="btn focusable" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)} aria-label={`Remove request for ${r.title}`}>Remove</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

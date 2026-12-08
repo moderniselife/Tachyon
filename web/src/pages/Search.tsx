@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { useAiSearch, useAiStatus } from '../api/ai';
 import { useLibraries, useSearch } from '../api/hooks';
 import { useMusicSearch } from '../api/media';
+import { useRequestsStatus } from '../api/requests';
+import { Link } from 'react-router-dom';
 import { MusicResults, musicHits } from './media/MusicResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconSearch } from '../components/Icons';
@@ -48,6 +50,7 @@ export default function Search() {
 
   const text = useSearch(ask ? '' : debounced);
   const { data: libraries } = useLibraries();
+  const { data: reqs } = useRequestsStatus();
   const hasMusic = !!libraries?.some((l) => l.kind === 'music');
   const music = useMusicSearch(!ask && hasMusic ? debounced.trim() : '');
   const musicCount = !ask && hasMusic ? musicHits(music.data) : 0;
@@ -100,6 +103,7 @@ export default function Search() {
       </div>
       {has && !ask && music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="Music · " /></div>}
       {has && q.data && items.length === 0 && musicCount === 0 && <p className="empty">No matches.</p>}
+      {has && !ask && q.data && reqs?.canRequest && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}
     </div>
   );
 }

@@ -16,6 +16,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const AI = lazy(() => import('./pages/AI'));
 const Review = lazy(() => import('./pages/Review'));
 const Duplicates = lazy(() => import('./pages/Duplicates'));
+const Requests = lazy(() => import('./pages/Requests'));
 const About = lazy(() => import('./pages/About'));
 
 /** Mounted at /admin/* (lazily: none of this ships to people who never open the admin panel). */
@@ -37,6 +38,7 @@ export default function AdminRoutes() {
         <Route path="ai" element={<AI />} />
         <Route path="review" element={<Review />} />
         <Route path="duplicates" element={<Duplicates />} />
+        <Route path="requests" element={<Requests />} />
         <Route path="about" element={<About />} />
         <Route path="*" element={<Dashboard />} />
       </Route>

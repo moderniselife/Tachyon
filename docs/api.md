@@ -937,3 +937,18 @@ to the catalog through the ingester (library "Recordings", kind shows, created w
 - The limit is the stricter of the user's `permissions.maxRating` and the profile's. A title's rating is
   its own `contentRating`, else its show's; unrated titles are hidden from limited profiles. Hidden
   titles are left out of lists, search, home rows and collections, and answer `404` directly.
+
+## Requests (Seerr)
+
+Requests for titles the library doesn't have go through Seerr (Overseerr and Jellyseerr work too).
+An admin connects it; the API key is write-only. Profiles with a rating limit can't request.
+
+| Route | |
+|---|---|
+| `GET /requests/status` | `{enabled, canRequest}`. |
+| `GET /requests/search?q=&page=` | Seerr's TMDB search, films and series only: `{items: [{mediaType: "movie"\|"tv", tmdbId, title, year, overview, poster, status, titleId}]}`. `status` is Seerr's view (`none`, `pending`, `processing`, `partial`, `available`); `titleId` is set when this library already has it (and the caller may see it). `404` when requests aren't set up, `403` for a limited profile. |
+| `POST /requests` | `{mediaType, tmdbId, seasons?: number[]}` (series default to every season). Returns `{id, title, status}`. Seerr's `409` (already requested) passes through. |
+| `GET /requests?scope=all` | The caller's requests (admins: everyone's with `scope=all`), newest first: `{items: [{id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId}]}`. `status` is refreshed from Seerr: `pending`, `approved`, `declined`, `failed`, `available`. |
+| `DELETE /requests/{id}` | Removes a request (yours, or any as admin); one still waiting for approval is withdrawn in Seerr too. |
+| `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, url, hasKey}`; `PUT` takes `{enabled?, url?, apiKey?}` (an empty `apiKey` clears it). |
+| `POST /admin/requests/test` | Tries `{url?, apiKey?}` (falling back to the saved ones): `{ok, version?, error?}`. |

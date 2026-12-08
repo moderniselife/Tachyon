@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type FormEvent, type Re
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLibraries, useStatus } from '../api/hooks';
 import { useLiveStatus } from '../api/livetv';
+import { useRequestsStatus } from '../api/requests';
 import type { Library } from '../api/types';
 import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
@@ -38,6 +39,7 @@ function AccountMenu() {
         { key: 'collections', label: 'Collections', href: '/collections' },
         { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
         { key: 'playlists', label: 'Playlists', href: '/playlists' },
+        { key: 'requests', label: 'Requests', href: '/requests' },
         { key: 'profiles', label: 'Switch profile', href: '/profiles' },
         { key: 'settings', label: 'Settings', href: '/settings' },
         ...(user?.admin ? [{ key: 'admin', label: 'Server admin', href: '/admin' }] : []),
@@ -95,6 +97,7 @@ function StatusCard() {
 
 function Sidebar({ libraries }: { libraries: Library[] | undefined }) {
   const { data: live } = useLiveStatus();
+  const { data: requests } = useRequestsStatus();
   return (
     <aside className="sidebar">
       <Link to="/" className="brand focusable" aria-label="Tachyon home">
@@ -106,6 +109,7 @@ function Sidebar({ libraries }: { libraries: Library[] | undefined }) {
         <NavLink to="/collections" className="side-link focusable"><span>Collections</span></NavLink>
         <NavLink to="/watchlist" className="side-link focusable"><span>Watchlist</span></NavLink>
         <NavLink to="/playlists" className="side-link focusable"><span>Playlists</span></NavLink>
+        {requests?.enabled && <NavLink to="/requests" className="side-link focusable"><span>Requests</span></NavLink>}
         {live?.enabled && (
           <>
             <NavLink to="/live" className="side-link focusable"><span className="side-name"><IconRadio size={18} />Live TV</span></NavLink>

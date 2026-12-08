@@ -6,12 +6,14 @@
 //! - [`fmp4`]: turns ffmpeg's segment files into HLS fMP4 segments with absolute timestamps.
 //! - [`vtt`] and [`subs`]: subtitles to WebVTT; sidecar discovery.
 //! - [`probe`]: ffprobe output → track info.
+//! - [`live`]: ffmpeg arguments for live MPEG-TS to sliding-window HLS fMP4 (Live TV).
 //! - [`manager`]: the transcode manager (sessions, ffmpeg processes, limits, cleanup).
 
 pub mod decision;
 pub mod ffmpeg;
 pub mod fmp4;
 pub mod hls;
+pub mod live;
 pub mod manager;
 pub mod media;
 pub mod plan;

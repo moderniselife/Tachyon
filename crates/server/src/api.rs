@@ -164,8 +164,12 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     stream: Router,
     server_name: String,
     server_id: String,
+    livetv: Option<Arc<tachyon_livetv::LiveTv>>,
 ) -> Router<S> {
-    let state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone()).with_art(art.clone()).with_admin(admin);
+    let mut state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone()).with_art(art.clone()).with_admin(admin);
+    if let Some(tv) = livetv {
+        state = state.with_livetv(tv);
+    }
     let jellyfin = tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name).with_art(art).with_stream(stream);
     let r = Router::new().nest("/api/v1", tachyon_api::router(state)).merge(tachyon_jellyfin_server::router(jellyfin));
     let spa = web_dir.map(|dir| {

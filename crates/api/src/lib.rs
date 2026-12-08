@@ -9,6 +9,7 @@ pub mod art;
 pub mod auth;
 pub mod dto;
 mod error;
+pub mod livetv;
 pub mod logbuf;
 mod queries;
 mod sysinfo;
@@ -88,11 +89,13 @@ pub struct ApiState {
     pub art: Option<ArtStore>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     admin: Arc<admin::AdminState>,
+    /// Live TV and DVR; the routes answer 404 without it.
+    pub livetv: Option<Arc<tachyon_livetv::LiveTv>>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()) }
+        Self { catalog, tokens, hooks, art: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), livetv: None }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -103,6 +106,12 @@ impl ApiState {
     /// Plug in the server's side of the admin API (indexer, sources, tasks).
     pub fn with_admin(mut self, hooks: Arc<dyn admin::AdminHooks>) -> Self {
         self.admin = Arc::new(admin::AdminState::new(hooks));
+        self
+    }
+
+    /// Plug in Live TV and the DVR (`/livetv/*`).
+    pub fn with_livetv(mut self, tv: Arc<tachyon_livetv::LiveTv>) -> Self {
+        self.livetv = Some(tv);
         self
     }
 
@@ -142,6 +151,7 @@ where
         .route("/search", get(search))
         .route("/status", get(status))
         .route("/art/:key", get(art_image))
+        .nest("/livetv", livetv::router())
         .fallback(|| async { ApiError::not_found("no such route") })
         .with_state(state);
     match playback {

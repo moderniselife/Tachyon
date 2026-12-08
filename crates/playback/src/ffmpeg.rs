@@ -117,7 +117,7 @@ const CUT_MARGIN: f64 = 0.1;
 const SW_TONEMAP: &str = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv";
 
 /// The hardware path actually usable for this job (encoder present, no feature it can't do).
-fn effective_hw(cfg: &FfmpegConfig, codec: VideoCodecOut) -> Hwaccel {
+pub(crate) fn effective_hw(cfg: &FfmpegConfig, codec: VideoCodecOut) -> Hwaccel {
     let enc = match (cfg.hwaccel, codec) {
         (Hwaccel::Vaapi, VideoCodecOut::H264) => "h264_vaapi",
         (Hwaccel::Vaapi, VideoCodecOut::Hevc) => "hevc_vaapi",

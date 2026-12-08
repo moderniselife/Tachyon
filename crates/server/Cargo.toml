@@ -34,6 +34,7 @@ sqlx = { version = "0.8", default-features = false, features = ["postgres", "run
 tachyon-ingest = { path = "../ingest" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
+tachyon-livetv = { path = "../livetv" }
 reqwest.workspace = true
 percent-encoding.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

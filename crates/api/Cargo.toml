@@ -28,6 +28,7 @@ rand = "0.8"
 tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
+tachyon-livetv = { path = "../livetv" }
 bytes.workspace = true
 
 [dev-dependencies]

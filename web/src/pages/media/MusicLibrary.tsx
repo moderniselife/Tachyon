@@ -7,8 +7,8 @@ import { IconChevronDown, IconPlay } from '../../components/Icons';
 import { useMusicPlayer } from '../../lib/musicPlayer';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { AlbumTile, ArtistTile, SquareSkeleton } from './MediaCards';
+import { MusicResults, musicHits } from './MusicResults';
 import { useInfiniteSentinel } from './useInfiniteSentinel';
-import { fmtClock } from '../../lib/format';
 
 const SORTS = [
   { value: 'title', label: 'Title' },
@@ -68,24 +68,8 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
 
       {searching ? (
         <div aria-busy={results.isFetching}>
-          {results.data && results.data.tracks.length + results.data.albums.length + results.data.artists.length === 0 && <p className="empty">Nothing matches “{q.trim()}”.</p>}
-          {!!results.data?.artists.length && (<><h2 className="section-title">Artists</h2><div className="grid grid-square">{results.data.artists.map((a) => <ArtistTile key={a.id} artist={a} />)}</div></>)}
-          {!!results.data?.albums.length && (<><h2 className="section-title">Albums</h2><div className="grid grid-square">{results.data.albums.map((a) => <AlbumTile key={a.id} album={a} />)}</div></>)}
-          {!!results.data?.tracks.length && (
-            <>
-              <h2 className="section-title">Tracks</h2>
-              <ul className="tracklist">
-                {results.data.tracks.map((t) => (
-                  <li key={t.id} className="track">
-                    <button type="button" className="track-num focusable" aria-label={`Play ${t.title}`} onClick={() => void player.play({ trackIds: [t.id] })}><IconPlay size={14} /></button>
-                    <span className="track-text"><span className="track-title">{t.title}</span><span className="track-artist">{t.artist} · {t.album}</span></span>
-                    <span className="track-codec">{t.codec}</span>
-                    <span className="track-time">{t.durationMs ? fmtClock(t.durationMs) : ''}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+          {results.data && musicHits(results.data) === 0 && <p className="empty">Nothing matches “{q.trim()}”.</p>}
+          {results.data && <MusicResults data={results.data} />}
         </div>
       ) : active.isError ? (
         <div className="page-error" role="alert">

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAiSearch, useAiStatus } from '../api/ai';
-import { useSearch } from '../api/hooks';
+import { useLibraries, useSearch } from '../api/hooks';
+import { useMusicSearch } from '../api/media';
+import { MusicResults, musicHits } from './media/MusicResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconSearch } from '../components/Icons';
 import { describeRules } from '../lib/ai';
@@ -45,6 +47,10 @@ export default function Search() {
   };
 
   const text = useSearch(ask ? '' : debounced);
+  const { data: libraries } = useLibraries();
+  const hasMusic = !!libraries?.some((l) => l.kind === 'music');
+  const music = useMusicSearch(!ask && hasMusic ? debounced.trim() : '');
+  const musicCount = !ask && hasMusic ? musicHits(music.data) : 0;
   const smart = useAiSearch(asked, ask);
   const q = ask ? smart : text;
   const items = (ask ? smart.data?.items : text.data?.items) ?? [];
@@ -60,7 +66,7 @@ export default function Search() {
         <input
           id="page-search"
           type="search"
-          placeholder={ask ? 'Describe it: 90s heist films we haven’t seen' : 'Search shows, movies and anime'}
+          placeholder={ask ? 'Describe it: 90s heist films we haven’t seen' : hasMusic ? 'Search shows, movies, anime and music' : 'Search shows, movies and anime'}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           autoComplete="off"
@@ -75,7 +81,7 @@ export default function Search() {
         </div>
       )}
       <div aria-live="polite" className="search-status">
-        {has && q.data && `${items.length} result${items.length === 1 ? '' : 's'} for “${active}”`}
+        {has && q.data && `${items.length + musicCount} result${items.length + musicCount === 1 ? '' : 's'} for “${active}”`}
         {ask && has && !q.data && !q.isError && 'Thinking…'}
       </div>
       {chips.length > 0 && (
@@ -92,7 +98,8 @@ export default function Search() {
         {has && !q.data && !q.isError && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}
         {items.map((t) => <PosterCard key={t.id} item={t} caption />)}
       </div>
-      {has && q.data && items.length === 0 && <p className="empty">No matches.</p>}
+      {has && !ask && music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="Music · " /></div>}
+      {has && q.data && items.length === 0 && musicCount === 0 && <p className="empty">No matches.</p>}
     </div>
   );
 }

@@ -51,6 +51,7 @@
 .chip.is-on { background: var(--text); border-color: var(--text); color: var(--bg); }
 
 .search-page { display: flex; flex-direction: column; gap: 20px; }
+.search-music { display: flex; flex-direction: column; gap: 12px; }
 .searchbox-page { max-width: 640px; height: 52px; }
 .searchbox-page input { font-size: 17px; }
 [data-mode='desktop'] .searchbox-page { display: none; }

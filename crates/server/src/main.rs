@@ -7,6 +7,7 @@
 //! - `GET /stats`: open files and source connections.
 
 mod admin_hooks;
+mod ai_match;
 mod ai_tasks;
 mod analysis;
 mod api;
@@ -1141,6 +1142,7 @@ async fn main() -> anyhow::Result<()> {
                 let ai = tachyon_ai::AiService::new(catalog.pool().clone(), cfg.cache_dir.join("ai"), cfg.ai.clone());
                 ai.load().await;
                 ai_tasks::spawn(ai.clone(), admin.tasks.clone());
+                let admin_tasks = admin.tasks.clone();
                 analysis::spawn(
                     app.clone(),
                     catalog.clone(),
@@ -1197,6 +1199,9 @@ async fn main() -> anyhow::Result<()> {
                     });
                 }
                 tachyon_api::requests::spawn_worker(catalog.pool().clone(), api_enricher.clone().map(std::sync::Arc::new));
+                if let Some(e) = api_enricher.clone() {
+                    ai_match::spawn(ai.clone(), e, catalog.pool().clone(), admin_tasks.clone());
+                }
                 extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote, api_enricher));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }

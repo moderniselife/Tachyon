@@ -110,6 +110,9 @@ enum Cmd {
         /// Rebuild entries that already exist.
         #[arg(long)]
         force: bool,
+        /// Start chunk per file in MB (0 = index only); default: the configured one.
+        #[arg(long)]
+        start_chunk_mb: Option<u64>,
     },
 }
 
@@ -449,7 +452,7 @@ fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
 }
 
 /// Indexes every path in `list`, `parallel` at a time, printing progress.
-async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel: usize, force: bool) -> anyhow::Result<()> {
+async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel: usize, force: bool, chunk: Option<u64>) -> anyhow::Result<()> {
     use futures::StreamExt;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     let paths: Vec<String> = std::fs::read_to_string(list)?
@@ -493,7 +496,7 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
                     skipped.fetch_add(1, Relaxed);
                     return;
                 }
-                match tokio::time::timeout(Duration::from_secs(600), app.build_index(source, &path, None)).await {
+                match tokio::time::timeout(Duration::from_secs(600), app.build_index(source, &path, chunk)).await {
                     Ok(Ok(r)) => {
                         done.fetch_add(1, Relaxed);
                         index_bytes.fetch_add(r.index_bytes, Relaxed);
@@ -535,7 +538,9 @@ async fn main() -> anyhow::Result<()> {
             let report = app.build_index(&source, &path, start_chunk_mb.map(|m| m << 20)).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Cmd::IndexAll { source, list, parallel, force } => index_all(app, &source, &list, parallel, force).await?,
+        Cmd::IndexAll { source, list, parallel, force, start_chunk_mb } => {
+            index_all(app, &source, &list, parallel, force, start_chunk_mb.map(|m| m << 20)).await?
+        }
         Cmd::Serve => {
             let sweeper = app.clone();
             tokio::spawn(async move {

@@ -1,0 +1,450 @@
+import Foundation
+
+// Codable models mirroring docs/api.md (Tachyon client API v1). Every shape is decode-only
+// except where the app sends a body.
+
+// MARK: - Enums (with a lenient fallback so a new server value never breaks a whole screen)
+
+public enum Kind: String, Decodable, Hashable, Sendable {
+    case movie, show, season, episode
+    case other
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Kind(rawValue: raw) ?? .other
+    }
+}
+
+public enum Badge: String, Decodable, Hashable, Sendable {
+    case bingeReady = "binge-ready"
+    case newEpisode = "new-episode"
+    case newSeries = "new-series"
+    case returning
+    case ended
+    case other
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Badge(rawValue: raw) ?? .other
+    }
+
+    /// Text shown on the badge pill.
+    public var label: String {
+        switch self {
+        case .bingeReady: return "Binge Ready"
+        case .newEpisode: return "New Episode"
+        case .newSeries: return "New Series"
+        case .returning: return "Returning"
+        case .ended: return "Ended"
+        case .other: return ""
+        }
+    }
+}
+
+public enum LibraryKind: String, Decodable, Hashable, Sendable {
+    case movies, shows, anime, music, photos, books, live
+    case other
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = LibraryKind(rawValue: raw) ?? .other
+    }
+}
+
+public enum LibraryFilter: String, CaseIterable, Sendable, Identifiable {
+    case all, unwatched
+    case inProgress = "in-progress"
+    case bingeReady = "binge-ready"
+    case returning
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .all: return "All"
+        case .unwatched: return "Unwatched"
+        case .inProgress: return "In progress"
+        case .bingeReady: return "Binge Ready"
+        case .returning: return "Returning"
+        }
+    }
+}
+
+public enum LibrarySort: String, CaseIterable, Sendable, Identifiable {
+    case added, title, year, released
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .added: return "Recently added"
+        case .title: return "Title"
+        case .year: return "Year"
+        case .released: return "Release date"
+        }
+    }
+}
+
+// MARK: - Shared shapes
+
+public struct Art: Decodable, Hashable, Sendable {
+    public let poster: String?
+    public let backdrop: String?
+    public let thumb: String?
+    public let bg: String
+    public let ink: String
+}
+
+public protocol Card {
+    var id: String { get }
+    var kind: Kind { get }
+    var title: String { get }
+    var year: Int? { get }
+    var badge: Badge? { get }
+    var art: Art { get }
+    var meta: String { get }
+    var progress: Double? { get }
+    var playable: Bool { get }
+}
+
+public struct TitleCard: Card, Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let kind: Kind
+    public let title: String
+    public let year: Int?
+    public let badge: Badge?
+    public let art: Art
+    public let meta: String
+    public let progress: Double?
+    public let playable: Bool
+    /// Season number, on season cards only.
+    public let number: Int?
+}
+
+public struct EpisodeCard: Card, Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let kind: Kind
+    public let title: String
+    public let year: Int?
+    public let badge: Badge?
+    public let art: Art
+    public let meta: String
+    public let progress: Double?
+    public let playable: Bool
+    public let number: Int?
+    public let showId: String
+    public let showTitle: String
+    public let seasonNumber: Int?
+    public let episodeNumber: Int?
+    public let absoluteNumber: Int?
+    public let code: String
+    public let durationMs: Int?
+    public let positionMs: Int?
+    public let watched: Bool
+    public let ready: Bool
+    public let overview: String?
+}
+
+/// A row item or play-session title: an `EpisodeCard` when it carries `showId`, else a `TitleCard`.
+public enum MediaCard: Decodable, Hashable, Identifiable, Sendable {
+    case title(TitleCard)
+    case episode(EpisodeCard)
+
+    private enum Probe: String, CodingKey { case showId }
+
+    public init(from decoder: Decoder) throws {
+        let probe = try decoder.container(keyedBy: Probe.self)
+        if probe.contains(.showId) {
+            self = .episode(try EpisodeCard(from: decoder))
+        } else {
+            self = .title(try TitleCard(from: decoder))
+        }
+    }
+
+    public var id: String { asCard.id }
+    public var kind: Kind { asCard.kind }
+    public var title: String { asCard.title }
+    public var year: Int? { asCard.year }
+    public var badge: Badge? { asCard.badge }
+    public var art: Art { asCard.art }
+    public var meta: String { asCard.meta }
+    public var progress: Double? { asCard.progress }
+    public var playable: Bool { asCard.playable }
+
+    public var episode: EpisodeCard? {
+        if case .episode(let e) = self { return e }
+        return nil
+    }
+
+    private var asCard: any Card {
+        switch self {
+        case .title(let t): return t
+        case .episode(let e): return e
+        }
+    }
+
+    /// The id to open when a card is activated: episodes open their show.
+    public var destinationId: String { episode?.showId ?? id }
+}
+
+public struct Hero: Decodable, Hashable, Sendable {
+    public let card: TitleCard
+    public let overview: String?
+    public let label: String
+    public let next: EpisodeCard?
+
+    private enum Keys: String, CodingKey { case overview, label, next }
+
+    public init(from decoder: Decoder) throws {
+        card = try TitleCard(from: decoder)
+        let c = try decoder.container(keyedBy: Keys.self)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        next = try c.decodeIfPresent(EpisodeCard.self, forKey: .next)
+    }
+
+    public var id: String { card.id }
+}
+
+public struct Row: Decodable, Hashable, Identifiable, Sendable {
+    public enum Style: String, Decodable, Sendable {
+        case landscape, poster
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Style(rawValue: raw) ?? .poster
+        }
+    }
+
+    public let id: String
+    public let title: String
+    public let style: Style
+    public let items: [MediaCard]
+}
+
+public struct HomeData: Decodable, Hashable, Sendable {
+    public let hero: Hero?
+    public let rows: [Row]
+}
+
+public struct Library: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let kind: LibraryKind
+    public let count: Int
+    public let countLabel: String
+}
+
+public struct TitleDetail: Decodable, Hashable, Sendable {
+    public let card: TitleCard
+    public let overview: String?
+    public let genres: [String]
+    public let runtimeMs: Int?
+    public let firstAired: String?
+    public let lastAired: String?
+    public let seasonCount: Int?
+    public let episodeCount: Int?
+    public let readyCount: Int?
+    public let tags: [String]
+    public let next: EpisodeCard?
+    public let seasons: [TitleCard]
+
+    private enum Keys: String, CodingKey {
+        case overview, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
+    }
+
+    public init(from decoder: Decoder) throws {
+        card = try TitleCard(from: decoder)
+        let c = try decoder.container(keyedBy: Keys.self)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
+        runtimeMs = try c.decodeIfPresent(Int.self, forKey: .runtimeMs)
+        firstAired = try c.decodeIfPresent(String.self, forKey: .firstAired)
+        lastAired = try c.decodeIfPresent(String.self, forKey: .lastAired)
+        seasonCount = try c.decodeIfPresent(Int.self, forKey: .seasonCount)
+        episodeCount = try c.decodeIfPresent(Int.self, forKey: .episodeCount)
+        readyCount = try c.decodeIfPresent(Int.self, forKey: .readyCount)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        next = try c.decodeIfPresent(EpisodeCard.self, forKey: .next)
+        seasons = try c.decodeIfPresent([TitleCard].self, forKey: .seasons) ?? []
+    }
+
+    public var id: String { card.id }
+    public var title: String { card.title }
+    public var kind: Kind { card.kind }
+    public var art: Art { card.art }
+    public var badge: Badge? { card.badge }
+    public var year: Int? { card.year }
+}
+
+// MARK: - Playback
+
+public struct PlayTrack: Decodable, Hashable, Sendable {
+    public enum TrackType: String, Decodable, Sendable {
+        case video, audio, subtitle
+        case other
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = TrackType(rawValue: raw) ?? .other
+        }
+    }
+
+    public let index: Int
+    public let type: TrackType
+    public let codec: String
+    public let language: String?
+    public let title: String?
+    public let `default`: Bool
+}
+
+public struct VideoInfo: Decodable, Hashable, Sendable {
+    public let codec: String
+    public let width: Int?
+    public let height: Int?
+    public let bitrateKbps: Int?
+}
+
+/// Optional external subtitle the server may offer next to an HLS stream. Every field is optional
+/// because the contract does not pin the shape down yet.
+public struct SubtitleTrack: Decodable, Hashable, Sendable {
+    public let index: Int?
+    public let language: String?
+    public let title: String?
+    public let codec: String?
+    public let url: String?
+    public let `default`: Bool?
+}
+
+public struct PlaySession: Decodable, Hashable, Sendable {
+    public let id: String
+    public let title: MediaCard
+    public let url: String
+    public let mime: String
+    public let container: String
+    public let startMs: Int
+    public let durationMs: Int?
+    public let ready: Bool
+    public let tracks: [PlayTrack]
+    public let video: VideoInfo?
+    public let sourceLabel: String
+    public let next: EpisodeCard?
+    /// "direct", "remux", "transcode": absent on servers that only direct-play.
+    public let method: String?
+    /// HLS playlist for remuxed or transcoded playback: absent when the stream is direct.
+    public let hlsUrl: String?
+    public let subtitles: [SubtitleTrack]?
+
+    private enum Keys: String, CodingKey {
+        case id, title, url, mime, container, startMs, durationMs, ready, tracks, video, sourceLabel, next
+        case method, hlsUrl, subtitles
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(MediaCard.self, forKey: .title)
+        url = try c.decode(String.self, forKey: .url)
+        mime = try c.decodeIfPresent(String.self, forKey: .mime) ?? ""
+        container = try c.decodeIfPresent(String.self, forKey: .container) ?? "other"
+        startMs = try c.decodeIfPresent(Int.self, forKey: .startMs) ?? 0
+        durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        ready = try c.decodeIfPresent(Bool.self, forKey: .ready) ?? false
+        tracks = try c.decodeIfPresent([PlayTrack].self, forKey: .tracks) ?? []
+        video = try c.decodeIfPresent(VideoInfo.self, forKey: .video)
+        sourceLabel = try c.decodeIfPresent(String.self, forKey: .sourceLabel) ?? ""
+        next = try c.decodeIfPresent(EpisodeCard.self, forKey: .next)
+        method = try c.decodeIfPresent(String.self, forKey: .method)
+        hlsUrl = try c.decodeIfPresent(String.self, forKey: .hlsUrl)
+        // Lenient: a malformed subtitle list must not stop playback.
+        subtitles = (try? c.decodeIfPresent([SubtitleTrack].self, forKey: .subtitles)) ?? nil
+    }
+}
+
+/// Capability profile sent as `{profile: {...}}` so the server picks a stream AVPlayer can play.
+public struct PlayProfile: Encodable, Hashable, Sendable {
+    public var containers: [String]
+    public var videoCodecs: [String]
+    public var audioCodecs: [String]
+    public var hls: Bool
+    public var maxWidth: Int?
+    public var maxHeight: Int?
+    public var maxBitrateKbps: Int?
+    public var subtitleFormats: [String]
+
+    public init(
+        containers: [String] = ["mp4", "mov"],
+        videoCodecs: [String] = ["h264", "hevc"],
+        audioCodecs: [String] = ["aac", "ac3", "eac3"],
+        hls: Bool = true,
+        maxWidth: Int? = nil,
+        maxHeight: Int? = nil,
+        maxBitrateKbps: Int? = nil,
+        subtitleFormats: [String] = ["vtt", "webvtt"]
+    ) {
+        self.containers = containers
+        self.videoCodecs = videoCodecs
+        self.audioCodecs = audioCodecs
+        self.hls = hls
+        self.maxWidth = maxWidth
+        self.maxHeight = maxHeight
+        self.maxBitrateKbps = maxBitrateKbps
+        self.subtitleFormats = subtitleFormats
+    }
+
+    /// What AVPlayer on Apple devices can direct-play.
+    public static let apple = PlayProfile()
+}
+
+public struct PlayRequestBody: Encodable, Sendable {
+    public let profile: PlayProfile?
+    public init(profile: PlayProfile?) { self.profile = profile }
+}
+
+public struct ServerStatus: Decodable, Hashable, Sendable {
+    public struct Source: Decodable, Hashable, Sendable {
+        public let name: String
+        public let online: Bool
+        public let latencyMs: Int?
+    }
+
+    public let version: String
+    public let indexedBytes: Int?
+    public let totalBytes: Int?
+    public let sources: [Source]
+    public let medianStartMs: Int?
+}
+
+// MARK: - Paging and auth
+
+public struct Page<T: Decodable & Sendable>: Decodable, Sendable {
+    public let items: [T]
+    public let nextCursor: String?
+
+    public init(items: [T], nextCursor: String?) {
+        self.items = items
+        self.nextCursor = nextCursor
+    }
+}
+
+public struct SearchResponse: Decodable, Sendable {
+    public let items: [TitleCard]
+}
+
+public struct User: Decodable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let admin: Bool?
+}
+
+public struct Profile: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let color: String?
+}
+
+public struct LoginResponse: Decodable, Hashable, Sendable {
+    public let token: String
+    public let user: User
+    public let profiles: [Profile]
+}
+
+public struct SetupStatus: Decodable, Sendable {
+    public let needed: Bool
+}

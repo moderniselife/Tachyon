@@ -1,0 +1,90 @@
+import SwiftUI
+import TachyonKit
+
+/// Shown when an episode ends and the server has a next one: counts down, then plays it.
+struct NextUpView: View {
+    let controller: PlaybackController
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.85).ignoresSafeArea()
+            VStack(spacing: Metrics.pick(18, tv: 32)) {
+                Text("Up next")
+                    .bodyText(Metrics.pick(13, tv: 20), weight: 600, style: .footnote)
+                    .tracking(1.5)
+                    .foregroundStyle(Palette.muted)
+                if let n = controller.next {
+                    ArtView(art: n.art, title: n.title, shape: .landscape, titleSize: Metrics.pick(18, tv: 30), pixelWidth: 720)
+                        .frame(width: Metrics.pick(260, tv: 520), height: Metrics.pick(146, tv: 292))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    Text("\(n.code) \u{00B7} \(n.title)")
+                        .display(Metrics.pick(20, tv: 36), weight: 600)
+                        .foregroundStyle(Palette.text)
+                        .multilineTextAlignment(.center)
+                }
+                if let c = controller.countdown {
+                    Text("Starting in \(c) s")
+                        .bodyText(Metrics.pick(15, tv: 26))
+                        .foregroundStyle(Palette.soft)
+                        .accessibilityLabel("Next episode starts in \(c) seconds")
+                }
+                HStack(spacing: 16) {
+                    Button {
+                        Task { await controller.playNext() }
+                    } label: {
+                        Label("Play now", systemImage: "play.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    Button("Cancel") { controller.cancelCountdown() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+            .padding(24)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Spinner, "cannot play" and error states shared by both players.
+struct PlayerStatusView: View {
+    let phase: PlaybackController.Phase
+    let title: String
+    let onRetry: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: Metrics.pick(18, tv: 32)) {
+            switch phase {
+            case .loading, .playing:
+                ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
+                if !title.isEmpty { Text(title).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft) }
+            case .unsupported(let message):
+                Image(systemName: "film.stack").font(.system(size: Metrics.pick(34, tv: 64))).foregroundStyle(Palette.muted)
+                Text("This file can't be played here")
+                    .display(Metrics.pick(20, tv: 38), weight: 600)
+                    .foregroundStyle(Palette.text)
+                Text(message)
+                    .bodyText(Metrics.pick(15, tv: 24))
+                    .foregroundStyle(Palette.soft)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+                Button("Close", action: onClose).buttonStyle(PrimaryButtonStyle())
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(34, tv: 64))).foregroundStyle(Palette.muted)
+                Text("Playback failed")
+                    .display(Metrics.pick(20, tv: 38), weight: 600)
+                    .foregroundStyle(Palette.text)
+                Text(message)
+                    .bodyText(Metrics.pick(15, tv: 24))
+                    .foregroundStyle(Palette.soft)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+                HStack {
+                    Button("Try again", action: onRetry).buttonStyle(PrimaryButtonStyle())
+                    Button("Close", action: onClose).buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+        .padding(24)
+    }
+}

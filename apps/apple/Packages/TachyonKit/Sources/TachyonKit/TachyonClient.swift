@@ -1,0 +1,218 @@
+import Foundation
+
+/// Async/await client for the Tachyon client API (`/api/v1`).
+public final class TachyonClient: @unchecked Sendable {
+    public let baseURL: URL
+    public var token: String?
+    public var profileId: String?
+    private let session: URLSession
+
+    public init(baseURL: URL, token: String? = nil, profileId: String? = nil, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.token = token
+        self.profileId = profileId
+        self.session = session
+    }
+
+    // MARK: URL building
+
+    /// `/api/v1` + path (+ query) under the server base URL.
+    public func url(_ path: String, query: [String: String?] = [:]) -> URL? {
+        guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
+        var base = comps.path
+        while base.hasSuffix("/") { base.removeLast() }
+        comps.path = base + "/api/v1" + (path.hasPrefix("/") ? path : "/" + path)
+        let items = query.compactMap { k, v -> URLQueryItem? in
+            guard let v, !v.isEmpty else { return nil }
+            return URLQueryItem(name: k, value: v)
+        }.sorted { $0.name < $1.name }
+        comps.queryItems = items.isEmpty ? nil : items
+        return comps.url
+    }
+
+    /// Resolve an absolute or server-relative media URL (art, stream, HLS) and add `?token=` and `?w=`.
+    public func mediaURL(_ raw: String?, width: Int? = nil) -> URL? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let resolved: URL?
+        if raw.hasPrefix("http://") || raw.hasPrefix("https://") {
+            resolved = URL(string: raw)
+        } else if var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+                  let rel = URLComponents(string: raw) {
+            var base = comps.path
+            while base.hasSuffix("/") { base.removeLast() }
+            comps.path = base + (rel.path.hasPrefix("/") ? rel.path : "/" + rel.path)
+            comps.percentEncodedQuery = rel.percentEncodedQuery
+            resolved = comps.url
+        } else {
+            resolved = nil
+        }
+        guard let resolved, var comps = URLComponents(url: resolved, resolvingAgainstBaseURL: false) else { return nil }
+        // Only add credentials to the Tachyon server itself.
+        let sameHost = comps.host == baseURL.host && comps.port == baseURL.port
+        var items = comps.queryItems ?? []
+        if let width, comps.path.contains("/art/"), !items.contains(where: { $0.name == "w" }) {
+            items.append(URLQueryItem(name: "w", value: String(width)))
+        }
+        if sameHost, let token, !items.contains(where: { $0.name == "token" }) {
+            items.append(URLQueryItem(name: "token", value: token))
+        }
+        comps.queryItems = items.isEmpty ? nil : items
+        return comps.url
+    }
+
+    // MARK: Transport
+
+    private func makeRequest(_ method: String, _ path: String, query: [String: String?], body: Data?) throws -> URLRequest {
+        guard let url = url(path, query: query) else { throw ApiError.invalidServer }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let profileId { req.setValue(profileId, forHTTPHeaderField: "X-Tachyon-Profile") }
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    @discardableResult
+    private func send(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) async throws -> Data {
+        let req = try makeRequest(method, path, query: query, body: body)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw ApiError.transport(error)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw ApiError(status: 0, code: "invalid_response", message: "The server sent an invalid response.")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            var code = "http_\(http.statusCode)"
+            var message = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            if let env = try? JSONDecoder().decode(ErrorEnvelope.self, from: data), let e = env.error {
+                code = e.code ?? code
+                message = e.message ?? message
+            }
+            throw ApiError(status: http.statusCode, code: code, message: message)
+        }
+        return data
+    }
+
+    private func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
+        try decode(try await send("GET", path, query: query))
+    }
+
+    private func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
+        try decode(try await send("POST", path, body: try JSONEncoder().encode(body)))
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw ApiError.decoding(error)
+        }
+    }
+
+    // MARK: Auth
+
+    public func setupNeeded() async throws -> Bool {
+        let s: SetupStatus = try await get("/auth/setup")
+        return s.needed
+    }
+
+    public struct Credentials: Encodable, Sendable {
+        public let username: String
+        public let password: String
+    }
+
+    public func setup(username: String, password: String) async throws -> LoginResponse {
+        try await post("/auth/setup", body: Credentials(username: username, password: password))
+    }
+
+    public func login(username: String, password: String) async throws -> LoginResponse {
+        try await post("/auth/login", body: Credentials(username: username, password: password))
+    }
+
+    public func me() async throws -> LoginResponse {
+        try await get("/auth/me")
+    }
+
+    // MARK: Browsing
+
+    public func home() async throws -> HomeData { try await get("/home") }
+
+    public func libraries() async throws -> [Library] { try await get("/libraries") }
+
+    public func libraryTitles(id: String, filter: LibraryFilter = .all, sort: LibrarySort = .added, cursor: String? = nil, limit: Int = 60) async throws -> Page<TitleCard> {
+        try await get("/libraries/\(Self.segment(id))/titles", query: [
+            "filter": filter.rawValue,
+            "sort": sort.rawValue,
+            "limit": String(limit),
+            "cursor": cursor,
+        ])
+    }
+
+    public func title(id: String) async throws -> TitleDetail { try await get("/titles/\(Self.segment(id))") }
+
+    public func children(id: String) async throws -> [MediaCard] { try await get("/titles/\(Self.segment(id))/children") }
+
+    public func next(id: String) async throws -> EpisodeCard? {
+        let data = try await send("GET", "/titles/\(Self.segment(id))/next")
+        if data.isEmpty { return nil }
+        if String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "null" { return nil }
+        let e: EpisodeCard = try decode(data)
+        return e
+    }
+
+    public func search(_ q: String) async throws -> [TitleCard] {
+        let r: SearchResponse = try await get("/search", query: ["q": q])
+        return r.items
+    }
+
+    public func status() async throws -> ServerStatus { try await get("/status") }
+
+    public func setWatched(id: String, watched: Bool) async throws {
+        try await send(watched ? "POST" : "DELETE", "/titles/\(Self.segment(id))/watched", body: watched ? Data("{}".utf8) : nil)
+    }
+
+    // MARK: Playback
+
+    public func play(id: String, profile: PlayProfile? = nil) async throws -> PlaySession {
+        try await post("/titles/\(Self.segment(id))/play", body: PlayRequestBody(profile: profile))
+    }
+
+    private struct ProgressBody: Encodable {
+        let positionMs: Int
+        let paused: Bool?
+    }
+
+    public func progress(sessionId: String, positionMs: Int, paused: Bool) async throws {
+        try await send("POST", "/sessions/\(Self.segment(sessionId))/progress", body: try JSONEncoder().encode(ProgressBody(positionMs: positionMs, paused: paused)))
+    }
+
+    public func stop(sessionId: String, positionMs: Int) async throws {
+        try await send("POST", "/sessions/\(Self.segment(sessionId))/stop", body: try JSONEncoder().encode(ProgressBody(positionMs: positionMs, paused: nil)))
+    }
+
+    static func segment(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
+    }
+}
+
+/// Follow `nextCursor` until exhausted (or `maxPages`) and return every item.
+public func collectPages<T: Decodable & Sendable>(maxPages: Int = 50, fetch: (String?) async throws -> Page<T>) async throws -> [T] {
+    var out: [T] = []
+    var cursor: String?
+    for _ in 0..<maxPages {
+        let page = try await fetch(cursor)
+        out.append(contentsOf: page.items)
+        guard let next = page.nextCursor else { break }
+        cursor = next
+    }
+    return out
+}

@@ -17,107 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.detect.outputs.android }}
-      apple: ${{ steps.detect.outputs.apple }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: detect
-        run: |
-          android=false
-          apple=false
-          if [ -f apps/android/gradlew ]; then android=true; fi
-          if compgen -G "apps/apple/*.xcodeproj/project.pbxproj" > /dev/null \
-             || [ -f apps/apple/Package.swift ] || [ -f apps/apple/project.yml ]; then
-            apple=true
-          fi
-          echo "android=$android" >> "$GITHUB_OUTPUT"
-          echo "apple=$apple" >> "$GITHUB_OUTPUT"
-
-  rust:
-    name: Rust (build, lint, test)
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: tachyon
-          POSTGRES_PASSWORD: tachyon
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U tachyon"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-    env:
-      CARGO_TERM_COLOR: always
-      TACHYON_TEST_DATABASE_URL: postgres://tachyon:tachyon@localhost:5432/postgres
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - name: Format check (advisory)
-        continue-on-error: true
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --workspace
-
-  web:
-    name: Web (lint, test, build)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-
-  android:
-    name: Android (debug build, unit tests)
-    needs: detect
-    if: needs.detect.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/android
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-          cache: gradle
-      # The runner ships an Android SDK; Gradle installs any missing components on demand.
-      - name: Accept Android SDK licences
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - run: chmod +x ./gradlew
-      - run: ./gradlew assembleDebug testDebugUnitTest
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tachyon-android-debug
-          path: apps/android/**/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-  apple:
-    name: Apple (iOS and tvOS simulator builds)
+      apple:
+    name: Apple (iOS and tvOS simulator builds, unit tests)
     needs: detect
     if: needs.detect.outputs.apple == 'true'
     runs-on: macos-latest
     env:
-      # Scheme to build. Set the APPLE_SCHEME repository variable if it differs.
+      # Schemes to build. Set the APPLE_SCHEME / APPLE_TV_SCHEME repository variables if they differ.
       APPLE_SCHEME: ${{ vars.APPLE_SCHEME || 'Tachyon' }}
+      APPLE_TV_SCHEME: ${{ vars.APPLE_TV_SCHEME || 'TachyonTV' }}
     defaults:
       run:
         working-directory: apps/apple
@@ -129,15 +37,36 @@ jobs:
           brew install xcodegen
           xcodegen
         working-directory: apps/apple
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
       - name: Build for iOS Simulator
         run: >-
+          set -o pipefail;
           xcodebuild build
           -scheme "$APPLE_SCHEME"
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
       - name: Build for tvOS Simulator
         run: >-
+          set -o pipefail;
           xcodebuild build
-          -scheme "$APPLE_SCHEME"
+          -scheme "$APPLE_TV_SCHEME"
           -destination 'generic/platform=tvOS Simulator'
           CODE_SIGNING_ALLOWED=NO
+      - name: Unit tests on iOS Simulator
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          ids = [d['udid'] for rt, ds in sorted(devices.items()) if 'iOS' in rt for d in ds if 'iPhone' in d['name']]
+          print(ids[-1] if ids else '')
+          ")
+          if [ -z "$UDID" ]; then echo "No iPhone simulator available"; exit 1; fi
+          echo "Using simulator $UDID"
+          xcodebuild test \
+            -scheme "$APPLE_SCHEME" \
+            -destination "id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO

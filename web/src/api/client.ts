@@ -8,11 +8,14 @@ export const API_BASE = '/api/v1';
 export class ApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  /** Machine-readable details the server sent with the error (`error.data`). */
+  data?: unknown;
+  constructor(status: number, code: string, message: string, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -52,16 +55,18 @@ function headers(extra?: HeadersInit): Headers {
 async function parseError(res: Response): Promise<ApiError> {
   let code = `http_${res.status}`;
   let message = res.statusText || 'Request failed';
+  let data: unknown;
   try {
-    const body = (await res.json()) as { error?: { code?: string; message?: string } };
+    const body = (await res.json()) as { error?: { code?: string; message?: string; data?: unknown } };
     if (body.error) {
       code = body.error.code ?? code;
       message = body.error.message ?? message;
+      data = body.error.data;
     }
   } catch {
     /* non-JSON error body */
   }
-  return new ApiError(res.status, code, message);
+  return new ApiError(res.status, code, message, data);
 }
 
 async function request<T>(method: string, path: string, opts: { params?: Params; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
@@ -90,6 +95,13 @@ export const api = {
   put: <T = void>(path: string, body: unknown) => request<T>('PUT', path, { body }),
   patch: <T = void>(path: string, body: unknown) => request<T>('PATCH', path, { body }),
   del: <T = void>(path: string) => request<T>('DELETE', path),
+  /** A multipart upload (the browser sets the boundary, so no content type here). */
+  upload: async <T = void>(path: string, form: FormData) => {
+    const res = await fetch(buildUrl(path), { method: 'POST', headers: headers({ 'X-Tachyon-Client': 'Tachyon Web' }), body: form });
+    if (!res.ok) throw await parseError(res);
+    const text = await res.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  },
   /** One page of a cursor-paged list. */
   page: <T>(path: string, opts: { cursor?: string | null; limit?: number; params?: Params; signal?: AbortSignal } = {}) =>
     request<Page<T>>('GET', path, {

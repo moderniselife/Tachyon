@@ -2,6 +2,7 @@ import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 import { handleAdmin, mockHealth } from './admin';
+import { handleEdit } from './edit';
 import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
 import { handleLiveTv, handleLiveTvAdmin } from './livetv';
@@ -75,6 +76,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (tvReply) return tvReply.body === undefined ? new Response(null, { status: tvReply.status }) : json(tvReply.body, tvReply.status);
   const tvAdmin = handleLiveTvAdmin(method, path, body);
   if (tvAdmin) return tvAdmin.body === undefined ? new Response(null, { status: tvAdmin.status }) : json(tvAdmin.body, tvAdmin.status);
+  const editReply = handleEdit(method, path, q, body);
+  if (editReply) return editReply.body === undefined ? new Response(null, { status: editReply.status }) : json(editReply.body, editReply.status);
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
   const peopleReply = handlePeople(method, path);

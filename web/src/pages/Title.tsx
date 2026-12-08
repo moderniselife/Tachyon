@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
 import { mediaUrl } from '../api/client';
@@ -12,11 +12,16 @@ import { RecapCard } from '../components/Recap';
 import { CastRow, CrewLine, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
 import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
+import { useAuth } from '../lib/auth';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
 import { usePageTitle } from '../lib/usePageTitle';
 import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
 
 const PAGE = 100;
+
+// Admin-only editing: its code is only fetched for admins.
+const TitleTools = lazy(() => import('../admin/edit/TitleTools'));
+const SplitVersion = lazy(() => import('../admin/edit/TitleTools').then((m) => ({ default: m.SplitVersion })));
 
 function BackLink() {
   const navigate = useNavigate();
@@ -127,6 +132,7 @@ export default function Title() {
   const watchlistMut = useToggleWatchlist();
   const favoriteMut = useToggleFavorite();
   const rateMut = useRate();
+  const isAdmin = !!useAuth().user?.admin;
   usePageTitle(t?.title);
 
   const seasons: TitleCard[] = useMemo(() => t?.seasons ?? [], [t]);
@@ -247,6 +253,11 @@ export default function Title() {
             <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
           )}
           {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
+          {isAdmin && isMovie && multi && fileId && (
+            <Suspense fallback={null}>
+              <SplitVersion fileId={fileId} />
+            </Suspense>
+          )}
           {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
           <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
             {isWatched && <IconCheck size={20} />}
@@ -264,6 +275,11 @@ export default function Title() {
           </button>
           <PlaylistMenu titleId={id} />
           <Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} />
+          {isAdmin && (
+            <Suspense fallback={null}>
+              <TitleTools id={id} kind={t.kind} />
+            </Suspense>
+          )}
         </div>
 
         {(t.kind === 'episode' || (t.kind === 'show' && next)) && <RecapCard episodeId={t.kind === 'episode' ? t.id : next?.id} code={t.kind === 'episode' ? undefined : next?.code} />}

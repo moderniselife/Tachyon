@@ -578,6 +578,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::requests::admin_router())
         .merge(crate::opensubs::admin_router())
         .merge(crate::versions::admin_router())
+        .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
 }
 

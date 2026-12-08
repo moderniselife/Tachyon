@@ -1038,11 +1038,15 @@ async fn main() -> anyhow::Result<()> {
                 extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
                 let art = tachyon_metadata::ArtStore::new(cfg.art_dir())?;
+                let mut api_enricher = None;
                 if let Some(enricher) = cfg.metadata().enricher(catalog.pool().clone(), art.clone())? {
                     let progress = hooks.metadata_progress();
+                    api_enricher = Some(enricher.clone());
                     tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
                     tracing::info!("TMDB metadata worker enabled");
                 }
+                // Kodi .nfo files next to movies and shows win over TMDB; they need no key.
+                tokio::spawn(tachyon_metadata::nfo::NfoImporter::new(catalog.pool().clone(), art.clone(), app.sources.clone()).run_forever());
                 media_job::spawn(&cfg.media, catalog.clone(), app.sources.clone(), art.clone());
                 let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
                 let server_id = tachyon_jellyfin_server::ids::server_id(cfg.token_key.as_deref().unwrap_or_default().as_bytes());
@@ -1059,7 +1063,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                     });
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote));
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote, api_enricher));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra).layer(axum::middleware::from_fn(api::media_cors));

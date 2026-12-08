@@ -481,7 +481,61 @@ Ordered by how likely they are to hurt.
 11. **Case and format leniency.** Query parameter names are case-insensitive in real Jellyfin, IDs come dashed or undashed, `Fields`/`IncludeItemTypes` are comma lists, repeated params are also valid (`ids=a&ids=b`). Several client bugs were fixed in Jellyfin by being lenient; copy that.
 12. **Date formats.** `DateCreated`/`PremiereDate` are UTC. jellyfin-sdk-swift's `JellyfinDateCoding` accepts only ISO 8601 with or without fractional seconds (zone-less is read as UTC) and throws on anything else, which fails the whole response. Always emit `YYYY-MM-DDTHH:MM:SS.fffffffZ` (`format_datetime_utc`).
 
-## 8. Sources
+## 8. Implemented
+
+Crate `crates/jellyfin-server` (package `tachyon-jellyfin-server`), mounted at the server root by `crates/server` and tested against Postgres (`crates/jellyfin-server/tests/jellyfin.rs`) plus unit and golden-shape tests. **None of this has been run against a real Jellyfin app yet**; the matrix below says what is implemented, not what is verified.
+
+### Decisions
+
+- **Version**: `12.4.0` (`DEFAULT_VERSION`), the "start with 12.x" advice of risk 1. `JfState::with_version` overrides it; fall back to `10.11.x` if Infuse or Moonfin object. `ProductName` is `Jellyfin Server`, `ServerName` comes from the `server_name` config key (default `tachyon`).
+- **Server id**: 32 hex characters, SHA-256 of `token_key` with a fixed label. Stable while `token_key` is; rotating the key makes clients see a new server.
+- **Ids** (`ids.rs`): GUID = `"tchy"` (32 bit) | kind (16 bit) | 0 (16 bit) | row id (64 bit). Kinds: title (movie, show, season, episode), library, profile, file, name (people, studios: hash of the name). Nothing is stored; ids are computed and parsed back, so they survive restarts. Foreign GUIDs are 404.
+- **Users**: a Jellyfin user is a Tachyon **profile** (`UserDto.Id` is the profile GUID, `Name` the profile name). `AuthenticateByName` takes the Tachyon account name and password and logs in as the account's first profile; `account/profile` as the username logs in as another profile. `GET /Users/{id}` works for any profile of the caller's account, and a `userId` naming one of them switches the acting profile (watch state and favorites are per profile). `Users/Public` returns `[]` (no picker; avoids leaking account names to anonymous callers). `IsAdministrator` is the account's `admin` permission.
+- **Tokens**: the Tachyon token (`tachyon_api::auth::Tokens`), so one login works for `/api/v1` and Jellyfin. Accepted in the `Authorization: MediaBrowser Token=` header, `X-Emby-Authorization`, `X-Emby-Token`, `X-MediaBrowser-Token`, `ApiKey`/`api_key` (any case) and `Authorization: Bearer`. Bad or missing tokens are 401. Tokens are stateless, so `Sessions/Logout` is a 204 no-op (a token lives until it expires); the `ApiKey` query is not redacted by this crate (redact in the reverse proxy or log layer).
+- **No transcoder** exists in the codebase, so PlaybackInfo always reports `SupportsDirectPlay: true`, `SupportsDirectStream: true`, `SupportsTranscoding: false` and never a `TranscodingUrl`; the `DeviceProfile` is accepted but not used to decide (doc section 4.5 minimum). The user policy says transcoding and remuxing are off.
+- **Streams**: `Videos/{id}/stream[.ext]`, `Audio/{id}/stream`, `Items/{id}/Download` call Tachyon's own `/stream/{source}/{path}` handler in process (the server passes it in as `JfState::stream`), so Range, `206`, `Content-Length` and HEAD are exactly Tachyon's, and no redirect is needed. Without an in-process service the response is a 307 to the token'd `/stream` URL. `Range`, `If-Range`, `If-None-Match` and `If-Modified-Since` are forwarded.
+- **Media sources**: one per available file, biggest first. The first has `Id` = the item GUID (as real Jellyfin does), the others a file GUID; `mediaSourceId` selects between them. `Path` is never sent in `MediaSources`.
+- **Images** (`Images/{Primary,Backdrop,Thumb,Logo}[/0]`, anonymous): served from the art store with `maxWidth`/`fillWidth`/`width` mapped to its widths, `ETag`/304 and immutable caching (the tag is the content-addressed art key). Seasons fall back to the show poster, episodes without a still to the show backdrop. Items without art (and library views) get a generated solid-colour PNG (the colour picked from the artwork, else the hashed palette of `crates/api/src/art.rs`); `ImageTags` only advertises art that exists (libraries always advertise a Primary tile).
+- **Watch state**: reports write `watch_state` like Tachyon's own endpoints (watched at 92%, or within 3 minutes of the end of anything over 30 minutes; the resume point is cleared when played). Stopping before 5% of the runtime, or in anything under 5 minutes, leaves no resume point (Jellyfin's `MinResumePct`/`MinResumeDurationSeconds`). Failed stops are ignored. Favorites are in the new `user_favorites` table (migration `0200_favorites.sql`).
+- **Libraries**: `CollectionFolder` views with `CollectionType` `movies` (movies) or `tvshows` (shows, anime); a `mixed` library has no `CollectionType`.
+- **Case**: Jellyfin paths are lower-cased before routing (`case_insensitive`, applied by `crates/server` around the whole router, only for the first path segments in `is_jellyfin_path` so the web app's own routes are untouched); routes are registered lower case. Query names, list separators (`,` and `|`), repeated parameters and camelCase bodies are all accepted. Unmatched Jellyfin paths are a JSON 404, never the web app's HTML.
+- **Server config** (`tachyon.toml`): `server_name`, `jellyfin_discovery` (default true: UDP 7359, replying with the address of the interface that received the probe), `jellyfin_public_url` (announce this URL instead, behind a proxy).
+
+### Endpoints
+
+All P0 and P1 endpoints, current and legacy routes sharing a handler:
+
+- Server: `System/Info/Public`, `System/Info`, `System/Ping` (GET/POST), `Branding/Configuration`, `Branding/Css(.css)`, `Playback/BitrateTest`, `socket` (WebSocket: accepts with a token, sends `ForceKeepAlive` then `KeepAlive` every 30 s; no events are pushed), UDP 7359 discovery.
+- Users: `Users/AuthenticateByName`, `Users/Me`, `Users/Public`, `Users`, `Users/{id}`, `QuickConnect/Enabled` (`false`; `Initiate`, `Connect`, `Authorize` and `AuthenticateWithQuickConnect` answer 401 like a server with it off), `DisplayPreferences/{id}` (GET/POST, kept in memory per profile/client), `Sessions/Capabilities(/Full)`, `Sessions/Logout`, `Sessions/Playing/Ping`, `Sessions`.
+- Browse: `UserViews` and `Users/{id}/Views`, `Library/MediaFolders`, `Items` and `Users/{id}/Items` (`ParentId`, `Recursive`, `IncludeItemTypes`/`ExcludeItemTypes`, `SortBy`/`SortOrder` (`SortName`, `DateCreated`, `PremiereDate`, `ProductionYear`, `CommunityRating`, `Random`, `DatePlayed`, `PlayCount`, `IndexNumber`, `ParentIndexNumber`, `SeriesSortName`), `StartIndex`, `Limit`, `EnableTotalRecordCount`, `Fields`, `Filters` (`IsPlayed`, `IsUnplayed`, `IsFavorite`, `IsResumable`, `IsFolder`, `IsNotFolder`), `IsPlayed`, `IsFavorite`, `SearchTerm`, `Ids`, `Genres`, `Years`, `NameStartsWith`, `NameStartsWithOrGreater`, `NameLessThan`, `MediaTypes`, `IndexNumber`, `ParentIndexNumber`), `Items/{id}` and `Users/{id}/Items/{id}`, `Items/Latest` (bare array, `GroupItems`), `UserItems/Resume` and `Users/{id}/Items/Resume`, `Shows/NextUp` (`SeriesId`, `ParentId`, `Limit`, `StartIndex`), `Shows/{id}/Seasons`, `Shows/{id}/Episodes` (`SeasonId`, `Season`, `StartItemId`, `Limit`), `Search/Hints`.
+- Images: `Items/{id}/Images/{type}[/{index}]` (GET/HEAD, anonymous), the legacy all-in-the-path URL, `Users/{id}/Images/*`, `UserImage` and `Videos/{id}/Trickplay/*` (404).
+- Playback: `Items/{id}/PlaybackInfo` (GET/POST), `Videos/{id}/stream[.ext]`, `Audio/{id}/stream`, `Items/{id}/Download`, `Sessions/Playing`, `Sessions/Playing/Progress`, `Sessions/Playing/Stopped`, and the legacy `Users/{id}/PlayingItems/{itemId}[/Progress]`.
+- User data: `UserPlayedItems/{id}` and `Users/{id}/PlayedItems/{id}` (POST/DELETE; shows and seasons apply to every episode), `UserFavoriteItems/{id}` and `Users/{id}/FavoriteItems/{id}`, `UserItems/{id}/UserData` and `Users/{id}/Items/{id}/UserData`; all return the full `UserItemDataDto`.
+- Stubs (empty answers, so clients do not error): `MediaSegments/{id}`, `Items/{id}/Intros|LocalTrailers|SpecialFeatures|ThemeMedia|Similar|Images`, `Items/Suggestions`, `Items/Filters(2)`, `Genres`, `Studios`, `Persons`, `Artists`, `MusicGenres`, `Playlists`, `Devices`, `Plugins`, `web/ConfigurationPages`, `Library/VirtualFolders`, `Localization/*`.
+
+### Compatibility matrix status
+
+Implemented from the server side for every row of section 5 except where noted; **untested on real apps**.
+
+| App | Status | Notes |
+| --- | --- | --- |
+| Jellyfin Web | implemented, untested | Direct play only: files a browser cannot decode will fail (no HLS). `stream.{container}` and `Images` legacy URLs are served. |
+| Swiftfin | implemented, untested | Uses `ApiKey` on stream URLs, `Playback/BitrateTest`, `Users/Public` (empty, so it asks for a username), UDP discovery. |
+| Findroid | implemented, untested | `UserItems/{id}/UserData`, `Chapters` (empty) and `Trickplay` (absent) are answered; downloads use `Items/{id}/Download`. |
+| Jellyfin for Android TV | implemented, untested | `DisplayPreferences`, `Items/Latest`, `Shows/NextUp`, `Users/Public` and `/socket` are answered; `adjacentTo` is not implemented. |
+| Infuse | implemented, untested (inferred) | Legacy `/Users/{id}/...` routes and `X-Emby-Token`/`api_key` are accepted. InfuseSync routes are 404. |
+| Moonfin | implemented, untested (inferred) | The Moonbase plugin routes are 404. |
+
+### Known gaps
+
+- No transcoding or HLS: `master.m3u8`, `main.m3u8` and segment routes are 404, and `SupportsDirectPlay` is not derived from the device profile.
+- Quick Connect, remote control and library-change events over `/socket`, SyncPlay, trickplay, media segments, subtitle delivery URLs (`DeliveryUrl`), chapters, collections, playlists, music, live TV, genres/studios/persons browsing: not implemented (stubs above).
+- `Items` filters not implemented: `adjacentTo`, `collapseBoxSetItems`, `personIds`, `studioIds`, `officialRatings`, `tags`, `hasXxx`, `isMissing` (returns nothing).
+- `Latest` orders shows by their own `added_at`, not by the newest episode; `Items?SearchTerm` only finds movies and shows (the catalog search), not episodes.
+- Display preferences are not persisted across restarts; tokens cannot be revoked individually.
+- Sessions are not tracked: `Sessions` is empty and playback reports do not appear in any "now playing" list.
+
+## 9. Sources
 
 - Jellyfin OpenAPI (stable): https://api.jellyfin.org/ (the JSON used was `openapi.json` in https://github.com/jellyfin/jellyfin-sdk-kotlin, API version 12.4.0)
 - Jellyfin server, `Jellyfin.Api/Controllers` (`UserController`, `UserViewsController`, `ItemsController`, `UserLibraryController`, `TvShowsController`, `MediaInfoController`, `PlaystateController`, `SessionController`, `ImageController`, `VideosController`, `DynamicHlsController`, `QuickConnectController`, `SystemController`): https://github.com/jellyfin/jellyfin/tree/master/Jellyfin.Api/Controllers

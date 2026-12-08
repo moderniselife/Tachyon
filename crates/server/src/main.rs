@@ -107,6 +107,15 @@ struct Config {
     /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
     #[serde(flatten)]
     playback: playback::PlaybackSettings,
+    /// Name shown to Jellyfin apps (`/System/Info/Public`, discovery); default `tachyon`.
+    #[serde(default)]
+    server_name: Option<String>,
+    /// Answer Jellyfin client auto-discovery probes on UDP 7359 (needs `database_url`).
+    #[serde(default = "default_true")]
+    jellyfin_discovery: bool,
+    /// Base URL to announce in discovery replies instead of the LAN address (reverse proxy).
+    #[serde(default)]
+    jellyfin_public_url: Option<String>,
 }
 
 fn default_index_workers() -> usize {
@@ -718,6 +727,9 @@ async fn main() -> anyhow::Result<()> {
             });
             let cfg: Config = toml::from_str(&std::fs::read_to_string(&cli.config)?)?;
             let listen = cfg.listen.clone();
+            // The same `/stream` handler without the token layer: the Jellyfin API authenticates
+            // its own requests and calls this in process (exact Range semantics, no redirect).
+            let stream_service = Router::new().route("/stream/:source/*path", get(stream)).with_state(app.clone());
             let mut base = stream_router(app.clone());
             let mut extra = Router::new().route("/health", get(|| async { "ok" }));
             if let Some(url) = cfg.database_url.as_deref() {
@@ -782,13 +794,30 @@ async fn main() -> anyhow::Result<()> {
                     tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
                     tracing::info!("TMDB metadata worker enabled");
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art));
-                tracing::info!("client API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
+                let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
+                let server_id = tachyon_jellyfin_server::ids::server_id(cfg.token_key.as_deref().unwrap_or_default().as_bytes());
+                if cfg.jellyfin_discovery {
+                    let discovery = tachyon_jellyfin_server::discovery::DiscoveryConfig {
+                        id: server_id.clone(),
+                        name: server_name.clone(),
+                        http_port: listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790),
+                        address_override: cfg.jellyfin_public_url.clone(),
+                    };
+                    tokio::spawn(async move {
+                        if let Err(e) = tachyon_jellyfin_server::discovery::serve(discovery).await {
+                            tracing::warn!("Jellyfin discovery (udp/7359) not running: {e}");
+                        }
+                    });
+                }
+                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id));
+                tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
             let router = base.merge(extra);
             let listener = tokio::net::TcpListener::bind(&listen).await?;
             tracing::info!("tachyon listening on {listen}");
-            axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+            // Jellyfin matches paths case-insensitively: lower-case those requests before routing.
+            let service = tachyon_jellyfin_server::case_insensitive(router);
+            axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<std::net::SocketAddr>(service)).await?;
         }
     }
     Ok(())

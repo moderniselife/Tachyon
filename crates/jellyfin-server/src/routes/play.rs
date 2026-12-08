@@ -31,7 +31,10 @@ fn title_of(id: &str) -> JfResult<i64> {
 
 pub async fn playback_info(State(st): State<JfState>, a: Auth, Path(id): Path<String>, p: Params, body: Bytes) -> JfResult<Json<PlaybackInfoResponse>> {
     let title = title_of(&id)?;
-    let _ = profile_for(&st, &a, p.get("userid")).await?;
+    let profile = profile_for(&st, &a, p.get("userid")).await?;
+    if store::item_by_id(st.pool(), profile, title).await?.is_none() {
+        return Err(JfError::not_found("no such item"));
+    }
     let dto_in: PlaybackInfoDto = lenient_json(&body).unwrap_or_default();
     let kind = store::title_kind(st.pool(), title).await?.ok_or_else(|| JfError::not_found("no such item"))?;
     if !matches!(kind.as_str(), "movie" | "episode") {
@@ -221,6 +224,9 @@ async fn proxy(st: &JfState, a: &Auth, method: Method, headers: &HeaderMap, f: &
 
 async fn stream_item(st: &JfState, a: &Auth, method: Method, headers: &HeaderMap, id: &str, source: Option<&str>) -> JfResult<Response> {
     let title = title_of(id)?;
+    if store::item_by_id(st.pool(), a.profile, title).await?.is_none() {
+        return Err(JfError::not_found("no such item"));
+    }
     let files = store::files_for(st.pool(), &[title]).await?.remove(&title).unwrap_or_default();
     let idx = source.and_then(|s| select_index(&files, title, s)).unwrap_or(0);
     let Some(file) = files.get(idx) else { return Err(JfError::not_found("no available file")) };

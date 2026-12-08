@@ -119,11 +119,54 @@ pub fn item_select(profile: i64) -> String {
 }
 
 /// Rows for `ids`, in the order given (missing ids are skipped).
+/// What a profile may see: its account's libraries and its parental limit (same rules as
+/// Tachyon's own API).
+#[derive(Debug, Clone, Default)]
+pub struct Limits {
+    pub libraries: Option<Vec<i64>>,
+    pub max_age: Option<i32>,
+}
+
+impl Limits {
+    /// WHERE clauses over `item_select`'s aliases (t, its parent p, grandparent g).
+    pub fn sql(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(libs) = &self.libraries {
+            let list = if libs.is_empty() { "NULL".to_string() } else { libs.iter().map(i64::to_string).collect::<Vec<_>>().join(",") };
+            out.push(format!("coalesce(t.library_id, p.library_id, g.library_id) IN ({list})"));
+        }
+        if let Some(age) = self.max_age {
+            out.push(format!(
+                "coalesce(tachyon_rating_age(coalesce(t.metadata->>'contentRating',
+                     CASE t.kind WHEN 'episode' THEN g.metadata->>'contentRating' WHEN 'season' THEN p.metadata->>'contentRating' END)), 99) <= {age}"
+            ));
+        }
+        out
+    }
+
+    pub fn library_ok(&self, lib: i64) -> bool {
+        self.libraries.as_ref().is_none_or(|l| l.contains(&lib))
+    }
+}
+
+pub async fn limits_for(pool: &PgPool, profile: i64) -> JfResult<Limits> {
+    let perms: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT u.permissions FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = $1").bind(profile).fetch_optional(pool).await?;
+    let perms = perms.unwrap_or_default();
+    let max_age = tachyon_api::parental::limit_for(pool, &perms, profile).await.map_err(|e| crate::error::JfError::internal(e.message))?;
+    Ok(Limits { libraries: tachyon_api::admin::allowed_libraries(&perms), max_age })
+}
+
 pub async fn items_by_ids(pool: &PgPool, profile: i64, ids: &[i64]) -> JfResult<Vec<ItemRow>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let sql = format!("{} WHERE t.id = ANY($1)", item_select(profile));
+    let limits = limits_for(pool, profile).await?;
+    let mut sql = format!("{} WHERE t.id = ANY($1)", item_select(profile));
+    for c in limits.sql() {
+        sql.push_str(" AND ");
+        sql.push_str(&c);
+    }
     let rows: Vec<ItemRow> = sqlx::query_as(&sql).bind(ids).fetch_all(pool).await?;
     let mut by_id: HashMap<i64, ItemRow> = rows.into_iter().map(|r| (r.id, r)).collect();
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
@@ -170,6 +213,12 @@ pub async fn streams_for(pool: &PgPool, files: &[i64]) -> JfResult<HashMap<i64, 
         out.entry(r.file_id).or_default().push(r);
     }
     Ok(out)
+}
+
+/// The libraries a profile may see.
+pub async fn libraries_for(pool: &PgPool, profile: i64) -> JfResult<Vec<LibraryRow>> {
+    let limits = limits_for(pool, profile).await?;
+    Ok(libraries(pool).await?.into_iter().filter(|l| limits.library_ok(l.id)).collect())
 }
 
 pub async fn libraries(pool: &PgPool) -> JfResult<Vec<LibraryRow>> {

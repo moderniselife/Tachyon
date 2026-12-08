@@ -41,9 +41,9 @@ pub(crate) async fn build_dtos(st: &JfState, rows: &[ItemRow], fields: &HashSet<
     Ok(rows.iter().map(|r| dto::base_item(r, files.get(&r.id).map(Vec::as_slice).unwrap_or(&[]), &streams, &ctx)).collect())
 }
 
-pub(crate) async fn view_items(st: &JfState, fields: &HashSet<String>) -> JfResult<Vec<BaseItemDto>> {
+pub(crate) async fn view_items(st: &JfState, profile: i64, fields: &HashSet<String>) -> JfResult<Vec<BaseItemDto>> {
     let ctx = Ctx { server_id: &st.server_id, fields, single: false };
-    Ok(store::libraries(st.pool()).await?.iter().map(|l| dto::library_item(l, &ctx)).collect())
+    Ok(store::libraries_for(st.pool(), profile).await?.iter().map(|l| dto::library_item(l, &ctx)).collect())
 }
 
 /// Runs an items query for a profile and builds the result envelope.
@@ -51,7 +51,7 @@ pub(crate) async fn list(st: &JfState, profile: i64, q: &ItemsQuery) -> JfResult
     let scope = query::resolve_scope(st.pool(), q).await?;
     if scope == Scope::Views {
         let wants_views = q.include.is_empty() || q.include.iter().any(|t| matches!(t.as_str(), "collectionfolder" | "userview" | "folder"));
-        let views = if wants_views { view_items(st, &q.fields).await? } else { Vec::new() };
+        let views = if wants_views { view_items(st, profile, &q.fields).await? } else { Vec::new() };
         let total = views.len() as i64;
         return Ok(dto::query_result(views, total, 0));
     }
@@ -61,8 +61,8 @@ pub(crate) async fn list(st: &JfState, profile: i64, q: &ItemsQuery) -> JfResult
     Ok(dto::query_result(items, total, q.start))
 }
 
-pub async fn views(State(st): State<JfState>, _a: Auth, p: Params) -> JfResult<Json<BaseItemDtoQueryResult>> {
-    let items = view_items(&st, &p.set("fields")).await?;
+pub async fn views(State(st): State<JfState>, a: Auth, p: Params) -> JfResult<Json<BaseItemDtoQueryResult>> {
+    let items = view_items(&st, a.profile, &p.set("fields")).await?;
     let n = items.len() as i64;
     Ok(Json(dto::query_result(items, n, 0)))
 }
@@ -83,7 +83,7 @@ pub async fn items(State(st): State<JfState>, a: Auth, p: Params) -> JfResult<Js
         }).collect();
         if !wanted.is_empty() {
             let ctx = Ctx { server_id: &st.server_id, fields: &q.fields, single: false };
-            views = store::libraries(st.pool()).await?.iter().filter(|l| wanted.contains(&l.id)).map(|l| dto::library_item(l, &ctx)).collect();
+            views = store::libraries_for(st.pool(), profile).await?.iter().filter(|l| wanted.contains(&l.id)).map(|l| dto::library_item(l, &ctx)).collect();
         }
         q.recursive = true;
     }

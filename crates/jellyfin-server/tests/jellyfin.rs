@@ -858,3 +858,32 @@ async fn websocket_is_accepted_and_kept_alive() {
     t.finish().await;
 }
 
+
+#[tokio::test]
+async fn library_access_and_parental_limits_apply() {
+    let mut t = t!();
+    t.user().await;
+    let s = t.seed().await;
+    t.login().await;
+    let pool = t.cat.pool().clone();
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"contentRating\": \"R\"}' WHERE id = $1").bind(s.movie).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"contentRating\": \"TV-PG\"}' WHERE id = $1").bind(s.show).execute(&pool).await.unwrap();
+
+    // A PG limit on the profile hides the R film everywhere, including by id and for playback.
+    sqlx::query("UPDATE profiles SET max_rating = 'PG'").execute(&pool).await.unwrap();
+    let all = t.get("/Items?Recursive=true&IncludeItemTypes=Movie,Series").await;
+    assert_eq!(names(&all), ["The Office"]);
+    let eps = t.get(&format!("/Items?ParentId={}&Recursive=true&IncludeItemTypes=Episode", g(s.show))).await;
+    assert_eq!(eps["TotalRecordCount"], 6, "episodes inherit the show's rating");
+    assert_eq!(t.call("GET", &format!("/Items/{}", g(s.movie)), None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(t.call("POST", &format!("/Items/{}/PlaybackInfo", g(s.movie)), Some(json!({}))).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(t.call("GET", &format!("/Videos/{}/stream?static=true", g(s.movie)), None).await.status, StatusCode::NOT_FOUND);
+
+    // Library access on a non-admin account hides the other library's view and titles.
+    sqlx::query("UPDATE profiles SET max_rating = NULL").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE users SET permissions = $1").bind(json!({"libraries": [s.movies_lib]})).execute(&pool).await.unwrap();
+    assert_eq!(names(&t.get("/UserViews").await), ["Movies"]);
+    assert_eq!(names(&t.get("/Items?Recursive=true&IncludeItemTypes=Movie,Series").await), ["The Matrix"]);
+    assert_eq!(t.call("GET", &format!("/Items/{}", g(s.episodes[0][0])), None).await.status, StatusCode::NOT_FOUND);
+    t.finish().await;
+}

@@ -193,7 +193,7 @@ fn like_escape(s: &str) -> String {
 }
 
 /// Builds the FROM/WHERE/ORDER pieces. `search_ids` are the ids a search term matched (relevance order).
-pub fn build(q: &ItemsQuery, scope: &Scope, kinds: &[&str], profile: i64, search_ids: Option<&[i64]>) -> Built {
+pub fn build(q: &ItemsQuery, scope: &Scope, kinds: &[&str], profile: i64, search_ids: Option<&[i64]>, limits: &crate::store::Limits) -> Built {
     let mut binds: Vec<Bind> = Vec::new();
     let mut bind = |b: Bind| {
         binds.push(b);
@@ -211,6 +211,7 @@ pub fn build(q: &ItemsQuery, scope: &Scope, kinds: &[&str], profile: i64, search
         Scope::All | Scope::Views | Scope::Empty => {}
     }
     wh.push(format!("({PLAYABLE})"));
+    wh.extend(limits.sql());
 
     if let Some(ids) = search_ids {
         wh.push(format!("t.id = ANY(ARRAY[{}]::bigint[])", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")));
@@ -319,7 +320,8 @@ pub async fn run(pool: &PgPool, profile: i64, q: &ItemsQuery, scope: &Scope, cat
         }
         None => None,
     };
-    let built = build(q, scope, &kinds, profile, search_ids.as_deref());
+    let limits = crate::store::limits_for(pool, profile).await?;
+    let built = build(q, scope, &kinds, profile, search_ids.as_deref(), &limits);
     let limit = q.limit.map(|l| l.min(5000));
     let sql = format!(
         "SELECT t.id {} ORDER BY {} OFFSET {} {}",
@@ -449,7 +451,7 @@ mod tests {
     #[test]
     fn sql_pieces() {
         let it = q("Recursive=true&SortBy=DatePlayed,Random,Bogus&SortOrder=Descending&Filters=IsResumable&Genres=Action&NameStartsWith=A_");
-        let b = build(&it, &Scope::Library(2), &["movie"], 7, None);
+        let b = build(&it, &Scope::Library(2), &["movie"], 7, None, &Default::default());
         assert!(b.from_where.contains("coalesce(t.library_id, p.library_id, g.library_id) = 2"));
         assert!(b.from_where.contains("w.profile_id = 7"));
         assert!(b.from_where.contains("w.position_ms > 0"));
@@ -457,9 +459,9 @@ mod tests {
         assert!(b.order.starts_with("w.last_played DESC NULLS LAST, random() DESC NULLS LAST, t.sort_name"), "{}", b.order);
         assert_eq!(b.binds.len(), 2);
         // Default order inside a season is the episode number.
-        let b = build(&ItemsQuery::default(), &Scope::Season(3), &["episode"], 7, None);
+        let b = build(&ItemsQuery::default(), &Scope::Season(3), &["episode"], 7, None, &Default::default());
         assert!(b.order.starts_with("t.episode_number"));
-        let b = build(&ItemsQuery::default(), &Scope::All, &["movie"], 7, Some(&[4, 2]));
+        let b = build(&ItemsQuery::default(), &Scope::All, &["movie"], 7, Some(&[4, 2]), &Default::default());
         assert!(b.order.starts_with("array_position(ARRAY[4,2]"));
     }
 

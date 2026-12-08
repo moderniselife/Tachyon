@@ -28,13 +28,13 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - 🔨 Every free source: ✅ OMDb (IMDb/RT/Metacritic ratings), ✅ fanart.tv (logos, clearart, banners), ✅ AniList (anime absolute numbering, romaji/English titles); ✅ MusicBrainz/Cover Art Archive and Open Library covers (`[media] online_lookups`); ⬜ TVDB, AniDB/Kitsu, Trakt, Wikidata
 - ✅ Locked fields, NFO import, manual edit: per-title locks that enrichment and re-matching respect; Edit menu on the title page (details with lock icons, fix match, choose or upload artwork, unlock all, split a version, merge into another title); Kodi `.nfo` files win over TMDB and lock what they set; all of it works without a TMDB key
 - ✅ Auto-analysis like Plex/Silo, but in parallel and never blocking Play: ✅ stream probes, ✅ chapters (scrub ticks, chapter menu, skip markers from chapter names), ✅ intro/credits fingerprints, ✅ trickplay thumbnails, ✅ loudness (EBU R128 from sampled windows; web player turns loud titles down, `loudness_per_hour`)
-- ⬜ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ✅ remembered preferred edition per profile, confidence-scored matching with a review queue, mis-filed detection (episodes in Movies, anime in Shows, samples/extras), split/merge shows, auto-fix of renamed or re-released files
+- ✅ Organisation better than Plex and Silo: ✅ version merging with quality-aware picking, ✅ edition detection (Director's Cut, IMAX, Extended), ✅ duplicate reports (admin page, read-only); ✅ remembered preferred edition per profile, ✅ confidence-scored matching with a review queue, ✅ mis-filed detection (AI review scan; stray helper files skipped), ✅ split/merge, ✅ renamed or re-released files re-attach to their title by name (a new copy becomes a version)
 - ✅ Bring your own LLM (Anthropic, OpenAI, or any OpenAI/Anthropic-compatible endpoint): resolves ambiguous releases and mis-filed items, explains every change, all changes reviewable and undoable
 
 ## Phase 3 — Streaming and transcoding 🔨
 - ✅ Direct play → remux (HLS/fMP4) → audio-only transcode → video transcode, per client profile
 - ✅ ffmpeg HLS with NVENC/VAAPI/QSV, HDR→SDR tone-mapping, audio downmix; seek restarts at the segment (hardware paths untested on a GPU)
-- ✅ Subtitles: embedded → WebVTT, sidecar SRT/ASS, image-subtitle burn-in, OpenSubtitles search and download (server and web UI done; ⬜ native apps)
+- ✅ Subtitles: embedded → WebVTT, sidecar SRT/ASS, image-subtitle burn-in, OpenSubtitles search and download (server, web and native apps)
 - ✅ AI subtitles: live transcription for anything without subtitles (OpenAI-compatible speech-to-text such as Whisper, or local whisper.cpp), cached once made
 - ✅ AI translation of any subtitle track into the viewer's language through the configured LLM
 - ✅ Priority indexer: on-play, next-up episodes, new arrivals, then everything while idle
@@ -67,9 +67,9 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 ## Phase 7 — Native apps ✅/🔨
 - ✅ Android phone + Android TV (Kotlin, Compose, Media3): HLS with capability profile, skip intro/credits, trickplay, profile PINs, watchlist/collections/playlists, Live TV guide and DVR, music with background playback, photos, audiobooks; ⬜ tested on devices
 - ✅ iOS, iPadOS and tvOS (SwiftUI, AVPlayer), green on GitHub macOS runners; ⬜ tested on devices, signing
-- ⬜ Offline downloads and native-app casting; ✅ Chromecast and AirPlay in the web app (Chromecast untested on real devices)
+- ✅ Chromecast (web, Android phone) and AirPlay (web, iOS); untested on real devices; ⬜ offline downloads
 
-## Phase 8 — Music, photos and books 🟨
+## Phase 8 — Music, photos and books ✅
 - ✅ Music: tags, artists/albums/tracks, play queue, gapless playback, ReplayGain, AAC/Opus transcode fallback
 - ✅ Lyrics: embedded/sidecar LRC and LRCLIB, time-synced view in the web player (tap a line to seek); music in global search
 - ✅ Music playlists (create from albums or tracks, reorder, play/shuffle through the queue) and lyrics in the player

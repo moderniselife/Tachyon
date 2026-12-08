@@ -1,0 +1,141 @@
+//! File events in (`POST /api/v1/events`) and the scheduled re-sync of every source.
+//!
+//! SchroDrive posts `{events: [{event: "added"|"changed"|"removed", path, size?, source?}]}`.
+//! Paths may be relative to a source (with `source`) or absolute local paths, which are
+//! mapped to a source by the `path_map` config. Callers are trusted on loopback, otherwise
+//! they must send `X-Tachyon-Key: <ingest_key>`.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::post;
+use axum::{Json, Router};
+use serde::Deserialize;
+use tachyon_ingest::{FileEvent, FileEventKind, Ingester};
+use tachyon_source::SourceConfig;
+
+use crate::indexer::{Indexer, Priority};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PathMap {
+    /// Absolute local prefix, e.g. "/home/joseph/schrodrive/realdebrid/".
+    pub prefix: String,
+    pub source: String,
+}
+
+#[derive(Clone)]
+pub struct Events {
+    pub ingester: Arc<Ingester>,
+    pub indexer: Arc<Indexer>,
+    pub key: Option<String>,
+    pub map: Arc<Vec<PathMap>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Body {
+    Wrapped { events: Vec<FileEvent> },
+    List(Vec<FileEvent>),
+}
+
+/// Map an absolute local path to (source, relative path) by the longest matching prefix.
+pub fn map_path(map: &[PathMap], path: &str) -> Option<(String, String)> {
+    map.iter()
+        .filter(|m| path.starts_with(m.prefix.trim_end_matches('/')) && path[m.prefix.trim_end_matches('/').len()..].starts_with('/'))
+        .max_by_key(|m| m.prefix.len())
+        .map(|m| (m.source.clone(), path[m.prefix.trim_end_matches('/').len()..].trim_start_matches('/').to_string()))
+}
+
+async fn post_events(
+    State(ev): State<Events>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Body>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let trusted = peer.ip().is_loopback()
+        || ev.key.as_deref().is_some_and(|k| headers.get("x-tachyon-key").and_then(|v| v.to_str().ok()) == Some(k));
+    if !trusted {
+        return Err((StatusCode::UNAUTHORIZED, "X-Tachyon-Key required".into()));
+    }
+    let raw = match body {
+        Body::Wrapped { events } | Body::List(events) => events,
+    };
+    let mut events = Vec::with_capacity(raw.len());
+    let mut unmapped = 0;
+    for mut e in raw {
+        if e.source.is_empty() {
+            match map_path(&ev.map, &e.path) {
+                Some((s, p)) => {
+                    e.source = s;
+                    e.path = p;
+                }
+                None => {
+                    unmapped += 1;
+                    continue;
+                }
+            }
+        }
+        events.push(e);
+    }
+    let added: Vec<(String, String)> =
+        events.iter().filter(|e| e.kind != FileEventKind::Removed).map(|e| (e.source.clone(), e.path.clone())).collect();
+    let stats = ev.ingester.ingest_events(events).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // New files are likely to be watched soon: index them ahead of the back catalogue.
+    for (source, path) in added {
+        let id: Option<i64> = sqlx::query_scalar(
+            "SELECT f.id FROM files f JOIN sources s ON s.id = f.source_id WHERE s.name = $1 AND f.path = $2 AND f.state = 'available'",
+        )
+        .bind(&source)
+        .bind(&path)
+        .fetch_optional(ev.ingester.catalog().pool())
+        .await
+        .ok()
+        .flatten();
+        if let Some(id) = id {
+            ev.indexer.push(Priority::New, id, &source, &path);
+        }
+    }
+    Ok(Json(serde_json::json!({ "stats": format!("{stats:?}"), "unmapped": unmapped })))
+}
+
+pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
+    Router::new().route("/api/v1/events", post(post_events)).with_state(ev)
+}
+
+/// Walk every source on a schedule to catch anything no event told us about.
+pub fn spawn_reconcile(ingester: Arc<Ingester>, sources: Vec<SourceConfig>, every: Duration) {
+    tokio::spawn(async move {
+        // let the server settle before the first walk
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        loop {
+            for s in &sources {
+                let t = std::time::Instant::now();
+                match ingester.sync_source(s).await {
+                    Ok(st) => tracing::info!(source = %s.name, secs = t.elapsed().as_secs(), "reconciled: {st:?}"),
+                    Err(e) => tracing::warn!(source = %s.name, "reconcile failed: {e}"),
+                }
+            }
+            tokio::time::sleep(every).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_longest_prefix() {
+        let map = vec![
+            PathMap { prefix: "/home/joseph/schrodrive".into(), source: "mounts".into() },
+            PathMap { prefix: "/home/joseph/schrodrive/realdebrid/".into(), source: "rd".into() },
+        ];
+        assert_eq!(map_path(&map, "/home/joseph/schrodrive/realdebrid/movies/A (2020)/a.mkv"), Some(("rd".into(), "movies/A (2020)/a.mkv".into())));
+        assert_eq!(map_path(&map, "/home/joseph/schrodrive/torbox/x.mkv"), Some(("mounts".into(), "torbox/x.mkv".into())));
+        assert_eq!(map_path(&map, "/home/joseph/schrodrivex/a.mkv"), None, "whole segments only");
+        assert_eq!(map_path(&map, "/elsewhere/a.mkv"), None);
+    }
+}

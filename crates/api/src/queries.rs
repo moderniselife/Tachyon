@@ -714,6 +714,23 @@ impl Q<'_> {
         .await?)
     }
 
+    /// Up to `n` playable episodes after `id` in watch order.
+    pub async fn following_n(&self, id: TitleId, n: i64) -> Result<Vec<i64>, ApiError> {
+        Ok(sqlx::query_scalar(
+            "WITH me AS (SELECT se.parent_id AS show, se.season_number AS s, e.episode_number AS n
+                         FROM titles e JOIN titles se ON se.id = e.parent_id WHERE e.id = $1 AND e.kind = 'episode')
+             SELECT e.id FROM me, titles se JOIN titles e ON e.parent_id = se.id
+             WHERE se.parent_id = me.show AND se.season_number > 0
+               AND (se.season_number, e.episode_number) > (me.s, me.n)
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+             ORDER BY se.season_number, e.episode_number LIMIT $2",
+        )
+        .bind(id.0)
+        .bind(n)
+        .fetch_all(self.pool)
+        .await?)
+    }
+
     pub async fn play_session(&self, target: TitleId, profile: ProfileId, token: &str, session_id: &str) -> Result<PlaySession, ApiError> {
         let best = self.best_files(&[target.0]).await?;
         let file = best.get(&target.0).ok_or_else(|| ApiError::not_found("no available file"))?;

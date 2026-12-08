@@ -8,6 +8,8 @@
 
 mod api;
 mod catalog_cli;
+mod events;
+mod indexer;
 mod readahead;
 
 use axum::{
@@ -70,6 +72,26 @@ struct Config {
     /// The built web app (`web/dist`), served at `/` with SPA fallback.
     #[serde(default)]
     web_dir: Option<PathBuf>,
+    /// Shared secret for `POST /api/v1/events` from other machines (loopback needs none).
+    #[serde(default)]
+    ingest_key: Option<String>,
+    /// Absolute local path prefixes and the source each maps to, for path-only events.
+    #[serde(default)]
+    path_map: Vec<events::PathMap>,
+    /// Open indexes built at once by the priority indexer (0 = off).
+    #[serde(default = "default_index_workers")]
+    index_workers: usize,
+    /// Hours between full re-syncs of every source (0 = off).
+    #[serde(default = "default_reconcile_hours")]
+    reconcile_hours: f64,
+}
+
+fn default_index_workers() -> usize {
+    4
+}
+
+fn default_reconcile_hours() -> f64 {
+    12.0
 }
 
 fn default_token_days() -> i64 {
@@ -634,6 +656,25 @@ async fn main() -> anyhow::Result<()> {
                 let hooks = api::Hooks::new(app.cache.clone());
                 let _ = app.hooks.set(hooks.clone());
                 hooks.spawn_indexed_counter(catalog.clone());
+                let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), cfg.index_workers);
+                if cfg.index_workers > 0 {
+                    indexer.start();
+                }
+                hooks.set_indexer(indexer.clone());
+                catalog_cli::register_sources(&catalog, &cfg.sources).await?;
+                let ingester = Arc::new(tachyon_ingest::Ingester::new(catalog.clone()));
+                ingester.refresh_libraries().await?;
+                if cfg.reconcile_hours > 0.0 {
+                    events::spawn_reconcile(ingester.clone(), cfg.sources.clone(), Duration::from_secs_f64(cfg.reconcile_hours * 3600.0));
+                }
+                extra = extra.merge(events::routes(events::Events {
+                    ingester,
+                    indexer: indexer.clone(),
+                    key: cfg.ingest_key.clone(),
+                    map: Arc::new(cfg.path_map.clone()),
+                }));
+                let ix = indexer.clone();
+                extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
                 extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone()));
                 tracing::info!("client API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });

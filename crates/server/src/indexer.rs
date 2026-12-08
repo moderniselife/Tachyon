@@ -1,0 +1,347 @@
+//! Priority indexer: builds open indexes in the order people are likely to press Play.
+//!
+//! 1. Next up: the next episodes of every show someone is watching, and what follows a play.
+//! 2. New arrivals: files ingested in the last two weeks.
+//! 3. Everything else, newest first, only while nobody is streaming.
+//!
+//! Every built index is recorded in `index_entries`, so "what is left" is one query.
+
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tachyon_catalog::{Catalog, FileId, IndexKind};
+use tachyon_index_cache::IndexCache;
+use tokio::sync::Notify;
+
+use crate::App;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub enum Priority {
+    Background = 0,
+    New = 1,
+    NextUp = 2,
+    Now = 3,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Job {
+    prio: Priority,
+    seq: std::cmp::Reverse<u64>,
+    file: i64,
+    source: String,
+    path: String,
+}
+
+impl Ord for Job {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        (self.prio, self.seq).cmp(&(o.prio, o.seq))
+    }
+}
+impl PartialOrd for Job {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+#[derive(Default)]
+struct Queue {
+    heap: BinaryHeap<Job>,
+    queued: HashMap<i64, Priority>,
+    running: HashSet<i64>,
+    /// Files that failed recently: not retried for a day.
+    failed: HashMap<i64, Instant>,
+}
+
+pub struct Indexer {
+    app: Arc<App>,
+    catalog: Catalog,
+    workers: usize,
+    q: Mutex<Queue>,
+    notify: Notify,
+    seq: AtomicU64,
+    built: AtomicU64,
+    failures: AtomicU64,
+    started: Instant,
+}
+
+#[derive(serde::Serialize)]
+pub struct IndexerStats {
+    pub queued: usize,
+    pub queued_by_priority: HashMap<String, usize>,
+    pub running: usize,
+    pub built: u64,
+    pub failed: u64,
+    pub per_minute: f64,
+}
+
+impl Indexer {
+    pub fn new(app: Arc<App>, catalog: Catalog, workers: usize) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            catalog,
+            workers: workers.max(1),
+            q: Mutex::new(Queue::default()),
+            notify: Notify::new(),
+            seq: AtomicU64::new(0),
+            built: AtomicU64::new(0),
+            failures: AtomicU64::new(0),
+            started: Instant::now(),
+        })
+    }
+
+    /// Queue a file. A higher priority replaces a queued lower one.
+    pub fn push(&self, prio: Priority, file: i64, source: &str, path: &str) {
+        let mut q = self.q.lock().unwrap();
+        if q.running.contains(&file) || q.failed.get(&file).is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)) {
+            return;
+        }
+        if q.queued.get(&file).is_some_and(|p| *p >= prio) {
+            return;
+        }
+        q.queued.insert(file, prio);
+        let seq = std::cmp::Reverse(self.seq.fetch_add(1, Relaxed));
+        q.heap.push(Job { prio, seq, file, source: source.into(), path: path.into() });
+        drop(q);
+        self.notify.notify_one();
+    }
+
+    pub fn stats(&self) -> IndexerStats {
+        let q = self.q.lock().unwrap();
+        let mut by = HashMap::new();
+        for p in q.queued.values() {
+            *by.entry(format!("{p:?}")).or_insert(0) += 1;
+        }
+        let mins = self.started.elapsed().as_secs_f64() / 60.0;
+        IndexerStats {
+            queued: q.queued.len(),
+            queued_by_priority: by,
+            running: q.running.len(),
+            built: self.built.load(Relaxed),
+            failed: self.failures.load(Relaxed),
+            per_minute: self.built.load(Relaxed) as f64 / mins.max(1.0 / 60.0),
+        }
+    }
+
+    /// Whether anyone streamed in the last two minutes.
+    fn busy(&self) -> bool {
+        self.app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+    }
+
+    fn pop(&self) -> Option<Job> {
+        let mut q = self.q.lock().unwrap();
+        while let Some(job) = q.heap.pop() {
+            // stale entry (re-queued at a higher priority, or already done)
+            if q.queued.get(&job.file) != Some(&job.prio) {
+                continue;
+            }
+            q.queued.remove(&job.file);
+            q.running.insert(job.file);
+            return Some(job);
+        }
+        None
+    }
+
+    fn peek_prio(&self) -> Option<Priority> {
+        self.q.lock().unwrap().heap.peek().map(|j| j.prio)
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        for _ in 0..self.workers {
+            let me = self.clone();
+            tokio::spawn(async move { me.worker().await });
+        }
+        let me = self.clone();
+        tokio::spawn(async move { me.feeder().await });
+    }
+
+    async fn worker(self: Arc<Self>) {
+        loop {
+            // Background work waits while someone is streaming.
+            if self.peek_prio() == Some(Priority::Background) && self.busy() {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                continue;
+            }
+            let Some(job) = self.pop() else {
+                let _ = tokio::time::timeout(Duration::from_secs(30), self.notify.notified()).await;
+                continue;
+            };
+            self.run(&job).await;
+            self.q.lock().unwrap().running.remove(&job.file);
+        }
+    }
+
+    async fn run(&self, job: &Job) {
+        let key = IndexCache::key(&job.source, &job.path);
+        if self.app.cache.contains(&job.source, &job.path).await {
+            let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;
+            return;
+        }
+        match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, None)).await {
+            Ok(Ok(r)) => {
+                self.built.fetch_add(1, Relaxed);
+                let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, r.index_bytes as i64, &key).await;
+                if r.start_chunk_bytes > 0 {
+                    let _ = self
+                        .catalog
+                        .record_index_entry(FileId(job.file), IndexKind::StartChunk, r.start_chunk_bytes as i64, &key)
+                        .await;
+                }
+                tracing::debug!(prio = ?job.prio, path = %job.path, ms = r.ms, "indexed");
+            }
+            Ok(Err(e)) => self.fail(job, &e.to_string()),
+            Err(_) => self.fail(job, "timed out"),
+        }
+    }
+
+    fn fail(&self, job: &Job, why: &str) {
+        self.failures.fetch_add(1, Relaxed);
+        tracing::warn!(prio = ?job.prio, source = %job.source, path = %job.path, "index failed: {why}");
+        self.q.lock().unwrap().failed.insert(job.file, Instant::now());
+    }
+
+    async fn feeder(self: Arc<Self>) {
+        if let Err(e) = self.backfill_entries().await {
+            tracing::warn!("index entry backfill: {e}");
+        }
+        loop {
+            if let Err(e) = self.feed().await {
+                tracing::warn!("indexer feed: {e}");
+            }
+            tokio::time::sleep(Duration::from_secs(300)).await;
+        }
+    }
+
+    /// Record index entries that exist on disk but not in the catalog (indexes built by
+    /// `index-all` or before the catalog existed).
+    async fn backfill_entries(&self) -> anyhow::Result<()> {
+        let rows: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
+             WHERE f.state = 'available'
+               AND NOT EXISTS (SELECT 1 FROM index_entries e WHERE e.file_id = f.id AND e.kind = 'open_index')",
+        )
+        .fetch_all(self.catalog.pool())
+        .await?;
+        let cache = self.app.cache.clone();
+        let found: Vec<(i64, String)> = tokio::task::spawn_blocking(move || {
+            rows.into_iter()
+                .filter(|(_, s, p)| cache.contains_sync(s, p))
+                .map(|(id, s, p)| (id, IndexCache::key(&s, &p)))
+                .collect()
+        })
+        .await?;
+        for chunk in found.chunks(1000) {
+            let ids: Vec<i64> = chunk.iter().map(|c| c.0).collect();
+            let keys: Vec<String> = chunk.iter().map(|c| c.1.clone()).collect();
+            sqlx::query(
+                "INSERT INTO index_entries (file_id, kind, bytes, location)
+                 SELECT id, 'open_index', 0, key FROM unnest($1::bigint[], $2::text[]) AS u(id, key)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&ids)
+            .bind(&keys)
+            .execute(self.catalog.pool())
+            .await?;
+        }
+        tracing::info!(files = found.len(), "recorded existing open indexes");
+        Ok(())
+    }
+
+    async fn feed(&self) -> anyhow::Result<()> {
+        // 1. Next up: for every show with activity in the last 60 days, the best file of the
+        //    next three unwatched episodes after the latest one watched.
+        let next: Vec<(i64, String, String)> = sqlx::query_as(
+            "WITH active AS (
+                 SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show,
+                        se.season_number AS s, e.episode_number AS n
+                 FROM watch_state w JOIN titles e ON e.id = w.title_id AND e.kind = 'episode'
+                 JOIN titles se ON se.id = e.parent_id
+                 WHERE w.last_played > now() - interval '60 days'
+                 ORDER BY w.profile_id, se.parent_id, w.last_played DESC
+             ), upcoming AS (
+                 SELECT e2.id, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
+                 FROM active a JOIN titles se2 ON se2.parent_id = a.show AND se2.season_number > 0
+                 JOIN titles e2 ON e2.parent_id = se2.id
+                 WHERE (se2.season_number, e2.episode_number) >= (a.s, a.n)
+             )
+             SELECT DISTINCT ON (f.title_id) f.id, s.name, f.path
+             FROM upcoming u JOIN files f ON f.title_id = u.id AND f.state = 'available'
+             JOIN sources s ON s.id = f.source_id
+             WHERE u.rn <= 4
+               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+             ORDER BY f.title_id, f.size DESC",
+        )
+        .fetch_all(self.catalog.pool())
+        .await?;
+        for (id, s, p) in &next {
+            self.push(Priority::NextUp, *id, s, p);
+        }
+        // 2. New arrivals.
+        let new: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
+             WHERE f.state = 'available' AND f.added_at > now() - interval '14 days'
+               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+             ORDER BY f.added_at DESC LIMIT 2000",
+        )
+        .fetch_all(self.catalog.pool())
+        .await?;
+        for (id, s, p) in &new {
+            self.push(Priority::New, *id, s, p);
+        }
+        // 3. Keep the background queue topped up: newest titles first, one file per title.
+        let backlog = self.q.lock().unwrap().queued.len();
+        if backlog < self.workers * 50 {
+            let rest: Vec<(i64, String, String)> = sqlx::query_as(
+                "SELECT DISTINCT ON (t.added_at, t.id) f.id, s.name, f.path
+                 FROM titles t JOIN files f ON f.title_id = t.id AND f.state = 'available'
+                 JOIN sources s ON s.id = f.source_id
+                 WHERE t.kind IN ('movie', 'episode')
+                   AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+                 ORDER BY t.added_at DESC, t.id DESC, f.size DESC LIMIT 1000",
+            )
+            .fetch_all(self.catalog.pool())
+            .await?;
+            for (id, s, p) in &rest {
+                self.push(Priority::Background, *id, s, p);
+            }
+        }
+        tracing::info!(next_up = next.len(), new = new.len(), stats = ?serde_json::to_string(&self.stats()).ok(), "indexer fed");
+        Ok(())
+    }
+
+    /// Queue the files of titles someone is about to watch.
+    pub async fn want_titles(&self, titles: &[i64], prio: Priority) {
+        let rows: Result<Vec<(i64, String, String)>, _> = sqlx::query_as(
+            "SELECT DISTINCT ON (f.title_id) f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
+             WHERE f.title_id = ANY($1) AND f.state = 'available'
+               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+             ORDER BY f.title_id, f.size DESC",
+        )
+        .bind(titles)
+        .fetch_all(self.catalog.pool())
+        .await;
+        if let Ok(rows) = rows {
+            for (id, s, p) in rows {
+                self.push(prio, id, &s, &p);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_order() {
+        let mut h = BinaryHeap::new();
+        let j = |prio, seq, file| Job { prio, seq: std::cmp::Reverse(seq), file, source: String::new(), path: String::new() };
+        h.push(j(Priority::Background, 0, 1));
+        h.push(j(Priority::NextUp, 2, 2));
+        h.push(j(Priority::NextUp, 1, 3));
+        h.push(j(Priority::Now, 3, 4));
+        let order: Vec<i64> = std::iter::from_fn(|| h.pop().map(|j| j.file)).collect();
+        assert_eq!(order, [4, 3, 2, 1], "priority first, then first in");
+    }
+}

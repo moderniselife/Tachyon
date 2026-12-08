@@ -19,13 +19,18 @@ use tower_http::services::{ServeDir, ServeFile};
 
 pub struct Hooks {
     cache: IndexCache,
+    indexer: std::sync::OnceLock<Arc<crate::indexer::Indexer>>,
     indexed: Mutex<Option<(u64, u64)>>,
     starts: Mutex<VecDeque<u64>>,
 }
 
 impl Hooks {
     pub fn new(cache: IndexCache) -> Arc<Self> {
-        Arc::new(Self { cache, indexed: Mutex::new(None), starts: Mutex::new(VecDeque::new()) })
+        Arc::new(Self { cache, indexer: std::sync::OnceLock::new(), indexed: Mutex::new(None), starts: Mutex::new(VecDeque::new()) })
+    }
+
+    pub fn set_indexer(&self, ix: Arc<crate::indexer::Indexer>) {
+        let _ = self.indexer.set(ix);
     }
 
     /// Time from request to first byte of a stream opened at offset 0.
@@ -37,26 +42,21 @@ impl Hooks {
         s.push_back(ms);
     }
 
-    /// Recount indexed files and their media bytes from the catalog every 15 minutes.
+    /// Recount indexed files and their media bytes from the catalog every 5 minutes.
     pub fn spawn_indexed_counter(self: &Arc<Self>, catalog: Catalog) {
         let me = self.clone();
         tokio::spawn(async move {
             loop {
-                let rows: Result<Vec<(String, String, i64)>, _> = sqlx::query_as(
-                    "SELECT s.name, f.path, f.size FROM files f JOIN sources s ON s.id = f.source_id WHERE f.state = 'available'",
+                let row: Result<(i64, i64), _> = sqlx::query_as(
+                    "SELECT count(*), coalesce(sum(f.size), 0)::bigint FROM index_entries e
+                     JOIN files f ON f.id = e.file_id WHERE e.kind = 'open_index' AND f.state = 'available'",
                 )
-                .fetch_all(catalog.pool())
+                .fetch_one(catalog.pool())
                 .await;
-                if let Ok(rows) = rows {
-                    let cache = me.cache.clone();
-                    let counted = tokio::task::spawn_blocking(move || {
-                        rows.iter().filter(|(s, p, _)| cache.contains_sync(s, p)).fold((0u64, 0u64), |(n, b), r| (n + 1, b + r.2 as u64))
-                    })
-                    .await
-                    .ok();
-                    *me.indexed.lock().unwrap() = counted;
+                if let Ok((n, b)) = row {
+                    *me.indexed.lock().unwrap() = Some((n as u64, b as u64));
                 }
-                tokio::time::sleep(Duration::from_secs(900)).await;
+                tokio::time::sleep(Duration::from_secs(300)).await;
             }
         });
     }
@@ -69,6 +69,15 @@ impl MediaHooks for Hooks {
 
     fn indexed(&self) -> Option<(u64, u64)> {
         *self.indexed.lock().unwrap()
+    }
+
+    fn on_play(&self, title: i64, upcoming: Vec<i64>) {
+        if let Some(ix) = self.indexer.get().cloned() {
+            tokio::spawn(async move {
+                ix.want_titles(&[title], crate::indexer::Priority::Now).await;
+                ix.want_titles(&upcoming, crate::indexer::Priority::Now).await;
+            });
+        }
     }
 
     fn median_start_ms(&self) -> Option<u64> {

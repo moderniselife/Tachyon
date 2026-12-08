@@ -45,6 +45,10 @@ pub trait MediaHooks: Send + Sync + 'static {
     fn median_start_ms(&self) -> Option<u64> {
         None
     }
+
+    /// Playback of `title` started; `upcoming` are the titles likely to be played next
+    /// (the following episodes), so their files can be made ready.
+    fn on_play(&self, _title: i64, _upcoming: Vec<i64>) {}
 }
 
 /// An open playback session.
@@ -268,6 +272,8 @@ async fn play(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) 
     let target = state.q().playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());
     let play = state.q().play_session(target, a.profile, &a.token, &session_id).await?;
+    let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
+    state.hooks.on_play(target.0, upcoming);
     let mut sessions = state.sessions.lock().expect("sessions lock");
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
     sessions.insert(

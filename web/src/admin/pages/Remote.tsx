@@ -12,7 +12,7 @@ function Addresses({ info }: { info: RemoteInfo }) {
   const copy = useCopy();
   const toast = useToast();
   const row = (label: string, url: string | null, hint?: string) => (
-    <div>
+    <div key={`${label}-${url ?? ''}`}>
       <dt>{label}</dt>
       <dd>
         {url ? (
@@ -29,7 +29,7 @@ function Addresses({ info }: { info: RemoteInfo }) {
   return (
     <Card title="Addresses">
       <dl className="ad-kv">
-        {info.lanUrls.map((u, i) => row(i === 0 ? 'On your network' : 'This machine', u))}
+        {info.lanUrls.map((u) => row(/\/\/(localhost|127\.|\[::1\])/.test(u) ? 'This machine' : 'On your network', u))}
         {row('Public', info.publicUrl, 'Not set. Enter it below once the server is reachable from outside.')}
         <div>
           <dt>Trusted proxies</dt>

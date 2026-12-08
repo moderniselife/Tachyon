@@ -97,10 +97,10 @@ export default function Search() {
       {ask && smart.data?.fallback && <p className="search-note" role="status">Could not interpret that, so this is a plain title search instead.</p>}
       {!has && <p className="empty">{ask ? 'Describe what you are in the mood for and press Enter.' : 'Type to search every library.'}</p>}
       {has && q.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}
-      <div className="grid" aria-busy={q.isFetching}>
+      {(items.length > 0 || (has && !q.data && !q.isError)) && <div className="grid" aria-busy={q.isFetching}>
         {has && !q.data && !q.isError && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}
         {items.map((t) => <PosterCard key={t.id} item={t} caption />)}
-      </div>
+      </div>}
       {has && !ask && music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="Music · " /></div>}
       {has && q.data && items.length === 0 && musicCount === 0 && <p className="empty">No matches.</p>}
       {has && !ask && q.data && reqs?.canRequest && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}

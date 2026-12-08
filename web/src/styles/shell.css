@@ -33,6 +33,8 @@
 .searchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); color: var(--muted); }
 .searchbox input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--text); font-size: 15px; height: 100%; }
 .searchbox input::placeholder { color: var(--dim); }
+/* The box shows the focus ring (focus-within); a second one on the input looked like a double border. */
+.searchbox input:focus-visible { box-shadow: none; }
 .searchbox input::-webkit-search-cancel-button { display: none; }
 .d-main > main, .shell-tv > main { padding: 24px var(--gutter) 56px; min-width: 0; }
 main:focus { outline: none; }

@@ -241,7 +241,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     r.fallback(move |req: Request| {
         let spa = spa.clone();
         async move {
-            if tachyon_jellyfin_server::is_jellyfin_path(req.uri().path()) {
+            // (The layer above only sees matched routes; this catches the unmatched ones.)
+            if tachyon_jellyfin_server::is_jellyfin_path(req.uri().path()) && !(spa.is_some() && is_web_page(&req)) {
                 return tachyon_jellyfin_server::error::JfError::not_found("no such route").into_response();
             }
             match spa {

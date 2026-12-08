@@ -29,13 +29,26 @@ fn title_of(id: &str) -> JfResult<i64> {
     ids::parse_title(id).ok_or_else(|| JfError::not_found("no such item"))
 }
 
-pub async fn playback_info(State(st): State<JfState>, a: Auth, Path(id): Path<String>, p: Params, body: Bytes) -> JfResult<Json<PlaybackInfoResponse>> {
+pub async fn playback_info(
+    State(st): State<JfState>,
+    a: Auth,
+    Path(id): Path<String>,
+    p: Params,
+    peer: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> JfResult<Json<PlaybackInfoResponse>> {
     let title = title_of(&id)?;
     let profile = profile_for(&st, &a, p.get("userid")).await?;
     if store::item_by_id(st.pool(), profile, title).await?.is_none() {
         return Err(JfError::not_found("no such item"));
     }
-    let dto_in: PlaybackInfoDto = lenient_json(&body).unwrap_or_default();
+    let mut dto_in: PlaybackInfoDto = lenient_json(&body).unwrap_or_default();
+    // Clients outside the local network get the remote bitrate cap, as in Tachyon's own API.
+    if let Some(cap_kbps) = remote_cap_kbps(&st, peer.map(|c| c.0.ip()), &headers).await {
+        let asked = dto_in.max_streaming_bitrate.or_else(|| p.get("maxstreamingbitrate").and_then(|v| v.parse().ok()));
+        dto_in.max_streaming_bitrate = Some(capped_bps(asked, cap_kbps));
+    }
     let kind = store::title_kind(st.pool(), title).await?.ok_or_else(|| JfError::not_found("no such item"))?;
     if !matches!(kind.as_str(), "movie" | "episode") {
         return Err(JfError::not_found("item is not playable"));
@@ -71,6 +84,25 @@ pub async fn playback_info(State(st): State<JfState>, a: Auth, Path(id): Path<St
     let upcoming = store::following_n(st.pool(), title, 3).await.unwrap_or_default();
     st.hooks.on_play(title, upcoming);
     Ok(Json(PlaybackInfoResponse { media_sources, play_session_id: Some(play_session_id), error_code: None }))
+}
+
+/// The client's own limit (bits/s) lowered to the remote cap (kbps).
+fn capped_bps(asked: Option<i32>, cap_kbps: u32) -> i32 {
+    let cap_bps = (cap_kbps as i64 * 1000).min(i32::MAX as i64) as i32;
+    asked.filter(|a| *a > 0).map_or(cap_bps, |a| a.min(cap_bps))
+}
+
+/// The remote bitrate cap (kbps) when the caller is outside the local network and a cap is set.
+async fn remote_cap_kbps(st: &JfState, peer: Option<std::net::IpAddr>, headers: &HeaderMap) -> Option<u32> {
+    let header = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
+    let ip = tachyon_api::remote::client_ip(peer, header("x-forwarded-for"), header("x-real-ip"), &st.remote.trusted_proxies)?;
+    if tachyon_api::remote::is_lan(&ip) {
+        return None;
+    }
+    let saved: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'remote_max_bitrate_kbps'").fetch_optional(st.pool()).await.ok().flatten();
+    let cap = saved.and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(st.remote.remote_max_bitrate_kbps);
+    (cap > 0).then_some(cap)
 }
 
 /// The client's direct-play abilities, from its Jellyfin device profile.
@@ -395,6 +427,14 @@ mod tests {
         assert_eq!(parse_report(&Value::Null, &q).unwrap().position_ticks, Some(99));
         assert!(parse_report(&json!({"ItemId": "garbage"}), &Params::default()).is_none());
         assert!(parse_report(&json!({"ItemId": ids::library(1).to_string()}), &Params::default()).is_none());
+    }
+
+    #[test]
+    fn remote_cap_lowers_the_client_limit() {
+        assert_eq!(capped_bps(None, 4000), 4_000_000);
+        assert_eq!(capped_bps(Some(120_000_000), 4000), 4_000_000);
+        assert_eq!(capped_bps(Some(2_000_000), 4000), 2_000_000);
+        assert_eq!(capped_bps(Some(0), 4000), 4_000_000);
     }
 
     #[test]

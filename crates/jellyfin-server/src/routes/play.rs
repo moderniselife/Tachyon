@@ -54,7 +54,8 @@ pub async fn playback_info(
         return Err(JfError::not_found("item is not playable"));
     }
     let play_session_id = hex::encode(rand::random::<[u8; 12]>());
-    let files = store::files_for(st.pool(), &[title]).await?.remove(&title).unwrap_or_default();
+    let mut files = store::files_for(st.pool(), &[title]).await?.remove(&title).unwrap_or_default();
+    store::healthy_first(&mut files, |s| st.hooks.source_down(s));
     if files.is_empty() {
         return Ok(Json(PlaybackInfoResponse { media_sources: Vec::new(), play_session_id: Some(play_session_id), error_code: Some(PlaybackErrorCode::NoCompatibleStream) }));
     }
@@ -262,7 +263,8 @@ async fn stream_item(st: &JfState, a: &Auth, method: Method, headers: &HeaderMap
     if store::item_by_id(st.pool(), a.profile, title).await?.is_none() {
         return Err(JfError::not_found("no such item"));
     }
-    let files = store::files_for(st.pool(), &[title]).await?.remove(&title).unwrap_or_default();
+    let mut files = store::files_for(st.pool(), &[title]).await?.remove(&title).unwrap_or_default();
+    store::healthy_first(&mut files, |s| st.hooks.source_down(s));
     let idx = source.and_then(|s| select_index(&files, title, s)).unwrap_or(0);
     let Some(file) = files.get(idx) else { return Err(JfError::not_found("no available file")) };
     proxy(st, a, method, headers, file).await

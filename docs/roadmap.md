@@ -46,7 +46,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 - ✅ Link cache in Tachyon: HTTP sources that redirect file reads (SchroDrive's bridge, debrid WebDAVs) are read straight from the CDN link for `link_cache_secs` (default 30 min), falling back to the source when a link fails; no SchroDrive change needed since its bridge already answers with 302s
 - ✅ Per-source connection budgets, source-wide 429/503 back-off honouring Retry-After, bytes-per-day counter; ⬜ pooled accounts
 - ✅ Circuit breakers, live health (TTFB p50/p95, error rate) stored every minute and used to pick copies
-- ✅ Failover to an identical copy (same title and size) on another source when a source fails; web player switches to another release of the same title at the same position when a stream dies (same edition first); ⬜ the same in native apps and server-side for Jellyfin clients
+- ✅ Failover to an identical copy (same title and size) on another source when a source fails; web player switches to another release of the same title at the same position when a stream dies (same edition first); ✅ server-side for every client (native apps, Jellyfin clients such as Infuse, web): direct-play and static streams continue from an identical copy mid-body or answer 503 with Retry-After, HLS sessions switch input (identical copy, else another version of the same edition, re-encoded from the current segment) and record the switch in Now Playing
 - ⬜ Compatibility matrix: Jellyfin Web, Infuse, Swiftfin, Findroid, Jellyfin Android TV, Moonfin
 
 ## Phase 5 — Jellyfin compatibility and Plex parity 🔨

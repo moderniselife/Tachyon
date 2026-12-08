@@ -477,6 +477,51 @@ process is producing it (so seeking is a restart, not a download), and the proce
 ffmpeg reads the file from the server's own `http://127.0.0.1:<port>/stream/...`, so every read uses the
 read-ahead and open-index cache, and loopback needs no token.
 
+### When a source dies mid-stream
+
+Every client is covered server-side, so the Tachyon apps, the web player and Jellyfin clients (Infuse and
+others) keep playing without doing anything.
+
+**Direct play and static streams** (`/stream/{source}/{path}`, also behind Jellyfin's `/Videos/{id}/stream`).
+A read that fails, at the start or in the middle of the body, continues from an identical copy (same title and
+size) on another source, from the byte where it stopped; the client sees one uninterrupted response. When no
+copy answers, the request ends in `503` with a `Retry-After` header (seconds: the provider's back-off, or 30 s
+while the source's circuit breaker is open, else 10 s) rather than hanging or a broken body. A file that takes
+over 20 s to open counts as failing.
+
+**HLS sessions.** When ffmpeg exits with an error, ends before the segment the client asked for, or makes no
+progress for 15 s (`stall_secs`) while reads of its file are failing, the session asks for another input, in
+this order:
+
+1. an **identical copy** on a source that is not down: only the input URL changes and the playlist stays exactly
+   valid;
+2. else the best **other version of the same title and the same edition** whose duration is within 1 % of the
+   file the session started with. Its keyframes differ, so the session switches to a transcode from the
+   current segment on: ffmpeg re-encodes (to the codec and height the session started with, audio in the same
+   language, copied only when it is the same codec) and cuts at the playlist's existing segment boundaries.
+   Segments already served stay valid. Burned-in subtitles are dropped on such a switch.
+
+ffmpeg restarts at the segment the client needs next. Each `(source, path)` is tried once per session; when
+all are tried the segment request fails (`502`) and the session stays failed rather than looping. The switch is
+logged (`warn`) and recorded in the session: Now Playing (`GET /admin/dashboard` `nowPlaying[]` and
+`GET /admin/sessions`) carries
+
+```ts
+failover: null | {             // null until the stream switched or gave up
+  switches: { from: string; to: string;     // "source:path"
+              kind: "identical" | "version";
+              reason: string;               // what failed
+              segment: number;              // where ffmpeg restarted
+              atMs: number;                 // unix ms
+              summary: string }[];          // "switched from a:m/F.mkv to b:m/F.mkv because ..."
+  exhausted: boolean;                       // every alternative was tried
+  current: string;                          // "source:path" read now
+}
+```
+
+Jellyfin's PlaybackInfo lists a title's versions with those on healthy sources first (live circuit-breaker
+state, not only the value stored each minute), so a client never starts on a source known to be down.
+
 ### Transcode workers
 
 With `worker_key` set, video transcodes can run on other machines (`tachyon worker`; see the site page
@@ -725,7 +770,7 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | Route | Purpose |
 | --- | --- |
 | `GET /admin/dashboard` | Server (name, version, uptime, listen), system (CPU %, load, RAM, process RSS, cache disk), cache, per-library counts, unassigned titles, totals, indexer stats, sources with health and connections, now playing, recent plays and additions. Library counts are cached for 20 s. |
-| `GET /admin/sessions` | Live sessions (seen within 150 s): user, profile, title, state, delivery method (`direct`/`remux`/`transcode`), position, client, IP, bitrate. |
+| `GET /admin/sessions` | Live sessions (seen within 150 s): user, profile, title, state, delivery method (`direct`/`remux`/`transcode`), position, client, IP, bitrate, `failover` (see [When a source dies mid-stream](#when-a-source-dies-mid-stream)). |
 | `GET /admin/activity/history?q=&user=&cursor=&limit=` | Paged play history (the built-in Tautulli). Names are snapshotted, so history survives deleting titles or users. |
 | `GET /admin/activity/stats?days=` | Plays and minutes per day, top titles, per user, by client, by delivery method. |
 | `GET /admin/libraries` | `{libraries, unassigned, sources}`; each library has `rules` of `{sources, pathPrefixes, excludePrefixes, all}`. |

@@ -6,7 +6,7 @@
 //! stops fetching for [`PlaybackConfig::idle_secs`] or runs ahead by more than
 //! [`PlaybackConfig::ahead_segments`], and everything is removed when the session stops.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -19,6 +19,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 
 use crate::decision::{decide, Decision, Method, Selection};
+use crate::failover::{adapt_decision, choose, looks_like_input_error, media_from_probe, AltKind, FailoverReport, OrigFacts, Siblings, Switch};
 use crate::ffmpeg::{build_args, subtitle_args, FfmpegConfig, Job, SourceFacts};
 use crate::fmp4::{self, TrackInfo};
 use crate::hls::{self, Rendition};
@@ -56,6 +57,16 @@ pub trait Backend: Send + Sync + 'static {
     fn stream_token(&self) -> Option<String> {
         None
     }
+    /// The file's title and every other available file of it, best first, with live source
+    /// health (a source whose circuit is open is `down`). None: failover is not available.
+    async fn siblings(&self, _source: &str, _path: &str) -> Option<Siblings> {
+        None
+    }
+    /// Why reads of this file are failing right now (its source is down, or reads through the
+    /// loopback stream just failed), or None when nothing is known to be wrong.
+    async fn input_trouble(&self, _source: &str, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -75,11 +86,14 @@ pub struct PlaybackConfig {
     pub wait_secs: u64,
     /// Remote transcode workers; None: every transcode runs here.
     pub workers: Option<WorkerSettings>,
+    /// ffmpeg making no progress for this long while the input is known to be failing counts
+    /// as a dead input (the session then fails over).
+    pub stall_secs: u64,
 }
 
 impl PlaybackConfig {
     pub fn new(ffmpeg: FfmpegConfig, ffprobe_path: String, transcode_dir: PathBuf) -> Self {
-        Self { ffmpeg, ffprobe_path, transcode_dir, max_transcodes: 4, idle_secs: 60, session_ttl_secs: 1800, ahead_segments: 15, wait_secs: 60, workers: None }
+        Self { ffmpeg, ffprobe_path, transcode_dir, max_transcodes: 4, idle_secs: 60, session_ttl_secs: 1800, ahead_segments: 15, wait_secs: 60, workers: None, stall_secs: 15 }
     }
 }
 
@@ -173,14 +187,34 @@ struct RunState {
     failures: u32,
 }
 
-struct Session {
-    id: String,
+/// What ffmpeg reads for a session now: the original file until a failover switches it.
+#[derive(Clone)]
+struct Current {
     source: String,
     path: String,
     input_url: String,
     decision: Decision,
-    plan: SegmentPlan,
     facts: SourceFacts,
+}
+
+#[derive(Default)]
+struct FailState {
+    /// Inputs already used or tried; each is tried once per session.
+    tried: HashSet<(String, String)>,
+    switches: Vec<Switch>,
+    exhausted: bool,
+}
+
+struct Session {
+    id: String,
+    source: String,
+    path: String,
+    /// The decision the session started with (the method of an HLS session never becomes direct).
+    decision: Decision,
+    cur: Mutex<Current>,
+    fail: Mutex<FailState>,
+    orig: OrigFacts,
+    plan: SegmentPlan,
     rendition: Rendition,
     dir: PathBuf,
     subs: Vec<SubtitleEntry>,
@@ -199,6 +233,9 @@ impl Session {
     }
     fn idle(&self) -> Duration {
         self.last_seen.lock().unwrap().elapsed()
+    }
+    fn current(&self) -> Current {
+        self.cur.lock().unwrap().clone()
     }
     fn is_hls(&self) -> bool {
         self.decision.method != Method::Direct
@@ -234,6 +271,13 @@ fn read_dir_max_done(dir: &Path) -> Option<usize> {
             }
         })
         .max()
+}
+
+/// The newest raw segment and its size: changes while ffmpeg writes.
+fn progress_mark(dir: &Path) -> (Option<usize>, u64) {
+    let newest = read_dir_max_index(dir);
+    let len = newest.and_then(|n| std::fs::metadata(dir.join(format!("raw_{n:05}.mp4"))).ok()).map_or(0, |m| m.len());
+    (newest, len)
 }
 
 fn read_dir_max_index(dir: &Path) -> Option<usize> {
@@ -330,7 +374,7 @@ impl PlaybackService {
     /// Transcodes that count against `max_transcodes`: registered and not gone quiet.
     pub fn transcodes_in_use(&self) -> usize {
         let idle = Duration::from_secs(self.cfg.idle_secs);
-        self.sessions.lock().unwrap().values().filter(|s| s.decision.method == Method::Transcode && !s.stopped.load(Ordering::Relaxed) && s.idle() < idle).count()
+        self.sessions.lock().unwrap().values().filter(|s| s.cur.lock().unwrap().decision.method == Method::Transcode && !s.stopped.load(Ordering::Relaxed) && s.idle() < idle).count()
     }
 
     async fn dir_names(&self, source: &str, dir: &str) -> Option<Arc<Vec<String>>> {
@@ -460,9 +504,16 @@ impl PlaybackService {
             id: req.id.clone(),
             source: req.source.clone(),
             path: req.path.clone(),
-            input_url: self.backend.loopback_url(&req.source, &req.path),
+            cur: Mutex::new(Current {
+                source: req.source.clone(),
+                path: req.path.clone(),
+                input_url: self.backend.loopback_url(&req.source, &req.path),
+                decision: decision.clone(),
+                facts: SourceFacts { width: v.and_then(|v| v.width), height: v.and_then(|v| v.height), hevc: v.is_some_and(|v| crate::profile::norm_codec(&v.codec) == "hevc") },
+            }),
+            fail: Mutex::new(FailState::default()),
+            orig: OrigFacts::from_media(&req.media, decision.audio_index),
             plan: plan.clone(),
-            facts: SourceFacts { width: v.and_then(|v| v.width), height: v.and_then(|v| v.height), hevc: v.is_some_and(|v| crate::profile::norm_codec(&v.codec) == "hevc") },
             rendition: Rendition { bandwidth_bps: bandwidth_kbps.max(0) as u64 * 1000, resolution: out_w.zip(out_h), codecs: None },
             dir,
             subs: subs.clone(),
@@ -559,22 +610,22 @@ impl PlaybackService {
     }
 
     /// Whether this session's next run goes to a remote worker.
-    fn wants_worker(&self, s: &Session) -> bool {
+    fn wants_worker(&self, cur: &Current) -> bool {
         let Some(hub) = &self.hub else { return false };
-        s.decision.method == Method::Transcode && matches!(s.decision.video, crate::decision::VideoPlan::Encode { .. }) && (hub.prefer() || self.transcodes_in_use() > self.cfg.max_transcodes)
+        cur.decision.method == Method::Transcode && matches!(cur.decision.video, crate::decision::VideoPlan::Encode { .. }) && (hub.prefer() || self.transcodes_in_use() > self.cfg.max_transcodes)
     }
 
     /// Hands the run to a worker. None: no worker can take it right now.
-    fn start_remote(&self, s: &Session, from: usize) -> Option<String> {
+    fn start_remote(&self, s: &Session, cur: &Current, from: usize) -> Option<String> {
         let hub = self.hub.as_ref()?;
-        if !self.wants_worker(s) {
+        if !self.wants_worker(cur) {
             return None;
         }
         let token = self.backend.stream_token();
-        let job = hub.schedule(&s.decision, &s.id, &s.dir, from, |t| {
-            let url = remote_input_url(&s.input_url, &t.server_url, token.as_deref());
+        let job = hub.schedule(&cur.decision, &s.id, &s.dir, from, |t| {
+            let url = remote_input_url(&cur.input_url, &t.server_url, token.as_deref());
             // the output pattern is relative: the worker runs ffmpeg in its own scratch folder
-            let job = Job { input_url: &url, first_segment: from, plan: &s.plan, decision: &s.decision, source: s.facts, out_dir: Path::new("") };
+            let job = Job { input_url: &url, first_segment: from, plan: &s.plan, decision: &cur.decision, source: cur.facts, out_dir: Path::new("") };
             build_args(&t.ffmpeg, &job)
         })?;
         tracing::info!(session = %s.id, segment = from, job = %job, "transcode runs on a worker");
@@ -594,12 +645,17 @@ impl PlaybackService {
     async fn ensure_run(&self, s: &Arc<Session>, n: usize) -> Result<(), FetchError> {
         let mut run = s.run.lock().await;
         let mut exited_ok = false;
+        // Why the run ended badly, when it did: the input may be what died
+        let mut died: Option<String> = None;
         if let Some(c) = run.child.as_mut() {
             if let Ok(Some(status)) = c.try_wait() {
                 exited_ok = status.success();
                 run.child = None;
                 if !exited_ok {
                     run.failures += 1;
+                    died = Some(format!("ffmpeg exited with {status}"));
+                } else if n >= run.first && n < s.plan.len() && !s.raw(n).exists() && !s.fin(n).exists() {
+                    died = Some(format!("ffmpeg ended before segment {n} (the input stopped early)"));
                 }
             }
         }
@@ -618,6 +674,7 @@ impl PlaybackService {
                     let _ = std::fs::write(s.dir.join("ffmpeg.log"), &e);
                     run.remote = None;
                     run.failures += 1;
+                    died = Some("the worker's ffmpeg failed".into());
                     lost = true;
                     hub.forget(&job);
                 }
@@ -625,6 +682,21 @@ impl PlaybackService {
                     run.remote = None;
                     lost = true;
                     hub.forget(&job);
+                }
+            }
+        }
+        if let Some(reason) = died {
+            let cur = s.current();
+            let log = tokio::fs::read_to_string(s.dir.join("ffmpeg.log")).await.unwrap_or_default();
+            let trouble = self.backend.input_trouble(&cur.source, &cur.path).await;
+            if trouble.is_some() || looks_like_input_error(&log) {
+                let why = trouble.unwrap_or_else(|| log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("input error").trim().to_string());
+                if self.fail_over(s, n, &format!("{reason}: {why}")).await {
+                    run.failures = 0;
+                    exited_ok = false;
+                    lost = false;
+                } else if s.fail.lock().unwrap().exhausted {
+                    return Err(FetchError::Failed(format!("the source failed ({why}) and no other copy or version is available")));
                 }
             }
         }
@@ -658,16 +730,17 @@ impl PlaybackService {
             }
         }
         if !lost {
-            if let Some(job) = self.start_remote(s, from) {
+            if let Some(job) = self.start_remote(s, &s.current(), from) {
                 run.remote = Some(job);
                 run.first = from;
                 return Ok(());
             }
         }
-        let job = Job { input_url: &s.input_url, first_segment: from, plan: &s.plan, decision: &s.decision, source: s.facts, out_dir: &s.dir };
+        let cur = s.current();
+        let job = Job { input_url: &cur.input_url, first_segment: from, plan: &s.plan, decision: &cur.decision, source: cur.facts, out_dir: &s.dir };
         let args = build_args(&self.cfg.ffmpeg, &job);
         let log = std::fs::File::create(s.dir.join("ffmpeg.log")).map_err(|e| FetchError::Failed(e.to_string()))?;
-        tracing::info!(session = %s.id, segment = from, method = ?s.decision.method, "starting ffmpeg");
+        tracing::info!(session = %s.id, segment = from, method = ?cur.decision.method, input = %format!("{}:{}", cur.source, cur.path), "starting ffmpeg");
         let child = Command::new(&self.cfg.ffmpeg.path)
             .args(&args)
             .stdin(std::process::Stdio::null())
@@ -679,6 +752,84 @@ impl PlaybackService {
         run.child = Some(child);
         run.first = if resume { run.first.min(from) } else { from };
         Ok(())
+    }
+
+    /// The input of this session died: switch to another file. Ok(true): the session reads a
+    /// different file now (the caller restarts ffmpeg at segment `segment`). Each input is
+    /// tried once; false and `exhausted` when none is left.
+    async fn fail_over(&self, s: &Arc<Session>, segment: usize, reason: &str) -> bool {
+        let cur = s.current();
+        let mut tried = {
+            let mut f = s.fail.lock().unwrap();
+            f.tried.insert((cur.source.clone(), cur.path.trim_start_matches('/').to_string()));
+            f.tried.clone()
+        };
+        // Always compared with the file the session started with (its size and duration are
+        // what the segment plan was made from)
+        let Some(sib) = self.backend.siblings(&s.source, &s.path).await else { return false };
+        loop {
+            let Some(choice) = choose(&sib.current, &sib.others, &tried) else {
+                s.fail.lock().unwrap().exhausted = true;
+                tracing::warn!(session = %s.id, %reason, "no other copy or version to fail over to");
+                return false;
+            };
+            let key = choice.file.key();
+            tried.insert(key.clone());
+            s.fail.lock().unwrap().tried.insert(key);
+            let (source, path) = (choice.file.source.clone(), choice.file.path.trim_start_matches('/').to_string());
+            let next = match choice.kind {
+                AltKind::Identical => Current { source: source.clone(), path: path.clone(), input_url: self.backend.loopback_url(&source, &path), ..cur.clone() },
+                AltKind::Version => {
+                    let probed = match self.probe(&source, &path).await {
+                        Ok(p) => p,
+                        Err(e) => {
+                            tracing::warn!(session = %s.id, %source, %path, "cannot probe the alternative version: {e}");
+                            continue;
+                        }
+                    };
+                    match adapt_decision(&cur.decision, &s.orig, &media_from_probe(&probed)) {
+                        Ok((decision, facts)) => Current { source: source.clone(), path: path.clone(), input_url: self.backend.loopback_url(&source, &path), decision, facts },
+                        Err(why) => {
+                            tracing::warn!(session = %s.id, %source, %path, "alternative version unusable: {why}");
+                            continue;
+                        }
+                    }
+                }
+            };
+            let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+            let sw = Switch { from_source: cur.source.clone(), from_path: cur.path.clone(), to_source: source, to_path: path, kind: choice.kind, reason: reason.to_string(), segment, at_ms };
+            tracing::warn!(session = %s.id, segment, kind = ?sw.kind, "{}", sw.summary());
+            s.fail.lock().unwrap().switches.push(sw);
+            *s.cur.lock().unwrap() = next;
+            return true;
+        }
+    }
+
+    /// ffmpeg has made no progress while waiting for segment `n`: when the input is known to
+    /// be failing, stop it and switch input. Err: nothing is left to switch to.
+    async fn on_stall(&self, s: &Arc<Session>, n: usize) -> Result<(), FetchError> {
+        let cur = s.current();
+        let Some(trouble) = self.backend.input_trouble(&cur.source, &cur.path).await else { return Ok(()) };
+        let mut run = s.run.lock().await;
+        let running = run.remote.is_some() || run.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+        if !running {
+            return Ok(());
+        }
+        self.kill_run(&mut run).await;
+        if self.fail_over(s, n, &format!("ffmpeg stalled: {trouble}")).await {
+            run.failures = 0;
+        } else if s.fail.lock().unwrap().exhausted {
+            return Err(FetchError::Failed(format!("the source failed ({trouble}) and no other copy or version is available")));
+        }
+        Ok(())
+    }
+
+    /// Where a session's failover stands (None: no such session). Does not count as activity.
+    pub fn failover_report(&self, id: &str) -> Option<FailoverReport> {
+        let s = self.sessions.lock().unwrap().get(id).cloned()?;
+        let f = s.fail.lock().unwrap();
+        let cur = s.current();
+        Some(FailoverReport { switches: f.switches.clone(), exhausted: f.exhausted, current: (cur.source, cur.path) })
     }
 
     /// Whether raw segment `n` is fully written: the next one exists, or ffmpeg finished.
@@ -740,12 +891,20 @@ impl PlaybackService {
         }
         s.last_segment.store(n, Ordering::Relaxed);
         let deadline = Instant::now() + Duration::from_secs(self.cfg.wait_secs);
+        let mut mark = (progress_mark(&s.dir), Instant::now());
         loop {
             s.touch();
             if let Ok(b) = tokio::fs::read(s.fin(n)).await {
                 return Ok(Bytes::from(b));
             }
             self.ensure_run(&s, n).await?;
+            let now_mark = progress_mark(&s.dir);
+            if now_mark != mark.0 {
+                mark = (now_mark, Instant::now());
+            } else if mark.1.elapsed() >= Duration::from_secs(self.cfg.stall_secs) {
+                self.on_stall(&s, n).await?;
+                mark.1 = Instant::now();
+            }
             if self.raw_complete(&s, n).await {
                 if let Ok(bytes) = tokio::fs::read(s.raw(n)).await {
                     if let Some(out) = self.finalize(&s, n, bytes).await {
@@ -853,7 +1012,8 @@ impl PlaybackService {
         // all the file's embedded text tracks in one pass: the whole file is read once
         let all: Vec<i32> = s.subs.iter().filter_map(|e| if let SubOrigin::Embedded(i) = e.origin { Some(i) } else { None }).collect();
         let outputs: Vec<(i32, PathBuf)> = all.iter().map(|i| (*i, dir.join(format!("{i}.part.vtt")))).collect();
-        let _ = self.run_extract(&s.input_url, &outputs, "webvtt").await;
+        let input_url = s.current().input_url;
+        let _ = self.run_extract(&input_url, &outputs, "webvtt").await;
         for (i, part) in &outputs {
             if tokio::fs::metadata(part).await.map(|m| m.len() > 0).unwrap_or(false) {
                 let _ = tokio::fs::rename(part, dir.join(format!("{i}.vtt"))).await;
@@ -868,7 +1028,7 @@ impl PlaybackService {
         // ASS, and convert the text ourselves
         for fmt in ["srt", "ass"] {
             let tmp = dir.join(format!("{stream}.part.{fmt}"));
-            if self.run_extract(&s.input_url, &[(stream, tmp.clone())], fmt).await.is_ok() {
+            if self.run_extract(&input_url, &[(stream, tmp.clone())], fmt).await.is_ok() {
                 if let Ok(bytes) = tokio::fs::read(&tmp).await {
                     let _ = tokio::fs::remove_file(&tmp).await;
                     let text = vtt::to_vtt(&decode_text(&bytes));

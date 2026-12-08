@@ -373,6 +373,8 @@ struct App {
     hooks: std::sync::OnceLock<Arc<api::Hooks>>,
     /// The catalog, when configured: used to find identical copies for failover.
     catalog: std::sync::OnceLock<tachyon_catalog::Catalog>,
+    /// Files whose reads failed recently (what the HLS sessions ask about when ffmpeg dies).
+    read_errors: Mutex<HashMap<(String, String), (Instant, String)>>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -529,6 +531,70 @@ impl App {
         rows
     }
 
+    /// A read of this file failed: remember it for a while and forget the open file, so the
+    /// next request starts from the source again (or an identical copy).
+    fn note_read_error(&self, source: &str, path: &str, why: &str) {
+        let path = path.trim_start_matches('/').to_string();
+        self.open.lock().unwrap().remove(&(source.to_string(), path.clone()));
+        let mut e = self.read_errors.lock().unwrap();
+        e.retain(|_, (at, _)| at.elapsed() < READ_ERROR_MEMORY);
+        e.insert((source.to_string(), path), (Instant::now(), why.to_string()));
+    }
+
+    /// The last read error of this file, when it is recent.
+    fn recent_read_error(&self, source: &str, path: &str) -> Option<String> {
+        let e = self.read_errors.lock().unwrap();
+        e.get(&(source.to_string(), path.trim_start_matches('/').to_string())).filter(|(at, _)| at.elapsed() < READ_ERROR_MEMORY).map(|(_, why)| why.clone())
+    }
+
+    /// Whether a source is known to be down: unknown, in state down, or its circuit is open.
+    fn source_down(&self, name: &str) -> bool {
+        self.sources.get(name).is_none_or(|s| {
+            let h = s.health();
+            h.state == tachyon_source::health::State::Down || h.circuit_open
+        })
+    }
+
+    /// Seconds a client should wait before asking again for a file on this source.
+    fn retry_after_secs(&self, source: &str) -> u64 {
+        match self.sources.get(source).map(|s| s.health()) {
+            Some(h) if h.backing_off_ms > 0 => h.backing_off_ms.div_ceil(1000),
+            Some(h) if h.circuit_open || h.state == tachyon_source::health::State::Down => 30,
+            _ => 10,
+        }
+        .clamp(1, 120)
+    }
+
+    /// Opens another copy of the same file (same title and size on a source that is not
+    /// tried yet), healthiest source first. Err(true): a copy exists but is failing (worth a
+    /// retry later); Err(false): none, or only copies that are gone.
+    async fn open_other_copy(self: &Arc<Self>, source: &str, path: &str, size: Option<u64>, tried: &mut Vec<(String, String)>) -> Result<Arc<OpenFile>, bool> {
+        let mut failing = false;
+        for (alt_source, alt_path) in self.identical_copies(source, path).await {
+            let key = (alt_source.clone(), alt_path.trim_start_matches('/').to_string());
+            if tried.contains(&key) {
+                continue;
+            }
+            tried.push(key);
+            match tokio::time::timeout(OPEN_TIMEOUT, self.open(&alt_source, &alt_path)).await {
+                Ok(Ok(f)) if size.is_none_or(|s| s == f.size) => {
+                    tracing::warn!(%source, %path, to = %alt_source, "source failing; serving an identical copy");
+                    return Ok(f);
+                }
+                Ok(Ok(_)) => tracing::debug!(%alt_source, "copy has another size; skipped"),
+                Ok(Err(e)) => {
+                    failing |= e.0 != StatusCode::NOT_FOUND;
+                    tracing::debug!(%alt_source, "copy failed too: {}", e.1)
+                }
+                Err(_) => {
+                    failing = true;
+                    tracing::debug!(%alt_source, "copy did not open in time")
+                }
+            }
+        }
+        Err(failing)
+    }
+
     /// Drops files nobody has read for five minutes.
     fn sweep(&self) {
         let cutoff = Duration::from_secs(300);
@@ -613,6 +679,37 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// How long opening a file may take before it counts as failing.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a failed read is remembered (HLS sessions ask when ffmpeg dies).
+const READ_ERROR_MEMORY: Duration = Duration::from_secs(60);
+
+/// 503 with `Retry-After`: this file's source is failing and no identical copy answers.
+fn unavailable(app: &App, tried: &[(String, String)], why: &str) -> Response {
+    let wait = tried.iter().map(|(s, _)| app.retry_after_secs(s)).max().unwrap_or(10);
+    let mut res = (StatusCode::SERVICE_UNAVAILABLE, format!("{why}; no other copy of this file is available. Try again in {wait} s")).into_response();
+    res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(wait));
+    res
+}
+
+/// Bytes at `pos` (up to 1 MiB, never past `end`): from the open index if it holds them, else
+/// from the read-ahead.
+async fn read_chunk(file: &Arc<OpenFile>, pos: u64, end: u64) -> Result<Bytes, String> {
+    let want = (end + 1 - pos).min(1 << 20);
+    if let Some(b) = file.index.as_ref().and_then(|i| i.slice_at(pos, want)) {
+        return Ok(b);
+    }
+    let limit = want.min(file.uncached_until(pos) - pos).max(1);
+    let n = pos / file.segment_bytes();
+    file.ensure_window(n);
+    let seg = file.segment(n);
+    match seg.read(pos - seg.start, limit).await {
+        Ok(b) if !b.is_empty() => Ok(b),
+        Ok(_) => Err("source ended early".into()),
+        Err(e) => Err(e),
+    }
+}
+
 async fn stream(
     State(app): State<Arc<App>>,
     method: Method,
@@ -620,24 +717,21 @@ async fn stream(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let t0 = Instant::now();
-    let file = match app.open(&source, &path).await {
+    let mut tried = vec![(source.clone(), path.trim_start_matches('/').to_string())];
+    let opened = match tokio::time::timeout(OPEN_TIMEOUT, app.open(&source, &path)).await {
+        Ok(r) => r,
+        Err(_) => Err(AppError(StatusCode::SERVICE_UNAVAILABLE, format!("{source} did not answer in {} s", OPEN_TIMEOUT.as_secs()))),
+    };
+    let mut file = match opened {
         Ok(f) => f,
         // The source is failing: an identical copy (same title, same size) on another source
         // has the same bytes, so the client can't tell the difference.
-        Err(e) if e.0 == StatusCode::BAD_GATEWAY || e.0 == StatusCode::SERVICE_UNAVAILABLE => {
-            let mut found = None;
-            for (alt_source, alt_path) in app.identical_copies(&source, &path).await {
-                match app.open(&alt_source, &alt_path).await {
-                    Ok(f) => {
-                        tracing::warn!(%source, %path, to = %alt_source, "source failing; serving an identical copy");
-                        found = Some(f);
-                        break;
-                    }
-                    Err(e2) => tracing::debug!(%alt_source, "copy failed too: {}", e2.1),
-                }
-            }
-            found.ok_or(e)?
-        }
+        Err(e) if matches!(e.0, StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_FOUND) => match app.open_other_copy(&source, &path, None, &mut tried).await {
+            Ok(f) => f,
+            // a file gone everywhere stays a 404; a failing source or copy is a 503 to retry
+            Err(false) if e.0 == StatusCode::NOT_FOUND => return Err(e),
+            Err(_) => return Ok(unavailable(&app, &tried, &e.1)),
+        },
         Err(e) => return Err(e),
     };
     let size = file.size;
@@ -647,6 +741,28 @@ async fn stream(
         Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
         None => (0, size.saturating_sub(1), StatusCode::OK),
     };
+    // The first bytes are read before the answer is sent: a file that is dead behind an open
+    // index (nothing touched the source yet) fails over to a copy, or becomes a clean 503
+    // instead of a broken body.
+    let mut first = None;
+    if method == Method::GET && size > 0 {
+        loop {
+            match read_chunk(&file, start, end).await {
+                Ok(b) => {
+                    first = Some(b);
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!(source = %file.source.name(), path = %file.path, pos = start, "read failed: {e}");
+                    app.note_read_error(file.source.name(), &file.path, &e);
+                    match app.open_other_copy(file.source.name(), &file.path, Some(size), &mut tried).await {
+                        Ok(f) => file = f,
+                        Err(_) => return Ok(unavailable(&app, &tried, &e)),
+                    }
+                }
+            }
+        }
+    }
     if start == 0 && method == Method::GET {
         if let Some(h) = app.hooks.get() {
             h.record_start(t0.elapsed().as_millis() as u64);
@@ -665,30 +781,28 @@ async fn stream(
     }
     let body = async_stream::stream! {
         let mut pos = start;
+        let mut next = first;
         while pos <= end {
-            let want = (end + 1 - pos).min(1 << 20);
-            if let Some(b) = file.index.as_ref().and_then(|i| i.slice_at(pos, want)) {
-                pos += b.len() as u64;
-                yield Ok::<Bytes, std::io::Error>(b);
-                continue;
-            }
-            let limit = want.min(file.uncached_until(pos) - pos).max(1);
-            let n = pos / file.segment_bytes();
-            file.ensure_window(n);
-            let seg = file.segment(n);
-            match seg.read(pos - seg.start, limit).await {
-                Ok(b) if !b.is_empty() => {
+            let chunk = match next.take() {
+                Some(b) => Ok(b),
+                None => read_chunk(&file, pos, end).await,
+            };
+            match chunk {
+                Ok(b) => {
                     pos += b.len() as u64;
-                    yield Ok(b);
-                }
-                Ok(_) => {
-                    yield Err(std::io::Error::other("source ended early"));
-                    break;
+                    yield Ok::<Bytes, std::io::Error>(b);
                 }
                 Err(e) => {
                     tracing::warn!(path = %file.path, pos, "read failed: {e}");
-                    yield Err(std::io::Error::other(e));
-                    break;
+                    app.note_read_error(file.source.name(), &file.path, &e);
+                    // Mid-body: the same bytes from an identical copy, from where we are
+                    match app.open_other_copy(file.source.name(), &file.path, Some(size), &mut tried).await {
+                        Ok(f) => file = f,
+                        Err(_) => {
+                            yield Err(std::io::Error::other(e));
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -825,6 +939,7 @@ fn load_with(path: &std::path::Path, extra: Vec<SourceConfig>) -> anyhow::Result
         indexing: Mutex::new(Default::default()),
         hooks: std::sync::OnceLock::new(),
         catalog: std::sync::OnceLock::new(),
+        read_errors: Mutex::new(HashMap::new()),
     }))
 }
 
@@ -1095,6 +1210,8 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod failover_it;
 #[cfg(test)]
 mod playback_it;
 

@@ -27,9 +27,15 @@ static N: AtomicU32 = AtomicU32::new(0);
 const PASSWORD: &str = "correct horse";
 
 struct Hooks;
+/// Whether the source named `livedown` is down right now (its circuit breaker, as far as the
+/// hooks know; the stored health in the catalog lags by up to a minute).
+static LIVE_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 impl MediaHooks for Hooks {
     fn is_ready(&self, _source: &str, _path: &str) -> bool {
         false
+    }
+    fn source_down(&self, name: &str) -> bool {
+        name == "livedown" && LIVE_DOWN.load(Ordering::SeqCst)
     }
 }
 
@@ -948,5 +954,42 @@ async fn media_sources_are_ordered_by_quality_and_named() {
     let item = t.get(&format!("/Items/{}?fields=MediaSources", g(s.movie))).await;
     assert_eq!(item["MediaSources"][0]["Name"], names[0]);
     assert_eq!(item["MediaSourceCount"], 4);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn playback_info_lists_versions_on_healthy_sources_first() {
+    let mut t = t!();
+    t.user().await;
+    let s = t.seed().await;
+    t.login().await;
+    let c = &t.cat;
+    let flaky = c.upsert_source("livedown", SourceKind::Local, &json!({})).await.unwrap();
+    let steady = c.upsert_source("steady", SourceKind::Local, &json!({})).await.unwrap();
+    // the 4K remux is the best version, but it sits on the source that is failing
+    for (src, path, size, release) in [
+        (flaky, "movies/The Matrix 4K.mkv", 2_000_000_000i64, json!({"source": "Remux", "resolution": 2160})),
+        (steady, "movies/The Matrix 720p.mkv", 900_000_000, json!({"source": "WebRip", "resolution": 720})),
+    ] {
+        let f = c.upsert_file(src, path, size, None, None, &release).await.unwrap();
+        c.attach_file_to_title(f, TitleId(s.movie)).await.unwrap();
+    }
+    let sizes = |v: &Value| -> Vec<i64> { v["MediaSources"].as_array().unwrap().iter().map(|m| m["Size"].as_i64().unwrap()).collect() };
+    let url = format!("/Items/{}/PlaybackInfo", g(s.movie));
+    // healthy: best first
+    let v = t.call("POST", &url, Some(json!({}))).await.json();
+    assert_eq!(sizes(&v)[0], 2_000_000_000);
+    // the circuit opens: the remux is listed after the version that can be played
+    LIVE_DOWN.store(true, Ordering::SeqCst);
+    let v = t.call("POST", &url, Some(json!({}))).await.json();
+    let order = sizes(&v);
+    assert_ne!(order[0], 2_000_000_000, "{order:?}");
+    assert_eq!(*order.last().unwrap(), 2_000_000_000, "{order:?}");
+    assert_eq!(v["MediaSources"][0]["Id"], g(s.movie), "the first one is the item's own source");
+    // the stored health says the same: down sorts last without any live signal
+    LIVE_DOWN.store(false, Ordering::SeqCst);
+    c.update_source_health(flaky, SourceHealth::Down, None, None).await.unwrap();
+    let v = t.call("POST", &url, Some(json!({}))).await.json();
+    assert_eq!(*sizes(&v).last().unwrap(), 2_000_000_000);
     t.finish().await;
 }

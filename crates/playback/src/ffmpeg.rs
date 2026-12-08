@@ -258,8 +258,22 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
                 push(&["-tag:v", "hvc1"]);
             }
             // Keyframe at the first frame of every grid slot, so cuts land on the plan
-            let len = job.plan.segments.first().map(|s| s.dur).unwrap_or(4.0).max(1.0);
-            push(&["-force_key_frames", &format!("expr:if(isnan(prev_forced_t),1,gte(floor(t/{len}),floor(prev_forced_t/{len})+1))")]);
+            if job.plan.keyframe_aligned {
+                // The plan follows another file's keyframes (a session that switched to a
+                // re-encoded version): force one at every remaining boundary, as they are
+                let ts: Vec<String> = (job.first_segment + 1..job.plan.len()).map(|i| format!("{:.3}", (job.plan.boundary(i) - start).max(0.001))).collect();
+                // The init segment the client holds describes the first file's encode: repeat
+                // this encode's own parameter sets in the stream at every keyframe
+                push(&["-bsf:v", "dump_extra=freq=keyframe"]);
+                if ts.is_empty() {
+                    push(&["-force_key_frames", "0"]);
+                } else {
+                    push(&["-force_key_frames", &format!("0,{}", ts.join(","))]);
+                }
+            } else {
+                let len = job.plan.segments.first().map(|s| s.dur).unwrap_or(4.0).max(1.0);
+                push(&["-force_key_frames", &format!("expr:if(isnan(prev_forced_t),1,gte(floor(t/{len}),floor(prev_forced_t/{len})+1))")]);
+            }
         }
     }
 

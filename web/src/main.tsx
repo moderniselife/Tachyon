@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { consumeHandoff } from './lib/handoff';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource/inter/latin-400.css';
@@ -34,6 +35,7 @@ const queryClient = new QueryClient({
 });
 
 async function boot() {
+  consumeHandoff();
   if (import.meta.env.VITE_MOCK === '1') {
     const { installMockApi } = await import('./mock');
     installMockApi();

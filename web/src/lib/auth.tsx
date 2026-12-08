@@ -41,6 +41,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     qc.clear();
   }, [qc]);
 
+  // A session handed over by a native app has a token but no account details yet.
+  useEffect(() => {
+    if (!token || user) return;
+    let live = true;
+    api.get<LoginResponse>('/auth/me').then((res) => {
+      if (!live) return;
+      writeJson(USER_KEY, res.user);
+      writeJson(PROFILES_KEY, res.profiles);
+      setUser(res.user);
+      setProfiles(res.profiles);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [token, user]);
+
   useEffect(() => {
     setUnauthorizedHandler(logout);
     return () => setUnauthorizedHandler(null);

@@ -411,6 +411,7 @@ impl ApiState {
 
     /// Sessions seen in the last two and a half minutes.
     pub(crate) fn live_sessions(&self) -> Vec<Value> {
+        let playback = self.hooks.playback();
         let s = self.sessions.lock().expect("sessions lock");
         let mut out: Vec<(DateTime<Utc>, Value)> = s
             .iter()
@@ -438,6 +439,7 @@ impl ApiState {
                         "startedAt": m.started_at,
                         "lastSeenSecs": s.last_seen.elapsed().as_secs(),
                         "sourceLabel": m.source_label,
+                        "failover": failover_json(playback.as_ref().and_then(|p| p.failover_report(id))),
                     }),
                 )
             })
@@ -445,6 +447,24 @@ impl ApiState {
         out.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
         out.into_iter().map(|(_, v)| v).collect()
     }
+}
+
+/// A session's failover for "now playing": null until the stream switched (or gave up).
+fn failover_json(r: Option<tachyon_playback::FailoverReport>) -> Value {
+    let Some(r) = r.filter(|r| !r.switches.is_empty() || r.exhausted) else { return Value::Null };
+    json!({
+        "switches": r.switches.iter().map(|w| json!({
+            "from": format!("{}:{}", w.from_source, w.from_path),
+            "to": format!("{}:{}", w.to_source, w.to_path),
+            "kind": match w.kind { tachyon_playback::AltKind::Identical => "identical", tachyon_playback::AltKind::Version => "version" },
+            "reason": w.reason,
+            "segment": w.segment,
+            "atMs": w.at_ms,
+            "summary": w.summary(),
+        })).collect::<Vec<_>>(),
+        "exhausted": r.exhausted,
+        "current": format!("{}:{}", r.current.0, r.current.1),
+    })
 }
 
 // ---- settings schema ----------------------------------------------------------------------
@@ -1446,5 +1466,36 @@ mod tests {
         assert_eq!(c.len(), 12);
         assert!(c.bytes().all(|b| CODE_ALPHABET.contains(&b)));
         assert_ne!(new_code(), new_code());
+    }
+}
+
+#[cfg(test)]
+mod failover_tests {
+    use super::*;
+    use tachyon_playback::{AltKind, FailoverReport, Switch};
+
+    #[test]
+    fn now_playing_failover_is_null_until_something_happened() {
+        assert_eq!(failover_json(None), Value::Null);
+        let quiet = FailoverReport { switches: vec![], exhausted: false, current: ("a".into(), "F.mkv".into()) };
+        assert_eq!(failover_json(Some(quiet)), Value::Null);
+        let r = FailoverReport {
+            switches: vec![Switch {
+                from_source: "a".into(),
+                from_path: "F.mkv".into(),
+                to_source: "b".into(),
+                to_path: "F.mkv".into(),
+                kind: AltKind::Identical,
+                reason: "source a is down".into(),
+                segment: 7,
+                at_ms: 1,
+            }],
+            exhausted: false,
+            current: ("b".into(), "F.mkv".into()),
+        };
+        let v = failover_json(Some(r));
+        assert_eq!(v["switches"][0]["summary"], "switched from a:F.mkv to b:F.mkv because source a is down");
+        assert_eq!((v["switches"][0]["kind"].as_str(), v["switches"][0]["segment"].as_u64(), v["current"].as_str()), (Some("identical"), Some(7), Some("b:F.mkv")));
+        assert_eq!(v["exhausted"], false);
     }
 }

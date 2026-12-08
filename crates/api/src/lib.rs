@@ -94,6 +94,12 @@ pub trait MediaHooks: Send + Sync + 'static {
         None
     }
 
+    /// Whether a source is down right now (its circuit breaker is open): version lists put
+    /// files on such sources last, ahead of the value stored once a minute.
+    fn source_down(&self, _name: &str) -> bool {
+        false
+    }
+
     /// The live client of a source, for serving and reading music, photos and books.
     fn source(&self, _name: &str) -> Option<Arc<tachyon_source::Source>> {
         None

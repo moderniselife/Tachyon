@@ -12,7 +12,7 @@ use tachyon_api::auth::Tokens;
 use tachyon_catalog::Catalog;
 use tachyon_playback::ffmpeg::{FfmpegCaps, FfmpegConfig, Hwaccel};
 use tachyon_playback::worker::WorkerSettings;
-use tachyon_playback::{Backend, PlaybackConfig, PlaybackService};
+use tachyon_playback::{Backend, FileFacts, PlaybackConfig, PlaybackService, Siblings};
 use tachyon_source::SourceKind;
 
 use crate::App;
@@ -224,6 +224,30 @@ impl Backend for LoopbackBackend {
             }
             SourceKind::Http => propfind_names(&src.url(dir), src.config().user.as_deref(), src.config().password.as_deref()).await,
         }
+    }
+
+    async fn siblings(&self, source: &str, path: &str) -> Option<Siblings> {
+        let pool = self.app.catalog.get()?.pool().clone();
+        let path = path.trim_start_matches('/');
+        let title: i64 = sqlx::query_scalar("SELECT f.title_id FROM files f JOIN sources s ON s.id = f.source_id WHERE s.name = $1 AND f.path = $2 AND f.title_id IS NOT NULL")
+            .bind(source)
+            .bind(path)
+            .fetch_optional(&pool)
+            .await
+            .ok()??;
+        let versions = tachyon_catalog::versions(&pool, &[title]).await.ok()?.remove(&title)?;
+        // live health (the circuit breaker) rather than the value stored every minute
+        let facts = |v: &tachyon_catalog::Version| FileFacts { source: v.source.clone(), path: v.path.clone(), size: v.size, duration_ms: v.duration_ms, edition: v.edition.clone(), down: self.app.source_down(&v.source) };
+        let current = versions.iter().find(|v| v.source == source && v.path.trim_start_matches('/') == path).map(facts)?;
+        let others = versions.iter().filter(|v| !(v.source == source && v.path.trim_start_matches('/') == path)).map(facts).collect();
+        Some(Siblings { current, others })
+    }
+
+    async fn input_trouble(&self, source: &str, path: &str) -> Option<String> {
+        if self.app.source_down(source) {
+            return Some(format!("source {source} is down"));
+        }
+        self.app.recent_read_error(source, path).map(|e| format!("reading {source}:{path} failed: {e}"))
     }
 
     async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes> {

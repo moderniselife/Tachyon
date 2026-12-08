@@ -131,6 +131,13 @@ impl MediaHooks for Hooks {
         self.sources.get().and_then(|m| m.get(name).cloned())
     }
 
+    fn source_down(&self, name: &str) -> bool {
+        self.sources.get().and_then(|m| m.get(name)).is_some_and(|s| {
+            let h = s.health();
+            h.state == tachyon_source::health::State::Down || h.circuit_open
+        })
+    }
+
     fn median_start_ms(&self) -> Option<u64> {
         let s = self.starts.lock().unwrap();
         if s.is_empty() {

@@ -201,6 +201,12 @@ pub async fn files_for(pool: &PgPool, titles: &[i64]) -> JfResult<HashMap<i64, V
     Ok(out)
 }
 
+/// Puts files on sources that are down after the others, keeping the quality order within each
+/// group (a stable partition). `down` is the live health, which the stored order may lag behind.
+pub fn healthy_first(files: &mut [FileRow], down: impl Fn(&str) -> bool) {
+    files.sort_by_cached_key(|f| down(&f.source));
+}
+
 pub async fn streams_for(pool: &PgPool, files: &[i64]) -> JfResult<HashMap<i64, Vec<StreamRow>>> {
     if files.is_empty() {
         return Ok(HashMap::new());
@@ -337,4 +343,28 @@ pub async fn kind_and_duration(pool: &PgPool, id: i64) -> JfResult<Option<(Strin
     .bind(id)
     .fetch_optional(pool)
     .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(id: i64, source: &str) -> FileRow {
+        FileRow { id, title_id: 1, path: "m/F.mkv".into(), size: 1, container: None, duration_ms: None, source: source.into(), label: None }
+    }
+
+    #[test]
+    fn healthy_sources_come_first_and_keep_their_order() {
+        // best first as the catalog lists them: the 4K remux is on a source that just died
+        let mut files = vec![file(1, "dead"), file(2, "ok-a"), file(3, "dead"), file(4, "ok-b")];
+        healthy_first(&mut files, |s| s == "dead");
+        assert_eq!(files.iter().map(|f| f.id).collect::<Vec<_>>(), vec![2, 4, 1, 3]);
+        // all healthy: untouched
+        let mut files = vec![file(1, "a"), file(2, "b")];
+        healthy_first(&mut files, |_| false);
+        assert_eq!(files.iter().map(|f| f.id).collect::<Vec<_>>(), vec![1, 2]);
+        // all down: untouched too
+        healthy_first(&mut files, |_| true);
+        assert_eq!(files.iter().map(|f| f.id).collect::<Vec<_>>(), vec![1, 2]);
+    }
 }

@@ -18,6 +18,7 @@ pub mod livetv;
 pub mod media;
 pub mod media_dto;
 pub mod logbuf;
+pub mod lyrics;
 mod queries;
 pub mod parental;
 pub use queries::probed_to_info;

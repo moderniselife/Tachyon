@@ -314,6 +314,12 @@ export function handleMedia(method: string, path: string, q: URLSearchParams, bo
     const t = tracksById.get(m[1]);
     return t ? ok({ ...t, lyrics: null, replayGain: null, gapless: { encoderDelay: 1105, encoderPadding: 1152, sampleRate: 44100 }, mbid: null, path: `music/${t.artist}/${t.album}/${t.title}.mp3` }) : nf('Track');
   }
+  if (method === 'GET' && (m = /^\/music\/tracks\/([^/]+)\/lyrics$/.exec(path))) {
+    const t = tracksById.get(m[1]);
+    if (!t) return nf('Track');
+    const words = ['Lights come up over the harbour', 'Every window catching fire', 'We said we would never leave here', 'Hold the line a little longer', '', 'Lights come up over the harbour', 'And the night goes quiet again'];
+    return ok({ synced: words.map((text, i) => ({ ms: 4000 + i * 4500, text })), plain: words.join('\n'), source: 'lrclib', instrumental: false });
+  }
   if (method === 'GET' && path === '/music/search') {
     const s = text(q.get('q'));
     return ok({

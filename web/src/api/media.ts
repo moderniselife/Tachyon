@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { AlbumCard, AlbumDetail, ArtistCard, ArtistDetail, BookCard, BookDetail, MusicSearch, PhotoBucket, PhotoCard, PhotoDetail, PhotoFolder, SeriesCard } from './types';
+import type { AlbumCard, AlbumDetail, ArtistCard, ArtistDetail, BookCard, Lyrics, BookDetail, MusicSearch, PhotoBucket, PhotoCard, PhotoDetail, PhotoFolder, SeriesCard } from './types';
 
 export const mkeys = {
   albums: (lib: string, sort: string, q: string) => ['music', 'albums', lib, sort, q] as const,
@@ -8,6 +8,7 @@ export const mkeys = {
   album: (id: string) => ['music', 'album', id] as const,
   artist: (id: string) => ['music', 'artist', id] as const,
   musicSearch: (q: string) => ['music', 'search', q] as const,
+  lyrics: (id: string) => ['music', 'lyrics', id] as const,
   photos: (lib: string, month: string, folder: string, sort: string) => ['photos', 'list', lib, month, folder, sort] as const,
   photo: (id: string) => ['photos', 'detail', id] as const,
   months: (lib: string) => ['photos', 'months', lib] as const,
@@ -32,6 +33,8 @@ export const useAlbums = (library: string, sort: string, q: string) =>
 export const useArtists = (library: string, q: string) => useInfiniteQuery(infinite<ArtistCard>(mkeys.artists(library, q), '/music/artists', { library, q }, 60));
 export const useAlbum = (id: string) => useQuery({ queryKey: mkeys.album(id), queryFn: ({ signal }) => api.get<AlbumDetail>(`/music/albums/${id}`, undefined, signal) });
 export const useArtist = (id: string) => useQuery({ queryKey: mkeys.artist(id), queryFn: ({ signal }) => api.get<ArtistDetail>(`/music/artists/${id}`, undefined, signal) });
+export const useLyrics = (id: string | null) =>
+  useQuery({ queryKey: mkeys.lyrics(id ?? ''), queryFn: ({ signal }) => api.get<Lyrics>(`/music/tracks/${id}/lyrics`, undefined, signal), enabled: !!id, staleTime: Infinity });
 export const useMusicSearch = (q: string) =>
   useQuery({ queryKey: mkeys.musicSearch(q), queryFn: ({ signal }) => api.get<MusicSearch>('/music/search', { q }, signal), enabled: q.trim().length > 1, placeholderData: keepPreviousData });
 

@@ -332,6 +332,18 @@ export interface QueueItem extends TrackDto {
   gapless: Gapless | null;
 }
 
+export interface LyricLine {
+  ms: number;
+  text: string;
+}
+
+export interface Lyrics {
+  synced: LyricLine[] | null;
+  plain: string | null;
+  source: 'embedded' | 'sidecar' | 'lrclib' | null;
+  instrumental: boolean;
+}
+
 export interface MusicQueue {
   items: QueueItem[];
   index: number;

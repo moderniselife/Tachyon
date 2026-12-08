@@ -2,6 +2,7 @@
 //! background tagger and browsed through the API. Needs `TACHYON_TEST_DATABASE_URL` (skipped with
 //! a note otherwise); the audio fixtures also need ffmpeg.
 
+use axum::response::IntoResponse;
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::path::Path;
@@ -293,6 +294,44 @@ async fn music_photos_and_books_end_to_end() {
         assert!(detail["tracks"][0]["durationMs"].as_i64().unwrap() > 800);
         let td = t.get(&format!("/music/tracks/{first_id}")).await;
         assert!(td["gapless"]["encoderDelay"].as_i64().is_some(), "LAME delay is exposed: {td}");
+
+        // ---- lyrics: sidecar .lrc, LRCLIB (mocked), cached misses
+        write("music/Artist One/Album One/01 First.lrc", b"[ar:Artist One]\n[00:00.50]Hello\n[00:01.00]World\n".to_vec());
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h2 = hits.clone();
+        let mock = axum::Router::new().route(
+            "/api/get",
+            axum::routing::get(move |q: axum::extract::Query<HashMap<String, String>>| {
+                let h2 = h2.clone();
+                async move {
+                    h2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if q.get("track_name").map(String::as_str) == Some("Second") && q.get("artist_name").map(String::as_str) == Some("Artist One") {
+                        (StatusCode::OK, axum::Json(json!({"syncedLyrics": "[00:00.20]Online", "plainLyrics": "Online", "instrumental": false}))).into_response()
+                    } else {
+                        (StatusCode::NOT_FOUND, "").into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('lyrics', $1)").bind(json!({"lrclibUrl": format!("http://{addr}")})).execute(cat.pool()).await.unwrap();
+        let l1 = t.get(&format!("/music/tracks/{first_id}/lyrics")).await;
+        assert_eq!(l1["source"], "sidecar", "{l1}");
+        assert_eq!(l1["synced"], json!([{"ms": 500, "text": "Hello"}, {"ms": 1000, "text": "World"}]));
+        assert_eq!(l1["plain"], "Hello\nWorld");
+        let second_id = detail["tracks"][1]["id"].as_str().unwrap().to_string();
+        let l2 = t.get(&format!("/music/tracks/{second_id}/lyrics")).await;
+        assert_eq!((l2["source"].as_str(), l2["synced"][0]["text"].as_str()), (Some("lrclib"), Some("Online")), "{l2}");
+        let loose = t.get("/music/search?q=Loose").await["tracks"][0]["id"].as_str().unwrap().to_string();
+        let l3 = t.get(&format!("/music/tracks/{loose}/lyrics")).await;
+        assert!(l3["source"].is_null() && l3["synced"].is_null() && l3["plain"].is_null(), "{l3}");
+        let before = hits.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(before, 2, "sidecar answered the first track without a lookup");
+        let _ = t.get(&format!("/music/tracks/{loose}/lyrics")).await;
+        let _ = t.get(&format!("/music/tracks/{second_id}/lyrics")).await;
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), before, "hits and misses are cached");
 
         let artists = t.get("/music/artists").await;
         let names: Vec<&str> = artists["items"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();

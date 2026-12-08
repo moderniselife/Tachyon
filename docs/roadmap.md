@@ -70,6 +70,7 @@ plus everything added while building. Status: ✅ done · 🔨 in progress · �
 
 ## Phase 8 — Music, photos and books 🟨
 - ✅ Music: tags, artists/albums/tracks, play queue, gapless playback, ReplayGain, AAC/Opus transcode fallback
+- ✅ Lyrics: embedded/sidecar LRC and LRCLIB, time-synced view in the web player (tap a line to seek); music in global search
 - 🟨 Lyrics are stored from tags but not shown; playlists are not built yet
 - ✅ Photo timelines (month/day), folder albums, EXIF, cached thumbnails, lightbox
 - ✅ Books, comics and audiobooks with per-profile progress; epub.js, comic and audiobook readers

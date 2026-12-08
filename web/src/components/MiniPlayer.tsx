@@ -1,8 +1,11 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useLyrics } from '../api/media';
+import { activeLine } from '../lib/lyrics';
 import { mediaUrl } from '../api/client';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { fmtClock } from '../lib/format';
-import { IconChevronDown, IconClose, IconMusic, IconNext, IconPause, IconPlay, IconPrev, IconQueue, IconRepeat, IconShuffle, IconTrash, IconUp } from './Icons';
+import { IconChevronDown, IconClose, IconLyrics, IconMusic, IconNext, IconPause, IconPlay, IconPrev, IconQueue, IconRepeat, IconShuffle, IconTrash, IconUp } from './Icons';
 
 function Cover({ src, size = 48 }: { src: string | null; size?: number }) {
   const url = src ? mediaUrl(src) : null;
@@ -45,16 +48,55 @@ function QueuePanel() {
   );
 }
 
+function LyricsPanel({ onClose }: { onClose: () => void }) {
+  const p = useMusicPlayer();
+  const t = p.current;
+  const { data, isLoading, isError } = useLyrics(t?.id ?? null);
+  const lines = data?.synced ?? null;
+  const at = lines ? activeLine(lines, p.position * 1000) : -1;
+  const list = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const el = list.current?.querySelector<HTMLElement>('.is-current');
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [at]);
+  const source = data?.source === 'lrclib' ? 'Lyrics from LRCLIB' : data?.source === 'sidecar' ? 'From a lyrics file' : data?.source === 'embedded' ? 'From the file’s tags' : '';
+  return (
+    <section className="mp-panel mp-lyrics" aria-label="Lyrics">
+      <header>
+        <h2>Lyrics</h2>
+        <span>{source}</span>
+        <button type="button" className="mp-btn focusable" aria-label="Close lyrics" onClick={onClose}><IconClose size={18} /></button>
+      </header>
+      {isLoading && <p className="empty">Looking for lyrics…</p>}
+      {isError && <p className="empty" role="alert">Couldn’t load lyrics.</p>}
+      {data && !lines && !data.plain && <p className="empty">{data.instrumental ? 'Instrumental' : 'No lyrics found for this track.'}</p>}
+      {lines ? (
+        <ol ref={list} className="lyrics-lines">
+          {lines.map((l, i) => (
+            <li key={`${l.ms}-${i}`} className={i === at ? 'is-current' : i < at ? 'is-past' : ''}>
+              <button type="button" className="focusable" onClick={() => p.seek(l.ms / 1000)} aria-current={i === at ? 'true' : undefined}>{l.text || '♪'}</button>
+            </li>
+          ))}
+        </ol>
+      ) : data?.plain ? (
+        <pre className="lyrics-plain">{data.plain}</pre>
+      ) : null}
+    </section>
+  );
+}
+
 /** The persistent bottom bar: shown whenever the music queue is non-empty, on every page. */
 export function MiniPlayer() {
   const p = useMusicPlayer();
+  const [lyrics, setLyrics] = useState(false);
   const t = p.current;
   if (!t) return null;
   const dur = p.duration;
   const pct = dur > 0 ? Math.min(100, (p.position / dur) * 100) : 0;
   return (
     <>
-      {p.panelOpen && <QueuePanel />}
+      {p.panelOpen && !lyrics && <QueuePanel />}
+      {lyrics && <LyricsPanel onClose={() => setLyrics(false)} />}
       <div className="miniplayer" role="region" aria-label="Music player">
         <div className="mp-now">
           <Cover src={t.art} />
@@ -83,7 +125,8 @@ export function MiniPlayer() {
           <button type="button" className="mp-btn focusable" aria-label={`Repeat: ${p.queue.repeat}`} aria-pressed={p.queue.repeat !== 'off'} onClick={p.cycleRepeat}>
             <IconRepeat size={18} />{p.queue.repeat === 'one' && <sup>1</sup>}
           </button>
-          <button type="button" className="mp-btn focusable" aria-label="Queue" aria-pressed={p.panelOpen} onClick={() => p.setPanelOpen(!p.panelOpen)}><IconQueue size={18} /></button>
+          <button type="button" className="mp-btn focusable" aria-label="Queue" aria-pressed={p.panelOpen && !lyrics} onClick={() => { setLyrics(false); p.setPanelOpen(!p.panelOpen || lyrics); }}><IconQueue size={18} /></button>
+          <button type="button" className="mp-btn focusable" aria-label="Lyrics" aria-pressed={lyrics} onClick={() => setLyrics(!lyrics)}><IconLyrics size={18} /></button>
         </div>
         <div className="mp-bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
       </div>

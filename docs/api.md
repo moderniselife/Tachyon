@@ -487,6 +487,7 @@ interface QueueItem extends TrackDto {
 | `GET /music/albums/{id}` | `AlbumCard` plus `discs` and `tracks: TrackDto[]` (disc, then track number). |
 | `GET /music/tracks?library=&genre=&q=` | Tracks, paged (by artist, album, disc, track). |
 | `GET /music/tracks/{id}` | `TrackDto` plus `lyrics`, `replayGain`, `gapless`, `mbid`, `path`. |
+| `GET /music/tracks/{id}/lyrics` | `{ synced: [{ms, text}] \| null, plain, source, instrumental }`. Tries the embedded tag (LRC in a tag counts as synced), a sidecar `.lrc`/`.txt` next to the file, then [LRCLIB](https://lrclib.net) (free, no key). Results and misses are cached; a miss is retried online after 30 days. Switch online lookups off with the `lyrics` setting `{"online": false}` (`lrclibUrl` points at a mirror). `source` is `embedded`, `sidecar`, `lrclib` or null. |
 | `GET /music/search?q=` | `{artists, albums, tracks}` matched by fuzzy name (trigram similarity), best first. |
 | `GET /music/tracks/{id}/stream` | The audio. Direct: the original file, `Range`-capable (`206`, `Accept-Ranges`). With `?codec=opus` or `?codec=aac` (and optional `bitrate=` kbps, default 160): ffmpeg re-encodes to Ogg Opus or fragmented MP4 AAC and streams it; the response is not range-seekable, so pass `?start=<seconds>` to begin later. `503` when ffmpeg is not set up or four transcodes are already running. |
 | `POST /music/queue` | Build a play queue (below). |

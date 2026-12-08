@@ -71,6 +71,7 @@ export const IconPrev = (p: P) => <Svg {...p}><path d="M6 5v14" /><path d="M19 5
 export const IconNext = (p: P) => <Svg {...p}><path d="M18 5v14" /><path d="M5 5l10 7-10 7z" fill="currentColor" /></Svg>;
 export const IconRepeat = (p: P) => <Svg {...p}><path d="M17 2l4 4-4 4" /><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4" /><path d="M21 13v2a3 3 0 01-3 3H3" /></Svg>;
 export const IconQueue = (p: P) => <Svg {...p}><path d="M4 6h12M4 12h12M4 18h8M19 14v6l4-3z" /></Svg>;
+export const IconLyrics = (p: P) => <Svg {...p}><path d="M4 5h11M4 10h11M4 15h6" /><path d="M18 19V8l3-1" /><circle cx="16" cy="19" r="2" /></Svg>;
 export const IconMusic = (p: P) => <Svg {...p}><path d="M9 18V5l11-2v13" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></Svg>;
 export const IconImage = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="M21 16l-5-5-8 9" /></Svg>;
 export const IconBook = (p: P) => <Svg {...p}><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z" /><path d="M4 21V5M8 7h7" /></Svg>;

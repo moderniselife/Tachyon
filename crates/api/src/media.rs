@@ -42,6 +42,7 @@ pub fn routes() -> Router<ApiState> {
         .route("/music/tracks", get(tracks))
         .route("/music/tracks/:id", get(track_detail))
         .route("/music/tracks/:id/stream", get(track_stream))
+        .route("/music/tracks/:id/lyrics", get(track_lyrics))
         .route("/music/search", get(music_search))
         .route("/music/queue", post(music_queue))
         .route("/photos", get(photos))
@@ -561,6 +562,31 @@ async fn track_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<S
     let c = ctx(&state, &a).await?;
     let r = c.tracks_by_ids(&[pid(&id, "no such track")?]).await?.pop().ok_or_else(|| ApiError::not_found("no such track"))?;
     Ok(Json(TrackDetail { track: r.dto(), lyrics: r.lyrics.clone(), replay_gain: r.gain(), gapless: r.gapless(), mbid: r.mbid.clone(), path: r.path.clone() }))
+}
+
+async fn track_lyrics(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<crate::lyrics::Lyrics>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let r = c.tracks_by_ids(&[pid(&id, "no such track")?]).await?.pop().ok_or_else(|| ApiError::not_found("no such track"))?;
+    let source: Option<String> = sqlx::query_scalar("SELECT s.name FROM files f JOIN sources s ON s.id = f.source_id WHERE f.id = $1")
+        .bind(r.file_id)
+        .fetch_optional(&c.pool)
+        .await?;
+    let src = source.and_then(|s| state.hooks.source(&s));
+    let artist = r.track_artist.clone().unwrap_or_else(|| r.artist.clone());
+    let t = crate::lyrics::Track { file_id: r.file_id, title: &r.title, artist: &artist, album: &r.album, duration_ms: r.duration_ms };
+    let read = |p: String| {
+        let src = src.clone();
+        async move {
+            let src = src?;
+            let size = src.size(&p).await.ok()?;
+            if size == 0 || size > 512 * 1024 {
+                return None;
+            }
+            let bytes = src.read(&p, 0, size as usize).await.ok()?;
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+    Ok(Json(crate::lyrics::resolve(&c.pool, &t, r.lyrics.as_deref(), &r.path, read).await))
 }
 
 async fn music_search(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<MusicSearch>, ApiError> {

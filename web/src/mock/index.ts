@@ -2,6 +2,7 @@ import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
 import { handleAdmin } from './admin';
+import { handleLiveTv } from './livetv';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -38,6 +39,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     });
   }
   if (method === 'GET' && /^\/auth\/invite\/[^/]+$/.test(path)) return json({ valid: true, serverName: 'Tachyon' });
+  const tvReply = handleLiveTv(method, path, q, body);
+  if (tvReply) return tvReply.body === undefined ? new Response(null, { status: tvReply.status }) : json(tvReply.body, tvReply.status);
   const adminReply = handleAdmin(method, path, q, body);
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
   if (method === 'GET' && path === '/home') return json(db.home());

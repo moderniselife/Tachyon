@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLibraries, useStatus } from '../api/hooks';
+import { useLiveStatus } from '../api/livetv';
 import type { Library } from '../api/types';
 import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
@@ -85,6 +86,7 @@ function StatusCard() {
 }
 
 function Sidebar({ libraries }: { libraries: Library[] | undefined }) {
+  const { data: live } = useLiveStatus();
   return (
     <aside className="sidebar">
       <Link to="/" className="brand focusable" aria-label="Tachyon home">
@@ -93,6 +95,12 @@ function Sidebar({ libraries }: { libraries: Library[] | undefined }) {
       </Link>
       <nav aria-label="Libraries" className="side-nav">
         <NavLink to="/" end className="side-link focusable"><span>Home</span></NavLink>
+        {live?.enabled && (
+          <>
+            <NavLink to="/live" className="side-link focusable"><span className="side-name"><IconRadio size={18} />Live TV</span></NavLink>
+            <NavLink to="/recordings" className="side-link focusable"><span className="side-name"><IconFilm size={18} />Recordings</span></NavLink>
+          </>
+        )}
         {libraries
           ? libraries.map((l) => (
               <NavLink key={l.id} to={`/library/${l.id}`} className="side-link focusable">
@@ -118,6 +126,7 @@ function useClock(): string {
 
 function TvNav({ libraries }: { libraries: Library[] | undefined }) {
   const clock = useClock();
+  const { data: live } = useLiveStatus();
   const tabs = (libraries ?? []).filter((l) => ['shows', 'movies', 'anime', 'live'].includes(l.kind));
   return (
     <nav className="tvnav" aria-label="Main">
@@ -128,6 +137,7 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
       <div className="tvnav-links">
         <NavLink to="/" end className="tvnav-link focusable">Home</NavLink>
         {tabs.map((l) => <NavLink key={l.id} to={`/library/${l.id}`} className="tvnav-link focusable">{l.name}</NavLink>)}
+        {live?.enabled && <NavLink to="/live" className="tvnav-link focusable">Live TV</NavLink>}
         <NavLink to="/search" className="tvnav-link focusable" aria-label="Search"><IconSearch size={24} /></NavLink>
       </div>
       <div className="tvnav-right">
@@ -146,11 +156,12 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
   const shows = tabFor(libraries, ['shows']) ?? tabFor(libraries, ['anime']);
   const movies = tabFor(libraries, ['movies']);
   const live = tabFor(libraries, ['live']);
+  const { data: tv } = useLiveStatus();
   const tabs: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
     { to: '/', label: 'Home', icon: <IconHome />, end: true },
     ...(shows ? [{ to: `/library/${shows.id}`, label: 'Shows', icon: <IconTv /> }] : []),
     ...(movies ? [{ to: `/library/${movies.id}`, label: 'Movies', icon: <IconFilm /> }] : []),
-    ...(live ? [{ to: `/library/${live.id}`, label: 'Live', icon: <IconRadio /> }] : []),
+    ...(live ? [{ to: `/library/${live.id}`, label: 'Live', icon: <IconRadio /> }] : tv?.enabled ? [{ to: '/live', label: 'Live', icon: <IconRadio /> }] : []),
     { to: '/search', label: 'Search', icon: <IconSearch /> },
   ];
   return (
@@ -176,7 +187,7 @@ export function Shell() {
     if (!location.hash) window.scrollTo(0, 0);
   }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isPlayer = location.pathname.startsWith('/play/');
+  const isPlayer = location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/');
   const isTitle = location.pathname.startsWith('/title/');
 
   if (isPlayer) {

@@ -1,0 +1,231 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api, mediaUrl } from '../api/client';
+import { fmtTime, useChannels, type LivePlaySession } from '../api/livetv';
+import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconVolume } from '../components/Icons';
+import { clientProfile } from '../lib/capabilities';
+import { progressAt } from '../lib/guide';
+import { usePageTitle } from '../lib/usePageTitle';
+
+const HIDE_MS = 3500;
+
+/** Live channel playback: the Player page's chrome with hls.js in live mode and channel surfing. */
+function LivePlayerInner({ id }: { id: string }) {
+  const navigate = useNavigate();
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const sessionRef = useRef<LivePlaySession | null>(null);
+  const { data: channels } = useChannels();
+  const [session, setSession] = useState<LivePlaySession | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [paused, setPaused] = useState(true);
+  const [waiting, setWaiting] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [fs, setFs] = useState(false);
+  const [active, setActive] = useState(true);
+  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const noMedia = !!session && session.url.startsWith('mock:');
+
+  const channel = session?.channel ?? channels?.find((c) => c.id === id);
+  usePageTitle(channel ? `${channel.name} · Live` : 'Live TV');
+
+  const stop = useCallback(() => {
+    const s = sessionRef.current;
+    sessionRef.current = null;
+    if (s) void api.post(`/livetv/sessions/${s.id}/stop`, {}, { keepalive: true }).catch(() => undefined);
+  }, []);
+
+  // start (or join) the live stream
+  useEffect(() => {
+    let cancelled = false;
+    api.post<LivePlaySession>(`/livetv/channels/${id}/play`, { profile: clientProfile() }).then(
+      (s) => {
+        if (cancelled) {
+          void api.post(`/livetv/sessions/${s.id}/stop`, {}).catch(() => undefined);
+          return;
+        }
+        sessionRef.current = s;
+        setSession(s);
+        if (s.url.startsWith('mock:')) setWaiting(false);
+      },
+      (e: Error) => !cancelled && setError(e.message || 'Could not start the channel'),
+    );
+    const leave = () => stop();
+    window.addEventListener('pagehide', leave);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pagehide', leave);
+      stop();
+    };
+  }, [id, stop]);
+
+  // hls.js in live mode: stay near the live edge, no VOD seeking
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!session || !v || noMedia) return;
+    const url = mediaUrl(session.hlsUrl);
+    if (!url) return;
+    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = url;
+      return;
+    }
+    let hls: { destroy(): void } | null = null;
+    let gone = false;
+    void import('hls.js').then(({ default: Hls }) => {
+      if (gone) return;
+      if (!Hls.isSupported()) {
+        setMediaError("This browser can't play HLS streams.");
+        return;
+      }
+      const h = new Hls({ liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 8, maxBufferLength: 20, backBufferLength: 20, lowLatencyMode: false });
+      let recovered = false;
+      h.on(Hls.Events.ERROR, (_e, d) => {
+        if (!d.fatal) return;
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
+          recovered = true;
+          h.recoverMediaError();
+        } else {
+          setMediaError(`The stream stopped (${d.details}). The channel may have gone off air or the tuner is busy.`);
+        }
+      });
+      h.loadSource(url);
+      h.attachMedia(v);
+      hls = h;
+    });
+    return () => {
+      gone = true;
+      hls?.destroy();
+    };
+  }, [session, noMedia]);
+
+  const wake = useCallback(() => {
+    setActive(true);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setActive(false), HIDE_MS);
+  }, []);
+  useEffect(() => {
+    wake();
+    return () => clearTimeout(hideTimer.current);
+  }, [wake]);
+
+  const idx = useMemo(() => (channels ?? []).findIndex((c) => c.id === id), [channels, id]);
+  const surf = useCallback(
+    (d: number) => {
+      if (!channels?.length) return;
+      const n = channels[(Math.max(0, idx) + d + channels.length) % channels.length];
+      if (n && n.id !== id) navigate(`/live/${n.id}`, { replace: true });
+    },
+    [channels, idx, id, navigate],
+  );
+
+  const toggle = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) void v.play();
+    else v.pause();
+  }, []);
+  const toggleFs = useCallback(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void el.requestFullscreen?.();
+  }, []);
+  useEffect(() => {
+    const on = () => setFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const goBack = useCallback(() => navigate('/live'), [navigate]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      wake();
+      if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'ChannelUp') surf(-1);
+      else if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'ChannelDown') surf(1);
+      else if (e.key === ' ' || e.key === 'k') toggle();
+      else if (e.key === 'f') toggleFs();
+      else if (e.key === 'm') setMuted((m) => !m);
+      else if (e.key === 'Escape' || e.key === 'Backspace') goBack();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [surf, toggle, toggleFs, goBack, wake]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = muted;
+  }, [muted, session]);
+
+  if (error) {
+    return (
+      <div className="player-msg" role="alert">
+        <p>{error}</p>
+        <Link to="/live" className="btn focusable">Back to Live TV</Link>
+      </div>
+    );
+  }
+  const now = session?.now ?? channel?.now ?? null;
+  const next = session?.next ?? channel?.next ?? null;
+  return (
+    <div className={`player ${active ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
+      {session && !noMedia && (
+        <video
+          ref={videoRef}
+          className="pl-video"
+          playsInline
+          autoPlay
+          onClick={toggle}
+          onDoubleClick={toggleFs}
+          onPlay={() => setPaused(false)}
+          onPlaying={() => { setPaused(false); setWaiting(false); }}
+          onPause={() => setPaused(true)}
+          onWaiting={() => setWaiting(true)}
+          onCanPlay={() => setWaiting(false)}
+          onError={() => setMediaError("This browser couldn't play the stream.")}
+        />
+      )}
+      {noMedia && <div className="pl-nomedia" role="status"><strong>No media in mock mode</strong><span>The mock API has no live stream to play.</span></div>}
+      {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
+      {session && !noMedia && waiting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
+      {!session && !error && <div className="pl-spinner" role="status" aria-label="Starting channel" />}
+
+      <div className="pl-top pl-controls" aria-hidden={!active}>
+        <Link to="/live" onClick={(e) => { e.preventDefault(); goBack(); }} className="pl-back focusable" aria-label="Back to guide"><IconBack size={24} /></Link>
+        <div className="pl-titles">
+          <span className="pl-t1">{channel ? `${channel.number} ${channel.name}` : ' '}</span>
+          <span className="pl-t2">{now ? `${now.title}${now.subtitle ? ` · ${now.subtitle}` : ''}` : 'Live'}</span>
+        </div>
+        {session && <span className="ll-mode">{session.method === 'remux' ? 'Direct stream' : 'Transcode'}</span>}
+      </div>
+
+      <div className="pl-bottom pl-controls" aria-hidden={!active}>
+        {now && (
+          <div className="ll-now">
+            <span className="ll-badge">LIVE</span>
+            <span className="ll-time">{fmtTime(now.start)}</span>
+            <span className="ll-bar" aria-hidden="true"><i style={{ width: `${progressAt(now, Date.now()) * 100}%` }} /></span>
+            <span className="ll-time">{fmtTime(now.stop)}</span>
+          </div>
+        )}
+        <div className="pl-row">
+          <button type="button" className="pl-btn pl-play focusable" aria-label={paused ? 'Play' : 'Pause'} onClick={toggle}>{paused ? <IconPlay size={24} /> : <IconPause size={24} />}</button>
+          <button type="button" className="pl-btn focusable" aria-label="Previous channel" onClick={() => surf(-1)}>CH −</button>
+          <button type="button" className="pl-btn focusable" aria-label="Next channel" onClick={() => surf(1)}>CH +</button>
+          <button type="button" className="pl-btn focusable" aria-label={muted ? 'Unmute' : 'Mute'} onClick={() => setMuted((m) => !m)}>{muted ? <IconMute size={22} /> : <IconVolume size={22} />}</button>
+          <span className="pl-time">{next ? `Next ${fmtTime(next.start)} · ${next.title}` : ''}</span>
+          <span className="pl-spacer" />
+          <Link to="/live" className="pl-btn focusable" onClick={(e) => { e.preventDefault(); goBack(); }}>Guide</Link>
+          <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LivePlayer() {
+  const { id = '' } = useParams();
+  // Remount per channel so surfing starts a fresh session.
+  return <LivePlayerInner key={id} id={id} />;
+}

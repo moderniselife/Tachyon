@@ -1,35 +1,77 @@
-# Tachyon Phase 0 configuration. Copy to tachyon.toml (keep it private: it holds source logins).
-listen = "127.0.0.1:8790"
-# Open-index cache: about 1 MB per file; put it on fast local disk
-cache_dir = "/var/lib/tachyon/index"
-# Read-ahead: segment size, segments fetched ahead, connections per stream
+# Tachyon configuration. Copy to tachyon.toml (or, for Docker, to deploy/config/tachyon.toml).
+# Keep it private: it holds source logins and the token key.
+#
+# The paths and listen address below are the Docker layout (see deploy/docker-compose.yml).
+# Bare metal (deploy/tachyon.service): cache_dir = "/var/lib/tachyon/index",
+# web_dir = "/opt/tachyon/web", and listen = "127.0.0.1:8790" if a reverse proxy fronts it.
+
+# Address to bind. Inside a container it must be 0.0.0.0 so the port can be published.
+# Default: "0.0.0.0:8790"
+listen = "0.0.0.0:8790"
+
+# Where open indexes are cached on disk (about 1 MB per file). Put it on fast local disk.
+# Required. Created on startup if missing.
+cache_dir = "/cache/index"
+
+# Read-ahead: size of each segment fetched from a source, in MB. Default 8.
 segment_mb = 8
+# Segments fetched ahead of the one being read. Default 4.
 prefetch_segments = 4
+# Connections one stream may use at once. Default 3.
 parallel_per_stream = 3
-# Media bytes after the header cached with each index (the "hot" start chunk); 0 = index only
+
+# Media bytes after each file's header that are cached with its index (the "hot" start chunk).
+# 0 = index only. Default 0. Ignored when start_chunk_seconds is set.
 start_chunk_mb = 0
-# Build a file's index in the background the first time it is opened
+# Alternative to start_chunk_mb: seconds of media cached after the header, sized from each
+# file's bitrate. A source's own start_chunk_seconds wins over this. Default 0 (off).
+# start_chunk_seconds = 4.0
+
+# Build a file's index in the background the first time it is opened. Default true.
 auto_index = true
 
-# A WebDAV or HTTP server, read directly with range requests
+# Postgres URL of the catalog. Setting it enables the client API (/api/v1), the web app and
+# token-gated streams. Leave it out to run the Phase 0 stream server only.
+# Docker: the host is the compose service name "postgres"; the password must match POSTGRES_PASSWORD
+# in deploy/.env (Tachyon does not read environment variables for config values).
+database_url = "postgres://tachyon:CHANGE_ME@postgres:5432/tachyon"
+
+# Secret for signing API tokens. Required when database_url is set. Any string works; a long
+# random hex value is best. Generate one with: openssl rand -hex 32
+token_key = "CHANGE_ME_TO_A_LONG_RANDOM_SECRET"
+
+# API token lifetime in days. Default 90.
+token_days = 90
+
+# The built web app (web/dist), served at / with SPA fallback. The Docker image puts it here.
+web_dir = "/app/web"
+
+# Sources: where files live. Stream URLs are /stream/<name>/<path>.
+# Each source needs a unique name. Keys:
+#   name                  required. Used in stream URLs and by the CLI --source flag.
+#   kind                  "http" (default) or "local".
+#   base_url              http only, required. Every path is appended to it.
+#   user, password        http only, optional. Sent as HTTP basic auth.
+#   root                  local only, required. Folder that paths are relative to.
+#   max_connections       most connections open to this source at once, across all streams. Default 16.
+#   start_chunk_seconds   optional per-source override of the start chunk, in seconds.
+
+# A WebDAV or HTTP server, read directly with range requests.
 [[sources]]
 name = "webdav"
 kind = "http"
-base_url = "https://dav.example.com"
+base_url = "https://dav.example.com/media"
 user = "me"
-password = "secret"
+password = "CHANGE_ME"
 max_connections = 8
+# Round trip to this server is slow (for example 2-9 s): cover one request with the start chunk.
+# start_chunk_seconds = 8.0
 
-# A folder on this machine: a disk, a NAS share or an rclone/FUSE mount
+# A folder on this machine: a disk, a NAS share, or an rclone/FUSE mount.
+# In Docker, bind-mount the folder into the container (see the commented volume in docker-compose.yml)
+# and use the path inside the container here.
 [[sources]]
 name = "media"
 kind = "local"
 root = "/mnt/media"
-max_connections = 16
-
-# SchroDrive's debrid bridges (no login on localhost)
-[[sources]]
-name = "rd"
-kind = "http"
-base_url = "http://127.0.0.1:9115"
 max_connections = 16

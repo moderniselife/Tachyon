@@ -5,3 +5,5 @@ tachyon.toml
 web/node_modules
 web/dist
 web/tsconfig.tsbuildinfo
+deploy/config/
+deploy/.env

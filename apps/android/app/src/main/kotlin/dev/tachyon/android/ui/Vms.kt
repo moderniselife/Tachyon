@@ -104,7 +104,7 @@ class LibrariesVm(private val app: AppContainer) : ViewModel() {
 
 class LibraryVm(private val app: AppContainer, private val libraryId: String) : ViewModel() {
     var filter by mutableStateOf("all"); private set
-    var sort by mutableStateOf("added"); private set
+    var sort by mutableStateOf("title"); private set
     var items by mutableStateOf<List<TitleCard>>(emptyList()); private set
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set

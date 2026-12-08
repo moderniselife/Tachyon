@@ -74,11 +74,25 @@ pub fn plan(r: &Release) -> Plan {
             air_date,
         });
     }
+    // A bare helper name ("info.mkv", "_unpack.mkv" inside a show folder) is not a film.
+    if top.year.is_none() && is_junk_title(&top.key) {
+        return Plan::Unmatched;
+    }
     match r.kind {
         Kind::Movie => Plan::Movie(top),
         Kind::Unknown if top.year.is_some() => Plan::Movie(top),
         _ => Plan::Unmatched,
     }
+}
+
+/// Names release tools and scene groups give to stray files, never titles of their own.
+pub fn is_junk_title(key: &str) -> bool {
+    const JUNK: &[&str] = &[
+        "info", "unpack", "unpacked", "sample", "proof", "trailer", "teaser", "extras", "extra", "featurette", "bonus", "rarbg",
+        "eztv", "nfo", "readme", "temp", "tmp", "video", "movie", "file", "test", "intro", "outro", "credits",
+    ];
+    let k = key.trim().trim_matches(|c: char| !c.is_alphanumeric());
+    JUNK.contains(&k)
 }
 
 #[cfg(test)]
@@ -91,6 +105,15 @@ mod tests {
             Plan::Episode(e) => e,
             other => panic!("{p}: expected episode, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn stray_helper_files_are_not_titles() {
+        for p in ["tvs/The News Puppets/info.mkv", "tvs/I'm a Celebrity... Unpacked/_unpack.mkv", "tvs/The News Puppets/info[EZTVx.to].mkv"] {
+            assert!(matches!(plan(&parse(p)), Plan::Unmatched | Plan::Extra), "{p}: {:?}", plan(&parse(p)));
+        }
+        // a real film with such a word and a year still counts
+        assert!(matches!(plan(&parse("Movies/Proof (2005)/Proof.2005.1080p.mkv")), Plan::Movie(_)));
     }
 
     #[test]

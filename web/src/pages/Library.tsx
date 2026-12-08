@@ -50,7 +50,7 @@ function VideoLibrary() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const filter = (FILTERS.find((f) => f.value === params.get('filter'))?.value ?? 'all') as LibraryFilter;
-  const sort = (SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'added') as LibrarySort;
+  const sort = (SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'title') as LibrarySort;
   const { data: libs } = useLibraries();
   const lib = libs?.find((l) => l.id === id);
   const { mode } = useSettings();
@@ -81,7 +81,7 @@ function VideoLibrary() {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, q.data]);
 
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];
-  const sortMenu = <SortMenu value={sort} onChange={(v) => setParam('sort', v, 'added')} />;
+  const sortMenu = <SortMenu value={sort} onChange={(v) => setParam('sort', v, 'title')} />;
 
   return (
     <div className="library">

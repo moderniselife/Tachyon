@@ -61,7 +61,7 @@ struct LibraryView: View {
     @Environment(AppModel.self) private var app
     let library: Library
     @State private var filter: LibraryFilter = .all
-    @State private var sort: LibrarySort = .added
+    @State private var sort: LibrarySort = .title
     @State private var pager = LibraryPager()
 
     private var key: PagerKey { PagerKey(library: library.id, filter: filter, sort: sort, refresh: app.refreshToken) }

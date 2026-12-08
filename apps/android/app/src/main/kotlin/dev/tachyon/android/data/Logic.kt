@@ -1,0 +1,83 @@
+package dev.tachyon.android.data
+
+import kotlin.math.max
+import kotlin.math.min
+
+/** Load state shared by every screen. */
+sealed interface Load<out T> {
+    data object Loading : Load<Nothing>
+    data class Err(val message: String) : Load<Nothing>
+    data class Ok<T>(val value: T) : Load<T>
+}
+
+suspend fun <T> loading(block: suspend () -> T): Load<T> = try {
+    Load.Ok(block())
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Load.Err(friendly(e))
+}
+
+fun friendly(e: Throwable): String = when (e) {
+    is ApiException -> e.message
+    is java.net.UnknownHostException -> "Can't find that server. Check the address."
+    is java.net.ConnectException, is java.net.SocketTimeoutException -> "Can't reach the server."
+    else -> e.message ?: "Something went wrong."
+}
+
+/** Cursor paging for library grids: keeps items, ignores overlapping loads. */
+class Pager<T>(private val fetch: suspend (cursor: String?) -> Page<T>) {
+    var items: List<T> = emptyList(); private set
+    var cursor: String? = null; private set
+    var done: Boolean = false; private set
+    var loading: Boolean = false; private set
+
+    fun reset() { items = emptyList(); cursor = null; done = false; loading = false }
+
+    /** Returns true if it loaded a page. */
+    suspend fun loadMore(): Boolean {
+        if (loading || done) return false
+        loading = true
+        return try {
+            val page = fetch(cursor)
+            items = items + page.items
+            cursor = page.nextCursor
+            done = page.nextCursor == null
+            true
+        } finally {
+            loading = false
+        }
+    }
+}
+
+/** Playback decisions kept free of Android types so they can be unit-tested. */
+object PlaybackLogic {
+    const val PROGRESS_INTERVAL_MS = 10_000L
+    const val NEXT_PROMPT_BEFORE_END_MS = 20_000L
+    const val COUNTDOWN_SECONDS = 10
+
+    fun shouldPromptNext(positionMs: Long, durationMs: Long, hasNext: Boolean): Boolean =
+        hasNext && durationMs > 0 && durationMs - positionMs <= NEXT_PROMPT_BEFORE_END_MS
+
+    fun seek(positionMs: Long, deltaMs: Long, durationMs: Long): Long =
+        max(0L, if (durationMs > 0) min(positionMs + deltaMs, durationMs) else positionMs + deltaMs)
+
+    /** Resume position: ignore tiny leftovers at the start and the last seconds of an item. */
+    fun resumeAt(startMs: Long, durationMs: Long?): Long = when {
+        startMs < 5_000 -> 0
+        durationMs != null && durationMs > 0 && durationMs - startMs < 15_000 -> 0
+        else -> startMs
+    }
+
+    fun fraction(positionMs: Long, durationMs: Long): Float =
+        if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+}
+
+/** Groups a flat children list into display sections (season picker uses seasons, episodes list uses episodes). */
+object TitleLogic {
+    fun heroLabel(next: TitleCard?, fallback: String): String = when {
+        next == null -> fallback
+        (next.positionMs ?: 0) > 0 -> "Resume ${next.code ?: ""}".trim()
+        else -> "Play ${next.code ?: ""}".trim()
+    }
+}

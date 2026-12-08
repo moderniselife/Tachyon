@@ -1,0 +1,58 @@
+package dev.tachyon.android
+
+import android.app.Application
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.request.crossfade
+import dev.tachyon.android.data.ApiClient
+import dev.tachyon.android.data.Settings
+import dev.tachyon.android.data.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/** Manual DI: one store, one API client, one settings snapshot. */
+class AppContainer(context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val store = SettingsStore(context)
+
+    private val _settings = MutableStateFlow<Settings?>(null)
+    /** null until DataStore has delivered its first value. */
+    val settings: StateFlow<Settings?> = _settings
+
+    val api = ApiClient(conn = { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") })
+
+    init {
+        scope.launch { store.flow.collect { _settings.value = it } }
+        api.onUnauthorized = { scope.launch { store.signOut() } }
+    }
+
+    val deviceProfile: dev.tachyon.android.data.DeviceProfile by lazy {
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+        dev.tachyon.android.data.Capabilities.detect(dm.getDisplay(android.view.Display.DEFAULT_DISPLAY))
+    }
+
+    val isTv: Boolean = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
+        ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        context.packageManager.hasSystemFeature("android.software.leanback")
+}
+
+class TachyonApp : Application(), SingletonImageLoader.Factory {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context).crossfade(true).build()
+}

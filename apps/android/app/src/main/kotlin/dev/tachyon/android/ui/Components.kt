@@ -1,0 +1,264 @@
+package dev.tachyon.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import dev.tachyon.android.data.Art
+import dev.tachyon.android.data.Load
+import dev.tachyon.android.data.TitleCard
+import dev.tachyon.android.util.Format
+import dev.tachyon.android.util.Urls
+
+enum class ArtKind { Poster, Backdrop, Thumb }
+
+/** Coloured stand-in (art.bg / art.ink) that the real image fades in over. */
+@Composable
+fun ArtBox(
+    art: Art,
+    title: String,
+    kind: ArtKind,
+    modifier: Modifier = Modifier,
+    corner: Dp = 12.dp,
+    titleSize: Int = 17,
+    showTitleWhenEmpty: Boolean = true,
+    scrim: Boolean = false,
+    content: @Composable BoxScope.() -> Unit = {},
+) {
+    val media = LocalMedia.current
+    val url = when (kind) {
+        ArtKind.Poster -> art.poster ?: null
+        ArtKind.Backdrop -> art.backdrop ?: art.thumb
+        ArtKind.Thumb -> art.thumb ?: art.backdrop
+    }
+    val width = when (kind) { ArtKind.Poster -> 400; ArtKind.Backdrop -> 1280; ArtKind.Thumb -> 640 }
+    val full = Urls.media(media.base, url, media.token, width)
+    val bg = Format.parseColor(art.bg, TColors.Surface2)
+    val ink = Format.parseColor(art.ink, TColors.Text)
+    var loaded by remember(full) { mutableStateOf(false) }
+    Box(modifier.clip(RoundedCornerShape(corner)).background(bg)) {
+        if (full != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(full).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+                onSuccess = { loaded = true },
+            )
+        }
+        if (scrim) Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))))
+        if (showTitleWhenEmpty && !loaded) {
+            Box(Modifier.matchParentSize().padding(10.dp), contentAlignment = Alignment.BottomStart) {
+                Text(
+                    title, color = ink, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold,
+                    fontSize = titleSize.sp, lineHeight = (titleSize * 1.05f).sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+fun BadgePill(badge: String?, modifier: Modifier = Modifier, small: Boolean = false) {
+    val color = TColors.badge(badge) ?: return
+    val label = Format.badgeLabel(badge) ?: return
+    Text(
+        label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (small) 10.sp else 12.sp,
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 8.dp, vertical = 4.dp),
+        maxLines = 1,
+    )
+}
+
+@Composable
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 4.dp) {
+    val accent = LocalAccent.current
+    Box(modifier.fillMaxWidth().height(height).background(Color(0x73000000))) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(accent))
+    }
+}
+
+@Composable
+fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    val w = if (tv) 100.dp else 108.dp
+    val h = if (tv) 148.dp else 160.dp
+    Column(modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ArtBox(
+            card.art, card.title, ArtKind.Poster,
+            Modifier.size(w, h).tvClickable(10f, tv, onClick),
+            corner = 10.dp, titleSize = if (tv) 14 else 15,
+        ) {
+            BadgePill(card.badge, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), small = true)
+            card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
+        }
+        if (card.meta.isNotBlank()) Text(card.meta, color = TColors.Muted, fontSize = if (tv) 12.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    val w = if (tv) 162.dp else 200.dp
+    val h = if (tv) 91.dp else 112.dp
+    Column(modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ArtBox(
+            card.art, if (card.isEpisode) (card.showTitle ?: card.title) else card.title, ArtKind.Thumb,
+            Modifier.size(w, h).tvClickable(12f, tv, onClick), titleSize = if (tv) 15 else 17,
+        ) {
+            card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter), if (tv) 3.dp else 4.dp) }
+        }
+        val line = if (card.isEpisode) Format.episodeLine(card) else card.meta
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(line, color = TColors.Muted, fontSize = if (tv) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+fun Section(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val tv = LocalIsTv.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (tv) 9.dp else 12.dp)) {
+        Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = if (tv) 48.dp else 20.dp))
+        content()
+    }
+}
+
+@Composable
+fun Spinner(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = LocalAccent.current, strokeWidth = 3.dp)
+    }
+}
+
+@Composable
+fun ErrorView(message: String, onRetry: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    Column(modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(message, color = TColors.Muted2, fontSize = if (tv) 18.sp else 15.sp)
+        if (onRetry != null) {
+            Spacer(Modifier.height(16.dp))
+            TButton("Try again", onClick = onRetry, primary = true)
+        }
+    }
+}
+
+@Composable
+fun <T> LoadView(state: Load<T>, onRetry: (() -> Unit)? = null, content: @Composable (T) -> Unit) {
+    when (state) {
+        is Load.Loading -> Spinner()
+        is Load.Err -> ErrorView(state.message, onRetry)
+        is Load.Ok -> content(state.value)
+    }
+}
+
+@Composable
+fun TButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    selected: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+) {
+    val tv = LocalIsTv.current
+    val accent = LocalAccent.current
+    val bg = when {
+        primary -> TColors.Text
+        selected -> accent.copy(alpha = 0.22f)
+        else -> TColors.Fill
+    }
+    val fg = if (primary) TColors.Ground else TColors.Text
+    Row(
+        modifier
+            .tvClickable(if (tv) 10f else 12f, tv) { if (enabled) onClick() }
+            .clip(RoundedCornerShape(if (tv) 10.dp else 12.dp))
+            .background(bg)
+            .padding(horizontal = if (tv) 20.dp else 18.dp, vertical = if (tv) 11.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        Text(label, color = fg.copy(alpha = if (enabled) 1f else 0.5f), fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium, fontSize = if (tv) 15.sp else 15.sp, maxLines = 1)
+    }
+}
+
+@Composable
+fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val tv = LocalIsTv.current
+    val accent = LocalAccent.current
+    Text(
+        label,
+        color = if (selected) TColors.Text else TColors.Muted2,
+        fontSize = if (tv) 14.sp else 14.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .tvClickable(999f, tv, onClick)
+            .clip(CircleShape)
+            .background(if (selected) accent.copy(alpha = 0.22f) else TColors.Fill)
+            .padding(horizontal = 14.dp, vertical = if (tv) 8.dp else 8.dp),
+    )
+}
+
+@Composable
+fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color = TColors.Surface2) {
+    Box(modifier.size(size).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Text(name.take(1).uppercase(), color = TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.4f).sp)
+    }
+}
+
+@Composable
+fun TTextField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    password: Boolean = false,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
+    singleLine: Boolean = true,
+) {
+    val tv = LocalIsTv.current
+    val accent = LocalAccent.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = TColors.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        var focused by remember { mutableStateOf(false) }
+        BasicTextField(
+            value = value, onValueChange = onChange, singleLine = singleLine,
+            textStyle = androidx.compose.ui.text.TextStyle(color = TColors.Text, fontSize = if (tv) 17.sp else 16.sp, fontFamily = Inter),
+            cursorBrush = SolidColor(accent),
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused }
+                .clip(RoundedCornerShape(12.dp))
+                .background(TColors.Surface2)
+                .then(if (focused) Modifier.background(accent.copy(alpha = 0.10f)) else Modifier)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        )
+    }
+}

@@ -1,0 +1,73 @@
+package dev.tachyon.android.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
+
+private val Context.dataStore by preferencesDataStore("tachyon")
+
+val ACCENTS = listOf(0xFF7C9CFF, 0xFF5EEAD4, 0xFFF0B35A, 0xFFF472B6)
+
+data class Settings(
+    val serverUrl: String? = null,
+    val token: String? = null,
+    val profileId: String? = null,
+    val accent: Long = ACCENTS[0],
+    val user: User? = null,
+    val profiles: List<Profile> = emptyList(),
+) {
+    val signedIn get() = !serverUrl.isNullOrBlank() && !token.isNullOrBlank()
+    val profile get() = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull()
+    val conn get() = Conn(serverUrl.orEmpty(), token, profileId ?: profiles.firstOrNull()?.id)
+}
+
+class SettingsStore(private val context: Context) {
+    private object K {
+        val server = stringPreferencesKey("server")
+        val token = stringPreferencesKey("token")
+        val profile = stringPreferencesKey("profile")
+        val accent = stringPreferencesKey("accent")
+        val user = stringPreferencesKey("user")
+        val profiles = stringPreferencesKey("profiles")
+    }
+
+    val flow: Flow<Settings> = context.dataStore.data.map { p ->
+        Settings(
+            serverUrl = p[K.server],
+            token = p[K.token],
+            profileId = p[K.profile],
+            accent = p[K.accent]?.toLongOrNull() ?: ACCENTS[0],
+            user = p[K.user]?.let { runCatching { TachyonJson.decodeFromString(User.serializer(), it) }.getOrNull() },
+            profiles = p[K.profiles]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(Profile.serializer()), it) }.getOrNull() }.orEmpty(),
+        )
+    }
+
+    suspend fun setServer(url: String) = context.dataStore.edit { it[K.server] = url }
+
+    suspend fun setLogin(res: LoginResponse) = context.dataStore.edit {
+        it[K.token] = res.token
+        it[K.user] = TachyonJson.encodeToString(User.serializer(), res.user)
+        it[K.profiles] = TachyonJson.encodeToString(ListSerializer(Profile.serializer()), res.profiles)
+        it.remove(K.profile)
+    }
+
+    suspend fun refreshAccount(res: LoginResponse) = context.dataStore.edit {
+        it[K.user] = TachyonJson.encodeToString(User.serializer(), res.user)
+        it[K.profiles] = TachyonJson.encodeToString(ListSerializer(Profile.serializer()), res.profiles)
+    }
+
+    suspend fun setProfile(id: String) = context.dataStore.edit { it[K.profile] = id }
+    suspend fun setAccent(argb: Long) = context.dataStore.edit { it[K.accent] = argb.toString() }
+
+    suspend fun signOut() = context.dataStore.edit {
+        it.remove(K.token); it.remove(K.profile); it.remove(K.user); it.remove(K.profiles)
+    }
+
+    suspend fun clearServer() = context.dataStore.edit {
+        it.remove(K.server); it.remove(K.token); it.remove(K.profile); it.remove(K.user); it.remove(K.profiles)
+    }
+}

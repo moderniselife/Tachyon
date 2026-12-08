@@ -52,7 +52,7 @@ export default function Person() {
     <div className="person-page">
       <button type="button" className="back-link focusable" onClick={() => navigate(-1)}><IconBack size={18} />Back</button>
       <header className="person-head">
-        {photo ? <img className="person-photo" src={photo} alt={p?.name ?? ''} /> : <div className="person-photo person-photo-empty" aria-hidden="true" />}
+        {photo ? <img className="person-photo" src={photo} alt={p?.name ?? ''} /> : <div className="person-photo person-photo-empty" aria-hidden="true">{p?.name ? p.name.trim().slice(0, 1).toUpperCase() : ''}</div>}
         <div className="person-info">
           <h1>{p?.name ?? ' '}</h1>
           {p && (

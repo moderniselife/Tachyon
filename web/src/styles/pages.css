@@ -247,6 +247,7 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .person-page { display: flex; flex-direction: column; gap: 24px; }
 .person-head { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
 .person-photo { width: 200px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 16px; background: var(--fill); }
+.person-photo-empty { display: grid; place-items: center; font-family: var(--font-head); font-size: 64px; font-weight: 600; color: var(--muted); background: linear-gradient(160deg, #1d2333, #11151f); }
 .person-info h1 { margin: 0 0 6px; }
 .person-meta { color: var(--muted); margin: 0 0 12px; }
 .person-bio { white-space: pre-line; max-height: 14em; overflow: auto; }

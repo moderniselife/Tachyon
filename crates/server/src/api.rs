@@ -216,3 +216,65 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
         }
     })
 }
+
+/// Media paths that cast receivers (Chromecast) and other origins load directly: HLS playlists
+/// and segments, subtitles and streams. Their credential is in the URL (a session id or token),
+/// so allowing any origin to read them exposes nothing a URL holder couldn't already fetch.
+pub fn cors_media_path(path: &str) -> bool {
+    const PREFIXES: [&str; 6] = ["/api/v1/hls/", "/api/v1/subtitles/", "/api/v1/livetv/hls/", "/api/v1/ai/subtitles/", "/stream/", "/api/v1/art/"];
+    PREFIXES.iter().any(|p| path.starts_with(p)) || (path.starts_with("/api/v1/music/tracks/") && path.ends_with("/stream"))
+}
+
+/// CORS for [`cors_media_path`]s: `*` origin, `Range` allowed, range headers exposed, and
+/// preflights answered directly.
+pub async fn media_cors(req: Request, next: Next) -> Response {
+    if !cors_media_path(req.uri().path()) {
+        return next.run(req).await;
+    }
+    let set = |h: &mut axum::http::HeaderMap| {
+        use axum::http::HeaderValue;
+        h.insert("access-control-allow-origin", HeaderValue::from_static("*"));
+        h.insert("access-control-allow-methods", HeaderValue::from_static("GET, HEAD, OPTIONS"));
+        h.insert("access-control-allow-headers", HeaderValue::from_static("Range, Content-Type"));
+        h.insert("access-control-expose-headers", HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges, Content-Type"));
+        h.insert("access-control-max-age", HeaderValue::from_static("86400"));
+    };
+    if req.method() == axum::http::Method::OPTIONS {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        set(res.headers_mut());
+        return res;
+    }
+    let mut res = next.run(req).await;
+    set(res.headers_mut());
+    res
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use super::*;
+    use axum::routing::get;
+    use tower::ServiceExt;
+
+    #[test]
+    fn media_paths() {
+        assert!(cors_media_path("/api/v1/hls/abc/master.m3u8"));
+        assert!(cors_media_path("/api/v1/subtitles/abc/3.vtt"));
+        assert!(cors_media_path("/stream/webdav/a.mkv"));
+        assert!(cors_media_path("/api/v1/music/tracks/12/stream"));
+        assert!(!cors_media_path("/api/v1/music/tracks/12"));
+        assert!(!cors_media_path("/api/v1/auth/login"));
+        assert!(!cors_media_path("/api/v1/admin/users"));
+    }
+
+    #[tokio::test]
+    async fn preflight_and_headers() {
+        let app = axum::Router::new().route("/api/v1/hls/:s/:f", get(|| async { "#EXTM3U" })).route("/api/v1/home", get(|| async { "{}" })).layer(axum::middleware::from_fn(media_cors));
+        let pre = app.clone().oneshot(axum::http::Request::builder().method("OPTIONS").uri("/api/v1/hls/x/master.m3u8").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(pre.status(), StatusCode::NO_CONTENT);
+        assert_eq!(pre.headers()["access-control-allow-headers"], "Range, Content-Type");
+        let get_ = app.clone().oneshot(axum::http::Request::builder().uri("/api/v1/hls/x/master.m3u8").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(get_.headers()["access-control-allow-origin"], "*");
+        let other = app.oneshot(axum::http::Request::builder().uri("/api/v1/home").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert!(other.headers().get("access-control-allow-origin").is_none());
+    }
+}

@@ -47,6 +47,11 @@ struct Config {
     /// Media bytes after the header cached with each index (0 = index only).
     #[serde(default)]
     start_chunk_mb: u64,
+    /// Or: seconds of media cached after the header, sized from each file's
+    /// bitrate (a source's own `start_chunk_seconds` wins). Takes precedence
+    /// over `start_chunk_mb` when set.
+    #[serde(default)]
+    start_chunk_seconds: f64,
     /// Build the index in the background the first time a file is opened.
     #[serde(default = "default_true")]
     auto_index: bool,
@@ -91,6 +96,21 @@ enum Cmd {
         #[arg(long)]
         start_chunk_mb: Option<u64>,
     },
+    /// Index every file listed (one path per line), many at once. Files already
+    /// indexed are skipped, so it can be stopped and run again.
+    IndexAll {
+        #[arg(long)]
+        source: String,
+        /// File with one path (relative to the source) per line.
+        #[arg(long)]
+        list: PathBuf,
+        /// Files indexed at once (each takes a few requests to the source).
+        #[arg(long, default_value_t = 6)]
+        parallel: usize,
+        /// Rebuild entries that already exist.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 struct App {
@@ -98,6 +118,7 @@ struct App {
     cache: IndexCache,
     readahead: Arc<ReadaheadConfig>,
     start_chunk: u64,
+    start_chunk_seconds: f64,
     auto_index: bool,
     open: Mutex<HashMap<(String, String), Arc<OpenFile>>>,
     indexing: Mutex<std::collections::HashSet<(String, String)>>,
@@ -113,6 +134,10 @@ struct SourceFile {
 impl RangeRead for SourceFile {
     async fn read_at(&self, offset: u64, len: usize) -> anyhow::Result<Bytes> {
         Ok(self.source.read(&self.path, offset, len).await?)
+    }
+
+    async fn read_head(&self, len: usize) -> anyhow::Result<(Bytes, Option<u64>)> {
+        Ok(self.source.read_with_total(&self.path, 0, len).await?)
     }
 }
 
@@ -135,17 +160,32 @@ impl App {
         self.sources.get(name).cloned().ok_or_else(|| AppError(StatusCode::NOT_FOUND, format!("no source named {name}")))
     }
 
-    async fn build_index(&self, source: &str, path: &str, start_chunk: u64) -> anyhow::Result<IndexReport> {
+    /// How much media to cache after a file's header.
+    fn chunk_plan(&self, src: &Source, explicit: Option<u64>) -> tachyon_container::StartChunk {
+        use tachyon_container::StartChunk;
+        if let Some(b) = explicit {
+            return if b > 0 { StartChunk::Bytes(b) } else { StartChunk::None };
+        }
+        let secs = src.start_chunk_seconds().unwrap_or(self.start_chunk_seconds);
+        if secs > 0.0 {
+            StartChunk::Seconds(secs)
+        } else if self.start_chunk > 0 {
+            StartChunk::Bytes(self.start_chunk)
+        } else {
+            StartChunk::None
+        }
+    }
+
+    /// Builds a file's open index (and start chunk) and stores it.
+    /// `start_chunk`: bytes to cache after the header, or None for the configured default.
+    async fn build_index(&self, source: &str, path: &str, start_chunk: Option<u64>) -> anyhow::Result<IndexReport> {
         let started = Instant::now();
         let src = self.source(source).map_err(|e| anyhow::anyhow!(e.1))?;
-        let size = src.size(path).await?;
         let reader = SourceFile { source: src.clone(), path: path.to_string() };
-        let idx = tachyon_container::open_index(&reader, size).await?;
-        let chunk = if start_chunk > 0 && idx.media_start < size {
-            Some(src.read(path, idx.media_start, start_chunk.min(size - idx.media_start) as usize).await?)
-        } else {
-            None
-        };
+        let plan = self.chunk_plan(&src, start_chunk);
+        let idx = tachyon_container::open_index_with(&reader, None, plan).await?;
+        let size = idx.size;
+        let chunk = idx.start_chunk.clone();
         let entry = Entry::from_index(source, path, &idx, chunk);
         self.cache.put(&entry).await?;
         // Files already open keep their old view; the next open uses the index
@@ -159,7 +199,7 @@ impl App {
             tracks: idx.tracks.iter().map(|t| format!("{} {}", t.kind, t.codec)).collect(),
             index_bytes: idx.bytes(),
             start_chunk_bytes: entry.meta.start_chunk,
-            reads: idx.reads + u32::from(entry.meta.start_chunk > 0),
+            reads: idx.reads,
             ms: started.elapsed().as_millis() as u64,
         })
     }
@@ -210,7 +250,7 @@ impl App {
         }
         let app = self.clone();
         tokio::spawn(async move {
-            match app.build_index(&key.0, &key.1, app.start_chunk).await {
+            match app.build_index(&key.0, &key.1, None).await {
                 Ok(r) => tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed"),
                 Err(e) => tracing::warn!(source = %key.0, path = %key.1, "index failed: {e}"),
             }
@@ -352,8 +392,7 @@ async fn put_index(
     Path((source, path)): Path<(String, String)>,
     Query(q): Query<IndexQuery>,
 ) -> Result<Json<IndexReport>, AppError> {
-    let chunk = q.start_chunk_mb.map(|m| m << 20).unwrap_or(app.start_chunk);
-    app.build_index(&source, &path, chunk).await.map(Json).map_err(|e| AppError(StatusCode::BAD_GATEWAY, e.to_string()))
+    app.build_index(&source, &path, q.start_chunk_mb.map(|m| m << 20)).await.map(Json).map_err(|e| AppError(StatusCode::BAD_GATEWAY, e.to_string()))
 }
 
 async fn delete_index(State(app): State<Arc<App>>, Path((source, path)): Path<(String, String)>) -> Result<StatusCode, AppError> {
@@ -402,10 +441,86 @@ fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
             keep: (cfg.prefetch_segments as usize + 4).max(8),
         }),
         start_chunk: cfg.start_chunk_mb << 20,
+        start_chunk_seconds: cfg.start_chunk_seconds,
         auto_index: cfg.auto_index,
         open: Mutex::new(HashMap::new()),
         indexing: Mutex::new(Default::default()),
     }))
+}
+
+/// Indexes every path in `list`, `parallel` at a time, printing progress.
+async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel: usize, force: bool) -> anyhow::Result<()> {
+    use futures::StreamExt;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let paths: Vec<String> = std::fs::read_to_string(list)?
+        .lines()
+        .map(|l| l.trim().trim_start_matches('/').to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let total = paths.len() as u64;
+    let (done, skipped, failed, index_bytes, chunk_bytes, build_ms) =
+        (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let failures = Mutex::new(Vec::<String>::new());
+    let started = Instant::now();
+    let last_print = Mutex::new(Instant::now());
+    let print = |force_print: bool| {
+        let mut lp = last_print.lock().unwrap();
+        if !force_print && lp.elapsed() < Duration::from_secs(30) {
+            return;
+        }
+        *lp = Instant::now();
+        let (d, s, f) = (done.load(Relaxed), skipped.load(Relaxed), failed.load(Relaxed));
+        let mins = started.elapsed().as_secs_f64() / 60.0;
+        let rate = d as f64 / mins.max(1.0 / 60.0);
+        let left = total.saturating_sub(d + s + f) as f64;
+        println!(
+            "{:>6}/{total} indexed, {s} already done, {f} failed | {:.1}/min, ~{:.0} min left | index {:.1} MB, start chunks {:.1} MB | avg build {:.1} s",
+            d,
+            rate,
+            if rate > 0.0 { left / rate } else { 0.0 },
+            index_bytes.load(Relaxed) as f64 / 1e6,
+            chunk_bytes.load(Relaxed) as f64 / 1e6,
+            build_ms.load(Relaxed) as f64 / 1000.0 / d.max(1) as f64,
+        );
+    };
+    futures::stream::iter(paths)
+        .for_each_concurrent(parallel.max(1), |path| {
+            let app = app.clone();
+            let (done, skipped, failed, index_bytes, chunk_bytes, build_ms, failures, print) =
+                (&done, &skipped, &failed, &index_bytes, &chunk_bytes, &build_ms, &failures, &print);
+            async move {
+                if !force && app.cache.contains(source, &path).await {
+                    skipped.fetch_add(1, Relaxed);
+                    return;
+                }
+                match tokio::time::timeout(Duration::from_secs(600), app.build_index(source, &path, None)).await {
+                    Ok(Ok(r)) => {
+                        done.fetch_add(1, Relaxed);
+                        index_bytes.fetch_add(r.index_bytes, Relaxed);
+                        chunk_bytes.fetch_add(r.start_chunk_bytes, Relaxed);
+                        build_ms.fetch_add(r.ms, Relaxed);
+                    }
+                    Ok(Err(e)) => {
+                        failed.fetch_add(1, Relaxed);
+                        failures.lock().unwrap().push(format!("{path}\t{e}"));
+                    }
+                    Err(_) => {
+                        failed.fetch_add(1, Relaxed);
+                        failures.lock().unwrap().push(format!("{path}\ttimed out after 10 min"));
+                    }
+                }
+                print(false);
+            }
+        })
+        .await;
+    print(true);
+    let failures = failures.into_inner().unwrap();
+    if !failures.is_empty() {
+        let out = list.with_extension("failed");
+        std::fs::write(&out, failures.join("\n") + "\n")?;
+        println!("{} failures listed in {}", failures.len(), out.display());
+    }
+    Ok(())
 }
 
 #[tokio::main]
@@ -417,10 +532,10 @@ async fn main() -> anyhow::Result<()> {
     let app = load(&cli.config)?;
     match cli.cmd {
         Cmd::Index { source, path, start_chunk_mb } => {
-            let chunk = start_chunk_mb.map(|m| m << 20).unwrap_or(app.start_chunk);
-            let report = app.build_index(&source, &path, chunk).await?;
+            let report = app.build_index(&source, &path, start_chunk_mb.map(|m| m << 20)).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
+        Cmd::IndexAll { source, list, parallel, force } => index_all(app, &source, &list, parallel, force).await?,
         Cmd::Serve => {
             let sweeper = app.clone();
             tokio::spawn(async move {

@@ -58,6 +58,11 @@ pub struct SourceConfig {
     /// Most connections open to this source at once, across all streams.
     #[serde(default = "default_connections")]
     pub max_connections: usize,
+    /// Seconds of media cached after each file's header (the start chunk), so
+    /// playback can begin while the first request to this source is still on
+    /// its way. Set it to cover one round trip with room to spare.
+    #[serde(default)]
+    pub start_chunk_seconds: Option<f64>,
 }
 
 fn default_connections() -> usize {
@@ -181,6 +186,10 @@ impl Source {
         self.cfg.kind
     }
 
+    pub fn start_chunk_seconds(&self) -> Option<f64> {
+        self.cfg.start_chunk_seconds
+    }
+
     /// The file on disk for a local source; `..` and absolute paths are refused.
     pub fn local_path(&self, path: &str) -> Result<std::path::PathBuf> {
         let root = self.cfg.root.as_ref().ok_or_else(|| SourceError::BadPath(path.to_string()))?;
@@ -210,6 +219,21 @@ impl Source {
             (200, _) => res.content_length().ok_or_else(|| SourceError::NoSize(path.to_string())),
             _ => Err(SourceError::NoSize(path.to_string())),
         }
+    }
+
+    /// Reads `len` bytes at `offset`, and the file's total size when the source says.
+    pub async fn read_with_total(&self, path: &str, offset: u64, len: usize) -> Result<(Bytes, Option<u64>)> {
+        let mut stream = self.stream(path, offset, Some(offset + len.max(1) as u64 - 1)).await?;
+        let total = stream.total_size();
+        let mut buf = Vec::with_capacity(len);
+        while let Some(chunk) = stream.next().await {
+            buf.extend_from_slice(&chunk?);
+            if buf.len() >= len {
+                break;
+            }
+        }
+        buf.truncate(len);
+        Ok((Bytes::from(buf), total))
     }
 
     /// Reads `len` bytes at `offset` (fewer at the end of the file).
@@ -360,11 +384,11 @@ mod tests {
     use super::*;
 
     fn source(base: &str) -> Source {
-        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2 }).unwrap()
+        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None }).unwrap()
     }
 
     fn local(root: &std::path::Path) -> Source {
-        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2 }).unwrap()
+        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None }).unwrap()
     }
 
     #[tokio::test]

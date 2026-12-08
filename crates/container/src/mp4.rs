@@ -2,7 +2,7 @@
 //! wherever it is (files not made for streaming keep it at the end, which
 //! costs a player an extra round trip to the end of the file on every open).
 
-use crate::{Format, OpenIndex, Reader, Track, MAX_ELEMENT};
+use crate::{Format, OpenIndex, Reader, StartChunk, Track, MAX_ELEMENT};
 use bytes::Bytes;
 
 /// (type, header length, total length) of the box at the start of `b`.
@@ -75,7 +75,7 @@ fn tracks(moov: &[u8]) -> Vec<Track> {
     out
 }
 
-pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
+pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Result<OpenIndex> {
     let size = rd.size;
     let mut pos = 0u64;
     let mut moov: Option<(u64, u64)> = None;
@@ -104,12 +104,27 @@ pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
         }
     }
 
-    // Everything before the media data (with the mdat header), in one read
+    // Everything before the media data (with the mdat header), in one read;
+    // with `moov` up front (and already fetched) the start chunk comes with it
     let header_end = media_start.unwrap_or(pos.min(size));
-    let mut ranges: Vec<(u64, Bytes)> = vec![(0, rd.read(0, header_end.min(MAX_ELEMENT) as usize).await?)];
+    let header_len = header_end.min(MAX_ELEMENT);
+    let early_moov = moov.filter(|(at, total)| at + total <= rd.head.len() as u64);
+    let early_duration = early_moov.and_then(|(at, total)| {
+        let m = rd.head.slice(at as usize..(at + total) as usize);
+        box_header(&m, m.len() as u64).and_then(|h| duration_ms(&m[h.1..]))
+    });
+    let moov_first = moov.map(|(at, total)| at + total <= header_end).unwrap_or(false);
+    let early_chunk = if moov_first && header_len == header_end && early_duration.is_some() {
+        chunk.bytes(size - header_end, early_duration)
+    } else {
+        0
+    };
+    let all = rd.read(0, (header_len + early_chunk) as usize).await?;
+    let mut ranges: Vec<(u64, Bytes)> = vec![(0, all.slice(0..(header_len as usize).min(all.len())))];
+    let mut start_chunk = (early_chunk > 0 && all.len() as u64 > header_len).then(|| all.slice(header_len as usize..));
     let mut moov_bytes = None;
     if let Some((at, total)) = moov {
-        let data = if at + total <= header_end {
+        let data = if at + total <= header_len {
             ranges[0].1.slice(at as usize..(at + total) as usize)
         } else {
             let d = rd.read(at, total.min(2 * MAX_ELEMENT) as usize).await?;
@@ -122,6 +137,12 @@ pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
         Some(body) => (duration_ms(&body), tracks(&body)),
         None => (None, vec![]),
     };
+    if start_chunk.is_none() {
+        let n = chunk.bytes(size.saturating_sub(header_end), duration_ms);
+        if n > 0 {
+            start_chunk = Some(rd.read(header_end, n as usize).await?);
+        }
+    }
     let _ = mdat_box;
     Ok(OpenIndex {
         format: Format::Mp4,
@@ -130,6 +151,7 @@ pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
         media_start: header_end,
         duration_ms,
         tracks,
+        start_chunk,
         reads: 0,
     })
 }

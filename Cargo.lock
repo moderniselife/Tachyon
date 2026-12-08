@@ -1360,6 +1360,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
+ "futures",
  "serde",
  "tokio",
  "tracing",

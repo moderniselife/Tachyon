@@ -126,6 +126,11 @@ impl IndexCache {
         Ok(data.len() as u64)
     }
 
+    /// Whether an entry exists, without reading it.
+    pub async fn contains(&self, source: &str, path: &str) -> bool {
+        tokio::fs::metadata(self.file(&Self::key(source, path))).await.is_ok()
+    }
+
     pub async fn remove(&self, source: &str, path: &str) -> anyhow::Result<bool> {
         match tokio::fs::remove_file(self.file(&Self::key(source, path))).await {
             Ok(()) => Ok(true),
@@ -179,6 +184,7 @@ mod tests {
             media_start: 6,
             duration_ms: Some(1_000),
             tracks: vec![],
+            start_chunk: None,
             reads: 2,
         };
         Entry::from_index("webdav", "/shows/a.mkv", &idx, Some(Bytes::from_static(b"FRAMES")))

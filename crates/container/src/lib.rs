@@ -19,6 +19,36 @@ use serde::{Deserialize, Serialize};
 #[async_trait]
 pub trait RangeRead: Send + Sync {
     async fn read_at(&self, offset: u64, len: usize) -> anyhow::Result<Bytes>;
+
+    /// The first `len` bytes and, when the source says, the file's total size
+    /// (saves asking for the size separately).
+    async fn read_head(&self, len: usize) -> anyhow::Result<(Bytes, Option<u64>)> {
+        Ok((self.read_at(0, len).await?, None))
+    }
+}
+
+/// How much media to keep after the header (the start chunk).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StartChunk {
+    None,
+    Bytes(u64),
+    /// Seconds of media at the file's average bitrate (2-64 MB).
+    Seconds(f64),
+}
+
+impl StartChunk {
+    pub fn bytes(&self, media_bytes: u64, duration_ms: Option<u64>) -> u64 {
+        let b = match *self {
+            StartChunk::None => 0,
+            StartChunk::Bytes(b) => b,
+            StartChunk::Seconds(s) if s > 0.0 => match duration_ms {
+                Some(ms) if ms > 1000 => ((media_bytes as f64 * s * 1000.0 / ms as f64) as u64).clamp(2 << 20, 64 << 20),
+                _ => 8 << 20,
+            },
+            StartChunk::Seconds(_) => 0,
+        };
+        b.min(media_bytes)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +75,8 @@ pub struct OpenIndex {
     pub media_start: u64,
     pub duration_ms: Option<u64>,
     pub tracks: Vec<Track>,
+    /// Media right after the header, when asked for (see `StartChunk`).
+    pub start_chunk: Option<Bytes>,
     /// Range requests made to build it.
     pub reads: u32,
 }
@@ -60,7 +92,9 @@ pub const HEAD_BYTES: usize = 512 * 1024;
 /// Most of a single element kept in the index (fonts attached to anime can be large).
 pub const MAX_ELEMENT: u64 = 64 * 1024 * 1024;
 
-/// Reads through the first `HEAD_BYTES` once, then the source.
+/// Reads through what's already been fetched from the start of the file,
+/// then the source. A read that runs past the fetched prefix fetches only the
+/// missing part and extends the prefix, so the header is never fetched twice.
 pub(crate) struct Reader<'a> {
     r: &'a dyn RangeRead,
     pub head: Bytes,
@@ -69,30 +103,54 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub async fn new(r: &'a dyn RangeRead, size: u64) -> anyhow::Result<Reader<'a>> {
-        let head = r.read_at(0, (size as usize).min(HEAD_BYTES)).await?;
-        Ok(Self { r, head, size, reads: 1 })
-    }
-
     pub async fn read(&mut self, offset: u64, len: usize) -> anyhow::Result<Bytes> {
         let len = len.min(self.size.saturating_sub(offset) as usize);
         let end = offset as usize + len;
-        if end <= self.head.len() {
+        let have = self.head.len();
+        if end <= have {
             return Ok(self.head.slice(offset as usize..end));
         }
         self.reads += 1;
+        if offset as usize <= have {
+            // Extend the prefix with just the missing part
+            let rest = self.r.read_at(have as u64, end - have).await?;
+            let mut joined = Vec::with_capacity(have + rest.len());
+            joined.extend_from_slice(&self.head);
+            joined.extend_from_slice(&rest);
+            self.head = Bytes::from(joined);
+            return Ok(self.head.slice(offset as usize..end.min(self.head.len())));
+        }
         self.r.read_at(offset, len).await
+    }
+
+    /// Several reads at once (each a request), in the order given.
+    pub async fn read_many(&mut self, ranges: &[(u64, usize)]) -> anyhow::Result<Vec<Bytes>> {
+        let size = self.size;
+        let r = self.r;
+        let futs = ranges.iter().map(|&(o, l)| async move { r.read_at(o, l.min(size.saturating_sub(o) as usize)).await });
+        self.reads += ranges.len() as u32;
+        futures::future::try_join_all(futs).await
     }
 }
 
 /// Builds the open index of a file of `size` bytes.
 pub async fn open_index(r: &dyn RangeRead, size: u64) -> anyhow::Result<OpenIndex> {
-    let mut rd = Reader::new(r, size).await?;
-    let head = rd.head.clone();
+    open_index_with(r, Some(size), StartChunk::None).await
+}
+
+/// Builds the open index, learning the size from the first read when not given,
+/// and fetching a start chunk in the same request as the header where it can.
+pub async fn open_index_with(r: &dyn RangeRead, size: Option<u64>, chunk: StartChunk) -> anyhow::Result<OpenIndex> {
+    let (head, total) = match size {
+        Some(s) => (r.read_at(0, (s as usize).min(HEAD_BYTES)).await?, Some(s)),
+        None => r.read_head(HEAD_BYTES).await?,
+    };
+    let size = total.ok_or_else(|| anyhow::anyhow!("the source did not say how big the file is"))?;
+    let mut rd = Reader { r, head: head.clone(), size, reads: 1 };
     let mut idx = if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        mkv::index(&mut rd).await?
+        mkv::index(&mut rd, chunk).await?
     } else if head.len() >= 8 && matches!(&head[4..8], b"ftyp" | b"moov" | b"free" | b"skip" | b"wide" | b"mdat") {
-        mp4::index(&mut rd).await?
+        mp4::index(&mut rd, chunk).await?
     } else {
         OpenIndex {
             format: Format::Unknown,
@@ -101,6 +159,7 @@ pub async fn open_index(r: &dyn RangeRead, size: u64) -> anyhow::Result<OpenInde
             media_start: 0,
             duration_ms: None,
             tracks: vec![],
+            start_chunk: None,
             reads: 0,
         }
     };

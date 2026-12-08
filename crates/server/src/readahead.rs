@@ -311,6 +311,7 @@ mod tests {
                 user: None,
                 password: None,
                 max_connections: 4,
+                start_chunk_seconds: None,
             })
             .unwrap(),
         )

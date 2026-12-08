@@ -6,7 +6,7 @@
 //! often stored at the end of the file). FFmpeg, and so Plex and Jellyfin,
 //! reads all of them while opening a seekable file.
 
-use crate::{Format, OpenIndex, Reader, Track, MAX_ELEMENT};
+use crate::{Format, OpenIndex, Reader, StartChunk, Track, MAX_ELEMENT};
 use bytes::Bytes;
 
 pub const EBML: u32 = 0x1A45_DFA3;
@@ -86,58 +86,22 @@ fn float(b: &[u8]) -> Option<f64> {
     }
 }
 
-pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
-    let size = rd.size;
-    let head = rd.head.clone();
-    let (id, hl, ebml_size) = header(&head).ok_or_else(|| anyhow::anyhow!("bad EBML header"))?;
-    anyhow::ensure!(id == EBML && ebml_size != UNKNOWN, "not an EBML file");
-    let seg_at = hl as u64 + ebml_size;
-    let seg_hdr = rd.read(seg_at, 12).await?;
-    let (id, hl, _) = header(&seg_hdr).ok_or_else(|| anyhow::anyhow!("bad segment header"))?;
-    anyhow::ensure!(id == SEGMENT, "no Segment after the EBML header");
-    let seg_data = seg_at + hl as u64;
-
-    // Walk the top-level elements up to the first cluster
-    let mut top: Vec<(u32, u64, u64)> = vec![]; // id, offset, total length
-    let mut pos = seg_data;
-    let mut media_start = None;
-    for _ in 0..256 {
-        if pos + 2 > size {
-            break;
-        }
-        let hdr = rd.read(pos, 12).await?;
-        let Some((id, hl, body)) = header(&hdr) else { break };
-        if id == CLUSTER {
-            media_start = Some(pos);
-            break;
-        }
-        if body == UNKNOWN {
-            break;
-        }
-        let total = hl as u64 + body;
-        top.push((id, pos, total));
-        pos += total;
-    }
-    let header_end = media_start.unwrap_or(pos).min(size);
-
-    // Everything before the first cluster, in one read (capped)
-    let header_len = header_end.min(MAX_ELEMENT) as usize;
-    let header_bytes = rd.read(0, header_len).await?;
-    let mut ranges: Vec<(u64, Bytes)> = vec![(0, header_bytes.clone())];
-    let body_of = |off: u64, total: u64| -> Option<&[u8]> {
-        let s = off as usize;
-        let e = (off + total) as usize;
-        if e > header_bytes.len() {
-            return None;
-        }
-        let (_, hl, _) = header(&header_bytes[s..])?;
-        Some(&header_bytes[s + hl..e])
-    };
-
+/// Duration and tracks from Info/Tracks bodies.
+fn info_and_tracks(top: &[(u32, u64, u64)], bytes: &[u8]) -> (Option<u64>, Vec<Track>) {
     let mut duration_ms = None;
     let mut tracks = vec![];
-    let mut seek_targets: Vec<(u32, u64)> = vec![];
-    for &(id, off, total) in &top {
+    let body_of = |off: u64, total: u64| -> Option<&[u8]> {
+        let (s, e) = (off as usize, (off + total) as usize);
+        if e > bytes.len() {
+            return None;
+        }
+        let (_, hl, _) = header(&bytes[s..])?;
+        Some(&bytes[s + hl..e])
+    };
+    for &(id, off, total) in top {
+        if !matches!(id, INFO | TRACKS) {
+            continue;
+        }
         let Some(body) = body_of(off, total) else { continue };
         match id {
             INFO => {
@@ -176,41 +140,112 @@ pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
                     tracks.push(Track { kind: kind.into(), codec });
                 }
             }
-            SEEKHEAD => seek_targets.extend(seek_entries(body, seg_data)),
             _ => {}
         }
     }
+    (duration_ms, tracks)
+}
 
-    // A SeekHead can point to a second SeekHead, usually at the end
-    let mut fetched_heads = 0;
-    let mut i = 0;
-    while i < seek_targets.len() {
-        let (id, at) = seek_targets[i];
-        i += 1;
-        if id == CLUSTER || at < header_end || at >= size {
+/// Speculative read of an element: one request of up to `GUESS` bytes, and a
+/// second only when the element turns out bigger.
+const GUESS: usize = 1024 * 1024;
+
+pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Result<OpenIndex> {
+    let size = rd.size;
+    let head = rd.head.clone();
+    let (id, hl, ebml_size) = header(&head).ok_or_else(|| anyhow::anyhow!("bad EBML header"))?;
+    anyhow::ensure!(id == EBML && ebml_size != UNKNOWN, "not an EBML file");
+    let seg_at = hl as u64 + ebml_size;
+    let seg_hdr = rd.read(seg_at, 12).await?;
+    let (id, hl, _) = header(&seg_hdr).ok_or_else(|| anyhow::anyhow!("bad segment header"))?;
+    anyhow::ensure!(id == SEGMENT, "no Segment after the EBML header");
+    let seg_data = seg_at + hl as u64;
+
+    // Walk the top-level elements up to the first cluster
+    let mut top: Vec<(u32, u64, u64)> = vec![]; // id, offset, total length
+    let mut pos = seg_data;
+    let mut media_start = None;
+    for _ in 0..256 {
+        if pos + 2 > size {
+            break;
+        }
+        let hdr = rd.read(pos, 12).await?;
+        let Some((id, hl, body)) = header(&hdr) else { break };
+        if id == CLUSTER {
+            media_start = Some(pos);
+            break;
+        }
+        if body == UNKNOWN {
+            break;
+        }
+        let total = hl as u64 + body;
+        top.push((id, pos, total));
+        pos += total;
+    }
+    let header_end = media_start.unwrap_or(pos).min(size);
+
+    // Info usually sits in the first read: size the start chunk from it, then
+    // fetch header + start chunk as one request
+    let (early_duration, _) = info_and_tracks(&top, &rd.head);
+    let header_len = header_end.min(MAX_ELEMENT);
+    let chunk_len = if header_len == header_end { chunk.bytes(size - header_end, early_duration) } else { 0 };
+    let all = rd.read(0, (header_len + chunk_len) as usize).await?;
+    let header_bytes = all.slice(0..(header_len as usize).min(all.len()));
+    let start_chunk = (chunk_len > 0 && all.len() as u64 > header_len).then(|| all.slice(header_len as usize..));
+    let mut ranges: Vec<(u64, Bytes)> = vec![(0, header_bytes.clone())];
+
+    let (duration_ms, tracks) = info_and_tracks(&top, &header_bytes);
+    let mut seek_targets: Vec<(u32, u64)> = vec![];
+    for &(id, off, total) in &top {
+        if id != SEEKHEAD || off + total > header_bytes.len() as u64 {
             continue;
         }
-        if ranges.iter().any(|(o, b)| at >= *o && at < *o + b.len() as u64) {
-            continue;
+        if let Some((_, hl, _)) = header(&header_bytes[off as usize..]) {
+            seek_targets.extend(seek_entries(&header_bytes[(off as usize + hl)..(off + total) as usize], seg_data));
         }
-        let hdr = rd.read(at, 12).await?;
-        let Some((found, hl, body)) = header(&hdr) else { continue };
-        if found != id || body == UNKNOWN {
-            continue;
+    }
+
+    // Everything the SeekHead points to past the header, all at once; a second
+    // round only for a SeekHead found at the end
+    let covered = header_len + chunk_len;
+    let mut done: Vec<u64> = vec![];
+    for _round in 0..2 {
+        let todo: Vec<(u32, u64)> = seek_targets
+            .iter()
+            .copied()
+            .filter(|(id, at)| *id != CLUSTER && *at >= covered && *at < size && !done.contains(at))
+            .collect();
+        if todo.is_empty() {
+            break;
         }
-        let total = (hl as u64 + body).min(MAX_ELEMENT);
-        let data = rd.read(at, total as usize).await?;
-        if id == SEEKHEAD && fetched_heads < 2 && data.len() as u64 == hl as u64 + body {
-            fetched_heads += 1;
-            seek_targets.extend(seek_entries(&data[hl..], seg_data));
+        let reads: Vec<(u64, usize)> = todo.iter().map(|(_, at)| (*at, GUESS)).collect();
+        let got = rd.read_many(&reads).await?;
+        let mut more = vec![];
+        for ((id, at), data) in todo.into_iter().zip(got) {
+            done.push(at);
+            let Some((found, hl, body)) = header(&data) else { continue };
+            if found != id || body == UNKNOWN {
+                continue;
+            }
+            let total = (hl as u64 + body).min(MAX_ELEMENT);
+            let data = if total as usize <= data.len() {
+                data.slice(..total as usize)
+            } else {
+                let rest = rd.read(at + data.len() as u64, total as usize - data.len()).await?;
+                Bytes::from([&data[..], &rest[..]].concat())
+            };
+            if id == SEEKHEAD && data.len() as u64 == hl as u64 + body {
+                more.extend(seek_entries(&data[hl..], seg_data));
+            }
+            ranges.push((at, data));
         }
-        ranges.push((at, data));
+        seek_targets.extend(more);
     }
 
     // No Cues listed: look for them in the last few MB
     let has_cues = seek_targets.iter().any(|(id, _)| *id == CUES);
-    if !has_cues && size > header_end {
-        let tail_len = (size - header_end).min(4 * 1024 * 1024);
+    if !has_cues && size > covered {
+        let tail_len = (size - covered).min(4 * 1024 * 1024);
         let tail_at = size - tail_len;
         let tail = rd.read(tail_at, tail_len as usize).await?;
         if let Some(p) = tail.windows(4).rposition(|w| w == [0x1C, 0x53, 0xBB, 0x6B]) {
@@ -222,6 +257,16 @@ pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
         }
     }
 
+    // A header too big to fetch with the chunk (huge attachments): chunk on its own
+    let start_chunk = match start_chunk {
+        Some(c) => Some(c),
+        None if header_len < header_end => {
+            let n = chunk.bytes(size - header_end, duration_ms);
+            if n > 0 { Some(rd.read(header_end, n as usize).await?) } else { None }
+        }
+        None => None,
+    };
+
     Ok(OpenIndex {
         format: Format::Matroska,
         size,
@@ -229,6 +274,7 @@ pub(crate) async fn index(rd: &mut Reader<'_>) -> anyhow::Result<OpenIndex> {
         media_start: header_end,
         duration_ms,
         tracks,
+        start_chunk,
         reads: 0,
     })
 }
@@ -345,5 +391,37 @@ pub(crate) mod tests {
         let size = file.len() as u64;
         let idx = open_index(&Mem::new(file), size).await.unwrap();
         assert!(idx.ranges.iter().any(|(o, _)| *o == cues_at));
+    }
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::tests::sample;
+    use crate::{open_index_with, testutil::Mem, StartChunk};
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    async fn header_and_start_chunk_come_in_one_read_and_cues_in_another() {
+        let (file, cluster_at, cues_at) = sample(6 * 1024 * 1024);
+        let size = file.len() as u64;
+        let mem = Mem::new(file.clone());
+        let idx = open_index_with(&mem, Some(size), StartChunk::Bytes(2 << 20)).await.unwrap();
+        let chunk = idx.start_chunk.clone().unwrap();
+        assert_eq!(chunk.len(), 2 << 20);
+        assert_eq!(&chunk[..], &file[cluster_at as usize..cluster_at as usize + (2 << 20)]);
+        assert!(idx.ranges.iter().any(|(o, _)| *o == cues_at));
+        // head, header+chunk (only the part past the head), cues
+        assert_eq!(mem.reads.load(Ordering::SeqCst), 3, "reads");
+    }
+
+    #[tokio::test]
+    async fn seconds_follow_the_bitrate() {
+        // 1442 s of 6 MB media is about 4.4 KB/s: 15 s is under the 2 MB floor
+        assert_eq!(StartChunk::Seconds(15.0).bytes(6 << 20, Some(1_442_000)), 2 << 20);
+        // 1 GB over 1442 s: 15 s is about 10.6 MB
+        let b = StartChunk::Seconds(15.0).bytes(1 << 30, Some(1_442_000));
+        assert!((10 << 20..12 << 20).contains(&b), "{b}");
+        assert_eq!(StartChunk::Seconds(15.0).bytes(1 << 30, None), 8 << 20);
+        assert_eq!(StartChunk::None.bytes(1 << 30, Some(1)), 0);
     }
 }

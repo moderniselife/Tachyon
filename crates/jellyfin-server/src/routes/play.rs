@@ -260,6 +260,7 @@ pub struct Report {
     pub item: i64,
     pub position_ticks: Option<i64>,
     pub failed: bool,
+    pub paused: bool,
 }
 
 fn int(v: &Value) -> Option<i64> {
@@ -273,7 +274,7 @@ pub fn parse_report(body: &Value, q: &Params) -> Option<Report> {
         .or_else(|| body["Item"]["Id"].as_str())
         .or_else(|| q.get("itemid"))
         .and_then(ids::parse_title)?;
-    Some(Report { item, position_ticks: int(&body["PositionTicks"]).or_else(|| q.i64("positionticks")), failed: body["Failed"].as_bool().unwrap_or(false) })
+    Some(Report { item, position_ticks: int(&body["PositionTicks"]).or_else(|| q.i64("positionticks")), failed: body["Failed"].as_bool().unwrap_or(false), paused: body["IsPaused"].as_bool().unwrap_or(false) })
 }
 
 /// Watched once 92% in, or within 3 minutes of the end of anything longer than 30 minutes
@@ -303,6 +304,12 @@ pub async fn apply(st: &JfState, profile: i64, r: &Report, phase: Phase) -> JfRe
     }
     let pos_ms = tachyon_jellyfin_api::ticks_to_ms(r.position_ticks.unwrap_or(0)).max(0);
     let (profile_id, title_id) = (ProfileId(profile), TitleId(r.item));
+    let trakt_phase = match phase {
+        Phase::Stop => tachyon_api::trakt::Phase::Stop,
+        _ if r.paused => tachyon_api::trakt::Phase::Pause,
+        _ => tachyon_api::trakt::Phase::Start,
+    };
+    tachyon_api::trakt::scrobble(st.pool(), profile, r.item, trakt_phase, pos_ms, duration);
     if phase != Phase::Stop && pos_ms == 0 {
         return Ok(());
     }
@@ -386,7 +393,7 @@ mod tests {
     fn report_parsing() {
         let item = ids::title(7).to_string();
         let r = parse_report(&json!({"ItemId": item, "PositionTicks": 12_000_000_000i64, "Failed": false}), &Params::default()).unwrap();
-        assert_eq!(r, Report { item: 7, position_ticks: Some(12_000_000_000), failed: false });
+        assert_eq!(r, Report { item: 7, position_ticks: Some(12_000_000_000), failed: false, paused: false });
         // The id may only be inside `Item`, positions may be strings.
         let r = parse_report(&json!({"Item": {"Id": item}, "PositionTicks": "5"}), &Params::default()).unwrap();
         assert_eq!((r.item, r.position_ticks), (7, Some(5)));

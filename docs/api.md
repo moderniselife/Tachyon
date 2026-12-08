@@ -1038,6 +1038,25 @@ An admin connects it; the API key is write-only. Profiles with a rating limit ca
 | `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, url, hasKey}`; `PUT` takes `{enabled?, url?, apiKey?}` (an empty `apiKey` clears it). |
 | `POST /admin/requests/test` | Tries `{url?, apiKey?}` (falling back to the saved ones): `{ok, version?, error?}`. |
 
+## Trakt
+
+Per-profile Trakt.tv linking, scrobbling and sync. An admin creates a free API app at trakt.tv/oauth/applications and saves its client ID and secret; until then every route below answers `404` (except `GET /trakt/status`, which says `configured: false`). Linking uses Trakt's device flow, so no redirect address is needed. Tokens are kept per profile and never returned by any route.
+
+| Route | What it does |
+|---|---|
+| `GET /trakt/status` | `{configured, linked, username?, scrobble?, syncWatchlist?, syncing?, lastSyncAt?, lastSync?, error?}`. `error` is set when Trakt refused the saved login (link again). |
+| `POST /trakt/link/start` | Starts linking: `{userCode, verificationUrl, expiresIn, interval}`. Show the code and the address; the person enters it at Trakt. |
+| `POST /trakt/link/poll` | One check of the pending code: `{status}` is `pending`, `slow_down`, `linked`, `expired` or `denied`. Call it every `interval` seconds. |
+| `DELETE /trakt/link` | Revokes the token at Trakt (best effort), forgets it and drops queued scrobbles. `204`. |
+| `PUT /trakt/prefs` | `{scrobble?, syncWatchlist?}`; returns the status. |
+| `POST /trakt/sync` | Starts a sync in the background: `202 {started}`, `409` when one is already running. Poll `GET /trakt/status` for `syncing` and `lastSync`. |
+| `GET /admin/trakt/config`, `PUT /admin/trakt/config` | `{enabled, clientId, hasSecret}`; `PUT` takes `{enabled?, clientId?, clientSecret?, baseUrl?}` (an empty `clientSecret` clears it; `baseUrl` overrides `https://api.trakt.tv`). |
+| `POST /admin/trakt/test` | Asks Trakt for a device code with `{clientId?}` (or the saved one): `{ok, error?}`. |
+
+Scrobbling: the progress and stop reports of both the Tachyon API (`/sessions/{id}/progress`, `/stop`) and the Jellyfin API (`Playing`, `Playing/Progress`, `Playing/Stopped`) become `/scrobble/start`, `pause` and `stop` for movies and episodes, with the progress percentage, identified by tmdb, imdb and tvdb ids (episodes by show ids plus season and episode numbers). Repeated progress reports while playing send nothing new. Events go into a queue and a background task sends them in order per profile; Trakt being down, slow or rate limiting (`429` with `Retry-After`) only delays them (backoff up to an hour, dropped after 10 tries or 24 hours) and never affects playback.
+
+Sync (on demand, and every 12 hours for each linked profile): Trakt's watched movies and episodes are marked watched here for titles in the library, matched by tmdb, imdb or tvdb id; what is watched here and missing on Trakt is sent with `/sync/history`; and, when `syncWatchlist` is on, the Trakt watchlist is added to the Tachyon watchlist. It is idempotent. `lastSync` is `{importedMovies, importedEpisodes, exportedMovies, exportedEpisodes, watchlistAdded, notInLibrary, skipped}` or `{error}`.
+
 ## Subtitle downloads (OpenSubtitles)
 
 An admin saves an OpenSubtitles.com API key (and, for more than 5 downloads a day, an account).

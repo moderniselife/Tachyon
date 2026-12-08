@@ -21,6 +21,7 @@ pub mod media_dto;
 pub mod logbuf;
 pub mod lyrics;
 mod requests;
+pub mod trakt;
 mod opensubs;
 mod people;
 mod queries;
@@ -217,6 +218,7 @@ where
         .merge(lists::router())
         .merge(ai::router())
         .merge(requests::router())
+        .merge(trakt::router())
         .merge(opensubs::router())
         .merge(people::router())
         .route("/auth/login", post(login))
@@ -572,6 +574,8 @@ async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<Strin
         live.meta.paused = p.paused;
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
+    let phase = if p.paused { trakt::Phase::Pause } else { trakt::Phase::Start };
+    trakt::scrobble(state.catalog.pool(), s.profile.0, s.title.0, phase, p.position_ms, s.duration_ms);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -584,6 +588,7 @@ async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, 
         pb.stop(&id).await;
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
+    trakt::scrobble(state.catalog.pool(), s.profile.0, s.title.0, trakt::Phase::Stop, p.position_ms, s.duration_ms);
     Ok(StatusCode::NO_CONTENT)
 }
 

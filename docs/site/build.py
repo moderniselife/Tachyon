@@ -31,6 +31,7 @@ PAGES = [
     ("ai", HERE / "src/ai.md", "AI features", "Use it"),
     ("live-tv", HERE / "src/live-tv.md", "Live TV and DVR", "Use it"),
     ("casting", HERE / "src/casting.md", "Casting", "Use it"),
+    ("trakt", HERE / "src/trakt.md", "Trakt", "Use it"),
     ("troubleshooting", HERE / "src/troubleshooting.md", "Troubleshooting", "Help"),
     ("api", DOCS / "api.md", "Client API", "Reference"),
     ("jellyfin-api", DOCS / "jellyfin-api.md", "Jellyfin API notes", "Reference"),

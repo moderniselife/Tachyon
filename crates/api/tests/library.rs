@@ -367,7 +367,11 @@ async fn badge_rules_are_configurable() {
     let find = |page: &Value, name: &str| page["items"].as_array().unwrap().iter().find(|i| i["title"] == name).unwrap()["badge"].clone();
     let page = t.get(&format!("/libraries/{}/titles", w.shows.0)).await;
     assert_eq!(find(&page, "Breaking Bad"), "binge-ready");
-    assert_eq!(find(&page, "Severance"), "new-series", "added a day ago");
+    assert_eq!(find(&page, "Severance"), "returning", "added a day ago, but it premiered in 2022: not new");
+    // "New" goes by air dates: a show that premiered last week is a new series.
+    sqlx::query("UPDATE titles SET air_date = current_date - 7 WHERE name = 'Severance' AND kind = 'show'").execute(t.cat.pool()).await.unwrap();
+    let page = t.get(&format!("/libraries/{}/titles", w.shows.0)).await;
+    assert_eq!(find(&page, "Severance"), "new-series", "premiered a week ago");
 
     let cfg = t.get("/admin/badges").await;
     assert_eq!(cfg["config"], cfg["defaults"], "defaults until edited");

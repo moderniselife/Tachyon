@@ -125,7 +125,6 @@ struct CardRow {
     name: String,
     year: Option<i32>,
     metadata: Value,
-    added_at: DateTime<Utc>,
     season_number: Option<i32>,
     episode_number: Option<i32>,
     absolute_number: Option<i32>,
@@ -134,6 +133,7 @@ struct CardRow {
     episode_count: Option<i64>,
     season_count: Option<i64>,
     latest_added: Option<DateTime<Utc>>,
+    first_aired: Option<NaiveDate>,
     playable: bool,
     duration_ms: Option<i64>,
     position_ms: Option<i64>,
@@ -243,7 +243,14 @@ impl CardRow {
             kind,
             title: self.name.clone(),
             year: self.year,
-            badge: cfg.badge(kind, self.added_at, self.latest_added, self.metadata.get("status").and_then(Value::as_str), now),
+            // Air dates, not when files arrived: "new" means new to the world, not to this server.
+            badge: cfg.badge(
+                kind,
+                self.first_aired.and_then(|d| d.and_hms_opt(0, 0, 0)).map(|d| d.and_utc()).unwrap_or(DateTime::<Utc>::MIN_UTC),
+                self.latest_added,
+                self.metadata.get("status").and_then(Value::as_str),
+                now,
+            ),
             art: art_for(art_name, &self.metadata),
             meta,
             progress,
@@ -304,7 +311,12 @@ impl Q<'_> {
                     CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)
                          WHEN t.kind = 'season' THEN (SELECT count(*) FROM titles e WHERE e.parent_id = t.id) END AS episode_count,
                     CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s WHERE s.parent_id = t.id AND s.season_number > 0) END AS season_count,
-                    CASE WHEN t.kind = 'show' THEN (SELECT max(e.added_at) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id) END AS latest_added,
+                    CASE WHEN t.kind = 'show' THEN (SELECT max(e.air_date)::timestamptz FROM titles s JOIN titles e ON e.parent_id = s.id
+                         WHERE s.parent_id = t.id AND s.season_number > 0 AND e.air_date <= current_date
+                           AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')) END AS latest_added,
+                    CASE WHEN t.kind = 'show' THEN coalesce(t.air_date,
+                         CASE WHEN t.metadata->>'firstAirDate' ~ '^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$' THEN (t.metadata->>'firstAirDate')::date END,
+                         (SELECT min(e.air_date) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id AND s.season_number > 0)) END AS first_aired,
                     {PLAYABLE} AS playable,
                     coalesce((SELECT max(f.duration_ms) FROM files f WHERE f.title_id = t.id AND f.state = 'available'),
                              (t.metadata->>'runtimeMs')::bigint) AS duration_ms,

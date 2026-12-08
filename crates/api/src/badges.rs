@@ -1,8 +1,11 @@
 //! Configurable badges ("built-in Kometa"). The rules live in the `badge_rules` setting; the
 //! defaults reproduce the badges the server always had:
 //!
-//! 1. New Episode: the latest episode arrived in the last 7 days, more than a day after the show.
-//! 2. New Series: the show was added in the last 14 days.
+//! 1. New Episode: an episode in the library first aired in the last 7 days (and more than a day
+//!    after the show premiered).
+//! 2. New Series: the show premiered in the last 60 days.
+//!
+//! "New" goes by air dates, never by when files reached this server.
 //! 3. Binge Ready: the show has ended or was cancelled.
 //! 4. Returning: the show is still on air.
 //!
@@ -26,11 +29,12 @@ pub struct BadgeRule {
     pub badge: Badge,
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// New Episode: the latest episode was added within this many days. New Series: the show was.
+    /// New Episode: the latest aired episode in the library aired within this many days. New
+    /// Series: the show premiered within this many days.
     #[serde(default)]
     pub within_days: Option<i64>,
-    /// New Episode: the latest episode came more than this many days after the show was added
-    /// (so a freshly imported series is not "new episode" on every episode).
+    /// New Episode: the latest episode aired more than this many days after the premiere (so a
+    /// brand-new series shows "New Series", not "New Episode").
     #[serde(default)]
     pub min_gap_days: Option<i64>,
     /// Binge Ready, Returning, Ended: the show's TMDB status is one of these.
@@ -89,7 +93,7 @@ impl Default for BadgeConfig {
         Self {
             rules: vec![
                 rule(Badge::NewEpisode, Some(7), Some(1), &[]),
-                rule(Badge::NewSeries, Some(14), None, &[]),
+                rule(Badge::NewSeries, Some(60), None, &[]),
                 rule(Badge::BingeReady, None, None, &["Ended", "Canceled"]),
                 rule(Badge::Returning, None, None, &["Returning Series", "Continuing"]),
             ],
@@ -121,8 +125,8 @@ impl BadgeConfig {
         Ok(())
     }
 
-    /// The badge for a card. `added` is when the show was added, `latest` when its newest
-    /// episode was, `status` the TMDB status.
+    /// The badge for a card. `premiered` is the show's first air date, `latest` the air date of
+    /// its newest aired episode in the library, `status` the TMDB status.
     pub fn badge(&self, kind: Kind, added: DateTime<Utc>, latest: Option<DateTime<Utc>>, status: Option<&str>, now: DateTime<Utc>) -> Option<Badge> {
         if kind != Kind::Show {
             return None;
@@ -132,7 +136,7 @@ impl BadgeConfig {
                 Badge::NewEpisode => latest.is_some_and(|l| {
                     now - l < Duration::days(r.within_days.unwrap_or(7)) && l - added > Duration::days(r.min_gap_days.unwrap_or(1))
                 }),
-                Badge::NewSeries => now - added < Duration::days(r.within_days.unwrap_or(14)),
+                Badge::NewSeries => now - added < Duration::days(r.within_days.unwrap_or(60)) && added <= now,
                 Badge::BingeReady | Badge::Returning | Badge::Ended => status.is_some_and(|s| r.statuses.iter().any(|x| x == s)),
             };
             if hit {
@@ -185,7 +189,7 @@ mod tests {
                 return Some(Badge::NewEpisode);
             }
         }
-        if now - added < Duration::days(14) {
+        if now - added < Duration::days(60) {
             return Some(Badge::NewSeries);
         }
         match status {

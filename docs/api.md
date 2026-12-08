@@ -304,8 +304,9 @@ shared by two or more movies.
 ### Badges
 
 `badge` on cards comes from the badge rules in the `badge_rules` setting (`GET/PUT /admin/badges`). The first enabled
-matching rule wins. Defaults match the original behaviour: New Episode (latest episode added within 7 days and more than a day after the
-show), New Series (show added within 14 days), Binge Ready (status Ended or Canceled), Returning (Returning Series or Continuing).
+matching rule wins. "New" always goes by air dates, never by when files reached the server. Defaults: New Episode (an episode in
+the library first aired within 7 days, more than a day after the premiere), New Series (the show premiered within 60 days), Binge
+Ready (status Ended or Canceled), Returning (Returning Series or Continuing).
 `tags` on `TitleDetail` (resolution, HDR, audio) can be switched off per kind.
 
 ### Trickplay and intro detection

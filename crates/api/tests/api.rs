@@ -197,7 +197,7 @@ async fn browse_play_and_resume() {
     let page = t.get(&format!("/libraries/{}/titles?limit=1", shows.0)).await;
     assert_eq!(page["items"][0]["title"], "The Office");
     assert_eq!(page["items"][0]["meta"], "6 eps");
-    assert_eq!(page["items"][0]["badge"], "new-series", "added just now");
+    assert_eq!(page["items"][0]["badge"], "binge-ready", "added just now, but it aired years ago: not a new series");
     assert!(page["items"][0]["art"]["bg"].as_str().unwrap().starts_with('#'));
     let (s, _) = t.call("GET", "/libraries/1/titles?filter=nope", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

@@ -224,3 +224,7 @@
 .mpl-new .pl-input { flex: 1; }
 .mpl-row-actions { display: flex; gap: 2px; }
 .mpl-rename { font-size: 28px; font-weight: 700; width: 100%; max-width: 560px; }
+
+/* Albums and artists are square in every mode; the mobile poster rule (fixed height) must not stretch them. */
+.card-poster.card-square .card-art,
+[data-mode] .card-poster.card-square .card-art { aspect-ratio: 1; height: auto; }

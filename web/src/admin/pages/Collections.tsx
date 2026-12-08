@@ -170,15 +170,15 @@ function BadgeEditor({ config, defaults }: { config: BadgeConfig; defaults: Badg
         <button type="button" className="btn btn-sm btn-primary focusable" disabled={save.isPending} onClick={() => save.mutate(draft)}>Save</button>
       </>
     }>
-      <p className="ad-hint">The first enabled rule that matches decides the badge on a show's card.</p>
+      <p className="ad-hint">The first enabled rule that matches decides the badge on a show's card. "New" goes by air dates, not by when the files were added.</p>
       {draft.rules.map((r, i) => (
         <div className="cl-badge" key={r.badge}>
           <Check checked={r.enabled} onChange={(v) => patch(i, { enabled: v })}>{BADGE_NAMES[r.badge]}</Check>
           {(r.badge === 'new-episode' || r.badge === 'new-series') && (
-            <Field label="Within (days)"><input className="ad-input" inputMode="numeric" value={r.withinDays ?? ''} onChange={(e) => patch(i, { withinDays: numberOr(e.target.value) })} /></Field>
+            <Field label={r.badge === 'new-series' ? 'Premiered within (days)' : 'Aired within (days)'}><input className="ad-input" inputMode="numeric" value={r.withinDays ?? ''} onChange={(e) => patch(i, { withinDays: numberOr(e.target.value) })} /></Field>
           )}
           {r.badge === 'new-episode' && (
-            <Field label="Gap after show added (days)"><input className="ad-input" inputMode="numeric" value={r.minGapDays ?? ''} onChange={(e) => patch(i, { minGapDays: numberOr(e.target.value) })} /></Field>
+            <Field label="Days after the premiere"><input className="ad-input" inputMode="numeric" value={r.minGapDays ?? ''} onChange={(e) => patch(i, { minGapDays: numberOr(e.target.value) })} /></Field>
           )}
           {(r.badge === 'binge-ready' || r.badge === 'returning' || r.badge === 'ended') && (
             <Field label="Show status is one of"><input className="ad-input" value={(r.statuses ?? []).join(', ')} onChange={(e) => patch(i, { statuses: parseList(e.target.value) })} /></Field>

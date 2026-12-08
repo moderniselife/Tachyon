@@ -80,3 +80,5 @@ export const IconChevronLeft = (p: P) => <Svg {...p}><path d="M15 6l-6 6 6 6" />
 export const IconHeadphones = (p: P) => <Svg {...p}><path d="M4 15v-3a8 8 0 0116 0v3" /><rect x="3" y="14" width="4" height="7" rx="1.5" /><rect x="17" y="14" width="4" height="7" rx="1.5" /></Svg>;
 export const IconTrash = (p: P) => <Svg {...p}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></Svg>;
 export const IconUp = (p: P) => <Svg {...p}><path d="M6 15l6-6 6 6" /></Svg>;
+export const IconCast = (p: P) => <Svg {...p}><path d="M3 8V6a2 2 0 012-2h14a2 2 0 012 2v12a2 2 0 01-2 2h-5" /><path d="M3 12a8 8 0 018 8M3 16a4 4 0 014 4M3 20h.01" /></Svg>;
+export const IconAirplay = (p: P) => <Svg {...p}><path d="M6 17H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v9a2 2 0 01-2 2h-1" /><path d="M12 15l5 6H7z" /></Svg>;

@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, mediaUrl } from '../api/client';
+import { api, getToken, mediaUrl } from '../api/client';
 import type { MusicQueue, QueueItem, QueueRequest } from '../api/types';
+import { absoluteUrl, castLoad, castPlayPause, castSeek, castSource, castStopMedia, endCastSession, getCastState, isLocalOrigin, requestCastSession } from './cast';
+import { useCast } from './useCast';
 import {
   audioCodecsFor, cycleRepeat, emptyQueue, enqueueLast, enqueueNext, moveItem, nextIndex, preloadIndex, prevAction, removeAt, replayGainVolume, shouldSwitch,
   shuffleUpcoming, gaplessStartSec, type QueueState, type Repeat,
@@ -34,6 +36,13 @@ export interface MusicPlayer {
   clear: () => void;
   cycleRepeat: () => void;
   shuffle: () => void;
+  /** Casting is available (a device is around, or we are connected). */
+  castAvailable: boolean;
+  /** The queue is playing on a Cast device. */
+  casting: boolean;
+  castDevice: string | null;
+  /** Start casting the queue (opens the device picker), or stop. */
+  toggleCast: () => void;
 }
 
 const Ctx = createContext<MusicPlayer | null>(null);
@@ -76,6 +85,13 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   const [elDuration, setElDuration] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const cast = useCast();
+  const [castOn, setCastOn] = useState(false);
+  const castActive = castOn && cast.connected;
+  const castingRef = useRef(false);
+  castingRef.current = castActive;
+  const castOffset = useRef(0);
+  const wasCasting = useRef(false);
 
   const setQueue = useCallback((q: Q) => {
     queueRef.current = q;
@@ -89,6 +105,30 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     let url = item.url;
     if (item.method === 'transcode' && startSec > 0) url += `${url.includes('?') ? '&' : '?'}start=${startSec.toFixed(2)}`;
     return mediaUrl(url) ?? url;
+  };
+
+  /** Send a track to the Cast device. Transcoded streams can't be range-seeked, so a seek reloads with ?start=. */
+  const castTrack = async (item: QueueItem, startSec = 0) => {
+    if (isLocalOrigin(window.location.origin)) {
+      setError('Open Tachyon at its network address (not localhost) so the Cast device can reach the server.');
+      setCastOn(false);
+      endCastSession();
+      return;
+    }
+    castOffset.current = item.method === 'transcode' ? startSec : 0;
+    const url = srcFor(item, startSec);
+    const art = item.art ? mediaUrl(item.art, 600) : null;
+    try {
+      await castLoad({
+        source: castSource({ url, hlsUrl: null, method: 'direct', mime: item.mime }, window.location.origin, getToken()),
+        startSec: item.method === 'transcode' ? 0 : startSec,
+        title: item.title,
+        music: { artist: item.artist, album: item.album },
+        image: art ? absoluteUrl(art, window.location.origin) : null,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not cast this track.');
+    }
   };
 
   const load = (slot: number, item: QueueItem, startSec = 0) => {
@@ -127,6 +167,10 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     setError(null);
     setPosition(0);
     setElDuration(sec(item.durationMs));
+    if (castingRef.current) {
+      void castTrack(item, 0);
+      return;
+    }
     if (slots.current[a].id !== item.id || el(a).ended) load(a, item);
     else el(a).currentTime = 0;
     setLoading(true);
@@ -144,7 +188,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     const item = q.items[index];
     if (!item) return;
     const idle = 1 - active.current;
-    if (slots.current[idle].id !== item.id) {
+    if (castingRef.current || slots.current[idle].id !== item.id) {
       // not preloaded (queue was edited): load and play the slow way
       start(q, index);
       return;
@@ -170,6 +214,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       setPlaying(false);
       const e = cur();
       e.pause();
+      if (castingRef.current) castStopMedia();
       return;
     }
     if (n === q.index) {
@@ -185,7 +230,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     const handlers: (() => void)[] = [];
     els.forEach((r, slot) => {
       const e = r.current!;
-      const isActive = () => active.current === slot;
+      const isActive = () => active.current === slot && !castingRef.current;
       const on = (name: string, fn: () => void) => {
         e.addEventListener(name, fn);
         handlers.push(() => e.removeEventListener(name, fn));
@@ -205,6 +250,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!playing) return;
     const t = window.setInterval(() => {
+      if (castingRef.current) return;
       const e = cur();
       const q = queueRef.current;
       const item = q.items[q.index];
@@ -238,13 +284,17 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   const toggle = useCallback(() => {
     const e = cur();
     if (queueRef.current.index < 0) return;
+    if (castingRef.current) {
+      castPlayPause();
+      return;
+    }
     if (e.paused) void e.play().catch(() => undefined);
     else e.pause();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const prev = useCallback(() => {
     const q = queueRef.current;
-    const a = prevAction(cur().currentTime + slots.current[active.current].offset, q.items.length, q.index, q.repeat);
+    const a = prevAction(castingRef.current ? getCastState().position + castOffset.current : cur().currentTime + slots.current[active.current].offset, q.items.length, q.index, q.repeat);
     if (!a) return;
     if ('restart' in a) start(q, q.index);
     else start(q, a.to);
@@ -254,6 +304,12 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     const q = queueRef.current;
     const item = q.items[q.index];
     if (!item) return;
+    if (castingRef.current) {
+      if (item.method === 'transcode') void castTrack(item, s);
+      else castSeek(s);
+      setPosition(s);
+      return;
+    }
     const e = cur();
     if (item.method === 'transcode') {
       const was = !e.paused;
@@ -313,6 +369,52 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
 
   const current = queue.items[queue.index] ?? null;
 
+  // Cast on/off: hand the current track to the device, or take it back at the remote position.
+  useEffect(() => {
+    if (castActive) {
+      const q = queueRef.current;
+      const item = q.items[q.index];
+      const secs = cur().currentTime + slots.current[active.current].offset;
+      els.forEach((r) => r.current?.pause());
+      if (item) void castTrack(item, secs);
+    } else if (wasCasting.current) {
+      setCastOn(false);
+      const q = queueRef.current;
+      const item = q.items[q.index];
+      const secs = getCastState().position + castOffset.current;
+      castOffset.current = 0;
+      if (item) {
+        const e = cur();
+        if (item.method === 'transcode') load(active.current, item, secs);
+        else e.currentTime = secs;
+        void e.play().catch(() => undefined);
+      }
+    }
+    wasCasting.current = castActive;
+  }, [castActive]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mirror the remote player.
+  useEffect(() => {
+    if (!castActive) return;
+    setPlaying(!cast.paused && cast.playerState !== 'IDLE');
+    setLoading(cast.playerState === 'BUFFERING');
+    setPosition(cast.position + castOffset.current);
+    if (cast.duration > 0 && castOffset.current === 0) setElDuration(cast.duration);
+  }, [castActive, cast.paused, cast.playerState, cast.position, cast.duration]);
+  useEffect(() => {
+    if (castActive && cast.ended) advance(false);
+  }, [castActive, cast.ended]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleCast = useCallback(() => {
+    if (castOn) {
+      setCastOn(false);
+      endCastSession();
+      return;
+    }
+    setCastOn(true);
+    if (!getCastState().connected) void requestCastSession().then(() => { if (!getCastState().connected) setCastOn(false); });
+  }, [castOn]);
+
   // lock-screen / media-key controls
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
@@ -334,10 +436,11 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     () => ({
       queue, current, playing, loading, position,
       duration: elDuration || sec(current?.durationMs),
-      error, panelOpen, setPanelOpen, play, addToQueue, toggle, pause: () => cur().pause(), next: () => advance(true), prev, seek,
+      castAvailable: cast.showButton, casting: castActive, castDevice: cast.device, toggleCast,
+      error, panelOpen, setPanelOpen, play, addToQueue, toggle, pause: () => { if (castingRef.current) { if (!getCastState().paused) castPlayPause(); } else cur().pause(); }, next: () => advance(true), prev, seek,
       jump: (i: number) => start(queueRef.current, i), remove, move, clear, cycleRepeat: cycle, shuffle,
     }),
-    [queue, current, playing, loading, position, elDuration, error, panelOpen, play, addToQueue, toggle, advance, prev, seek, start, remove, move, clear, cycle, shuffle], // eslint-disable-line react-hooks/exhaustive-deps
+    [queue, current, playing, loading, position, elDuration, cast.showButton, castActive, cast.device, toggleCast, error, panelOpen, play, addToQueue, toggle, advance, prev, seek, start, remove, move, clear, cycle, shuffle], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   return (

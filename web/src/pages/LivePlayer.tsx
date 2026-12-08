@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, mediaUrl } from '../api/client';
+import { api, getToken, mediaUrl } from '../api/client';
 import { fmtTime, useChannels, type LivePlaySession } from '../api/livetv';
+import { CastButtons } from '../components/CastButton';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconVolume } from '../components/Icons';
+import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
 import { clientProfile } from '../lib/capabilities';
+import { useCast } from '../lib/useCast';
 import { progressAt } from '../lib/guide';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -25,6 +28,10 @@ function LivePlayerInner({ id }: { id: string }) {
   const [fs, setFs] = useState(false);
   const [active, setActive] = useState(true);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const cast = useCast();
+  const [casting, setCasting] = useState(false);
+  const [castError, setCastError] = useState<string | null>(null);
+  const castingRef = useRef(false);
   const noMedia = !!session && session.url.startsWith('mock:');
 
   const channel = session?.channel ?? channels?.find((c) => c.id === id);
@@ -33,6 +40,10 @@ function LivePlayerInner({ id }: { id: string }) {
   const stop = useCallback(() => {
     const s = sessionRef.current;
     sessionRef.current = null;
+    if (castingRef.current) {
+      castingRef.current = false;
+      castStopMedia();
+    }
     if (s) void api.post(`/livetv/sessions/${s.id}/stop`, {}, { keepalive: true }).catch(() => undefined);
   }, []);
 
@@ -59,6 +70,42 @@ function LivePlayerInner({ id }: { id: string }) {
       stop();
     };
   }, [id, stop]);
+
+  // Connected to a Cast device: the channel's HLS URL goes to the receiver (the session id is its credential).
+  useEffect(() => {
+    if (!cast.connected || !session || noMedia) return;
+    if (isLocalOrigin(window.location.origin)) {
+      setCastError('Open Tachyon at its network address (not localhost) so the Cast device can reach the server.');
+      endCastSession();
+      return;
+    }
+    let cancelled = false;
+    videoRef.current?.pause();
+    castingRef.current = true;
+    setCasting(true);
+    setCastError(null);
+    const c = session.channel;
+    const now = session.now;
+    void castLoad({
+      source: castSource({ url: session.url, hlsUrl: session.hlsUrl, method: session.method, mime: session.mime }, window.location.origin, getToken()),
+      live: true,
+      title: `${c.number} ${c.name}`,
+      subtitle: now?.title,
+    }).catch((e: unknown) => {
+      if (cancelled) return;
+      castingRef.current = false;
+      setCasting(false);
+      setCastError(e instanceof Error ? e.message : 'Could not start casting');
+      endCastSession();
+    });
+    return () => { cancelled = true; };
+  }, [cast.connected, session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (cast.connected || !castingRef.current) return;
+    castingRef.current = false;
+    setCasting(false);
+    void videoRef.current?.play().catch(() => undefined);
+  }, [cast.connected]);
 
   // hls.js in live mode: stay near the live edge, no VOD seeking
   useEffect(() => {
@@ -120,6 +167,10 @@ function LivePlayerInner({ id }: { id: string }) {
   );
 
   const toggle = useCallback(() => {
+    if (castingRef.current) {
+      castPlayPause();
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) void v.play();
@@ -138,6 +189,10 @@ function LivePlayerInner({ id }: { id: string }) {
   }, []);
   const goBack = useCallback(() => navigate('/live'), [navigate]);
 
+  const toggleMute = useCallback(() => {
+    if (castingRef.current) castToggleMute();
+    else setMuted((m) => !m);
+  }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       wake();
@@ -145,14 +200,14 @@ function LivePlayerInner({ id }: { id: string }) {
       else if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'ChannelDown') surf(1);
       else if (e.key === ' ' || e.key === 'k') toggle();
       else if (e.key === 'f') toggleFs();
-      else if (e.key === 'm') setMuted((m) => !m);
+      else if (e.key === 'm') toggleMute();
       else if (e.key === 'Escape' || e.key === 'Backspace') goBack();
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [surf, toggle, toggleFs, goBack, wake]);
+  }, [surf, toggle, toggleFs, goBack, wake, toggleMute]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.muted = muted;
@@ -175,20 +230,23 @@ function LivePlayerInner({ id }: { id: string }) {
           ref={videoRef}
           className="pl-video"
           playsInline
+          x-webkit-airplay="allow"
           autoPlay
           onClick={toggle}
           onDoubleClick={toggleFs}
-          onPlay={() => setPaused(false)}
-          onPlaying={() => { setPaused(false); setWaiting(false); }}
-          onPause={() => setPaused(true)}
+          onPlay={() => !castingRef.current && setPaused(false)}
+          onPlaying={(e) => { if (castingRef.current) { e.currentTarget.pause(); return; } setPaused(false); setWaiting(false); }}
+          onPause={() => !castingRef.current && setPaused(true)}
           onWaiting={() => setWaiting(true)}
           onCanPlay={() => setWaiting(false)}
           onError={() => setMediaError("This browser couldn't play the stream.")}
         />
       )}
+      {casting && <div className="pl-casting" role="status"><strong>Casting to {cast.device ?? 'your device'}</strong><span>{channel ? `${channel.number} ${channel.name}` : 'Live TV'}</span></div>}
+      {castError && <div className="pl-nomedia" role="alert"><strong>Couldn't cast</strong><span>{castError}</span></div>}
       {noMedia && <div className="pl-nomedia" role="status"><strong>No media in mock mode</strong><span>The mock API has no live stream to play.</span></div>}
       {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
-      {session && !noMedia && waiting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
+      {session && !noMedia && waiting && !casting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
       {!session && !error && <div className="pl-spinner" role="status" aria-label="Starting channel" />}
 
       <div className="pl-top pl-controls" aria-hidden={!active}>
@@ -210,12 +268,14 @@ function LivePlayerInner({ id }: { id: string }) {
           </div>
         )}
         <div className="pl-row">
-          <button type="button" className="pl-btn pl-play focusable" aria-label={paused ? 'Play' : 'Pause'} onClick={toggle}>{paused ? <IconPlay size={24} /> : <IconPause size={24} />}</button>
+          <button type="button" className="pl-btn pl-play focusable" aria-label={(casting ? cast.paused : paused) ? 'Play' : 'Pause'} onClick={toggle}>{(casting ? cast.paused : paused) ? <IconPlay size={24} /> : <IconPause size={24} />}</button>
           <button type="button" className="pl-btn focusable" aria-label="Previous channel" onClick={() => surf(-1)}>CH −</button>
           <button type="button" className="pl-btn focusable" aria-label="Next channel" onClick={() => surf(1)}>CH +</button>
-          <button type="button" className="pl-btn focusable" aria-label={muted ? 'Unmute' : 'Mute'} onClick={() => setMuted((m) => !m)}>{muted ? <IconMute size={22} /> : <IconVolume size={22} />}</button>
+          <button type="button" className="pl-btn focusable" aria-label={(casting ? cast.muted : muted) ? 'Unmute' : 'Mute'} onClick={toggleMute}>{(casting ? cast.muted : muted) ? <IconMute size={22} /> : <IconVolume size={22} />}</button>
+          {casting && <input type="range" className="pl-vol focusable" aria-label="Volume" min={0} max={1} step={0.05} value={cast.muted ? 0 : cast.volume} onChange={(e) => castSetVolume(Number(e.target.value))} />}
           <span className="pl-time">{next ? `Next ${fmtTime(next.start)} · ${next.title}` : ''}</span>
           <span className="pl-spacer" />
+          <CastButtons media={videoRef} dep={session?.id} />
           <Link to="/live" className="pl-btn focusable" onClick={(e) => { e.preventDefault(); goBack(); }}>Guide</Link>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>

@@ -13,7 +13,7 @@ const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
 ];
 
 export default function Settings() {
-  const { accent, setAccent, tvSetting, setTvSetting, mode } = useSettings();
+  const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled } = useSettings();
   const { user, profile, logout } = useAuth();
   usePageTitle('Settings');
   const ai = useAiStatus();
@@ -46,6 +46,15 @@ export default function Settings() {
           ))}
         </div>
         <p className="set-note">Current layout: {mode}.</p>
+      </section>
+
+      <section className="set-section" aria-labelledby="set-cast">
+        <h2 id="set-cast">Casting</h2>
+        <label className="set-field set-check" htmlFor="set-cast-btn">
+          <input id="set-cast-btn" type="checkbox" className="focusable" checked={castEnabled} onChange={(e) => setCastEnabled(e.target.checked)} />
+          <span>Show cast button</span>
+        </label>
+        <p className="set-note">Chromecast in Chrome and Edge, AirPlay in Safari. Turning this off also stops the Cast SDK from loading (it is fetched from Google only when this is on).</p>
       </section>
 
       <section className="set-section" aria-labelledby="set-subs">

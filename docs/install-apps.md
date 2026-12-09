@@ -57,7 +57,7 @@ place over a release-signed install (or the other way round); uninstall first, w
 ## Xbox
 
 The release carries `Tachyon-Xbox-x64.zip`: the app package (`.msix`), its `Dependencies` folder
-and the test certificate it was signed with. It installs on a console in Developer Mode (a Xbox
+and the test certificate it was signed with. It installs on a console in Developer Mode (an Xbox
 Partner Center developer account, one-off fee): open the console's Device Portal, choose
 My games and apps > Add, pick the `.msix`, tick "Allow me to select optional packages", add
 everything in `Dependencies\x64`, then Start. Step by step: `apps/xbox/README.md`.

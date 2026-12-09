@@ -1,5 +1,7 @@
 package dev.tachyon.android.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
@@ -23,15 +25,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tachyon.android.data.Hero
 import dev.tachyon.android.data.HomeData
+import dev.tachyon.android.data.Load
 import dev.tachyon.android.data.TitleCard
 import dev.tachyon.android.util.Format
 
 data class HomeActions(val play: (String) -> Unit, val open: (TitleCard) -> Unit, val openId: (String) -> Unit)
 
 @Composable
-fun HomeScreen(vm: HomeVm, actions: HomeActions, header: @Composable () -> Unit) {
+fun HomeScreen(vm: HomeVm, actions: HomeActions, header: @Composable () -> Unit) = HomeContent(vm.state, vm::refresh, actions, header)
+
+@Composable
+internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: HomeActions, header: @Composable () -> Unit) {
     val tv = LocalIsTv.current
-    LoadView(vm.state, onRetry = vm::refresh) { data ->
+    LoadView(state, onRetry = onRetry) { data ->
         val pad = if (tv) 48.dp else 20.dp
         val heroFocus = remember { FocusRequester() }
         LaunchedEffect(data.hero?.id) { if (tv && data.hero != null) runCatching { heroFocus.requestFocus() } }
@@ -99,10 +105,17 @@ private fun Billboard(hero: Hero, a: HomeActions, focus: FocusRequester?, header
     Box(Modifier.fillMaxWidth()) {
         ArtBox(
             hero.art, hero.title, ArtKind.Backdrop,
-            Modifier.fillMaxWidth().height(height + inset), corner = 0.dp, showTitleWhenEmpty = false,
+            // The art fades out into the ambient wash below rather than ending on a hard edge.
+            Modifier.fillMaxWidth().height(height + inset)
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(0.5f to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                },
+            corner = 0.dp, showTitleWhenEmpty = false,
         ) {
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(TColors.Ground.copy(alpha = 0.78f), Color.Transparent), endX = if (tv) 1800f else 1100f)))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to TColors.Ground)))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to TColors.Ground.copy(alpha = 0.6f))))
         }
         Column(
             Modifier.align(Alignment.BottomStart).padding(start = pad, end = if (tv) 400.dp else pad, bottom = 72.dp).fillMaxWidth(if (tv) 0.6f else 1f),

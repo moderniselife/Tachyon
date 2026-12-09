@@ -431,8 +431,16 @@ private fun Shell(
                 Spacer(Modifier.height(if (current == Routes.HOME && !hub.state.hasMedia) 0.dp else 76.dp))
             }
             // Floating glass tab bar, 12dp in from the edges.
+            FloatingTabBar(bar, accent, ::go, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
+
+/** Floating glass tab bar (phone), 12dp in from the edges. Items are (label, route, selected). */
+@Composable
+internal fun FloatingTabBar(bar: List<Triple<String, String, Boolean>>, accent: Color, onGo: (String) -> Unit, modifier: Modifier = Modifier) {
             Row(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().glass(CircleShape).padding(6.dp),
+                modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().glass(CircleShape).padding(6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 bar.forEach { (label, route, sel) ->
@@ -440,12 +448,10 @@ private fun Shell(
                     Text(
                         label, color = if (sel) TColors.Text else TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.weight(1f).tvClickable(999f, false) { go(route) }.background(hl, CircleShape).padding(vertical = 11.dp),
+                        modifier = Modifier.weight(1f).tvClickable(999f, false) { onGo(route) }.background(hl, CircleShape).padding(vertical = 11.dp),
                     )
                 }
             }
-        }
-    }
 }
 
 /** Phone destinations that do not fit in the bottom bar. */

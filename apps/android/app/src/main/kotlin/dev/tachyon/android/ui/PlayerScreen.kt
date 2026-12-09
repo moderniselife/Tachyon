@@ -90,7 +90,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val onSe
 
 private enum class Skip { None, Intro, Credits }
 
-private enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit) {
@@ -382,48 +382,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, easing = TEase)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200, easing = TEase)),
         ) {
-          Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
-            val gutter = if (tv) 40.dp else 16.dp
-            // Back + title, top left.
-            Row(
-                Modifier.align(Alignment.TopStart).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Back", fontWeight = FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.tvClickable(999f, tv) { stopAndLeave(onExit) }.background(Color(0x1FFFFFFF), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp))
-                Column(Modifier.widthIn(max = if (tv) 520.dp else 220.dp)) {
-                    Text(heading, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 18.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    subheading?.let { Text(it, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                }
-            }
-            // Tracks, top right.
-            Row(
-                Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (!casting) PlayerChip("Audio") { menu = Menu.Audio; poke() }
-                PlayerChip("Subtitles") { menu = Menu.Subs; poke() }
-                if (session.chapters.size > 1) PlayerChip("Chapters") { menu = Menu.Chapters; poke() }
-                if (session.versions.size > 1 && !casting) PlayerChip("Version") { menu = Menu.Version; poke() }
-                if (castEnabled) PlayerChip(if (casting) "Casting: ${cast.deviceName ?: "device"}" else "Cast", casting) { menu = Menu.Cast; poke() }
-            }
-            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Scrubber in its own capsule.
-                Row(Modifier.fillMaxWidth().widthIn(max = 900.dp).glass(CircleShape).padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(Format.clock(position), color = TColors.Ink2, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
-                    Box(Modifier.weight(1f)) { Scrubber(position, duration, accent, session.trickplay, session.chapters, onSeek = { p -> seekTo(p); poke() }, onNudge = { d -> seekBy(d) }) }
-                    Text(Format.clock(duration), color = TColors.Ink2, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
-                }
-                // Transport capsule, bottom centre.
-                Row(Modifier.glass(CircleShape).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (vm.hasPrevious) PlayerChip("Previous") { stopAndLeave { vm.back() } }
-                    RoundControl("-10", { seekBy(-10_000) }, 44.dp)
-                    RoundControl(if (playing) "II" else ">", { togglePlay() }, 56.dp, Modifier.focusRequester(playFocus), primary = true)
-                    RoundControl("+10", { seekBy(10_000) }, 44.dp)
-                    if (next != null) PlayerChip("Next") { playNext() }
-                }
-            }
-          }
+          PlayerControls(
+            tv, heading, subheading, session, castEnabled, casting, cast.deviceName, vm.hasPrevious, next != null,
+            playing, position, duration, accent, playFocus,
+            onBack = { stopAndLeave(onExit) }, onMenu = { menu = it; poke() }, onPrevious = { stopAndLeave { vm.back() } },
+            onSeekBy = { seekBy(it) }, onSeekTo = { seekTo(it); poke() }, onTogglePlay = { togglePlay() }, onNext = { playNext() },
+          )
         }
 
         // ---- skip intro / skip credits ----
@@ -498,6 +462,59 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
     }
+}
+
+/** Controls overlay (back + title, track chips, scrubber, transport). Pure UI: all state comes in as parameters. */
+@Composable
+internal fun PlayerControls(
+    tv: Boolean, heading: String, subheading: String?, session: PlaySession,
+    castEnabled: Boolean, casting: Boolean, castName: String?, hasPrevious: Boolean, hasNext: Boolean,
+    playing: Boolean, position: Long, duration: Long, accent: Color, playFocus: FocusRequester,
+    onBack: () -> Unit, onMenu: (Menu) -> Unit, onPrevious: () -> Unit, onSeekBy: (Long) -> Unit, onSeekTo: (Long) -> Unit,
+    onTogglePlay: () -> Unit, onNext: () -> Unit,
+) {
+          Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
+            val gutter = if (tv) 40.dp else 16.dp
+            // Back + title, top left.
+            Row(
+                Modifier.align(Alignment.TopStart).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Back", fontWeight = FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.tvClickable(999f, tv) { onBack() }.background(Color(0x1FFFFFFF), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp))
+                Column(Modifier.widthIn(max = if (tv) 520.dp else 220.dp)) {
+                    Text(heading, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 18.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    subheading?.let { Text(it, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+            // Tracks, top right.
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (!casting) PlayerChip("Audio") { onMenu(Menu.Audio) }
+                PlayerChip("Subtitles") { onMenu(Menu.Subs) }
+                if (session.chapters.size > 1) PlayerChip("Chapters") { onMenu(Menu.Chapters) }
+                if (session.versions.size > 1 && !casting) PlayerChip("Version") { onMenu(Menu.Version) }
+                if (castEnabled) PlayerChip(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) }
+            }
+            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Scrubber in its own capsule.
+                Row(Modifier.fillMaxWidth().widthIn(max = 900.dp).glass(CircleShape).padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(Format.clock(position), color = TColors.Ink2, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                    Box(Modifier.weight(1f)) { Scrubber(position, duration, accent, session.trickplay, session.chapters, onSeek = onSeekTo, onNudge = onSeekBy) }
+                    Text(Format.clock(duration), color = TColors.Ink2, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                }
+                // Transport capsule, bottom centre.
+                Row(Modifier.glass(CircleShape).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (hasPrevious) PlayerChip("Previous") { onPrevious() }
+                    RoundControl("-10", { onSeekBy(-10_000) }, 44.dp)
+                    RoundControl(if (playing) "II" else ">", { onTogglePlay() }, 56.dp, Modifier.focusRequester(playFocus), primary = true)
+                    RoundControl("+10", { onSeekBy(10_000) }, 44.dp)
+                    if (hasNext) PlayerChip("Next") { onNext() }
+                }
+            }
+          }
 }
 
 @Composable

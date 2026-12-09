@@ -111,11 +111,13 @@ fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifi
             Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv, onClick),
             corner = 14.dp, titleSize = if (tv) 14 else 15,
         ) {
-            BadgePill(card.badge, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), small = true)
+            BadgePill(card.badge, Modifier.align(Alignment.TopStart).padding(8.dp), small = true)
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
         }
-        Text(card.title, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (card.meta.isNotBlank()) Text(card.meta, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(card.title, color = TColors.Text, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (card.meta.isNotBlank()) Text(card.meta, color = TColors.Ink2, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -130,9 +132,11 @@ fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Mod
         ) {
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
         }
-        Text(if (card.isEpisode) (card.showTitle ?: card.title) else card.title, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val line = if (card.isEpisode) Format.episodeLine(card) else card.meta
-        Text(line, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(if (card.isEpisode) (card.showTitle ?: card.title) else card.title, color = TColors.Text, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val line = if (card.isEpisode) Format.episodeLine(card) else card.meta
+            Text(line, color = TColors.Ink2, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -256,4 +260,13 @@ fun TTextField(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }
+}
+
+/** A small glass capsule action (an episode's download or watched state). */
+@Composable
+fun SmallPill(label: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        label, color = if (on) LocalAccent.current else TColors.Ink2, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+        modifier = Modifier.tvClickable(999f, LocalIsTv.current, onClick).glass(androidx.compose.foundation.shape.CircleShape, GlassWeight.Thin).padding(horizontal = 12.dp, vertical = 7.dp),
+    )
 }

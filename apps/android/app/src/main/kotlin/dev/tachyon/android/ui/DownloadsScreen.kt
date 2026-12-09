@@ -144,10 +144,7 @@ fun DownloadAction(app: AppContainer, titleId: String, durationMs: Long?, positi
         else -> OfflineLogic.status(item)
     }
     if (compact) {
-        Text(
-            label, color = if (item?.done == true) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
-            modifier = Modifier.tvClickable(999f, LocalIsTv.current) { if (item == null) ask = true else onOpenDownloads() }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp),
-        )
+        SmallPill(label, item?.done == true) { if (item == null) ask = true else onOpenDownloads() }
     } else {
         TButton(label, { if (item == null) ask = true else onOpenDownloads() }, selected = item != null)
     }

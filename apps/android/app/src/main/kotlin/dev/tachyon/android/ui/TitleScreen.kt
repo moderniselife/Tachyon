@@ -34,13 +34,38 @@ import dev.tachyon.android.util.Versions
 fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: TitleActionsVm, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onDownloads: () -> Unit, onBack: () -> Unit) {
     LoadView(vm.detail, onRetry = { vm.refresh() }) { d ->
         LaunchedEffect(d) { actions.sync(d) }
-        TitleBody(app, vm, actions, d, onPlay, onShuffle, onDownloads, onBack)
+        TitleBody(
+            d, vm.episodes, vm.selectedSeason?.id, actions.inWatchlist, actions.favorite, actions.message,
+            onPlay, onShuffle, onBack,
+            onToggleWatched = vm::toggleWatched, onSelectSeason = vm::selectSeason,
+            onToggleWatchlist = actions::toggleWatchlist, onToggleFavorite = actions::toggleFavorite,
+            onAddToPlaylist = { actions.loadPlaylists(); actions.message = null },
+            playlistPicker = { dismiss -> PlaylistPicker(actions, onDismiss = dismiss) },
+            download = { id, dur, pos, bytes, fileId, compact -> DownloadAction(app, id, dur, pos, bytes, fileId, compact, onOpenDownloads = onDownloads) },
+        )
     }
 }
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-private fun TitleBody(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: TitleActionsVm, d: TitleDetail, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onDownloads: () -> Unit, onBack: () -> Unit) {
+internal fun TitleBody(
+    d: TitleDetail,
+    episodes: Load<List<TitleCard>>,
+    selectedSeasonId: String?,
+    inWatchlist: Boolean?,
+    favorite: Boolean?,
+    message: String?,
+    onPlay: (String, String?) -> Unit,
+    onShuffle: (String) -> Unit,
+    onBack: () -> Unit,
+    onToggleWatched: (String, Boolean) -> Unit,
+    onSelectSeason: (TitleCard) -> Unit,
+    onToggleWatchlist: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    playlistPicker: @Composable (onDismiss: () -> Unit) -> Unit,
+    download: @Composable (id: String, durationMs: Long?, positionMs: Long?, originalBytes: Long?, fileId: String?, compact: Boolean) -> Unit,
+) {
     var picker by remember { mutableStateOf(false) }
     var versionPicker by remember { mutableStateOf(false) }
     var picked by remember(d.id) { mutableStateOf<String?>(null) }
@@ -96,37 +121,37 @@ private fun TitleBody(app: dev.tachyon.android.AppContainer, vm: TitleVm, action
                     if (d.readyCount != null && d.episodeCount != null && d.readyCount > 0) {
                         Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
                     }
-                    if (picker) PlaylistPicker(actions, onDismiss = { picker = false })
+                    if (picker) playlistPicker { picker = false }
                     if (versionPicker) VersionPicker(d.versions, chosen?.fileId, onPick = { picked = it }, onDismiss = { versionPicker = false })
-                    actions.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
+                    message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
                     FlowRow(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (playTarget != null && d.playable) {
                             TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
                         }
                         if (chosen != null) TButton("Version: ${chosen.label}", { versionPicker = true })
                         if (isMovie && d.playable) {
-                            DownloadAction(app, d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, onOpenDownloads = onDownloads)
+                            download(d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, false)
                         } else if (d.kind == "show" && d.next != null) {
-                            DownloadAction(app, d.next.id, d.next.durationMs, d.next.positionMs, null, onOpenDownloads = onDownloads)
+                            download(d.next.id, d.next.durationMs, d.next.positionMs, null, null, false)
                         }
-                        if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { vm.toggleWatched(d.id, !watched) })
-                        else TButton("Mark all watched", { vm.toggleWatched(d.id, true) })
-                        val onList = actions.inWatchlist == true
-                        TButton(if (onList) "On watchlist" else "Add to watchlist", { actions.toggleWatchlist() }, selected = onList)
-                        TButton(if (actions.favorite == true) "Favourited" else "Favourite", { actions.toggleFavorite() }, selected = actions.favorite == true)
+                        if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { onToggleWatched(d.id, !watched) })
+                        else TButton("Mark all watched", { onToggleWatched(d.id, true) })
+                        val onList = inWatchlist == true
+                        TButton(if (onList) "On watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
+                        TButton(if (favorite == true) "Favourited" else "Favourite", { onToggleFavorite() }, selected = favorite == true)
                         if (d.kind == "show") TButton("Shuffle", { onShuffle(d.id) })
-                        TButton("Add to playlist", { actions.loadPlaylists(); actions.message = null; picker = true })
+                        TButton("Add to playlist", { onAddToPlaylist(); picker = true })
                     }
 
                     if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
-                        items(d.seasons, key = { it.id }) { s -> Chip(s.title, vm.selectedSeason?.id == s.id) { vm.selectSeason(s) } }
+                        items(d.seasons, key = { it.id }) { s -> Chip(s.title, selectedSeasonId == s.id) { onSelectSeason(s) } }
                     }
-                    when (val eps = vm.episodes) {
+                    when (val eps = episodes) {
                         is Load.Loading -> if (d.seasons.isNotEmpty() || d.kind == "season") Box(Modifier.fillMaxWidth().height(120.dp)) { Spinner() }
                         is Load.Err -> Text(eps.message, color = TColors.Ink2)
                         is Load.Ok -> eps.value.forEach { ep ->
                             key(ep.id) {
-                                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, onDownload = { DownloadAction(app, ep.id, ep.durationMs, ep.positionMs, null, compact = true, onOpenDownloads = onDownloads) })
+                                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { onToggleWatched(ep.id, !ep.watched) }, onDownload = { download(ep.id, ep.durationMs, ep.positionMs, null, null, true) })
                             }
                         }
                     }
@@ -143,27 +168,24 @@ private fun TitleBody(app: dev.tachyon.android.AppContainer, vm: TitleVm, action
 @Composable
 fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier: Modifier = Modifier, onDownload: (@Composable () -> Unit)? = null) {
     val tv = LocalIsTv.current
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).tvClickable(16f, tv, onPlay).glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ArtBox(ep.art, ep.code ?: ep.title, ArtKind.Thumb, Modifier.width(if (tv) 150.dp else 124.dp).aspectRatio(16f / 9f), corner = 10.dp, titleSize = 14) {
-                ep.progress?.takeIf { it > 0 && !ep.watched }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter), 3.dp) }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(Format.runtime(ep.durationMs), if (ep.ready) "Ready" else null, if (ep.watched) "Watched" else Format.left(ep.durationMs, ep.positionMs)).joinToString(" · ")
-                if (sub.isNotBlank()) Text(sub, color = TColors.Muted, fontSize = 12.sp)
-                ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    // One glass card: the still, the words, and the episode's own actions under them.
+    Row(
+        modifier.fillMaxWidth().tvClickable(16f, tv, onPlay).glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ArtBox(ep.art, ep.code ?: ep.title, ArtKind.Thumb, Modifier.width(if (tv) 150.dp else 124.dp).aspectRatio(16f / 9f), corner = 10.dp, titleSize = 14) {
+            ep.progress?.takeIf { it > 0 && !ep.watched }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter), 3.dp) }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val sub = listOfNotNull(Format.runtime(ep.durationMs), if (ep.ready) "Ready" else null, if (ep.watched) null else Format.left(ep.durationMs, ep.positionMs)).joinToString(" · ")
+            if (sub.isNotBlank()) Text(sub, color = TColors.Muted, fontSize = 12.sp, lineHeight = 16.sp)
+            ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onDownload != null) onDownload()
+                SmallPill(if (ep.watched) "Watched" else "Mark watched", ep.watched, onToggle)
             }
         }
-        if (onDownload != null) onDownload()
-        Text(
-            if (ep.watched) "Watched" else "Mark",
-            color = if (ep.watched) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
-            modifier = Modifier.tvClickable(999f, tv, onToggle).glass(androidx.compose.foundation.shape.CircleShape, GlassWeight.Thin).padding(horizontal = 12.dp, vertical = 8.dp),
-        )
     }
 }
 

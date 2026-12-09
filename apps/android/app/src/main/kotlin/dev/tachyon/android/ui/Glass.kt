@@ -70,8 +70,8 @@ fun Modifier.glass(shape: Shape, weight: GlassWeight = GlassWeight.Regular): Mod
         GlassWeight.Thick -> GlassSpec(0.08f, 0.08f, 0.12f, 0.22f, 40)
     }
     val base = when {
-        real && weight == GlassWeight.Thick -> Modifier.clip(shape).hazeChild(haze!!, HazeStyle(tint = HazeTint(night.copy(alpha = 0.55f)), blurRadius = blurDp.dp, noiseFactor = 0f))
-        real -> Modifier.clip(shape).hazeChild(haze!!, HazeStyle(tint = HazeTint(Color.Transparent), blurRadius = blurDp.dp, noiseFactor = 0f))
+        real && weight == GlassWeight.Thick -> Modifier.clip(shape).hazeChild(haze!!, HazeStyle(backgroundColor = night, tint = HazeTint(night.copy(alpha = 0.55f)), blurRadius = blurDp.dp, noiseFactor = 0f))
+        real -> Modifier.clip(shape).hazeChild(haze!!, HazeStyle(backgroundColor = night, tint = HazeTint(Color.Transparent), blurRadius = blurDp.dp, noiseFactor = 0f))
         else -> Modifier.background(night.copy(alpha = 0.82f), shape)
     }
     base

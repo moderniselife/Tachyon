@@ -13,9 +13,9 @@ const KINDS = [
 ] as const;
 
 const BADGE_NAMES: Record<BadgeRule['badge'], string> = {
-  'new-episode': 'New Episode',
-  'new-series': 'New Series',
-  'binge-ready': 'Binge Ready',
+  'new-episode': 'New episode',
+  'new-series': 'New series',
+  'binge-ready': 'Binge ready',
   returning: 'Returning',
   ended: 'Ended',
 };

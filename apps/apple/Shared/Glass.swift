@@ -28,23 +28,29 @@ private struct GlassFallback<S: Shape>: ViewModifier {
         }
     }
 
+    // Everything is drawn behind the content, edges included, so whatever sits on the glass
+    // (a poster lifted over a sheet's edge, say) is never crossed by a line.
     func body(content: Content) -> some View {
         if reduceTransparency {
-            content
-                .background(Palette.night.opacity(0.82), in: shape)
-                .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 1))
+            content.background {
+                ZStack {
+                    shape.fill(Palette.night.opacity(0.82))
+                    shape.stroke(Color.white.opacity(0.14), lineWidth: 1)
+                }
+            }
         } else {
-            content
-                .background(material, in: shape)
-                .background(Color.white.opacity(sheen * 0.5), in: shape)
-                .overlay(shape.stroke(Color.white.opacity(weight == .thin ? 0.10 : 0.14), lineWidth: 1))
-                // Inner top highlight: the light edge that makes glass read as glass.
-                .overlay(
+            content.background {
+                ZStack {
+                    shape.fill(material)
+                    shape.fill(Color.white.opacity(sheen * 0.5))
+                    shape.stroke(Color.white.opacity(weight == .thin ? 0.10 : 0.14), lineWidth: 1)
+                    // Inner top highlight: the light edge that makes glass read as glass.
                     shape.stroke(
                         LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.35)),
                         lineWidth: 1
                     )
-                )
+                }
+            }
         }
     }
 }
@@ -56,7 +62,8 @@ extension View {
         #if compiler(>=6.2)
         if #available(iOS 26, tvOS 26, *) {
             if weight == .thick {
-                self.background(Palette.night.opacity(0.35), in: shape).glassEffect(.regular, in: shape)
+                // A sheet: the glass sits behind its content so a lifted poster stays on top of the edge.
+                self.background { shape.fill(Palette.night.opacity(0.35)).glassEffect(.regular, in: shape) }
             } else {
                 self.glassEffect(.regular, in: shape)
             }

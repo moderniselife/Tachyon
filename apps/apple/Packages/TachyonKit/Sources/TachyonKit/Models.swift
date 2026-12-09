@@ -31,9 +31,9 @@ public enum Badge: String, Decodable, Hashable, Sendable {
     /// Text shown on the badge pill.
     public var label: String {
         switch self {
-        case .bingeReady: return "Binge Ready"
-        case .newEpisode: return "New Episode"
-        case .newSeries: return "New Series"
+        case .bingeReady: return "Binge ready"
+        case .newEpisode: return "New episode"
+        case .newSeries: return "New series"
         case .returning: return "Returning"
         case .ended: return "Ended"
         case .other: return ""
@@ -63,7 +63,7 @@ public enum LibraryFilter: String, CaseIterable, Sendable, Identifiable {
         case .all: return "All"
         case .unwatched: return "Unwatched"
         case .inProgress: return "In progress"
-        case .bingeReady: return "Binge Ready"
+        case .bingeReady: return "Binge ready"
         case .returning: return "Returning"
         }
     }

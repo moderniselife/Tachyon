@@ -23,7 +23,7 @@ describe('formatters', () => {
     expect(fmtBytes(512)).toBe('512 B');
   });
   it('labels badges and seasons', () => {
-    expect(badgeLabel('binge-ready')).toBe('Binge Ready');
+    expect(badgeLabel('binge-ready')).toBe('Binge ready');
     expect(badgeLabel(null)).toBeNull();
     const card = { title: 'Season 4' } as never;
     expect(seasonNumberOf(card, 0)).toBe(4);

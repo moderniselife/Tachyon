@@ -17,7 +17,7 @@ const FILTERS: { value: LibraryFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'unwatched', label: 'Unwatched' },
   { value: 'in-progress', label: 'In progress' },
-  { value: 'binge-ready', label: 'Binge Ready' },
+  { value: 'binge-ready', label: 'Binge ready' },
   { value: 'returning', label: 'Returning' },
 ];
 const SORTS: { value: LibrarySort; label: string }[] = [

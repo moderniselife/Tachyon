@@ -78,9 +78,9 @@ export function fmtCodec(codec: string): string {
 }
 
 export const BADGE_LABEL: Record<Exclude<Badge, null>, string> = {
-  'binge-ready': 'Binge Ready',
-  'new-episode': 'New Episode',
-  'new-series': 'New Series',
+  'binge-ready': 'Binge ready',
+  'new-episode': 'New episode',
+  'new-series': 'New series',
   returning: 'Returning',
   ended: 'Ended',
 };

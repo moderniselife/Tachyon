@@ -29,9 +29,9 @@ object Format {
     }
 
     fun badgeLabel(badge: String?): String? = when (badge) {
-        "binge-ready" -> "Binge Ready"
-        "new-episode" -> "New Episode"
-        "new-series" -> "New Series"
+        "binge-ready" -> "Binge ready"
+        "new-episode" -> "New episode"
+        "new-series" -> "New series"
         "returning" -> "Returning"
         "ended" -> "Ended"
         else -> null

@@ -23,7 +23,7 @@ struct HomeView: View {
                     if let hero = data.hero {
                         HeroView(hero: hero)
                     } else {
-                        Color.clear.frame(height: Metrics.pick(60, tv: 120))
+                        Color.clear.frame(height: Metrics.pick(120, tv: 120))
                     }
                     ForEach(data.rows) { row in
                         if !row.items.isEmpty { MediaRow(row: row) }
@@ -33,13 +33,15 @@ struct HomeView: View {
                     }
                 } else if let error = home.error {
                     ErrorBanner(message: error) { Task { await reload() } }
-                        .padding(.top, 80)
+                        .padding(.top, 140)
                 } else {
-                    Spinner().padding(.top, 80)
+                    Spinner().padding(.top, 140)
                 }
             }
             .padding(.bottom, 40)
         }
+        // The billboard runs up under the status bar.
+        .ignoresSafeArea(edges: .top)
         .background { AmbientBackdrop(art: home.value?.hero?.card.art) }
         #if os(iOS)
         .overlay(alignment: .top) { HomeHeader() }
@@ -153,13 +155,17 @@ struct HeroView: View {
     }
 
     private var metaLine: String {
-        [hero.label, detailLine].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        // The badge already says "New episode"; don't say it twice.
+        let label = hero.label.caseInsensitiveCompare(hero.card.badge?.label ?? "") == .orderedSame ? "" : hero.label
+        return [label, detailLine].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
     }
 
     var body: some View {
         ArtView(art: hero.card.art, title: "", shape: .backdrop, pixelWidth: Metrics.isTV ? 1920 : 1000)
             .containerRelativeFrame(.vertical) { h, _ in h * (Metrics.isTV ? 0.78 : 0.68) }
             .frame(maxWidth: .infinity)
+            // The art fades out into the ambient wash below rather than ending on an edge.
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .overlay {
                 // Bottom-left scrim so the text always reads, fading into the night canvas below.
                 ZStack {

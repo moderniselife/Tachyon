@@ -42,10 +42,10 @@ class UtilTest {
     }
 
     @Test fun badgesAndLines() {
-        assertEquals("Binge Ready", Format.badgeLabel("binge-ready"))
-        assertEquals("New Episode", Format.badgeLabel("new-episode"))
+        assertEquals("Binge ready", Format.badgeLabel("binge-ready"))
+        assertEquals("New episode", Format.badgeLabel("new-episode"))
         assertEquals("Returning", Format.badgeLabel("returning"))
-        assertEquals("New Series", Format.badgeLabel("new-series"))
+        assertEquals("New series", Format.badgeLabel("new-series"))
         assertNull(Format.badgeLabel(null))
         val ep = TitleCard(id = "e", kind = "episode", title = "T", code = "S02 E05", durationMs = 1_320_000, positionMs = 480_000)
         assertEquals("S02 E05 · 14 min left", Format.episodeLine(ep))

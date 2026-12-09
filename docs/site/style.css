@@ -41,3 +41,4 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
 .pager { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 @media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } .side { position: static; max-height: none; border-bottom: 1px solid var(--line); padding: 12px 20px; } .side ul { display: flex; flex-wrap: wrap; gap: 4px; } .side h2 { margin: 12px 0 4px; } main { padding: 24px 20px 60px; } h1 { font-size: 1.9rem; } }
+.top .links { display: flex; gap: 18px; }

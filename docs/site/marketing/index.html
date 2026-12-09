@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tachyon — your whole library, a tap away</title>
+<meta name="description" content="Tachyon is an open source, self-hosted media server for very large libraries on remote storage. Titles start in a fraction of a second on web, phone and TV, with Live TV, requests and your own AI.">
+<meta name="theme-color" content="#05060a">
+<link rel="canonical" href="https://tachyon.mojolayers.com/">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tachyon">
+<meta property="og:title" content="Tachyon — your whole library, a tap away">
+<meta property="og:description" content="An open source, self-hosted media server for very large libraries on remote storage. Titles start in a fraction of a second, on every screen you own.">
+<meta property="og:url" content="https://tachyon.mojolayers.com/">
+<meta property="og:image" content="https://tachyon.mojolayers.com/img/web-home.webp">
+<meta property="og:image:width" content="1440">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="Tachyon's home page with a billboard and continue watching">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Tachyon — your whole library, a tap away">
+<meta name="twitter:description" content="An open source, self-hosted media server for very large libraries on remote storage.">
+<meta name="twitter:image" content="https://tachyon.mojolayers.com/img/web-home.webp">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&amp;family=Inter:wght@400..700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="page">
+
+<!-- Hero -->
+<section class="hero">
+<div class="ambient"><img src="img/web-title.webp" alt="" width="1440" height="900"></div>
+<div class="wrap">
+<header class="topnav glass">
+<a class="brand" href="./"><svg width="30" height="20" viewBox="0 0 30 20" aria-hidden="true"><path d="M2 5h12M2 10h9M2 15h12" stroke="#8aa9ff" stroke-width="2.4" stroke-linecap="round"/><circle cx="21" cy="10" r="6" fill="#8aa9ff"/></svg><span>Tachyon</span></a>
+<nav aria-label="Main"><a class="topnav-link" href="#features">Features</a><a class="topnav-link" href="#apps">Apps</a><a class="topnav-link" href="#live">Live TV</a><a class="topnav-link" href="docs/">Docs</a></nav>
+<a class="btn btn-sm" href="https://github.com/moderniselife/tachyon">GitHub</a>
+</header>
+
+<div class="hero-copy" id="main" tabindex="-1">
+<p class="badge glass-thin"><i></i>Pre-release · open source · self-hosted</p>
+<h1>Your whole library, a tap away.</h1>
+<p class="lede">Tachyon is a media server for very large libraries that live on remote storage. Titles start in a fraction of a second, on every screen you own.</p>
+<div class="cta">
+<a class="btn btn-primary btn-lg" href="docs/install.html">Get started</a>
+<a class="btn btn-lg" href="https://github.com/moderniselife/tachyon/releases">Download the apps</a>
+</div>
+</div>
+
+<div class="hero-shot">
+<div class="shot glass frame"><img src="img/web-title.webp" width="1440" height="900" alt="Tears of Steel's title page in Tachyon: artwork fills the screen, with play, versions and details on frosted glass"></div>
+<div class="shot phone"><img src="img/phone-home.webp" width="780" height="1688" alt="Tachyon's home screen on a phone"></div>
+</div>
+</div>
+</section>
+
+<!-- Speed -->
+<section id="features" class="sec">
+<div class="wrap split split-420 center">
+<div class="stack g20">
+<h2 class="h2">Built for petabytes. Started in a blink.</h2>
+<p class="lede">Your files stay where they are: debrid services, WebDAV, rclone mounts or local disks. Tachyon keeps the small part a player reads to open each file, and streams the rest with read-ahead, so a title on remote storage opens like it's on the next shelf.</p>
+<p class="dim note">Running every day on a 1.5 PB home library of 517,000 files, and designed for 10 PB.</p>
+</div>
+<figure class="glass-thin chart">
+<figcaption>Time to first frame, same file on WebDAV</figcaption>
+<div class="row"><div><span class="muted">An rclone or FUSE mount, typical</span><b>about 20 s</b></div><div class="track"><i class="slow"></i></div></div>
+<div class="row"><div><span class="muted">Tachyon</span><b style="color: var(--accent)">0.11–0.16 s</b></div><div class="track"><i class="fast"></i></div></div>
+<p class="dim note small">Measured on a 3,434-file library over WebDAV answering in about 5 s per request, with Tachyon's open index and start chunk cached. Details in the docs.</p>
+</figure>
+</div>
+</section>
+
+<!-- Interface -->
+<section class="sec tight-sm">
+<div class="wrap stack" style="gap: 40px">
+<div class="stack g18 wide-head">
+<h2 class="h2">An interface that takes its colour from what you watch.</h2>
+<p class="lede">Artwork fills the screen and the controls sit on frosted glass over it. A billboard home, continue watching, title pages with every version, and recaps of what happened last time.</p>
+</div>
+<div class="shot"><img src="img/web-home.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Tachyon's home page with a billboard and continue watching"></div>
+</div>
+</section>
+
+<!-- Apps -->
+<section id="apps" class="sec tight">
+<div class="wrap split split-380 start">
+<div class="stack g18">
+<h2 class="h2">Web, phone, TV.</h2>
+<p class="lede">The same library and the same look everywhere, with native apps for the devices people watch on.</p>
+<a class="btn self-start" href="https://github.com/moderniselife/tachyon/releases">Download the apps</a>
+</div>
+<ul class="glass-thin applist">
+<li><span>Web, with a TV mode</span><span class="muted">Any browser · installable</span></li>
+<li><span>iPhone and iPad, including iPhone Duo</span><span class="muted">Sideload builds today</span></li>
+<li><span>Apple TV</span><span class="muted">Sideload builds today</span></li>
+<li><span>Android and Android TV</span><span class="muted">APK today</span></li>
+<li><span>Xbox</span><span class="soon">Coming soon</span></li>
+<li><span>Jellyfin apps: Swiftfin, Findroid and more</span><span class="muted">Sign in and go</span></li>
+</ul>
+</div>
+</section>
+
+<!-- Live TV -->
+<section id="live" class="sec tight">
+<div class="wrap stack" style="gap: 32px">
+<div class="live-head">
+<h2 class="h2">Live TV, in the same place as everything else.</h2>
+<p class="lede">HDHomeRun tuners and IPTV playlists with their guides, live channels that start in seconds, and recordings with series and keyword rules. Browse by network to see what's on right now, or flick through the full guide. Built-in channels that schedule themselves from your library, with an AI mode, are coming soon.</p>
+</div>
+<div class="tabs" role="tablist" aria-label="Live TV views">
+<button type="button" role="tab" id="tab-net" aria-controls="panel-net" aria-selected="true" class="btn pill on">Networks</button>
+<button type="button" role="tab" id="tab-guide" aria-controls="panel-guide" aria-selected="false" tabindex="-1" class="btn pill">Guide</button>
+</div>
+<div class="tabpanel shot" role="tabpanel" id="panel-net" aria-labelledby="tab-net"><img src="img/web-live-networks.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Live TV by network in Tachyon: what's on now, network tiles and live channel cards"></div>
+<div class="tabpanel shot" role="tabpanel" id="panel-guide" aria-labelledby="tab-guide" hidden><img src="img/web-live-guide.webp" width="1440" height="900" loading="lazy" decoding="async" alt="The Live TV guide in Tachyon"></div>
+<p class="dim live-note">Networks: what's on now on every channel, grouped by network, with a page per network. Guide: the full grid for the next days, ready for recording.</p>
+</div>
+</section>
+
+<!-- Requests -->
+<section class="sec tight">
+<div class="wrap split split-420 center">
+<div class="shot"><img src="img/web-requests.webp" width="1440" height="780" loading="lazy" decoding="async" alt="Requests in Tachyon, with missing seasons to pick from"></div>
+<div class="stack g18">
+<h2 class="h2">Ask for it. Tachyon finds it.</h2>
+<p class="lede">Search shows what you have and what you don't. Request a film, a season or the episodes a show is missing, and Tachyon sends it to your download client and tries another release if one fails. No separate request app to run.</p>
+</div>
+</div>
+</section>
+
+<!-- Metadata, AI, everyday -->
+<section class="sec tight">
+<div class="wrap stack" style="gap: 48px">
+<h2 class="h2" style="max-width: 760px">Metadata that fills itself in. AI that you bring.</h2>
+<div class="cards">
+<div class="glass-thin card"><h3>Matched for you</h3><p class="muted">TMDB, fanart.tv, OMDb ratings, AniList, NFO files and your Plex history. Fix a match, lock a field or merge versions when you want the last word.</p></div>
+<div class="glass-thin card"><h3>Your own AI, or none</h3><p class="muted">Connect Anthropic, OpenAI or a model on your own machine for search in plain words, recaps and subtitle translation. It stays off until you set it up.</p></div>
+<div class="glass-thin card"><h3>For the whole household</h3><p class="muted">Profiles with PINs and rating limits, invites, and per-person library access.</p></div>
+<div class="glass-thin card"><h3>Away from home</h3><p class="muted">Remote access with a reachability check, offline downloads on web, Android and iOS, and casting to Chromecast and AirPlay.</p></div>
+<div class="glass-thin card"><h3>More than films and shows</h3><p class="muted">Music, photos, books and audiobooks, with Trakt scrobbling and sync per profile.</p></div>
+<div class="glass-thin card"><h3>Subtitles that turn up</h3><p class="muted">Subtitles inside the file, subtitle files next to it, and OpenSubtitles, converted for every player.</p></div>
+</div>
+</div>
+</section>
+
+<!-- Get started -->
+<section class="sec last">
+<div class="wrap">
+<div class="glass start-box">
+<h2 class="h2">Running in a few minutes.</h2>
+<p class="lede">One command on a Linux machine with Docker. It shows what it will do first if you add --dry-run.</p>
+<code>curl -fsSL https://raw.githubusercontent.com/moderniselife/Tachyon/main/deploy/install.sh | sudo sh</code>
+<div class="cta" style="margin-top: 0">
+<a class="btn btn-primary" href="docs/install.html">Get started</a>
+<a class="btn" href="docs/">Read the docs</a>
+</div>
+</div>
+</div>
+</section>
+
+<footer class="foot">
+<div class="wrap">
+<span class="brand">Tachyon</span>
+<a class="muted" href="docs/">Docs</a>
+<a class="muted" href="https://github.com/moderniselife/tachyon">GitHub</a>
+<a class="muted" href="https://github.com/moderniselife/tachyon/releases">Releases</a>
+<a class="muted" href="credits.html">Credits</a>
+<span class="dim legal">Open source under AGPL-3.0-or-later. Pre-release software. Film artwork: Blender Foundation open movies (CC BY).</span>
+</div>
+</footer>
+</div>
+</body>
+</html>

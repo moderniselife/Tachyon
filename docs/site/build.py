@@ -4,18 +4,25 @@
     python3 docs/site/build.py            # writes docs/site/public/
     python3 docs/site/build.py --check    # also fails on broken internal links
 
+Layout of the built site (docs/site/public/): the marketing page and its assets at the root (from
+docs/site/marketing/), the docs under docs/, and a redirect stub at every old docs URL (/install.html -> /docs/install.html).
 Pages come from docs/site/src/*.md (written for the site) and from the reference documents in
 docs/*.md (api.md, jellyfin-api.md, roadmap.md, phase0.md), which are converted as they are.
 """
 import html
+import posixpath
 import re
 import shutil
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DOCS = HERE.parent
 OUT = HERE / "public"
+MARKETING = HERE / "marketing"
+DOCS_OUT = OUT / "docs"
+SITE = "https://tachyon.mojolayers.com"
 REPO = "https://github.com/moderniselife/Tachyon"
 
 # (output name, source file, nav title, section)
@@ -213,13 +220,15 @@ TEMPLATE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Tachyon docs</title>
 <meta name="description" content="Tachyon is a media server for very large libraries on remote sources. {title}.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<meta name="theme-color" content="#05060a">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">TACHYON <span>docs</span></a>
-  <a class="gh" href="{repo}">GitHub</a>
+  <span class="links"><a class="gh" href="../">Home</a><a class="gh" href="{repo}">GitHub</a></span>
 </header>
 <div class="layout">
 <nav class="side" aria-label="Documentation">
@@ -251,18 +260,129 @@ def nav_html(current):
     return "\n".join(out)
 
 
+REDIRECT = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Moved to {target}</title>
+<meta name="robots" content="noindex">
+<link rel="canonical" href="{site}/{target}">
+<meta http-equiv="refresh" content="0; url={target}">
+<script>location.replace({target_js} + location.search + location.hash);</script>
+</head>
+<body>
+<p>This page has moved to <a href="{target}">{target}</a>.</p>
+</body>
+</html>
+"""
+
+CREDITS = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credits · Tachyon</title>
+<meta name="description" content="Image credits for the film artwork shown in Tachyon's screenshots.">
+<meta name="theme-color" content="#05060a">
+<link rel="canonical" href="{site}/credits.html">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&amp;family=Inter:wght@400..700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<div class="page">
+<div class="wrap" style="padding-top: 24px">
+<header class="topnav glass">
+<a class="brand" href="./"><svg width="30" height="20" viewBox="0 0 30 20" aria-hidden="true"><path d="M2 5h12M2 10h9M2 15h12" stroke="#8aa9ff" stroke-width="2.4" stroke-linecap="round"/><circle cx="21" cy="10" r="6" fill="#8aa9ff"/></svg><span>Tachyon</span></a>
+<nav aria-label="Main"><a class="topnav-link" href="./">Home</a><a class="topnav-link" href="docs/">Docs</a></nav>
+<a class="btn btn-sm" href="https://github.com/moderniselife/tachyon">GitHub</a>
+</header>
+</div>
+<main class="prose">
+{body}
+</main>
+<footer class="foot"><div class="wrap"><span class="brand">Tachyon</span><a class="muted" href="docs/">Docs</a><a class="muted" href="https://github.com/moderniselife/tachyon">GitHub</a><a class="muted" href="credits.html">Credits</a><span class="dim legal">Open source under AGPL-3.0-or-later. Film artwork: Blender Foundation open movies (CC BY).</span></div></footer>
+</div>
+</body>
+</html>
+"""
+
+
+class Collect(HTMLParser):
+    """Collects ids and internal references (href/src) of one HTML file."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids, self.refs, self.imgs = set(), [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if a.get("id"):
+            self.ids.add(a["id"])
+        if tag == "a" and a.get("name"):
+            self.ids.add(a["name"])
+        for k in ("href", "src"):
+            if a.get(k):
+                self.refs.append((tag, k, a[k]))
+        if tag == "img":
+            self.imgs.append(a)
+
+
+def check_site():
+    """Crawls every built HTML file: internal links, fragments, images and assets must exist."""
+    pages = {}
+    for f in OUT.rglob("*.html"):
+        c = Collect()
+        c.feed(f.read_text(encoding="utf-8"))
+        pages[f] = c
+    bad = []
+    for f, c in pages.items():
+        rel = f.relative_to(OUT).as_posix()
+        for tag, _, ref in c.refs:
+            if re.match(r"^(https?:|mailto:|data:|javascript:|//)", ref):
+                continue
+            path, _, frag = ref.partition("#")
+            path = path.partition("?")[0]
+            if not path:
+                target = f
+            else:
+                if path.startswith("/"):
+                    target = OUT / path.lstrip("/")
+                else:
+                    target = (f.parent / path)
+                    target = OUT / posixpath.normpath(posixpath.join(posixpath.dirname(rel), path))
+                if path.endswith("/") or target.is_dir():
+                    target = target / "index.html"
+            if not target.exists():
+                bad.append(f"{rel}: {ref} (no such {'image' if tag == 'img' else 'file'})")
+            elif frag and target.suffix == ".html" and frag not in pages[target].ids:
+                bad.append(f"{rel}: {ref} (no such section)")
+        if not rel.startswith("docs/"):
+            for im in c.imgs:
+                if not (im.get("width") and im.get("height")) or im.get("alt") is None:
+                    bad.append(f"{rel}: <img src={im.get('src')}> needs width, height and alt")
+    return bad, len(pages)
+
+
 def main():
     check = "--check" in sys.argv
     if OUT.exists():
         shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
-    shutil.copy(HERE / "style.css", OUT / "style.css")
+    DOCS_OUT.mkdir(parents=True)
+    shutil.copy(HERE / "style.css", DOCS_OUT / "style.css")
     (OUT / ".nojekyll").write_text("")
-    ids = {}
-    links = []
+    # marketing site at the root: index.html, credits.html (from CREDITS.md), css, js, favicon, images
+    for f in MARKETING.iterdir():
+        if f.suffix in (".html", ".css", ".js", ".svg"):
+            shutil.copy(f, OUT / f.name)
+    shutil.copytree(MARKETING / "img", OUT / "img")
+    cbody, _ = render((MARKETING / "CREDITS.md").read_text(encoding="utf-8"))
+    (OUT / "credits.html").write_text(CREDITS.format(body=cbody, site=SITE), encoding="utf-8")
     for n, (name, src, title, _) in enumerate(PAGES):
         body, heads = render(src.read_text(encoding="utf-8"))
-        ids[name] = {h for _, _, h in heads}
         prev_l = PAGES[n - 1] if n else None
         next_l = PAGES[n + 1] if n + 1 < len(PAGES) else None
         pager = '<nav class="pager" aria-label="Previous and next page">'
@@ -271,20 +391,12 @@ def main():
         pager += "</nav>"
         edit = str(src.relative_to(DOCS.parent))
         page = TEMPLATE.format(title=html.escape(title), repo=REPO, nav=nav_html(name), body=body, pager=pager, edit=edit)
-        (OUT / f"{name}.html").write_text(page, encoding="utf-8")
-        for href in re.findall(r'href="([^"]+)"', body):
-            links.append((name, href))
-    bad = []
-    for page, href in links:
-        if href.startswith(("http://", "https://", "mailto:")):
-            continue
-        target, _, frag = href.partition("#")
-        target = target[:-5] if target.endswith(".html") else (target or page)
-        if target not in ids:
-            bad.append(f"{page}: {href} (no such page)")
-        elif frag and frag not in ids[target]:
-            bad.append(f"{page}: {href} (no such section)")
-    print(f"built {len(PAGES)} pages into {OUT.relative_to(DOCS.parent)}")
+        (DOCS_OUT / f"{name}.html").write_text(page, encoding="utf-8")
+        if name != "index":  # /index.html is the marketing page now
+            target = f"docs/{name}.html"
+            (OUT / f"{name}.html").write_text(REDIRECT.format(target=target, target_js=repr(target), site=SITE), encoding="utf-8")
+    bad, count = check_site()
+    print(f"built {len(PAGES)} docs pages, the marketing page, credits and {len(PAGES) - 1} redirects into {OUT.relative_to(DOCS.parent)} ({count} HTML files checked)")
     if bad:
         print("broken internal links:\n  " + "\n  ".join(sorted(set(bad))))
         if check:

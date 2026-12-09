@@ -279,15 +279,20 @@ impl Ingester {
             while it.peek().is_some() {
                 let chunk: Vec<FileEvent> = it.by_ref().take(self.cfg.batch_size.max(1)).collect();
                 let parsed = parse_chunk(chunk, source.clone(), rules.clone()).await;
-                let (mut kept, mut extras) = (Vec::with_capacity(parsed.len()), 0u64);
+                let (mut kept, mut extras) = (Vec::with_capacity(parsed.len()), Vec::new());
                 for p in parsed {
                     if p.plan == Plan::Extra {
-                        extras += 1;
+                        extras.push(p.ev.path);
                     } else {
                         kept.push(p);
                     }
                 }
-                stats.skipped += extras;
+                stats.skipped += extras.len() as u64;
+                // Bonus material ingested before the parser knew it was bonus material: take it
+                // out of the catalog now (a no-op for paths that were never in it).
+                if !extras.is_empty() {
+                    self.catalog.mark_files_missing_batch(source_id, &extras).await?;
+                }
                 let part = match self.process_chunk(&mut st, source_id, &kept).await {
                     Ok(s) => s,
                     Err(IngestError::Catalog(tachyon_catalog::Error::Db(e))) => {

@@ -131,6 +131,11 @@ impl Indexer {
         }
     }
 
+    /// Whether anyone read from `source` for playback in the last minute.
+    fn watching_from(&self, source: &str) -> bool {
+        self.app.open.lock().unwrap().iter().any(|((s, _), f)| s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60))
+    }
+
     /// Whether anyone streamed in the last two minutes.
     fn busy(&self) -> bool {
         self.app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
@@ -193,8 +198,10 @@ impl Indexer {
         let Some(src) = self.app.sources.get(&job.source).cloned() else { return };
         let want = src.config().max_connections.div_ceil(2);
         let started = Instant::now();
-        // Also while the source is rate-limiting us: its limit is shared with playback.
-        while (src.free_connections() < want || src.health().backing_off_ms > 0) && started.elapsed() < Duration::from_secs(600) {
+        // Also while the source is rate-limiting us (its limit is shared with playback), and
+        // while anyone is watching something from this source: a slow provider answers one
+        // request after another, so an index build there makes the viewer's next segment wait.
+        while (src.free_connections() < want || src.health().backing_off_ms > 0 || self.watching_from(&job.source)) && started.elapsed() < Duration::from_secs(600) {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }

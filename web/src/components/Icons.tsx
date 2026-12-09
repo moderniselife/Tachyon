@@ -17,6 +17,8 @@ export const IconPlus = (p: P) => <Svg {...p}><path d="M12 5v14M5 12h14" /></Svg
 export const IconCheck = (p: P) => <Svg {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>;
 export const IconClose = (p: P) => <Svg {...p}><path d="M6 6l12 12M18 6L6 18" /></Svg>;
 export const IconChevronDown = (p: P) => <Svg {...p}><path d="M6 9l6 6 6-6" /></Svg>;
+export const IconPin = ({ filled, ...p }: P & { filled?: boolean }) => <Svg {...p} fill={filled ? 'currentColor' : 'none'}><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v5" /></Svg>;
+export const IconLibraries = (p: P) => <Svg {...p}><rect x="4" y="4" width="4" height="16" rx="1" /><rect x="10" y="4" width="4" height="16" rx="1" /><path d="M16.5 5.5l3.2 1-3.7 13.5-3.2-1z" /></Svg>;
 export const IconHome = (p: P) => <Svg {...p}><path d="M4 11l8-7 8 7v8a1 1 0 01-1 1h-4v-6H9v6H5a1 1 0 01-1-1z" /></Svg>;
 export const IconTv = (p: P) => <Svg {...p}><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M8 21h8M12 17v4" /></Svg>;
 export const IconFilm = (p: P) => <Svg {...p}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4" /></Svg>;

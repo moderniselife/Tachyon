@@ -8,15 +8,16 @@ import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
 import { clockTime } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
-import { IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconMusic, IconRadio, IconSearch, IconTv, Logo } from './Icons';
+import { IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconLibraries, IconMusic, IconRadio, IconSearch, IconTv, IconUser, Logo } from './Icons';
 import { MiniPlayer } from './MiniPlayer';
 import { useMusicPlayer } from '../lib/musicPlayer';
-import { Menu } from './Menu';
+import { Menu, type MenuItem } from './Menu';
+import { LIVE_PIN, fitCount, groupLibraries, loadPins, resolvePins, savePins, togglePin } from '../lib/navPins';
 
 const ShellCtx = createContext<{ slot: HTMLElement | null }>({ slot: null });
 export const useTopbarSlot = () => useContext(ShellCtx).slot;
 
-function AccountMenu() {
+function AccountMenu({ tab = false }: { tab?: boolean }) {
   const { profile, user, logout } = useAuth();
   const initial = (profile?.name ?? user?.name ?? '?').slice(0, 1).toUpperCase();
   return (
@@ -33,7 +34,13 @@ function AccountMenu() {
         ...(user?.admin ? [{ key: 'admin', label: 'Server admin', href: '/admin' }] : []),
         { key: 'out', label: 'Sign out', onSelect: logout },
       ]}
-      button={({ props }) => (
+      placement={tab ? 'top' : 'bottom'}
+      button={({ props, open }) => tab ? (
+        <button type="button" className={`tab focusable ${open ? 'active' : ''}`} {...props}>
+          <IconUser />
+          <span>Profile</span>
+        </button>
+      ) : (
         <button type="button" className="avatar focusable" aria-label={`Account: ${profile?.name ?? user?.name ?? 'profile'}`} style={profile?.color ? { background: profile.color, color: '#07080C', borderColor: 'transparent' } : undefined} {...props}>
           {initial}
         </button>
@@ -63,42 +70,103 @@ function SearchBox({ placeholder, compact = false }: { placeholder: string; comp
   );
 }
 
-/** Where a library sits in the nav: the media kinds people browse most come first. */
-const KIND_ORDER = ['shows', 'movies', 'anime', 'music', 'photos', 'books', 'live'];
+const KIND_ICON: Record<string, (p: { size?: number }) => ReactNode> = { movies: IconFilm, shows: IconTv, anime: IconTv, music: IconMusic, photos: IconImage, books: IconBook, live: IconRadio };
+
+/** Pinned destinations for this profile (saved in localStorage); defaults to the first library of each kind. */
+function useNavPins(libraries: Library[] | undefined, liveEnabled: boolean) {
+  const { profileId } = useAuth();
+  const [stored, setStored] = useState<string[] | null>(() => loadPins(profileId));
+  useEffect(() => setStored(loadPins(profileId)), [profileId]);
+  const libs = useMemo(() => libraries ?? [], [libraries]);
+  const pins = useMemo(() => resolvePins(stored, libs, liveEnabled), [stored, libs, liveEnabled]);
+  const toggle = (id: string) => {
+    const next = togglePin(pins, id);
+    setStored(next);
+    savePins(profileId, next);
+  };
+  return { pins, toggle };
+}
+
+interface Dest { id: string; to: string; label: string }
+
+/** Every library by type, then Live TV and the other places, each with a pin toggle where it can be pinned. */
+function libraryMenuItems(libraries: Library[], liveEnabled: boolean, pins: string[], toggle: (id: string) => void, more: MenuItem[]): MenuItem[] {
+  const items: MenuItem[] = [];
+  const pinOf = (id: string, name: string) => ({ pinned: pins.includes(id), label: `${pins.includes(id) ? 'Unpin' : 'Pin'} ${name}`, onToggle: () => toggle(id) });
+  for (const g of groupLibraries(libraries.filter((l) => !(liveEnabled && l.kind === 'live')))) {
+    items.push({ key: `sec-${g.id}`, label: g.label, section: true });
+    for (const l of g.libraries) {
+      const Icon = KIND_ICON[l.kind];
+      items.push({ key: l.id, label: l.name, hint: l.countLabel, href: `/library/${l.id}`, icon: Icon ? <Icon size={18} /> : undefined, pin: pinOf(l.id, l.name) });
+    }
+  }
+  items.push({ key: 'sec-more', label: 'More', section: true });
+  if (liveEnabled) items.push({ key: LIVE_PIN, label: 'Live TV', href: '/live', icon: <IconRadio size={18} />, pin: pinOf(LIVE_PIN, 'Live TV') });
+  return [...items, ...more];
+}
+
+/**
+ * Show as many leading items as fit. A hidden copy of the row (container > [first, ...items, last])
+ * is measured; `first` and `last` always stay. Returns how many of the items are visible.
+ */
+function useFitCount(container: React.RefObject<HTMLElement | null>, measure: React.RefObject<HTMLElement | null>, deps: unknown[]): number {
+  const [count, setCount] = useState(0);
+  useLayoutEffect(() => {
+    const el = container.current;
+    if (!el) return;
+    const run = () => {
+      const kids = Array.from(measure.current?.children ?? []) as HTMLElement[];
+      if (kids.length < 2) return setCount(0);
+      const w = kids.map((k) => k.getBoundingClientRect().width);
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+      const room = el.clientWidth - w[0] - w[w.length - 1] - gap * 2;
+      setCount(fitCount(w.slice(1, -1), room, gap));
+    };
+    run();
+    const ro = new ResizeObserver(run);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  return count;
+}
 
 /** The floating glass navigation (desktop). A glass highlight slides to the current section. */
 function TopNav({ libraries }: { libraries: Library[] | undefined }) {
   const { data: live } = useLiveStatus();
   const { data: requests } = useRequestsStatus();
   const location = useLocation();
-  const sorted = [...(libraries ?? [])].sort((a, b) => (KIND_ORDER.indexOf(a.kind) + 1 || 99) - (KIND_ORDER.indexOf(b.kind) + 1 || 99));
-  const main = sorted.slice(0, 5);
-  const rest = sorted.slice(5);
-  const links: { to: string; label: string; end?: boolean }[] = [
-    { to: '/', label: 'Home', end: true },
-    ...main.map((l) => ({ to: `/library/${l.id}`, label: l.name })),
-    ...(live?.enabled ? [{ to: '/live', label: 'Live TV' }] : []),
-  ];
-  const more = [
+  const liveOn = !!live?.enabled;
+  const libs = useMemo(() => libraries ?? [], [libraries]);
+  const { pins, toggle } = useNavPins(libraries, liveOn);
+  const dests: Dest[] = pins.flatMap((id): Dest[] => {
+    if (id === LIVE_PIN) return [{ id, to: '/live', label: 'Live TV' }];
+    const l = libs.find((x) => x.id === id);
+    return l ? [{ id, to: `/library/${l.id}`, label: l.name }] : [];
+  });
+  const more: MenuItem[] = [
     { key: 'collections', label: 'Collections', href: '/collections' },
     { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
     { key: 'playlists', label: 'Playlists', href: '/playlists' },
     ...(requests?.enabled ? [{ key: 'requests', label: 'Requests', href: '/requests' }] : []),
-    ...(live?.enabled ? [{ key: 'recordings', label: 'Recordings', href: '/recordings' }] : []),
+    ...(liveOn ? [{ key: 'recordings', label: 'Recordings', href: '/recordings' }] : []),
     { key: 'downloads', label: 'Downloads', href: '/downloads' },
-    ...rest.map((l) => ({ key: `lib-${l.id}`, label: l.name, href: `/library/${l.id}` })),
   ];
   const listRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const fit = useFitCount(listRef, measureRef, [dests.map((d) => d.label).join('|')]);
+  const shown = dests.slice(0, fit);
+  const hereLibrary = /^\/library\/([^/]+)/.exec(location.pathname)?.[1];
+  const inMenu = (hereLibrary ? !shown.some((d) => d.id === hereLibrary) : location.pathname === '/live' ? !shown.some((d) => d.id === LIVE_PIN) : more.some((m) => m.href && location.pathname.startsWith(m.href)));
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   useLayoutEffect(() => {
     const place = () => {
-      const el = listRef.current?.querySelector<HTMLElement>('a.active');
+      const el = listRef.current?.querySelector<HTMLElement>('.topnav-link.active');
       setPill(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
     };
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [location.pathname, libraries, live?.enabled]);
+  }, [location.pathname, fit, inMenu, libraries, liveOn]);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 24);
@@ -106,6 +174,9 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
     window.addEventListener('scroll', on, { passive: true });
     return () => window.removeEventListener('scroll', on);
   }, []);
+  const librariesButton = (cls: string, open = false, props: Record<string, unknown> = {}) => (
+    <button type="button" className={`topnav-link topnav-more focusable ${cls} ${open ? 'is-open' : ''}`} {...props}>Libraries<IconChevronDown size={14} /></button>
+  );
   return (
     <header className={`topnav-wrap ${scrolled ? 'is-scrolled' : ''}`}>
       <nav className="topnav glass" aria-label="Main">
@@ -115,14 +186,20 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
         </Link>
         <div className="topnav-links" ref={listRef}>
           {pill && <span className="topnav-pill" aria-hidden="true" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
-          {links.map((l) => (
-            <NavLink key={l.to} to={l.to} end={l.end} className="topnav-link focusable">{l.label}</NavLink>
-          ))}
+          <NavLink to="/" end className="topnav-link focusable">Home</NavLink>
+          {shown.map((d) => <NavLink key={d.id} to={d.to} className="topnav-link focusable">{d.label}</NavLink>)}
           <Menu
-            heading="More"
-            items={more}
-            button={({ props }) => <button type="button" className="topnav-link topnav-more focusable" {...props}>More<IconChevronDown size={14} /></button>}
+            heading="Libraries"
+            className="libs"
+            align="start"
+            items={libraryMenuItems(libs, liveOn, pins, toggle, more)}
+            button={({ props, open }) => librariesButton(inMenu ? 'active' : '', open, props)}
           />
+          <div className="topnav-measure" ref={measureRef} aria-hidden="true">
+            <span className="topnav-link">Home</span>
+            {dests.map((d) => <span key={d.id} className="topnav-link">{d.label}</span>)}
+            {librariesButton('')}
+          </div>
         </div>
         <div className="topnav-right">
           <SearchBox placeholder="Search" compact />
@@ -145,20 +222,40 @@ function useClock(): string {
 function TvNav({ libraries }: { libraries: Library[] | undefined }) {
   const clock = useClock();
   const { data: live } = useLiveStatus();
-  const tabs = (libraries ?? []).filter((l) => ['shows', 'movies', 'anime', 'music', 'photos', 'books', 'live'].includes(l.kind));
+  const liveOn = !!live?.enabled;
+  const libs = useMemo(() => libraries ?? [], [libraries]);
+  const { pins, toggle } = useNavPins(libraries, liveOn);
+  const dests: Dest[] = pins.flatMap((id): Dest[] => {
+    if (id === LIVE_PIN) return [{ id, to: '/live', label: 'Live TV' }];
+    const l = libs.find((x) => x.id === id);
+    return l ? [{ id, to: `/library/${l.id}`, label: l.name }] : [];
+  });
+  const listRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const fit = useFitCount(listRef, measureRef, [dests.map((d) => d.label).join('|')]);
+  const more: MenuItem[] = [
+    { key: 'collections', label: 'Collections', href: '/collections' },
+    { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
+    { key: 'playlists', label: 'Playlists', href: '/playlists' },
+  ];
+  const button = (props: Record<string, unknown> = {}) => <button type="button" className="tvnav-link focusable" {...props}>Libraries<IconChevronDown size={24} /></button>;
   return (
     <nav className="tvnav" aria-label="Main">
       <Link to="/" className="brand focusable" aria-label="Tachyon home">
         <Logo size={34} />
         <span>Tachyon</span>
       </Link>
-      <div className="tvnav-links">
+      <div className="tvnav-links" ref={listRef}>
         <NavLink to="/" end className="tvnav-link focusable">Home</NavLink>
-        <NavLink to="/collections" className="tvnav-link focusable">Collections</NavLink>
-        {tabs.map((l) => <NavLink key={l.id} to={`/library/${l.id}`} className="tvnav-link focusable">{l.name}</NavLink>)}
-        {live?.enabled && <NavLink to="/live" className="tvnav-link focusable">Live TV</NavLink>}
-        <NavLink to="/search" className="tvnav-link focusable" aria-label="Search"><IconSearch size={24} /></NavLink>
+        {dests.slice(0, fit).map((d) => <NavLink key={d.id} to={d.to} className="tvnav-link focusable">{d.label}</NavLink>)}
+        <Menu heading="Libraries" className="libs" align="start" items={libraryMenuItems(libs, liveOn, pins, toggle, more)} button={({ props }) => button(props)} />
+        <div className="tvnav-measure" ref={measureRef} aria-hidden="true">
+          <span className="tvnav-link">Home</span>
+          {dests.map((d) => <span key={d.id} className="tvnav-link">{d.label}</span>)}
+          {button()}
+        </div>
       </div>
+      <NavLink to="/search" className="tvnav-link focusable" aria-label="Search"><IconSearch size={24} /></NavLink>
       <div className="tvnav-right">
         <span>{clock}</span>
         <AccountMenu />
@@ -167,36 +264,42 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
   );
 }
 
-function tabFor(libraries: Library[] | undefined, kinds: string[]) {
-  return libraries?.find((l) => kinds.includes(l.kind));
-}
-
+/** Phone tab bar: five tabs at most. Every library lives in the Libraries sheet. */
 function TabBar({ libraries }: { libraries: Library[] | undefined }) {
-  const shows = tabFor(libraries, ['shows']) ?? tabFor(libraries, ['anime']);
-  const movies = tabFor(libraries, ['movies']);
-  const live = tabFor(libraries, ['live']);
-  const { data: tv } = useLiveStatus();
-  const music = tabFor(libraries, ['music']);
-  const photos = tabFor(libraries, ['photos']);
-  const books = tabFor(libraries, ['books']);
-  const tabs: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
-    { to: '/', label: 'Home', icon: <IconHome />, end: true },
-    ...(shows ? [{ to: `/library/${shows.id}`, label: 'Shows', icon: <IconTv /> }] : []),
-    ...(movies ? [{ to: `/library/${movies.id}`, label: 'Movies', icon: <IconFilm /> }] : []),
-    ...(music ? [{ to: `/library/${music.id}`, label: 'Music', icon: <IconMusic /> }] : []),
-    ...(photos ? [{ to: `/library/${photos.id}`, label: 'Photos', icon: <IconImage /> }] : []),
-    ...(books ? [{ to: `/library/${books.id}`, label: 'Books', icon: <IconBook /> }] : []),
-    ...(live ? [{ to: `/library/${live.id}`, label: 'Live', icon: <IconRadio /> }] : tv?.enabled ? [{ to: '/live', label: 'Live', icon: <IconRadio /> }] : []),
-    { to: '/search', label: 'Search', icon: <IconSearch /> },
+  const { data: live } = useLiveStatus();
+  const { data: requests } = useRequestsStatus();
+  const location = useLocation();
+  const liveOn = !!live?.enabled;
+  const libs = useMemo(() => libraries ?? [], [libraries]);
+  const { pins, toggle } = useNavPins(libraries, liveOn);
+  const more: MenuItem[] = [
+    { key: 'collections', label: 'Collections', href: '/collections' },
+    { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
+    { key: 'playlists', label: 'Playlists', href: '/playlists' },
+    ...(requests?.enabled ? [{ key: 'requests', label: 'Requests', href: '/requests' }] : []),
   ];
+  const inSheet = location.pathname.startsWith('/library/') || (location.pathname === '/live' && !pins.includes(LIVE_PIN));
+  const tab = (to: string, label: string, icon: ReactNode, end?: boolean) => (
+    <NavLink key={to} to={to} end={end} className="tab focusable">{icon}<span>{label}</span></NavLink>
+  );
   return (
     <nav className="tabbar" aria-label="Main">
-      {tabs.map((t) => (
-        <NavLink key={t.to} to={t.to} end={t.end} className="tab focusable">
-          {t.icon}
-          <span>{t.label}</span>
-        </NavLink>
-      ))}
+      {tab('/', 'Home', <IconHome />, true)}
+      {tab('/search', 'Search', <IconSearch />)}
+      <Menu
+        heading="Libraries"
+        className="libs"
+        placement="top"
+        items={libraryMenuItems(libs, liveOn, pins, toggle, more)}
+        button={({ props, open }) => (
+          <button type="button" className={`tab focusable ${inSheet || open ? 'active' : ''}`} {...props}>
+            <IconLibraries />
+            <span>Libraries</span>
+          </button>
+        )}
+      />
+      {liveOn && pins.includes(LIVE_PIN) && tab('/live', 'Live TV', <IconRadio />)}
+      <AccountMenu tab />
     </nav>
   );
 }

@@ -19,6 +19,26 @@ function json(body: unknown, status = 200): Response {
 const empty = () => new Response(null, { status: 204 });
 const notFound = (what: string) => json({ error: { code: 'not_found', message: `${what} not found` } }, 404);
 
+// `?mocklibs=30` (remembered for the tab) pads the library list so the navigation can be tried with many.
+const mockKinds = ['movies', 'shows', 'anime', 'music', 'photos', 'books'] as const;
+const mockWords = ['Action', 'Family', 'Classics', 'Documentary', 'Kids', 'Foreign', 'Comedy', 'Horror', 'Concerts', 'Archive'];
+function mockLibraries() {
+  let n = 0;
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('mocklibs');
+    if (fromUrl) window.sessionStorage.setItem('tachyon.mocklibs', fromUrl);
+    n = Math.min(60, Number(window.sessionStorage.getItem('tachyon.mocklibs')) || 0);
+  } catch { /* no storage */ }
+  const base = db.LIBRARIES.filter((l) => l.kind !== 'live');
+  if (n <= base.length) return db.LIBRARIES;
+  const extra = Array.from({ length: n - base.length }, (_, i) => {
+    const kind = mockKinds[i % mockKinds.length];
+    const count = 40 + ((i * 7919) % 9000);
+    return { id: `mock-lib-${i}`, name: `${mockWords[i % mockWords.length]} ${kind === 'movies' ? 'movies' : kind === 'shows' ? 'shows' : kind} ${Math.floor(i / mockWords.length) + 1}`, kind, count, countLabel: count.toLocaleString('en-US') };
+  });
+  return [...base, ...extra, ...db.LIBRARIES.filter((l) => l.kind === 'live')];
+}
+
 const wait = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, ms);
@@ -98,14 +118,15 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     h.rows.splice(1, 0, ...homeRows());
     return json(h);
   }
-  if (method === 'GET' && path === '/libraries') return json(db.LIBRARIES);
+  if (method === 'GET' && path === '/libraries') return json(mockLibraries());
   if (method === 'GET' && path === '/status') return json(db.STATUS);
   if (method === 'GET' && path === '/search') return json({ items: db.search(q.get('q') ?? '') });
 
   if (method === 'GET' && (m = /^\/libraries\/([^/]+)\/titles$/.exec(path))) {
-    if (!db.LIBRARIES.some((l) => l.id === m![1])) return notFound('Library');
+    const libId = m[1].startsWith('mock-lib-') ? db.LIBRARIES.find((l) => l.kind === mockKinds[Number(m![1].split('-')[2]) % mockKinds.length])?.id ?? m[1] : m[1];
+    if (!db.LIBRARIES.some((l) => l.id === libId)) return notFound('Library');
     const limit = Math.min(200, Math.max(1, Number(q.get('limit')) || 60));
-    return json(db.titles(m[1], q.get('filter') || 'all', q.get('sort') || 'added', limit, q.get('cursor')));
+    return json(db.titles(libId, q.get('filter') || 'all', q.get('sort') || 'added', limit, q.get('cursor')));
   }
   if (method === 'GET' && (m = /^\/titles\/([^/]+)\/children$/.exec(path))) {
     const season = db.parseSeason(m[1]);

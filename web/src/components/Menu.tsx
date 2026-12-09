@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { IconPin } from './Icons';
 
 export interface MenuItem {
   key: string;
@@ -12,6 +13,12 @@ export interface MenuItem {
   disabled?: boolean;
   /** A command rather than a choice: no radio dot, even in a radio menu. */
   action?: boolean;
+  /** A small icon before the label. */
+  icon?: ReactNode;
+  /** A group heading: not focusable, no action. */
+  section?: boolean;
+  /** A pin toggle after the row; toggling keeps the menu open. */
+  pin?: { pinned: boolean; label: string; onToggle: () => void };
 }
 
 interface Props {
@@ -108,25 +115,38 @@ export function Menu({ button, items, heading, placement = 'bottom', align = 'en
       {open && pos && createPortal(
         <div id={id} ref={list} className={`menu-pop menu-${placement} menu-${align} ${className ? `${className}-pop` : ''}`} style={pos} role="menu" aria-label={heading} data-focus-trap>
           {heading && <div className="menu-heading" aria-hidden="true">{heading}</div>}
-          {items.map((it) => (
-            <button
-              key={it.key}
-              type="button"
-              role={radio && !it.action ? 'menuitemradio' : 'menuitem'}
-              aria-checked={radio && !it.action ? !!it.selected : undefined}
-              disabled={it.disabled}
-              className={`menu-item focusable ${it.selected ? 'is-selected' : ''}`}
-              onClick={() => {
-                close(true);
-                if (it.href) navigate(it.href);
-                it.onSelect?.();
-              }}
-            >
-              <span className="menu-label">{it.label}</span>
-              {it.hint && <span className="menu-hint">{it.hint}</span>}
-              {radio && !it.action && <span className="menu-dot" aria-hidden="true" />}
-            </button>
-          ))}
+          {items.map((it) => {
+            if (it.section) return <div key={it.key} className="menu-section" role="presentation">{it.label}</div>;
+            const row = (
+              <button
+                key={it.pin ? undefined : it.key}
+                type="button"
+                role={radio && !it.action ? 'menuitemradio' : 'menuitem'}
+                aria-checked={radio && !it.action ? !!it.selected : undefined}
+                disabled={it.disabled}
+                className={`menu-item focusable ${it.selected ? 'is-selected' : ''}`}
+                onClick={() => {
+                  close(true);
+                  if (it.href) navigate(it.href);
+                  it.onSelect?.();
+                }}
+              >
+                {it.icon && <span className="menu-icon" aria-hidden="true">{it.icon}</span>}
+                <span className="menu-label">{it.label}</span>
+                {it.hint && <span className="menu-hint">{it.hint}</span>}
+                {radio && !it.action && <span className="menu-dot" aria-hidden="true" />}
+              </button>
+            );
+            if (!it.pin) return row;
+            return (
+              <div key={it.key} className="menu-row">
+                {row}
+                <button type="button" role="menuitemcheckbox" aria-checked={it.pin.pinned} aria-label={it.pin.label} className={`menu-pin focusable ${it.pin.pinned ? 'is-pinned' : ''}`} onClick={it.pin.onToggle}>
+                  <IconPin size={16} filled={it.pin.pinned} />
+                </button>
+              </div>
+            );
+          })}
           {footer}
         </div>,
         document.body,

@@ -89,15 +89,34 @@ impl IntoResponse for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
+        if let Some(mapped) = client_db_error(&e) {
+            tracing::warn!("database refused the request: {e}");
+            return mapped;
+        }
         tracing::error!("database: {e}");
         Self::internal("database error")
     }
+}
+
+/// Database errors that come from what the client sent (a NUL in a search, a number out of
+/// range, a reference to nothing) or from a lost race, answered as such instead of a 500.
+fn client_db_error(e: &sqlx::Error) -> Option<ApiError> {
+    let code = e.as_database_error()?.code()?;
+    Some(match code.as_ref() {
+        "22021" | "22P05" => ApiError::bad_request("text can't contain a NUL character"),
+        "22P02" | "22003" | "22008" | "22007" | "2201W" | "2201X" | "22001" => ApiError::bad_request("a value in the request is out of range or malformed"),
+        "23505" => ApiError::conflict("that already exists"),
+        "23503" => ApiError::bad_request("the request refers to something that doesn't exist"),
+        "40P01" | "40001" => ApiError::unavailable("the server was busy with the same rows; try again"),
+        _ => return None,
+    })
 }
 
 impl From<tachyon_catalog::Error> for ApiError {
     fn from(e: tachyon_catalog::Error) -> Self {
         match e {
             tachyon_catalog::Error::NotFound(what) => Self::not_found(what),
+            tachyon_catalog::Error::Db(e) => e.into(),
             other => {
                 tracing::error!("catalog: {other}");
                 Self::internal("catalog error")

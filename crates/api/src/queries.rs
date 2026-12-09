@@ -879,7 +879,23 @@ impl Q<'_> {
                             Err(e) => tracing::warn!(file = file.file_id, "storing probe failed: {e}"),
                         }
                     }
-                    Err(e) => tracing::warn!(path = %file.path, "probe failed: {e}"),
+                    Err(e) => {
+                        tracing::warn!(path = %file.path, "probe failed: {e}");
+                        // The source no longer has this file (a debrid copy that was removed or
+                        // moved): stop offering it, and play another copy if there is one.
+                        let msg = e.to_string();
+                        if msg.contains("404") || msg.contains("not found") {
+                            sqlx::query("UPDATE files SET state = 'missing' WHERE id = $1").bind(file.file_id).execute(self.pool).await?;
+                            tracing::warn!(source = %file.source, path = %file.path, "file is gone from its source; marked missing");
+                            if versions.len() > 1 {
+                                return Box::pin(self.play_session(target, profile, token, session_id, req)).await;
+                            }
+                            return Err(ApiError::not_found(&format!(
+                                "This file is no longer on {}. The next scan of that source will pick up where it went.",
+                                file.source
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -970,6 +986,7 @@ impl Q<'_> {
         // Describe the file to the decision engine
         let info = media_info(container_name.as_deref().unwrap_or(&ext), duration, &streams);
         let request = req.unwrap_or_default();
+        let client_containers: Option<Vec<String>> = request.profile.as_ref().map(|p| p.containers.clone());
         let started = pb
             .start(tachyon_playback::StartRequest { id: session_id.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms })
             .await;
@@ -978,6 +995,12 @@ impl Q<'_> {
             Err(tachyon_playback::StartError::Busy(n)) => return Err(ApiError::unavailable(&format!("{n} transcodes are already running; try again shortly"))),
             Err(e) => {
                 tracing::warn!("playback session: {e}");
+                // Sending the file as it is only helps a client that can open it.
+                if let Some(cs) = client_containers.as_ref() {
+                    if !cs.iter().any(|c| c == container) {
+                        return Err(ApiError::unavailable(&format!("This file can't be played here: the server couldn't prepare a stream ({e}) and this device can't open {container} files directly.")));
+                    }
+                }
                 out.reasons.push(format!("could not prepare a stream ({e}), so the file is sent as it is"));
                 return Ok(out);
             }

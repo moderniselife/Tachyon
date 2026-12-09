@@ -276,6 +276,9 @@ async fn browse_play_and_resume() {
     assert!(p["next"].is_null());
     let hits = t.get("/search?q=matrx").await;
     assert_eq!(hits["items"][0]["title"], "The Matrix");
+    // What a client types is a client error, never a 500: a NUL in a search, a playlist with one.
+    let (s, _) = t.call("GET", "/search?q=%00", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     let st = t.get("/status").await;
     assert_eq!(st["totalFiles"], 7);
     assert_eq!(st["sources"][0]["name"], "webdav");

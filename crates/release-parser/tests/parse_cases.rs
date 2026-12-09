@@ -135,6 +135,13 @@ fn cases() -> Vec<Case> {
         movie("Movies/Dune (2021) {tmdb-438631}/Dune.2021.2160p.mkv", "Dune", 2021),
         ep("Shows/Doctor Who (2005)/Season 1/Doctor.Who.2005.S01E01.Rose.mkv", "Doctor Who", 1, &[1]),
         c("realdebrid/__all__/24 (2001) S01-S09 (1080p BluRay x265 10bit Mixed Silence)/06 - Prop Department Part 1 Weapons.mkv", Extra, "06 - Prop Department Part 1 Weapons"),
+        // Percent-encoded debrid names; bonus files in a folder named after one of its episodes.
+        ep("__all__/Scrubs%20S01E02%20My%20Mentor%20%20%5B1080p%20x265%2010bit%20Joy%5D.mkv/Scrubs S01E01 My First Day [1080p x265 10bit Joy].mkv", "Scrubs", 1, &[1]),
+        c("__all__/Scrubs%20S01E02%20My%20Mentor%20%20%5B1080p%20x265%2010bit%20Joy%5D.mkv/Outtakes Reel [1080p x265 10bit Joy].mkv", Extra, "Scrubs"),
+        ep("__all__/House%20%282004%29%20-%20S06E13%20-%205%20to%209%20%281080p%20BluRay%20SVT-AV1%20OPUS%205.1%20Panda%29.mkv/House (2004) - S01E01 - Pilot (1080p BluRay SVT-AV1 OPUS 5.1 Panda).mkv", "House", 1, &[1]),
+        movie("movies/100% Wolf (2020)/100% Wolf 2020 1080p.mkv", "100% Wolf", 2020),
+        // A "<Show> S00" folder of specials whose files lead with the special's own name.
+        ep("misc/anime/pokemon S00/Movie 14 (White) - Victini And Zekrom S00E29 [BluRay].mkv", "pokemon", 0, &[29]),
         ep("tvs/The Office (US)/Uncategorized/The.Office.Superfan.Extended.Cut.720p.10bit.WEBRip.x265-budgetbits/The.Office.Extended.Cut.S01.720p.10bit.WEBRip.x265-budgetbits/The.Office.Extended.Cut.S01E01.Pilot.720p.10bit.WEBRip.x265-budgetbits.mkv", "The Office (US)", 1, &[1]),
         // ---------------- scene TV ----------------
         ep("shows/The Office (US)/Season 02/The.Office.US.S02E05.720p.WEB-DL.DD5.1.H.264-NTb.mkv", "The Office (US)", 2, &[5])

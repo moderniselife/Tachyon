@@ -71,9 +71,12 @@ struct Info {
 /// Never panics; unrecognisable input yields a mostly empty `Release`.
 pub fn parse(path: &str) -> Release {
     let norm = path.replace('\\', "/");
-    let segs: Vec<&str> = norm
-        .split('/')
-        .map(str::trim)
+    // Some debrid services keep a torrent's name percent-encoded ("Scrubs%20S01E02%20My%20Mentor"):
+    // read those names as the words they encode.
+    let decoded: Vec<String> = norm.split('/').map(decode_percent_name).collect();
+    let segs: Vec<&str> = decoded
+        .iter()
+        .map(|s| s.trim())
         .filter(|s| !s.is_empty() && *s != ".")
         .collect();
     let Some((file, folders)) = segs.split_last() else {
@@ -149,6 +152,26 @@ pub fn parse(path: &str) -> Release {
         }
     }
 
+    // An episode whose file name leads with something other than the show, in a "<Show> Sxx" folder
+    // for the same season: "pokemon S00/Movie 14 (White) - Victini And Zekrom S00E29" is Pokémon's
+    // special 29 called "Movie 14 (White)…", not a show called "Movie 14".
+    if f.has_episode_marker && f.season.is_some() {
+        if let Some(d) = ds.first().filter(|d| !d.title.is_empty() && d.season == f.season && d.episodes.is_empty() && !d.multi_season) {
+            let (dn, fname) = (normalize_title(&d.title), normalize_title(&f.title));
+            // Only when the file's leading words aren't the show at all (not the same name, nor a
+            // longer or shorter spelling of it, which the rules above already settle).
+            if !fname.is_empty() && !fname.starts_with(&dn) && !dn.starts_with(&fname) {
+                if episode_title.is_none() && !f.title.is_empty() {
+                    episode_title = Some(f.title.clone());
+                }
+                title = d.title.clone();
+                if d.year.is_some() {
+                    year = d.year;
+                }
+            }
+        }
+    }
+
     // A film in a Plex-style "Title (Year)" folder: the folder is the curated name, the file name
     // is whatever the release group called it ("090.Full.Metal.Jacket…", "00003.m2ts",
     // "A.vif.2015.Burnt…" for Burnt). Trust the folder unless the file is clearly an episode.
@@ -215,7 +238,9 @@ pub fn parse(path: &str) -> Release {
         || r.special;
     // A file with no episode marker inside a multi-season pack ("24 (2001) S01-S09/06 - Prop
     // Department.mkv") is the pack's bonus material, not a film of the show's name.
-    let in_tv_pack = ds.iter().any(|d| d.multi_season);
+    // The same for a release folder named after one of its episodes ("Scrubs S01E02 My Mentor/…"
+    // holding the whole season plus "Outtakes Reel.mkv").
+    let in_tv_pack = ds.iter().any(|d| d.multi_season || !d.episodes.is_empty());
     let bonus_in_pack = in_tv_pack && !f.has_episode_marker && f.season.is_none() && f.absolute.is_none() && f.air_date.is_none() && !f.special && f.episodes.is_empty();
     let extra = f.extra_sample
         || (f.extra_tail && !f.has_episode_marker)
@@ -1188,4 +1213,29 @@ fn clean_title(raw: &str) -> String {
         res.push('.');
     }
     res
+}
+
+/// A path segment that is percent-encoded as a whole ("Scrubs%20S01E02%20My%20Mentor"), decoded;
+/// anything else as it is. A name with real spaces, or a lone "%" (as in "100% Wolf"), is left alone.
+fn decode_percent_name(seg: &str) -> String {
+    let b = seg.as_bytes();
+    let escapes = (0..b.len().saturating_sub(2)).filter(|&i| b[i] == b'%' && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()).count();
+    if escapes == 0 || seg.contains(' ') || !seg.contains("%20") && escapes < 2 {
+        return seg.to_string();
+    }
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
+            let h = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|x| u8::from_str_radix(x, 16).ok());
+            if let Some(v) = h {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| seg.to_string())
 }

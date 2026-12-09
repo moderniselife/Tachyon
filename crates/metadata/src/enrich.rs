@@ -312,14 +312,15 @@ impl Enricher {
         counts(&self.pool).await
     }
 
-    /// Titles still to enrich, newest first, skipping `exclude`.
+    /// Titles still to enrich, skipping `exclude`: ones with no poster first (they look broken),
+    /// then ones Plex didn't already describe, newest first within each.
     pub async fn pending(&self, limit: i64, exclude: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT id FROM titles
              WHERE kind IN ('movie', 'show') AND id <> ALL($2)
                AND (NOT (metadata ? 'enrichedAt')
                     OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2))
-             ORDER BY added_at DESC, id DESC LIMIT $1",
+             ORDER BY (metadata ? 'poster'), (metadata ? 'plexKey'), added_at DESC, id DESC LIMIT $1",
         )
         .bind(limit)
         .bind(exclude)
@@ -703,8 +704,10 @@ impl Enricher {
             None => Some(d.id),
         };
         let air = d.date().map(str::to_owned);
-        // A name with no letters at all (a disc's 00000.m2ts, a bare number) is not a name: TMDB's
-        // replaces it. Titles that read like names keep the one they were filed under.
+        // TMDB's title replaces a filed name that isn't really a name: no letters at all (a disc's
+        // 00000.m2ts), all one case ("1 happy family usa" from 1.happy.family.usa), or the same
+        // words with worse punctuation ("1 Happy Family USA" for "#1 Happy Family USA"). A name
+        // that reads like a name of its own keeps the one it was filed under.
         let fixed_name = local.title.clone().or_else(|| Some(d.display_name().to_owned())).filter(|n| n.chars().any(char::is_alphabetic));
         locks::strip_locked(&mut set, locked);
         locks::strip_locked(&mut fill, locked);
@@ -716,8 +719,14 @@ impl Enricher {
                  overview = CASE WHEN 'overview' = ANY(locked_fields) THEN overview ELSE COALESCE(NULLIF(overview, ''), NULLIF($5, '')) END,
                  air_date = COALESCE(air_date, $6::date),
                  metadata = ($7::jsonb || metadata) || $8::jsonb,
-                 name = CASE WHEN $9::text IS NOT NULL AND name !~ '[[:alpha:]]' AND NOT ('title' = ANY(locked_fields)) THEN $9 ELSE name END,
-                 sort_name = CASE WHEN $9::text IS NOT NULL AND name !~ '[[:alpha:]]' AND NOT ('title' = ANY(locked_fields)) AND NOT ('sortTitle' = ANY(locked_fields)) THEN $10 ELSE sort_name END,
+                 name = CASE WHEN $9::text IS NOT NULL AND NOT ('title' = ANY(locked_fields)) AND (
+                     name !~ '[[:alpha:]]'
+                     OR name = lower(name) OR name = upper(name)
+                     OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))) THEN $9 ELSE name END,
+                 sort_name = CASE WHEN $9::text IS NOT NULL AND NOT ('title' = ANY(locked_fields)) AND (
+                     name !~ '[[:alpha:]]'
+                     OR name = lower(name) OR name = upper(name)
+                     OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))) AND NOT ('sortTitle' = ANY(locked_fields)) THEN $10 ELSE sort_name END,
                  updated_at = now()
              WHERE id = $1",
         )

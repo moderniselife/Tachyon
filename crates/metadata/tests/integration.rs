@@ -1010,5 +1010,13 @@ async fn a_name_without_letters_takes_the_tmdb_title() {
     assert!(matches!(e.enrich_title(disc.0).await.unwrap(), Outcome::Matched { .. }));
     let t = c.title(disc).await.unwrap().unwrap();
     assert_eq!(t.name, "The Matrix");
+    // All one case, from a dotted file name: TMDB's casing wins too.
+    let lower = c.upsert_movie(&NewTitle { name: "the matrix".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await;
+    if let Ok(lower) = lower {
+        sqlx::query("UPDATE titles SET tmdb_id = NULL WHERE id = $1").bind(disc.0).execute(c.pool()).await.unwrap();
+        sqlx::query("UPDATE titles SET tmdb_id = 603 WHERE id = $1").bind(lower.0).execute(c.pool()).await.unwrap();
+        assert!(matches!(e.enrich_title(lower.0).await.unwrap(), Outcome::Matched { .. }));
+        assert_eq!(c.title(lower).await.unwrap().unwrap().name, "The Matrix");
+    }
     db.finish().await;
 }

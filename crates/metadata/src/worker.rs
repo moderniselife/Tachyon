@@ -50,16 +50,21 @@ pub struct WorkerConfig {
 
 impl Default for WorkerConfig {
     fn default() -> Self {
-        Self { batch: 5, busy_pause: Duration::from_secs(2), idle_pause: Duration::from_secs(300) }
+        Self { batch: 24, busy_pause: Duration::from_millis(250), idle_pause: Duration::from_secs(300) }
     }
 }
 
 /// One round: enrich up to `batch` pending titles. Returns how many were attempted.
 /// Titles that fail are added to `failed` so the next round moves on to others.
 pub async fn run_once(e: &Enricher, batch: i64, failed: &mut Vec<i64>) -> Result<usize, sqlx::Error> {
+    use futures::StreamExt;
     let ids = e.pending(batch, failed).await?;
-    for &id in &ids {
-        match e.enrich_title(id).await {
+    // A few at a time: most of each one is waiting on TMDB and art downloads, and the TMDB client
+    // keeps the shared request rate within its limit.
+    let results: Vec<(i64, Result<Outcome, crate::enrich::EnrichError>)> =
+        futures::stream::iter(ids.iter().copied()).map(|id| async move { (id, e.enrich_title(id).await) }).buffer_unordered(CONCURRENCY).collect().await;
+    for (id, r) in results {
+        match r {
             Ok(Outcome::Matched { tmdb_id }) => tracing::debug!("enriched title {id} (tmdb {tmdb_id})"),
             Ok(_) => tracing::debug!("no tmdb match for title {id}"),
             Err(err) => {
@@ -70,6 +75,9 @@ pub async fn run_once(e: &Enricher, batch: i64, failed: &mut Vec<i64>) -> Result
     }
     Ok(ids.len())
 }
+
+/// Titles enriched at once.
+const CONCURRENCY: usize = 6;
 
 /// Run until the task is dropped.
 pub async fn run_forever(e: Enricher, pool: PgPool, progress: Arc<Progress>, cfg: WorkerConfig) {

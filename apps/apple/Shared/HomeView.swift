@@ -165,8 +165,6 @@ struct HeroView: View {
         ArtView(art: hero.card.art, title: "", shape: .backdrop, pixelWidth: Metrics.isTV ? 1920 : 1000)
             .containerRelativeFrame(.vertical) { h, _ in h * (Metrics.isTV ? 0.78 : 0.68) }
             .frame(maxWidth: .infinity)
-            // The art fades out into the ambient wash below rather than ending on an edge.
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .overlay {
                 // Bottom-left scrim so the text always reads, fading into the night canvas below.
                 ZStack {
@@ -174,6 +172,8 @@ struct HeroView: View {
                     LinearGradient(colors: [Palette.night.opacity(0.65), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.75, y: 0.5))
                 }
             }
+            // Art and scrim fade out together into the ambient wash below rather than ending on an edge.
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .overlay(alignment: .bottomLeading) { text }
             .ignoresSafeArea(edges: .top)
             .padding(.bottom, -Metrics.pick(48, tv: 72))

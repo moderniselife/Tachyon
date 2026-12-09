@@ -66,6 +66,10 @@ pub struct Indexer {
     /// Builds put back because the source answered 429.
     throttled: AtomicU64,
     started: Instant,
+    /// (local source, path prefix) pairs that are really a remote mount (a `path_map` sends the
+    /// folder to an HTTP source). Background builds there would read the remote through the
+    /// mount (an rclone FUSE cache, say) with no rate limit, so only playback builds run.
+    remote_mounts: Mutex<Vec<(String, String)>>,
 }
 
 #[derive(serde::Serialize)]
@@ -91,11 +95,24 @@ impl Indexer {
             failures: AtomicU64::new(0),
             throttled: AtomicU64::new(0),
             started: Instant::now(),
+            remote_mounts: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Local folders that are remote mounts: background builds skip them (see `remote_mounts`).
+    pub fn set_remote_mounts(&self, mounts: Vec<(String, String)>) {
+        *self.remote_mounts.lock().unwrap() = mounts;
+    }
+
+    fn on_remote_mount(&self, source: &str, path: &str) -> bool {
+        self.remote_mounts.lock().unwrap().iter().any(|(s, p)| s == source && (path == p || path.starts_with(&format!("{p}/"))))
     }
 
     /// Queue a file. A higher priority replaces a queued lower one.
     pub fn push(&self, prio: Priority, file: i64, source: &str, path: &str) {
+        if prio < Priority::NextUp && self.on_remote_mount(source, path) {
+            return;
+        }
         let mut q = self.q.lock().unwrap();
         if q.running.contains(&file) || q.failed.get(&file).is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)) {
             return;

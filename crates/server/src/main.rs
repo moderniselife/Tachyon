@@ -1432,6 +1432,7 @@ async fn main() -> anyhow::Result<()> {
                 let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers").await.and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(cfg.index_workers);
                 let reconcile_hours = tachyon_api::admin::saved_setting(&catalog, "reconcile_hours").await.and_then(|v| v.as_f64()).unwrap_or(cfg.reconcile_hours);
                 let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), index_workers);
+                indexer.set_remote_mounts(remote_mounts(&cfg.sources, &cfg.path_map));
                 if index_workers > 0 {
                     indexer.start();
                 }
@@ -1549,6 +1550,21 @@ mod cold_start_it;
 #[cfg(test)]
 mod worker_it;
 
+/// Folders of local sources that a `path_map` sends to another source: remote storage mounted
+/// locally (SchroDrive's rclone mounts). As (local source name, path relative to its root).
+fn remote_mounts(sources: &[SourceConfig], map: &[events::PathMap]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for s in sources.iter().filter(|s| matches!(s.kind, tachyon_source::SourceKind::Local)) {
+        let Some(root) = s.root.as_ref().map(|r| r.to_string_lossy().trim_end_matches('/').to_string()) else { continue };
+        for m in map.iter().filter(|m| m.source != s.name) {
+            if let Some(rel) = m.prefix.trim_end_matches('/').strip_prefix(&format!("{root}/")) {
+                out.push((s.name.clone(), rel.to_string()));
+            }
+        }
+    }
+    out
+}
+
 /// If the async runtime stops running tasks (every worker thread blocked, as a lock taken twice
 /// once did), nothing inside it can notice. A plain thread asks the runtime to run a tiny task
 /// every 15 s; after three unanswered asks in a row it logs and exits, so Docker's restart
@@ -1579,6 +1595,17 @@ fn spawn_watchdog(rt: tokio::runtime::Handle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_mounts_are_the_mapped_folders_of_local_sources() {
+        let local: SourceConfig = toml::from_str("name = \"mounts\"\nkind = \"local\"\nroot = \"/srv/drive/\"").unwrap();
+        let http: SourceConfig = toml::from_str("name = \"dav\"\nkind = \"http\"\nbase_url = \"https://x\"").unwrap();
+        let map = vec![
+            events::PathMap { prefix: "/srv/drive/webdav/1/".into(), source: "dav".into() },
+            events::PathMap { prefix: "/elsewhere/x".into(), source: "dav".into() },
+        ];
+        assert_eq!(remote_mounts(&[local, http], &map), vec![("mounts".to_string(), "webdav/1".to_string())]);
+    }
+
     use super::*;
 
     #[test]

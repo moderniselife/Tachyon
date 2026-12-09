@@ -148,20 +148,23 @@ impl Health {
         g.probing = false;
     }
 
-    /// A network error or 5xx.
-    pub fn failure(&self) {
+    /// A network error or 5xx. True when this one opened the circuit.
+    pub fn failure(&self) -> bool {
         self.failure_at(Instant::now())
     }
 
-    fn failure_at(&self, now: Instant) {
+    fn failure_at(&self, now: Instant) -> bool {
         let mut g = self.inner.lock().unwrap();
         Self::push(&mut g, false);
         g.failures += 1;
         g.consecutive += 1;
         if g.probing || g.consecutive >= TRIP {
+            let opened = g.open_until.is_none_or(|u| u <= now);
             g.open_until = Some(now + OPEN_FOR);
             g.probing = false;
+            return opened;
         }
+        false
     }
 
     /// 429 (or 503 with Retry-After): back off the whole source.

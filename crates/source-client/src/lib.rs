@@ -251,7 +251,9 @@ impl Source {
                     if status == 429 || (status == 503 && retry_after.is_some()) {
                         self.health.throttled(retry_after);
                     } else if status >= 500 {
-                        self.health.failure();
+                        if self.health.failure() {
+                            tracing::warn!(source = %self.cfg.name, "{} failing (it answered {status}); pausing it for a moment", self.cfg.name);
+                        }
                     } else {
                         self.health.neutral();
                         return Err(last);
@@ -262,7 +264,9 @@ impl Source {
                     }
                 }
                 Err(e) => {
-                    self.health.failure();
+                    if self.health.failure() {
+                        tracing::warn!(source = %self.cfg.name, "{} failing ({e}); pausing it for a moment", self.cfg.name);
+                    }
                     last = SourceError::Request(url.clone(), e.to_string());
                     drop(permit);
                     if attempt < ATTEMPTS {

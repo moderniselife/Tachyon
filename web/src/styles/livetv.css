@@ -129,6 +129,12 @@ a.chip { display: inline-flex; align-items: center; }
 .nw-mark { display: inline-flex; align-items: center; justify-content: center; min-width: 0; }
 .nw-mark img { display: block; height: 100%; max-width: 100%; object-fit: contain; }
 .nw-mark b { font-family: var(--font-head); font-weight: 650; }
+/* a network without a logo: its initial on the network colour, sized to the mark's box */
+.nw-mark .nw-initial { display: inline-flex; align-items: center; justify-content: center; height: 100%; min-height: 1.4em; aspect-ratio: 1; border-radius: 22%; background: color-mix(in srgb, var(--nw, var(--accent)) 70%, black); color: #fff; font-family: var(--font-head); font-weight: 700; font-size: 0.9em; line-height: 1; }
+.nw-tile-logo .nw-initial { height: 44px; font-size: 22px; }
+.nwp-logo .nw-initial { height: 64px; font-size: 32px; }
+.nwp-pill-logo .nw-initial { height: 18px; min-height: 18px; font-size: 11px; }
+.nw-shelf-logo .nw-initial { height: 28px; font-size: 14px; }
 .nw-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
 .nw-squares { display: none; }
 .nw-tile { position: relative; overflow: hidden; border-radius: var(--r-panel); padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; color: var(--text); }

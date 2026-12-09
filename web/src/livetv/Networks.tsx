@@ -15,11 +15,13 @@ function Pic({ src, className }: { src: string; className?: string }) {
   return bad ? null : <img src={src} alt="" loading="lazy" decoding="async" className={className} onError={() => setBad(true)} />;
 }
 
-/** A network's logo (its lead channel's, through the server) or its name when there is none. */
-export function NetworkMark({ network, className }: { network: Pick<NetworkSummary, 'name' | 'logo' | 'logoChannelId'>; className?: string }) {
+/** A network's logo (its lead channel's, through the server). Without one: its name where the
+ *  mark stands alone (`showName`), else its initial, since the name is printed beside it. */
+export function NetworkMark({ network, className, showName }: { network: Pick<NetworkSummary, 'name' | 'logo' | 'logoChannelId'>; className?: string; showName?: boolean }) {
+  const initial = network.name.trim().charAt(0).toUpperCase() || '·';
   return (
     <span className={`nw-mark ${className ?? ''}`}>
-      <ChannelLogo channel={{ id: network.logoChannelId ?? '', logo: network.logoChannelId ? network.logo : null }} fallback={<b>{network.name}</b>} />
+      <ChannelLogo channel={{ id: network.logoChannelId ?? '', logo: network.logoChannelId ? network.logo : null }} fallback={showName ? <b>{network.name}</b> : <span className="nw-initial" aria-hidden="true">{initial}</span>} />
     </span>
   );
 }
@@ -68,7 +70,7 @@ export function NetworkTile({ network }: { network: NetworkSummary }) {
 export function NetworkSquare({ network }: { network: NetworkSummary }) {
   return (
     <Link to={`/live/network/${encodeURIComponent(network.id)}`} className="nw-square glass-thin focusable" style={{ '--nw': networkColour(network.colour) } as CSSProperties} aria-label={network.name}>
-      <NetworkMark network={network} />
+      <NetworkMark network={network} showName />
     </Link>
   );
 }

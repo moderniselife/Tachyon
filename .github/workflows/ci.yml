@@ -259,9 +259,16 @@ jobs:
           Export-Certificate -Cert $cert -FilePath "$env:GITHUB_WORKSPACE\xbox-out\Tachyon-test.cer" | Out-Null
       - name: Restore
         run: msbuild Tachyon.Xbox.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+      - name: Pick the newest installed Windows SDK
+        # The runner image's SDKs change over time; build against whichever UAP platform it has.
+        run: |
+          $sdk = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Platforms\UAP" -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+          Write-Host "Windows SDK: $sdk"
+          "WINSDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build the package (x64, Release, no bundle)
         run: >-
           msbuild Tachyon.Xbox.csproj /m /p:Configuration=Release /p:Platform=x64
+          "/p:TargetPlatformVersion=$env:WINSDK"
           /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly
           /p:AppxPackageSigningEnabled=true
           "/p:PackageCertificateKeyFile=$env:RUNNER_TEMP\tachyon-test.pfx"

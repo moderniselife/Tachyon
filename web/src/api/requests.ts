@@ -19,6 +19,38 @@ export interface RequestHit {
   titleId: string | null;
 }
 
+export interface EpisodeRef {
+  season: number;
+  episode: number;
+}
+
+export interface MissingEpisode {
+  episode: number;
+  name: string | null;
+  airDate: string | null;
+  still: string | null;
+}
+
+export interface MissingSeason {
+  number: number;
+  name: string | null;
+  airDate: string | null;
+  /** Aired episodes. */
+  episodeCount: number;
+  haveCount: number;
+  wholeSeasonMissing: boolean;
+  missing: MissingEpisode[];
+}
+
+/** `GET /titles/{id}/missing`: what TMDB says has aired against what the library has. */
+export interface MissingReport {
+  tmdbId: number;
+  seasons: MissingSeason[];
+  upcoming: { season: number; episode: number; name: string | null; airDate: string } | null;
+  /** Open requests for the show: `all` means the whole show. */
+  requested: { all: boolean; seasons: number[]; episodes: EpisodeRef[] };
+}
+
 export interface MediaRequest {
   id: string;
   user: string;
@@ -27,7 +59,12 @@ export interface MediaRequest {
   title: string;
   year: number | null;
   poster: string | null;
+  /** Whole seasons asked for; with no `episodes` either, the whole show. */
   seasons: number[] | null;
+  /** Single episodes asked for. */
+  episodes?: EpisodeRef[] | null;
+  /** Parts that have arrived: `S2` for a season, `S2E3` for an episode. */
+  fulfilled?: string[];
   status: 'pending' | 'approved' | 'searching' | 'sent' | 'declined' | 'failed' | 'available';
   createdAt: string;
   titleId: string | null;
@@ -55,10 +92,20 @@ export const useRequestSearch = (q: string, enabled: boolean) =>
 export const useMyRequests = (scope: 'mine' | 'all' = 'mine') =>
   useQuery({ queryKey: rkeys.list(scope), queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope } : undefined, signal) });
 
+/** Missing seasons and episodes of a show in the library (off when `enabled` is false). */
+export const useMissing = (titleId: string | undefined, enabled: boolean) =>
+  useQuery({
+    queryKey: ['requests', 'missing', titleId ?? ''] as const,
+    queryFn: ({ signal }) => api.get<MissingReport>(`/titles/${titleId}/missing`, undefined, signal),
+    enabled: enabled && !!titleId,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
 export function useCreateRequest() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (b: { mediaType: 'movie' | 'tv'; tmdbId: number; seasons?: number[] }) => api.post<{ id: string; title: string; status: string }>('/requests', b),
+    mutationFn: (b: { mediaType: 'movie' | 'tv'; tmdbId: number; seasons?: number[]; episodes?: EpisodeRef[] }) => api.post<{ id: string; title: string; status: string }>('/requests', b),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests'] }),
   });
 }
@@ -80,3 +127,33 @@ export const statusLabel: Record<string, string> = {
   declined: 'Declined',
   failed: 'Not found yet',
 };
+
+/** Whether an open request already covers a season (and, given, one of its episodes). */
+export function isRequested(r: MissingReport['requested'], season: number, episode?: number): boolean {
+  return r.all || r.seasons.includes(season) || (episode != null && r.episodes.some((e) => e.season === season && e.episode === episode));
+}
+
+/** What "Request all" would ask for: whole seasons that have nothing here, single episodes of the rest. */
+export function missingParts(report: MissingReport, skip: (season: MissingSeason) => boolean = () => false): { seasons: number[]; episodes: EpisodeRef[] } {
+  const seasons: number[] = [];
+  const episodes: EpisodeRef[] = [];
+  for (const s of report.seasons) {
+    if (skip(s) || isRequested(report.requested, s.number)) continue;
+    if (s.wholeSeasonMissing) seasons.push(s.number);
+    else for (const e of s.missing) if (!isRequested(report.requested, s.number, e.episode)) episodes.push({ season: s.number, episode: e.episode });
+  }
+  return { seasons, episodes };
+}
+
+/** The parts of a request in words: "Seasons 2, 3 and episodes S1E4, S1E5", or "All seasons". */
+export function requestParts(r: Pick<MediaRequest, 'mediaType' | 'seasons' | 'episodes'>): string {
+  if (r.mediaType !== 'tv') return '';
+  const seasons = r.seasons ?? [];
+  const eps = r.episodes ?? [];
+  if (seasons.length === 0 && eps.length === 0) return 'All seasons';
+  const parts: string[] = [];
+  if (seasons.length) parts.push(`${seasons.length === 1 ? 'Season' : 'Seasons'} ${seasons.join(', ')}`);
+  if (eps.length) parts.push(`${eps.length === 1 ? 'episode' : 'episodes'} ${eps.map((e) => `S${e.season}E${e.episode}`).join(', ')}`);
+  const text = parts.join(' and ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

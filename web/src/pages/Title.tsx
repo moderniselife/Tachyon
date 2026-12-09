@@ -1,7 +1,9 @@
+import '../styles/missing.css';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
 import { mediaUrl } from '../api/client';
+import { useMissing, useRequestsStatus } from '../api/requests';
 import type { Art as ArtT, EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
 import { Art } from '../components/Art';
 import { useAmbient } from '../components/Ambient';
@@ -9,6 +11,7 @@ import { DownloadButton } from '../components/DownloadButton';
 import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
+import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary } from '../components/Missing';
 import { PlayLink } from '../components/PlayLink';
 import { RecapCard } from '../components/Recap';
 import { CastRow, CrewLine, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
@@ -144,6 +147,7 @@ export default function Title() {
   const [watched, setWatched] = useState<boolean | null>(null);
   const [pickedFile, setPickedFile] = useState<string | null>(null);
   const [trailer, setTrailer] = useState<Trailer | null>(null);
+  const [missingSeason, setMissingSeason] = useState<number | null>(null);
 
   // Default to the season holding the next-up episode.
   const defaultSeason = useMemo(() => {
@@ -152,10 +156,14 @@ export default function Title() {
     const idx = n != null ? seasons.findIndex((s, i) => seasonNumberOf(s, i) === n) : -1;
     return seasons[idx >= 0 ? idx : 0].id;
   }, [t, seasons]);
-  const activeSeason = seasonId ?? defaultSeason;
+  const activeSeason = missingSeason != null ? null : seasonId ?? defaultSeason;
   // A season page lists its own episodes; a show lists the chosen season's.
-  const episodesOf = t?.kind === 'season' ? id : t?.kind === 'show' ? activeSeason ?? (seasons.length === 0 ? id : undefined) : undefined;
+  const episodesOf = t?.kind === 'season' ? id : t?.kind === 'show' ? (missingSeason != null ? undefined : activeSeason ?? (seasons.length === 0 ? id : undefined)) : undefined;
   const eps = useChildren<EpisodeCard>(episodesOf);
+  // Aired episodes and seasons the library lacks (needs requests set up and a profile that can request).
+  const reqStatus = useRequestsStatus();
+  const missingQ = useMissing(id, t?.kind === 'show' && !!reqStatus.data?.enabled && !!reqStatus.data.canRequest);
+  const missing = missingQ.data;
 
   useEffect(() => {
     setShown(PAGE);
@@ -221,6 +229,21 @@ export default function Title() {
   const nextIdx = next ? epList.findIndex((e) => e.id === next.id) : -1;
   const start = startOverride ?? (nextIdx >= PAGE ? Math.max(0, nextIdx - 3) : 0);
   const windowed = epList.slice(start, start + shown);
+  // Seasons TMDB has aired episodes for that the library has no season of.
+  const haveNumbers = new Set(seasons.map((s, i) => seasonNumberOf(s, i)));
+  const absentSeasons = (t.kind === 'show' && missing ? missing.seasons.filter((s) => s.wholeSeasonMissing && !haveNumbers.has(s.number)) : []);
+  const shownMissing = absentSeasons.find((s) => s.number === missingSeason);
+  // The chosen season's missing aired episodes, slotted in order among the listed ones.
+  const activeIdx = seasons.findIndex((s) => s.id === activeSeason);
+  const activeNumber = t.kind === 'show' && activeIdx >= 0 ? seasonNumberOf(seasons[activeIdx], activeIdx) : null;
+  const gaps = missing && activeNumber != null ? missing.seasons.find((s) => s.number === activeNumber)?.missing ?? [] : [];
+  const lo = start === 0 ? -Infinity : windowed[0]?.episodeNumber ?? -Infinity;
+  const hi = start + shown >= epList.length ? Infinity : windowed[windowed.length - 1]?.episodeNumber ?? Infinity;
+  type Row = { n: number; ep?: EpisodeCard; gap?: (typeof gaps)[number] };
+  const rows: Row[] = [
+    ...windowed.map((e, i) => ({ n: e.episodeNumber ?? start + i + 1, ep: e })),
+    ...gaps.filter((g) => g.episode > lo && g.episode < hi).map((g) => ({ n: g.episode, gap: g })),
+  ].sort((a, b) => a.n - b.n);
 
   return (
     <div className="title-view">
@@ -297,22 +320,31 @@ export default function Title() {
           )}
         </div>
 
+        {t.kind === 'show' && missing && <MissingSummary report={missing} />}
+
         {(t.kind === 'episode' || (t.kind === 'show' && next)) && <RecapCard episodeId={t.kind === 'episode' ? t.id : next?.id} code={t.kind === 'episode' ? undefined : next?.code} />}
 
-        {seasons.length > 0 && (
+        {(seasons.length > 0 || absentSeasons.length > 0) && (
           <div className="seasons" role="group" aria-label="Season">
             <span className="seasons-label" aria-hidden="true">Season</span>
             <div className="season-pills">
               {seasons.map((s, i) => (
-                <button key={s.id} type="button" className={`pill focusable ${s.id === activeSeason ? 'is-on' : ''}`} aria-pressed={s.id === activeSeason} aria-label={s.title} onClick={() => setSeasonId(s.id)}>
+                <button key={s.id} type="button" className={`pill focusable ${s.id === activeSeason ? 'is-on' : ''}`} aria-pressed={s.id === activeSeason} aria-label={s.title} onClick={() => { setMissingSeason(null); setSeasonId(s.id); }}>
                   {seasonNumberOf(s, i)}
+                </button>
+              ))}
+              {absentSeasons.map((s) => (
+                <button key={`missing-${s.number}`} type="button" className={`pill is-missing focusable ${missingSeason === s.number ? 'is-on' : ''}`} aria-pressed={missingSeason === s.number} aria-label={`Season ${s.number}, not in your library`} onClick={() => setMissingSeason(s.number)}>
+                  {s.number}
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        {!isMovie && (
+        {shownMissing && missing && <MissingSeasonPanel report={missing} season={shownMissing} />}
+
+        {!isMovie && !shownMissing && (
           <div id="episodes" className="episodes">
             {eps.isLoading || (!eps.data && !eps.isError) ? (
               <EpisodeSkeletons />
@@ -326,7 +358,7 @@ export default function Title() {
                   </button>
                 )}
                 <ul className="eps">
-                  {windowed.map((e) => <EpisodeRow key={e.id} ep={e} current={e.id === next?.id} readyMs={status?.medianStartMs ?? 100} />)}
+                  {rows.map((r) => (r.ep ? <EpisodeRow key={r.ep.id} ep={r.ep} current={r.ep.id === next?.id} readyMs={status?.medianStartMs ?? 100} /> : <MissingEpisodeRow key={`gap-${r.n}`} report={missing!} season={activeNumber!} ep={r.gap!} />))}
                 </ul>
                 {epList.length > start + shown && (
                   <button type="button" className="btn focusable more-btn" onClick={() => setShown((n) => n + PAGE)}>

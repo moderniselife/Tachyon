@@ -29,6 +29,7 @@ pub mod trakt;
 mod opensubs;
 mod people;
 mod queries;
+mod missing;
 pub mod parental;
 pub use queries::probed_to_info;
 mod sysinfo;
@@ -248,6 +249,7 @@ where
         .merge(opensubs::router())
         .merge(downloads::router())
         .merge(people::router())
+        .merge(missing::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))

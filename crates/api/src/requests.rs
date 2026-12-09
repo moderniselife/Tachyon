@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::admin::AdminAuthed;
+use crate::missing::Ep;
 use crate::{ApiError, ApiState, Authed};
 
 const KEY: &str = "requests";
@@ -278,8 +279,18 @@ async fn native_search(state: &ApiState, a: &Authed, term: &str) -> Result<Json<
 struct NewRequest {
     media_type: String,
     tmdb_id: i64,
-    /// Season numbers for shows; omitted = every season.
+    /// Season numbers for shows; omitted (with no `episodes`) = every season.
     seasons: Option<Vec<i32>>,
+    /// Individual episodes of a show.
+    #[serde(default)]
+    episodes: Option<Vec<Ep>>,
+}
+
+/// The user's earlier request for this title, if it is still open: its seasons and episodes.
+async fn open_parts(pool: &PgPool, a: &Authed, media_type: &str, tmdb_id: i64) -> Result<Option<(Option<Vec<i32>>, Vec<Ep>)>, ApiError> {
+    let row: Option<(Option<Value>, Option<Value>, String)> =
+        sqlx::query_as("SELECT seasons, episodes, status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3").bind(media_type).bind(tmdb_id).bind(a.user).fetch_optional(pool).await?;
+    Ok(row.filter(|r| !matches!(r.2.as_str(), "available" | "declined")).map(|(s, e, _)| (s.and_then(|v| serde_json::from_value(v).ok()), e.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())))
 }
 
 async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewRequest>) -> Result<Json<Value>, ApiError> {
@@ -290,6 +301,12 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     if b.seasons.as_ref().is_some_and(|v| v.is_empty() || v.iter().any(|n| *n < 0)) {
         return Err(ApiError::bad_request("seasons must be a non-empty list of season numbers"));
     }
+    if b.episodes.as_ref().is_some_and(|v| v.is_empty() || v.iter().any(|e| e.season < 0 || e.episode < 1)) {
+        return Err(ApiError::bad_request("episodes must be a non-empty list of {season, episode}"));
+    }
+    if b.media_type == "movie" && (b.seasons.is_some() || b.episodes.is_some()) {
+        return Err(ApiError::bad_request("seasons and episodes are for shows"));
+    }
     if s.native() {
         return native_create(&state, &a, &s, b).await;
     }
@@ -299,20 +316,35 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     let date = details.get("releaseDate").or_else(|| details.get("firstAirDate")).and_then(Value::as_str).unwrap_or("");
     let year: Option<i32> = date.get(..4).and_then(|y| y.parse().ok());
     let poster = details.get("posterPath").and_then(Value::as_str).map(str::to_owned);
+    // Seerr requests whole seasons only: single episodes ask for their season.
+    let mut asked: Option<Vec<i32>> = b.seasons.clone();
+    if let Some(eps) = &b.episodes {
+        let mut v = asked.take().unwrap_or_default();
+        v.extend(eps.iter().map(|e| e.season));
+        v.sort_unstable();
+        v.dedup();
+        asked = Some(v);
+    }
     let mut body = json!({ "mediaType": b.media_type, "mediaId": b.tmdb_id });
     if b.media_type == "tv" {
-        body["seasons"] = match &b.seasons {
+        body["seasons"] = match &asked {
             Some(v) => json!(v),
             None => json!("all"),
         };
     }
+    let (m_seasons, m_episodes) = if b.media_type == "tv" {
+        let old = open_parts(state.catalog.pool(), &a, &b.media_type, b.tmdb_id).await?;
+        crate::missing::merge_parts(old, b.seasons.clone(), b.episodes.clone().unwrap_or_default())
+    } else {
+        (None, Vec::new())
+    };
     let r = seerr(&s, reqwest::Method::POST, "/request", &[], Some(body)).await?;
     let seerr_id = r.get("id").and_then(Value::as_i64);
     let row: (i64,) = sqlx::query_as(
-        "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, seerr_request_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, seerr_request_id, episodes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seerr_request_id = EXCLUDED.seerr_request_id,
-             seasons = EXCLUDED.seasons, status = 'pending', updated_at = now()
+             seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, status = 'pending', updated_at = now()
          RETURNING id",
     )
     .bind(a.user)
@@ -322,8 +354,9 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     .bind(&title)
     .bind(year)
     .bind(&poster)
-    .bind(b.seasons.as_ref().map(|v| json!(v)))
+    .bind(m_seasons.as_ref().map(|v| json!(v)))
     .bind(seerr_id)
+    .bind((!m_episodes.is_empty()).then(|| json!(m_episodes)))
     .fetch_one(state.catalog.pool())
     .await?;
     Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": "pending" })))
@@ -339,13 +372,22 @@ async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest
     let year: Option<i32> = d.date().and_then(|x| x.get(..4)).and_then(|y| y.parse().ok());
     let perms = crate::admin_queries::permissions_of(state.catalog.pool(), a.user).await?.unwrap_or_default();
     let status = if s.auto_approve || crate::admin::is_admin(&perms) { "approved" } else { "pending" };
+    let (m_seasons, m_episodes) = if b.media_type == "tv" {
+        let old = open_parts(state.catalog.pool(), a, &b.media_type, b.tmdb_id).await?;
+        crate::missing::merge_parts(old, b.seasons.clone(), b.episodes.clone().unwrap_or_default())
+    } else {
+        (None, Vec::new())
+    };
+    // A finished show request starts over when more is asked for; a finished movie stays done.
     let row: (i64, String) = sqlx::query_as(
-        "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, backend, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'native', $9)
-         ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seasons = EXCLUDED.seasons, backend = 'native',
-             status = CASE WHEN media_requests.status IN ('declined', 'failed') THEN EXCLUDED.status ELSE media_requests.status END,
-             attempts = CASE WHEN media_requests.status IN ('declined', 'failed') THEN 0 ELSE media_requests.attempts END,
-             next_try_at = NULL, updated_at = now()
+        "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, backend, status, episodes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'native', $9, $10)
+         ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, backend = 'native',
+             status = CASE WHEN media_requests.status IN ('declined', 'failed') OR (media_requests.status = 'available' AND EXCLUDED.media_type = 'tv') THEN EXCLUDED.status ELSE media_requests.status END,
+             attempts = CASE WHEN media_requests.status IN ('declined', 'failed') OR (media_requests.status = 'available' AND EXCLUDED.media_type = 'tv') THEN 0 ELSE media_requests.attempts END,
+             fulfilled = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') THEN '[]'::jsonb ELSE media_requests.fulfilled END,
+             detail = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') AND EXCLUDED.media_type = 'tv' THEN NULL ELSE media_requests.detail END,
+             next_try_at = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') THEN NULL ELSE media_requests.next_try_at END, updated_at = now()
          RETURNING id, status",
     )
     .bind(a.user)
@@ -355,8 +397,9 @@ async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest
     .bind(&title)
     .bind(year)
     .bind(&d.poster_path)
-    .bind(b.seasons.as_ref().map(|v| json!(v)))
+    .bind(m_seasons.as_ref().map(|v| json!(v)))
     .bind(status)
+    .bind((!m_episodes.is_empty()).then(|| json!(m_episodes)))
     .fetch_one(state.catalog.pool())
     .await?;
     Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": row.1 })))
@@ -378,6 +421,8 @@ struct Row {
     year: Option<i32>,
     poster_path: Option<String>,
     seasons: Option<Value>,
+    episodes: Option<Value>,
+    fulfilled: Value,
     seerr_request_id: Option<i64>,
     status: String,
     created_at: chrono::DateTime<chrono::Utc>,
@@ -402,6 +447,12 @@ fn request_status(v: &Value) -> Option<&'static str> {
     })
 }
 
+/// A request for a movie or a whole show (no particular seasons or episodes): the title being
+/// in the library is enough to call it done.
+fn whole(media_type: &str, seasons: &Option<Value>, episodes: &Option<Value>) -> bool {
+    media_type == "movie" || (seasons.is_none() && episodes.is_none())
+}
+
 async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let all = q.scope.as_deref() == Some("all");
@@ -412,7 +463,7 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
         }
     }
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail,
+        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail,
                 (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
          WHERE ($1 OR r.user_id = $2) ORDER BY r.created_at DESC LIMIT 200",
@@ -423,13 +474,13 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
     .await?;
     // Refresh statuses that can still change (best effort; Seerr being down keeps the last ones).
     let s = settings(pool).await?;
-    for r in rows.iter_mut().filter(|r| r.backend == "native" && r.title_id.is_some() && r.status != "available") {
+    for r in rows.iter_mut().filter(|r| r.backend == "native" && r.title_id.is_some() && r.status != "available" && whole(&r.media_type, &r.seasons, &r.episodes)) {
         r.status = "available".into();
         let _ = sqlx::query("UPDATE media_requests SET status = 'available', detail = NULL, updated_at = now() WHERE id = $1").bind(r.id).execute(pool).await;
     }
     if ready(&s, true) && !s.native() {
         for r in rows.iter_mut().filter(|r| r.backend == "seerr" && !matches!(r.status.as_str(), "available" | "declined")) {
-            if r.title_id.is_some() {
+            if r.title_id.is_some() && whole(&r.media_type, &r.seasons, &r.episodes) {
                 r.status = "available".into();
             } else if let Some(id) = r.seerr_request_id {
                 if let Ok(v) = seerr(&s, reqwest::Method::GET, &format!("/request/{id}"), &[], None).await {
@@ -448,7 +499,7 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
         .map(|r| {
             json!({
                 "id": r.id.to_string(), "user": r.user_name, "mediaType": r.media_type, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year,
-                "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "status": r.status,
+                "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "episodes": r.episodes, "fulfilled": r.fulfilled, "status": r.status,
                 "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()), "backend": r.backend, "detail": r.detail,
             })
         })
@@ -651,6 +702,8 @@ struct Job {
     media_type: String,
     tmdb_id: i64,
     seasons: Option<Value>,
+    episodes: Option<Value>,
+    fulfilled: Value,
     status: String,
     attempts: i32,
     tried: Value,
@@ -661,17 +714,19 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
     sqlx::query(
         "UPDATE media_requests r SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now()
          WHERE r.backend = 'native' AND r.status NOT IN ('available', 'declined')
+           AND (r.media_type = 'movie' OR (r.seasons IS NULL AND r.episodes IS NULL))
            AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable)",
     )
     .execute(pool)
     .await?;
+    mark_part_arrivals(pool, enricher.map(|e| e.tmdb())).await?;
     let s = settings(pool).await?;
     if !s.native() || !ready(&s, enricher.is_some()) {
         return Ok(());
     }
     let Some(tmdb) = enricher.map(|e| e.tmdb()) else { return Ok(()) };
     let jobs: Vec<Job> = sqlx::query_as(
-        "SELECT id, media_type, tmdb_id, seasons, status, attempts, tried, detail FROM media_requests
+        "SELECT id, media_type, tmdb_id, seasons, episodes, fulfilled, status, attempts, tried, detail FROM media_requests
          WHERE backend = 'native' AND (status IN ('approved', 'searching') OR (status IN ('failed', 'sent') AND next_try_at <= now()))
          ORDER BY updated_at LIMIT 3",
     )
@@ -680,11 +735,13 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
     for job in jobs {
         // Another user's request for the same title may already have sent something.
         let twin: Option<(String, Option<String>)> = sqlx::query_as(
-            "SELECT status, detail FROM media_requests WHERE backend = 'native' AND media_type = $1 AND tmdb_id = $2 AND id <> $3 AND status = 'sent' LIMIT 1",
+            "SELECT status, detail FROM media_requests WHERE backend = 'native' AND media_type = $1 AND tmdb_id = $2 AND id <> $3 AND status = 'sent' AND seasons IS NOT DISTINCT FROM $4 AND episodes IS NOT DISTINCT FROM $5 LIMIT 1",
         )
         .bind(&job.media_type)
         .bind(job.tmdb_id)
         .bind(job.id)
+        .bind(&job.seasons)
+        .bind(&job.episodes)
         .fetch_optional(pool)
         .await?;
         if job.status == "approved" {
@@ -700,7 +757,8 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
         }
         sqlx::query("UPDATE media_requests SET status = 'searching', updated_at = now() WHERE id = $1").bind(job.id).execute(pool).await?;
         let mut tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
-        let outcome = fulfil_one(&s, tmdb, &job, &tried).await;
+        let present = if job.media_type == "tv" { crate::missing::present_episodes(pool, job.tmdb_id).await? } else { Default::default() };
+        let outcome = fulfil_one(&s, tmdb, &job, &tried, &present).await;
         match outcome {
             Ok(sent) if !sent.is_empty() => {
                 let detail = format!("Sent {}", sent.join(", "));
@@ -740,7 +798,7 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
 }
 
 /// Searches and sends for one request; returns the release names sent.
-async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job, tried: &[String]) -> Result<Vec<String>, String> {
+async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job, tried: &[String], present: &std::collections::HashSet<(i32, i32)>) -> Result<Vec<String>, String> {
     use crate::releases::{pick, query, Want};
     let movie = job.media_type == "movie";
     let d = if movie { tmdb.movie(job.tmdb_id).await } else { tmdb.tv(job.tmdb_id).await }.map_err(|e| format!("TMDB: {e}"))?;
@@ -758,14 +816,22 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
     }
     let today = chrono::Utc::now().date_naive().to_string();
     let asked: Option<Vec<i32>> = job.seasons.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok());
+    let eps: Vec<Ep> = job.episodes.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    let done: Vec<String> = serde_json::from_value(job.fulfilled.clone()).unwrap_or_default();
+    // Whole seasons asked for (all aired ones when nothing in particular was), minus finished ones.
     let seasons: Vec<(i32, i32)> = d
         .seasons
         .iter()
         .filter(|x| x.season_number > 0 && x.air_date.as_deref().is_some_and(|a| a <= today.as_str()))
-        .filter(|x| asked.as_ref().is_none_or(|a| a.contains(&x.season_number)))
+        .filter(|x| match &asked {
+            Some(a) => a.contains(&x.season_number),
+            None => eps.is_empty(),
+        })
+        .filter(|x| !done.contains(&format!("S{}", x.season_number)))
         .map(|x| (x.season_number, x.episode_count))
         .collect();
-    if seasons.is_empty() {
+    let lone: Vec<Ep> = eps.iter().copied().filter(|e| !present.contains(&(e.season, e.episode)) && !asked.as_ref().is_some_and(|a| a.contains(&e.season))).collect();
+    if seasons.is_empty() && lone.is_empty() {
         return Err("no aired seasons to look for yet".into());
     }
     let mut misses = Vec::new();
@@ -779,9 +845,9 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
             sent.push(r.title.clone());
             continue;
         }
-        // No pack (often the season still airing): episode by episode.
+        // No pack (often the season still airing): episode by episode, skipping what we have.
         let mut got = 0;
-        for ep in 1..=episodes.clamp(0, 30) {
+        for ep in (1..=episodes.clamp(0, 30)).filter(|ep| !present.contains(&(season, *ep))) {
             if searches >= 40 {
                 break;
             }
@@ -798,10 +864,63 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
             misses.push(format!("S{season:02}"));
         }
     }
+    for e in lone {
+        if searches >= 40 {
+            break;
+        }
+        searches += 1;
+        let want = Want::Episode { title: title.clone(), alt: alt.clone(), season: e.season, episode: e.episode };
+        let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+        match pick(&rs, &want, &s.quality, tried) {
+            (Some(r), _) => {
+                crate::fulfil::send(&s.client, r).await?;
+                sent.push(r.title.clone());
+            }
+            _ => misses.push(format!("S{:02}E{:02}", e.season, e.episode)),
+        }
+    }
     if sent.is_empty() {
         return Err(format!("no fitting release for {}", misses.join(", ")));
     }
     Ok(sent)
+}
+
+/// Marks the parts (seasons, episodes) of native show requests whose files have arrived, and
+/// finishes the request when every part is in. Whole-show and movie requests are finished by
+/// the title turning up (see `tick`).
+async fn mark_part_arrivals(pool: &PgPool, tmdb: Option<&tachyon_metadata::TmdbClient>) -> Result<(), ApiError> {
+    type R = (i64, i64, Option<Value>, Option<Value>, Value);
+    let rows: Vec<R> = sqlx::query_as(
+        "SELECT id, tmdb_id, seasons, episodes, fulfilled FROM media_requests
+         WHERE backend = 'native' AND media_type = 'tv' AND status NOT IN ('available', 'declined') AND (seasons IS NOT NULL OR episodes IS NOT NULL)",
+    )
+    .fetch_all(pool)
+    .await?;
+    let today = chrono::Utc::now().date_naive().to_string();
+    for (id, tmdb_id, seasons, episodes, fulfilled) in rows {
+        let seasons: Option<Vec<i32>> = seasons.and_then(|v| serde_json::from_value(v).ok());
+        let episodes: Vec<Ep> = episodes.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let parts = crate::missing::request_parts(seasons.as_deref(), &episodes);
+        let present = crate::missing::present_episodes(pool, tmdb_id).await?;
+        let aired = if present.is_empty() { Default::default() } else { crate::missing::show_data(pool, tmdb, tmdb_id).await.ok().flatten().map(|d| d.aired_map(&today)).unwrap_or_default() };
+        let done: Vec<String> = crate::missing::done_parts(&parts, &present, &aired).into_iter().map(|p| p.key()).collect();
+        if json!(done) == fulfilled {
+            continue;
+        }
+        let all = done.len() == parts.len();
+        sqlx::query(
+            "UPDATE media_requests SET fulfilled = $2,
+                 status = CASE WHEN $3 THEN 'available' ELSE status END,
+                 detail = CASE WHEN $3 THEN NULL ELSE detail END,
+                 next_try_at = CASE WHEN $3 THEN NULL ELSE next_try_at END, updated_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(json!(done))
+        .bind(all)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

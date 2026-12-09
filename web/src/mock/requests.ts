@@ -1,4 +1,5 @@
-// Mock Seerr-backed requests.
+// Mock requests, including the missing seasons and episodes of shows in the library.
+import { allDefs, find, hash, type Def } from './data';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 const catalogue = [
@@ -23,20 +24,55 @@ let requests: Array<Record<string, unknown> & { id: string; status: string; deta
 ];
 let next = 2;
 
+/** A stand-in TMDB id for a library show. */
+const tmdbOf = (def: Def) => 100000 + (hash(def.id) % 90000);
+const libraryShows = () => allDefs().filter((d) => d.kind === 'show' && !d.absolute && d.seasons.length > 0);
+
+/** What the mock TMDB says: the last season has two more aired episodes than the library, and a new season has aired. */
+function missingFor(def: Def) {
+  const openReqs = requests.filter((r) => r.tmdbId === tmdbOf(def) && r.mediaType === 'tv' && r.status !== 'declined' && r.status !== 'available');
+  const requested = {
+    all: openReqs.some((r) => !r.seasons && !r.episodes),
+    seasons: openReqs.flatMap((r) => (r.seasons as number[] | null) ?? []),
+    episodes: openReqs.flatMap((r) => (r.episodes as Array<{ season: number; episode: number }> | null) ?? []),
+  };
+  const seasons = def.seasons.map((n, i) => {
+    const gaps = i === def.seasons.length - 1 ? [n + 1, n + 2] : [];
+    return {
+      number: i + 1, name: `Season ${i + 1}`, airDate: `${def.year + i}-01-15`, episodeCount: n + gaps.length, haveCount: n, wholeSeasonMissing: false,
+      missing: gaps.map((e) => ({ episode: e, name: `Episode ${e}`, airDate: `${def.year + i + 1}-03-0${e - n}`, still: null })),
+    };
+  });
+  const fresh = def.seasons.length + 1;
+  seasons.push({
+    number: fresh, name: `Season ${fresh}`, airDate: `${def.year + fresh - 1}-01-15`, episodeCount: 8, haveCount: 0, wholeSeasonMissing: true,
+    missing: Array.from({ length: 8 }, (_, i) => ({ episode: i + 1, name: `Episode ${i + 1}`, airDate: `${def.year + fresh - 1}-02-${10 + i}`, still: null })),
+  });
+  return { tmdbId: tmdbOf(def), seasons, upcoming: { season: fresh + 1, episode: 1, name: 'Premiere', airDate: '2027-03-01' }, requested };
+}
+
 export function handleRequests(method: string, path: string, q: URLSearchParams, body: unknown): Response | null {
   if (method === 'GET' && path === '/requests/status') return json({ enabled: config.enabled, canRequest: config.enabled });
   if (method === 'GET' && path === '/requests/search') {
     const s = (q.get('q') ?? '').toLowerCase();
-    return json({ items: catalogue.filter((c) => c.title.toLowerCase().includes(s)), page: 1, totalPages: 1 });
+    const inLibrary = libraryShows().map((d) => ({ mediaType: 'tv', tmdbId: tmdbOf(d), title: d.title, year: d.year, overview: d.overview, poster: null, status: 'available', titleId: d.id }));
+    return json({ items: [...catalogue, ...inLibrary].filter((c) => c.title.toLowerCase().includes(s)), page: 1, totalPages: 1 });
+  }
+  const miss = /^\/titles\/([^/]+)\/missing$/.exec(path);
+  if (method === 'GET' && miss) {
+    const def = find(miss[1]);
+    if (!def || def.kind !== 'show' || def.absolute) return json({ error: { code: 'not_found', message: 'No TMDB match for this show' } }, 404);
+    return json(missingFor(def));
   }
   if (method === 'GET' && path === '/requests') return json({ items: requests });
   if (method === 'POST' && path === '/requests') {
-    const b = body as { mediaType: string; tmdbId: number };
-    const c = catalogue.find((x) => x.tmdbId === b.tmdbId);
+    const b = body as { mediaType: string; tmdbId: number; seasons?: number[]; episodes?: Array<{ season: number; episode: number }> };
+    const lib = libraryShows().find((d) => tmdbOf(d) === b.tmdbId);
+    const c = catalogue.find((x) => x.tmdbId === b.tmdbId) ?? (lib ? { mediaType: 'tv', tmdbId: b.tmdbId, title: lib.title, year: lib.year, status: 'available' } : undefined);
     if (!c) return json({ error: { code: 'not_found', message: 'not found' } }, 404);
     const id = `r${next++}`;
-    requests = [{ id, user: 'joe', mediaType: c.mediaType, tmdbId: c.tmdbId, title: c.title, year: c.year, poster: null, seasons: null, status: 'pending', createdAt: new Date().toISOString(), titleId: null, backend: 'native', detail: null }, ...requests];
-    c.status = 'pending';
+    requests = [{ id, user: 'joe', mediaType: c.mediaType, tmdbId: c.tmdbId, title: c.title, year: c.year, poster: null, seasons: b.seasons ?? null, episodes: b.episodes ?? null, fulfilled: [], status: 'pending', createdAt: new Date().toISOString(), titleId: null, backend: 'native', detail: null }, ...requests];
+    if (!lib) c.status = 'pending';
     return json({ id, title: c.title, status: 'pending' });
   }
   const del = /^\/requests\/([^/]+)$/.exec(path);

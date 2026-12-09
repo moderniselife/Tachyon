@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { statusLabel, useMyRequests, type MediaRequest } from '../../api/requests';
+import { requestParts, statusLabel, useMyRequests, type MediaRequest } from '../../api/requests';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
 import { Async, Card, Field, PageHeader, Pill, Toggle } from '../ui';
@@ -222,7 +222,9 @@ export default function Requests() {
                 <tbody>
                   {d.items.map((r) => (
                     <tr key={r.id}>
-                      <td>{r.title}{r.year ? ` (${r.year})` : ''} <span className="ad-muted">{r.mediaType === 'tv' ? 'Series' : 'Film'}</span></td>
+                      <td>{r.title}{r.year ? ` (${r.year})` : ''} <span className="ad-muted">{r.mediaType === 'tv' ? 'Series' : 'Film'}</span>
+                        {r.mediaType === 'tv' && <div className="ad-muted ad-small">{requestParts(r)}{r.fulfilled && r.fulfilled.length > 0 ? ` (${r.fulfilled.length} in)` : ''}</div>}
+                      </td>
                       <td>{r.user}</td>
                       <td>{new Date(r.createdAt).toLocaleDateString()}</td>
                       <td>

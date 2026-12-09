@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
-import { statusLabel, useCancelRequest, useCreateRequest, useMyRequests, useRequestSearch, useRequestsStatus, type RequestHit } from '../api/requests';
+import { requestParts, statusLabel, useCancelRequest, useCreateRequest, useMissing, useMyRequests, useRequestSearch, useRequestsStatus, type RequestHit } from '../api/requests';
 import { IconSearch } from '../components/Icons';
+import { SeasonChecklist } from '../components/Missing';
 import { usePageTitle } from '../lib/usePageTitle';
 
 function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
   const create = useCreateRequest();
   const [error, setError] = useState<string | null>(null);
   const done = create.isSuccess || h.status !== 'none';
+  // A show the library has may still lack seasons or episodes.
+  const gaps = useMissing(h.titleId ?? undefined, h.mediaType === 'tv' && !!h.titleId && canRequest);
+  const partly = (gaps.data?.seasons ?? []).some((s) => s.missing.length > 0);
   return (
     <li className="req-hit">
       <span className="req-poster" aria-hidden="true">{h.poster ? <img src={h.poster} alt="" loading="lazy" /> : null}</span>
@@ -18,7 +22,10 @@ function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
         {h.overview && <p className="req-overview">{h.overview}</p>}
         <div className="req-actions">
           {h.titleId ? (
-            <Link className="btn focusable" to={`/title/${h.titleId}`}>Watch now</Link>
+            <>
+              <Link className="btn focusable" to={`/title/${h.titleId}`}>Watch now</Link>
+              {partly && <span className="chip is-static">Partly here</span>}
+            </>
           ) : done ? (
             <span className="chip is-static">{create.isSuccess ? 'Requested' : statusLabel[h.status]}</span>
           ) : canRequest ? (
@@ -36,6 +43,7 @@ function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
           ) : null}
           {error && <span className="req-error" role="alert">{error}</span>}
         </div>
+        {partly && gaps.data && <SeasonChecklist report={gaps.data} />}
       </div>
     </li>
   );
@@ -90,11 +98,10 @@ export default function Requests() {
           {mine.data.items.map((r) => (
             <li key={r.id}>
               <span className="req-poster req-poster-sm" aria-hidden="true">{r.poster ? <img src={r.poster} alt="" loading="lazy" /> : null}</span>
-              <span className="req-text"><strong>{r.title}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span></span>
+              <span className="req-text"><strong>{r.title}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span></span>
               <span className={`chip is-static req-status req-${r.status}`}>{statusLabel[r.status] ?? r.status}</span>
-              {r.titleId ? (
-                <Link className="btn focusable" to={`/title/${r.titleId}`}>Watch</Link>
-              ) : (
+              {r.titleId && <Link className="btn focusable" to={`/title/${r.titleId}`}>Watch</Link>}
+              {(!r.titleId || r.status !== 'available') && (
                 <button type="button" className="btn focusable" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)} aria-label={`Remove request for ${r.title}`}>Remove</button>
               )}
             </li>

@@ -441,7 +441,7 @@ impl LiveTv {
         if !ch.enabled || !tuner.enabled {
             return Err(LiveTvError::Conflict("this channel is disabled".into()));
         }
-        let cref = ChannelRef { id: ch.id, tuner_id: ch.tuner_id, tuner_name: tuner.name.clone(), tuner_count: tuner.tuner_count as usize, url: ch.stream_url.clone() };
+        let cref = ChannelRef { id: ch.id, name: ch.name.clone(), tuner_id: ch.tuner_id, tuner_name: tuner.name.clone(), tuner_count: tuner.tuner_count as usize, url: ch.stream_url.clone() };
         let session = live.play(&cref, client).await.map_err(|e| match e {
             LiveError::Busy { .. } => LiveTvError::Busy(e.to_string()),
             LiveError::Failed(m) => LiveTvError::Failed(m),

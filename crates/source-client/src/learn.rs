@@ -1,9 +1,10 @@
 //! Learning a provider's rate limit from how it answers, so nobody has to know it.
 //!
 //! Every request to the source is counted. When the provider says "too many requests" (429),
-//! the budget drops to 70 % of what was sent in the last minute (never below six a minute);
-//! after ten quiet minutes it creeps back up by a tenth, so it settles just under the real
-//! limit. A provider that publishes its limit (`X-RateLimit-Limit`/`RateLimit-Policy` headers)
+//! the budget drops to 70 % of what was sent in the last minute (never below six a minute).
+//! One burst of refusals (several requests answered "busy" together) counts once. After three
+//! quiet minutes it creeps back up by a quarter, so it settles just under the real limit
+//! without starving playback for long. A provider that publishes its limit (`X-RateLimit-Limit`/`RateLimit-Policy` headers)
 //! is taken at its word, with a fifth kept spare. A limit set by hand is a ceiling: learning
 //! only ever goes below it.
 
@@ -11,7 +12,9 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const FLOOR: u32 = 6;
-const QUIET: Duration = Duration::from_secs(600);
+const QUIET: Duration = Duration::from_secs(180);
+/// Refusals this close together are one burst: cut once for them.
+const BURST: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default)]
 pub struct Learner {
@@ -36,6 +39,11 @@ impl Learner {
 
     /// The provider said it is busy. Returns the new learned budget.
     pub fn busy(&mut self, now: Instant) -> u32 {
+        if let (Some(l), Some(b)) = (self.learned, self.last_busy) {
+            if now.duration_since(b) < BURST {
+                return l;
+            }
+        }
         let seen = self.last_minute(now);
         let cut = ((seen as f64) * 0.7) as u32;
         let next = match self.learned {
@@ -70,7 +78,7 @@ impl Learner {
             return None;
         }
         self.last_raise = Some(now);
-        let next = l + (l / 10).max(1);
+        let next = l + (l / 4).max(2);
         self.learned = Some(next);
         Some(next)
     }
@@ -107,9 +115,11 @@ mod tests {
         }
         let t = t0 + Duration::from_secs(50);
         assert_eq!(l.busy(t), 70, "70 % of the 100 sent in the last minute");
-        assert_eq!(l.busy(t), 49, "again: lower still");
+        assert_eq!(l.busy(t + Duration::from_secs(1)), 70, "the same burst counts once");
+        let t = t + BURST + Duration::from_secs(1);
+        assert_eq!(l.busy(t), 49, "a later refusal: lower still");
         assert_eq!(l.quiet(t + Duration::from_secs(60)), None, "not after a minute");
-        assert_eq!(l.quiet(t + QUIET), Some(53));
+        assert_eq!(l.quiet(t + QUIET), Some(61), "a quarter more after a quiet spell");
         assert_eq!(l.quiet(t + QUIET + Duration::from_secs(5)), None, "one step per quiet spell");
     }
 

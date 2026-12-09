@@ -122,6 +122,10 @@ pub struct Source {
     learner: std::sync::Mutex<learn::Learner>,
     /// Settings that can change while running; see [`Tuning`].
     tuning: std::sync::RwLock<Tuning>,
+    /// Range requests sent upstream since start (a cold play's cost is how many of these it needs).
+    upstream: std::sync::atomic::AtomicU64,
+    /// Headers sent with every read (a friend's Plex server wants its token and who is asking).
+    extra_headers: Vec<(String, String)>,
 }
 
 /// The per-source settings that apply without a restart.
@@ -155,7 +159,13 @@ impl Source {
         let health = Arc::new(health::Health::new(cfg.slow_ms.unwrap_or(8000)));
         let limit = limit::Limiter::with_rate(cfg.requests_per_minute);
         let tuning = std::sync::RwLock::new(Tuning::of(&cfg));
-        Ok(Self { cfg, client, permits, health, links: Default::default(), limit, learner: Default::default(), tuning })
+        Ok(Self { cfg, client, permits, health, links: Default::default(), limit, learner: Default::default(), tuning, upstream: Default::default(), extra_headers: Vec::new() })
+    }
+
+    /// Headers to send with every read to the source (never to a redirect target).
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 
     pub fn name(&self) -> &str {
@@ -186,6 +196,9 @@ impl Source {
         let mut req = self.client.get(url).header(reqwest::header::RANGE, range);
         if let Some(user) = &self.cfg.user {
             req = req.basic_auth(user, self.cfg.password.as_deref());
+        }
+        for (k, v) in &self.extra_headers {
+            req = req.header(k.as_str(), v.as_str());
         }
         req
     }
@@ -244,7 +257,14 @@ impl Source {
         }
     }
 
+    /// New range requests this source has sent upstream since start.
+    pub fn upstream_requests(&self) -> u64 {
+        self.upstream.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     async fn send(&self, path: &str, range: String) -> Result<(reqwest::Response, OwnedSemaphorePermit)> {
+        let n = self.upstream.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        tracing::debug!(source = %self.cfg.name, path, %range, n, "upstream range request");
         if let Some(link) = self.cached_link(path) {
             if let Some(hit) = self.send_direct(path, &link, &range).await {
                 return Ok(hit);
@@ -381,7 +401,10 @@ impl Source {
 
     fn learn_from(&self, status: u16, headers: &reqwest::header::HeaderMap) {
         if let Some((n, w)) = learn::published_limit(headers) {
-            if let Some(r) = self.learner.lock().unwrap().published(n, w) {
+            // Bound first: an `if let` keeps the guard for its whole body, and apply_rate locks
+            // the learner again (a std Mutex isn't re-entrant: that hung every request).
+            let published = self.learner.lock().unwrap().published(n, w);
+            if let Some(r) = published {
                 tracing::info!(source = %self.cfg.name, "{} publishes a rate limit; keeping to {r} requests a minute", self.cfg.name);
                 self.apply_rate();
             }
@@ -389,7 +412,8 @@ impl Source {
         if status == 429 {
             self.report_busy();
         } else if status < 400 {
-            if let Some(r) = self.learner.lock().unwrap().quiet(Instant::now()) {
+            let raised = self.learner.lock().unwrap().quiet(Instant::now());
+            if let Some(r) = raised {
                 tracing::info!(source = %self.cfg.name, "{} has been calm; allowing {r} requests a minute", self.cfg.name);
                 self.apply_rate();
             }
@@ -609,6 +633,24 @@ mod tests {
 
     fn source(base: &str) -> Source {
         Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None }).unwrap()
+    }
+
+    /// Learning a published limit sets the rate, which locks the learner again: this used to
+    /// deadlock (the guard from `if let` lived on) and froze every request to the source.
+    #[test]
+    fn learning_a_limit_does_not_deadlock() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let s = source("http://127.0.0.1:9");
+            let mut h = reqwest::header::HeaderMap::new();
+            h.insert("x-ratelimit-limit", "120".parse().unwrap());
+            s.learn_from(200, &h);
+            s.learn_from(429, &h);
+            s.learn_from(200, &reqwest::header::HeaderMap::new());
+            let _ = tx.send(s.learned_requests_per_minute());
+        });
+        let learned = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("learn_from must not deadlock");
+        assert!(learned.is_some());
     }
 
     fn local(root: &std::path::Path) -> Source {

@@ -16,6 +16,7 @@ import { Skel } from '../components/Skeleton';
 import { progressLabel, translateTargets } from '../lib/ai';
 import { useGeneratedTracks } from '../lib/aiSubtitles';
 import { clientProfile } from '../lib/capabilities';
+import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
 import {
   activeTrackIds, castLoad, castPlayPause, castProfile, castSeek, castSetSubtitles, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, getCastState, isLocalOrigin,
   subtitlesToCastTracks,
@@ -31,6 +32,8 @@ import { levelFactor } from '../lib/loudness';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
+// A native host (Xbox app) plays the stream in its own full-screen player; the web page only reports progress.
+const HOSTED = hasHostPlayer();
 const SEEK_MS = 10_000;
 const REPORT_MS = 10_000;
 const NEXT_CARD_MS = 30_000;
@@ -362,6 +365,7 @@ function PlayerInner({ id }: { id: string }) {
     }
     setMediaError(why);
   }, [switchVersion]);
+  const goBackRef = useRef<() => void>(() => undefined);
   const streamFailedRef = useRef(streamFailed);
   streamFailedRef.current = streamFailed;
 
@@ -394,7 +398,7 @@ function PlayerInner({ id }: { id: string }) {
   // ---- HLS (remux and transcode): hls.js where the browser can't do it natively ----
   useEffect(() => {
     const v = videoRef.current;
-    if (!session || !v || !usesHls(session)) return;
+    if (HOSTED || !session || !v || !usesHls(session)) return;
     const url = mediaUrl(session.hlsUrl);
     if (!url) return;
     jsHls.current = false;
@@ -441,6 +445,62 @@ function PlayerInner({ id }: { id: string }) {
     };
   }, [session]);
 
+  // ---- native host player (Xbox app): hand over the stream, mirror its progress to the API ----
+  useEffect(() => {
+    const s = session;
+    if (!HOSTED || !s || noMedia) return;
+    const t = s.title as EpisodeCard;
+    const url = mediaUrl(usesHls(s) ? s.hlsUrl : s.url);
+    if (!url) return;
+    const abs = (u: string) => new URL(u, window.location.origin).toString();
+    let last = s.startMs;
+    let lastSent = 0;
+    let done = false;
+    const finish = (ms: number, ended: boolean) => {
+      if (done) return;
+      done = true;
+      stopped.current = true;
+      void api.post(`/sessions/${s.id}/stop`, { positionMs: Math.round(ms) }, { keepalive: true }).catch(() => undefined);
+      if (ended) setEnded(true);
+    };
+    const off = onHostEvent((e) => {
+      if (e.type === 'progress') {
+        last = e.positionMs;
+        setPos(e.positionMs);
+        if (e.durationMs > 0) setDur(e.durationMs);
+        setPaused(e.paused);
+        setWaiting(false);
+        const now = Date.now();
+        if (e.paused || now - lastSent >= REPORT_MS) {
+          lastSent = now;
+          void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(e.positionMs), paused: e.paused }).catch(() => undefined);
+        }
+      } else if (e.type === 'ended') {
+        finish(s.durationMs ?? last, true);
+      } else if (e.type === 'closed') {
+        finish(e.positionMs || last, false);
+        goBackRef.current();
+      } else if (e.type === 'error') {
+        setMediaError(e.message);
+      }
+    });
+    sendToHost({
+      type: 'play',
+      url: abs(url),
+      hls: usesHls(s),
+      startMs: s.startMs,
+      durationMs: s.durationMs ?? undefined,
+      title: isEpisode(t) ? t.showTitle : s.title.title,
+      subtitle: isEpisode(t) ? `${t.code} ${t.title}` : undefined,
+      subtitles: s.subtitles.filter((x) => x.url).map((x) => ({ url: abs(mediaUrl(x.url) ?? x.url), language: x.language ?? undefined, label: subLabel(x), default: x.default })),
+    });
+    return () => {
+      off();
+      sendToHost({ type: 'stop' });
+      finish(last, false);
+    };
+  }, [session, noMedia]);
+
   // ---- progress reporting ----
   const report = useCallback((paused: boolean, keepalive = false) => {
     const cs = castSess.current;
@@ -450,7 +510,7 @@ function PlayerInner({ id }: { id: string }) {
     }
     const s = sessionRef.current;
     const v = videoRef.current;
-    if (!s || !v || stopped.current || s.url.startsWith('mock:')) return;
+    if (HOSTED || !s || !v || stopped.current || s.url.startsWith('mock:')) return;
     void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(v.currentTime * 1000), paused }, { keepalive }).catch(() => undefined);
   }, []);
 
@@ -647,6 +707,7 @@ function PlayerInner({ id }: { id: string }) {
     if (location.key !== 'default') navigate(-1);
     else navigate(s && isEpisode(s.title as EpisodeCard) ? `/title/${(s.title as EpisodeCard).showId}` : s ? `/title/${s.title.id}` : '/');
   }, [location.key, navigate]);
+  goBackRef.current = goBack;
   const toggleFs = useCallback(() => {
     const v = videoRef.current;
     if (document.fullscreenElement) {
@@ -932,7 +993,7 @@ function PlayerInner({ id }: { id: string }) {
         <video
           ref={videoRef}
           className="pl-video"
-          src={usesHls(session) ? undefined : mediaUrl(session.url) ?? undefined}
+          src={HOSTED || usesHls(session) ? undefined : mediaUrl(session.url) ?? undefined}
           playsInline
           x-webkit-airplay="allow"
           preload="auto"

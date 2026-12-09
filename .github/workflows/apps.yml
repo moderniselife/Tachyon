@@ -1,0 +1,200 @@
+name: Apps (sideload builds)
+
+# Builds installable (sideloadable) app packages and attaches them to a GitHub release:
+#   push to main -> rolling prerelease tagged "nightly"
+#   tag v*       -> a normal release named after the tag
+# See docs/install-apps.md.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple:
+    name: Apple (unsigned iOS and tvOS IPAs)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/apple
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        working-directory: .
+        run: |
+          set -euo pipefail
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Archive iOS
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Tachyon.xcodeproj \
+            -scheme Tachyon \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Tachyon-iOS.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Archive tvOS
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Tachyon.xcodeproj \
+            -scheme TachyonTV \
+            -destination 'generic/platform=tvOS' \
+            -archivePath "$RUNNER_TEMP/Tachyon-tvOS.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPAs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/apple-out"
+          mkdir -p "$out"
+          for pair in "iOS:Tachyon-iOS-unsigned.ipa" "tvOS:Tachyon-tvOS-unsigned.ipa"; do
+            plat="${pair%%:*}"; ipa="${pair#*:}"
+            app=$(ls -d "$RUNNER_TEMP/Tachyon-$plat.xcarchive"/Products/Applications/*.app | head -1)
+            echo "$plat app: $app"
+            work="$RUNNER_TEMP/ipa-$plat"
+            rm -rf "$work"; mkdir -p "$work/Payload"
+            cp -R "$app" "$work/Payload/"
+            (cd "$work" && zip -qry "$out/$ipa" Payload)
+            ls -l "$out/$ipa"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-ipas
+          path: ${{ runner.temp }}/apple-out/*.ipa
+          if-no-files-found: error
+
+  android:
+    name: Android (phone and TV APK)
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - run: chmod +x ./gradlew
+
+      - name: Restore release keystore (if configured)
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Signing with the release keystore."
+          else
+            echo "No release keystore secrets; the APK will be debug-signed."
+          fi
+
+      - name: Ensure a debug keystore exists (fallback signing)
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease
+
+      - name: Name the APKs
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "Built $apk (version $version)"
+          out="$RUNNER_TEMP/android-out"
+          mkdir -p "$out"
+          # One app module serves phones, tablets and Android TV (leanback launcher), so both names are the same build.
+          cp "$apk" "$out/Tachyon-Android-$version.apk"
+          cp "$apk" "$out/Tachyon-AndroidTV-$version.apk"
+          ls -l "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: ${{ runner.temp }}/android-out/*.apk
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [apple, android]
+    # Publish whatever built; one platform failing should not block the other's download.
+    if: ${{ always() && (needs.apple.result == 'success' || needs.android.result == 'success') }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Collect packages
+        uses: actions/download-artifact@v4
+        with:
+          path: pkgs
+          pattern: "{apple-ipas,android-apks}"
+          merge-multiple: true
+
+      # Optional: attached when another job in this run uploaded an artifact named "xbox-app".
+      - name: Collect Xbox package (optional)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: xbox-app
+          path: pkgs
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          ls -l pkgs
+          shopt -s nullglob
+          files=(pkgs/*)
+          [ ${#files[@]} -gt 0 ] || { echo "Nothing to publish"; exit 1; }
+          short="${GITHUB_SHA::7}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              # release.yml may have created it already; just add the apps.
+              gh release upload "$tag" "${files[@]}" --clobber
+            else
+              gh release create "$tag" "${files[@]}" --title "$tag" --generate-notes --verify-tag
+            fi
+          else
+            tag=nightly
+            # Rolling prerelease: drop the old release (assets included), keep the tag moving to this commit.
+            gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+            gh release create "$tag" "${files[@]}" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "Nightly apps ($short)" \
+              --notes "Automated build of commit ${GITHUB_SHA}. Unsigned iOS/tvOS IPAs (re-sign with AltStore, SideStore or Sideloadly) and Android/Android TV APKs. See docs/install-apps.md. Replaced on every push to main."
+          fi

@@ -96,6 +96,7 @@ struct TitleView: View {
     @Environment(AppModel.self) private var app
     let id: String
     @State private var model = TitleModel()
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Group {
@@ -109,7 +110,13 @@ struct TitleView: View {
             }
         }
         .background { AmbientBackdrop(art: model.detail?.art) }
-        .task(id: app.refreshToken) { await model.load(id: id, app: app) }
+        .task(id: app.refreshToken) {
+            // Folding or unfolding rebuilds the shell; pick the already-loaded page back up instead of refetching.
+            if let cached = app.titleModels[id], cached !== model { model = cached }
+            if app.titleModels.count > 12 { app.titleModels = [:] }
+            app.titleModels[id] = model
+            await model.load(id: id, app: app)
+        }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -341,6 +348,62 @@ struct TitleView: View {
                 .ignoresSafeArea()
         }
         #else
+        if sizeClass == .regular, d.kind != .movie {
+            splitContent(d)
+        } else {
+            stackedContent(d)
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    /// Regular width (iPad, a foldable's inner display): artwork and details on one side, the episodes
+    /// beside them. On the iOS 27.1 SDK the two panes sit around the fold.
+    private func splitContent(_ d: TitleDetail) -> some View {
+        FoldSplit(axis: .horizontal, primaryFraction: 0.42) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ArtView(art: d.art, title: d.title, shape: .poster, titleSize: 22, pixelWidth: 600)
+                        .frame(width: 200, height: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                    Text(d.title)
+                        .display(36, weight: 700, scaled: true)
+                        .foregroundStyle(Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(factsLine(d)).bodyText(14, style: .subheadline).foregroundStyle(Palette.ink2)
+                    if let n = d.episodeCount {
+                        Text(n == 1 ? "1 episode" : "\(n) episodes")
+                            .bodyText(13, style: .footnote).foregroundStyle(Palette.ink2)
+                    }
+                    tagRow(d)
+                    buttons(d)
+                    if let o = d.overview {
+                        Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } secondary: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    seasonPicker(d)
+                    episodeList(d)
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .animation(Motion.spring, value: model.episodes.count)
+        }
+    }
+
+    private func stackedContent(_ d: TitleDetail) -> some View {
         ZStack(alignment: .top) {
             // Backdrop full-bleed at the top; the details rise over it in a glass sheet.
             GeometryReader { geo in
@@ -393,8 +456,8 @@ struct TitleView: View {
             }
             .animation(Motion.spring, value: model.episodes.count)
         }
-        #endif
     }
+    #endif
 }
 
 struct EpisodeRow: View {

@@ -6,6 +6,7 @@ import { CastButtons } from '../components/CastButton';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconVolume } from '../components/Icons';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
 import { clientProfile } from '../lib/capabilities';
+import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
 import { useCast } from '../lib/useCast';
 import { progressAt } from '../lib/guide';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -146,10 +147,26 @@ function LivePlayerInner({ id }: { id: string }) {
     void videoRef.current?.play().catch(() => undefined);
   }, [cast.connected]);
 
+  // Native host (Xbox app): its full-screen player takes the live HLS stream; closing it leaves the channel.
+  useEffect(() => {
+    if (!hasHostPlayer() || !session || noMedia) return;
+    const url = mediaUrl(session.hlsUrl);
+    if (!url) return;
+    const off = onHostEvent((e) => {
+      if (e.type === 'closed') navigate(-1);
+      else if (e.type === 'error') setMediaError(e.message);
+    });
+    sendToHost({ type: 'play', url: new URL(url, window.location.origin).toString(), hls: true, startMs: 0, live: true, title: session.channel.name });
+    return () => {
+      off();
+      sendToHost({ type: 'stop' });
+    };
+  }, [session, noMedia, navigate]);
+
   // hls.js in live mode: stay near the live edge, no VOD seeking
   useEffect(() => {
     const v = videoRef.current;
-    if (!session || !v || noMedia) return;
+    if (hasHostPlayer() || !session || !v || noMedia) return;
     const url = mediaUrl(session.hlsUrl);
     if (!url) return;
     if (v.canPlayType('application/vnd.apple.mpegurl')) {

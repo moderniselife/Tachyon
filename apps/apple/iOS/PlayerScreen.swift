@@ -6,6 +6,8 @@ import TachyonKit
 /// iPhone and iPad player: AVPlayerLayer with a custom controls overlay.
 struct PlayerScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.foldPosture) private var posture
+    @Environment(\.toolbarEdge) private var toolbarEdge
     let titleId: String
     var queue: QueueCursor?
     var fileId: String?
@@ -30,6 +32,8 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             switch controller.phase {
+            case .playing where posture == .tabletop:
+                tabletop
             case .playing:
                 PlayerLayerView(player: controller.player)
                     .ignoresSafeArea()
@@ -85,13 +89,67 @@ struct PlayerScreen: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
             VStack(spacing: 0) {
-                topBar
-                Spacer()
+                if toolbarEdge == .top {
+                    topBar
+                    Spacer()
+                } else {
+                    // Toolbars on the bottom edge (iOS 27.1 `toolbarVerticalEdge`): everything gathers there.
+                    Spacer()
+                    topBar.padding(.bottom, 8)
+                }
                 transport.padding(.bottom, 8)
                 scrubber
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+        }
+    }
+
+    /// Half-folded (tabletop): the video fills the top half, the controls the bottom half, so nothing
+    /// sits across the hinge. Same controller, so playback carries on through the change of pose.
+    private var tabletop: some View {
+        FoldSplit(axis: .vertical, primaryFraction: 0.5) {
+            ZStack {
+                Color.black
+                PlayerLayerView(player: controller.player)
+                    .contentShape(Rectangle())
+                    .onTapGesture { controller.togglePlay() }
+                    .accessibilityHidden(true)
+                if let cue = controller.currentCue { subtitleOverlay(cue, lift: 12) }
+                if controller.isBuffering { ProgressView().controlSize(.large).tint(.white) }
+            }
+        } secondary: {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(controller.title).bodyText(18, weight: 600, style: .headline).foregroundStyle(.white).lineLimit(2)
+                        if !controller.subtitle.isEmpty {
+                            Text(controller.subtitle).bodyText(13, style: .footnote).foregroundStyle(Palette.soft).lineLimit(1)
+                        }
+                        Text(factsLine).bodyText(12, style: .caption1).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button { app.playbackEnded() } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 20, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Close player")
+                }
+                HStack { Spacer(); transport; Spacer() }
+                scrubber
+                if controller.skipAction != nil, controller.countdown == nil {
+                    Button { controller.performSkip() } label: {
+                        Label(controller.skipLabel, systemImage: controller.skipAction?.symbol ?? "forward.fill")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Color.black)
         }
     }
 
@@ -352,7 +410,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private func subtitleOverlay(_ text: String) -> some View {
+    private func subtitleOverlay(_ text: String, lift: CGFloat? = nil) -> some View {
         VStack {
             Spacer()
             Text(text)
@@ -362,7 +420,7 @@ struct PlayerScreen: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                .padding(.bottom, controlsVisible ? 200 : 36)
+                .padding(.bottom, lift ?? (controlsVisible ? 200 : 36))
                 .padding(.horizontal, 40)
         }
         .allowsHitTesting(false)

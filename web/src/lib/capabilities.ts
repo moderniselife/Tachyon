@@ -1,4 +1,5 @@
 import type { ClientProfile } from '../api/types';
+import { hostProfile } from './hostBridge';
 
 /** The browser features the profile is built from (injectable for tests). */
 export interface CapabilityEnv {
@@ -81,6 +82,6 @@ export function detectProfile(): ClientProfile {
 
 let cached: ClientProfile | null = null;
 export function clientProfile(): ClientProfile {
-  cached ??= detectProfile();
+  cached ??= hostProfile() ?? detectProfile();
   return cached;
 }

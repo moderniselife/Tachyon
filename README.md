@@ -67,6 +67,12 @@ curl -fsSL https://raw.githubusercontent.com/moderniselife/Tachyon/main/deploy/i
 
 `--dry-run` shows what it would do; `--uninstall` removes it and keeps your data.
 
+### Apps
+
+Sideloadable iOS, tvOS, Android and Android TV builds are on the
+[Releases page](https://github.com/moderniselife/tachyon/releases) (rolling `nightly` prerelease
+and tagged releases). Steps are in [docs/install-apps.md](docs/install-apps.md).
+
 ## Docker Compose by hand
 
 Requires Docker with the Compose plugin.

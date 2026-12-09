@@ -1,0 +1,59 @@
+# Installing the apps (sideloading)
+
+The native apps are built by the `Apps (sideload builds)` workflow and attached to
+[GitHub Releases](https://github.com/moderniselife/tachyon/releases):
+
+- **nightly** (prerelease): rebuilt on every push to `main`, titled "Nightly apps (<short sha>)".
+- **vX.Y.Z**: a normal release for each version tag.
+
+| File | For |
+| --- | --- |
+| `Tachyon-iOS-unsigned.ipa` | iPhone, iPad (including iPhone Duo) |
+| `Tachyon-tvOS-unsigned.ipa` | Apple TV |
+| `Tachyon-Android-<version>.apk` | Android phones and tablets |
+| `Tachyon-AndroidTV-<version>.apk` | Android TV, Google TV, Fire TV (same app, named for convenience) |
+
+The Apple files are **unsigned**. That is intentional: the sideloading tools below re-sign them
+with your own Apple ID.
+
+## iOS and iPadOS
+
+Pick one tool:
+
+- **AltStore** or **SideStore**: install the tool, open the `.ipa` from the Files app or Safari
+  download with "Open in AltStore/SideStore", and it signs and installs it.
+- **Sideloadly** (macOS or Windows): connect the device, drag `Tachyon-iOS-unsigned.ipa` into
+  Sideloadly, enter your Apple ID, press Start.
+
+A free Apple ID gives apps that expire after 7 days (the tool can refresh them); a paid developer
+account lasts a year. Enable Developer Mode on the device first (Settings, Privacy and Security).
+On first launch, trust the profile under Settings, General, VPN and Device Management.
+
+## Apple TV (tvOS)
+
+- **Sideloadly**: connect the Apple TV (pair it from Sideloadly after enabling remote pairing on
+  the Apple TV) and install `Tachyon-tvOS-unsigned.ipa`, or
+- **Xcode**: re-sign the IPA with your team, or build `apps/apple` from source
+  (`xcodegen generate`, scheme `TachyonTV`) and run it on the Apple TV via Window, Devices.
+
+## Android and Android TV
+
+Allow installs from unknown sources for the app you use to open the file.
+
+- **Phone/tablet**: download the APK from Releases and open it.
+- **Android TV with Downloader**: install the Downloader app, enter the APK's release asset URL,
+  and install when prompted.
+- **adb**: `adb connect <tv-ip>:5555` (for TVs), then `adb install -r Tachyon-AndroidTV-<version>.apk`.
+
+The phone and TV builds are one app that adapts to touch or D-pad.
+
+### Signing note
+
+If the repository has the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, APKs are signed with that release key. Otherwise
+they are signed with the debug key so they always install. A debug-signed APK cannot be updated in
+place over a release-signed install (or the other way round); uninstall first, which clears app data.
+
+## Xbox
+
+If an Xbox package is produced in the same run, it is attached to the release as well.

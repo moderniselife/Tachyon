@@ -18,12 +18,15 @@ jobs:
     outputs:
       android: ${{ steps.detect.outputs.android }}
       apple: ${{ steps.detect.outputs.apple }}
+      xbox: ${{ steps.detect.outputs.xbox }}
     steps:
       - uses: actions/checkout@v4
       - id: detect
         run: |
           android=false
           apple=false
+          xbox=false
+          if [ -f apps/xbox/Tachyon.Xbox.csproj ]; then xbox=true; fi
           if [ -f apps/android/gradlew ]; then android=true; fi
           if compgen -G "apps/apple/*.xcodeproj/project.pbxproj" > /dev/null \
              || [ -f apps/apple/Package.swift ] || [ -f apps/apple/project.yml ]; then
@@ -31,6 +34,7 @@ jobs:
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "apple=$apple" >> "$GITHUB_OUTPUT"
+          echo "xbox=$xbox" >> "$GITHUB_OUTPUT"
 
   rust:
     name: Rust (build, lint, test)
@@ -227,3 +231,46 @@ jobs:
           name: apple-snapshots
           path: ${{ runner.temp }}/apple-snapshots
           if-no-files-found: warn
+
+  xbox:
+    name: Xbox (UWP build, sideload package)
+    needs: detect
+    if: needs.detect.outputs.xbox == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/xbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      # A throw-away self-signed certificate: enough to build a sideloadable package, not for the Store.
+      # The subject must equal the Publisher in Package.appxmanifest.
+      - name: Create test signing certificate
+        run: |
+          $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Tachyon' -KeyUsage DigitalSignature `
+            -FriendlyName 'Tachyon test' -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pw = [guid]::NewGuid().ToString('N')
+          "CERT_PASSWORD=$pw" >> $env:GITHUB_ENV
+          $secure = ConvertTo-SecureString -String $pw -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\tachyon-test.pfx" -Password $secure | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\xbox-out" | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$env:GITHUB_WORKSPACE\xbox-out\Tachyon-test.cer" | Out-Null
+      - name: Restore
+        run: msbuild Tachyon.Xbox.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+      - name: Build the package (x64, Release, no bundle)
+        run: >-
+          msbuild Tachyon.Xbox.csproj /m /p:Configuration=Release /p:Platform=x64
+          /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly
+          /p:AppxPackageSigningEnabled=true
+          "/p:PackageCertificateKeyFile=$env:RUNNER_TEMP\tachyon-test.pfx"
+          "/p:PackageCertificatePassword=$env:CERT_PASSWORD"
+          "/p:AppxPackageDir=$env:GITHUB_WORKSPACE\xbox-out\"
+      - name: List package
+        run: Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\xbox-out" | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbox-app
+          path: xbox-out
+          if-no-files-found: error

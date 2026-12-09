@@ -65,6 +65,9 @@ final class AppModel {
     /// Bumped when playback ends so screens refresh their progress.
     var refreshToken = 0
 
+    /// Title pages already loaded, so folding or unfolding (which rebuilds the shell) does not refetch them.
+    @ObservationIgnored var titleModels: [String: TitleModel] = [:]
+
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let tokens: TokenStore
     @ObservationIgnored private var storedServer: String? { settings.serverURL }

@@ -1,11 +1,19 @@
 import SwiftUI
 import TachyonKit
 
-/// iPhone: bottom tab bar. iPad (regular width): sidebar split view.
+/// Compact width (iPhone, a foldable's outer display): bottom tab bar. Regular width (iPad, a foldable's
+/// inner display): sidebar split view. The selected section and each section's navigation stack live
+/// here, above the switch, so folding or unfolding keeps the user where they were.
 struct MainShell: View {
     @Environment(AppModel.self) private var app
     @Environment(OfflineManager.self) private var offline
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var selection: AppSection = .home
+    @State private var paths: [AppSection: NavigationPath] = [:]
+
+    private func path(for section: AppSection) -> Binding<NavigationPath> {
+        Binding(get: { paths[section] ?? NavigationPath() }, set: { paths[section] = $0 })
+    }
 
     var body: some View {
         @Bindable var bindable = app
@@ -13,9 +21,9 @@ struct MainShell: View {
             if app.offlineOnly {
                 OfflineShell()
             } else if sizeClass == .regular {
-                SidebarShell()
+                SidebarShell(selection: $selection, path: path(for:))
             } else {
-                PhoneTabs()
+                PhoneTabs(selection: $selection, path: path(for:))
             }
         }
         .task(id: app.phase) {
@@ -43,16 +51,22 @@ private struct OfflineShell: View {
 
 private struct PhoneTabs: View {
     @Environment(AppModel.self) private var app
-    @State private var selection: AppSection = .home
+    @Binding var selection: AppSection
+    let path: (AppSection) -> Binding<NavigationPath>
     private var tabs: [AppSection] {
         let visible = Set(app.visibleSections)
         return AppSection.phoneOrder.filter { visible.contains($0) }
     }
 
     var body: some View {
-        TabView(selection: $selection) {
+        // The sidebar can have a section selected that the tab bar hides; show Home then.
+        let current = Binding<AppSection>(
+            get: { tabs.contains(selection) ? selection : .home },
+            set: { selection = $0 }
+        )
+        TabView(selection: current) {
             ForEach(tabs) { section in
-                NavigationStack {
+                NavigationStack(path: path(section)) {
                     SectionContent(section: section)
                         .tachyonDestinations()
                         .toolbar(.hidden, for: .navigationBar)
@@ -82,11 +96,13 @@ private struct TabBarStyle: ViewModifier {
 
 private struct SidebarShell: View {
     @Environment(AppModel.self) private var app
-    @State private var selection: AppSection? = .home
+    @Binding var selection: AppSection
+    let path: (AppSection) -> Binding<NavigationPath>
 
     var body: some View {
+        let listSelection = Binding<AppSection?>(get: { selection }, set: { if let s = $0 { selection = s } })
         NavigationSplitView {
-            List(app.visibleSections, selection: $selection) { section in
+            List(app.visibleSections, selection: listSelection) { section in
                 Label(section.title, systemImage: section.symbol)
                     .tag(section)
                     .accessibilityLabel(section.title)
@@ -95,8 +111,8 @@ private struct SidebarShell: View {
             .scrollContentBackground(.hidden)
             .background(Palette.night)
         } detail: {
-            NavigationStack {
-                SectionContent(section: selection ?? .home)
+            NavigationStack(path: path(selection)) {
+                SectionContent(section: selection)
                     .tachyonDestinations()
                     .toolbar(.hidden, for: .navigationBar)
             }

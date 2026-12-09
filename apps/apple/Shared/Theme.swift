@@ -77,13 +77,29 @@ enum Metrics {
         #endif
     }
 
+    /// iPad idiom, or any window whose horizontal size class is regular (the inner display of a
+    /// foldable iPhone, an iPhone Max in landscape). Layout follows size class, not the idiom.
     static var isPad: Bool {
         #if os(tvOS)
         return false
         #else
-        return UIDevice.current.userInterfaceIdiom == .pad
+        return UIDevice.current.userInterfaceIdiom == .pad || isRegularWidth
         #endif
     }
+
+    #if os(iOS)
+    /// UI snapshots force a size class here, because a test window cannot change the device's own.
+    static var regularWidthOverride: Bool?
+
+    static var isRegularWidth: Bool {
+        if let forced = regularWidthOverride { return forced }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        let window = windows.first(where: \.isKeyWindow) ?? windows.first
+        return window?.traitCollection.horizontalSizeClass == .regular
+    }
+    #else
+    static var isRegularWidth: Bool { false }
+    #endif
 
     /// Pick by platform: phone, pad (falls back to phone) and TV.
     static func pick(_ phone: CGFloat, pad: CGFloat? = nil, tv: CGFloat) -> CGFloat {

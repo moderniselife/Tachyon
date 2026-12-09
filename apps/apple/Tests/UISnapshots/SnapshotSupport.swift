@@ -108,15 +108,28 @@ enum Snapshotter {
     }
 
     /// Hosts `view` in a window of `size`, lets layout and image loads settle, and saves a PNG.
+    @MainActor
     static func capture<V: View>(_ name: String, size: CGSize, settle: TimeInterval = 3, test: XCTestCase, @ViewBuilder _ view: () -> V) async throws {
         let app = makeModel()
+        #if os(iOS)
+        let offline = OfflineManager()
+        offline.attach(app)
         let root = view()
             .environment(app)
+            .environment(offline)
+        #else
+        let root = view()
+            .environment(app)
+        #endif
             .environment(\.accent, app.accentColor)
             .tint(app.accentColor)
             .preferredColorScheme(.dark)
         let host = UIHostingController(rootView: root)
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // A window has to belong to the app's scene to be drawn at all; a bare UIWindow renders blank.
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        window.frame = CGRect(origin: .zero, size: size)
+        window.windowLevel = .alert + 1
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.frame = window.bounds

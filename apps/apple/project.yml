@@ -115,6 +115,9 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.tv.snapshot.tests
+        # The tvOS app's product is also called Tachyon, so the default host path is wrong.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Tachyon.app/Tachyon
+        BUNDLE_LOADER: $(TEST_HOST)
 schemes:
   Tachyon:
     build:

@@ -16,10 +16,15 @@ const Settings = lazy(() => import('./pages/Settings'));
 const AI = lazy(() => import('./pages/AI'));
 const Review = lazy(() => import('./pages/Review'));
 const Languages = lazy(() => import('./pages/Languages'));
+const Copies = lazy(() => import('./pages/Copies'));
 const Duplicates = lazy(() => import('./pages/Duplicates'));
 const Requests = lazy(() => import('./pages/Requests'));
+const Notifications = lazy(() => import('./pages/Notifications'));
 const Trakt = lazy(() => import('./pages/Trakt'));
+const PlexFriends = lazy(() => import('./pages/PlexFriends'));
 const LiveTvAdmin = lazy(() => import('./pages/LiveTv'));
+const Channels = lazy(() => import('./pages/Channels'));
+const ChannelEditor = lazy(() => import('./pages/ChannelEdit'));
 const Health = lazy(() => import('./pages/Health'));
 const Remote = lazy(() => import('./pages/Remote'));
 const About = lazy(() => import('./pages/About'));
@@ -43,10 +48,15 @@ export default function AdminRoutes() {
         <Route path="ai" element={<AI />} />
         <Route path="review" element={<Review />} />
         <Route path="languages" element={<Languages />} />
+        <Route path="copies" element={<Copies />} />
         <Route path="duplicates" element={<Duplicates />} />
         <Route path="requests" element={<Requests />} />
+        <Route path="notifications" element={<Notifications />} />
         <Route path="trakt" element={<Trakt />} />
+        <Route path="plex" element={<PlexFriends />} />
         <Route path="livetv" element={<LiveTvAdmin />} />
+        <Route path="channels" element={<Channels />} />
+        <Route path="channels/:id" element={<ChannelEditor />} />
         <Route path="health" element={<Health />} />
         <Route path="remote" element={<Remote />} />
         <Route path="about" element={<About />} />

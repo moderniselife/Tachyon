@@ -42,7 +42,7 @@ pub enum Outcome {
 /// Bump when the matcher (or the title parser feeding it) improves enough that titles TMDB
 /// could not match before deserve one more try: `pending` re-queues `tmdbMatched = false` titles
 /// whose stored `matcherVersion` is older.
-pub const MATCHER_VERSION: i32 = 2;
+pub const MATCHER_VERSION: i32 = 3;
 
 /// Matches found through a rewritten query (one half of "A - B", a sequel number dropped, ...)
 /// never score above this, however well the year agrees.
@@ -411,10 +411,51 @@ impl Enricher {
         Ok(n)
     }
 
+    /// A film whose stored name has no letters ("00000", from a disc's 00000.m2ts) gets its name
+    /// (and year, if missing) re-derived from the paths of its files with the current parser.
+    /// Returns whether the title was renamed. Skipped when the name is locked or another title
+    /// of the kind already has the derived name and year.
+    async fn repair_letterless(&self, t: &TitleRow) -> Result<bool, sqlx::Error> {
+        if t.kind != "movie" || t.name.chars().any(char::is_alphabetic) || t.locked_fields.iter().any(|f| f == "title") {
+            return Ok(false);
+        }
+        let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM files WHERE title_id = $1 ORDER BY size DESC LIMIT 5").bind(t.id).fetch_all(&self.pool).await?;
+        for path in paths {
+            let r = tachyon_release_parser::parse(&path);
+            if r.title.chars().any(char::is_alphabetic) {
+                let year = t.year.or(r.year.map(i32::from));
+                let clash: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM titles o WHERE o.id <> $1 AND o.kind = $2 AND lower(o.name) = lower($3) AND coalesce(o.year, 0) = coalesce($4, 0))")
+                    .bind(t.id)
+                    .bind(&t.kind)
+                    .bind(&r.title)
+                    .bind(year)
+                    .fetch_one(&self.pool)
+                    .await?;
+                if clash {
+                    return Ok(false);
+                }
+                sqlx::query("UPDATE titles SET name = $2, sort_name = $3, year = $4, updated_at = now() WHERE id = $1")
+                    .bind(t.id)
+                    .bind(&r.title)
+                    .bind(tachyon_catalog::sort_name_of(&r.title))
+                    .bind(year)
+                    .execute(&self.pool)
+                    .await?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub async fn enrich_title(&self, id: i64) -> Result<Outcome, EnrichError> {
-        let Some(t) = sqlx::query_as::<_, TitleRow>("SELECT id, kind, name, year, tmdb_id, metadata, locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await? else {
+        let Some(mut t) = sqlx::query_as::<_, TitleRow>("SELECT id, kind, name, year, tmdb_id, metadata, locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await? else {
             return Ok(Outcome::Skipped);
         };
+        if t.tmdb_id.is_none() && self.repair_letterless(&t).await? {
+            if let Some(fresh) = sqlx::query_as::<_, TitleRow>("SELECT id, kind, name, year, tmdb_id, metadata, locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await? {
+                t = fresh;
+            }
+        }
         let is_show = match t.kind.as_str() {
             "movie" => false,
             "show" => true,
@@ -791,7 +832,8 @@ impl Enricher {
         // TMDB's title replaces a filed name that isn't really a name: no letters at all (a disc's
         // 00000.m2ts), all one case ("1 happy family usa" from 1.happy.family.usa), or the same
         // words with worse punctuation ("1 Happy Family USA" for "#1 Happy Family USA"). A name
-        // that reads like a name of its own keeps the one it was filed under.
+        // that reads like a name of its own keeps the one it was filed under. A collection's
+        // index in front ("039 Raiders of the Lost Ark") counts as worse punctuation.
         let mut fixed_name = local.title.clone().or_else(|| Some(d.display_name().to_owned())).filter(|n| n.chars().any(char::is_alphabetic));
         // Another title already filed under that name and year (one name per kind and year): keep
         // this one's name rather than fail the whole update. The tmdb id check above flags it to merge.
@@ -821,11 +863,15 @@ impl Enricher {
                  name = CASE WHEN $9::text IS NOT NULL AND NOT ('title' = ANY(locked_fields)) AND (
                      name !~ '[[:alpha:]]'
                      OR name = lower(name) OR name = upper(name)
-                     OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))) THEN $9 ELSE name END,
+                     OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))
+                     OR (name ~ '^[0-9]{2,4}([[:space:]]+-[[:space:]]+|[[:space:]]*[.-][[:space:]]*|[[:space:]]+)[[:alpha:]]'
+                         AND lower(regexp_replace(regexp_replace(name, '^[0-9]{2,4}[^[:alnum:]]*', ''), '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))) THEN $9 ELSE name END,
                  sort_name = CASE WHEN $9::text IS NOT NULL AND NOT ('title' = ANY(locked_fields)) AND (
                      name !~ '[[:alpha:]]'
                      OR name = lower(name) OR name = upper(name)
-                     OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))) AND NOT ('sortTitle' = ANY(locked_fields)) THEN $10 ELSE sort_name END,
+                     OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))
+                     OR (name ~ '^[0-9]{2,4}([[:space:]]+-[[:space:]]+|[[:space:]]*[.-][[:space:]]*|[[:space:]]+)[[:alpha:]]'
+                         AND lower(regexp_replace(regexp_replace(name, '^[0-9]{2,4}[^[:alnum:]]*', ''), '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))) AND NOT ('sortTitle' = ANY(locked_fields)) THEN $10 ELSE sort_name END,
                  updated_at = now()
              WHERE id = $1",
         )

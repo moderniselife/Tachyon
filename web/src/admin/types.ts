@@ -214,6 +214,8 @@ export interface AdminUser {
   /** null = every library */
   libraries: string[] | null;
   maxRating: string | null;
+  /** What they may do with requests and issues (see Users → Manage). */
+  requests?: import('./RequestPerms').UserRequestPerms;
   createdAt: string;
   lastPlayed: string | null;
   profiles: AdminProfile[];

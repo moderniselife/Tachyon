@@ -11,6 +11,7 @@ import { validatePassword, validateProfileName, validateUsername } from '../vali
 import { useToast } from '../toast';
 import { Async, Card, Check, DataTable, Empty, Field, Fieldset, Modal, PageHeader, Pill, Toggle, useConfirm, useCopy, type Column } from '../ui';
 import type { AdminLibrary, AdminUser, Invite } from '../types';
+import { defaultRequestPerms, parseQuota, RequestPerms, type UserRequestPerms } from '../RequestPerms';
 
 type Lib = Pick<AdminLibrary, 'id' | 'name'>;
 
@@ -93,18 +94,21 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
   const [name, setName] = useState(user.name);
   const [admin, setAdmin] = useState(user.admin);
   const [access, setAccess] = useState<string[] | null>(user.libraries);
+  const [rp, setRp] = useState<UserRequestPerms>({ ...defaultRequestPerms, ...(user.requests ?? {}) });
   const [password, setPassword] = useState('');
   const [newProfile, setNewProfile] = useState('');
   const [shown, setShown] = useState(false);
   const nameErr = validateUsername(name);
   const passErr = password ? validatePassword(password) : null;
-  const dirty = name.trim() !== user.name || admin !== user.admin || JSON.stringify(access) !== JSON.stringify(user.libraries);
+  const dirty = name.trim() !== user.name || admin !== user.admin || JSON.stringify(access) !== JSON.stringify(user.libraries) || JSON.stringify(rp) !== JSON.stringify({ ...defaultRequestPerms, ...(user.requests ?? {}) });
 
   const save = (e: FormEvent) => {
     e.preventDefault();
     setShown(true);
     if (nameErr) return;
-    update.mutate({ id: user.id, name: name.trim(), admin, libraries: access }, { onSuccess: onClose });
+    const bad = (q: UserRequestPerms['movieQuota']) => q !== null && parseQuota(String(q.limit), String(q.days)) === undefined;
+    if (bad(rp.movieQuota) || bad(rp.seriesQuota)) return;
+    update.mutate({ id: user.id, name: name.trim(), admin, libraries: access, requests: rp }, { onSuccess: onClose });
   };
   const changePassword = () => {
     setShown(true);
@@ -134,6 +138,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
         <div className="ad-field"><Toggle checked={admin} onChange={setAdmin} label="Administrator" description={me ? 'You cannot remove your own admin access.' : 'Can open this admin panel.'} /></div>
       </div>
       {!admin && <AccessPicker libraries={libraries} value={access} onChange={setAccess} />}
+      <RequestPerms value={rp} onChange={setRp} admin={admin} />
       <section className="ad-subsection" aria-labelledby="pw-h">
         <h3 id="pw-h">Reset password</h3>
         <div className="ad-inline">

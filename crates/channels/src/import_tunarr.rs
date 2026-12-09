@@ -75,79 +75,69 @@ pub struct Prog {
     pub year: Option<i32>,
     pub duration_ms: i64,
     pub rating: Option<String>,
+    /// The Plex ratingKey (`externalId`), only for Plex sources.
     pub rating_key: Option<String>,
-    pub source_name: Option<String>,
+    pub plex_guid: Option<String>,
+    /// The Tunarr media source (Plex server) uuid.
     pub source_id: Option<String>,
-    pub machine_id: Option<String>,
+    /// TMDB id of the episode or movie itself.
     pub tmdb: Option<i64>,
     pub imdb: Option<String>,
     pub tvdb: Option<i64>,
+    pub show_tmdb: Option<i64>,
+    pub show_tvdb: Option<i64>,
+    pub show_imdb: Option<String>,
 }
 
-fn s(v: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| match v.get(*k) {
+fn s(v: &Value, key: &str) -> Option<String> {
+    match v.get(key) {
         Some(Value::String(x)) if !x.is_empty() => Some(x.clone()),
         Some(Value::Number(n)) => Some(n.to_string()),
         _ => None,
-    })
+    }
 }
 
-fn n(v: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|k| match v.get(*k) {
+fn n(v: &Value, key: &str) -> Option<i64> {
+    match v.get(key) {
         Some(Value::Number(x)) => x.as_i64(),
         Some(Value::String(x)) => x.parse().ok(),
         _ => None,
-    })
+    }
 }
 
-/// Read a program object in any of Tunarr's shapes (current and older).
+/// `identifiers: [{type, id}]` -> the id of one type.
+fn ident(v: &Value, ty: &str) -> Option<String> {
+    v.get("identifiers")?.as_array()?.iter().find(|i| i.get("type").and_then(Value::as_str) == Some(ty)).and_then(|i| s(i, "id"))
+}
+
+/// Read a content program (the `program` object of `/api/channels/{id}/programming`).
 pub fn parse_prog(p: &Value, fallback_duration: i64) -> Prog {
-    let sub = s(p, &["subtype", "type"]).unwrap_or_default().to_lowercase();
-    let kind = match sub.as_str() {
+    let kind = match s(p, "type").unwrap_or_default().as_str() {
         "episode" => "episode",
         "movie" => "movie",
         _ => "other",
-    }
-    .to_owned();
-    let nested = |a: &str, b: &str| p.get(a).and_then(|x| x.get(b)).and_then(|x| x.as_str()).map(str::to_owned);
-    let show = s(p, &["showTitle", "showName", "grandparentTitle"]).or_else(|| nested("show", "title")).or_else(|| nested("grandparent", "title"));
-    let mut prog = Prog {
-        kind: if kind == "other" && show.is_some() { "episode".into() } else { kind },
-        title: s(p, &["title", "episodeTitle"]).unwrap_or_default(),
-        show,
-        season: n(p, &["seasonNumber", "season", "parentIndex"]).map(|x| x as i32).or_else(|| p.get("season").and_then(|x| x.get("index")).and_then(|x| x.as_i64()).map(|x| x as i32)),
-        episode: n(p, &["episodeNumber", "episode", "index"]).map(|x| x as i32),
-        year: n(p, &["year"]).map(|x| x as i32).or_else(|| s(p, &["date", "originallyAvailableAt"]).and_then(|d| d.get(..4).and_then(|y| y.parse().ok()))),
-        duration_ms: n(p, &["duration", "durationMs"]).filter(|d| *d > 0).unwrap_or(fallback_duration),
-        rating: s(p, &["rating", "contentRating"]),
-        rating_key: s(p, &["externalKey", "ratingKey", "plexRatingKey", "serverKey"]),
-        source_name: s(p, &["externalSourceName", "serverName"]),
-        source_id: s(p, &["externalSourceId", "mediaSourceId"]),
-        machine_id: s(p, &["machineIdentifier", "serverMachineIdentifier"]),
-        ..Default::default()
     };
-    if let Some(src) = s(p, &["externalSourceType"]) {
-        if src != "plex" && prog.rating_key.is_some() {
-            // a Jellyfin/Emby key is not a Plex ratingKey
-            prog.rating_key = None;
-        }
+    let show = p.get("show").filter(|v| v.is_object());
+    let source_plex = s(p, "sourceType").is_none_or(|t| t == "plex");
+    Prog {
+        kind: kind.to_owned(),
+        title: s(p, "title").unwrap_or_default(),
+        show: show.and_then(|sh| s(sh, "title")),
+        season: p.get("season").and_then(|x| n(x, "index")).map(|x| x as i32),
+        episode: n(p, "episodeNumber").map(|x| x as i32),
+        year: n(p, "year").map(|x| x as i32),
+        duration_ms: n(p, "duration").filter(|d| *d > 0).unwrap_or(fallback_duration),
+        rating: s(p, "rating").or_else(|| show.and_then(|sh| s(sh, "rating"))),
+        rating_key: if source_plex { s(p, "externalId") } else { None },
+        plex_guid: ident(p, "plex-guid"),
+        source_id: s(p, "mediaSourceId"),
+        tmdb: ident(p, "tmdb").and_then(|i| i.parse().ok()),
+        imdb: ident(p, "imdb"),
+        tvdb: ident(p, "tvdb").and_then(|i| i.parse().ok()),
+        show_tmdb: show.and_then(|sh| ident(sh, "tmdb")).and_then(|i| i.parse().ok()),
+        show_tvdb: show.and_then(|sh| ident(sh, "tvdb")).and_then(|i| i.parse().ok()),
+        show_imdb: show.and_then(|sh| ident(sh, "imdb")),
     }
-    if let Some(ids) = p.get("externalIds").and_then(|v| v.as_array()) {
-        for e in ids {
-            let src = s(e, &["source", "type"]).unwrap_or_default().to_lowercase();
-            let id = s(e, &["id", "sourceId", "value"]);
-            match (src.as_str(), id) {
-                ("tmdb", Some(i)) => prog.tmdb = i.parse().ok(),
-                ("imdb", Some(i)) => prog.imdb = Some(i),
-                ("tvdb", Some(i)) => prog.tvdb = i.parse().ok(),
-                _ => {}
-            }
-        }
-    }
-    prog.tmdb = prog.tmdb.or_else(|| n(p, &["tmdbId"]));
-    prog.tvdb = prog.tvdb.or_else(|| n(p, &["tvdbId"]));
-    prog.imdb = prog.imdb.clone().or_else(|| s(p, &["imdbId"]));
-    prog
 }
 
 /// One entry of a channel's lineup after resolving program references.
@@ -156,36 +146,21 @@ pub enum Entry {
     Prog(Prog),
     Flex(i64),
     Redirect(String),
-    Custom(String),
 }
 
-/// Turn a `/programming` (or older `/programs`) response into entries.
+/// Turn `/api/channels/{id}/programming` into entries in air order: `lineup` items name a key of
+/// `programs`; `content` and `custom` programs carry a `program`; `flex` and `redirect` do not.
 pub fn parse_programming(v: &Value) -> Vec<Entry> {
-    let programs: HashMap<String, Value> = match v.get("programs") {
-        Some(Value::Object(m)) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-        Some(Value::Array(a)) => a.iter().filter_map(|p| s(p, &["id", "uniqueId"]).map(|id| (id, p.clone()))).collect(),
-        _ => HashMap::new(),
-    };
-    let lineup: Vec<Value> = match v {
-        Value::Array(a) => a.clone(),
-        _ => v.get("lineup").and_then(|l| l.as_array()).cloned().unwrap_or_default(),
-    };
+    let programs = v.get("programs").and_then(Value::as_object);
     let mut out = vec![];
-    for it in lineup {
-        let t = s(&it, &["type"]).unwrap_or_default().to_lowercase();
-        let dur = n(&it, &["durationMs", "duration"]).unwrap_or(0);
-        match t.as_str() {
-            "flex" | "offline" => out.push(Entry::Flex(dur)),
-            "redirect" => out.push(Entry::Redirect(s(&it, &["channel", "channelName", "channelNumber"]).unwrap_or_default())),
-            "custom" if !programs.contains_key(&s(&it, &["id"]).unwrap_or_default()) => out.push(Entry::Custom(s(&it, &["customShowId", "customShowName"]).unwrap_or_default())),
-            _ => {
-                let base = s(&it, &["id", "persisted", "programId"]).and_then(|id| programs.get(&id).cloned());
-                let mut merged = base.unwrap_or_else(|| it.clone());
-                if merged.get("title").is_none() && it.get("title").is_some() {
-                    merged = it.clone();
-                }
-                out.push(Entry::Prog(parse_prog(&merged, dur)));
-            }
+    for it in v.get("lineup").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+        let dur = n(it, "durationMs").or_else(|| n(it, "duration")).unwrap_or(0);
+        let def = s(it, "id").and_then(|id| programs.and_then(|m| m.get(&id)));
+        let ty = s(it, "type").or_else(|| def.and_then(|d| s(d, "type"))).unwrap_or_default();
+        match (ty.as_str(), def.and_then(|d| d.get("program"))) {
+            (_, Some(p)) if p.is_object() => out.push(Entry::Prog(parse_prog(p, dur))),
+            ("redirect", _) => out.push(Entry::Redirect(s(it, "channel").or_else(|| def.and_then(|d| s(d, "channel"))).unwrap_or_default())),
+            _ => out.push(Entry::Flex(dur)),
         }
     }
     out
@@ -205,27 +180,48 @@ pub struct LibRow {
     pub season: Option<i32>,
     pub episode: Option<i32>,
     pub plex_key: Option<String>,
+    pub plex_guid: Option<String>,
     pub show: Option<String>,
+    pub show_tmdb: Option<i64>,
+    pub show_tvdb: Option<i64>,
+    pub show_imdb: Option<String>,
     pub duration_ms: i64,
+}
+
+/// Show titles compare without a trailing "(2023)" year.
+fn show_key(t: &str) -> String {
+    let t = t.trim();
+    let t = match t.rfind(" (") {
+        Some(i) if t.ends_with(')') && t[i + 2..t.len() - 1].len() == 4 && t[i + 2..t.len() - 1].bytes().all(|b| b.is_ascii_digit()) => &t[..i],
+        _ => t,
+    };
+    norm_title(t)
 }
 
 #[derive(Default)]
 pub struct LibIndex {
     rows: Vec<LibRow>,
     by_plex: HashMap<String, Vec<usize>>,
+    by_guid: HashMap<String, usize>,
     by_tmdb: HashMap<(bool, i64), Vec<usize>>,
     by_tvdb: HashMap<(bool, i64), Vec<usize>>,
     by_imdb: HashMap<String, Vec<usize>>,
     movies: HashMap<String, Vec<usize>>,
     episodes: HashMap<(String, i32, i32), usize>,
+    by_show_tmdb: HashMap<(i64, i32, i32), usize>,
+    by_show_tvdb: HashMap<(i64, i32, i32), usize>,
+    by_show_imdb: HashMap<(String, i32, i32), usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum By {
+    EpisodeTmdb,
+    ShowIds,
+    PlexGuid,
     PlexKey,
     ExternalId,
-    TitleYear,
     ShowEpisode,
+    TitleYear,
 }
 
 impl LibIndex {
@@ -235,6 +231,9 @@ impl LibIndex {
             let is_ep = r.kind == "episode";
             if let Some(k) = &r.plex_key {
                 ix.by_plex.entry(k.clone()).or_default().push(i);
+            }
+            if let Some(g) = &r.plex_guid {
+                ix.by_guid.entry(g.clone()).or_insert(i);
             }
             if let Some(t) = r.tmdb {
                 ix.by_tmdb.entry((is_ep, t)).or_default().push(i);
@@ -246,8 +245,19 @@ impl LibIndex {
                 ix.by_imdb.entry(t.to_lowercase()).or_default().push(i);
             }
             if is_ep {
-                if let (Some(sh), Some(se), Some(ep)) = (&r.show, r.season, r.episode) {
-                    ix.episodes.entry((norm_title(sh), se, ep)).or_insert(i);
+                if let (Some(se), Some(ep)) = (r.season, r.episode) {
+                    if let Some(sh) = &r.show {
+                        ix.episodes.entry((show_key(sh), se, ep)).or_insert(i);
+                    }
+                    if let Some(t) = r.show_tmdb {
+                        ix.by_show_tmdb.entry((t, se, ep)).or_insert(i);
+                    }
+                    if let Some(t) = r.show_tvdb {
+                        ix.by_show_tvdb.entry((t, se, ep)).or_insert(i);
+                    }
+                    if let Some(t) = &r.show_imdb {
+                        ix.by_show_imdb.entry((t.to_lowercase(), se, ep)).or_insert(i);
+                    }
                 }
             } else {
                 ix.movies.entry(norm_title(&r.name)).or_default().push(i);
@@ -268,7 +278,7 @@ impl LibIndex {
         }
         if r.kind == "episode" {
             match (&p.show, &r.show) {
-                (Some(a), Some(b)) => norm_title(a) == norm_title(b),
+                (Some(a), Some(b)) => show_key(a) == show_key(b),
                 _ => p.season == r.season && p.episode == r.episode,
             }
         } else {
@@ -276,45 +286,65 @@ impl LibIndex {
         }
     }
 
-    /// Match a programme. `trust_key` says the programme's server is your own, so a ratingKey
-    /// match is accepted outright; otherwise it must also agree on names.
+    /// Match a programme, in order: the episode's own TMDB id; the show's TMDB (then TVDB, IMDb)
+    /// id with season and episode; Plex guid; Plex ratingKey; the movie's ids; show title with
+    /// SxxExx; movie title and year. `trust_key` says the programme's server is your own, so a
+    /// ratingKey match is accepted outright; otherwise it must also agree on names.
     pub fn find(&self, p: &Prog, trust_key: bool) -> Option<(&LibRow, By)> {
         if p.kind == "other" {
             return None;
         }
         let is_ep = p.kind == "episode";
-        if let Some(k) = &p.rating_key {
-            if let Some(c) = self.by_plex.get(k) {
-                if let Some(i) = c.iter().find(|i| (self.rows[**i].kind == "episode") == is_ep && (trust_key || self.agrees(&self.rows[**i], p))) {
-                    return Some((&self.rows[*i], By::PlexKey));
+        let first = |c: Option<&Vec<usize>>| c.and_then(|c| c.first().copied());
+        let hit = |i: usize, by: By| Some((&self.rows[i], by));
+        if is_ep {
+            if let Some(i) = p.tmdb.and_then(|t| first(self.by_tmdb.get(&(true, t)))) {
+                return hit(i, By::EpisodeTmdb);
+            }
+            if let (Some(se), Some(ep)) = (p.season, p.episode) {
+                let i = p.show_tmdb.and_then(|t| self.by_show_tmdb.get(&(t, se, ep))).or_else(|| p.show_tvdb.and_then(|t| self.by_show_tvdb.get(&(t, se, ep)))).or_else(|| p.show_imdb.as_ref().and_then(|t| self.by_show_imdb.get(&(t.to_lowercase(), se, ep))));
+                if let Some(i) = i {
+                    return hit(*i, By::ShowIds);
                 }
             }
         }
-        let pick = |c: Option<&Vec<usize>>| c.and_then(|c| c.first().copied());
-        let ext = p.tmdb.and_then(|t| pick(self.by_tmdb.get(&(is_ep, t)))).or_else(|| p.tvdb.and_then(|t| pick(self.by_tvdb.get(&(is_ep, t))))).or_else(|| p.imdb.as_ref().and_then(|t| pick(self.by_imdb.get(&t.to_lowercase())).filter(|i| (self.rows[*i].kind == "episode") == is_ep)));
-        if let Some(i) = ext {
-            return Some((&self.rows[i], By::ExternalId));
+        if let Some(i) = p.plex_guid.as_ref().and_then(|g| self.by_guid.get(g)) {
+            if (self.rows[*i].kind == "episode") == is_ep {
+                return hit(*i, By::PlexGuid);
+            }
+        }
+        if let Some(c) = p.rating_key.as_ref().and_then(|k| self.by_plex.get(k)) {
+            if let Some(i) = c.iter().find(|i| (self.rows[**i].kind == "episode") == is_ep && (trust_key || self.agrees(&self.rows[**i], p))) {
+                return hit(*i, By::PlexKey);
+            }
+        }
+        if !is_ep {
+            let ext = p.tmdb.and_then(|t| first(self.by_tmdb.get(&(false, t)))).or_else(|| p.tvdb.and_then(|t| first(self.by_tvdb.get(&(false, t))))).or_else(|| p.imdb.as_ref().and_then(|t| first(self.by_imdb.get(&t.to_lowercase())).filter(|i| self.rows[*i].kind != "episode")));
+            if let Some(i) = ext {
+                return hit(i, By::ExternalId);
+            }
         }
         if is_ep {
             if let (Some(sh), Some(se), Some(ep)) = (&p.show, p.season, p.episode) {
-                if let Some(i) = self.episodes.get(&(norm_title(sh), se, ep)) {
-                    return Some((&self.rows[*i], By::ShowEpisode));
+                if let Some(i) = self.episodes.get(&(show_key(sh), se, ep)) {
+                    return hit(*i, By::ShowEpisode);
                 }
             }
         } else if let Some(c) = self.movies.get(&norm_title(&p.title)) {
-            let best = c.iter().find(|i| p.year.is_none() || self.rows[**i].year.is_none() || self.rows[**i].year == p.year).or(None);
-            if let Some(i) = best {
-                return Some((&self.rows[*i], By::TitleYear));
+            if let Some(i) = c.iter().find(|i| p.year.is_none() || self.rows[**i].year.is_none() || self.rows[**i].year == p.year) {
+                return hit(*i, By::TitleYear);
             }
         }
         None
     }
 }
 
+#[allow(clippy::type_complexity)]
+type LibQueryRow = (i64, String, String, Option<i32>, Option<i64>, Option<i64>, Option<String>, Option<i32>, Option<i32>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<i64>);
+
 pub async fn load_index(pool: &PgPool) -> Result<LibIndex, sqlx::Error> {
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(i64, String, String, Option<i32>, Option<i64>, Option<i64>, Option<String>, Option<i32>, Option<i32>, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT t.id, t.kind, t.name, t.year, t.tmdb_id, t.tvdb_id, t.imdb_id, se.season_number, t.episode_number, t.metadata->>'plexKey', sh.name,
+    let rows: Vec<LibQueryRow> = sqlx::query_as(
+        "SELECT t.id, t.kind, t.name, t.year, t.tmdb_id, t.tvdb_id, t.imdb_id, COALESCE(se.season_number, t.season_number), t.episode_number, t.metadata->>'plexKey', t.metadata->>'plexGuid', sh.name, sh.tmdb_id, sh.tvdb_id, sh.imdb_id,
                 (SELECT max(f.duration_ms) FROM files f WHERE f.title_id = t.id AND f.state = 'available')
          FROM titles t
          LEFT JOIN titles se ON se.id = t.parent_id AND se.kind = 'season' AND t.kind = 'episode'
@@ -324,7 +354,9 @@ pub async fn load_index(pool: &PgPool) -> Result<LibIndex, sqlx::Error> {
     .fetch_all(pool)
     .await?;
     Ok(LibIndex::from_rows(
-        rows.into_iter().map(|(id, kind, name, year, tmdb, tvdb, imdb, season, episode, plex_key, show, dur)| LibRow { id, kind, name, year, tmdb, tvdb, imdb, season, episode, plex_key, show, duration_ms: dur.unwrap_or(0) }).collect(),
+        rows.into_iter()
+            .map(|(id, kind, name, year, tmdb, tvdb, imdb, season, episode, plex_key, plex_guid, show, show_tmdb, show_tvdb, show_imdb, dur)| LibRow { id, kind, name, year, tmdb, tvdb, imdb, season, episode, plex_key, plex_guid, show, show_tmdb, show_tvdb, show_imdb, duration_ms: dur.unwrap_or(0) })
+            .collect(),
     ))
 }
 
@@ -352,22 +384,8 @@ pub struct TunarrSummary {
     pub matched: usize,
     pub friend_server: usize,
     pub unmatched: usize,
+    pub flex: usize,
     pub filler_lists: usize,
-}
-
-struct Mapped {
-    items: Vec<LineupItem>,
-    report: Vec<Value>,
-    matched: usize,
-    friend: usize,
-    unmatched: usize,
-    total: usize,
-}
-
-/// A resolved programme before the own/friend decision.
-struct Pending {
-    prog: Prog,
-    hit: Option<(i64, i64, String, String, By)>, // id, local duration, title, label, how
 }
 
 fn label_of(p: &Prog) -> String {
@@ -381,17 +399,34 @@ fn show_title(p: &Prog) -> String {
     p.show.clone().unwrap_or_else(|| p.title.clone())
 }
 
-/// Import everything from Tunarr into Tachyon. `own` sources are decided after matching: a server
-/// whose programmes mostly match your library is yours, and unmatched programmes from any other
-/// Plex server are reported as "on a friend's server" and kept as remote references.
+/// A Tunarr media source (a Plex server).
+#[derive(Default, Clone)]
+struct Source {
+    name: String,
+    machine: Option<String>,
+}
+
+/// A programme matched (or not) against the library, before the own/friend decision.
+struct Pending {
+    prog: Prog,
+    hit: Option<(i64, String, By)>, // title id, Tachyon title, how
+}
+
+enum Slot {
+    Flex(i64),
+    Redirect(String, i64),
+    Prog(Pending),
+}
+
+/// Import everything from Tunarr into Tachyon. A Plex server is yours when it is listed in
+/// `own_servers` or most of its programmes match your library; unmatched programmes from any other
+/// server are reported as "on a friend's server" and kept as remote references. Flex and
+/// unmatched programmes stay in the lineup as gaps so the schedule keeps Tunarr's timing.
 pub async fn import_tunarr(pool: &PgPool, api: &dyn TunarrApi, opts: &TunarrOptions) -> Result<TunarrSummary, ChannelError> {
     let run_id: i64 = sqlx::query_scalar("INSERT INTO vchannel_import_runs (source) VALUES ('tunarr') RETURNING id").fetch_one(pool).await?;
     let res = run_import(pool, api, opts, run_id).await;
-    match &res {
-        Ok(_) => {}
-        Err(e) => {
-            sqlx::query("UPDATE vchannel_import_runs SET finished_at = now(), ok = false, summary = $2 WHERE id = $1").bind(run_id).bind(json!({"error": e.to_string()})).execute(pool).await?;
-        }
+    if let Err(e) = &res {
+        sqlx::query("UPDATE vchannel_import_runs SET finished_at = now(), ok = false, summary = $2 WHERE id = $1").bind(run_id).bind(json!({"error": e.to_string()})).execute(pool).await?;
     }
     res
 }
@@ -400,136 +435,112 @@ async fn run_import(pool: &PgPool, api: &dyn TunarrApi, opts: &TunarrOptions, ru
     let bad = ChannelError::Invalid;
     let channels = api.get("/api/channels").await.map_err(bad)?.ok_or_else(|| bad("Tunarr has no /api/channels".into()))?;
     let channels = channels.as_array().cloned().ok_or_else(|| bad("/api/channels did not return a list".into()))?;
-    let sources = api.get("/api/media-sources").await.ok().flatten().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let mut machine_by_source: HashMap<String, String> = HashMap::new();
-    for src in &sources {
-        let m = s(src, &["uuid", "machineIdentifier", "clientIdentifier"]);
-        for key in [s(src, &["id"]), s(src, &["name"])].into_iter().flatten() {
-            if let Some(m) = &m {
-                machine_by_source.insert(key, m.clone());
-            }
+    let mut sources: HashMap<String, Source> = HashMap::new();
+    for src in api.get("/api/media-sources").await.ok().flatten().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
+        if let Some(id) = s(&src, "id") {
+            sources.insert(id.clone(), Source { name: s(&src, "name").unwrap_or(id), machine: s(&src, "clientIdentifier").or_else(|| s(&src, "machineIdentifier")) });
         }
     }
+    let src_of = |id: &str| sources.get(id).cloned().unwrap_or_else(|| Source { name: id.to_owned(), machine: None });
+    let is_listed = |id: &str| {
+        let so = src_of(id);
+        opts.own_servers.iter().any(|o| o.eq_ignore_ascii_case(id) || o.eq_ignore_ascii_case(&so.name) || so.machine.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(o)))
+    };
     let index = load_index(pool).await?;
 
-    // custom shows can be referenced from lineups
-    let mut custom: HashMap<String, Vec<Prog>> = HashMap::new();
-    if let Some(list) = api.get("/api/custom-shows").await.ok().flatten().and_then(|v| v.as_array().cloned()) {
-        for cs in list {
-            let (Some(id), name) = (s(&cs, &["id"]), s(&cs, &["name"])) else { continue };
-            let progs = api.get(&format!("/api/custom-shows/{id}/programs")).await.ok().flatten().map(|v| parse_programming(&json!({"lineup": v.as_array().cloned().unwrap_or_default()}))).unwrap_or_default();
-            let progs: Vec<Prog> = progs.into_iter().filter_map(|e| if let Entry::Prog(p) = e { Some(p) } else { None }).collect();
-            custom.insert(id, progs.clone());
-            if let Some(nm) = name {
-                custom.insert(nm, progs);
-            }
-        }
-    }
-
-    // pass 1: read every channel's lineup and match locally
     struct ChanData {
         tid: String,
         number: i32,
         name: String,
         logo: Option<String>,
         group: Option<String>,
-        pend: Vec<Result<Pending, String>>, // Err = redirect/other note
-        flex: usize,
+        start_ms: Option<i64>,
+        slots: Vec<Slot>,
     }
     let mut data: Vec<ChanData> = vec![];
-    let mut per_source: HashMap<String, (usize, usize)> = HashMap::new(); // source -> (matched, total)
+    let mut per_source: HashMap<String, (usize, usize)> = HashMap::new(); // media source -> (matched, total)
+    let mut report: Vec<Value> = vec![];
     for c in &channels {
-        let Some(tid) = s(c, &["id"]) else { continue };
-        let number = n(c, &["number"]).unwrap_or(0) as i32;
+        let Some(tid) = s(c, "id") else { continue };
+        let number = n(c, "number").unwrap_or(0) as i32;
+        let name = s(c, "name").unwrap_or_else(|| format!("Channel {number}"));
         if number <= 0 {
             continue;
         }
-        let name = s(c, &["name"]).unwrap_or_else(|| format!("Channel {number}"));
-        let prog_json = match api.get(&format!("/api/channels/{tid}/programming")).await {
-            Ok(Some(v)) => Some(v),
-            _ => match api.get(&format!("/api/channels/{tid}/lineup")).await {
-                Ok(Some(v)) => Some(v),
-                _ => api.get(&format!("/api/channels/{tid}/programs")).await.ok().flatten(),
-            },
+        let Some(prog_json) = api.get(&format!("/api/channels/{tid}/programming")).await.ok().flatten() else {
+            report.push(json!({"status": "skipped", "channel": number, "channelName": name, "note": "no programming returned"}));
+            continue;
         };
-        let entries = prog_json.as_ref().map(parse_programming).unwrap_or_default();
-        let mut pend = vec![];
-        let mut flex = 0;
-        let mut queue: Vec<Entry> = entries;
-        let mut i = 0;
-        while i < queue.len() {
-            match queue[i].clone() {
-                Entry::Flex(_) => flex += 1,
-                Entry::Redirect(to) => pend.push(Err(format!("redirect to channel {to}"))),
-                Entry::Custom(id) => match custom.get(&id) {
-                    Some(ps) => {
-                        let at = i + 1;
-                        for (k, p) in ps.iter().enumerate() {
-                            queue.insert(at + k, Entry::Prog(p.clone()));
-                        }
-                    }
-                    None => pend.push(Err(format!("custom show {id} not found"))),
-                },
+        let mut slots = vec![];
+        for e in parse_programming(&prog_json) {
+            match e {
+                Entry::Flex(d) => slots.push(Slot::Flex(d)),
+                Entry::Redirect(to) => slots.push(Slot::Redirect(to, 0)),
                 Entry::Prog(p) => {
-                    let src = p.source_name.clone().or(p.source_id.clone()).unwrap_or_default();
-                    let hit = index.find(&p, opts.own_servers.iter().any(|o| o.eq_ignore_ascii_case(&src) || p.machine_id.as_deref() == Some(o)));
+                    let src = p.source_id.clone().unwrap_or_default();
+                    let hit = index.find(&p, is_listed(&src)).map(|(r, by)| (r.id, if r.kind == "episode" { r.show.clone().unwrap_or_default() } else { r.name.clone() }, by));
                     let e = per_source.entry(src).or_default();
                     e.1 += 1;
-                    let hit = hit.map(|(r, by)| {
-                        e.0 += 1;
-                        (r.id, r.duration_ms, if r.kind == "episode" { r.show.clone().unwrap_or_default() } else { r.name.clone() }, label_of(&p), by)
-                    });
-                    pend.push(Ok(Pending { prog: p, hit }));
+                    e.0 += usize::from(hit.is_some());
+                    slots.push(Slot::Prog(Pending { prog: p, hit }));
                 }
             }
-            i += 1;
         }
-        data.push(ChanData { tid, number, name, logo: c.get("icon").and_then(|i| i.get("path")).and_then(|p| p.as_str()).filter(|p| !p.is_empty()).map(str::to_owned), group: s(c, &["groupTitle"]), pend, flex });
+        // redirect items keep the lineup's duration
+        let lineup_durs: Vec<i64> = prog_json.get("lineup").and_then(Value::as_array).map(|l| l.iter().map(|i| n(i, "durationMs").or_else(|| n(i, "duration")).unwrap_or(0)).collect()).unwrap_or_default();
+        for (i, sl) in slots.iter_mut().enumerate() {
+            if let Slot::Redirect(_, d) = sl {
+                *d = lineup_durs.get(i).copied().unwrap_or(0);
+            }
+        }
+        data.push(ChanData { tid, number, name, logo: c.get("icon").and_then(|i| i.get("path")).and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned), group: s(c, "groupTitle"), start_ms: n(c, "startTime"), slots });
     }
 
     // which servers are yours
-    let own: HashSet<String> = per_source.iter().filter(|(k, (m, t))| opts.own_servers.iter().any(|o| o.eq_ignore_ascii_case(k)) || (*t > 0 && *m * 2 >= *t && !k.is_empty())).map(|(k, _)| k.clone()).collect();
+    let own: HashSet<String> = per_source.iter().filter(|(k, (m, t))| is_listed(k) || (*t > 0 && *m * 2 >= *t && !k.is_empty())).map(|(k, _)| k.clone()).collect();
 
     let mut sum = TunarrSummary { run_id, channels: data.len(), ..Default::default() };
-    let mut report: Vec<Value> = vec![];
     for cd in data {
-        let mut m = Mapped { items: vec![], report: vec![], matched: 0, friend: 0, unmatched: 0, total: 0 };
-        for p in cd.pend {
-            m.total += 1;
-            match p {
-                Err(note) => {
-                    m.unmatched += 1;
-                    m.report.push(json!({"status": "unmatched", "channel": cd.number, "channelName": cd.name, "title": "", "note": note}));
+        let (mut items, mut matched, mut friend, mut unmatched) = (vec![], 0usize, 0usize, 0usize);
+        for sl in cd.slots {
+            match sl {
+                Slot::Flex(d) => {
+                    sum.flex += 1;
+                    items.push(LineupItem { duration_ms: d, flex: true, ..Default::default() });
                 }
-                Ok(Pending { prog, hit: Some((id, dur, title, label, by)) }) => {
-                    m.matched += 1;
-                    m.items.push(LineupItem { title_id: Some(id), remote: None, duration_ms: if dur > 0 { dur } else { prog.duration_ms }, title, label });
-                    let _ = by;
+                Slot::Redirect(to, d) => {
+                    unmatched += 1;
+                    report.push(json!({"status": "unmatched", "channel": cd.number, "channelName": cd.name, "title": "", "note": format!("redirect to channel {to}")}));
+                    items.push(LineupItem { duration_ms: d, flex: true, ..Default::default() });
                 }
-                Ok(Pending { prog, hit: None }) => {
-                    let src = prog.source_name.clone().or(prog.source_id.clone()).unwrap_or_default();
-                    let is_friend = prog.rating_key.is_some() && !src.is_empty() && !own.contains(&src) && prog.kind != "other";
+                Slot::Prog(Pending { prog, hit: Some((id, title, by)) }) => {
+                    matched += 1;
+                    report.push(json!({"status": "matched", "channel": cd.number, "channelName": cd.name, "title": prog.title, "show": prog.show, "season": prog.season, "episode": prog.episode, "year": prog.year, "by": by, "titleId": id}));
+                    items.push(LineupItem { title_id: Some(id), duration_ms: prog.duration_ms, title, label: label_of(&prog), ..Default::default() });
+                }
+                Slot::Prog(Pending { prog, hit: None }) => {
+                    let src_id = prog.source_id.clone().unwrap_or_default();
+                    let src = src_of(&src_id);
+                    let is_friend = prog.rating_key.is_some() && !src_id.is_empty() && !own.contains(&src_id) && prog.kind != "other";
                     if is_friend {
-                        let machine = prog.machine_id.clone().or_else(|| machine_by_source.get(&src).cloned()).or_else(|| prog.source_id.as_ref().and_then(|i| machine_by_source.get(i).cloned())).unwrap_or_else(|| src.clone());
-                        let remote = RemoteRef { machine_identifier: machine, rating_key: prog.rating_key.clone().unwrap_or_default(), title: prog.title.clone(), show: prog.show.clone(), season: prog.season, episode: prog.episode, duration_ms: prog.duration_ms, rating: prog.rating.clone() };
-                        m.friend += 1;
-                        m.report.push(json!({"status": "friend_server", "channel": cd.number, "channelName": cd.name, "title": prog.title, "show": prog.show, "season": prog.season, "episode": prog.episode, "server": src, "remote": remote}));
-                        m.items.push(LineupItem { title_id: None, remote: Some(remote), duration_ms: prog.duration_ms, title: show_title(&prog), label: label_of(&prog) });
+                        let remote = RemoteRef { machine_identifier: src.machine.clone().unwrap_or_else(|| src_id.clone()), rating_key: prog.rating_key.clone().unwrap_or_default(), title: prog.title.clone(), show: prog.show.clone(), season: prog.season, episode: prog.episode, duration_ms: prog.duration_ms, rating: prog.rating.clone() };
+                        friend += 1;
+                        report.push(json!({"status": "friend_server", "channel": cd.number, "channelName": cd.name, "title": prog.title, "show": prog.show, "season": prog.season, "episode": prog.episode, "year": prog.year, "server": src.name, "remote": remote}));
+                        items.push(LineupItem { remote: Some(remote), duration_ms: prog.duration_ms, title: show_title(&prog), label: label_of(&prog), ..Default::default() });
                     } else {
-                        m.unmatched += 1;
-                        m.report.push(json!({"status": "unmatched", "channel": cd.number, "channelName": cd.name, "title": prog.title, "show": prog.show, "season": prog.season, "episode": prog.episode, "year": prog.year, "server": src, "note": "not in your library"}));
+                        unmatched += 1;
+                        report.push(json!({"status": "unmatched", "channel": cd.number, "channelName": cd.name, "title": prog.title, "show": prog.show, "season": prog.season, "episode": prog.episode, "year": prog.year, "server": src.name, "note": "not in your library"}));
+                        items.push(LineupItem { duration_ms: prog.duration_ms, title: show_title(&prog), label: label_of(&prog), missing: true, ..Default::default() });
                     }
                 }
             }
         }
-        sum.programmes += m.total;
-        sum.matched += m.matched;
-        sum.friend_server += m.friend;
-        sum.unmatched += m.unmatched;
-        report.extend(m.report);
-        let _ = cd.flex;
+        sum.programmes += matched + friend + unmatched;
+        sum.matched += matched;
+        sum.friend_server += friend;
+        sum.unmatched += unmatched;
 
-        let config = json!({ "lineup": m.items, "tunarr": { "id": cd.tid, "matched": m.matched, "friendServer": m.friend, "unmatched": m.unmatched } });
+        let config = json!({ "lineup": items, "keepTimes": true, "startMs": cd.start_ms, "tunarr": { "id": cd.tid, "matched": matched, "friendServer": friend, "unmatched": unmatched } });
         let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, origin FROM vchannels WHERE number = $1").bind(cd.number).fetch_optional(pool).await?;
         match existing {
             None => {
@@ -548,23 +559,22 @@ async fn run_import(pool: &PgPool, api: &dyn TunarrApi, opts: &TunarrOptions, ru
         }
     }
 
-    // filler lists
+    // filler lists: /api/filler-lists/{id}/programs is a list of program objects
     if let Some(lists) = api.get("/api/filler-lists").await.ok().flatten().and_then(|v| v.as_array().cloned()) {
         for fl in lists {
-            let (Some(fid), Some(name)) = (s(&fl, &["id"]), s(&fl, &["name"])) else { continue };
-            let progs = api.get(&format!("/api/filler-lists/{fid}/programs")).await.ok().flatten().map(|v| parse_programming(&json!({"lineup": v.as_array().cloned().unwrap_or_default()}))).unwrap_or_default();
+            let (Some(fid), Some(name)) = (s(&fl, "id"), s(&fl, "name")) else { continue };
+            let progs = api.get(&format!("/api/filler-lists/{fid}/programs")).await.ok().flatten().and_then(|v| v.as_array().cloned()).unwrap_or_default();
             let list_id: i64 = sqlx::query_scalar("INSERT INTO vchannel_filler_lists (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id").bind(&name).fetch_one(pool).await?;
             sqlx::query("DELETE FROM vchannel_filler_items WHERE list_id = $1").bind(list_id).execute(pool).await?;
             let mut pos = 0;
-            for e in progs {
-                if let Entry::Prog(p) = e {
-                    if let Some((r, _)) = index.find(&p, false) {
-                        sqlx::query("INSERT INTO vchannel_filler_items (list_id, title_id, duration_ms, position) VALUES ($1,$2,$3,$4)").bind(list_id).bind(r.id).bind(if r.duration_ms > 0 { r.duration_ms } else { p.duration_ms }).bind(pos).execute(pool).await?;
-                        pos += 1;
-                    } else {
-                        report.push(json!({"status": "unmatched", "list": name, "title": p.title, "note": "filler item not in your library"}));
-                        sum.unmatched += 1;
-                    }
+            for pj in progs {
+                let p = parse_prog(pj.get("program").filter(|v| v.is_object()).unwrap_or(&pj), 0);
+                if let Some((r, _)) = index.find(&p, false) {
+                    sqlx::query("INSERT INTO vchannel_filler_items (list_id, title_id, duration_ms, position) VALUES ($1,$2,$3,$4)").bind(list_id).bind(r.id).bind(if r.duration_ms > 0 { r.duration_ms } else { p.duration_ms }).bind(pos).execute(pool).await?;
+                    pos += 1;
+                } else {
+                    report.push(json!({"status": "unmatched", "list": name, "title": p.title, "note": "filler item not in your library"}));
+                    sum.unmatched += 1;
                 }
             }
             sum.filler_lists += 1;
@@ -574,7 +584,7 @@ async fn run_import(pool: &PgPool, api: &dyn TunarrApi, opts: &TunarrOptions, ru
     let by_status: BTreeMap<&str, usize> = BTreeMap::from([("matched", sum.matched), ("friend_server", sum.friend_server), ("unmatched", sum.unmatched)]);
     sqlx::query("UPDATE vchannel_import_runs SET finished_at = now(), ok = true, summary = $2, report = $3 WHERE id = $1")
         .bind(run_id)
-        .bind(json!({"channels": sum.channels, "created": sum.created, "updated": sum.updated, "skipped": sum.skipped, "programmes": sum.programmes, "counts": by_status, "fillerLists": sum.filler_lists}))
+        .bind(json!({"channels": sum.channels, "created": sum.created, "updated": sum.updated, "skipped": sum.skipped, "programmes": sum.programmes, "flex": sum.flex, "counts": by_status, "fillerLists": sum.filler_lists}))
         .bind(Value::Array(report))
         .execute(pool)
         .await?;

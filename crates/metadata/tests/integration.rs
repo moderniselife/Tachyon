@@ -1044,6 +1044,40 @@ async fn a_name_without_letters_takes_the_tmdb_title() {
     db.finish().await;
 }
 
+#[tokio::test]
+async fn list_indexed_names_match_and_take_the_tmdb_title() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
+    // "010 The Matrix" finds nothing as filed; the index-less title matches (year agrees).
+    let t = NewTitle { name: "010 The Matrix".into(), year: Some(1999), ..Default::default() };
+    let id = c.upsert_movie(&t).await.unwrap();
+    assert!(matches!(e.enrich_title(id.0).await.unwrap(), Outcome::Matched { .. }));
+    assert_eq!(c.title(id).await.unwrap().unwrap().name, "The Matrix");
+    sqlx::query("UPDATE titles SET tmdb_id = NULL, name = '039 The Matrix 2' WHERE id = $1").bind(id.0).execute(c.pool()).await.unwrap();
+    // Already matched (poster from Plex) but still wearing the index: "039 The Matrix" -> "The Matrix".
+    let m = c.upsert_movie(&NewTitle { name: "039 The Matrix".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
+    assert!(matches!(e.enrich_title(m.0).await.unwrap(), Outcome::Matched { .. }));
+    assert_eq!(c.title(m).await.unwrap().unwrap().name, "The Matrix");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn letterless_names_are_rederived_from_file_paths() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
+    let src = c.upsert_source("discsrc", SourceKind::Http, &json!({})).await.unwrap();
+    let id = c.upsert_movie(&NewTitle { name: "00000".into(), year: Some(2006), ..Default::default() }).await.unwrap();
+    let f = c.upsert_file(src, "Movies/Nightbreed (2006)/STREAM/00000.m2ts", 1000, None, None, &json!({})).await.unwrap();
+    c.attach_file_to_title(f, id).await.unwrap();
+    e.enrich_title(id.0).await.unwrap();
+    assert_eq!(c.title(id).await.unwrap().unwrap().name, "Nightbreed");
+    db.finish().await;
+}
+
 // ---- title variants ------------------------------------------------------------------------
 
 async fn enrich_named(c: &Catalog, e: &Enricher, name: &str, year: Option<i32>, show: bool) -> (Outcome, Value) {

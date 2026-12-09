@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from
 import { useLibraries } from '../api/hooks';
 import { useLiveStatus } from '../api/livetv';
 import { useRequestsStatus } from '../api/requests';
+import { NotificationBell } from './NotificationBell';
 import type { Library } from '../api/types';
 import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
@@ -208,6 +209,7 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
         </div>
         <div className="topnav-right">
           <SearchBox placeholder="Search" compact />
+          <NotificationBell />
           <AccountMenu />
         </div>
       </nav>
@@ -365,6 +367,7 @@ export function Shell() {
           {!isTitle && (
             <header className={`m-header ${scrolled ? 'is-scrolled' : ''}`}>
               <Link to="/" className="m-brand focusable">Tachyon</Link>
+              <NotificationBell />
               <AccountMenu />
             </header>
           )}

@@ -362,6 +362,28 @@ async fn add_source(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<S
     Ok((StatusCode::CREATED, Json(json!({ "name": name, "kind": b.kind, "restartRequired": true }))))
 }
 
+/// Adds a local folder as a source the same way `POST /admin/sources` does (for the copy-to-local
+/// destination): stored, registered in the catalog, serving after the next restart. An existing
+/// local source of that name with the same folder is accepted as it is.
+pub(crate) async fn add_local_root(st: &ApiState, name: &str, root: &str) -> Result<(), ApiError> {
+    let b = SourceIn { name: name.into(), kind: "local".into(), root: root.into(), ..Default::default() };
+    let stored = check_source(&b, true)?;
+    let pool = st.catalog.pool();
+    if aq::source_names(pool).await?.iter().any(|n| n == name) {
+        let have: Option<String> = sqlx::query_scalar("SELECT config->>'root' FROM sources WHERE name = $1 AND kind = 'local'").bind(name).fetch_optional(pool).await?.flatten();
+        return if have.as_deref().map(|r| r.trim_end_matches('/')) == Some(root.trim().trim_end_matches('/')) {
+            Ok(())
+        } else {
+            Err(ApiError::conflict("a source with that name already exists; choose it as the destination instead"))
+        };
+    }
+    st.catalog.upsert_source(name, tachyon_catalog::SourceKind::Local, &json!({ "root": root.trim() })).await?;
+    let mut all = extra_sources(st).await;
+    all.push(stored);
+    aq::set_setting(pool, EXTRA_SOURCES, &Value::Array(all)).await?;
+    Ok(())
+}
+
 /// `DELETE /admin/sources/:name`: forget a source added in the web app (config-file sources are
 /// removed by editing the file). Its catalog entry and files stay; it stops loading at the next start.
 async fn remove_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Path<String>) -> Result<StatusCode, ApiError> {

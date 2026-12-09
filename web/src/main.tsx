@@ -12,6 +12,7 @@ import './styles/pages.css';
 import './styles/player.css';
 import './styles/lists.css';
 import './styles/media.css';
+import './styles/workflow.css';
 import './styles/tv.css';
 import './styles/livetv.css';
 import './styles/ai.css';

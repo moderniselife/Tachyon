@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/source-client", "crates/container", "crates/index-cache", "crates/server", "crates/catalog", "crates/jellyfin-api", "crates/release-parser", "crates/api", "crates/ingest", "crates/metadata", "crates/playback", "crates/jellyfin-server", "crates/analysis", "crates/livetv", "crates/media", "crates/ai", "crates/channels"]
+members = ["crates/source-client", "crates/container", "crates/index-cache", "crates/server", "crates/catalog", "crates/jellyfin-api", "crates/release-parser", "crates/api", "crates/ingest", "crates/metadata", "crates/playback", "crates/jellyfin-server", "crates/analysis", "crates/livetv", "crates/media", "crates/ai", "crates/channels", "crates/plexfriends"]
 
 [workspace.package]
 version = "0.1.0"

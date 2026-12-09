@@ -25,6 +25,8 @@ pub(crate) struct Q<'a> {
     pub badges: std::sync::Arc<crate::badges::BadgeConfig>,
     /// Parental limit as a minimum age (`parental.rs`); None = no limit.
     pub max_age: Option<i32>,
+    /// Friends' Plex servers, for versions that live on one.
+    pub friends: Option<std::sync::Arc<tachyon_plexfriends::PlexFriends>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -600,10 +602,10 @@ impl Q<'_> {
             }
         };
         let (in_watchlist, favorite, user_rating) = self.user_state(id, profile).await?;
-        let versions = if matches!(card.kind, Kind::Movie | Kind::Episode) {
-            VersionDto::list(&tachyon_catalog::versions(self.pool, &[id.0]).await?.remove(&id.0).unwrap_or_default())
+        let (versions, more_versions) = if matches!(card.kind, Kind::Movie | Kind::Episode) {
+            VersionDto::split(&tachyon_catalog::versions_with_hidden(self.pool, &[id.0]).await?.remove(&id.0).unwrap_or_default())
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let x = self.detail_extras(id.0, r.kind.as_str(), meta, profile).await?;
         Ok(TitleDetail {
@@ -621,6 +623,7 @@ impl Q<'_> {
             original_title: x.original_title,
             localized_title: x.localized_title,
             versions,
+            more_versions,
             in_watchlist,
             favorite,
             user_rating,
@@ -838,8 +841,38 @@ impl Q<'_> {
         req: Option<tachyon_playback::PlayRequest>,
     ) -> Result<PlaySession, ApiError> {
         use tachyon_playback::Method;
-        let versions = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).unwrap_or_default();
-        let chosen = self.choose_version(&versions, req.as_ref(), profile, target).await?;
+        let mut versions = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).unwrap_or_default();
+        // "More ways to watch": a remote copy hidden behind a local one can still be asked for by id.
+        if let Some(id) = req.as_ref().and_then(|r| r.file_id).filter(|id| !versions.iter().any(|v| v.file_id == *id)) {
+            if let Some(h) = tachyon_catalog::versions_with_hidden(self.pool, &[target.0]).await?.remove(&target.0).and_then(|l| l.into_iter().find(|v| v.file_id == id)) {
+                versions.push(h);
+            }
+        }
+        let every_version = versions.clone();
+        // A version on a friend's server needs the server to answer and a free stream slot; when it
+        // does not, the next version is played (unless that exact one was asked for).
+        let mut friend_server: Option<String> = None;
+        let chosen = loop {
+            let c = self.choose_version(&versions, req.as_ref(), profile, target).await?.clone();
+            if !c.on_friend {
+                break c;
+            }
+            match self.friend_slot(&c, session_id).await {
+                Ok(name) => {
+                    friend_server = Some(name);
+                    break c;
+                }
+                Err(e) => {
+                    let asked = req.as_ref().and_then(|r| r.file_id) == Some(c.file_id);
+                    tracing::info!(file = c.file_id, "not playing from a friend's server: {}", e.message);
+                    versions.retain(|v| v.file_id != c.file_id);
+                    if asked || versions.is_empty() {
+                        return Err(e);
+                    }
+                }
+            }
+        };
+        let chosen = &chosen;
         let file = &BestFile { title_id: target.0, file_id: chosen.file_id, path: chosen.path.clone(), source: chosen.source.clone(), duration_ms: chosen.duration_ms, container: chosen.container.clone() };
         let mut cards = self.cards(&[target.0], profile).await?;
         let title = cards.pop().ok_or_else(|| ApiError::not_found("no such title"))?;
@@ -887,7 +920,11 @@ impl Q<'_> {
                         if msg.contains("404") || msg.contains("not found") {
                             sqlx::query("UPDATE files SET state = 'missing' WHERE id = $1").bind(file.file_id).execute(self.pool).await?;
                             tracing::warn!(source = %file.source, path = %file.path, "file is gone from its source; marked missing");
-                            if versions.len() > 1 {
+                            // Another copy (a remote one that a missing local copy was hiding, too)?
+                            let others = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).map_or(0, |l| l.len());
+                            if others > 0 {
+                                // a request for the file that is gone must not stick
+                                let req = req.map(|mut r| { r.file_id = None; r });
                                 return Box::pin(self.play_session(target, profile, token, session_id, req)).await;
                             }
                             return Err(ApiError::not_found(&format!(
@@ -932,9 +969,12 @@ impl Q<'_> {
             ready,
             tracks,
             video,
-            source_label: format!("{} · {}", file.source, if ready { "indexed" } else { "cold" }),
+            source_label: match &friend_server {
+                Some(name) => format!("Playing from {name}"),
+                None => format!("{} · {}", file.source, if ready { "indexed" } else { "cold" }),
+            },
             file_id: file.file_id.to_string(),
-            versions: if versions.len() > 1 { VersionDto::list(&versions) } else { Vec::new() },
+            versions: if every_version.len() > 1 { VersionDto::list(&every_version) } else { Vec::new() },
             next,
             method: "direct".into(),
             hls_url: None,
@@ -987,6 +1027,29 @@ impl Q<'_> {
         let info = media_info(container_name.as_deref().unwrap_or(&ext), duration, &streams);
         let request = req.unwrap_or_default();
         let client_containers: Option<Vec<String>> = request.profile.as_ref().map(|p| p.containers.clone());
+        // A friend's file the device can't play as it is: let the friend's server convert it (less of
+        // your bandwidth than reading the whole file), and fall back to converting here if it can't.
+        if let (Some(name), Some(f), Some(profile)) = (&friend_server, &self.friends, request.profile.as_ref()) {
+            let wanted = f.options().await.is_ok_and(|o| o.transcode == tachyon_plexfriends::Transcode::Auto);
+            if wanted && tachyon_playback::decide(&info, profile, &tachyon_playback::Selection::default()).method != Method::Direct {
+                let params = tachyon_plexfriends::TranscodeParams { offset_ms: start_ms, max_kbps: profile.max_bitrate_kbps, max_height: profile.max_height.map(i64::from), direct_play: false, direct_stream: true };
+                match self.friend_transcode(f, file.file_id, session_id, &params).await {
+                    Ok(url) => {
+                        out.url = url.clone();
+                        out.hls_url = Some(url);
+                        out.mime = "application/vnd.apple.mpegurl".into();
+                        out.container = "other".into();
+                        out.method = "transcode".into();
+                        out.reasons = vec![format!("{name} converts this for your device")];
+                        return Ok(out);
+                    }
+                    Err(e) => {
+                        tracing::info!(server = %name, "friend transcode: {e}");
+                        out.reasons.push(format!("{name} could not convert this ({e}), so Tachyon does"));
+                    }
+                }
+            }
+        }
         let started = pb
             .start(tachyon_playback::StartRequest { id: session_id.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms })
             .await;
@@ -1036,6 +1099,21 @@ impl Q<'_> {
             out.container = "other".into();
         }
         Ok(out)
+    }
+
+    /// Takes a stream slot on the friend's server a version lives on, after checking it answers.
+    /// Returns the server's name.
+    async fn friend_slot(&self, v: &tachyon_catalog::Version, session_id: &str) -> Result<String, ApiError> {
+        let f = self.friends.as_ref().ok_or_else(|| ApiError::unavailable("streaming from friends' Plex servers is not set up"))?;
+        let server = f.server_of_source(&v.source).await.map_err(crate::plexfriends::friend_err)?.ok_or_else(|| ApiError::not_found("that friend's server is no longer known"))?;
+        f.reachable(&server.machine_id).await.map_err(crate::plexfriends::friend_err)?;
+        f.reserve(&server.machine_id, session_id).await.map_err(crate::plexfriends::friend_err)?;
+        Ok(server.name)
+    }
+
+    async fn friend_transcode(&self, f: &tachyon_plexfriends::PlexFriends, file_id: i64, session_id: &str, params: &tachyon_plexfriends::TranscodeParams) -> Result<String, String> {
+        let (machine, rating_key) = f.item_of_file(file_id).await.map_err(|e| e.to_string())?.ok_or("this file is not one of its imported items")?;
+        f.start_hls(&machine, &rating_key, session_id, params).await.map_err(|e| e.to_string())
     }
 
     /// The version to play: the one asked for (`fileId`), else healthy source, then one the

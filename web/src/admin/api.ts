@@ -111,7 +111,7 @@ export const useResetSetting = () => useAct((key: string) => api.del(`/admin/set
 const users = ['admin', 'users'];
 export const useCreateUser = () => useAct((u: NewUserInput) => api.post<AdminUser>('/admin/users', u), [users], (u) => `Created ${u.name}.`);
 export const useUpdateUser = () =>
-  useAct(({ id, ...patch }: { id: string; name?: string; admin?: boolean; libraries?: string[] | null; maxRating?: string | null }) => api.patch<AdminUser>(`/admin/users/${id}`, patch), [users, ['admin', 'invites']], 'User saved.');
+  useAct(({ id, ...patch }: { id: string; name?: string; admin?: boolean; libraries?: string[] | null; maxRating?: string | null; requests?: unknown }) => api.patch<AdminUser>(`/admin/users/${id}`, patch), [users, ['admin', 'invites']], 'User saved.');
 export const useResetPassword = () => useAct(({ id, password }: { id: string; password: string }) => api.post(`/admin/users/${id}/password`, { password }), [], 'Password changed.');
 export const useDeleteUser = () => useAct((id: string) => api.del(`/admin/users/${id}`), [users, dash], 'User deleted.');
 export const useAddProfile = () => useAct(({ userId, name }: { userId: string; name: string }) => api.post(`/admin/users/${userId}/profiles`, { name }), [users], 'Profile added.');

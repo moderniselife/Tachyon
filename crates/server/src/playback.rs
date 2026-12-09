@@ -184,7 +184,7 @@ impl Backend for LoopbackBackend {
         let mut entry = self.app.cache.get(source, path).await.ok()?;
         if entry.is_none() {
             // The index is what makes cutting segments cheap: build it now (once per file)
-            self.app.build_index(source, path, None).await.ok()?;
+            self.app.prepare(source, path).await.ok()?;
             entry = self.app.cache.get(source, path).await.ok()?;
         }
         let e = entry?;
@@ -195,17 +195,19 @@ impl Backend for LoopbackBackend {
     }
 
     async fn prepare(&self, source: &str, path: &str) -> Option<u64> {
-        let path = path.trim_start_matches('/');
-        if let Ok(Some(e)) = self.app.cache.get(source, path).await {
-            return e.meta.duration_ms;
-        }
-        match self.app.build_index(source, path, None).await {
-            Ok(r) => r.duration_ms,
+        // Opens the file the way ffprobe and ffmpeg will (one running read from the start, the
+        // end fetched beside it) and builds its index from those same reads.
+        match self.app.prepare(source, path).await {
+            Ok(d) => d,
             Err(e) => {
-                tracing::warn!(source, path, "index before probe failed: {e}");
+                tracing::warn!(source, path, "index before probe failed: {}", e.1);
                 None
             }
         }
+    }
+
+    fn upstream_requests(&self, source: &str) -> u64 {
+        self.app.source_opt(source).map(|s| s.upstream_requests()).unwrap_or(0)
     }
 
     async fn list_dir(&self, source: &str, dir: &str) -> Option<Vec<String>> {
@@ -251,7 +253,7 @@ impl Backend for LoopbackBackend {
     }
 
     async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes> {
-        let src = self.app.sources.get(source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
+        let src = self.app.source_opt(source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
         let size = src.size(path).await? as usize;
         Ok(src.read(path, 0, size.min(max_bytes)).await?)
     }

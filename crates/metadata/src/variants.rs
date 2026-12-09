@@ -6,7 +6,7 @@
 //! ("Pirates Of The Caribbean 3 At Worlds End"). Matches found through the rewrites are scored
 //! lower than ones found by the cleaned title itself.
 
-use tachyon_release_parser::{normalize_title, tidy, tidy_title};
+use tachyon_release_parser::{normalize_title, strip_list_index, tidy, tidy_title};
 
 /// Most variants tried for one title, the cleaned title included.
 pub const MAX_VARIANTS: usize = 7;
@@ -126,6 +126,11 @@ fn halves(title: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |s: &str, spaced: bool| {
         let s = s.trim().trim_matches(['-', '–', ':']).trim();
+        // "009-1: The End of the Beginning": the right half starts with the part number "1:".
+        let s = match s.split_once(':') {
+            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest.trim(),
+            _ => s,
+        };
         let ok = words(s) >= 2 || (spaced && s.chars().count() >= 4);
         if ok && !out.iter().any(|o| o == s) {
             out.push(s.to_string());
@@ -193,6 +198,13 @@ pub fn variants(name: &str) -> Vec<Query> {
     // A title wholly in another script is searched with that language.
     let primary_lang = if mixed { None } else { lang_for(&scripts) };
     add(&primary, primary_lang, false);
+    // "010 Fight Club" from a numbered collection: the title without its index, searched after the
+    // title as filed (so "21 Jump Street" is found as itself first). It is the title's own name
+    // with junk removed, so it is not a derived guess.
+    let unindexed = strip_list_index(&primary).map(|(_, rest)| rest.to_string());
+    if let Some(rest) = &unindexed {
+        add(rest, primary_lang, false);
+    }
 
     if !scripts.contains(&Script::Latin) || scripts.len() == 1 {
         // Latin title in a foreign language: ask TMDB for that language's titles.
@@ -284,6 +296,19 @@ mod tests {
         let v = texts("Hidden Die Angst holt dich ein");
         assert!(v.contains(&("Die Angst holt dich ein".to_string(), Some("de"))) && v.contains(&("Hidden".to_string(), None)));
         assert_eq!(texts("The Matrix").len(), 1);
+    }
+
+    #[test]
+    fn list_index_is_a_second_query() {
+        let v = texts("010 Fight Club");
+        assert_eq!(v[0].0, "010 Fight Club");
+        assert_eq!(v[1].0, "Fight Club");
+        assert_eq!(texts("1917").len(), 1);
+        assert_eq!(texts("$9 99").len(), 1);
+        assert_eq!(texts("2001: A Space Odyssey").len(), 1);
+        assert_eq!(texts("009 Re:Cyborg")[0].0, "009 Re:Cyborg");
+        let v = texts("009-1: The End of the Beginning");
+        assert!(!v.iter().any(|(t, _)| t.starts_with("1:")) && v.iter().any(|(t, _)| t == "The End of the Beginning"));
     }
 
     #[test]

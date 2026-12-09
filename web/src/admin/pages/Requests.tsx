@@ -19,6 +19,9 @@ export interface RequestsConfig {
   url: string;
   hasKey: boolean;
   autoApprove: boolean;
+  autoApproveAdmins: boolean;
+  movieQuota: { limit: number; days: number };
+  seriesQuota: { limit: number; days: number };
   indexer: { kind: string; url: string; hasKey: boolean };
   client: { kind: string; url: string; username: string; hasPassword: boolean; category: string };
   quality: Quality;
@@ -67,6 +70,9 @@ export default function Requests() {
   const [url, setUrl] = useState('');
   const [key, setKey] = useState('');
   const [auto, setAuto] = useState(false);
+  const [autoAdmin, setAutoAdmin] = useState(true);
+  const [mq, setMq] = useState({ limit: '', days: '' });
+  const [sq, setSq] = useState({ limit: '', days: '' });
   const [ix, setIx] = useState({ kind: 'schrodrive', url: '', apiKey: '' });
   const [cl, setCl] = useState({ kind: 'schrodrive', url: '', username: '', password: '', category: '' });
   const [q, setQ] = useState({ resolution: '1080', maxMovieGb: '30', maxEpisodeGb: '6', exclude: '' });
@@ -77,6 +83,9 @@ export default function Requests() {
     setMode(d.mode);
     setUrl(d.url);
     setAuto(d.autoApprove);
+    setAutoAdmin(d.autoApproveAdmins);
+    setMq({ limit: d.movieQuota.limit ? String(d.movieQuota.limit) : '', days: d.movieQuota.days ? String(d.movieQuota.days) : '' });
+    setSq({ limit: d.seriesQuota.limit ? String(d.seriesQuota.limit) : '', days: d.seriesQuota.days ? String(d.seriesQuota.days) : '' });
     setIx({ kind: d.indexer.kind || 'schrodrive', url: d.indexer.url, apiKey: '' });
     setCl({ kind: d.client.kind || 'schrodrive', url: d.client.url, username: d.client.username, password: '', category: d.client.category });
     setQ({ resolution: String(d.quality.resolution), maxMovieGb: String(d.quality.maxMovieGb), maxEpisodeGb: String(d.quality.maxEpisodeGb), exclude: d.quality.exclude.join(', ') });
@@ -89,6 +98,9 @@ export default function Requests() {
     url,
     ...(key ? { apiKey: key } : {}),
     autoApprove: auto,
+    autoApproveAdmins: autoAdmin,
+    movieQuota: { limit: numberOr(mq.limit, 0), days: mq.limit ? numberOr(mq.days, 7) : 0 },
+    seriesQuota: { limit: numberOr(sq.limit, 0), days: sq.limit ? numberOr(sq.days, 7) : 0 },
     indexer: { kind: ix.kind, url: ix.url, ...(ix.apiKey ? { apiKey: ix.apiKey } : {}) },
     client: { kind: cl.kind, url: cl.url, username: cl.username, category: cl.category, ...(cl.password ? { password: cl.password } : {}) },
     quality: {
@@ -120,6 +132,19 @@ export default function Requests() {
           }}
         >
           <Toggle checked={enabled} onChange={setEnabled} label="Allow requests" description="Profiles with a rating limit can’t request." />
+          <Toggle checked={autoAdmin} onChange={setAutoAdmin} label="Approve admin requests automatically" description="Admins’ own requests skip the approval queue. People with their own approval settings are set under Users." />
+          <Field label="Default film limit" hint="Requests per person per period; leave empty for no limit. Set per person under Users.">
+            <span className="ad-inline">
+              <input className="ad-input" inputMode="numeric" aria-label="Films allowed" value={mq.limit} onChange={(e) => setMq({ ...mq, limit: e.target.value })} placeholder="No limit" />
+              <input className="ad-input" inputMode="numeric" aria-label="Number of days" value={mq.days} onChange={(e) => setMq({ ...mq, days: e.target.value })} placeholder="Days (7)" />
+            </span>
+          </Field>
+          <Field label="Default season limit" hint="Series requests count by season.">
+            <span className="ad-inline">
+              <input className="ad-input" inputMode="numeric" aria-label="Seasons allowed" value={sq.limit} onChange={(e) => setSq({ ...sq, limit: e.target.value })} placeholder="No limit" />
+              <input className="ad-input" inputMode="numeric" aria-label="Number of days" value={sq.days} onChange={(e) => setSq({ ...sq, days: e.target.value })} placeholder="Days (7)" />
+            </span>
+          </Field>
           <Field label="Handled by">
             <select className="ad-input" value={mode} onChange={(e) => setMode(e.target.value as 'native' | 'seerr')}>
               <option value="native">Tachyon (no Seerr, Radarr or Sonarr)</option>
@@ -128,7 +153,7 @@ export default function Requests() {
           </Field>
           {native ? (
             <>
-              <Toggle checked={auto} onChange={setAuto} label="Approve requests automatically" description="Off: an admin approves each request here first. Admins’ own requests are always approved." />
+              <Toggle checked={auto} onChange={setAuto} label="Approve requests automatically" description="Off: someone who manages requests approves each one first (Requests page)." />
               <h3 className="ad-subhead">Indexer</h3>
               <Field label="Kind">
                 <select className="ad-input" value={ix.kind} onChange={(e) => setIx({ ...ix, kind: e.target.value })}>

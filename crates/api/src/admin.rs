@@ -667,10 +667,12 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())
         .merge(crate::requests::admin_router())
+        .merge(crate::notify::admin_router())
         .merge(crate::languages::admin_router())
         .merge(crate::trakt::admin_router())
         .merge(crate::opensubs::admin_router())
         .merge(crate::versions::admin_router())
+        .merge(crate::copy::admin_router())
         .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
         .merge(crate::canary::admin_router())
@@ -1085,6 +1087,7 @@ fn user_json(u: &aq::UserRow) -> Value {
         "admin": is_admin(&u.permissions),
         "libraries": libs.map(|l| l.iter().map(i64::to_string).collect::<Vec<_>>()),
         "maxRating": u.permissions.get("maxRating"),
+        "requests": crate::reqperm::editable(&u.permissions, &Default::default()),
         "createdAt": u.created_at,
         "lastPlayed": u.last_played,
         "profiles": u.profiles.iter().map(|(id, name)| json!({ "id": id.to_string(), "name": name })).collect::<Vec<_>>(),
@@ -1192,7 +1195,8 @@ async fn update_user(State(st): State<ApiState>, a: AdminAuthed, Path(id): Path<
         Some(_) => return Err(ApiError::bad_request("maxRating must be text or null")),
         None => current.get("maxRating").and_then(Value::as_str).map(str::to_owned),
     };
-    let perms = permissions_json(admin, libs.as_deref(), max_rating.as_deref());
+    let mut perms = permissions_json(admin, libs.as_deref(), max_rating.as_deref());
+    crate::reqperm::carry(&mut perms, &current, &b)?;
     aq::update_user(pool, id, name.as_deref(), Some(&perms)).await?;
     let u = aq::users(pool).await?.into_iter().find(|u| u.id == id).ok_or_else(|| ApiError::not_found("no such user"))?;
     Ok(Json(user_json(&u)))

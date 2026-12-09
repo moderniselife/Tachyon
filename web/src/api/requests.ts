@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import type { Lifecycle, QuotaState } from '../lib/requestFlow';
 
 export interface RequestsStatus {
   enabled: boolean;
@@ -72,6 +73,12 @@ export interface MediaRequest {
   backend?: 'native' | 'seerr';
   /** What happened last (the release sent, or why nothing fit). */
   detail?: string | null;
+  lifecycle?: Lifecycle;
+  userId?: string;
+  mine?: boolean;
+  declineReason?: string | null;
+  decidedBy?: string | null;
+  canRetry?: boolean;
 }
 
 export const rkeys = {
@@ -119,8 +126,8 @@ export const useShowSeasons = (tmdbId: number, enabled: boolean) =>
     staleTime: 60_000,
     retry: false,
   });
-export const useMyRequests = (scope: 'mine' | 'all' = 'mine') =>
-  useQuery({ queryKey: rkeys.list(scope), queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope } : undefined, signal) });
+export const useMyRequests = (scope: 'mine' | 'all' = 'mine', status?: string) =>
+  useQuery({ queryKey: [...rkeys.list(scope), status ?? ''], queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope, status } : undefined, signal) });
 
 /** Missing seasons and episodes of a show in the library (off when `enabled` is false). */
 export const useMissing = (titleId: string | undefined, enabled: boolean) =>
@@ -187,3 +194,76 @@ export function requestParts(r: Pick<MediaRequest, 'mediaType' | 'seasons' | 'ep
   const text = parts.join(' and ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+// ---- approvals, quotas and per-title state ---------------------------------------------------
+
+
+export interface RequestsMe {
+  canRequestMovies: boolean;
+  canRequestSeries: boolean;
+  canManage: boolean;
+  canReportIssues: boolean;
+  canManageIssues: boolean;
+  quota: { movie: QuotaState | null; tv: QuotaState | null };
+  quotaText: { movie: string | null; tv: string | null };
+  /** Requests waiting for approval (people who manage requests only). */
+  pending: number | null;
+}
+
+export const useRequestsMe = () => useQuery({ queryKey: ['requests', 'me'], queryFn: ({ signal }) => api.get<RequestsMe>('/requests/me', undefined, signal), staleTime: 30_000, retry: false });
+
+export interface TitleRequest {
+  id: string;
+  status: MediaRequest['status'];
+  lifecycle: Lifecycle;
+  mine: boolean;
+  /** Only for people who manage requests, and for your own. */
+  requestedBy: string | null;
+  seasons: number[] | null;
+  episodes: EpisodeRef[] | null;
+  canDecide: boolean;
+}
+
+/** Open requests for a title by TMDB id (off when `enabled` is false). */
+export const useTitleRequests = (mediaType: 'movie' | 'tv', tmdbId: number | null | undefined, enabled: boolean) =>
+  useQuery({
+    queryKey: ['requests', 'for', mediaType, tmdbId ?? 0] as const,
+    queryFn: ({ signal }) => api.get<{ items: TitleRequest[]; canManage: boolean }>(`/requests/for/${mediaType}/${tmdbId}`, undefined, signal),
+    enabled: enabled && !!tmdbId,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export function useDecide() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action, reason }: { id: string; action: 'approve' | 'decline' | 'retry'; reason?: string }) => api.post(`/requests/${id}/${action}`, reason ? { reason } : {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests'] }),
+  });
+}
+
+export function useBulkDecide() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { ids: string[]; action: 'approve' | 'decline' | 'retry'; reason?: string }) => api.post<{ done: { id: string }[]; failed: { id: string; error: string }[] }>('/requests/bulk', b),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests'] }),
+  });
+}
+
+export function useEditRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, seasons }: { id: string; seasons: number[] }) => api.put(`/requests/${id}`, { seasons }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests'] }),
+  });
+}
+
+/** Open requests for a library title (the title page: movies and shows). */
+export const useLibraryTitleRequests = (titleId: string | undefined, enabled: boolean) =>
+  useQuery({
+    queryKey: ['requests', 'title', titleId ?? ''] as const,
+    queryFn: ({ signal }) => api.get<{ items: TitleRequest[]; canManage: boolean }>(`/requests/title/${titleId}`, undefined, signal),
+    enabled: enabled && !!titleId,
+    staleTime: 30_000,
+    retry: false,
+  });

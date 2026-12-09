@@ -37,6 +37,7 @@ pub(crate) fn admin_router() -> Router<ApiState> {
     Router::new()
         .route("/channels", get(list).post(create))
         .route("/channels/settings", get(get_settings).put(put_settings))
+        .route("/channels/filler-lists", get(filler_lists))
         .route("/channels/replan", post(replan_all))
         .route("/channels/import/tunarr", post(import_tunarr_route))
         .route("/channels/import/syndicate", post(import_syndicate_route))
@@ -67,9 +68,25 @@ fn llm(st: &ApiState) -> Result<AiLlm, ApiError> {
     Ok(AiLlm(ai))
 }
 
+/// Every channel with what it is airing right now (`nowPlaying`: title, label, startsAt, endsAt, or null).
 async fn list(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
-    let channels = store::list_channels(st.catalog.pool()).await?;
-    Ok(Json(json!({ "items": channels })))
+    let pool = st.catalog.pool();
+    let channels = store::list_channels(pool).await?;
+    let now = Utc::now();
+    let mut items = Vec::with_capacity(channels.len());
+    for c in channels {
+        let on_air = service::guide(pool, c.id, now, now + chrono::Duration::seconds(1)).await.unwrap_or_default().into_iter().find(|e| e.kind == "content" && e.starts_at <= now && e.ends_at > now);
+        let mut v = serde_json::to_value(&c).unwrap_or_default();
+        v["nowPlaying"] = on_air.map(|e| json!({"title": e.title, "label": e.label, "startsAt": e.starts_at, "endsAt": e.ends_at})).unwrap_or(Value::Null);
+        items.push(v);
+    }
+    Ok(Json(json!({ "items": items })))
+}
+
+/// Filler lists (made by imports), for the channel form.
+async fn filler_lists(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as("SELECT l.id, l.name, (SELECT count(*) FROM vchannel_filler_items i WHERE i.list_id = l.id) FROM vchannel_filler_lists l ORDER BY l.name").fetch_all(st.catalog.pool()).await?;
+    Ok(Json(json!({ "items": rows.into_iter().map(|(id, name, items)| json!({"id": id, "name": name, "items": items})).collect::<Vec<_>>() })))
 }
 
 /// A channel of kind `ai` created without a template gets one from the model (the brief is required).
@@ -173,7 +190,7 @@ struct ReportQuery {
 }
 
 /// The latest import run's summary and report (`?run=` for an earlier one, `?source=tunarr|syndicate`).
-/// Items are `friend_server` (kept as remote references), `unmatched`, `warning`, `created`, `updated`, `skipped`.
+/// Items are `matched`, `friend_server` (kept as remote references), `unmatched`, `warning`, `created`, `updated`, `skipped`.
 #[allow(clippy::type_complexity)]
 async fn import_report(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<ReportQuery>) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
@@ -187,7 +204,7 @@ async fn import_report(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Qu
     let by = |s: &str| items.iter().filter(|x| x["status"] == s).cloned().collect::<Vec<_>>();
     Ok(Json(json!({
         "id": id, "source": source, "startedAt": started, "finishedAt": finished, "ok": ok, "summary": summary,
-        "friendServer": by("friend_server"), "unmatched": by("unmatched"), "warnings": by("warning"),
+        "matched": by("matched"), "friendServer": by("friend_server"), "unmatched": by("unmatched"), "warnings": by("warning"),
         "channels": items.iter().filter(|x| ["created", "updated", "skipped"].contains(&x["status"].as_str().unwrap_or(""))).cloned().collect::<Vec<_>>(),
     })))
 }

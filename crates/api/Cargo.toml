@@ -32,14 +32,19 @@ tachyon-playback = { path = "../playback" }
 tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
 tachyon-channels = { path = "../channels" }
+tachyon-plexfriends = { path = "../plexfriends" }
 tachyon-media = { path = "../media" }
 tachyon-source = { path = "../source-client" }
 tokio-util = { version = "0.7", features = ["io"] }
 tachyon-ai = { path = "../ai" }
 bytes.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
+tachyon-plexfriends = { path = "../plexfriends", features = ["testkit"] }
 tachyon-ingest = { path = "../ingest" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"

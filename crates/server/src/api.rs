@@ -30,6 +30,9 @@ pub struct Hooks {
     trickplay_dir: std::sync::OnceLock<PathBuf>,
     downloads_dir: std::sync::OnceLock<PathBuf>,
     sources: std::sync::OnceLock<std::collections::HashMap<String, Arc<tachyon_source::Source>>>,
+    friends: std::sync::OnceLock<Arc<tachyon_plexfriends::PlexFriends>>,
+    /// Titles warmed from a page view, and when (one warm per title every ten minutes).
+    warmed: Mutex<std::collections::HashMap<i64, std::time::Instant>>,
 }
 
 impl Hooks {
@@ -45,6 +48,8 @@ impl Hooks {
             trickplay_dir: Default::default(),
             downloads_dir: Default::default(),
             sources: Default::default(),
+            friends: Default::default(),
+            warmed: Default::default(),
         })
     }
 
@@ -64,6 +69,14 @@ impl Hooks {
 
     pub fn set_downloads_dir(&self, dir: PathBuf) {
         let _ = self.downloads_dir.set(dir);
+    }
+
+    pub fn set_friends(&self, f: Arc<tachyon_plexfriends::PlexFriends>) {
+        let _ = self.friends.set(f);
+    }
+
+    pub fn friends(&self) -> Option<Arc<tachyon_plexfriends::PlexFriends>> {
+        self.friends.get().cloned()
     }
 
     pub fn set_sources(&self, s: std::collections::HashMap<String, Arc<tachyon_source::Source>>) {
@@ -121,6 +134,23 @@ impl MediaHooks for Hooks {
         }
     }
 
+    fn warm_title(&self, title: i64) {
+        {
+            let mut w = self.warmed.lock().unwrap();
+            if w.get(&title).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+                return;
+            }
+            w.retain(|_, t| t.elapsed() < Duration::from_secs(600));
+            w.insert(title, std::time::Instant::now());
+        }
+        if let Some(ix) = self.indexer.get().cloned() {
+            // NextUp: ahead of new arrivals and the backlog. The indexer's own rules apply: it
+            // waits for an idle source (not recently busy, nobody watching from it, free
+            // connections) and keeps to the source's request budget.
+            tokio::spawn(async move { ix.want_titles(&[title], crate::indexer::Priority::NextUp).await });
+        }
+    }
+
     fn metadata_progress(&self) -> Option<(u64, u64)> {
         self.metadata_enabled.load(std::sync::atomic::Ordering::Relaxed).then(|| self.metadata.get())
     }
@@ -138,11 +168,11 @@ impl MediaHooks for Hooks {
     }
 
     fn source(&self, name: &str) -> Option<Arc<tachyon_source::Source>> {
-        self.sources.get().and_then(|m| m.get(name).cloned())
+        self.sources.get().and_then(|m| m.get(name).cloned()).or_else(|| self.friends.get().and_then(|f| f.source(name)))
     }
 
     fn source_down(&self, name: &str) -> bool {
-        self.sources.get().and_then(|m| m.get(name)).is_some_and(|s| {
+        self.source(name).is_some_and(|s| {
             let h = s.health();
             h.state == tachyon_source::health::State::Down || h.circuit_open
         })
@@ -212,6 +242,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     }
     if let Some(e) = enricher {
         state = state.with_enricher(e);
+    }
+    if let Some(f) = hooks.friends() {
+        state = state.with_plex_friends(f);
     }
     tachyon_api::downloads::spawn_runner(state.clone());
     let jellyfin = tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name).with_art(art).with_stream(stream).with_remote(state.remote.as_ref().clone(), state.login_limiter());

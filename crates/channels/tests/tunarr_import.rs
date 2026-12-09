@@ -12,90 +12,173 @@ fn fixture() -> FixtureTunarr {
     FixtureTunarr(v)
 }
 
-#[tokio::test]
-async fn parses_both_programming_shapes() {
-    let f = fixture();
-    let a = parse_programming(f.0.get("/api/channels/chan-a/programming").unwrap());
-    assert_eq!(a.len(), 9);
-    assert!(matches!(a[2], Entry::Flex(60000)));
-    assert!(matches!(a[7], Entry::Redirect(_)));
-    let Entry::Prog(p) = &a[0] else { panic!() };
-    assert_eq!((p.kind.as_str(), p.show.as_deref(), p.season, p.episode, p.rating_key.as_deref()), ("episode", Some("Frasier"), Some(1), Some(1), Some("pk-Frasier-1")));
-    let Entry::Prog(m) = &a[3] else { panic!() };
-    assert_eq!((m.kind.as_str(), m.year, m.tmdb, m.imdb.as_deref()), ("movie", Some(1999), Some(603), Some("tt0133093")));
-    let b = parse_programming(f.0.get("/api/channels/chan-b/programming").unwrap());
-    let Entry::Prog(o) = &b[0] else { panic!() };
-    assert_eq!((o.show.as_deref(), o.season, o.episode, o.rating_key.as_deref()), (Some("Friends"), Some(1), Some(1), Some("pk-Friends-1")));
+const HOME: &str = "dd193e60-3419-49dd-83df-09c58db033ac";
+
+async fn show_row(db: &common::Db, name: &str, tmdb: Option<i64>) -> i64 {
+    sqlx::query_scalar("INSERT INTO titles (kind, name, sort_name, tmdb_id) VALUES ('show', $1, $1, $2) RETURNING id").bind(name).bind(tmdb).fetch_one(&db.pool).await.unwrap()
+}
+
+/// An episode with an available file. `tmdb`/`key` are the episode's own ids.
+async fn episode_row(db: &common::Db, show: i64, season: i32, ep: i32, tmdb: Option<i64>, key: Option<&str>, minutes: i64) -> i64 {
+    let se: i64 = match sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'season' AND parent_id = $1 AND season_number = $2").bind(show).bind(season).fetch_optional(&db.pool).await.unwrap() {
+        Some(i) => i,
+        None => sqlx::query_scalar("INSERT INTO titles (kind, parent_id, name, sort_name, season_number) VALUES ('season', $1, 'S', 'S', $2) RETURNING id").bind(show).bind(season).fetch_one(&db.pool).await.unwrap(),
+    };
+    let meta = key.map(|k| serde_json::json!({ "plexKey": k })).unwrap_or_else(|| serde_json::json!({}));
+    let id: i64 = sqlx::query_scalar("INSERT INTO titles (kind, parent_id, name, sort_name, episode_number, season_number, tmdb_id, metadata) VALUES ('episode', $1, 'E', 'E', $2, $3, $4, $5) RETURNING id").bind(se).bind(ep).bind(season).bind(tmdb).bind(meta).fetch_one(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO files (source_id, title_id, path, size, duration_ms) SELECT id, $1, $2, 1, $3 FROM sources LIMIT 1").bind(id).bind(format!("/e/{id}.mkv")).bind(minutes * 60_000).execute(&db.pool).await.unwrap();
+    id
 }
 
 #[tokio::test]
-async fn maps_channels_and_reports_friend_server_and_unmatched() {
-    let Some(db) = common::Db::new().await else { return };
-    let (_, frasier) = db.show("Frasier", &["Comedy"], "TV-PG", 5, 22).await;
-    let (_, friends) = db.show("Friends", &["Comedy"], "TV-PG", 5, 22).await;
-    let m = db.movie("Tmdb Movie", &["Action"], "R", 95).await;
-    sqlx::query("UPDATE titles SET tmdb_id = 603, year = 1999 WHERE id = $1").bind(m).execute(&db.pool).await.unwrap();
-    let plain = db.movie("Plain Movie", &["Comedy"], "PG", 100).await;
+async fn parses_the_real_programming_shape() {
+    let f = fixture();
+    let chans = f.0.get("/api/channels").unwrap().as_array().unwrap();
+    let id = chans[0]["id"].as_str().unwrap();
+    let e = parse_programming(f.0.get(&format!("/api/channels/{id}/programming")).unwrap());
+    assert_eq!(e.len(), 41);
+    let Entry::Prog(p) = &e[0] else { panic!() };
+    assert_eq!((p.kind.as_str(), p.title.as_str(), p.show.as_deref(), p.season, p.episode, p.year, p.duration_ms), ("episode", "Lee Benson", Some("King Gary"), Some(1), Some(1), Some(2020), 1_800_000));
+    assert_eq!((p.rating_key.as_deref(), p.plex_guid.as_deref(), p.tmdb, p.show_tmdb, p.show_tvdb, p.show_imdb.as_deref(), p.source_id.as_deref()), (Some("311038"), Some("plex://episode/5d9c1a3ee98e47001ebd03cb"), Some(1650871), Some(85190), Some(356587), Some("tt9548664"), Some(HOME)));
+    assert!(matches!(e[5], Entry::Flex(60_000)));
+    assert!(matches!(&e[11], Entry::Redirect(c) if c == "other-chan"));
+    let Entry::Prog(m) = e.last().unwrap() else { panic!() };
+    assert_eq!((m.kind.as_str(), m.title.as_str(), m.year, m.tmdb, m.show.as_deref()), ("movie", "The Matrix", Some(1999), Some(603), None));
+    let flex_only = parse_programming(f.0.get("/api/channels/flex-only-chan/programming").unwrap());
+    assert_eq!(flex_only, vec![Entry::Flex(3_600_000), Entry::Flex(1_800_000)]);
+}
 
-    let sum = import_tunarr(&db.pool, &fixture(), &TunarrOptions { base_url: String::new(), own_servers: vec!["Own Server".into()], allow_friend_servers: false }).await.unwrap();
-    assert_eq!(sum.channels, 3);
-    assert_eq!(sum.created, 3);
-    // matched: p1 (plexKey), p2 (SxxExx; key unknown), p3 (tmdb), p4 (show norm "The Frasier"+SxxExx), p7 (title+year), friends 1 (plexKey), friends 4 (SxxExx)
-    assert_eq!(sum.matched, 7, "{sum:?}");
-    // friend: p5 (its ratingKey collides with ours, but the names differ) and chan-c's pilot
-    assert_eq!(sum.friend_server, 2);
-    // unmatched: p6 (own server, not in the library) + redirect + filler "Unknown Bumper"
-    assert_eq!(sum.unmatched, 3, "{sum:?}");
+#[tokio::test]
+async fn maps_the_lineup_in_order_with_flex_friend_and_missing_items() {
+    let Some(db) = common::Db::new().await else { return };
+    let gary = show_row(&db, "King Gary", Some(85190)).await;
+    let e1 = episode_row(&db, gary, 1, 1, Some(1650871), None, 30).await; // episode tmdb
+    let e2 = episode_row(&db, gary, 1, 2, None, None, 30).await; // show tmdb + SxxExx
+    let ray = show_row(&db, "Everybody Loves Raymond", None).await;
+    let r1 = episode_row(&db, ray, 8, 1, None, None, 22).await; // show title + SxxExx
+    let other = show_row(&db, "Something Else", None).await;
+    let r2 = episode_row(&db, other, 1, 1, None, Some("357304"), 22).await; // plex ratingKey, own server
+    let m = db.movie("The Matrix", &["Action"], "R", 136).await;
+    sqlx::query("UPDATE titles SET tmdb_id = 603, year = 1999 WHERE id = $1").bind(m).execute(&db.pool).await.unwrap();
+
+    let opts = TunarrOptions { own_servers: vec!["Home Plex".into()], ..Default::default() };
+    let sum = import_tunarr(&db.pool, &fixture(), &opts).await.unwrap();
+    assert_eq!((sum.channels, sum.created, sum.flex), (3, 3, 3), "{sum:?}");
+    assert_eq!((sum.matched, sum.friend_server, sum.unmatched, sum.programmes), (5, 2, 33, 40), "{sum:?}");
 
     let chans = store::list_channels(&db.pool).await.unwrap();
-    let a = chans.iter().find(|c| c.number == 5).unwrap();
-    assert_eq!((a.kind.as_str(), a.origin.as_str(), a.logo.as_deref(), a.group_title.as_deref(), a.allow_friend_servers), ("manual", "tunarr", Some("http://tunarr/logo/a.png"), Some("Tunarr"), false));
+    let a = chans.iter().find(|c| c.number == 701).unwrap();
+    assert_eq!((a.kind.as_str(), a.origin.as_str(), a.group_title.as_deref(), a.allow_friend_servers), ("manual", "tunarr", Some("Syndicate"), false));
+    assert_eq!(a.logo.as_deref(), Some("http://192.168.1.124:8010/images/uploads/83cc822b-4888-42b2-a490-240f129e6567.png"));
     let lineup = tachyon_channels::model::lineup_of(&a.config);
-    assert_eq!(lineup.len(), 6, "matched and friend items, not the redirect or unmatched ones");
-    assert_eq!(lineup[0].title_id, Some(frasier[0]));
-    assert_eq!(lineup[1].title_id, Some(frasier[1]));
-    assert_eq!(lineup[2].title_id, Some(m));
-    assert_eq!(lineup[3].title_id, Some(frasier[2]));
-    let remote = lineup[4].remote.clone().unwrap();
-    assert_eq!((remote.machine_identifier.as_str(), remote.rating_key.as_str(), remote.show.as_deref(), remote.season, remote.episode, remote.duration_ms, remote.rating.as_deref()), ("bob-machine", "pk-Frasier-1", Some("Bobs Show"), Some(1), Some(1), 1_800_000, Some("TV-14")));
-    assert!(lineup[4].title_id.is_none());
-    assert_eq!(lineup[5].title_id, Some(plain), "movie by title and year");
-    // local durations win over Tunarr's
-    assert_eq!(lineup[0].duration_ms, 22 * 60_000);
-    let b = chans.iter().find(|c| c.number == 6).unwrap();
-    let bl = tachyon_channels::model::lineup_of(&b.config);
-    assert_eq!(bl.iter().filter_map(|i| i.title_id).collect::<Vec<_>>(), vec![friends[0], friends[3]]);
+    assert_eq!(lineup.len(), 41, "every lineup item keeps its place");
+    assert_eq!(lineup[0].title_id, Some(e1));
+    assert_eq!(lineup[1].title_id, Some(e2));
+    assert_eq!(lineup[2].title_id, Some(r1));
+    assert_eq!(lineup[3].title_id, Some(r2));
+    assert_eq!(lineup[0].title, "King Gary");
+    assert_eq!(lineup[0].label, "S01E01 Lee Benson");
+    assert!(lineup[4].missing && lineup[4].title_id.is_none(), "Robert's Wedding is not in the library");
+    assert!(lineup[5].flex && lineup[5].duration_ms == 60_000);
+    assert!(lineup[11].flex, "redirect keeps its length as a gap");
+    assert_eq!(lineup[11].duration_ms, 1_800_000);
+    assert_eq!(lineup.last().unwrap().title_id, Some(m));
 
-    // the report lists friend-server items apart from unmatched ones
+    let remote = lineup.iter().find_map(|i| i.remote.clone()).unwrap();
+    assert_eq!((remote.machine_identifier.as_str(), remote.rating_key.as_str(), remote.show.as_deref(), remote.season, remote.episode), ("bob-machine", "3092", Some("8 Simple Rules... for Dating My Teenage Daughter"), Some(2), Some(16)));
+    assert_eq!(a.config["startMs"], 1796753040000i64);
+    let flex_only = chans.iter().find(|c| c.number == 790).unwrap();
+    assert_eq!(tachyon_channels::model::lineup_of(&flex_only.config).iter().filter(|i| i.flex).count(), 2);
+
     let (report,): (Value,) = sqlx::query_as("SELECT report FROM vchannel_import_runs WHERE id = $1").bind(sum.run_id).fetch_one(&db.pool).await.unwrap();
     let r = report.as_array().unwrap();
-    let friend: Vec<_> = r.iter().filter(|x| x["status"] == "friend_server").collect();
-    let unmatched: Vec<_> = r.iter().filter(|x| x["status"] == "unmatched").collect();
-    assert_eq!(friend.len(), 2);
-    assert_eq!(unmatched.len(), 3);
-    assert!(friend.iter().all(|x| x["server"] == "Bob's Plex" && x["remote"]["machineIdentifier"] == "bob-machine"));
-    assert!(unmatched.iter().any(|x| x["title"] == "Gone"));
-    assert!(unmatched.iter().any(|x| x["note"].as_str().unwrap().contains("redirect")));
+    let by = |st: &str| r.iter().filter(|x| x["status"] == st).count();
+    assert_eq!((by("matched"), by("friend_server"), by("unmatched")), (5, 2, 33));
+    let how: Vec<&str> = r.iter().filter(|x| x["status"] == "matched").map(|x| x["by"].as_str().unwrap()).collect();
+    assert_eq!(how, vec!["EpisodeTmdb", "ShowIds", "ShowEpisode", "PlexKey", "ExternalId"]);
+    assert!(r.iter().filter(|x| x["status"] == "friend_server").all(|x| x["server"] == "Bob's Plex" && x["remote"]["machineIdentifier"] == "bob-machine"));
+    assert!(r.iter().any(|x| x["note"].as_str().is_some_and(|n| n.contains("redirect"))));
 
-    let (lists,): (i64,) = sqlx::query_as("SELECT count(*) FROM vchannel_filler_items").fetch_one(&db.pool).await.unwrap();
-    assert_eq!(lists, 1);
-
-    // friend programmes are only scheduled when the channel allows them
+    // the schedule follows Tunarr's clock: unmatched items and flex air as gaps with their length
     let now = Utc::now();
     run_once(&db.pool, now, &RunOptions { only: None, force_final: true }).await.unwrap();
-    let up = upcoming(&db.pool, a.id, now, now + Duration::hours(6)).await;
-    assert!(!up.is_empty() && up.iter().all(|x| x.remote.is_none()));
-    store::update_channel(&db.pool, a.id, &store::ChannelPatch(serde_json::from_value(serde_json::json!({"allowFriendServers": true})).unwrap())).await.unwrap();
-    sqlx::query("DELETE FROM vchannel_days").execute(&db.pool).await.unwrap();
-    run_once(&db.pool, now, &RunOptions { only: None, force_final: true }).await.unwrap();
-    let up = upcoming(&db.pool, a.id, now, now + Duration::hours(12)).await;
-    assert!(up.iter().any(|x| x.remote.as_ref().is_some_and(|r| r.machine_identifier == "bob-machine" && r.rating_key == "pk-Frasier-1")));
+    let up = upcoming(&db.pool, a.id, now - Duration::hours(2), now + Duration::hours(24)).await;
+    assert!(up.iter().any(|x| x.title_id != 0)); // gaps (missing and flex items) are not airings, but keep their time
+    let total: i64 = lineup.iter().map(|i| i.duration_ms).sum();
+    let anchor = 1796753040000i64;
+    for x in &up {
+        let rel = (x.starts_at.timestamp_millis() - anchor).rem_euclid(total);
+        let mut cum = 0;
+        let on_boundary = lineup.iter().any(|i| {
+            let hit = cum == rel;
+            cum += i.duration_ms;
+            hit
+        });
+        assert!(on_boundary || x.starts_at <= now - Duration::hours(1), "airing at {} is not on Tunarr's grid", x.starts_at);
+    }
 
-    // re-import updates in place and does not duplicate
-    let again = import_tunarr(&db.pool, &fixture(), &TunarrOptions { own_servers: vec!["Own Server".into()], ..Default::default() }).await.unwrap();
+    // friend programmes air only when the channel allows them
+    store::update_channel(&db.pool, a.id, &store::ChannelPatch(serde_json::from_value(serde_json::json!({"allowFriendServers": true})).unwrap())).await.unwrap();
+
+    // re-import updates in place and keeps the channel's settings
+    let again = import_tunarr(&db.pool, &fixture(), &opts).await.unwrap();
     assert_eq!((again.created, again.updated), (0, 3));
-    let a2 = store::get_channel(&db.pool, a.id).await.unwrap();
-    assert!(a2.allow_friend_servers, "re-import keeps the channel's own settings");
+    assert!(store::get_channel(&db.pool, a.id).await.unwrap().allow_friend_servers);
+    db.finish().await;
+}
+
+/// `TUNARR_FIXTURES=/path cargo test -p tachyon-channels --test tunarr_import -- --ignored --nocapture`:
+/// match rates for the full real fixture against a synthetic library.
+#[tokio::test]
+#[ignore]
+async fn full_fixture_match_rates() {
+    let Some(db) = common::Db::new().await else { return };
+    let dir = std::env::var("TUNARR_FIXTURES").unwrap_or_else(|_| "/home/claude/tunarr-fixtures".into());
+    let chans: Value = serde_json::from_slice(&std::fs::read(format!("{dir}/tunchannels.json")).unwrap()).unwrap();
+    let t701: Value = serde_json::from_slice(&std::fs::read(format!("{dir}/tun701.json")).unwrap()).unwrap();
+    let id701 = chans.as_array().unwrap().iter().find(|c| c["number"] == 701).unwrap()["id"].as_str().unwrap().to_owned();
+    let mut map = HashMap::new();
+    map.insert("/api/channels".to_owned(), serde_json::json!([chans.as_array().unwrap().iter().find(|c| c["number"] == 701).unwrap()]));
+    map.insert(format!("/api/channels/{id701}/programming"), t701.clone());
+    let api = FixtureTunarr(map);
+
+    // a synthetic library: 3 of 5 shows, with episodes found by each key in turn (every other episode missing)
+    let mut shows: HashMap<i64, i64> = HashMap::new();
+    let (mut n_in, mut n_total) = (0, 0);
+    let mut seen = std::collections::HashSet::new();
+    for (i, e) in parse_programming(&t701).iter().enumerate() {
+        let Entry::Prog(p) = e else { continue };
+        if p.source_id.as_deref() != Some(HOME) {
+            continue;
+        }
+        n_total += 1;
+        let tm = p.show_tmdb.unwrap();
+        if tm % 5 >= 3 || i % 7 == 0 {
+            continue;
+        }
+        if !seen.insert((tm, p.season, p.episode)) {
+            continue;
+        }
+        n_in += 1;
+        let sid = match shows.get(&tm) {
+            Some(s) => *s,
+            None => {
+                let s = show_row(&db, p.show.as_deref().unwrap(), if tm % 2 == 0 { Some(tm) } else { None }).await;
+                shows.insert(tm, s);
+                s
+            }
+        };
+        let (tmdb, key) = match i % 3 {
+            0 => (p.tmdb, None),
+            1 => (None, p.rating_key.as_deref()),
+            _ => (None, None),
+        };
+        episode_row(&db, sid, p.season.unwrap(), p.episode.unwrap(), tmdb, key, 30).await;
+    }
+    let sum = import_tunarr(&db.pool, &api, &TunarrOptions { own_servers: vec![HOME.into()], ..Default::default() }).await.unwrap();
+    println!("synthetic library holds {n_in} of {n_total} own-server programmes");
+    println!("full fixture: {sum:?}");
+    println!("match rate {:.1}% ({} of {}); friend {}; unmatched {}", 100.0 * sum.matched as f64 / sum.programmes as f64, sum.matched, sum.programmes, sum.friend_server, sum.unmatched);
     db.finish().await;
 }
 

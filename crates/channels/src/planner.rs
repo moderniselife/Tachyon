@@ -688,19 +688,47 @@ pub fn plan_manual(ch: &ChannelSpec, state: &mut State, date: NaiveDate, start: 
             day_s = st;
         }
     }
-    let lineup: Vec<LineupItem> = lineup_of(&ch.config).into_iter().filter(|i| i.duration_ms > 0 && (i.title_id.is_some() || (i.remote.is_some() && ch.allow_friend_servers))).collect();
+    let keep_times = ch.config.get("keepTimes").and_then(|v| v.as_bool()).unwrap_or(false);
+    // Imported lineups keep every item's place and length (flex, missing and friend-only items air as gaps).
+    let playable = |i: &LineupItem| i.title_id.is_some() || (i.remote.is_some() && ch.allow_friend_servers);
+    let lineup: Vec<LineupItem> = lineup_of(&ch.config).into_iter().filter(|i| i.duration_ms > 0 && (keep_times || playable(i))).collect();
     let mut items = Vec::new();
     let mut t = day_s;
-    if lineup.is_empty() {
-        items.push(Item { kind: ItemKind::Gap, title_id: 0, start_ms: t, duration_ms: day_e - t, title: String::new(), label: String::new(), level: G, episode: false, why: "empty".into(), slot: String::new(), remote: None });
+    let gap = |t: i64, d: i64, why: &str, title: &str, label: &str| Item { kind: ItemKind::Gap, title_id: 0, start_ms: t, duration_ms: d, title: title.to_owned(), label: label.to_owned(), level: G, episode: false, why: why.to_owned(), slot: String::new(), remote: None };
+    if lineup.is_empty() || !lineup.iter().any(playable) {
+        items.push(gap(t, day_e - t, "empty", "", ""));
         t = day_e;
     } else {
         let ck = format!("{}|manual", ch.number);
+        let total: i64 = lineup.iter().map(|i| i.duration_ms).sum();
         let mut i = state.cursors.get(&ck).copied().unwrap_or(0) % lineup.len();
+        // Follow Tunarr's clock: the lineup cycles from its start time.
+        if let Some(anchor) = ch.config.get("startMs").and_then(|v| v.as_i64()).filter(|_| keep_times) {
+            let pos = (day_s - anchor).rem_euclid(total);
+            let mut cum = 0;
+            let mut found = (0, 0);
+            for (k, it) in lineup.iter().enumerate() {
+                if cum >= pos {
+                    found = (k, cum);
+                    break;
+                }
+                cum += it.duration_ms;
+                found = (0, total); // wrapped: the next cycle's first item
+            }
+            i = found.0;
+            if found.1 > pos {
+                items.push(gap(t, found.1 - pos, "break", "", ""));
+                t += found.1 - pos;
+            }
+        }
         while t < day_e {
             let it = &lineup[i];
-            let remote = it.remote.clone().filter(|_| it.title_id.is_none());
-            items.push(Item { kind: ItemKind::Content, title_id: it.title_id.unwrap_or(0), start_ms: t, duration_ms: it.duration_ms, title: it.title.clone(), label: it.label.clone(), level: G, episode: it.label.starts_with('S'), why: String::new(), slot: String::new(), remote });
+            if it.title_id.is_some() || (it.remote.is_some() && ch.allow_friend_servers) {
+                let remote = it.remote.clone().filter(|_| it.title_id.is_none());
+                items.push(Item { kind: ItemKind::Content, title_id: it.title_id.unwrap_or(0), start_ms: t, duration_ms: it.duration_ms, title: it.title.clone(), label: it.label.clone(), level: G, episode: it.label.starts_with('S'), why: String::new(), slot: String::new(), remote });
+            } else {
+                items.push(gap(t, it.duration_ms, if it.flex { "flex" } else { "missing" }, &it.title, &it.label));
+            }
             t += it.duration_ms;
             i = (i + 1) % lineup.len();
         }

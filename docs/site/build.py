@@ -40,6 +40,7 @@ PAGES = [
     ("workers", HERE / "src/workers.md", "Transcode workers", "Use it"),
     ("casting", HERE / "src/casting.md", "Casting", "Use it"),
     ("downloads", HERE / "src/downloads.md", "Offline downloads", "Use it"),
+    ("copy-to-local", HERE / "src/copy-to-local.md", "Copying to local storage", "Use it"),
     ("trakt", HERE / "src/trakt.md", "Trakt", "Use it"),
     ("troubleshooting", HERE / "src/troubleshooting.md", "Troubleshooting", "Help"),
     ("api", DOCS / "api.md", "Client API", "Reference"),

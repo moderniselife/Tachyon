@@ -183,7 +183,31 @@ impl PlayoutBackend for ChannelsBackend {
                 tracing::debug!(source = %v.source, path, "index before playout failed: {e}");
             }
         }
-        Ok(SourceMedia { file_id: v.file_id, input: self.playback.loopback_url(&v.source, &path), source: v.source.clone(), path })
+        Ok(SourceMedia { lease: None, file_id: v.file_id, input: self.playback.loopback_url(&v.source, &path), source: v.source.clone(), path })
+    }
+
+    async fn resolve_remote(&self, r: &tachyon_channels::model::RemoteRef, vchannel: i64) -> anyhow::Result<SourceMedia> {
+        let friends = self.app.friends.get().ok_or_else(|| anyhow::anyhow!("streaming from friends' Plex servers is not set up"))?;
+        let allowed: Option<bool> = sqlx::query_scalar("SELECT allow_friend_servers FROM vchannels WHERE id = $1").bind(vchannel).fetch_optional(self.catalog.pool()).await?;
+        anyhow::ensure!(allowed == Some(true), "this channel does not use friends' servers");
+        let m = friends.remote_media(&r.machine_identifier, &r.rating_key).await?;
+        // a slot on the friend's server for as long as this airing plays
+        let lease = friends.lease(&r.machine_identifier, &format!("channel:{vchannel}")).await?;
+        let path = m.path.clone();
+        if !self.app.cache.contains(&m.source, &path).await {
+            if let Err(e) = self.app.build_index(&m.source, &path, None).await {
+                tracing::debug!(source = %m.source, path, "index before playout failed: {e}");
+            }
+        }
+        // a stable id for the probe cache (the file is not in the catalog)
+        let file_id = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&r.machine_identifier, &r.rating_key).hash(&mut h);
+            -((h.finish() & 0x3fff_ffff_ffff_ffff) as i64) - 1
+        };
+        tracing::info!(channel = vchannel, server = %m.server_name, "playing from a friend's server");
+        Ok(SourceMedia { lease: Some(tachyon_livetv::playout::MediaLease(Arc::new(lease))), file_id, input: self.playback.loopback_url(&m.source, &path), source: m.source, path })
     }
 
     async fn warm(&self, media: &SourceMedia, offset_ms: i64) {

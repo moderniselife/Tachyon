@@ -285,11 +285,24 @@ pub fn find_font() -> Option<String> {
 /// A media file ready to be read by ffmpeg.
 #[derive(Debug, Clone)]
 pub struct SourceMedia {
+    /// Keeps whatever the file needs while it plays (a stream slot on a friend's Plex server is
+    /// given back when the last clone is dropped).
+    pub lease: Option<MediaLease>,
     pub file_id: i64,
     /// What ffmpeg opens: Tachyon's loopback `/stream` URL (or a local path in tests).
     pub input: String,
     pub source: String,
     pub path: String,
+}
+
+/// Something held for as long as a [`SourceMedia`] is in use.
+#[derive(Clone)]
+pub struct MediaLease(pub Arc<dyn std::any::Any + Send + Sync>);
+
+impl std::fmt::Debug for MediaLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediaLease")
+    }
 }
 
 /// What the channel's format asks of the file that is picked: a version that can be copied
@@ -305,6 +318,11 @@ pub struct PickHint {
 pub trait PlayoutBackend: Send + Sync + 'static {
     /// The file to play for a title (`file_id` when the schedule pinned one and it is available).
     async fn resolve(&self, title_id: i64, file_id: Option<i64>, hint: PickHint) -> anyhow::Result<SourceMedia>;
+    /// The file for a programme that lives on a friend's Plex server (`Airing::remote`), for the
+    /// channel `vchannel`; only called for channels that allow friends' servers.
+    async fn resolve_remote(&self, _remote: &tachyon_channels::model::RemoteRef, _vchannel: i64) -> anyhow::Result<SourceMedia> {
+        anyhow::bail!("streaming from friends' Plex servers is not available")
+    }
     /// Starts reading the file (from `offset_ms`) into the read-ahead before ffmpeg asks.
     async fn warm(&self, media: &SourceMedia, offset_ms: i64);
 }
@@ -784,7 +802,7 @@ impl Inner {
         let pre = run.prefetched.lock().unwrap().take().filter(|(start, _)| *start == a.starts_at).map(|(_, m)| m);
         let media = match pre {
             Some(m) => m,
-            None => self.backend.resolve(a.title_id, a.file_id, PickHint { height: run.fmt.height }).await?,
+            None => resolve_airing(&*self.backend, a, run.ch.vchannel, PickHint { height: run.fmt.height }).await?,
         };
         let probe = self.probe(&media).await?;
         Ok((media, probe))
@@ -922,10 +940,22 @@ impl Driver {
 }
 
 /// Resolves, probes and warms the programme that follows a boundary.
+/// The file of an airing: a library title, or a programme on a friend's server.
+async fn resolve_airing(backend: &dyn PlayoutBackend, a: &Airing, vchannel: i64, hint: PickHint) -> anyhow::Result<SourceMedia> {
+    match (&a.remote, a.title_id) {
+        (Some(r), 0) => backend.resolve_remote(r, vchannel).await,
+        _ => backend.resolve(a.title_id, a.file_id, hint).await,
+    }
+}
+
 async fn prefetch(d: Arc<Inner>, run: Arc<Run>, boundary: DateTime<Utc>) {
     let none = HashSet::new();
     let Plan::Programme { airing, seek_ms, .. } = plan_next(&*d.schedule, run.ch.vchannel, boundary, &none, d.cfg.max_slate).await else { return };
-    match d.backend.resolve(airing.title_id, airing.file_id, PickHint { height: run.fmt.height }).await {
+    // A friend's server is asked only when the programme starts: no slot is held ahead of time.
+    if airing.remote.is_some() && airing.title_id == 0 {
+        return;
+    }
+    match resolve_airing(&*d.backend, &airing, run.ch.vchannel, PickHint { height: run.fmt.height }).await {
         Ok(media) => {
             let _ = d.probe(&media).await;
             d.backend.warm(&media, seek_ms).await;
@@ -1187,7 +1217,7 @@ mod it {
     impl PlayoutBackend for Files {
         async fn resolve(&self, title_id: i64, _file_id: Option<i64>, _hint: PickHint) -> anyhow::Result<SourceMedia> {
             let p = self.map.get(&title_id).ok_or_else(|| anyhow::anyhow!("no file for title {title_id}"))?;
-            Ok(SourceMedia { file_id: title_id, input: p.to_string_lossy().into_owned(), source: "test".into(), path: p.file_name().unwrap().to_string_lossy().into_owned() })
+            Ok(SourceMedia { lease: None, file_id: title_id, input: p.to_string_lossy().into_owned(), source: "test".into(), path: p.file_name().unwrap().to_string_lossy().into_owned() })
         }
         async fn warm(&self, _media: &SourceMedia, _offset_ms: i64) {
             self.warmed.fetch_add(1, Ordering::SeqCst);
@@ -1368,5 +1398,44 @@ mod it {
         tokio::time::sleep(Duration::from_millis(500)).await;
         m.sweep().await;
         assert!(m.runs().is_empty(), "the idle run was stopped");
+    }
+
+    struct Routing;
+    #[async_trait]
+    impl PlayoutBackend for Routing {
+        async fn resolve(&self, title_id: i64, _file_id: Option<i64>, _hint: PickHint) -> anyhow::Result<SourceMedia> {
+            Ok(SourceMedia { lease: None, file_id: title_id, input: format!("local:{title_id}"), source: "disk".into(), path: "x".into() })
+        }
+        async fn resolve_remote(&self, r: &tachyon_channels::model::RemoteRef, vchannel: i64) -> anyhow::Result<SourceMedia> {
+            Ok(SourceMedia { lease: None, file_id: -1, input: format!("friend:{}:{}:{vchannel}", r.machine_identifier, r.rating_key), source: "plex-x".into(), path: "y".into() })
+        }
+        async fn warm(&self, _media: &SourceMedia, _offset_ms: i64) {}
+    }
+
+    fn remote_airing(title_id: i64, remote: Option<tachyon_channels::model::RemoteRef>) -> Airing {
+        let t = Utc::now();
+        Airing { title_id, file_id: None, starts_at: t, ends_at: t + chrono::Duration::minutes(30), offset_ms: 0, remote }
+    }
+
+    #[tokio::test]
+    async fn a_remote_airing_resolves_through_the_friend_path_and_a_library_one_does_not() {
+        let hint = PickHint { height: 720 };
+        let r = tachyon_channels::model::RemoteRef { machine_identifier: "m1".into(), rating_key: "42".into(), ..Default::default() };
+        let m = resolve_airing(&Routing, &remote_airing(0, Some(r.clone())), 7, hint).await.unwrap();
+        assert_eq!(m.input, "friend:m1:42:7");
+        // a title in the library plays locally even when it also carries a remote reference
+        let m = resolve_airing(&Routing, &remote_airing(5, Some(r)), 7, hint).await.unwrap();
+        assert_eq!(m.input, "local:5");
+        // and the default backend refuses remote programmes it was not built for
+        struct Plain;
+        #[async_trait]
+        impl PlayoutBackend for Plain {
+            async fn resolve(&self, _t: i64, _f: Option<i64>, _h: PickHint) -> anyhow::Result<SourceMedia> {
+                anyhow::bail!("no")
+            }
+            async fn warm(&self, _m: &SourceMedia, _o: i64) {}
+        }
+        let r = tachyon_channels::model::RemoteRef { machine_identifier: "m".into(), rating_key: "1".into(), ..Default::default() };
+        assert!(resolve_airing(&Plain, &remote_airing(0, Some(r)), 1, hint).await.unwrap_err().to_string().contains("friends"));
     }
 }

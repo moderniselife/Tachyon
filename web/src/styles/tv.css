@@ -165,3 +165,12 @@
 [data-mode='tv'] .nwp-progress { width: 32rem; height: 0.6rem; }
 [data-mode='tv'] .nwp-actions { gap: 1.4rem; }
 [data-mode='tv'] .btn-sm { height: auto; padding: 1.4rem 2.6rem; font-size: 2.2rem; }
+
+/* More ways to watch */
+[data-mode='tv'] .ways-sheet { width: min(100%, 100rem); border-radius: 2.4rem; padding: 3.6rem 4rem; gap: 2rem; }
+[data-mode='tv'] .ways-head h2 { font-size: 3.6rem; }
+[data-mode='tv'] .ways-note { font-size: 2rem; }
+[data-mode='tv'] .ways-row { padding: 1.6rem 2rem; border-radius: 1.8rem; gap: 2rem; }
+[data-mode='tv'] .ways-label { font-size: 2.6rem; }
+[data-mode='tv'] .ways-meta { font-size: 2rem; }
+[data-mode='tv'] .ways-badge { font-size: 1.8rem; padding: 0.6rem 1.4rem; }

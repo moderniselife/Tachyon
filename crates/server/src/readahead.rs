@@ -40,6 +40,10 @@ impl Segment {
         Arc::new(Self { start, len, data: RwLock::new(Vec::with_capacity(len as usize)), progress, claimed: AtomicBool::new(false) })
     }
 
+    fn is_claimed(&self) -> bool {
+        self.claimed.load(Ordering::Acquire)
+    }
+
     fn claim(&self) -> bool {
         self.claimed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
     }
@@ -110,6 +114,9 @@ pub struct OpenFile {
     readers: Mutex<Vec<(u64, Instant)>>,
     /// Segments a running fetch is filling right now.
     filling: Mutex<std::collections::BTreeSet<u64>>,
+    /// The end of the file (an mp4's moov, a mkv's cues), fetched with the first read in
+    /// parallel, so a player seeking to the end and back never costs another request.
+    tail: RwLock<Option<(u64, Bytes)>>,
 }
 
 impl OpenFile {
@@ -125,7 +132,31 @@ impl OpenFile {
             opened_at: Instant::now(),
             readers: Mutex::new(Vec::new()),
             filling: Mutex::new(std::collections::BTreeSet::new()),
+            tail: RwLock::new(None),
         })
+    }
+
+    /// Keeps `data` (the file's last bytes, starting at `offset`) for reads of the end.
+    pub fn set_tail(&self, offset: u64, data: Bytes) {
+        if !data.is_empty() {
+            *self.tail.write().unwrap() = Some((offset, data));
+        }
+    }
+
+    /// Up to `max` bytes at `pos` when they are inside the kept tail.
+    pub fn tail_slice(&self, pos: u64, max: u64) -> Option<Bytes> {
+        let t = self.tail.read().unwrap();
+        let (at, data) = t.as_ref()?;
+        if pos < *at || pos >= at + data.len() as u64 {
+            return None;
+        }
+        let rel = (pos - at) as usize;
+        Some(data.slice(rel..(rel + max as usize).min(data.len())))
+    }
+
+    /// Where the kept tail starts (the file's size when there is none).
+    pub fn tail_start(&self) -> u64 {
+        self.tail.read().unwrap().as_ref().map(|(o, _)| *o).unwrap_or(self.size)
     }
 
     pub fn segment_bytes(&self) -> u64 {
@@ -168,6 +199,22 @@ impl OpenFile {
     /// Segment `n` for a reader: fetched now, ahead of any queued prefetch.
     pub fn segment(self: &Arc<Self>, n: u64) -> Arc<Segment> {
         let (seg, _) = self.entry(n);
+        // A running read is about to arrive here (it is filling the segment before): a new
+        // request now would restart what the run is already doing, a slow source's whole
+        // time to first byte again. Wait for the run to claim it; fetch it ourselves only if
+        // the run ends without doing so.
+        if n > 0 && !seg.is_claimed() && self.filling.lock().unwrap().contains(&(n - 1)) {
+            let (this, waiting) = (self.clone(), seg.clone());
+            tokio::spawn(async move {
+                while !waiting.is_claimed() && this.filling.lock().unwrap().contains(&(n - 1)) {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                if waiting.claim() {
+                    this.fetch(waiting, None).await;
+                }
+            });
+            return seg;
+        }
         if seg.claim() {
             let this = self.clone();
             let fetching = seg.clone();
@@ -177,11 +224,18 @@ impl OpenFile {
     }
 
     /// Hands segment `n` a request that's already open (the first read of a file).
-    pub fn adopt(self: &Arc<Self>, n: u64, body: RangeStream) {
+    /// For a request that runs to the end of the file: the same response carries
+    /// on into the segments after the first (one request for the whole play, not one per 8 MB).
+    pub fn adopt_open(self: &Arc<Self>, n: u64, body: RangeStream) {
+        self.adopt_with(n, body, false)
+    }
+
+    #[allow(dead_code)]
+    fn adopt_with(self: &Arc<Self>, n: u64, body: RangeStream, bounded: bool) {
         let (seg, _) = self.entry(n);
         if seg.claim() {
             let this = self.clone();
-            tokio::spawn(async move { this.fetch(seg, Some(body)).await });
+            tokio::spawn(async move { this.fetch(seg, Some((body, bounded))).await });
         }
     }
 
@@ -271,7 +325,7 @@ impl OpenFile {
     /// especially) take ten seconds or more to answer each new request but then send quickly,
     /// so asking again for every few megabytes made playback crawl. Players and Plex read this
     /// way too. A segment someone else is already fetching ends the run.
-    async fn fetch(self: Arc<Self>, seg: Arc<Segment>, opened: Option<RangeStream>) {
+    async fn fetch(self: Arc<Self>, seg: Arc<Segment>, opened: Option<(RangeStream, bool)>) {
         let me = self.clone();
         let current = Arc::new(std::sync::atomic::AtomicU64::new(seg.start / self.cfg.segment_bytes));
         let cur = current.clone();
@@ -282,8 +336,8 @@ impl OpenFile {
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
         let mut seg = seg;
         // An adopted first request only covers the first segment.
-        let mut body: Option<RangeStream> = opened;
-        let mut bounded = body.is_some();
+        let mut bounded = opened.as_ref().is_some_and(|(_, b)| *b);
+        let mut body: Option<RangeStream> = opened.map(|(b, _)| b);
         let mut leftover = Bytes::new();
         loop {
             let mut attempts = 0;

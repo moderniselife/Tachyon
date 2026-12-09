@@ -1,7 +1,8 @@
 //! Versions of a title: one per available file, with a quality score derived in SQL (the
 //! `file_quality` view, migration 0900), a readable label, and the order Tachyon picks in.
 //!
-//! Pick order: healthy source, then a file the client direct-plays, then score, then size.
+//! Pick order: healthy source, then not on a friend's Plex server (those come last), then a file the
+//! client direct-plays, then score, then size.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -9,11 +10,17 @@ use sqlx::FromRow;
 /// Reads `file_quality q` with its source. Callers add `WHERE` and use [`PICK_ORDER`].
 pub const VERSION_SELECT: &str = "SELECT q.file_id, q.title_id, q.path, q.size, q.duration_ms, q.container, \
      s.name AS source, (s.health = 'down') AS source_down, \
-     q.edition, q.tier, q.hdr, q.vcodec, q.src, q.kbps, q.channels, q.acodec, q.atmos, q.score \
-     FROM file_quality q JOIN sources s ON s.id = q.source_id";
+     q.edition, q.tier, q.hdr, q.vcodec, q.src, q.kbps, q.channels, q.acodec, q.atmos, q.score, \
+     sh.shadowed_by, (s.kind = 'plex_remote') AS on_friend, s.config->>'label' AS friend_server \
+     FROM file_quality q JOIN sources s ON s.id = q.source_id \
+     LEFT JOIN LATERAL (SELECT x.shadowed_by FROM file_shadows x JOIN files lf ON lf.id = x.shadowed_by AND lf.state = 'available' \
+                        WHERE x.file_id = q.file_id LIMIT 1) sh ON true";
 
-/// Per title: healthy sources first, best score, biggest file, oldest id.
-pub const PICK_ORDER: &str = "q.title_id, (s.health = 'down'), q.score DESC, q.size DESC, q.file_id";
+/// Why a remote copy is hidden (`VersionDto.reason`).
+pub const REASON_COPIED_LOCALLY: &str = "copied-locally";
+
+/// Per title: healthy sources first, friends' servers last, best score, biggest file, oldest id.
+pub const PICK_ORDER: &str = "q.title_id, (s.health = 'down'), (s.kind = 'plex_remote'), q.score DESC, q.size DESC, q.file_id";
 
 #[derive(Debug, Clone, PartialEq, FromRow, Serialize, Deserialize)]
 pub struct Version {
@@ -40,9 +47,29 @@ pub struct Version {
     pub acodec: Option<String>,
     pub atmos: bool,
     pub score: i32,
+    /// The local file this remote copy was copied to. The copy is hidden (not offered, not played,
+    /// not a duplicate) for as long as that file is available; once it is missing or deleted this is
+    /// `None` again and the remote copy is back. See migration 1140.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub shadowed_by: Option<i64>,
+    /// The file is on a friend's Plex server (source kind `plex_remote`); such copies come last
+    /// when Tachyon picks a version.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub on_friend: bool,
+    /// The friend server's name, for "More ways to watch".
+    #[sqlx(default)]
+    #[serde(default)]
+    pub friend_server: Option<String>,
 }
 
 impl Version {
+    /// Hidden because a local copy exists.
+    pub fn hidden(&self) -> bool {
+        self.shadowed_by.is_some()
+    }
+
     /// "4K HDR10 · Remux · Atmos" (edition not included, see [`Version::label`]).
     pub fn quality_label(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
@@ -122,8 +149,20 @@ impl Version {
     }
 }
 
-/// Available versions of the given titles, each title's best first ([`PICK_ORDER`]).
+/// Available versions of the given titles, each title's best first ([`PICK_ORDER`]). Remote copies
+/// hidden by a local copy are left out; see [`versions_with_hidden`].
 pub async fn versions(pool: &sqlx::PgPool, titles: &[i64]) -> sqlx::Result<std::collections::HashMap<i64, Vec<Version>>> {
+    let mut out = versions_with_hidden(pool, titles).await?;
+    for list in out.values_mut() {
+        list.retain(|v| !v.hidden());
+    }
+    out.retain(|_, l| !l.is_empty());
+    Ok(out)
+}
+
+/// Like [`versions`] but with the hidden remote copies too (`shadowed_by` set), for "More ways to
+/// watch" and for playing one of them on request.
+pub async fn versions_with_hidden(pool: &sqlx::PgPool, titles: &[i64]) -> sqlx::Result<std::collections::HashMap<i64, Vec<Version>>> {
     let mut out: std::collections::HashMap<i64, Vec<Version>> = std::collections::HashMap::new();
     if titles.is_empty() {
         return Ok(out);
@@ -138,22 +177,62 @@ pub async fn versions(pool: &sqlx::PgPool, titles: &[i64]) -> sqlx::Result<std::
     Ok(out)
 }
 
-/// Available versions of every title that has more than one, for the duplicate report.
+/// Remote files (by id) hidden by a local copy right now, among `files`.
+pub async fn shadowed_files(pool: &sqlx::PgPool, files: &[i64]) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT x.file_id FROM file_shadows x JOIN files lf ON lf.id = x.shadowed_by AND lf.state = 'available' WHERE x.file_id = ANY($1)",
+    )
+    .bind(files)
+    .fetch_all(pool)
+    .await
+}
+
+/// Hides the remote file `remote` behind the local file `local` (idempotent).
+pub async fn shadow_file(pool: &sqlx::PgPool, remote: i64, local: i64, job: Option<i64>) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO file_shadows (file_id, shadowed_by, reason, job_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (file_id) DO UPDATE SET shadowed_by = EXCLUDED.shadowed_by, job_id = EXCLUDED.job_id, created_at = now()",
+    )
+    .bind(remote)
+    .bind(local)
+    .bind(REASON_COPIED_LOCALLY)
+    .bind(job)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Forgets a shadow whose local file no longer exists at all (deleted from the catalog). A local
+/// file that is merely `missing` keeps its shadow: it counts again if the file comes back.
+pub async fn drop_orphan_shadows(pool: &sqlx::PgPool) -> sqlx::Result<u64> {
+    let r = sqlx::query("DELETE FROM file_shadows x WHERE NOT EXISTS (SELECT 1 FROM files lf WHERE lf.id = x.shadowed_by)").execute(pool).await?;
+    Ok(r.rows_affected())
+}
+
+/// Available versions of every title that has more than one, for the duplicate report. A remote
+/// copy hidden by its local copy is not a duplicate of it.
 pub async fn multi_version(pool: &sqlx::PgPool) -> sqlx::Result<Vec<Version>> {
     sqlx::query_as(&format!(
-        "{VERSION_SELECT} WHERE q.state = 'available' AND q.title_id IN \
-         (SELECT title_id FROM files WHERE state = 'available' AND title_id IS NOT NULL GROUP BY title_id HAVING count(*) > 1) \
+        "{VERSION_SELECT} WHERE q.state = 'available' AND sh.shadowed_by IS NULL AND s.kind <> 'plex_remote' AND q.title_id IN \
+         (SELECT f.title_id FROM files f JOIN sources fs ON fs.id = f.source_id WHERE f.state = 'available' AND f.title_id IS NOT NULL AND fs.kind <> 'plex_remote' GROUP BY f.title_id HAVING count(*) > 1) \
          ORDER BY {PICK_ORDER}"
     ))
     .fetch_all(pool)
     .await
 }
 
-/// The version to play: healthy source, then (when the client declared capabilities) one it
+/// The version to play: never a hidden one (see [`Version::shadowed_by`]) unless nothing else is left; healthy source, then (when the client declared capabilities) one it
 /// direct-plays, then score, then size. `direct` says whether the client direct-plays a version;
 /// pass `|_| true` when no capability profile was given.
 pub fn pick(versions: &[Version], direct: impl Fn(&Version) -> bool) -> Option<&Version> {
-    versions.iter().min_by_key(|v| (v.source_down, !direct(v), std::cmp::Reverse(v.score), std::cmp::Reverse(v.size), v.file_id))
+    let best = |hidden: bool| {
+        versions
+            .iter()
+            .filter(|v| v.hidden() == hidden)
+            .min_by_key(|v| (v.source_down, v.on_friend, !direct(v), std::cmp::Reverse(v.score), std::cmp::Reverse(v.size), v.file_id))
+    };
+    // A hidden (copied-locally) remote version is never the default while a visible one exists.
+    best(false).or_else(|| best(true))
 }
 
 /// Versions grouped by edition (`None` is the unlabelled cut), each group best first.
@@ -224,9 +303,12 @@ pub fn dominated_by(a: &Version, b: &Version) -> bool {
 pub fn redundant(versions: &[Version]) -> Vec<(i64, i64)> {
     let key = |v: &Version| (v.score, v.size, std::cmp::Reverse(v.file_id));
     let mut out = Vec::new();
-    for a in versions {
+    // Hidden remote copies are neither redundant nor the reason another copy is.
+    // A friend's copy is not yours to delete, and never makes yours redundant.
+    for a in versions.iter().filter(|v| !v.hidden() && !v.on_friend) {
         let better = versions
             .iter()
+            .filter(|b| !b.hidden() && !b.on_friend)
             .filter(|b| b.file_id != a.file_id && b.edition == a.edition && key(b) > key(a) && dominated_by(a, b))
             .max_by_key(|b| key(b));
         if let Some(b) = better {
@@ -260,6 +342,9 @@ mod tests {
             acodec: Some("eac3".into()),
             atmos: false,
             score,
+            shadowed_by: None,
+            on_friend: false,
+            friend_server: None,
         }
     }
 
@@ -278,6 +363,21 @@ mod tests {
         y.src = None;
         y.channels = None;
         assert_eq!(y.label(), "Unknown quality");
+    }
+
+    #[test]
+    fn friends_servers_come_last_even_when_better() {
+        let mut friend = v(1, 2160, "remux", 900, 50);
+        friend.on_friend = true;
+        friend.friend_server = Some("Sam's Plex".into());
+        let mine = v(2, 720, "hdtv", 100, 1);
+        assert_eq!(pick(&[friend.clone(), mine.clone()], |_| true).unwrap().file_id, 2);
+        // a friend's copy on a healthy server beats my copy on a down source
+        let mut down = mine.clone();
+        down.source_down = true;
+        assert_eq!(pick(&[friend.clone(), down], |_| true).unwrap().file_id, 1);
+        // never redundant against, or because of, a friend's copy
+        assert!(redundant(&[friend, mine]).is_empty());
     }
 
     #[test]
@@ -301,6 +401,38 @@ mod tests {
         let c = v(5, 1080, "webdl", 500, 20);
         assert_eq!(pick(&[c, b], |_| true).unwrap().file_id, 4);
         assert!(pick(&[], |_: &Version| true).is_none());
+    }
+
+    #[test]
+    fn pick_skips_hidden_copies_while_a_visible_one_exists() {
+        // the remote remux scores higher, but a local copy of it hides it
+        let mut remote = v(1, 2160, "remux", 900, 50);
+        remote.shadowed_by = Some(2);
+        let local = v(2, 1080, "webdl", 500, 5);
+        assert_eq!(pick(&[remote.clone(), local.clone()], |_| true).unwrap().file_id, 2);
+        // even when the client could only direct-play the hidden one
+        assert_eq!(pick(&[remote.clone(), local.clone()], |x| x.file_id == 1).unwrap().file_id, 2);
+        // the shadow lifts (local file missing): the remote copy is the best again
+        remote.shadowed_by = None;
+        assert_eq!(pick(&[remote.clone(), local.clone()], |_| true).unwrap().file_id, 1);
+        // nothing visible at all: still play something
+        remote.shadowed_by = Some(9);
+        assert_eq!(pick(&[remote], |_| true).unwrap().file_id, 1);
+    }
+
+    #[test]
+    fn hidden_copies_are_not_duplicates() {
+        let mut remote = v(1, 2160, "remux", 900, 50_000);
+        let local = v(2, 1080, "webdl", 500, 5_000);
+        // visible, the lower-scored local copy is a redundant duplicate of the remote one
+        assert_eq!(redundant(&[remote.clone(), local.clone()]), vec![(2, 1)]);
+        // hidden by the local copy: the pair is not reported
+        remote.shadowed_by = Some(2);
+        assert!(redundant(&[remote.clone(), local.clone()]).is_empty());
+        // and a hidden copy never makes a visible one redundant, nor is redundant itself
+        let mut hidden_low = v(3, 720, "webdl", 300, 1_000);
+        hidden_low.shadowed_by = Some(2);
+        assert!(redundant(&[local, hidden_low]).is_empty());
     }
 
     #[test]

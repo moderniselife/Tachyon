@@ -52,6 +52,10 @@ pub trait Backend: Send + Sync + 'static {
     async fn prepare(&self, _source: &str, _path: &str) -> Option<u64> {
         None
     }
+    /// New range requests this source has sent upstream so far (for start timelines).
+    fn upstream_requests(&self, _source: &str) -> u64 {
+        0
+    }
     /// A short-lived signed token that lets a remote transcode worker read `/stream`
     /// (None: the stream needs no token).
     fn stream_token(&self) -> Option<String> {
@@ -265,6 +269,18 @@ pub struct PlaybackService {
     dir_cache: Mutex<HashMap<(String, String), DirListing>>,
     extract_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     hub: Option<Arc<WorkerHub>>,
+    /// How each recent probe went, until the play that follows it starts: (ms, upstream requests).
+    probes: Mutex<HashMap<(String, String), (u64, u64)>>,
+    /// Sessions whose first segment is still to come, for the "start timeline" log.
+    timelines: Mutex<HashMap<String, Timeline>>,
+}
+
+/// What a play start costs, logged once its first segment is out.
+struct Timeline {
+    began: Instant,
+    requests_at_start: u64,
+    source: String,
+    probe: Option<(u64, u64)>,
 }
 
 /// Highest segment number with a finished file (`N.m4s`) or a complete raw one in the folder.
@@ -324,7 +340,7 @@ impl PlaybackService {
         let _ = std::fs::create_dir_all(cfg.transcode_dir.join("sessions"));
         let _ = std::fs::create_dir_all(cfg.transcode_dir.join("subs"));
         let hub = cfg.workers.clone().map(WorkerHub::new);
-        let svc = Arc::new(Self { cfg, backend, sessions: Default::default(), dir_cache: Default::default(), extract_locks: Default::default(), hub });
+        let svc = Arc::new(Self { cfg, backend, sessions: Default::default(), dir_cache: Default::default(), extract_locks: Default::default(), hub, probes: Default::default(), timelines: Default::default() });
         let weak: Weak<Self> = Arc::downgrade(&svc);
         tokio::spawn(async move {
             loop {
@@ -354,8 +370,20 @@ impl PlaybackService {
 
     /// ffprobe of a file through the loopback stream.
     pub async fn probe(&self, source: &str, path: &str) -> anyhow::Result<ProbeResult> {
+        let t0 = Instant::now();
+        let req0 = self.backend.upstream_requests(source);
         let indexed_duration = self.backend.prepare(source, path).await;
+        let prepared = t0.elapsed();
         let mut r = run_ffprobe(&self.cfg.ffprobe_path, &self.backend.loopback_url(source, path), Duration::from_secs(30)).await?;
+        let (ms, reqs) = (t0.elapsed().as_millis() as u64, self.backend.upstream_requests(source).saturating_sub(req0));
+        tracing::debug!(source, path, prepare_ms = prepared.as_millis() as u64, probe_ms = ms, requests = reqs, "probed");
+        {
+            let mut p = self.probes.lock().unwrap();
+            if p.len() > 256 {
+                p.clear();
+            }
+            p.insert((source.to_string(), path.to_string()), (ms, reqs));
+        }
         if r.duration_ms.filter(|d| *d > 0).is_none() {
             r.duration_ms = indexed_duration.map(|d| d as i64);
         }
@@ -536,6 +564,14 @@ impl PlaybackService {
             tracks: OnceCell::new(),
             stopped: AtomicBool::new(false),
         });
+        if decision.method != Method::Direct {
+            let probe = self.probes.lock().unwrap().remove(&(req.source.clone(), req.path.clone()));
+            let mut t = self.timelines.lock().unwrap();
+            if t.len() > 256 {
+                t.clear();
+            }
+            t.insert(req.id.clone(), Timeline { began: Instant::now(), requests_at_start: self.backend.upstream_requests(&req.source), source: req.source.clone(), probe });
+        }
         self.sessions.lock().unwrap().insert(req.id, session);
         Ok(Started { decision, subtitles: subs })
     }
@@ -932,6 +968,7 @@ impl PlaybackService {
         loop {
             s.touch();
             if let Ok(b) = tokio::fs::read(s.fin(n)).await {
+                self.log_timeline(&s);
                 return Ok(Bytes::from(b));
             }
             let newest = s.want_gen.load(Ordering::SeqCst) == gen;
@@ -952,6 +989,7 @@ impl PlaybackService {
             if self.raw_complete(&s, n).await {
                 if let Ok(bytes) = tokio::fs::read(s.raw(n)).await {
                     if let Some(out) = self.finalize(&s, n, bytes).await {
+                        self.log_timeline(&s);
                         return Ok(out);
                     }
                 }
@@ -960,6 +998,17 @@ impl PlaybackService {
                 return Err(FetchError::Timeout);
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// The first segment of a session is out: log what the start cost.
+    fn log_timeline(&self, s: &Session) {
+        let Some(t) = self.timelines.lock().unwrap().remove(&s.id) else { return };
+        let first_ms = t.began.elapsed().as_millis() as u64;
+        let reqs = self.backend.upstream_requests(&t.source).saturating_sub(t.requests_at_start);
+        match t.probe {
+            Some((ms, n)) => tracing::info!(session = %s.id, "start timeline: probe {ms} ms ({n} requests), first segment {first_ms} ms ({reqs} requests)"),
+            None => tracing::info!(session = %s.id, "start timeline: probe none (already known), first segment {first_ms} ms ({reqs} requests)"),
         }
     }
 

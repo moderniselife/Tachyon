@@ -38,6 +38,8 @@ tachyon-media = { path = "../media" }
 tachyon-playback = { path = "../playback" }
 tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
+tachyon-plexfriends = { path = "../plexfriends" }
+tachyon-channels = { path = "../channels" }
 tachyon-ai = { path = "../ai" }
 reqwest.workspace = true
 rand = "0.8"

@@ -89,6 +89,8 @@ export interface TitleDetail extends TitleCard {
   rating?: number | null;
   /** Every available copy of a movie or episode, best first. */
   versions?: Version[];
+  /** Remote copies hidden because a local copy exists (`hidden: true`); absent when there are none. */
+  moreVersions?: Version[];
   /** Billed cast, linked to people pages. */
   cast?: Credit[];
   /** Directors, writers and creators. */
@@ -193,6 +195,14 @@ export interface Version {
   bitrateKbps: number | null;
   /** What plays by default. */
   preferred: boolean;
+  /** A remote copy hidden behind a local one (only in `moreVersions`). Play it by `fileId` anyway. */
+  hidden?: boolean;
+  /** Why it is hidden: `copied-locally`. */
+  reason?: string | null;
+  /** This is the local copy that hides a remote one. */
+  copiedLocally?: boolean;
+  /** The copy is on a friend's Plex server; its name. */
+  friendServer?: string;
 }
 
 export interface PlayTrack {

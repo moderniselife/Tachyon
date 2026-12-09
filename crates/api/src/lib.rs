@@ -14,6 +14,7 @@ pub mod auth;
 pub mod badges;
 pub mod canary;
 pub mod collections;
+pub mod copy;
 pub mod downloads;
 pub mod dto;
 mod edit;
@@ -25,9 +26,13 @@ pub mod media_dto;
 pub mod logbuf;
 pub mod lyrics;
 pub mod requests;
+pub mod reqperm;
+pub mod notify;
+mod issues;
 pub mod releases;
 pub mod fulfil;
 pub mod trakt;
+pub mod plexfriends;
 mod opensubs;
 mod people;
 mod queries;
@@ -85,6 +90,10 @@ pub trait MediaHooks: Send + Sync + 'static {
     /// Playback of `title` started; `upcoming` are the titles likely to be played next
     /// (the following episodes), so their files can be made ready.
     fn on_play(&self, _title: i64, _upcoming: Vec<i64>) {}
+
+    /// Someone opened the page of `title` (the thing Play would start): make its file quick to
+    /// start now, if its source is idle. Called on every page view; the implementation debounces.
+    fn warm_title(&self, _title: i64) {}
 
     /// `(titles enriched, titles total)` by the metadata worker, if it runs.
     fn metadata_progress(&self) -> Option<(u64, u64)> {
@@ -153,11 +162,13 @@ pub struct ApiState {
     updates: Arc<update::UpdateChecker>,
     /// The offline-downloads queue (see [`downloads::spawn_runner`]).
     pub(crate) downloads: Arc<downloads::Runner>,
+    /// Friends' Plex servers (`/admin/plex/*`, playing from them); the routes answer 404 without it.
+    pub friends: Option<Arc<tachyon_plexfriends::PlexFriends>>,
 }
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, enricher: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default(), downloads: Default::default() }
+        Self { catalog, tokens, hooks, art: None, enricher: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default(), downloads: Default::default(), friends: None }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -180,6 +191,12 @@ impl ApiState {
     /// Plug in Live TV and the DVR (`/livetv/*`).
     pub fn with_livetv(mut self, tv: Arc<tachyon_livetv::LiveTv>) -> Self {
         self.livetv = Some(tv);
+        self
+    }
+
+    /// Plug in streaming from friends' Plex servers.
+    pub fn with_plex_friends(mut self, f: Arc<tachyon_plexfriends::PlexFriends>) -> Self {
+        self.friends = Some(f);
         self
     }
 
@@ -208,7 +225,7 @@ impl ApiState {
 
     fn q(&self) -> queries::Q<'_> {
         let badges = self.badges.lock().expect("badges lock").1.clone();
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None }
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None, friends: self.friends.clone() }
     }
 
     /// The badge rules, reloaded from the settings when the copy is over 30 seconds old.
@@ -248,7 +265,10 @@ where
         .merge(lists::router())
         .merge(ai::router())
         .merge(requests::router())
+        .merge(notify::router())
+        .merge(issues::router())
         .merge(trakt::router())
+        .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())
         .merge(people::router())
@@ -264,6 +284,7 @@ where
         .route("/titles/:id/children", get(children))
         .route("/titles/:id/next", get(next_up))
         .route("/titles/:id/play", post(play))
+        .route("/titles/:id/warm", post(warm))
         .route("/titles/:id/markers", get(analysis::markers))
         .route("/titles/:id/trickplay", get(analysis::trickplay_manifest))
         .route("/titles/:id/trickplay/:file", get(analysis::trickplay_sheet))
@@ -564,6 +585,16 @@ async fn art_image(State(state): State<ApiState>, _a: Authed, Path(key): Path<St
 
 // ---- playback ---------------------------------------------------------------------------
 
+/// The web app calls this when a title page opens: the file Play would start is prepared
+/// (header and end fetched together, one request pair) so pressing Play is instant.
+async fn warm(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
+    let id = parse_id(&id)?;
+    if let Some(target) = state.qa(&a).await?.playable_target(id, a.profile).await? {
+        state.hooks.warm_title(target.0);
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 /// The body is optional: without one the file is played directly (the original behaviour).
 async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, Path(id): Path<String>, body: bytes::Bytes) -> Result<Json<PlaySession>, ApiError> {
     let req: Option<PlayRequest> = if body.iter().all(u8::is_ascii_whitespace) {
@@ -576,7 +607,16 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     let id = parse_id(&id)?;
     let target = state.qa(&a).await?.playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());
-    let mut play = state.q().play_session(target, a.profile, &a.token, &session_id, req).await?;
+    let mut play = match state.q().play_session(target, a.profile, &a.token, &session_id, req).await {
+        Ok(p) => p,
+        Err(e) => {
+            // a slot taken on a friend's server for this try is given back
+            if let Some(f) = &state.friends {
+                f.release(&session_id).await;
+            }
+            return Err(e);
+        }
+    };
     ai::add_tracks(&state, a.profile, &session_id, &mut play).await;
     let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
     // The health canary plays real files but must not make the indexer read the next episodes too.
@@ -613,6 +653,9 @@ fn finished(position_ms: i64, duration_ms: Option<i64>) -> bool {
 
 async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
     let s = session_for(&state, &a, &id)?;
+    if let Some(f) = &state.friends {
+        f.touch(&id);
+    }
     let done = finished(p.position_ms, s.duration_ms);
     state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
     if let Some(live) = state.sessions.lock().expect("sessions lock").get_mut(&id) {
@@ -632,6 +675,9 @@ async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, 
     state.sessions.lock().expect("sessions lock").remove(&id);
     if let Some(pb) = state.hooks.playback() {
         pb.stop(&id).await;
+    }
+    if let Some(f) = &state.friends {
+        f.release(&id).await;
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
     trakt::scrobble(state.catalog.pool(), s.profile.0, s.title.0, trakt::Phase::Stop, p.position_ms, s.duration_ms);

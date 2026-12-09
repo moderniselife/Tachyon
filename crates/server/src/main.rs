@@ -13,6 +13,7 @@ mod analysis;
 mod api;
 mod canary;
 mod catalog_cli;
+mod copy;
 mod events;
 mod hdhr_http;
 mod indexer;
@@ -21,6 +22,7 @@ mod metadata_cli;
 mod media_job;
 mod nats;
 mod playback;
+mod prefetch;
 mod worker;
 mod logging;
 mod readahead;
@@ -372,12 +374,17 @@ struct App {
     start_chunk_seconds: f64,
     auto_index: bool,
     open: Mutex<HashMap<(String, String), Arc<OpenFile>>>,
-    indexing: Mutex<std::collections::HashSet<(String, String)>>,
+    /// Sizes of files seen before (source, path): lets the next open fetch head and tail together.
+    size_hints: Mutex<HashMap<(String, String), u64>>,
+    /// Index builds running now; each says when it is done (true).
+    indexing: Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
     hooks: std::sync::OnceLock<Arc<api::Hooks>>,
     /// The catalog, when configured: used to find identical copies for failover.
     catalog: std::sync::OnceLock<tachyon_catalog::Catalog>,
     /// Files whose reads failed recently (what the HLS sessions ask about when ffmpeg dies).
     read_errors: Mutex<HashMap<(String, String), (Instant, String)>>,
+    /// Friends' Plex servers: their files are read through sources that come and go at runtime.
+    friends: std::sync::OnceLock<Arc<tachyon_plexfriends::PlexFriends>>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -397,6 +404,40 @@ impl RangeRead for SourceFile {
     }
 }
 
+/// Reads an open file through its read-ahead (and kept tail): the index builder uses it to
+/// share the play's own requests instead of making new ones.
+struct FileReader(Arc<OpenFile>);
+
+#[async_trait::async_trait]
+impl RangeRead for FileReader {
+    async fn read_at(&self, offset: u64, len: usize) -> anyhow::Result<Bytes> {
+        let f = &self.0;
+        let end = (offset + len as u64).min(f.size);
+        let mut pos = offset;
+        let mut out = Vec::with_capacity(len);
+        while pos < end {
+            let want = end - pos;
+            if let Some(b) = f.tail_slice(pos, want) {
+                pos += b.len() as u64;
+                out.extend_from_slice(&b);
+                continue;
+            }
+            let n = pos / f.segment_bytes();
+            f.ensure_window(n);
+            let seg = f.segment(n);
+            let b = seg.read(pos - seg.start, want.min(f.uncached_until(pos).saturating_sub(pos).max(1))).await.map_err(|e| anyhow::anyhow!(e))?;
+            anyhow::ensure!(!b.is_empty(), "source ended early");
+            pos += b.len() as u64;
+            out.extend_from_slice(&b);
+        }
+        Ok(Bytes::from(out))
+    }
+
+    async fn read_head(&self, len: usize) -> anyhow::Result<(Bytes, Option<u64>)> {
+        Ok((self.read_at(0, len).await?, Some(self.0.size)))
+    }
+}
+
 #[derive(serde::Serialize)]
 struct IndexReport {
     source: String,
@@ -413,7 +454,12 @@ struct IndexReport {
 
 impl App {
     fn source(&self, name: &str) -> Result<Arc<Source>, AppError> {
-        self.sources.get(name).cloned().ok_or_else(|| AppError(StatusCode::NOT_FOUND, format!("no source named {name}")))
+        self.source_opt(name).ok_or_else(|| AppError(StatusCode::NOT_FOUND, format!("no source named {name}")))
+    }
+
+    /// A configured source, or a friend's Plex server's (those are added and removed while running).
+    fn source_opt(&self, name: &str) -> Option<Arc<Source>> {
+        self.sources.get(name).cloned().or_else(|| self.friends.get().and_then(|f| f.source(name)))
     }
 
     /// How much media to cache after a file's header.
@@ -432,20 +478,68 @@ impl App {
         }
     }
 
+    /// The size the catalog has for a file (None: not catalogued, or a local file).
+    async fn known_size(&self, source: &str, path: &str) -> Option<u64> {
+        if self.sources.get(source).is_some_and(|s| s.kind() == tachyon_source::SourceKind::Local) {
+            return None;
+        }
+        if let Some(s) = self.size_hints.lock().unwrap().get(&(source.to_string(), path.trim_start_matches('/').to_string())) {
+            return Some(*s);
+        }
+        let cat = self.catalog.get()?;
+        let size: Option<i64> = sqlx::query_scalar("SELECT f.size FROM files f JOIN sources s ON s.id = f.source_id WHERE s.name = $1 AND f.path = $2 LIMIT 1")
+            .bind(source)
+            .bind(path.trim_start_matches('/'))
+            .fetch_optional(cat.pool())
+            .await
+            .ok()
+            .flatten();
+        size.filter(|s| *s > 0).map(|s| s as u64)
+    }
+
+    fn remember_size(&self, source: &str, path: &str, size: u64) {
+        let mut h = self.size_hints.lock().unwrap();
+        if h.len() > 50_000 {
+            h.clear();
+        }
+        h.insert((source.to_string(), path.trim_start_matches('/').to_string()), size);
+    }
+
     /// Builds a file's open index (and start chunk) and stores it.
     /// `start_chunk`: bytes to cache after the header, or None for the configured default.
+    ///
+    /// When the file's size is known the head and the tail are fetched together (two requests
+    /// at once), which is all the container walkers need for nearly every file.
     async fn build_index(&self, source: &str, path: &str, start_chunk: Option<u64>) -> anyhow::Result<IndexReport> {
-        let started = Instant::now();
         let src = self.source(source).map_err(|e| anyhow::anyhow!(e.1))?;
-        let reader = SourceFile { source: src.clone(), path: path.to_string() };
         let plan = self.chunk_plan(&src, start_chunk);
-        let idx = tachyon_container::open_index_with(&reader, None, plan).await?;
+        let mut prefetched = None;
+        if let Some(size) = self.known_size(source, path).await {
+            // header (about 1 MB) plus the start chunk, so the chunk needs no second request
+            let head_len = (prefetch::HEAD_GUESS + plan.bytes(size, None)).max(tachyon_container::HEAD_BYTES as u64);
+            prefetched = prefetch::Prefetch::fetch(src.clone(), path.trim_start_matches('/'), size, head_len).await?;
+        }
+        let report = match prefetched {
+            Some(p) => self.finish_index(source, path, &p, plan, true).await?,
+            None => self.finish_index(source, path, &SourceFile { source: src, path: path.to_string() }, plan, true).await?,
+        };
+        Ok(report)
+    }
+
+    /// Builds the open index through `reader`, stores it, and (when `forget_open`) drops the
+    /// open file so the next open uses the index.
+    async fn finish_index(&self, source: &str, path: &str, reader: &dyn RangeRead, plan: tachyon_container::StartChunk, forget_open: bool) -> anyhow::Result<IndexReport> {
+        let started = Instant::now();
+        let idx = tachyon_container::open_index_with(reader, None, plan).await?;
         let size = idx.size;
+        self.remember_size(source, path, size);
         let chunk = idx.start_chunk.clone();
         let entry = Entry::from_index(source, path, &idx, chunk);
         self.cache.put(&entry).await?;
-        // Files already open keep their old view; the next open uses the index
-        self.open.lock().unwrap().remove(&(source.to_string(), path.trim_start_matches('/').to_string()));
+        if forget_open {
+            // Files already open keep their old view; the next open uses the index
+            self.open.lock().unwrap().remove(&(source.to_string(), path.trim_start_matches('/').to_string()));
+        }
         Ok(IndexReport {
             source: source.into(),
             path: path.into(),
@@ -481,16 +575,32 @@ impl App {
                 file
             }
             None => {
-                // No index yet: the first segment's request also tells us the size
-                let seg = self.readahead.segment_bytes;
-                let first = src.stream(&path, 0, Some(seg - 1)).await.map_err(AppError::from)?;
+                // No index yet. One request from the start of the file that carries on (it also
+                // tells us the size) and, when the size is already known, the file's tail beside
+                // it: a player reads the start, jumps to the end for the index, and comes back,
+                // and none of that should wait for a second round trip to a slow source.
+                let t0 = Instant::now();
+                let hint = self.known_size(source, &path).await;
+                let (first, tail) = match hint {
+                    Some(sz) if sz > self.readahead.segment_bytes + prefetch::TAIL_BYTES => {
+                        let at = sz - prefetch::TAIL_BYTES;
+                        let (f, t) = tokio::join!(src.stream(&path, 0, None), src.read(&path, at, prefetch::TAIL_BYTES as usize));
+                        (f.map_err(AppError::from)?, t.ok().map(|b| (at, b)))
+                    }
+                    _ => (src.stream(&path, 0, None).await.map_err(AppError::from)?, None),
+                };
                 let size = first
                     .total_size()
                     .ok_or_else(|| AppError(StatusCode::BAD_GATEWAY, format!("{source} did not say how big {path} is")))?;
+                self.remember_size(source, &path, size);
                 let file = OpenFile::new(src, path.clone(), size, None, self.readahead.clone());
-                file.adopt(0, first);
+                if let Some((at, b)) = tail.filter(|(at, b)| at + b.len() as u64 == size) {
+                    file.set_tail(at, b);
+                }
+                file.adopt_open(0, first);
+                tracing::debug!(%source, %path, ms = t0.elapsed().as_millis() as u64, tail = file.tail_start() < size, "opened cold: head and tail together");
                 if self.auto_index && is_video_path(&path) {
-                    self.index_in_background(source, &path);
+                    self.index_open(&file);
                 }
                 file
             }
@@ -499,19 +609,47 @@ impl App {
         Ok(file)
     }
 
-    fn index_in_background(self: &Arc<Self>, source: &str, path: &str) {
-        let key = (source.to_string(), path.to_string());
-        if !self.indexing.lock().unwrap().insert(key.clone()) {
-            return;
+    /// Builds the index of an open file from what it has already read (its head and tail),
+    /// without asking the source again. Returns when the build is done; a build already
+    /// running for the file is joined, not repeated.
+    fn index_open(self: &Arc<Self>, file: &Arc<OpenFile>) -> tokio::sync::watch::Receiver<bool> {
+        let key = (file.source.name().to_string(), file.path.clone());
+        let mut running = self.indexing.lock().unwrap();
+        if let Some(tx) = running.get(&key) {
+            return tx.subscribe();
         }
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        running.insert(key.clone(), tx);
+        drop(running);
         let app = self.clone();
+        let file = file.clone();
         tokio::spawn(async move {
-            match app.build_index(&key.0, &key.1, None).await {
-                Ok(r) => tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed"),
-                Err(e) => tracing::warn!(source = %key.0, path = %key.1, "index failed: {e}"),
+            let plan = app.chunk_plan(&file.source, None);
+            let reader = FileReader(file.clone());
+            match tokio::time::timeout(Duration::from_secs(120), app.finish_index(&key.0, &key.1, &reader, plan, false)).await {
+                Ok(Ok(r)) => tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed"),
+                Ok(Err(e)) => tracing::warn!(source = %key.0, path = %key.1, "index failed: {e}"),
+                Err(_) => tracing::warn!(source = %key.0, path = %key.1, "index timed out"),
             }
-            app.indexing.lock().unwrap().remove(&key);
+            if let Some(tx) = app.indexing.lock().unwrap().remove(&key) {
+                let _ = tx.send(true);
+            }
         });
+        rx
+    }
+
+    /// The open file for a play (probe or ffmpeg), with its index built from the same reads.
+    async fn prepare(self: &Arc<Self>, source: &str, path: &str) -> Result<Option<u64>, AppError> {
+        let path = path.trim_start_matches('/');
+        if let Some(e) = self.cache.get(source, path).await.map_err(AppError::internal)? {
+            return Ok(e.meta.duration_ms);
+        }
+        let file = self.open(source, path).await?;
+        if file.index.is_none() {
+            let mut rx = self.index_open(&file);
+            let _ = tokio::time::timeout(Duration::from_secs(120), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+        }
+        Ok(self.cache.get(source, path).await.ok().flatten().and_then(|e| e.meta.duration_ms))
     }
 
     /// Other copies of the same title with the same size (the same release on another
@@ -552,7 +690,7 @@ impl App {
 
     /// Whether a source is known to be down: unknown, in state down, or its circuit is open.
     fn source_down(&self, name: &str) -> bool {
-        self.sources.get(name).is_none_or(|s| {
+        self.source_opt(name).is_none_or(|s| {
             let h = s.health();
             h.state == tachyon_source::health::State::Down || h.circuit_open
         })
@@ -699,6 +837,11 @@ fn unavailable(app: &App, tried: &[(String, String)], why: &str) -> Response {
 /// from the read-ahead.
 async fn read_chunk(file: &Arc<OpenFile>, pos: u64, end: u64) -> Result<Bytes, String> {
     let want = (end + 1 - pos).min(1 << 20);
+    // The file's end, fetched with its start: a player jumping there for the index and back
+    // costs nothing, and the running read from the start is left alone.
+    if let Some(b) = file.tail_slice(pos, want) {
+        return Ok(b);
+    }
     if let Some(idx) = file.index.as_ref() {
         if let Some(b) = idx.slice_at(pos, want) {
             // Served from the index (a file's header and start chunk): already fetch what comes
@@ -1018,9 +1161,11 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
         auto_index: cfg.auto_index,
         open: Mutex::new(HashMap::new()),
         indexing: Mutex::new(Default::default()),
+        size_hints: Mutex::new(Default::default()),
         hooks: std::sync::OnceLock::new(),
         catalog: std::sync::OnceLock::new(),
         read_errors: Mutex::new(HashMap::new()),
+        friends: std::sync::OnceLock::new(),
     }))
 }
 
@@ -1125,6 +1270,9 @@ async fn main() -> anyhow::Result<()> {
     if let Cmd::Worker(args) = cli.cmd {
         return worker::run(args).await;
     }
+    if std::env::var("TACHYON_WATCHDOG").map_or(true, |v| v != "0") {
+        spawn_watchdog(tokio::runtime::Handle::current());
+    }
     let app = load(&cli.config)?;
     match cli.cmd {
         Cmd::Worker(_) => unreachable!("handled above"),
@@ -1186,6 +1334,11 @@ async fn main() -> anyhow::Result<()> {
                 let hooks = api::Hooks::new(app.cache.clone());
                 let _ = app.hooks.set(hooks.clone());
                 let _ = app.catalog.set(catalog.clone());
+                // Friends' Plex servers: their files are read through sources the service keeps.
+                let friends = tachyon_plexfriends::PlexFriends::new(catalog.pool().clone(), None).await?;
+                let _ = app.friends.set(friends.clone());
+                hooks.set_friends(friends.clone());
+                tokio::spawn(friends.run());
                 spawn_health_writer(app.clone(), catalog.clone());
                 tachyon_api::trakt::spawn_workers(catalog.pool().clone());
                 hooks.set_trickplay_dir(cfg.trickplay_dir());
@@ -1273,6 +1426,7 @@ async fn main() -> anyhow::Result<()> {
                 // Kodi .nfo files next to movies and shows win over TMDB; they need no key.
                 tokio::spawn(tachyon_metadata::nfo::NfoImporter::new(catalog.pool().clone(), art.clone(), app.sources.clone()).run_forever());
                 media_job::spawn(&cfg.media, catalog.clone(), app.sources.clone(), art.clone());
+                copy::spawn(app.clone(), catalog.clone());
                 let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
                 let server_id = tachyon_jellyfin_server::ids::server_id(cfg.token_key.as_deref().unwrap_or_default().as_bytes());
                 if cfg.jellyfin_discovery {
@@ -1311,9 +1465,39 @@ async fn main() -> anyhow::Result<()> {
 mod failover_it;
 #[cfg(test)]
 mod playback_it;
+#[cfg(test)]
+mod cold_start_it;
 
 #[cfg(test)]
 mod worker_it;
+
+/// If the async runtime stops running tasks (every worker thread blocked, as a lock taken twice
+/// once did), nothing inside it can notice. A plain thread asks the runtime to run a tiny task
+/// every 15 s; after three unanswered asks in a row it logs and exits, so Docker's restart
+/// policy brings the server back instead of it hanging until someone looks.
+fn spawn_watchdog(rt: tokio::runtime::Handle) {
+    let _ = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
+        let mut misses = 0u32;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            rt.spawn(async move {
+                let _ = tx.send(());
+            });
+            if rx.recv_timeout(std::time::Duration::from_secs(15)).is_ok() {
+                misses = 0;
+                continue;
+            }
+            misses += 1;
+            eprintln!("watchdog: the runtime did not run a task within 15 s ({misses} in a row)");
+            if misses >= 3 {
+                eprintln!("watchdog: the server is stuck; exiting so it restarts");
+                std::process::exit(70);
+            }
+        }
+    });
+}
+
 
 #[cfg(test)]
 mod tests {

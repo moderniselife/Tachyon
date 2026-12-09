@@ -204,6 +204,8 @@ impl Catalog {
         let mut tx = self.pool.begin().await?;
         sqlx::query("DELETE FROM streams WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM index_entries WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
+        // A copy-to-local shadow involving this file (either side) is moot once it is gone.
+        sqlx::query("DELETE FROM file_shadows WHERE file_id = $1 OR shadowed_by = $1").bind(file).execute(&mut *tx).await?;
         let r = sqlx::query("DELETE FROM files WHERE id = $1").bind(file).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(r.rows_affected() > 0)

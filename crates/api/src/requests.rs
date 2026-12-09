@@ -33,6 +33,11 @@ struct Settings {
     api_key: String,
     /// Native: approve every request without an admin.
     auto_approve: bool,
+    /// Admin requests are approved without a click (on unless switched off: `None` = on).
+    auto_approve_admins: Option<bool>,
+    /// Server-wide request limits per user (a user's own limits override them).
+    movie_quota: crate::reqperm::Quota,
+    series_quota: crate::reqperm::Quota,
     indexer: crate::fulfil::Indexer,
     client: crate::fulfil::Client,
     quality: crate::releases::Quality,
@@ -59,7 +64,8 @@ pub(crate) async fn native_backend(pool: &PgPool) -> Result<Option<(crate::fulfi
 fn public(s: &Settings) -> Value {
     json!({
         "enabled": s.enabled, "mode": if s.native() { "native" } else { "seerr" }, "url": s.url, "hasKey": !s.api_key.is_empty(),
-        "autoApprove": s.auto_approve,
+        "autoApprove": s.auto_approve, "autoApproveAdmins": s.auto_approve_admins.unwrap_or(true),
+        "movieQuota": s.movie_quota, "seriesQuota": s.series_quota,
         "indexer": { "kind": s.indexer.kind, "url": s.indexer.url, "hasKey": !s.indexer.api_key.is_empty() },
         "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category },
         "quality": s.quality,
@@ -155,7 +161,12 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/requests/search", get(search))
         .route("/requests/shows/:tmdb_id/seasons", get(show_seasons))
         .route("/requests", get(list).post(create))
-        .route("/requests/:id", axum::routing::delete(cancel))
+        .route("/requests/me", get(me))
+        .route("/requests/bulk", post(bulk))
+        .route("/requests/for/:media_type/:tmdb_id", get(for_title))
+        .route("/requests/title/:id", get(for_library_title))
+        .route("/requests/:id", axum::routing::delete(cancel).put(edit))
+        .route("/requests/:id/:action", post(decide))
 }
 
 pub(crate) fn admin_router() -> Router<ApiState> {
@@ -173,6 +184,10 @@ async fn may_request(state: &ApiState, a: &Authed) -> Result<Settings, ApiError>
     if state.qa(a).await?.max_age.is_some() {
         return Err(ApiError::forbidden("this profile can't request titles"));
     }
+    let p = crate::reqperm::perms_of(state.catalog.pool(), a.user).await?;
+    if !p.request_movies && !p.request_series {
+        return Err(ApiError::forbidden("you don't have permission to request titles"));
+    }
     Ok(s)
 }
 
@@ -186,7 +201,34 @@ async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>,
     let s = settings(state.catalog.pool()).await?;
     let limited = state.qa(&a).await?.max_age.is_some();
     let on = ready(&s, state.enricher.is_some());
-    Ok(Json(json!({ "enabled": on, "canRequest": on && !limited })))
+    let p = crate::reqperm::perms_of(state.catalog.pool(), a.user).await?;
+    Ok(Json(json!({ "enabled": on, "canRequest": on && !limited && (p.request_movies || p.request_series) })))
+}
+
+/// What the caller may do with requests and issues, and what is left of their quotas
+/// ("2 of 5 movie requests left this week").
+async fn me(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let p = crate::reqperm::perms_of(pool, a.user).await?;
+    let limited = state.qa(&a).await?.max_age.is_some();
+    let quota = crate::reqperm::quota_status(pool, a.user, &p).await?;
+    let text = |k: &str| quota.get(k).and_then(|q| serde_json::from_value::<crate::reqperm::QuotaState>(q.clone()).ok()).map(|q| crate::reqperm::quota_text(k, &q));
+    let pending: Option<i64> = if p.manage_requests { Some(sqlx::query_scalar("SELECT count(*) FROM media_requests WHERE status = 'pending' AND backend = 'native'").fetch_one(pool).await?) } else { None };
+    Ok(Json(json!({
+        "canRequestMovies": p.request_movies && !limited, "canRequestSeries": p.request_series && !limited,
+        "canManage": p.manage_requests, "canReportIssues": p.report_issues, "canManageIssues": p.manage_issues,
+        "autoApprovesMovies": p.auto_approves("movie"), "autoApprovesSeries": p.auto_approves("tv"),
+        "quota": quota, "quotaText": { "movie": text("movie"), "tv": text("tv") }, "pending": pending,
+    })))
+}
+
+/// The caller's permissions, if they manage requests (admins always do).
+async fn require_manage(state: &ApiState, a: &Authed) -> Result<crate::reqperm::Perms, ApiError> {
+    let p = crate::reqperm::perms_of(state.catalog.pool(), a.user).await?;
+    if !p.manage_requests {
+        return Err(ApiError::forbidden("you can't manage requests"));
+    }
+    Ok(p)
 }
 
 #[derive(Deserialize)]
@@ -370,8 +412,9 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     if b.media_type == "movie" && (b.seasons.is_some() || b.episodes.is_some()) {
         return Err(ApiError::bad_request("seasons and episodes are for shows"));
     }
+    let perms = check_request(&state, &a, &b).await?;
     if s.native() {
-        return native_create(&state, &a, &s, b).await;
+        return native_create(&state, &a, &s, &perms, b).await;
     }
     // Details for the local record (title, year, poster) come from Seerr too.
     let details = seerr(&s, reqwest::Method::GET, &format!("/{}/{}", b.media_type, b.tmdb_id), &[], None).await?;
@@ -425,7 +468,34 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewReque
     Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": "pending" })))
 }
 
-async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest) -> Result<Json<Value>, ApiError> {
+/// May this user make this request: right permission and, unless they manage requests, room left
+/// in their quota for what is new in it.
+async fn check_request(state: &ApiState, a: &Authed, b: &NewRequest) -> Result<crate::reqperm::Perms, ApiError> {
+    let pool = state.catalog.pool();
+    let p = crate::reqperm::perms_of(pool, a.user).await?;
+    if !p.can_request(&b.media_type) {
+        return Err(ApiError::forbidden(if b.media_type == "movie" { "you can't request movies" } else { "you can't request series" }));
+    }
+    if let Some(q) = p.quota_for(&b.media_type) {
+        let old = open_parts(pool, a, &b.media_type, b.tmdb_id).await?;
+        let eps = |v: &[Ep]| v.iter().map(|e| (e.season, e.episode)).collect::<Vec<_>>();
+        let cost = if b.media_type == "movie" {
+            i64::from(old.is_none())
+        } else {
+            let (ns, ne) = crate::missing::merge_parts(old.clone(), b.seasons.clone(), b.episodes.clone().unwrap_or_default());
+            let before = old.map(|(s, e)| crate::reqperm::cost("tv", s.as_deref(), &eps(&e))).unwrap_or(0);
+            (crate::reqperm::cost("tv", ns.as_deref(), &eps(&ne)) - before).max(0)
+        };
+        let used = crate::reqperm::used(pool, a.user, &b.media_type, q.days).await?;
+        if cost > 0 && used + cost > q.limit {
+            let st = crate::reqperm::quota_state(q, used);
+            return Err(ApiError::forbidden(&format!("you've reached your request limit ({})", crate::reqperm::quota_text(&b.media_type, &st))));
+        }
+    }
+    Ok(p)
+}
+
+async fn native_create(state: &ApiState, a: &Authed, s: &Settings, perms: &crate::reqperm::Perms, b: NewRequest) -> Result<Json<Value>, ApiError> {
     let tmdb = tmdb_of(state)?;
     let d = if b.media_type == "movie" { tmdb.movie(b.tmdb_id).await } else { tmdb.tv(b.tmdb_id).await }.map_err(|e| match e {
         tachyon_metadata::tmdb::TmdbError::Status(404, _) => ApiError::not_found("TMDB has no such title"),
@@ -433,8 +503,8 @@ async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest
     })?;
     let title = d.display_name().to_string();
     let year: Option<i32> = d.date().and_then(|x| x.get(..4)).and_then(|y| y.parse().ok());
-    let perms = crate::admin_queries::permissions_of(state.catalog.pool(), a.user).await?.unwrap_or_default();
-    let status = if s.auto_approve || crate::admin::is_admin(&perms) { "approved" } else { "pending" };
+    let status = if s.auto_approve || perms.auto_approves(&b.media_type) { "approved" } else { "pending" };
+    let before: Option<String> = sqlx::query_scalar("SELECT status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3").bind(&b.media_type).bind(b.tmdb_id).bind(a.user).fetch_optional(state.catalog.pool()).await?;
     let (m_seasons, m_episodes) = if b.media_type == "tv" {
         let old = open_parts(state.catalog.pool(), a, &b.media_type, b.tmdb_id).await?;
         crate::missing::merge_parts(old, b.seasons.clone(), b.episodes.clone().unwrap_or_default())
@@ -448,6 +518,8 @@ async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest
          ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, backend = 'native',
              status = CASE WHEN media_requests.status IN ('declined', 'failed') OR (media_requests.status = 'available' AND EXCLUDED.media_type = 'tv') THEN EXCLUDED.status ELSE media_requests.status END,
              attempts = CASE WHEN media_requests.status IN ('declined', 'failed') OR (media_requests.status = 'available' AND EXCLUDED.media_type = 'tv') THEN 0 ELSE media_requests.attempts END,
+             created_at = CASE WHEN media_requests.status IN ('declined', 'failed') THEN now() ELSE media_requests.created_at END,
+             decline_reason = CASE WHEN media_requests.status = 'declined' THEN NULL ELSE media_requests.decline_reason END,
              fulfilled = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') THEN '[]'::jsonb ELSE media_requests.fulfilled END,
              detail = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') AND EXCLUDED.media_type = 'tv' THEN NULL ELSE media_requests.detail END,
              next_try_at = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') THEN NULL ELSE media_requests.next_try_at END, updated_at = now()
@@ -465,13 +537,18 @@ async fn native_create(state: &ApiState, a: &Authed, s: &Settings, b: NewRequest
     .bind((!m_episodes.is_empty()).then(|| json!(m_episodes)))
     .fetch_one(state.catalog.pool())
     .await?;
-    Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": row.1 })))
+    if row.1 == "pending" && matches!(before.as_deref(), None | Some("declined" | "failed" | "available")) {
+        notify_request(state.catalog.pool(), row.0, "request_pending", Some(a.user), None).await;
+    }
+    Ok(Json(json!({ "id": row.0.to_string(), "title": title, "status": row.1, "lifecycle": crate::reqperm::lifecycle(&row.1, false) })))
 }
 
 #[derive(Deserialize)]
 struct ListQ {
-    /// `all` (admins only) or mine (default).
+    /// `all` (people who manage requests) or mine (default).
     scope: Option<String>,
+    /// Only requests with this status (`pending`, `approved`, `failed`, ...).
+    status: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -492,6 +569,9 @@ struct Row {
     title_id: Option<i64>,
     backend: String,
     detail: Option<String>,
+    user_id: i64,
+    decline_reason: Option<String>,
+    decided_by_name: Option<String>,
 }
 
 /// Seerr request status: 1 pending approval, 2 approved, 3 declined, 4 failed, 5 completed;
@@ -520,26 +600,24 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
     let pool = state.catalog.pool();
     let all = q.scope.as_deref() == Some("all");
     if all {
-        let perms = crate::admin_queries::permissions_of(pool, a.user).await?.unwrap_or_default();
-        if !crate::admin::is_admin(&perms) {
-            return Err(ApiError::forbidden("admin access required"));
-        }
+        require_manage(&state, &a).await?;
     }
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail,
+        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.decline_reason, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
                 (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
-         WHERE ($1 OR r.user_id = $2) ORDER BY r.created_at DESC LIMIT 200",
+         WHERE ($1 OR r.user_id = $2) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
     )
     .bind(all)
     .bind(a.user)
+    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
     .fetch_all(pool)
     .await?;
     // Refresh statuses that can still change (best effort; Seerr being down keeps the last ones).
     let s = settings(pool).await?;
     for r in rows.iter_mut().filter(|r| r.backend == "native" && r.title_id.is_some() && r.status != "available" && whole(&r.media_type, &r.seasons, &r.episodes)) {
         r.status = "available".into();
-        let _ = sqlx::query("UPDATE media_requests SET status = 'available', detail = NULL, updated_at = now() WHERE id = $1").bind(r.id).execute(pool).await;
+        mark_available(pool, r.id).await;
     }
     if ready(&s, true) && !s.native() {
         for r in rows.iter_mut().filter(|r| r.backend == "seerr" && !matches!(r.status.as_str(), "available" | "declined")) {
@@ -564,6 +642,9 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
                 "id": r.id.to_string(), "user": r.user_name, "mediaType": r.media_type, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year,
                 "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "episodes": r.episodes, "fulfilled": r.fulfilled, "status": r.status,
                 "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()), "backend": r.backend, "detail": r.detail,
+                "userId": r.user_id.to_string(), "mine": r.user_id == a.user, "declineReason": r.decline_reason, "decidedBy": r.decided_by_name,
+                "lifecycle": crate::reqperm::lifecycle(&r.status, r.fulfilled.as_array().is_some_and(|f| !f.is_empty())),
+                "canRetry": r.backend == "native" && matches!(r.status.as_str(), "failed" | "sent" | "searching"),
             })
         })
         .collect();
@@ -617,6 +698,18 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
             Some(m @ ("native" | "seerr")) => m.to_owned(),
             _ => return Err(ApiError::bad_request("mode must be native or seerr")),
         };
+    }
+    if let Some(v) = b.get("autoApproveAdmins") {
+        s.auto_approve_admins = Some(v.as_bool().ok_or_else(|| ApiError::bad_request("autoApproveAdmins must be true or false"))?);
+    }
+    for (k, slot) in [("movieQuota", &mut s.movie_quota), ("seriesQuota", &mut s.series_quota)] {
+        if let Some(v) = b.get(k) {
+            let q: crate::reqperm::Quota = serde_json::from_value(v.clone()).map_err(|_| ApiError::bad_request(&format!("{k} must be {{limit, days}}")))?;
+            if q.limit < 0 || q.days < 0 || q.limit > 1000 || q.days > 3650 || (q.limit > 0) != (q.days > 0) {
+                return Err(ApiError::bad_request(&format!("{k}: set both a limit and a number of days, or neither")));
+            }
+            *slot = q;
+        }
     }
     if let Some(v) = b.get("autoApprove") {
         s.auto_approve = v.as_bool().ok_or_else(|| ApiError::bad_request("autoApprove must be true or false"))?;
@@ -719,23 +812,234 @@ async fn admin_test(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Jso
     }
 }
 
-/// `POST /admin/requests/{id}/approve|decline|retry` for native requests.
-async fn admin_decide(State(state): State<ApiState>, _a: AdminAuthed, Path((id, action)): Path<(String, String)>) -> Result<Json<Value>, ApiError> {
+/// `POST /admin/requests/{id}/approve|decline|retry` (kept for older clients; same as
+/// `POST /requests/{id}/{action}`).
+async fn admin_decide(State(state): State<ApiState>, a: AdminAuthed, Path((id, action)): Path<(String, String)>, body: Option<Json<Value>>) -> Result<Json<Value>, ApiError> {
+    decide(State(state), a.0, Path((id, action)), body).await
+}
+
+/// `POST /requests/{id}/approve|decline|retry`, for people who manage requests. A decline takes an
+/// optional `{ "reason": "..." }` that the requester is told.
+async fn decide(State(state): State<ApiState>, a: Authed, Path((id, action)): Path<(String, String)>, body: Option<Json<Value>>) -> Result<Json<Value>, ApiError> {
+    require_manage(&state, &a).await?;
     let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such request"))?;
-    let pool = state.catalog.pool();
+    let action = crate::reqperm::Action::parse(&action).ok_or_else(|| ApiError::not_found("unknown action"))?;
+    let reason = body.as_ref().and_then(|b| b.get("reason")).and_then(Value::as_str).map(|r| r.trim().chars().take(500).collect::<String>()).filter(|r| !r.is_empty());
+    let next = apply(state.catalog.pool(), a.user, id, action, reason.as_deref()).await?;
+    Ok(Json(json!({ "id": id.to_string(), "status": next, "lifecycle": crate::reqperm::lifecycle(next, false) })))
+}
+
+/// Moves a native request along (see `reqperm::transition`) and tells the requester.
+pub(crate) async fn apply(pool: &PgPool, actor: i64, id: i64, action: crate::reqperm::Action, reason: Option<&str>) -> Result<&'static str, ApiError> {
+    use crate::reqperm::Action;
     let cur: Option<(String, String)> = sqlx::query_as("SELECT backend, status FROM media_requests WHERE id = $1").bind(id).fetch_optional(pool).await?;
     let Some((backend, status)) = cur else { return Err(ApiError::not_found("no such request")) };
     if backend != "native" {
         return Err(ApiError::bad_request("Seerr requests are approved in Seerr"));
     }
-    let next = match (action.as_str(), status.as_str()) {
-        (_, "available") => return Err(ApiError::conflict("already available")),
-        ("approve" | "retry", _) => "approved",
-        ("decline", _) => "declined",
-        _ => return Err(ApiError::not_found("unknown action")),
+    let next = crate::reqperm::transition(action, &status).map_err(ApiError::conflict)?;
+    let n = sqlx::query(
+        "UPDATE media_requests SET status = $2, attempts = 0, next_try_at = NULL, detail = NULL, decided_by = $4, decided_at = now(),
+             decline_reason = CASE WHEN $2 = 'declined' THEN $5 ELSE NULL END, updated_at = now()
+         WHERE id = $1 AND status = $3",
+    )
+    .bind(id)
+    .bind(next)
+    .bind(&status)
+    .bind(actor)
+    .bind(reason)
+    .execute(pool)
+    .await?;
+    if n.rows_affected() == 0 {
+        return Err(ApiError::conflict("the request changed; reload and try again"));
+    }
+    match action {
+        Action::Approve => notify_request(pool, id, "request_approved", Some(actor), None).await,
+        Action::Decline => notify_request(pool, id, "request_declined", Some(actor), reason).await,
+        Action::Retry => {}
+    }
+    Ok(next)
+}
+
+/// `POST /requests/bulk` with `{ ids: [...], action: "approve"|"decline"|"retry", reason? }`.
+async fn bulk(State(state): State<ApiState>, a: Authed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+    require_manage(&state, &a).await?;
+    let action = b.get("action").and_then(Value::as_str).and_then(crate::reqperm::Action::parse).ok_or_else(|| ApiError::bad_request("action must be approve, decline or retry"))?;
+    let ids: Vec<i64> = b.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_i64())).collect()).unwrap_or_default();
+    if ids.is_empty() || ids.len() > 200 {
+        return Err(ApiError::bad_request("ids must be 1 to 200 request ids"));
+    }
+    let reason = b.get("reason").and_then(Value::as_str).map(|r| r.trim().chars().take(500).collect::<String>()).filter(|r| !r.is_empty());
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for id in ids {
+        match apply(state.catalog.pool(), a.user, id, action, reason.as_deref()).await {
+            Ok(st) => done.push(json!({ "id": id.to_string(), "status": st })),
+            Err(e) => failed.push(json!({ "id": id.to_string(), "error": e.message })),
+        }
+    }
+    Ok(Json(json!({ "done": done, "failed": failed })))
+}
+
+#[derive(Deserialize)]
+struct EditRequest {
+    seasons: Option<Vec<i32>>,
+    episodes: Option<Vec<Ep>>,
+}
+
+/// `PUT /requests/{id}` changes the seasons or episodes of a show request that hasn't finished: a
+/// manager can edit any, the requester their own while it waits for approval.
+async fn edit(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<EditRequest>) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such request"))?;
+    let row: Option<(i64, String, String, String)> = sqlx::query_as("SELECT user_id, status, media_type, backend FROM media_requests WHERE id = $1").bind(id).fetch_optional(pool).await?;
+    let Some((owner, status, media_type, backend)) = row else { return Err(ApiError::not_found("no such request")) };
+    let manager = crate::reqperm::perms_of(pool, a.user).await?.manage_requests;
+    if !manager && (owner != a.user || status != "pending") {
+        return Err(if owner == a.user { ApiError::forbidden("only requests waiting for approval can be changed") } else { ApiError::not_found("no such request") });
+    }
+    if media_type != "tv" || backend != "native" {
+        return Err(ApiError::bad_request("only seasons of a show request can be changed"));
+    }
+    if matches!(status.as_str(), "available" | "declined") {
+        return Err(ApiError::conflict("this request is finished"));
+    }
+    let eps = b.episodes.unwrap_or_default();
+    if b.seasons.as_ref().is_some_and(|v| v.iter().any(|n| *n < 0)) || eps.iter().any(|e| e.season < 0 || e.episode < 1) {
+        return Err(ApiError::bad_request("seasons and episodes are not valid"));
+    }
+    let (seasons, eps) = crate::missing::merge_parts(None, b.seasons.filter(|v| !v.is_empty()), eps);
+    sqlx::query("UPDATE media_requests SET seasons = $2, episodes = $3, fulfilled = '[]'::jsonb, tried = '[]'::jsonb, attempts = 0, next_try_at = NULL, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(seasons.as_ref().map(|v| json!(v)))
+        .bind((!eps.is_empty()).then(|| json!(eps)))
+        .execute(pool)
+        .await?;
+    Ok(Json(json!({ "id": id.to_string(), "seasons": seasons, "episodes": eps })))
+}
+
+/// `GET /requests/for/{movie|tv}/{tmdbId}`: the open requests for a title (for the state chips on
+/// the title page and "not in your library" cards). Only people who manage requests, and the
+/// requester themselves, see who asked.
+async fn for_title(State(state): State<ApiState>, a: Authed, Path((media_type, tmdb_id)): Path<(String, i64)>) -> Result<Json<Value>, ApiError> {
+    title_requests(state.catalog.pool(), &a, &media_type, tmdb_id).await
+}
+
+/// `GET /requests/title/{id}`: the same for a title in the library (empty when it has no TMDB id).
+async fn for_library_title(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    let id = crate::parse_id(&id)?;
+    state.qa(&a).await?.check_title(id).await?;
+    let row: Option<(String, Option<i64>)> = sqlx::query_as("SELECT kind, tmdb_id FROM titles WHERE id = $1").bind(id.0).fetch_optional(state.catalog.pool()).await?;
+    match row {
+        Some((kind, Some(tmdb))) if kind == "movie" || kind == "show" => title_requests(state.catalog.pool(), &a, if kind == "movie" { "movie" } else { "tv" }, tmdb).await,
+        _ => Ok(Json(json!({ "items": [], "canManage": false }))),
+    }
+}
+
+async fn title_requests(pool: &PgPool, a: &Authed, media_type: &str, tmdb_id: i64) -> Result<Json<Value>, ApiError> {
+    let manager = crate::reqperm::perms_of(pool, a.user).await?.manage_requests;
+    type R = (i64, i64, String, String, Option<Value>, Option<Value>, Value, Option<String>, chrono::DateTime<chrono::Utc>, String);
+    let rows: Vec<R> = sqlx::query_as(
+        "SELECT r.id, r.user_id, u.name, r.status, r.seasons, r.episodes, r.fulfilled, r.decline_reason, r.created_at, r.backend
+         FROM media_requests r JOIN users u ON u.id = r.user_id WHERE r.media_type = $1 AND r.tmdb_id = $2 AND r.status <> 'declined' ORDER BY r.created_at",
+    )
+    .bind(media_type)
+    .bind(tmdb_id)
+    .fetch_all(pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let mine = r.1 == a.user;
+            json!({
+                "id": r.0.to_string(), "status": r.3, "lifecycle": crate::reqperm::lifecycle(&r.3, r.6.as_array().is_some_and(|f| !f.is_empty())), "mine": mine,
+                "requestedBy": (manager || mine).then_some(r.2), "seasons": r.4, "episodes": r.5, "createdAt": r.8,
+                "canDecide": manager && r.9 == "native" && matches!(r.3.as_str(), "pending"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "canManage": manager })))
+}
+
+// ---- notifications ----------------------------------------------------------------------
+
+/// Marks a native request available (once) and tells the requester.
+async fn mark_available(pool: &PgPool, id: i64) {
+    let n = sqlx::query("UPDATE media_requests SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now() WHERE id = $1 AND status <> 'available'").bind(id).execute(pool).await;
+    if n.is_ok_and(|n| n.rows_affected() > 0) {
+        notify_request(pool, id, "request_available", None, None).await;
+    }
+}
+
+/// Builds and sends the notification for what happened to a request (best effort).
+pub(crate) async fn notify_request(pool: &PgPool, id: i64, kind: &str, actor: Option<i64>, reason: Option<&str>) {
+    if let Err(e) = try_notify_request(pool, id, kind, actor, reason).await {
+        tracing::warn!("request notification: {}", e.message);
+    }
+}
+
+async fn try_notify_request(pool: &PgPool, id: i64, kind: &str, actor: Option<i64>, reason: Option<&str>) -> Result<(), ApiError> {
+    type R = (i64, String, String, i64, String, Option<i32>, Option<String>, Option<Value>, Option<Value>, Option<i64>);
+    let row: Option<R> = sqlx::query_as(
+        "SELECT r.user_id, u.name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes,
+                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1)
+         FROM media_requests r JOIN users u ON u.id = r.user_id WHERE r.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((owner, who, media_type, tmdb_id, title, year, poster, seasons, episodes, title_id)) = row else { return Ok(()) };
+    let seasons: Option<Vec<i32>> = seasons.and_then(|v| serde_json::from_value(v).ok());
+    let eps: Vec<Ep> = episodes.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let what = describe(&media_type, seasons.as_deref(), &eps);
+    let shown = match year {
+        Some(y) => format!("{title} ({y})"),
+        None => title.clone(),
     };
-    sqlx::query("UPDATE media_requests SET status = $2, attempts = 0, next_try_at = NULL, detail = NULL, updated_at = now() WHERE id = $1").bind(id).bind(next).execute(pool).await?;
-    Ok(Json(json!({ "id": id.to_string(), "status": next })))
+    let (subject, message, recipients, link) = match kind {
+        "request_pending" => (format!("New request: {shown}"), format!("{who} asked for {what}."), crate::notify::managers(pool, true).await?, "/requests".to_string()),
+        "request_approved" => (format!("Approved: {shown}"), format!("Your request for {what} was approved."), vec![owner], "/requests".to_string()),
+        "request_declined" => (
+            format!("Declined: {shown}"),
+            match reason {
+                Some(r) => format!("Your request for {what} was declined: {r}"),
+                None => format!("Your request for {what} was declined."),
+            },
+            vec![owner],
+            "/requests".to_string(),
+        ),
+        "request_available" => (format!("Available: {shown}"), format!("{what} is ready to watch."), vec![owner], title_id.map(|t| format!("/title/{t}")).unwrap_or_else(|| "/requests".into())),
+        "request_failed" => {
+            let mut r = crate::notify::managers(pool, true).await?;
+            r.push(owner);
+            (format!("Couldn't get {shown}"), format!("Nothing could be downloaded for {what} yet."), r, "/requests".to_string())
+        }
+        _ => return Ok(()),
+    };
+    let mut ev = crate::notify::Event { kind: kind.into(), subject, message, link: Some(link), image: poster.map(|p| format!("{TMDB_IMG}{p}")), recipients, actor, vars: Default::default() };
+    for (k, v) in [("media_type", media_type), ("media_tmdbid", tmdb_id.to_string()), ("media_title", title), ("request_id", id.to_string()), ("requestedBy_username", who), ("decline_reason", reason.unwrap_or("").to_string())] {
+        ev.vars.insert(k.into(), v);
+    }
+    crate::notify::emit(pool, ev).await;
+    Ok(())
+}
+
+/// "the movie Dune", "season 1 and 2 of Foo" in a notification sentence.
+fn describe(media_type: &str, seasons: Option<&[i32]>, eps: &[Ep]) -> String {
+    if media_type == "movie" {
+        return "the movie".into();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(s) = seasons {
+        parts.push(format!("season {}", s.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")));
+    }
+    if !eps.is_empty() {
+        parts.push(eps.iter().map(|e| format!("S{:02}E{:02}", e.season, e.episode)).collect::<Vec<_>>().join(", "));
+    }
+    if parts.is_empty() {
+        "the series".into()
+    } else {
+        format!("the series ({})", parts.join(" and "))
+    }
 }
 
 // ---- the native worker -------------------------------------------------------------------
@@ -774,14 +1078,19 @@ struct Job {
 }
 
 pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) -> Result<(), ApiError> {
-    sqlx::query(
+    // Requests the library already satisfies are finished (and their owners told).
+    let done: Vec<i64> = sqlx::query_scalar(
         "UPDATE media_requests r SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now()
          WHERE r.backend = 'native' AND r.status NOT IN ('available', 'declined')
            AND (r.media_type = 'movie' OR (r.seasons IS NULL AND r.episodes IS NULL))
-           AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable)",
+           AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable)
+         RETURNING r.id",
     )
-    .execute(pool)
+    .fetch_all(pool)
     .await?;
+    for id in done {
+        notify_request(pool, id, "request_available", None, None).await;
+    }
     mark_part_arrivals(pool, enricher.map(|e| e.tmdb())).await?;
     let s = settings(pool).await?;
     if !s.native() || !ready(&s, enricher.is_some()) {
@@ -854,6 +1163,9 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
                 .bind(next)
                 .execute(pool)
                 .await?;
+                if job.status != "failed" {
+                    notify_request(pool, job.id, "request_failed", None, None).await;
+                }
             }
         }
     }
@@ -982,6 +1294,9 @@ async fn mark_part_arrivals(pool: &PgPool, tmdb: Option<&tachyon_metadata::TmdbC
         .bind(all)
         .execute(pool)
         .await?;
+        if all {
+            notify_request(pool, id, "request_available", None, None).await;
+        }
     }
     Ok(())
 }

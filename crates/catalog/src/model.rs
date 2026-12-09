@@ -72,7 +72,7 @@ macro_rules! text_enum {
 
 text_enum!(
     /// How a source is reached.
-    SourceKind { Http => "http", Local => "local" });
+    SourceKind { Http => "http", Local => "local", PlexRemote => "plex_remote" });
 text_enum!(
     /// Source health as last observed.
     SourceHealth { Unknown => "unknown", Healthy => "healthy", Degraded => "degraded", Down => "down" });

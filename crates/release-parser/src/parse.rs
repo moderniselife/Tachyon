@@ -285,19 +285,35 @@ pub fn parse(path: &str) -> Release {
 /// first part of each title set (`VTS_xx_1.VOB`) and the `BDMV/STREAM` files are the film itself,
 /// menus and the rest of a title set's chunks are extras.
 fn disc_structure(segs: &[&str]) -> Option<Release> {
-    let at = segs.iter().position(|s| s.eq_ignore_ascii_case("VIDEO_TS") || s.eq_ignore_ascii_case("BDMV") || s.eq_ignore_ascii_case("AUDIO_TS"))?;
     let file = segs.last()?;
-    if at + 1 >= segs.len() {
-        return None;
-    }
-    let is_dvd = !segs[at].eq_ignore_ascii_case("BDMV");
-    let (_, extension) = split_ext(file);
-    let main = if is_dvd {
-        let low = file.to_ascii_lowercase();
-        low.strip_prefix("vts_").and_then(|r| r.split_once('_')).is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."))
-    } else {
-        segs.get(at + 1).is_some_and(|s| s.eq_ignore_ascii_case("STREAM"))
+    let is_vts = |f: &str| {
+        let low = f.to_ascii_lowercase();
+        low.starts_with("vts_") && low.ends_with(".vob") || low == "video_ts.vob"
     };
+    let (at, is_dvd, main) = if let Some(at) = segs.iter().position(|s| s.eq_ignore_ascii_case("VIDEO_TS") || s.eq_ignore_ascii_case("BDMV") || s.eq_ignore_ascii_case("AUDIO_TS")) {
+        if at + 1 >= segs.len() {
+            return None;
+        }
+        let is_dvd = !segs[at].eq_ignore_ascii_case("BDMV");
+        let main = if is_dvd {
+            let low = file.to_ascii_lowercase();
+            low.strip_prefix("vts_").and_then(|r| r.split_once('_')).is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."))
+        } else {
+            segs.get(at + 1).is_some_and(|s| s.eq_ignore_ascii_case("STREAM"))
+        };
+        (at, is_dvd, main)
+    } else if segs.len() >= 2 && segs[segs.len() - 2].eq_ignore_ascii_case("STREAM") && split_ext(file).1.is_some() {
+        // A Blu-ray whose BDMV folder was dropped: "Film (2006)/STREAM/00000.m2ts".
+        (segs.len() - 2, false, true)
+    } else if segs.len() >= 2 && is_vts(file) {
+        // A DVD whose VIDEO_TS folder was dropped: "Film (2006)/VTS_01_1.VOB".
+        let low = file.to_ascii_lowercase();
+        let main = low.strip_prefix("vts_").and_then(|r| r.split_once('_')).is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."));
+        (segs.len() - 1, true, main)
+    } else {
+        return None;
+    };
+    let (_, extension) = split_ext(file);
     let above: Vec<&str> = segs[..at]
         .iter()
         .copied()

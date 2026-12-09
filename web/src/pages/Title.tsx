@@ -2,7 +2,7 @@ import '../styles/missing.css';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
-import { mediaUrl } from '../api/client';
+import { api, mediaUrl } from '../api/client';
 import { useMissing, useRequestsStatus } from '../api/requests';
 import type { Art as ArtT, EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
 import { Art } from '../components/Art';
@@ -11,6 +11,9 @@ import { DownloadButton } from '../components/DownloadButton';
 import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
+import { MoreWays } from '../components/MoreWays';
+import { ReportIssue } from '../components/ReportIssue';
+import { LibraryRequestStrip } from '../components/RequestStrip';
 import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary } from '../components/Missing';
 import { PlayLink } from '../components/PlayLink';
 import { RecapCard } from '../components/Recap';
@@ -27,6 +30,7 @@ const PAGE = 100;
 // Admin-only editing: its code is only fetched for admins.
 const LanguageNotice = lazy(() => import('../admin/LanguageNotice'));
 const TitleTools = lazy(() => import('../admin/edit/TitleTools'));
+const CopyToLocal = lazy(() => import('../admin/CopyToLocal'));
 const SplitVersion = lazy(() => import('../admin/edit/TitleTools').then((m) => ({ default: m.SplitVersion })));
 
 function BackLink() {
@@ -166,6 +170,11 @@ export default function Title() {
   const missingQ = useMissing(id, t?.kind === 'show' && !!reqStatus.data?.enabled && !!reqStatus.data.canRequest);
   const missing = missingQ.data;
 
+  // Opening the page prepares the file Play will start (the server debounces and only asks idle
+  // sources), so pressing Play starts at once.
+  useEffect(() => {
+    if (id) api.post(`/titles/${id}/warm`).catch(() => {});
+  }, [id]);
   useEffect(() => {
     setShown(PAGE);
     setStartOverride(null);
@@ -275,6 +284,7 @@ export default function Title() {
         {t.overview && <p className="tp-overview">{t.overview}</p>}
         <CrewLine crew={t.crew ?? []} />
         {t.collection && <p className="tp-collection">Part of the <Link to={`/collections/${t.collection.id}`}>{t.collection.name}</Link></p>}
+        {(t.kind === 'movie' || t.kind === 'show') && <LibraryRequestStrip titleId={t.id} enabled={!!reqStatus.data?.enabled} />}
         <div className="tp-actions">
           {t.playable && (
             <PlayLink id={playId} fileId={t.kind === 'show' ? null : fileId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
@@ -282,7 +292,9 @@ export default function Title() {
           {(t.trailers?.length ?? 0) > 0 && (
             <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
           )}
+          {t.playable && <ReportIssue titleId={t.id} />}
           {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
+          {t.playable && (isMovie || t.kind === 'episode') && <MoreWays titleId={t.id} versions={versions} more={t.moreVersions ?? []} />}
           {isAdmin && isMovie && multi && fileId && (
             <Suspense fallback={null}>
               <SplitVersion fileId={fileId} />
@@ -313,6 +325,11 @@ export default function Title() {
             <IconHeart size={20} />{t.favorite ? 'Favourited' : 'Favourite'}
           </button>
           <PlaylistMenu titleId={id} />
+          {isAdmin && t.playable && (
+            <Suspense fallback={null}>
+              <CopyToLocal titleId={id} kind={t.kind} title={t.title} season={t.kind === 'show' ? seasons.find((s) => s.id === activeSeason) : undefined} versionId={isMovie || t.kind === 'episode' ? fileId : null} />
+            </Suspense>
+          )}
           <Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} />
           {isAdmin && (
             <Suspense fallback={null}>

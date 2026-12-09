@@ -37,6 +37,7 @@ re!(
 re!(RE_DC, r"\s+DC\s*$");
 re!(RE_TRAIL_YEAR, r"\s+((?:19|20)\d\d)\s*$");
 re!(RE_CHANNEL, r"^(?:SBS|KBS|MBC|tvN|JTBC|NHK|EBS|TBS|CCTV)\s+(\S.*)$");
+re!(RE_LIST_INDEX, r"^(\d{2,4})(?:\s+-\s+|\s*[.\-]\s*|\s+)(\p{L}.*)$");
 re!(RE_SEP_TAIL, r"[\s\-–:,~_]+$");
 
 /// What was found in, and removed from, a title.
@@ -57,6 +58,39 @@ pub struct Tidied {
 /// "Nth Season" / "Season N" tails, edition tokens and stray brackets removed.
 pub fn tidy_title(title: &str) -> String {
     tidy(title).title
+}
+
+/// A title numbered by the collection it was filed in ("010 Fight Club", "039.Raiders of the Lost
+/// Ark", "044 - Back to the Future"): the leading 2-4 digit index and the title after it. `None`
+/// when the number is not followed by a separator and a word, which keeps "1917", "300",
+/// "10,000 BC", "$5 a Day", "2001: A Space Odyssey" and "009-1: The End of the Beginning" whole.
+///
+/// This cannot tell a list index from a title that starts with a number ("21 Jump Street",
+/// "009 Re:Cyborg"): callers must search for the title as filed first and use the stripped form
+/// as a fallback verified against TMDB, or only strip when siblings share the numbering
+/// (see [`has_sequential_siblings`]).
+pub fn strip_list_index(title: &str) -> Option<(&str, &str)> {
+    let t = title.trim();
+    let c = RE_LIST_INDEX.captures(t)?;
+    let (idx, rest) = (c.get(1)?.as_str(), c.get(2)?.as_str().trim());
+    (rest.chars().filter(|c| c.is_alphabetic()).count() >= 2).then_some((idx, rest))
+}
+
+/// Do these sibling names (files or folders of one parent) look like a numbered list: at least
+/// three of them start with a list index, most of them zero padded or all increasing?
+pub fn has_sequential_siblings<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    let idx: Vec<(usize, u32)> = names.into_iter().filter_map(|n| strip_list_index(n).map(|(i, _)| (i.len(), i.parse::<u32>().unwrap_or(0)))).collect();
+    if idx.len() < 3 {
+        return false;
+    }
+    let same_width = idx.iter().all(|(w, _)| *w == idx[0].0);
+    let padded = idx.iter().filter(|(w, _)| *w >= 3).count() * 2 > idx.len();
+    let mut sorted: Vec<u32> = idx.iter().map(|(_, n)| *n).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let distinct = sorted.len() == idx.len();
+    let near = sorted.windows(2).filter(|w| w[1] - w[0] <= 3).count() * 2 >= sorted.len().saturating_sub(1);
+    distinct && near && (same_width || padded)
 }
 
 /// Close or cut unbalanced brackets: a lone closer is dropped, an unclosed opener ends the title.
@@ -242,6 +276,41 @@ pub fn tidy(title: &str) -> Tidied {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_index_table() {
+        for (raw, want) in [
+            ("010 Fight Club", Some(("010", "Fight Club"))),
+            ("014 Inception", Some(("014", "Inception"))),
+            ("029 Spirited Away", Some(("029", "Spirited Away"))),
+            ("032 Interstellar", Some(("032", "Interstellar"))),
+            ("038 Modern Times", Some(("038", "Modern Times"))),
+            ("039 Raiders of the Lost Ark", Some(("039", "Raiders of the Lost Ark"))),
+            ("041.The Departed", Some(("041", "The Departed"))),
+            ("044 - Back to the Future", Some(("044", "Back to the Future"))),
+            ("044-Back to the Future", Some(("044", "Back to the Future"))),
+            ("0007 Skyfall", Some(("0007", "Skyfall"))),
+            ("1917", None),
+            ("300", None),
+            ("00000", None),
+            ("2001: A Space Odyssey", None),
+            ("10,000 BC", None),
+            ("$5 a Day", None),
+            ("$9 99", None),
+            ("009-1: The End of the Beginning", None),
+            ("Fight Club", None),
+            ("12 Angry Men 1957", Some(("12", "Angry Men 1957"))), // callers verify against TMDB
+        ] {
+            assert_eq!(strip_list_index(raw), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn sequential_siblings() {
+        assert!(has_sequential_siblings(["010 Fight Club", "011 Heat", "014 Inception", "Readme"]));
+        assert!(!has_sequential_siblings(["009 Re:Cyborg", "Heat", "Alien"]));
+        assert!(!has_sequential_siblings(["21 Jump Street", "300 Rise of an Empire", "10 Cloverfield Lane"]));
+    }
 
     #[test]
     fn tidy_title_table() {

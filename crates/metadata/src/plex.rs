@@ -66,15 +66,45 @@ pub struct GuidTag {
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct Part {
     #[serde(default)]
+    pub id: Option<i64>,
+    /// `/library/parts/{id}/{changed-at}/{file}`: where the file is served from.
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
     pub file: String,
     #[serde(default)]
     pub size: Option<i64>,
+    #[serde(default)]
+    pub container: Option<String>,
+    #[serde(default)]
+    pub duration: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct Media {
     #[serde(default, rename = "Part")]
     pub parts: Vec<Part>,
+    #[serde(default)]
+    pub container: Option<String>,
+    #[serde(default)]
+    pub video_codec: Option<String>,
+    #[serde(default)]
+    pub audio_codec: Option<String>,
+    /// `4k`, `1080`, `720`, `sd`, ...
+    #[serde(default)]
+    pub video_resolution: Option<String>,
+    #[serde(default)]
+    pub width: Option<i32>,
+    #[serde(default)]
+    pub height: Option<i32>,
+    /// kbit/s.
+    #[serde(default)]
+    pub bitrate: Option<i64>,
+    #[serde(default)]
+    pub audio_channels: Option<i32>,
+    #[serde(default)]
+    pub duration: Option<i64>,
 }
 
 /// One Plex library item: a movie, show, season or episode.

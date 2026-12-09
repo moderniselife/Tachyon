@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
-import { requestParts, statusLabel, useCancelRequest, useCreateRequest, useMissing, useMyRequests, useRequestSearch, useRequestsStatus, type RequestHit } from '../api/requests';
+import { requestParts, statusLabel, useCancelRequest, useCreateRequest, useMissing, useMyRequests, useRequestSearch, useRequestsMe, useRequestsStatus, type RequestHit } from '../api/requests';
+import { RequestQueue } from '../components/RequestQueue';
+import { RequestStrip } from '../components/RequestStrip';
+import { lifecycleLabel, lifecycleOf, quotaBlocks, quotaLines } from '../lib/requestFlow';
 import { IconSearch } from '../components/Icons';
 import { SeasonChecklist } from '../components/Missing';
 import { usePageTitle } from '../lib/usePageTitle';
 
-function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
+function Hit({ h, canRequest, blocked }: { h: RequestHit; canRequest: boolean; blocked: boolean }) {
   const create = useCreateRequest();
   const [error, setError] = useState<string | null>(null);
   const done = create.isSuccess || h.status !== 'none';
@@ -28,6 +31,8 @@ function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
             </>
           ) : done ? (
             <span className="chip is-static">{create.isSuccess ? 'Requested' : statusLabel[h.status]}</span>
+          ) : canRequest && blocked ? (
+            <span className="chip is-static">Request limit reached</span>
           ) : canRequest ? (
             <button
               type="button"
@@ -43,6 +48,7 @@ function Hit({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
           ) : null}
           {error && <span className="req-error" role="alert">{error}</span>}
         </div>
+        <RequestStrip mediaType={h.mediaType} tmdbId={h.tmdbId} enabled={h.status !== 'none' || create.isSuccess} />
         {partly && gaps.data && <SeasonChecklist report={gaps.data} />}
       </div>
     </li>
@@ -60,6 +66,8 @@ export default function Requests() {
   const results = useRequestSearch(q, enabled);
   const mine = useMyRequests();
   const cancel = useCancelRequest();
+  const me = useRequestsMe();
+  const lines = quotaLines(me.data?.quota);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -87,9 +95,13 @@ export default function Requests() {
         <input id="req-search" type="search" placeholder="Find a film or series to request" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />
       </form>
       {status.data && !status.data.canRequest && <p className="search-note">This profile can browse but can’t request.</p>}
+      {lines.length > 0 && <p className="search-note req-quota" role="status">{lines.join(' · ')}</p>}
       {results.isError && <p className="empty" role="alert">{results.error instanceof ApiError ? results.error.message : 'Search failed.'}</p>}
       {q.length > 1 && results.data && items.length === 0 && <p className="empty">No matches.</p>}
-      {items.length > 0 && <ul className="req-list" aria-busy={results.isFetching}>{items.map((h) => <Hit key={`${h.mediaType}-${h.tmdbId}`} h={h} canRequest={!!status.data?.canRequest} />)}</ul>}
+      {items.length > 0 && <ul className="req-list" aria-busy={results.isFetching}>{items.map((h) => <Hit key={`${h.mediaType}-${h.tmdbId}`} h={h} canRequest={!!status.data?.canRequest} blocked={quotaBlocks(h.mediaType === 'movie' ? me.data?.quota.movie : me.data?.quota.tv)} />)}</ul>}
+
+      {me.data?.canManage && <RequestQueue />}
+      {(me.data?.canReportIssues || me.data?.canManageIssues) && <p className="search-note"><Link to="/issues">Reported issues</Link></p>}
 
       <h2 className="section-title">Your requests</h2>
       {mine.data && mine.data.items.length === 0 && <p className="empty">Nothing requested yet.</p>}
@@ -98,8 +110,8 @@ export default function Requests() {
           {mine.data.items.map((r) => (
             <li key={r.id}>
               <span className="req-poster req-poster-sm" aria-hidden="true">{r.poster ? <img src={r.poster} alt="" loading="lazy" /> : null}</span>
-              <span className="req-text"><strong>{r.title}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span></span>
-              <span className={`chip is-static req-status req-${r.status}`}>{statusLabel[r.status] ?? r.status}</span>
+              <span className="req-text"><strong>{r.title}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>{r.declineReason && <span className="req-meta">Declined: {r.declineReason}</span>}</span>
+              <span className={`chip is-static req-status req-${r.status}`}>{lifecycleLabel[r.lifecycle ?? lifecycleOf(r.status)] ?? statusLabel[r.status]}</span>
               {r.titleId && <Link className="btn focusable" to={`/title/${r.titleId}`}>Watch</Link>}
               {(!r.titleId || r.status !== 'available') && (
                 <button type="button" className="btn focusable" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)} aria-label={`Remove request for ${r.title}`}>Remove</button>

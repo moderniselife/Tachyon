@@ -1,0 +1,38 @@
+[package]
+name = "tachyon-plexfriends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Streaming from the Plex servers friends have shared: plex.tv account link, catalog import, playback through Tachyon"
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+hex.workspace = true
+percent-encoding.workspace = true
+base64 = "0.22"
+rand = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "chrono", "derive"] }
+tachyon-catalog = { path = "../catalog" }
+tachyon-metadata = { path = "../metadata" }
+tachyon-source = { path = "../source-client" }
+
+axum = { workspace = true, optional = true }
+
+[features]
+# A mock plex.tv and friend's Plex server for tests (here and in the API crate).
+testkit = ["dep:axum"]
+
+[dev-dependencies]
+axum.workspace = true
+tempfile = "3"
+tachyon-plexfriends = { path = ".", features = ["testkit"] }

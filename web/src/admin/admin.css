@@ -474,3 +474,7 @@ body:has(.ad-shell) .ambient { display: none; }
 .tv-signal-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 640px) { .tv-signal-meters { grid-template-columns: minmax(0, 1fr); } }
 .tv-pick { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Copies */
+.copy-progress { min-width: 180px; }
+.copy-progress .ad-muted { font-size: 12px; }

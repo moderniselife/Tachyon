@@ -35,3 +35,17 @@ export function failoverVersion(versions: Version[] | undefined, current: string
   const left = versions.filter((v) => v.fileId !== current && !tried.has(v.fileId));
   return left.find((v) => (v.edition ?? null) === (cur?.edition ?? null)) ?? left[0];
 }
+
+/** Every way to watch a title for the "More ways to watch" sheet: the visible versions first (best
+ *  first, as the server lists them), then the remote copies hidden behind a local one. */
+export function allVersions(versions: Version[] | undefined, more: Version[] | undefined): Version[] {
+  return [...(versions ?? []), ...(more ?? [])];
+}
+
+/** The badge text of a row in that sheet. */
+export function versionBadge(v: Version): string | null {
+  if (v.friendServer) return `Friend's server: ${v.friendServer}`;
+  if (v.copiedLocally) return 'Copied locally';
+  if (v.hidden) return v.reason === 'copied-locally' ? 'Hidden: copied locally' : 'Hidden';
+  return null;
+}

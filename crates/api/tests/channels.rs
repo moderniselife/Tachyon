@@ -196,7 +196,7 @@ async fn syndicate_import_schedule_and_replan() {
 #[tokio::test]
 async fn tunarr_import_over_http_with_friend_server_report() {
     let t = t!();
-    let eps = t.show("Frasier", &["Comedy"], "TV-PG", 3, 22).await;
+    let eps = t.show("King Gary", &["Comedy"], "TV-PG", 3, 22).await;
     let fixture: std::collections::HashMap<String, Value> = serde_json::from_str(include_str!("../../channels/tests/fixtures/tunarr.json")).unwrap();
     let fixture = Arc::new(fixture);
     let f = fixture.clone();
@@ -210,15 +210,16 @@ async fn tunarr_import_over_http_with_friend_server_report() {
         }
     }));
     let base = serve(app).await;
-    let r = t.ok("POST", "/admin/channels/import/tunarr", Some(json!({"baseUrl": base, "ownServers": ["Own Server"]}))).await;
+    let r = t.ok("POST", "/admin/channels/import/tunarr", Some(json!({"baseUrl": base, "ownServers": ["Home Plex"]}))).await;
     assert_eq!(r["channels"], 3, "{r}");
     assert!(r["friendServer"].as_u64().unwrap() >= 1);
     let rep = t.ok("GET", "/admin/channels/import/report?source=tunarr", None).await;
     let friend = rep["friendServer"].as_array().unwrap();
     assert!(friend.iter().all(|x| x["remote"]["machineIdentifier"] == "bob-machine"));
-    assert!(rep["unmatched"].as_array().unwrap().iter().any(|x| x["title"] == "Gone"));
+    assert!(rep["unmatched"].as_array().unwrap().iter().any(|x| x["title"] == "Fun with Debra"));
+    assert_eq!(rep["matched"].as_array().unwrap().len(), 2);
     let list = t.ok("GET", "/admin/channels", None).await;
-    let five = list["items"].as_array().unwrap().iter().find(|c| c["number"] == 5).unwrap();
+    let five = list["items"].as_array().unwrap().iter().find(|c| c["number"] == 701).unwrap();
     assert_eq!(five["kind"], "manual");
     assert_eq!(five["allowFriendServers"], false);
     assert_eq!(five["config"]["lineup"][0]["titleId"], eps[0]);

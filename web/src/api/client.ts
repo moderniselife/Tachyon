@@ -102,6 +102,13 @@ export const api = {
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
   },
+  /** POST a plain text body (a config file). */
+  postText: async <T = void>(path: string, text: string) => {
+    const res = await fetch(buildUrl(path), { method: 'POST', headers: headers({ 'Content-Type': 'text/plain', 'X-Tachyon-Client': 'Tachyon Web' }), body: text });
+    if (!res.ok) throw await parseError(res);
+    const t = await res.text();
+    return (t ? JSON.parse(t) : undefined) as T;
+  },
   /** One page of a cursor-paged list. */
   page: <T>(path: string, opts: { cursor?: string | null; limit?: number; params?: Params; signal?: AbortSignal } = {}) =>
     request<Page<T>>('GET', path, {

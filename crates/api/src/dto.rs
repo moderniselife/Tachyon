@@ -150,8 +150,14 @@ pub struct TitleDetail {
     #[serde(default)]
     pub rating: Option<f64>,
     /// Every available copy of a movie or episode, best first (empty for shows and seasons).
+    /// Remote copies hidden by a local copy are not in here; see `more_versions`.
     #[serde(default)]
     pub versions: Vec<VersionDto>,
+    /// Remote copies hidden because the title was copied to local storage (`hidden: true`), for a
+    /// "More ways to watch" sheet, plus copies on friends' Plex servers (`friendServer`) when you have
+    /// the title yourself. Empty (and left out) when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_versions: Vec<VersionDto>,
     /// Billed cast, linked to people pages (movies and shows).
     #[serde(default)]
     pub cast: Vec<crate::people::CreditDto>,
@@ -215,6 +221,19 @@ pub struct VersionDto {
     pub bitrate_kbps: Option<i64>,
     /// What plays by default (no `fileId`, no capability profile).
     pub preferred: bool,
+    /// A remote copy hidden from the normal list because a local copy exists. Only in
+    /// `moreVersions`; pass its `fileId` to play it anyway.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Why it is hidden: `copied-locally`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// This is the local copy that hides a remote one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copied_locally: bool,
+    /// This copy is on a friend's Plex server; the server's name (shown in "More ways to watch").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friend_server: Option<String>,
 }
 
 impl VersionDto {
@@ -234,7 +253,31 @@ impl VersionDto {
             atmos: v.atmos,
             bitrate_kbps: v.kbps,
             preferred,
+            hidden: v.hidden(),
+            reason: v.hidden().then(|| tachyon_catalog::REASON_COPIED_LOCALLY.to_owned()),
+            copied_locally: false,
+            friend_server: v.on_friend.then(|| v.friend_server.clone()).flatten(),
         }
+    }
+
+    /// A title's versions split for the API: `(visible, hidden)`. The visible ones are what
+    /// `versions` carries (best first, default flagged, local copies marked `copiedLocally`); the
+    /// hidden remote copies go in `moreVersions`. `all` is every available version.
+    pub fn split(all: &[tachyon_catalog::Version]) -> (Vec<Self>, Vec<Self>) {
+        // A friend's copy is another way to watch a title you have; when it is the only copy it is the version.
+        let has_own = all.iter().any(|v| !v.hidden() && !v.on_friend);
+        let more = |v: &tachyon_catalog::Version| v.hidden() || (v.on_friend && has_own);
+        let visible: Vec<&tachyon_catalog::Version> = all.iter().filter(|v| !more(v)).collect();
+        let first = tachyon_catalog::pick(all, |_| true).map(|v| v.file_id);
+        let local = |id: i64| all.iter().any(|h| h.shadowed_by == Some(id));
+        let mut vis = Vec::new();
+        for v in visible {
+            let mut d = Self::from_version(v, Some(v.file_id) == first);
+            d.copied_locally = local(v.file_id);
+            vis.push(d);
+        }
+        let hid = all.iter().filter(|v| more(v)).map(|v| Self::from_version(v, false)).collect();
+        (vis, hid)
     }
 
     /// DTOs of a title's versions (best first), flagging the default pick.

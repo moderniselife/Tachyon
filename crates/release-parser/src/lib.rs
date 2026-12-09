@@ -15,4 +15,4 @@ mod tidy;
 pub use model::{Audio, AudioCodec, Hdr, Kind, Release, Source, VideoCodec};
 pub use normalize::normalize_title;
 pub use parse::parse;
-pub use tidy::{tidy, tidy_title, Tidied};
+pub use tidy::{has_sequential_siblings, strip_list_index, tidy, tidy_title, Tidied};

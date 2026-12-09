@@ -13,6 +13,8 @@ const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
   { value: 'off', label: 'Off', hint: 'Regular desktop or phone layout' },
 ];
 
+import { NotificationPrefs } from '../components/NotificationPrefs';
+
 export default function Settings() {
   const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume } = useSettings();
   const { user, profile, logout } = useAuth();
@@ -35,6 +37,8 @@ export default function Settings() {
           ))}
         </div>
       </section>
+
+      <NotificationPrefs />
 
       <section className="set-section" aria-labelledby="set-tv">
         <h2 id="set-tv">TV mode</h2>

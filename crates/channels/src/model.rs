@@ -484,6 +484,16 @@ pub struct LineupItem {
     pub title: String,
     #[serde(default)]
     pub label: String,
+    /// Tunarr flex: airs as a gap (the slate or filler) for `duration_ms`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flex: bool,
+    /// Imported programme that is not in the library: keeps its place and length as a gap.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub missing: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The lineup of a manual channel (`config.lineup`).

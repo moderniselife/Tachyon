@@ -6,6 +6,7 @@ import { handleDownloads } from './downloads';
 import { handleEdit } from './edit';
 import { aiSubtitleResponse, handleAi } from './ai';
 import { handleLists, homeRows } from './lists';
+import { handleChannelsAdmin } from './channels';
 import { handleLiveTv, handleLiveTvAdmin } from './livetv';
 import { extrasFor, handlePeople } from './people';
 import { handleMedia, installMediaOverride } from './media';
@@ -100,6 +101,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (listReply) return listReply.body === undefined ? new Response(null, { status: listReply.status }) : json(listReply.body, listReply.status);
   const tvReply = handleLiveTv(method, path, q, body);
   if (tvReply) return tvReply.body === undefined ? new Response(null, { status: tvReply.status }) : json(tvReply.body, tvReply.status);
+  const chAdmin = handleChannelsAdmin(method, path, q, body);
+  if (chAdmin) return chAdmin.body === undefined ? new Response(null, { status: chAdmin.status }) : json(chAdmin.body, chAdmin.status);
   const tvAdmin = handleLiveTvAdmin(method, path, body);
   if (tvAdmin) return tvAdmin.body === undefined ? new Response(null, { status: tvAdmin.status }) : json(tvAdmin.body, tvAdmin.status);
   const editReply = handleEdit(method, path, q, body);
@@ -172,7 +175,7 @@ export function installMockApi(): void {
       try {
         body = JSON.parse(rawBody);
       } catch {
-        body = undefined;
+        body = rawBody; // a text body (a config file)
       }
     }
     const hdr = new Headers(init?.headers);

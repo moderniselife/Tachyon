@@ -22,6 +22,7 @@ import Person from './pages/Person';
 import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
 import Requests from './pages/Requests';
+import Issues from './pages/Issues';
 import AlbumPage from './pages/media/AlbumPage';
 import MusicPlaylistPage from './pages/media/MusicPlaylists';
 import ArtistPage from './pages/media/ArtistPage';
@@ -66,6 +67,7 @@ export default function App() {
           <Route path="watchlist" element={<Watchlist />} />
           <Route path="downloads" element={<Downloads />} />
           <Route path="requests" element={<Requests />} />
+          <Route path="issues" element={<Issues />} />
           <Route path="playlists" element={<Playlists />} />
           <Route path="playlists/:id" element={<Playlist />} />
           <Route path="settings" element={<Settings />} />

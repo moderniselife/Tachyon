@@ -370,6 +370,10 @@ fn cases() -> Vec<Case> {
         c("Movies/Die neun Pforten (1999)/VIDEO_TS/VTS_01_0.VOB", Extra, "Die neun Pforten"),
         c("Movies/Die neun Pforten (1999)/VIDEO_TS/VIDEO_TS.VOB", Extra, "Die neun Pforten"),
         movie("Movies/Heat (1995)/BDMV/STREAM/00001.m2ts", "Heat", 1995),
+        movie("Movies/Heat (1995)/STREAM/00000.m2ts", "Heat", 1995),
+        movie("Movies/Top 250/Alien (1979)/STREAM/00003.m2ts", "Alien", 1979),
+        movie("Movies/Heat (1995)/VTS_01_1.VOB", "Heat", 1995),
+        c("Movies/Heat (1995)/VTS_01_2.VOB", Extra, "Heat"),
         // Already-clean titles are left alone.
         movie("Wonder Woman 1984 (2020).mkv", "Wonder Woman 1984", 2020),
         c("....", Unknown, ""),

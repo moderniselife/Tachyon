@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path, Query};
+use axum::extract::{Path, Query, State};
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -22,7 +22,6 @@ use tachyon_metadata::{ArtStore, Enricher, TmdbClient};
 use tower::ServiceExt;
 
 static N: AtomicU32 = AtomicU32::new(0);
-static TV_HITS: AtomicU32 = AtomicU32::new(0);
 
 struct Hooks;
 impl MediaHooks for Hooks {
@@ -37,14 +36,14 @@ fn ep(season: i32, n: i32, date: &str) -> Value {
     json!({"episode_number": n, "season_number": season, "name": format!("S{season}E{n}"), "air_date": date, "still_path": format!("/still{season}{n}.jpg")})
 }
 
-async fn mock_tv(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn mock_tv(State(hits): State<Arc<AtomicU32>>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
     if q.get("api_key").map(String::as_str) != Some("key") {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if id != 900 {
         return StatusCode::NOT_FOUND.into_response();
     }
-    TV_HITS.fetch_add(1, Ordering::SeqCst);
+    hits.fetch_add(1, Ordering::SeqCst);
     Json(json!({"id": 900, "name": "Lost Show", "overview": "x", "first_air_date": "2000-01-01", "poster_path": "/p.jpg",
                 "seasons": [{"season_number": 0, "episode_count": 1, "name": "Specials", "air_date": "1999-01-01"},
                             {"season_number": 1, "episode_count": 2, "name": "One", "air_date": "2000-01-01"},
@@ -79,6 +78,8 @@ struct T {
     admin: sqlx::PgPool,
     name: String,
     token: String,
+    /// TMDB show lookups made by this test's server (tests run in parallel).
+    tv_hits: Arc<AtomicU32>,
     _art_dir: tempfile::TempDir,
 }
 
@@ -106,11 +107,12 @@ impl T {
         cat.migrate().await.unwrap();
         let art_dir = tempfile::tempdir().unwrap();
         let art = ArtStore::new(art_dir.path()).unwrap();
-        let base = serve(Router::new().route("/3/tv/:id", get(mock_tv)).route("/3/tv/:id/season/:n", get(mock_season))).await;
+        let tv_hits = Arc::new(AtomicU32::new(0));
+        let base = serve(Router::new().route("/3/tv/:id", get(mock_tv)).route("/3/tv/:id/season/:n", get(mock_season)).with_state(tv_hits.clone())).await;
         let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
         let e = Enricher::new(cat.pool().clone(), tmdb, art.clone());
         let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks)).with_art(art).with_enricher(e);
-        let mut t = Self { app: Router::new().nest("/api/v1", router(state)), cat, admin, name, token: String::new(), _art_dir: art_dir };
+        let mut t = Self { app: Router::new().nest("/api/v1", router(state)), cat, admin, name, token: String::new(), tv_hits, _art_dir: art_dir };
         let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
         t.token = v["token"].as_str().unwrap().to_owned();
         Some(t)
@@ -177,7 +179,7 @@ macro_rules! t {
 async fn missing_lists_aired_gaps_caches_tmdb_and_shows_open_requests() {
     let t = t!();
     let show = t.show().await;
-    let before = TV_HITS.load(Ordering::SeqCst);
+    let before = t.tv_hits.load(Ordering::SeqCst);
     let v = t.get(&format!("/titles/{show}/missing")).await;
     let seasons = v["seasons"].as_array().unwrap();
     assert_eq!(seasons.iter().map(|s| s["number"].as_i64().unwrap()).collect::<Vec<_>>(), [1, 2, 3], "specials are left out");
@@ -189,7 +191,7 @@ async fn missing_lists_aired_gaps_caches_tmdb_and_shows_open_requests() {
     assert_eq!(v["requested"], json!({"all": false, "seasons": [], "episodes": []}));
     // A second look comes from the cache.
     t.get(&format!("/titles/{show}/missing")).await;
-    assert_eq!(TV_HITS.load(Ordering::SeqCst) - before, 1);
+    assert_eq!(t.tv_hits.load(Ordering::SeqCst) - before, 1);
     // Not a show / unknown title.
     let movie = t.cat.upsert_movie(&NewTitle { year: Some(1999), ..NewTitle::new("A Movie") }).await.unwrap();
     assert_eq!(t.call("GET", &format!("/titles/{}/missing", movie.0), None).await.0, StatusCode::NOT_FOUND);

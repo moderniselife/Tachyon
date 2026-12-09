@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ApiError } from '../api/client';
 import { useCreateRequest, useShowSeasons, type RequestHit } from '../api/requests';
 import { SeasonChecklist } from './Missing';
+import { RequestStrip } from './RequestStrip';
 
 function Row({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
   const create = useCreateRequest();
@@ -31,6 +32,7 @@ function Row({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
           ) : null}
           {create.isError && <span className="req-error" role="alert">{create.error instanceof ApiError ? create.error.message : 'Request failed.'}</span>}
         </div>
+        <RequestStrip mediaType={h.mediaType} tmdbId={h.tmdbId} enabled={h.status !== 'none' || create.isSuccess} />
         {show && open && !requested && (
           <>
             {seasons.isPending && <p className="req-meta">Loading seasons…</p>}

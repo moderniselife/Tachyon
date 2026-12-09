@@ -142,6 +142,18 @@ impl LlmClient {
     }
 
     pub async fn complete(&self, req: &LlmRequest<'_>) -> Result<Completion> {
+        match self.complete_once(req).await {
+            // Models that think before answering can spend a small budget on thinking alone:
+            // give them room once, rather than fail.
+            Err(AiError::Invalid(m)) if self.kind.is_anthropic() && m.contains("max_tokens") && m.contains("thinking") => {
+                let more = LlmRequest { max_tokens: req.max_tokens.saturating_mul(4).saturating_add(4096), ..*req };
+                self.complete_once(&more).await
+            }
+            r => r,
+        }
+    }
+
+    async fn complete_once(&self, req: &LlmRequest<'_>) -> Result<Completion> {
         let built = self.build(req);
         let body = built.body.to_string();
         let text = http::send(

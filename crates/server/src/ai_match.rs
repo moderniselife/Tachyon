@@ -177,7 +177,7 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
     let Some(tmdb_id) = pick.filter(|_| confidence >= APPLY_AT) else { return Ok(note) };
     // Already another title's match: this is that film or show.
     let owner: Option<i64> = sqlx::query_scalar(
-        "SELECT o.id FROM titles o JOIN titles t ON t.id = $1 WHERE o.kind = t.kind AND o.tmdb_id = $2 AND o.id <> t.id AND o.library_id IS NOT DISTINCT FROM t.library_id LIMIT 1",
+        "SELECT o.id FROM titles o JOIN titles t ON t.id = $1 WHERE o.kind = t.kind AND o.tmdb_id = $2 AND o.id <> t.id AND (t.library_id IS NULL OR o.library_id IS NOT DISTINCT FROM t.library_id) LIMIT 1",
     )
     .bind(t.id)
     .bind(tmdb_id)

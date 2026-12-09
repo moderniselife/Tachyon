@@ -341,13 +341,13 @@ impl Enricher {
     }
 
     /// The title an automatic match should merge into: another title of the same kind that
-    /// already is this TMDB film or show, in the same library. Never a title split out by hand
+    /// already is this TMDB film or show, in the same library (or this one is in none). Never a title split out by hand
     /// (or this one, if it was), nor one whose match an admin chose and this one contradicts.
     async fn merge_target(&self, id: i64, kind: &str, tmdb_id: i64) -> Result<Option<i64>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT o.id FROM titles o JOIN titles t ON t.id = $1
              WHERE o.kind = $2 AND o.tmdb_id = $3 AND o.id <> t.id
-               AND o.library_id IS NOT DISTINCT FROM t.library_id
+               AND (t.library_id IS NULL OR o.library_id IS NOT DISTINCT FROM t.library_id)
                AND coalesce(o.match_key, '') NOT LIKE 'split:%' AND coalesce(t.match_key, '') NOT LIKE 'split:%'
                AND NOT ('tmdbId' = ANY(t.locked_fields))
              LIMIT 1",

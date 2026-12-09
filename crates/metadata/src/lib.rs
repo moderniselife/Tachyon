@@ -15,6 +15,7 @@ pub mod palette;
 pub mod plex;
 pub mod plex_import;
 pub mod tmdb;
+pub mod variants;
 pub mod worker;
 
 pub use art::{ArtError, ArtStore, Variant};

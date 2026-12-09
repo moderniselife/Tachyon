@@ -344,6 +344,34 @@ fn cases() -> Vec<Case> {
         ep("Season 01/Episode 05.mkv", "", 1, &[5]),
         c("a/b/c/d/e.mkv", Movie, "e"),
         c("The.Matrix.1999.1080p.BluRay.x264-GRP", Movie, "The Matrix").year(1999).ext_none(),
+        // Leftovers the title used to keep: resolution, subtitle and censorship notes, season tails.
+        ep("Coffee Prince 450p/Coffee Prince 450p E01.mkv", "Coffee Prince", 0, &[1]).no_season(),
+        ep("Bad Guys 2 - Vile City - English subtitles/Bad Guys 2 - Vile City E01.mkv", "Bad Guys 2 - Vile City", 0, &[1]).no_season(),
+        c("Strongest Deliveryman - English subtitles/Strongest Deliveryman - 01.mkv", Episode, "Strongest Deliveryman").abs(1),
+        ep("Queen Woo Censored/Queen Woo Censored E03.mkv", "Queen Woo", 0, &[3]).no_season(),
+        c("Golden Kamuy 3rd Season/Golden Kamuy 3rd Season - 03.mkv", Episode, "Golden Kamuy").season(3).abs(3),
+        c("Golden Kamuy 3rd Season/Golden Kamuy 3rd Season.mkv", Episode, "Golden Kamuy").season(3),
+        c("Hiyokko Week 13 (2017).mkv", Episode, "Hiyokko").year(2017).abs(13),
+        c("Movies/Chinese] (2004).mkv", Movie, "Chinese").year(2004),
+        c("Kamen Rider Black 37 (US.mkv", Movie, "Kamen Rider Black 37"),
+        c("Nightbreed 1990 DC.mkv", Movie, "Nightbreed").year(1990),
+        c("Nightbreed (1989) DC.mkv", Movie, "Nightbreed").year(1989),
+        // Episodes that are named like movies.
+        c("Oshin/Oshin 068.mkv", Episode, "Oshin").abs(68),
+        c("Oshin 068.mkv", Episode, "Oshin").abs(68),
+        c("Gto/Gto SP01.mkv", Episode, "Gto").season(0).eps(&[1]).special(),
+        c("夏空-なつぞら-/夏空-なつぞら- 第11週「なつよ、アニメーターは君だ」#064.mkv", Episode, "夏空-なつぞら").abs(64).ep_title("なつよ、アニメーターは君だ"),
+        c("Family Outing/090412 SBS Family Outing Ep. 43 - Kim Won-hee.mkv", Episode, "Family Outing").abs(43).air(2009, 4, 12).ep_title("Kim Won-hee"),
+        c("공주의 남자 스페셜 110815.mkv", Episode, "공주의 남자").special().air(2011, 8, 15),
+        // Discs: the folder above is the film; only the first part of each title set is the film.
+        movie("Movies/Die neun Pforten (1999)/VIDEO_TS/VTS_12_1.VOB", "Die neun Pforten", 1999),
+        movie("Movies/Die neun Pforten (1999)/VIDEO_TS/VTS_01_1.VOB", "Die neun Pforten", 1999),
+        c("Movies/Die neun Pforten (1999)/VIDEO_TS/VTS_01_2.VOB", Extra, "Die neun Pforten"),
+        c("Movies/Die neun Pforten (1999)/VIDEO_TS/VTS_01_0.VOB", Extra, "Die neun Pforten"),
+        c("Movies/Die neun Pforten (1999)/VIDEO_TS/VIDEO_TS.VOB", Extra, "Die neun Pforten"),
+        movie("Movies/Heat (1995)/BDMV/STREAM/00001.m2ts", "Heat", 1995),
+        // Already-clean titles are left alone.
+        movie("Wonder Woman 1984 (2020).mkv", "Wonder Woman 1984", 2020),
         c("....", Unknown, ""),
     ]
 }

@@ -10,6 +10,7 @@ use tachyon_release_parser::normalize_title;
 
 use crate::art::{self, ArtStore};
 use crate::locks;
+use crate::variants::{self, Query};
 use crate::tmdb::{self, AbsoluteMap, Details, SearchHit, SeasonDetails, TmdbClient, TmdbError};
 
 const ART_CONCURRENCY: usize = 8;
@@ -37,6 +38,15 @@ pub enum Outcome {
     /// Not a movie or show (or gone).
     Skipped,
 }
+
+/// Bump when the matcher (or the title parser feeding it) improves enough that titles TMDB
+/// could not match before deserve one more try: `pending` re-queues `tmdbMatched = false` titles
+/// whose stored `matcherVersion` is older.
+pub const MATCHER_VERSION: i32 = 2;
+
+/// Matches found through a rewritten query (one half of "A - B", a sequel number dropped, ...)
+/// never score above this, however well the year agrees.
+const DERIVED_CONFIDENCE_CAP: f64 = 0.8;
 
 /// Matches below this confidence (and titles with no match at all) go to the review queue.
 pub const REVIEW_THRESHOLD: f64 = 0.7;
@@ -319,11 +329,14 @@ impl Enricher {
             "SELECT id FROM titles
              WHERE kind IN ('movie', 'show') AND id <> ALL($2)
                AND (NOT (metadata ? 'enrichedAt')
-                    OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2))
+                    OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2)
+                    OR (metadata->>'tmdbMatched' = 'false' AND coalesce((metadata->>'matcherVersion')::int, 0) < $3
+                        AND metadata->>'matchSource' IS DISTINCT FROM 'manual' AND NOT (metadata ? 'matchReviewed')))
              ORDER BY (metadata ? 'poster'), (metadata ? 'plexKey'), added_at DESC, id DESC LIMIT $1",
         )
         .bind(limit)
         .bind(exclude)
+        .bind(MATCHER_VERSION)
         .fetch_all(&self.pool)
         .await
     }
@@ -409,8 +422,11 @@ impl Enricher {
             None => match self.find(&t, is_show).await? {
                 Some((k, confidence)) => (k, Some(confidence)),
                 None => {
-                    sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('enrichedAt', now(), 'tmdbMatched', false) WHERE id = $1")
+                    let hint = self.other_kind_hint(&t, is_show).await.unwrap_or(None);
+                    sqlx::query("UPDATE titles SET metadata = (metadata - 'otherKindMatch') || jsonb_build_object('enrichedAt', now(), 'tmdbMatched', false, 'matcherVersion', $2::int) || coalesce($3::jsonb, '{}'::jsonb) WHERE id = $1")
                         .bind(id)
+                        .bind(MATCHER_VERSION)
+                        .bind(hint.map(|h| json!({"otherKindMatch": h})))
                         .execute(&self.pool)
                         .await?;
                     return Ok(Outcome::NoMatch);
@@ -432,7 +448,7 @@ impl Enricher {
             Ok(d) => d,
             // A stale or wrong id (e.g. from Plex): remember that, so we do not retry forever.
             Err(e) if e.is_not_found() => {
-                sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('enrichedAt', now(), 'tmdbMatched', false) WHERE id = $1").bind(id).execute(&self.pool).await?;
+                sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('enrichedAt', now(), 'tmdbMatched', false, 'matcherVersion', $2::int) WHERE id = $1").bind(id).bind(MATCHER_VERSION).execute(&self.pool).await?;
                 return Ok(Outcome::NoMatch);
             }
             Err(e) => return Err(e.into()),
@@ -448,7 +464,8 @@ impl Enricher {
             }
         }
         // A title refreshed only for the deeper metadata keeps its seasons as they are.
-        let refresh = t.metadata.get("enrichedAt").is_some();
+        // (A title that was enriched but never matched has no seasons yet.)
+        let refresh = t.metadata.get("enrichedAt").is_some() && t.metadata.get("tmdbMatched").and_then(Value::as_bool) == Some(true);
         if is_show && !refresh {
             self.apply_seasons(&t, &details).await?;
         }
@@ -541,26 +558,89 @@ impl Enricher {
         }
     }
 
+    async fn run_search(&self, is_show: bool, q: &Query, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+        if is_show {
+            self.tmdb.search_tv_in(&q.text, year, q.lang).await
+        } else {
+            self.tmdb.search_movie_in(&q.text, year, q.lang).await
+        }
+    }
+
+    /// The TMDB movie or show a title is, searched for under its cleaned name first and then under
+    /// rewrites of it (see [`variants::variants`]), one query at a time and stopping at the first
+    /// match: each query costs a slot of the shared rate limit.
     async fn find(&self, t: &TitleRow, is_show: bool) -> Result<Option<(i64, f64)>, TmdbError> {
-        let search = |year: Option<i32>| async move {
-            if is_show {
-                self.tmdb.search_tv(&t.name, year).await
-            } else {
-                self.tmdb.search_movie(&t.name, year).await
-            }
-        };
+        let qs = variants::variants(&t.name);
+        let Some(primary) = qs.first() else { return Ok(None) };
+        // The cleaned title: with the year, then without, as before ...
         if let Some(y) = t.year {
-            if let Some((h, c)) = pick_match_scored(&search(Some(y)).await?, &t.name, t.year) {
+            if let Some((h, c)) = pick_match_scored(&self.run_search(is_show, primary, Some(y)).await?, &primary.text, t.year) {
                 return Ok(Some((h.id, c)));
             }
         }
-        let any_year = search(None).await?;
-        if let Some((h, c)) = pick_match_scored(&any_year, &t.name, t.year) {
+        let any_year = self.run_search(is_show, primary, None).await?;
+        if let Some((h, c)) = pick_match_scored(&any_year, &primary.text, t.year) {
             return Ok(Some((h.id, c)));
         }
         // A show filed by year ("Running Man (2022)", "Running Man (2023)" …) is one show that
         // began earlier: take the show of that name that was already running by then.
-        Ok(if is_show { pick_running_show(&any_year, &t.name, t.year) } else { None }.map(|(h, c)| (h.id, c)))
+        if is_show {
+            if let Some((h, c)) = pick_running_show(&any_year, &primary.text, t.year) {
+                return Ok(Some((h.id, c)));
+            }
+        }
+        // ... then a year either side (a folder year is often the release or the disc year).
+        if let Some(y) = t.year {
+            for near in [y - 1, y + 1] {
+                if let Some((h, c)) = pick_match_scored(&self.run_search(is_show, primary, Some(near)).await?, &primary.text, t.year) {
+                    return Ok(Some((h.id, c)));
+                }
+            }
+        }
+        // The rewrites. A year narrows TMDB's results to the right film, so it is used when we
+        // have one; without it only a longer name is trusted (a lone "Man" would match anything).
+        for q in qs.iter().skip(1) {
+            let hits = if t.year.is_some() {
+                self.run_search(is_show, q, t.year).await?
+            } else if normalize_title(&q.text).chars().count() >= 8 {
+                self.run_search(is_show, q, None).await?
+            } else {
+                continue;
+            };
+            let found = if q.derived { pick_match_scored(&hits, &q.text, t.year).map(|(h, c)| (h, c.min(DERIVED_CONFIDENCE_CAP))) } else { pick_match_scored(&hits, &q.text, t.year) };
+            if let Some((h, c)) = found {
+                return Ok(Some((h.id, c)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// When a film's name still has an episode marker, or a show has no episodes at all, the
+    /// parse may have mistaken one for the other: look for the title under the other kind.
+    /// Only reported (as `otherKindMatch` in the metadata, for review): changing a title's kind
+    /// would orphan its files or episodes.
+    async fn other_kind_hint(&self, t: &TitleRow, is_show: bool) -> Result<Option<Value>, TmdbError> {
+        let ambiguous = if is_show {
+            sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS (SELECT 1 FROM titles WHERE parent_id = $1)").bind(t.id).fetch_one(&self.pool).await.unwrap_or(false)
+        } else {
+            variants::looks_like_episode(&t.name)
+        };
+        if !ambiguous {
+            return Ok(None);
+        }
+        let Some(primary) = variants::variants(&t.name).into_iter().next() else { return Ok(None) };
+        let other = !is_show;
+        let mut found: Option<(i64, f64)> = None;
+        for year in [t.year, None] {
+            if found.is_none() {
+                let hits = self.run_search(other, &primary, year).await?;
+                found = pick_match_scored(&hits, &primary.text, t.year).map(|(h, c)| (h.id, c));
+            }
+            if t.year.is_none() {
+                break;
+            }
+        }
+        Ok(found.filter(|(_, c)| *c >= REVIEW_THRESHOLD).map(|(id, c)| json!({"kind": if other { "show" } else { "movie" }, "tmdbId": id, "confidence": c})))
     }
 
     pub(crate) async fn fetch_art(&self, size: &str, path: &str) -> Option<String> {

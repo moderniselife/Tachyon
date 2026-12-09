@@ -834,19 +834,35 @@ impl TmdbClient {
     }
 
     pub async fn search_movie(&self, query: &str, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+        self.search_movie_in(query, year, None).await
+    }
+
+    pub async fn search_tv(&self, query: &str, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+        self.search_tv_in(query, year, None).await
+    }
+
+    /// [`Self::search_movie`] with TMDB's `language` set (`ko`, `de`, ...), so hits carry the title
+    /// in that language: a film filed under its Korean or German name matches by that name.
+    pub async fn search_movie_in(&self, query: &str, year: Option<i32>, language: Option<&str>) -> Result<Vec<SearchHit>, TmdbError> {
         let y = year.map(|y| y.to_string());
         let mut q = vec![("query", query)];
         if let Some(y) = &y {
             q.push(("year", y));
         }
+        if let Some(l) = language {
+            q.push(("language", l));
+        }
         parse_search(&self.get("/search/movie", &q).await?)
     }
 
-    pub async fn search_tv(&self, query: &str, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+    pub async fn search_tv_in(&self, query: &str, year: Option<i32>, language: Option<&str>) -> Result<Vec<SearchHit>, TmdbError> {
         let y = year.map(|y| y.to_string());
         let mut q = vec![("query", query)];
         if let Some(y) = &y {
             q.push(("first_air_date_year", y));
+        }
+        if let Some(l) = language {
+            q.push(("language", l));
         }
         parse_search(&self.get("/search/tv", &q).await?)
     }

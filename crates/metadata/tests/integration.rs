@@ -191,9 +191,32 @@ async fn tmdb_search(Path(kind): Path<String>, Query(q): Query<HashMap<String, S
         ("movie", "the matrix") => TMDB_SEARCH.to_owned(),
         ("tv", "one piece") => json!({"results": [{"id": 37854, "name": "One Piece", "first_air_date": "1999-10-20", "popularity": 90.0}]}).to_string(),
         ("tv", "absolute show") => json!({"results": [{"id": 777, "name": "Absolute Show", "first_air_date": "2005-01-01", "popularity": 5.0}]}).to_string(),
-        _ => json!({"results": []}).to_string(),
+        _ => json!({"results": extra_hits(&kind, &query, &q)}).to_string(),
     };
     ([("content-type", "application/json")], body).into_response()
+}
+
+/// Hits for the title-variant tests, keyed like TMDB would see the request. Ids are the ones the
+/// detail mock knows (603 movie, 37854 show) so a match can be applied.
+fn extra_hits(kind: &str, query: &str, q: &HashMap<String, String>) -> Vec<Value> {
+    let year = q.get("year").or(q.get("first_air_date_year")).map(String::as_str);
+    let lang = q.get("language").map(String::as_str);
+    let movie = |title: &str, date: &str| vec![json!({"id": 603, "title": title, "original_title": title, "release_date": date, "popularity": 10.0})];
+    let show = |name: &str, date: &str| vec![json!({"id": 37854, "name": name, "original_name": name, "first_air_date": date, "popularity": 10.0})];
+    match (kind, query, year, lang) {
+        ("movie", "pirates of the caribbean at worlds end", Some("2007"), None) => movie("Pirates of the Caribbean: At World's End", "2007-05-19"),
+        ("movie", "police story", Some("1985"), None) => movie("Police Story", "1985-12-14"),
+        ("movie", "bone lake", Some("2024"), None) => movie("Bone Lake", "2024-04-01"),
+        ("movie", "premier contact", Some("2016"), Some("fr")) => movie("Premier Contact", "2016-11-10"),
+        ("movie", "рассвет мертвецов", Some("1978"), Some("ru")) => movie("Рассвет мертвецов", "1978-09-02"),
+        ("movie", "nightbreed", None, None) => movie("Nightbreed", "1990-02-16"),
+        // Same title, wrong decade: must not be taken.
+        ("movie", "baz qux", Some("2001"), None) => movie("Baz Qux", "1960-01-01"),
+        ("tv", "becoming witch", None, None) => show("Becoming Witch", "2022-10-01"),
+        ("tv", "oshin", None, None) => show("Oshin", "1983-04-04"),
+        ("tv", "the master's sun", None, None) => show("The Master's Sun", "2013-08-07"),
+        _ => Vec::new(),
+    }
 }
 
 async fn tmdb_movie(State(m): State<TmdbMock>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -1018,5 +1041,86 @@ async fn a_name_without_letters_takes_the_tmdb_title() {
         assert!(matches!(e.enrich_title(lower.0).await.unwrap(), Outcome::Matched { .. }));
         assert_eq!(c.title(lower).await.unwrap().unwrap().name, "The Matrix");
     }
+    db.finish().await;
+}
+
+// ---- title variants ------------------------------------------------------------------------
+
+async fn enrich_named(c: &Catalog, e: &Enricher, name: &str, year: Option<i32>, show: bool) -> (Outcome, Value) {
+    let t = NewTitle { name: name.into(), year, ..Default::default() };
+    let id = if show { c.upsert_show(&t).await.unwrap() } else { c.upsert_movie(&t).await.unwrap() };
+    let out = e.enrich_title(id.0).await.unwrap();
+    (out, meta(c.pool(), id).await)
+}
+
+#[tokio::test]
+async fn unmatched_titles_match_through_query_variants() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
+
+    // (name, year, show, confidence): a sequel number dropped from the middle ...
+    let (out, m) = enrich_named(c, &e, "Pirates Of The Caribbean 3 At Worlds End", Some(2007), false).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(m["tmdbMatched"], true);
+    // ... half of "A aka B" (a rewrite: never above the derived cap) ...
+    let (out, m) = enrich_named(c, &e, "Ging chaat goo si aka Police Story", Some(1985), false).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(m["matchConfidence"], 0.8);
+    // ... half of "A-B" ...
+    let (out, _) = enrich_named(c, &e, "Fin de semana salvaje-Bone Lake", Some(2024), false).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
+    // ... the title in its guessed language ...
+    let (out, m) = enrich_named(c, &e, "Premier Contact", Some(2016), false).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(m["matchConfidence"], 0.95);
+    // ... a title in another script, searched in that language ...
+    let (out, _) = enrich_named(c, &e, "Рассвет мертвецов", Some(1978), false).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
+    // ... an edition tag and a stale year (a year off by one is tolerated, with less confidence) ...
+    let (out, m) = enrich_named(c, &e, "Nightbreed 1990 DC", Some(1989), false).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(m["matchConfidence"], 0.75);
+    // ... an episode marker left in a show's name, and one script of a mixed-script name.
+    let (out, _) = enrich_named(c, &e, "Becoming Witch S01E06", None, true).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 37854 });
+    let (out, _) = enrich_named(c, &e, "主君的太阳 The Master's Sun", None, true).await;
+    assert_eq!(out, Outcome::Matched { tmdb_id: 37854 });
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn variants_do_not_accept_weak_matches_and_flag_the_other_kind() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
+    // The half's name is right but it is a 1960 film and ours is 2001.
+    let (out, m) = enrich_named(c, &e, "Foo Bar - Baz Qux", Some(2001), false).await;
+    assert_eq!(out, Outcome::NoMatch);
+    assert_eq!(m["tmdbMatched"], false);
+    assert_eq!(m["matcherVersion"], tachyon_metadata::enrich::MATCHER_VERSION);
+    // A "movie" that is an episode of a show: not matched as a film, but the show is noted.
+    let (out, m) = enrich_named(c, &e, "Oshin 068", None, false).await;
+    assert_eq!(out, Outcome::NoMatch);
+    assert_eq!(m["otherKindMatch"]["kind"], "show");
+    assert_eq!(m["otherKindMatch"]["tmdbId"], 37854);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn titles_unmatched_by_an_older_matcher_are_retried_once() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
+    let old = c.upsert_movie(&NewTitle { name: "Nothing Here".into(), year: Some(2001), ..Default::default() }).await.unwrap();
+    let manual = c.upsert_movie(&NewTitle { name: "Unmatched By Hand".into(), year: Some(2002), ..Default::default() }).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"enrichedAt\": \"2026-01-01T00:00:00Z\", \"tmdbMatched\": false}' WHERE id = $1").bind(old.0).execute(c.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"enrichedAt\": \"2026-01-01T00:00:00Z\", \"tmdbMatched\": false, \"matchSource\": \"manual\"}' WHERE id = $1").bind(manual.0).execute(c.pool()).await.unwrap();
+    assert_eq!(e.pending(10, &[]).await.unwrap(), vec![old.0], "old unmatched titles are queued, hand-unmatched ones are not");
+    assert_eq!(e.enrich_title(old.0).await.unwrap(), Outcome::NoMatch);
+    assert!(e.pending(10, &[]).await.unwrap().is_empty(), "and only once");
     db.finish().await;
 }

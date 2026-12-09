@@ -1,6 +1,7 @@
 use crate::model::{Audio, AudioCodec, Hdr, Kind, Release, Source, VideoCodec};
 use crate::normalize::normalize_title;
 use crate::patterns::*;
+use crate::tidy::tidy;
 
 const VIDEO_EXTS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "wmv", "mov", "webm", "flv", "mpg", "mpeg",
@@ -82,6 +83,9 @@ pub fn parse(path: &str) -> Release {
     let Some((file, folders)) = segs.split_last() else {
         return Release::default();
     };
+    if let Some(r) = disc_structure(&segs) {
+        return r;
+    }
     let (stem, extension) = split_ext(file);
     let f = analyze(stem, Seg::File);
     let ds: Vec<Info> = folders.iter().rev().map(|d| analyze(d, Seg::Folder)).collect();
@@ -231,6 +235,25 @@ pub fn parse(path: &str) -> Release {
         ..Release::default()
     };
 
+    // Markers the title still carries ("Oshin 068", "#064", "SP01", "Week 13") and the junk around it.
+    let t = tidy(&r.title);
+    if !t.title.is_empty() {
+        r.title = t.title;
+        r.year = r.year.or(t.year);
+        r.edition = r.edition.or(t.edition);
+        if r.season.is_none() && f.season.is_none() {
+            r.season = t.season;
+        }
+        if r.episodes.is_empty() {
+            r.episodes = t.episodes;
+        }
+        r.absolute_episode = r.absolute_episode.or(t.absolute);
+        r.special = r.special || t.special;
+        r.air_date = r.air_date.or(t.air_date);
+        r.episode_title = r.episode_title.or(t.episode_title);
+        r.special = r.special || r.season == Some(0);
+    }
+
     let is_episode = r.season.is_some()
         || !r.episodes.is_empty()
         || r.absolute_episode.is_some()
@@ -256,6 +279,50 @@ pub fn parse(path: &str) -> Release {
         Kind::Unknown
     };
     r
+}
+
+/// DVD and Blu-ray folder structures: the folder above `VIDEO_TS` / `BDMV` is the film, only the
+/// first part of each title set (`VTS_xx_1.VOB`) and the `BDMV/STREAM` files are the film itself,
+/// menus and the rest of a title set's chunks are extras.
+fn disc_structure(segs: &[&str]) -> Option<Release> {
+    let at = segs.iter().position(|s| s.eq_ignore_ascii_case("VIDEO_TS") || s.eq_ignore_ascii_case("BDMV") || s.eq_ignore_ascii_case("AUDIO_TS"))?;
+    let file = segs.last()?;
+    if at + 1 >= segs.len() {
+        return None;
+    }
+    let is_dvd = !segs[at].eq_ignore_ascii_case("BDMV");
+    let (_, extension) = split_ext(file);
+    let main = if is_dvd {
+        let low = file.to_ascii_lowercase();
+        low.strip_prefix("vts_").and_then(|r| r.split_once('_')).is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."))
+    } else {
+        segs.get(at + 1).is_some_and(|s| s.eq_ignore_ascii_case("STREAM"))
+    };
+    let above: Vec<&str> = segs[..at]
+        .iter()
+        .copied()
+        .rev()
+        .skip_while(|s| {
+            let l = s.to_ascii_lowercase();
+            l.starts_with("disc") || l.starts_with("disk") || l.starts_with("dvd") || l.starts_with("bluray") || l.starts_with("blu-ray")
+        })
+        .collect();
+    let mut r = if above.is_empty() {
+        Release::default()
+    } else {
+        let mut chain: Vec<&str> = above.iter().rev().copied().collect();
+        let last = format!("{}.mkv", chain.pop()?);
+        chain.push(&last);
+        parse(&chain.join("/"))
+    };
+    r.extension = extension;
+    r.source = r.source.or(if is_dvd { Some(Source::Dvd) } else { Some(Source::BluRay) });
+    r.kind = match r.kind {
+        Kind::Movie | Kind::Unknown if main && !r.title.is_empty() => Kind::Movie,
+        Kind::Episode if main => Kind::Episode,
+        _ => Kind::Extra,
+    };
+    Some(r)
 }
 
 fn split_ext(name: &str) -> (&str, Option<String>) {

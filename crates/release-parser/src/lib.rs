@@ -10,7 +10,9 @@ mod model;
 mod normalize;
 mod parse;
 mod patterns;
+mod tidy;
 
 pub use model::{Audio, AudioCodec, Hdr, Kind, Release, Source, VideoCodec};
 pub use normalize::normalize_title;
 pub use parse::parse;
+pub use tidy::{tidy, tidy_title, Tidied};

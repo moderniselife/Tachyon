@@ -45,6 +45,8 @@ pub fn router() -> Router<ApiState> {
         .route("/channels", get(channels))
         .route("/channels/:id", get(channel))
         .route("/channels/:id/logo", get(channel_logo))
+        .route("/networks", get(networks))
+        .route("/networks/:id", get(network))
         .route("/channels/:id/favourite", axum::routing::put(favourite_on).delete(favourite_off))
         .route("/channels/:id/play", post(play))
         .route("/sessions/:id/stop", post(stop_session))
@@ -62,10 +64,18 @@ pub fn admin_router() -> Router<ApiState> {
     Router::new()
         .route("/livetv/tuners", get(admin_tuners).post(admin_create_tuner))
         .route("/livetv/tuners/:id", axum::routing::patch(admin_update_tuner).delete(admin_delete_tuner))
+        .route("/livetv/tuners/discover", post(admin_discover))
+        .route("/livetv/tuners/directory", post(admin_directory_list))
+        .route("/livetv/tuners/directory/add", post(admin_directory_add))
+        .route("/livetv/tuners/:id/recheck", post(admin_recheck))
         .route("/livetv/tuners/:id/refresh", post(admin_refresh_one))
+        .route("/livetv/tuners/:id/scan", get(admin_scan_status).post(admin_scan_start))
+        .route("/livetv/tuners/:id/signal", get(admin_signal))
         .route("/livetv/refresh", post(admin_refresh_all))
         .route("/livetv/channels", get(admin_channels))
         .route("/livetv/channels/:id", axum::routing::patch(admin_update_channel))
+        .route("/livetv/networks", get(admin_networks))
+        .route("/livetv/networks/:id", axum::routing::patch(admin_update_network))
         .route("/livetv/sessions", get(admin_live_runs))
 }
 
@@ -119,18 +129,116 @@ async fn channel(State(state): State<ApiState>, a: Authed, Path(cid): Path<Strin
     Ok(Json(v))
 }
 
+// ---- networks ---------------------------------------------------------------------------
+
+/// Works out, in the background, the colour of each network that has none yet from its logo.
+fn colour_networks_from_logos(tv: Arc<LiveTv>, pending: Vec<(String, String)>) {
+    use std::sync::{Mutex, OnceLock};
+    static BUSY: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let busy = BUSY.get_or_init(Default::default);
+    for (key, url) in pending {
+        if !busy.lock().map(|mut b| b.insert(key.clone())).unwrap_or(false) {
+            continue;
+        }
+        let tv = tv.clone();
+        tokio::spawn(async move {
+            if let Some((_, bytes)) = cached_logo(url.clone()).await {
+                let colour = tokio::task::spawn_blocking(move || dominant_colour(&bytes)).await.ok().flatten();
+                if let Some(c) = colour {
+                    let _ = tv.set_network_logo_colour(&key, &url, &c).await;
+                }
+            }
+            if let Some(b) = BUSY.get() {
+                if let Ok(mut b) = b.lock() {
+                    b.remove(&key);
+                }
+            }
+        });
+    }
+}
+
+/// The dominant saturated colour of a logo as `#rrggbb`: the hue that carries the most saturated,
+/// visible pixels, averaged and lifted so it reads on a dark background. None for greyscale or
+/// transparent images and for formats that cannot be decoded.
+pub fn dominant_colour(bytes: &[u8]) -> Option<String> {
+    let img = image::load_from_memory(bytes).ok()?.thumbnail(64, 64).to_rgba8();
+    const BINS: usize = 24;
+    let mut w = [0f64; BINS];
+    let mut sum = [[0f64; 3]; BINS];
+    for p in img.pixels() {
+        let [r, g, b, a] = p.0;
+        if a < 128 {
+            continue;
+        }
+        let (rf, gf, bf) = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+        let max = rf.max(gf).max(bf);
+        let min = rf.min(gf).min(bf);
+        let d = max - min;
+        let (s, v) = (if max > 0.0 { d / max } else { 0.0 }, max);
+        if s < 0.35 || v < 0.3 {
+            continue;
+        }
+        let h = if max == rf { ((gf - bf) / d).rem_euclid(6.0) } else if max == gf { (bf - rf) / d + 2.0 } else { (rf - gf) / d + 4.0 };
+        let bin = ((h / 6.0 * BINS as f64) as usize).min(BINS - 1);
+        let weight = s * v;
+        w[bin] += weight;
+        for (i, c) in [rf, gf, bf].into_iter().enumerate() {
+            sum[bin][i] += c * weight;
+        }
+    }
+    let total: f64 = w.iter().sum();
+    let (best, bw) = w.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+    if total < 6.0 || *bw < total * 0.2 {
+        return None;
+    }
+    let mut c = sum[best].map(|x| x / bw);
+    let top = c.iter().cloned().fold(0.0, f64::max);
+    if top < 0.72 {
+        c = c.map(|x| x * 0.72 / top);
+    }
+    Some(format!("#{:02x}{:02x}{:02x}", (c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8))
+}
+
+/// `GET /livetv/networks`: the networks with channel and on-now counts, logo, colour and a few
+/// pictures of what is on.
+async fn networks(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    let tv = tv(&state)?;
+    let items = tv.networks(a.profile.0).await?;
+    let pending: Vec<(String, String)> = items.iter().filter_map(|n| n.colour_pending.clone().map(|u| (n.id.clone(), u))).collect();
+    if !pending.is_empty() {
+        colour_networks_from_logos(tv, pending);
+    }
+    Ok(Json(json!({ "items": items })))
+}
+
+/// `GET /livetv/networks/:id`: one network with its channels, each with what is on now and next.
+async fn network(State(state): State<ApiState>, a: Authed, Path(nid): Path<String>) -> Result<Json<Value>, ApiError> {
+    let tv = tv(&state)?;
+    let d = tv.network(a.profile.0, &nid).await?;
+    if let Some(u) = d.network.colour_pending.clone() {
+        colour_networks_from_logos(tv, vec![(d.network.id.clone(), u)]);
+    }
+    Ok(Json(serde_json::to_value(d).unwrap_or(Value::Null)))
+}
+
 /// Channel logos, fetched by the server and kept for a day (a failure for ten minutes), so clients
 /// outside the house, or on a page served over HTTPS, never load a tuner's LAN address directly.
 async fn channel_logo(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Response, ApiError> {
-    use std::sync::OnceLock;
-    type Entry = (std::time::Instant, Option<(String, bytes::Bytes)>);
-    static CACHE: OnceLock<tokio::sync::Mutex<std::collections::HashMap<String, Entry>>> = OnceLock::new();
     let tv = tv(&state)?;
     let c = tv.channel(a.profile.0, id(&cid, "channel")?).await?;
     let url = c.logo.filter(|u| u.starts_with("http://") || u.starts_with("https://")).ok_or_else(|| ApiError::not_found("this channel has no logo"))?;
+    let (ct, b) = cached_logo(url).await.ok_or_else(|| ApiError::not_found("the tuner didn't answer for this logo"))?;
+    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "private, max-age=86400".to_owned())], b).into_response())
+}
+
+/// A logo fetched by the server and kept for a day (a failure for ten minutes).
+async fn cached_logo(url: String) -> Option<(String, bytes::Bytes)> {
+    use std::sync::OnceLock;
+    type Entry = (std::time::Instant, Option<(String, bytes::Bytes)>);
+    static CACHE: OnceLock<tokio::sync::Mutex<std::collections::HashMap<String, Entry>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let hit = cache.lock().await.get(&url).cloned();
-    let entry = match hit {
+    match hit {
         Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 }) => v,
         _ => {
             let got = async {
@@ -150,9 +258,7 @@ async fn channel_logo(State(state): State<ApiState>, a: Authed, Path(cid): Path<
             m.insert(url, (std::time::Instant::now(), got.clone()));
             got
         }
-    };
-    let (ct, b) = entry.ok_or_else(|| ApiError::not_found("the tuner didn't answer for this logo"))?;
-    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "private, max-age=86400".to_owned())], b).into_response())
+    }
 }
 
 async fn favourite_on(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
@@ -310,10 +416,12 @@ struct NewTuner {
     xmltv_url: Option<String>,
     #[serde(default, rename = "tunerCount")]
     tuner_count: Option<i32>,
+    #[serde(default, rename = "deviceTranscode")]
+    device_transcode: Option<String>,
 }
 
 async fn admin_create_tuner(State(state): State<ApiState>, _a: AdminAuthed, Json(t): Json<NewTuner>) -> Result<(StatusCode, Json<tachyon_livetv::Tuner>), ApiError> {
-    let cfg = TunerConfig { name: t.name.trim().to_string(), kind: t.kind, url: t.url.trim().to_string(), xmltv_url: t.xmltv_url.filter(|u| !u.trim().is_empty()), tuner_count: t.tuner_count };
+    let cfg = TunerConfig { name: t.name.trim().to_string(), kind: t.kind, url: t.url.trim().to_string(), xmltv_url: t.xmltv_url.filter(|u| !u.trim().is_empty()), tuner_count: t.tuner_count, device_transcode: t.device_transcode.map(|p| p.trim().to_ascii_lowercase()).filter(|p| !p.is_empty()) };
     Ok((StatusCode::CREATED, Json(tv(&state)?.create_tuner(cfg).await?)))
 }
 
@@ -360,18 +468,152 @@ async fn admin_channels(State(state): State<ApiState>, a: AdminAuthed) -> Result
     Ok(Json(json!({ "items": tv(&state)?.channels(a.0.profile.0, true).await? })))
 }
 
+/// Distinguishes a field left out (leave alone) from one sent as null (clear it).
+fn some_or_null<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
 #[derive(Deserialize)]
 struct ChannelPatch {
-    enabled: bool,
+    enabled: Option<bool>,
+    /// The network's name (or id) to put the channel in; null goes back to the derived network.
+    #[serde(default, deserialize_with = "some_or_null")]
+    network: Option<Option<String>>,
 }
 
 async fn admin_update_channel(State(state): State<ApiState>, a: AdminAuthed, Path(cid): Path<String>, Json(p): Json<ChannelPatch>) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
     let tv = tv(&state)?;
     let cid = id(&cid, "channel")?;
-    tv.set_channel_enabled(cid, p.enabled).await?;
+    if let Some(on) = p.enabled {
+        tv.set_channel_enabled(cid, on).await?;
+    }
+    if let Some(n) = p.network {
+        tv.channel(a.0.profile.0, cid).await?;
+        tv.set_channel_network(cid, n.as_deref()).await?;
+    }
     Ok(Json(tv.channel(a.0.profile.0, cid).await?))
+}
+
+async fn admin_networks(State(state): State<ApiState>, a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "items": tv(&state)?.networks(a.0.profile.0).await? })))
+}
+
+#[derive(Deserialize)]
+struct NetworkPatch {
+    #[serde(default, deserialize_with = "some_or_null")]
+    name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    colour: Option<Option<String>>,
+}
+
+/// Renames and recolours a network (null puts the derived name or the default colour back).
+async fn admin_update_network(State(state): State<ApiState>, a: AdminAuthed, Path(nid): Path<String>, Json(p): Json<NetworkPatch>) -> Result<Json<Value>, ApiError> {
+    let tv = tv(&state)?;
+    tv.update_network(&nid, p.name, p.colour).await?;
+    let d = tv.networks(a.0.profile.0).await?.into_iter().find(|n| n.id == nid);
+    Ok(Json(serde_json::to_value(d).unwrap_or(Value::Null)))
 }
 
 async fn admin_live_runs(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({ "items": tv(&state)?.live_runs() })))
+}
+
+// ---- real tuners: discovery, scanning, signal ------------------------------------------------
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct DiscoverBody {
+    /// Addresses to probe at `http://<address>/discover.json` besides the LAN broadcast.
+    addresses: Vec<String>,
+}
+
+/// Looks for HDHomeRun devices on the network. Nothing is added; each result says whether a
+/// tuner with its address already exists. `POST /admin/livetv/tuners/discover`
+async fn admin_discover(State(state): State<ApiState>, _a: AdminAuthed, body: bytes::Bytes) -> Result<Json<Value>, ApiError> {
+    let req: DiscoverBody = if body.iter().all(u8::is_ascii_whitespace) { DiscoverBody::default() } else { serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(&format!("bad request: {e}")))? };
+    Ok(Json(json!({ "items": tv(&state)?.discover_tuners(&req.addresses).await? })))
+}
+
+#[derive(Deserialize)]
+struct ScanBody {
+    /// `Antenna` or `Cable`.
+    source: String,
+}
+
+/// Starts a channel scan on a real HDHomeRun. `POST /admin/livetv/tuners/{id}/scan {"source": "Antenna"}`
+async fn admin_scan_start(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>, Json(b): Json<ScanBody>) -> Result<(StatusCode, Json<tachyon_livetv::hdhr::ScanStatus>), ApiError> {
+    Ok((StatusCode::ACCEPTED, Json(tv(&state)?.scan_start(id(&tid, "tuner")?, &b.source).await?)))
+}
+
+/// Progress of the scan; the lineup is refreshed once it ends.
+async fn admin_scan_status(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<Json<tachyon_livetv::hdhr::ScanStatus>, ApiError> {
+    Ok(Json(tv(&state)?.scan_status(id(&tid, "tuner")?).await?))
+}
+
+/// Per-tuner channel, signal strength and quality from the device's `/status.json`.
+async fn admin_signal(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<Json<tachyon_livetv::devices::SignalReport>, ApiError> {
+    Ok(Json(tv(&state)?.tuner_signal(id(&tid, "tuner")?).await?))
+}
+
+// ---- add from a folder ------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct DirectoryBody {
+    url: String,
+    #[serde(default)]
+    folders: Vec<String>,
+    #[serde(default)]
+    radio: bool,
+    /// Name for a direct playlist link or when the URL itself is the folder.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Lists the sub-folders of a directory index (or recognises a direct M3U link).
+/// `POST /admin/livetv/tuners/directory {"url": "http://i.mjh.nz/au/"}`
+async fn admin_directory_list(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<DirectoryBody>) -> Result<Json<tachyon_livetv::ingest::Listing>, ApiError> {
+    Ok(Json(tv(&state)?.list_directory(&b.url).await?))
+}
+
+/// Adds an M3U tuner per chosen folder (a `... radio` one too with `radio`), or one for a direct link.
+/// `POST /admin/livetv/tuners/directory/add {"url", "folders": [..], "radio": false}`
+async fn admin_directory_add(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<DirectoryBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let items = tv(&state)?.add_from_directory(&b.url, &b.folders, b.radio, b.name.as_deref()).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "items": items }))))
+}
+
+/// Looks the tuner's folder up again for new playlist or guide files.
+async fn admin_recheck(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "changed": tv(&state)?.recheck_directory(id(&tid, "tuner")?).await? })))
+}
+
+#[cfg(test)]
+mod network_colour_tests {
+    use super::dominant_colour;
+    use image::{ImageBuffer, Rgba};
+
+    fn png(f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+        let img = ImageBuffer::from_fn(40, 40, |x, y| Rgba(f(x, y)));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn picks_the_saturated_colour_over_white_and_transparent() {
+        // a red logo mark on a transparent background with a white word: red wins
+        let p = png(|x, y| if y < 20 && x < 30 { [216, 0, 24, 255] } else if y > 30 { [255, 255, 255, 255] } else { [0, 0, 0, 0] });
+        let c = dominant_colour(&p).unwrap();
+        let (r, g, b) = (u8::from_str_radix(&c[1..3], 16).unwrap(), u8::from_str_radix(&c[3..5], 16).unwrap(), u8::from_str_radix(&c[5..7], 16).unwrap());
+        assert!(r > 200 && g < 40 && b < 60, "{c}");
+    }
+
+    #[test]
+    fn a_dark_colour_is_lifted_and_greyscale_has_none() {
+        let dark = png(|_, _| [10, 20, 90, 255]);
+        let c = dominant_colour(&dark);
+        assert!(c.is_none() || u8::from_str_radix(&c.as_ref().unwrap()[5..7], 16).unwrap() > 150, "{c:?}");
+        assert_eq!(dominant_colour(&png(|_, _| [200, 200, 200, 255])), None);
+        assert_eq!(dominant_colour(b"not an image"), None);
+    }
 }

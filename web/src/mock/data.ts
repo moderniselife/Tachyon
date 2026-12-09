@@ -1,6 +1,7 @@
 import type { Art, Badge, ClientProfile, EpisodeCard, Hero, HomeData, Library, PlayMethod, PlayRequest, PlaySession, ServerStatus, TitleCard, TitleDetail, Version } from '../api/types';
 import { API_BASE } from '../api/client';
 import { downloadedSubtitles } from './subtitles';
+import { MARKETING, FILMS, SHORTS, CAMINANDES_EPISODES, artUrls } from './marketing';
 
 type LibId = 'shows' | 'movies' | 'anime';
 
@@ -27,6 +28,9 @@ export interface Def {
   /** resume point: season, episode, progress 0..1 */
   resume?: { s: number; e: number; p: number };
   epTitles?: Record<string, string>;
+  /** real artwork (marketing mock set only); otherwise the card is flat colour */
+  poster?: string;
+  backdrop?: string;
 }
 
 const PAL: [string, string][] = [
@@ -108,8 +112,21 @@ function filler(lib: LibId, n: number): Def[] {
   return out;
 }
 
+/** The marketing set: Blender open movies with their real posters (see marketing.ts). */
+function marketingDefs(): Def[] {
+  const films = FILMS.map((f) => d(f.title, 'movies', 'movie', f.year, [], {
+    bg: f.bg, ink: '#FFFFFF', runtimeMin: f.runtimeMin, genres: f.genres, overview: f.overview, tags: ['1080p', 'Stereo'],
+    resume: f.resume ? { s: 1, e: 1, p: f.resume } : undefined, ...artUrls(f.slug),
+  }));
+  const camin = d('Caminandes', 'shows', 'show', 2013, [3], {
+    bg: '#5b4a3a', ink: '#FFFFFF', epMin: 3, endYear: 2016, badge: 'binge-ready', genres: ['Animation', 'Comedy', 'Family'], tags: ['1080p', 'Stereo'],
+    overview: 'Three short films about Koro the llama and his attempts to get a meal.', epTitles: CAMINANDES_EPISODES, resume: { s: 1, e: 2, p: 0.4 }, ...artUrls('caminandes-llamigos'),
+  });
+  return [...films, camin];
+}
+
 const seen = new Set(featured.map((f) => f.id));
-const DEFS: Def[] = [...featured, ...filler('shows', 140), ...filler('movies', 170), ...filler('anime', 30)].filter((x) => {
+const DEFS: Def[] = MARKETING ? marketingDefs() : [...featured, ...filler('shows', 140), ...filler('movies', 170), ...filler('anime', 30)].filter((x) => {
   if (seen.has(x.id) && !featured.includes(x)) return false;
   seen.add(x.id);
   return true;
@@ -143,11 +160,12 @@ function epDurationMs(def: Def): number {
 for (const def of DEFS) {
   if (!def.resume) continue;
   const r = def.resume;
-  position.set(epId(def, r.s, r.e), Math.round(epDurationMs(def) * r.p));
+  if (def.kind === 'movie') position.set(def.id, Math.round((def.runtimeMin ?? 100) * 60000 * r.p));
+  else position.set(epId(def, r.s, r.e), Math.round(epDurationMs(def) * r.p));
 }
 
 function artFor(def: Def): Art {
-  return { poster: null, backdrop: null, thumb: null, bg: def.bg, ink: def.ink };
+  return { poster: def.poster ?? null, backdrop: def.backdrop ?? null, thumb: null, bg: def.bg, ink: def.ink };
 }
 
 function isWatchedEp(def: Def, s: number, e: number): boolean {
@@ -183,7 +201,7 @@ function badgeOf(def: Def): Badge {
 function metaOf(def: Def): string {
   if (def.kind === 'movie') {
     const m = def.runtimeMin ?? 100;
-    return `${def.year} · ${Math.floor(m / 60)}h ${m % 60}m`;
+    return `${def.year} · ${m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`}`;
   }
   const n = def.seasons.reduce((a, b) => a + b, 0);
   return def.absolute || def.seasons.length === 1 ? `${n.toLocaleString('en-US')} eps` : `${def.seasons.length} seasons`;
@@ -237,7 +255,7 @@ function thumbArt(def: Def, e: number): Art {
     const ch = (v: number) => Math.max(0, Math.min(255, v + shade)).toString(16).padStart(2, '0');
     return `#${ch(n >> 16)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
   };
-  return { poster: null, backdrop: null, thumb: null, bg: adj(def.bg), ink: def.ink };
+  return { poster: null, backdrop: def.backdrop ?? null, thumb: def.backdrop ?? null, bg: adj(def.bg), ink: def.ink };
 }
 
 export function epCard(def: Def, s: number, e: number): EpisodeCard {
@@ -249,7 +267,7 @@ export function epCard(def: Def, s: number, e: number): EpisodeCard {
     meta: epCode(def, s, e), progress: watched ? 1 : pos ? pos / dur : null, playable: true,
     showId: def.id, showTitle: def.title, seasonNumber: def.absolute ? null : s, episodeNumber: def.absolute ? null : e,
     absoluteNumber: def.absolute ? e : null, code: epCode(def, s, e), durationMs: dur, positionMs: pos || null, watched,
-    ready: def.ready && (e % 7 !== 0 || pos > 0), overview: `${def.title}: ${epTitle(def, s, e)}. A sample episode summary from the mock API.`,
+    ready: def.ready && (e % 7 !== 0 || pos > 0), overview: MARKETING ? `Part ${e} of ${def.title}.` : `${def.title}: ${epTitle(def, s, e)}. A sample episode summary from the mock API.`,
   };
 }
 
@@ -262,11 +280,12 @@ function nextCard(def: Def): EpisodeCard | null {
 
 export const LIBRARIES: Library[] = (() => {
   const count = (lib: LibId) => DEFS.filter((x) => x.lib === lib).length;
+  const hasAnime = !MARKETING;
   const fmt = (n: number) => n.toLocaleString('en-US');
   return [
     { id: 'shows', name: 'Shows', kind: 'shows' as const, count: count('shows'), countLabel: fmt(count('shows')) },
     { id: 'movies', name: 'Movies', kind: 'movies' as const, count: count('movies'), countLabel: fmt(count('movies')) },
-    { id: 'anime', name: 'Anime', kind: 'anime' as const, count: count('anime'), countLabel: fmt(count('anime')) },
+    ...(hasAnime ? [{ id: 'anime', name: 'Anime', kind: 'anime' as const, count: count('anime'), countLabel: fmt(count('anime')) }] : []),
     { id: 'music', name: 'Music', kind: 'music' as const, count: 2_100_000, countLabel: '2.1M' },
     { id: 'photos', name: 'Photos', kind: 'photos' as const, count: 88_000, countLabel: '88k' },
     { id: 'books', name: 'Books', kind: 'books' as const, count: 14_000, countLabel: '14k' },
@@ -287,7 +306,24 @@ export const STATUS: ServerStatus = {
   medianStartMs: 140,
 };
 
+function marketingHome(): HomeData {
+  const sintel = byId.get('sintel')!;
+  const cont = DEFS.filter((x) => x.resume).map((x) => (x.kind === 'movie' ? card(x) : epCard(x, x.resume!.s, x.resume!.e)));
+  const pick = (f: (x: Def) => boolean) => DEFS.filter(f).sort((a, b) => b.year - a.year).map(card);
+  return {
+    // The hero shows the poster on phones, so it gets a version without the credit lines.
+    hero: { ...card(sintel), art: { ...card(sintel).art, poster: '/mock-art/sintel-hero.webp' }, overview: sintel.overview, label: 'Featured', next: null },
+    rows: [
+      { id: 'continue', title: 'Continue watching', style: 'landscape', items: cont },
+      { id: 'recently-added', title: 'Recently added', style: 'poster', items: pick((x) => x.kind === 'movie') },
+      { id: 'short-films', title: 'Short films', style: 'poster', items: pick((x) => SHORTS.has(x.id)) },
+      { id: 'fantasy', title: 'Fantasy and sci-fi', style: 'poster', items: pick((x) => x.genres.some((g) => g === 'Fantasy' || g === 'Sci-Fi')) },
+    ],
+  };
+}
+
 export function home(): HomeData {
+  if (MARKETING) return marketingHome();
   const cont = DEFS.filter((x) => x.resume).map((x) => epCard(x, x.resume!.s, x.resume!.e));
   const pick = (f: (x: Def) => boolean, n: number) => DEFS.filter(f).slice(0, n).map(card);
   const one = byId.get('one-piece')!;
@@ -362,6 +398,13 @@ export function episodesOf(def: Def, s: number): EpisodeCard[] {
 /** Mock copies of a title: movies get three (one an edition), the rest are single-file. */
 export function versionsOf(def: Def): Version[] {
   if (def.kind !== 'movie') return [];
+  if (MARKETING) {
+    const base = (n: number, label: string, source: string, size: number, score: number, resolution: number, preferred: boolean): Version => ({
+      fileId: `${def.id}-f${n}`, label, edition: null, source, storage: 'seedbox-a', size, score, resolution, hdr: null, videoCodec: 'h264', audioChannels: n === 1 ? 6 : 2, atmos: false,
+      bitrateKbps: Math.round((size * 8) / ((def.runtimeMin ?? 10) * 60) / 1000), preferred,
+    });
+    return [base(1, '4K · Open master · 5.1', 'webdl', 2_100_000_000, 700, 2160, true), base(2, '1080p · MP4 · Stereo', 'webdl', 380_000_000, 560, 1080, false)];
+  }
   const mk = (n: number, label: string, edition: string | null, source: string, size: number, score: number, resolution: number, preferred: boolean): Version => ({
     fileId: `${def.id}-f${n}`, label, edition, source, storage: n === 3 ? 'nas-local' : 'seedbox-a', size, score, resolution, hdr: resolution === 2160 ? 'hdr10' : null, videoCodec: resolution === 2160 ? 'hevc' : 'h264',
     audioChannels: n === 1 ? 8 : 6, atmos: n === 1, bitrateKbps: Math.round((size * 8) / 7200 / 1000), preferred,

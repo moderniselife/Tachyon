@@ -1,13 +1,15 @@
 // Mock requests, including the missing seasons and episodes of shows in the library.
 import { allDefs, find, hash, type Def } from './data';
+import { MARKETING, artUrls } from './marketing';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-const catalogue = [
+const defaultCatalogue = [
   { mediaType: 'movie', tmdbId: 603, title: 'The Matrix', year: 1999, overview: 'A hacker learns the truth about his world.', poster: null, status: 'available', titleId: null },
   { mediaType: 'movie', tmdbId: 604, title: 'The Matrix Reloaded', year: 2003, overview: 'Neo and the rebels fight on.', poster: null, status: 'none', titleId: null },
   { mediaType: 'tv', tmdbId: 1399, title: 'Game of Thrones', year: 2011, overview: 'Noble families fight for the Iron Throne.', poster: null, status: 'none', titleId: null },
   { mediaType: 'tv', tmdbId: 66732, title: 'Stranger Things', year: 2016, overview: 'A boy vanishes in a small town.', poster: null, status: 'processing', titleId: null },
 ];
+const catalogue: typeof defaultCatalogue = MARKETING ? [] : defaultCatalogue;
 let config = {
   enabled: true,
   mode: 'native',
@@ -18,11 +20,20 @@ let config = {
   client: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', username: '', hasPassword: false, category: '' },
   quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, exclude: [] as string[] },
 };
-let requests: Array<Record<string, unknown> & { id: string; status: string; detail: string | null }> = [
+type Req = Record<string, unknown> & { id: string; status: string; detail: string | null };
+const defaultRequests: Req[] = [
   { id: 'r1', user: 'joe', mediaType: 'tv', tmdbId: 66732, title: 'Stranger Things', year: 2016, poster: null, seasons: null, status: 'sent', createdAt: '2026-12-07T09:00:00Z', titleId: null, backend: 'native', detail: 'Sent Stranger.Things.S01.1080p.WEB' },
   { id: 'r0', user: 'mia', mediaType: 'movie', tmdbId: 701, title: 'Twin', year: 2001, poster: null, seasons: null, status: 'failed', createdAt: '2026-12-06T09:00:00Z', titleId: null, backend: 'native', detail: '1 result found, none fit (1 cam, screener or sample)' },
 ];
-let next = 2;
+// Marketing set: requests with real posters (the films are open movies; statuses show the flow).
+const marketingRequests: Req[] = [
+  { id: 'r4', user: 'joe', mediaType: 'movie', tmdbId: 910004, title: 'Charge', year: 2022, poster: artUrls('charge').poster, seasons: null, status: 'sent', createdAt: '2026-12-08T09:00:00Z', titleId: null, backend: 'native', detail: 'Sent Charge.2022.1080p.WEB' },
+  { id: 'r3', user: 'joe', mediaType: 'movie', tmdbId: 910003, title: 'Cosmos Laundromat', year: 2015, poster: artUrls('cosmos-laundromat').poster, seasons: null, status: 'pending', createdAt: '2026-12-08T07:30:00Z', titleId: null, backend: 'native', detail: null },
+  { id: 'r2', user: 'joe', mediaType: 'movie', tmdbId: 910002, title: 'Sprite Fright', year: 2021, poster: artUrls('sprite-fright').poster, seasons: null, status: 'failed', createdAt: '2026-12-06T09:00:00Z', titleId: null, backend: 'native', detail: '1 result found, none fit (1 cam, screener or sample)' },
+  { id: 'r1', user: 'joe', mediaType: 'movie', tmdbId: 910001, title: 'Sintel', year: 2010, poster: artUrls('sintel').poster, seasons: null, status: 'available', createdAt: '2026-12-02T09:00:00Z', titleId: 'sintel', backend: 'native', detail: null },
+];
+let requests: Req[] = MARKETING ? marketingRequests : defaultRequests;
+let next = MARKETING ? 5 : 2;
 
 /** A stand-in TMDB id for a library show. */
 const tmdbOf = (def: Def) => 100000 + (hash(def.id) % 90000);
@@ -55,7 +66,7 @@ export function handleRequests(method: string, path: string, q: URLSearchParams,
   if (method === 'GET' && path === '/requests/status') return json({ enabled: config.enabled, canRequest: config.enabled });
   if (method === 'GET' && path === '/requests/search') {
     const s = (q.get('q') ?? '').toLowerCase();
-    const inLibrary = libraryShows().map((d) => ({ mediaType: 'tv', tmdbId: tmdbOf(d), title: d.title, year: d.year, overview: d.overview, poster: null, status: 'available', titleId: d.id }));
+    const inLibrary = (MARKETING ? allDefs() : libraryShows()).map((d) => ({ mediaType: d.kind === 'movie' ? 'movie' : 'tv', tmdbId: tmdbOf(d), title: d.title, year: d.year, overview: d.overview, poster: d.poster ?? null, status: 'available', titleId: d.id }));
     return json({ items: [...catalogue, ...inLibrary].filter((c) => c.title.toLowerCase().includes(s)), page: 1, totalPages: 1 });
   }
   const seasonsOf = /^\/requests\/shows\/(\d+)\/seasons$/.exec(path);

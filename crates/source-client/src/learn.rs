@@ -88,6 +88,11 @@ impl Learner {
         self.last_busy.is_some_and(|b| now.duration_since(b) < within)
     }
 
+    /// Requests sent in the last minute.
+    pub fn requests_last_minute(&self, now: Instant) -> u32 {
+        self.last_minute(now)
+    }
+
     pub fn learned(&self) -> Option<u32> {
         self.learned
     }

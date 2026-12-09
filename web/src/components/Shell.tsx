@@ -161,8 +161,11 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   useLayoutEffect(() => {
     const place = () => {
-      const el = listRef.current?.querySelector<HTMLElement>('.topnav-link.active');
-      setPill(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
+      // Measured against the row itself: the Libraries button sits inside the menu's own
+      // positioned wrapper, so its offsetLeft would put the pill at the start of the row.
+      const list = listRef.current;
+      const el = list?.querySelector<HTMLElement>('.topnav-link.active');
+      setPill(el && list ? { left: el.getBoundingClientRect().left - list.getBoundingClientRect().left, width: el.offsetWidth } : null);
     };
     place();
     window.addEventListener('resize', place);
@@ -330,7 +333,7 @@ export function Shell() {
     return () => window.removeEventListener('scroll', on);
   }, [mode]);
 
-  const isPlayer = location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/') || location.pathname.startsWith('/read/');
+  const isPlayer = location.pathname.startsWith('/play/') || (location.pathname.startsWith('/live/') && !location.pathname.startsWith('/live/network/')) || location.pathname.startsWith('/read/');
   const isTitle = location.pathname.startsWith('/title/');
 
   if (isPlayer) {

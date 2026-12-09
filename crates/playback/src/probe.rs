@@ -19,6 +19,8 @@ pub struct ProbedStream {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub hdr: Option<String>,
+    /// ffprobe's `field_order` (`progressive`, `tt`, `bb`, `tb`, `bt`); video only.
+    pub field_order: Option<String>,
     pub default: bool,
     pub forced: bool,
 }
@@ -119,6 +121,7 @@ pub fn parse_ffprobe(json: &str) -> anyhow::Result<ProbeResult> {
             width: s.get("width").and_then(num::<i32>),
             height: s.get("height").and_then(num::<i32>),
             hdr,
+            field_order: if kind == "video" { s.get("field_order").and_then(|f| f.as_str()).map(str::to_string) } else { None },
             default: disp("default"),
             forced: disp("forced"),
         });
@@ -129,8 +132,15 @@ pub fn parse_ffprobe(json: &str) -> anyhow::Result<ProbeResult> {
 /// Probes `url` (a loopback stream URL). Small analysis limits: the open index is cached, so
 /// the header is all that is read.
 pub async fn run_ffprobe(ffprobe: &str, url: &str, timeout: Duration) -> anyhow::Result<ProbeResult> {
+    run_ffprobe_with(ffprobe, url, &[], timeout).await
+}
+
+/// `run_ffprobe` with extra input options (HTTP headers such as `-user_agent`) before the URL.
+pub async fn run_ffprobe_with(ffprobe: &str, url: &str, input_args: &[String], timeout: Duration) -> anyhow::Result<ProbeResult> {
     let child = tokio::process::Command::new(ffprobe)
-        .args(["-v", "error", "-probesize", "5000000", "-analyzeduration", "3000000", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", url])
+        .args(["-v", "error", "-probesize", "5000000", "-analyzeduration", "3000000", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters"])
+        .args(input_args)
+        .arg(url)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();

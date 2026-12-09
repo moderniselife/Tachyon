@@ -1,0 +1,674 @@
+# =============================================================================
+#  Syndicate - channel line-up
+#  Edit freely; changes apply at the next daily run (or `syndicate replan`).
+#
+#  Slots:   { at="HH:MM", pool="name" | ["a","b"], block=[min,max] episodes of the
+#             same show back-to-back, strip=true (weekdays: same show all week),
+#             tentpole=true (strongest show in the pool), marathon=true (one show
+#             for the whole slot), order="random"|"ordered" (override) }
+#  Templates: daily / weekday / weekend / monday..sunday (most specific wins)
+#  Broadcast day starts at settings.day_start (05:00) - so "00:30" means the
+#  early hours *after* that day's evening, like a real TV guide.
+#  style:   fta          = Australian free-to-air classification zones (hard)
+#           subscription = Foxtel-style: MA15+ held until 8:30pm (soft)
+#           kids         = G/PG only, all day
+#           none         = anything, any time
+#  A channel is only created if your libraries have shows for it.
+# =============================================================================
+
+[settings]
+tunarr_url = "http://tunarr:8000"
+group = "Syndicate"
+day_start = "05:00"
+run_at = "04:30"          # daily planning run (local time)
+days_ahead = 3            # days kept planned / in the guide
+align_minutes = 0         # 30 = snap shows to :00/:30 with filler gaps (needs a Tunarr filler list or you get the offline screen)
+max_pad_minutes = 10
+public_url = "http://192.168.1.124:8010"   # how Plex reaches Tunarr (used for channel logos)
+transcode_profile = "Default"   # Tunarr transcode config for every channel ("Default" = NVENC; "Syndicate CPU" = no GPU)
+movie_repeat_days = 21
+catalog_max_age_hours = 20
+auto_enable_libraries = false   # respect the libraries you tick in Tunarr
+seed = "syndicate"
+
+[library]
+exclude_libraries = ["DVR", "Sports - Events", "Sports - TV"]
+exclude_sources = []                         # source names (as shown in Tunarr) to ignore
+source_priority = ["Schrödinger's Copy V2", "Schrödinger’s Copy"]  # your server first; friends fill gaps
+
+# ---- per-show overrides (title = { mode / kinds / add_kinds / rating / weight / disabled })
+[shows]
+"Neighbours"   = { mode = "ordered" }
+"Home and Away" = { mode = "ordered" }
+"Bluey"        = { add_kinds = ["preschool"] }
+"Doctor Who"   = { mode = "ordered" }
+
+# =============================================================================
+#  POOLS  - content buckets. kinds come from auto-detection:
+#   preschool kids cartoon kids_live_action sitcom family_animation prime_animation
+#   adult_animation anime drama crime procedural action reality doco talk soap general
+#  `prefer` = network staples (boosted, earlier = stronger). Missing titles are ignored.
+# =============================================================================
+[pools.preschool]
+kinds = ["preschool"]
+max_rating = "G"
+prefer = ["Bluey", "Peppa Pig", "Play School", "Hey Duggee", "Paw Patrol", "Octonauts", "Sesame Street", "Thomas & Friends", "Fireman Sam", "Bananas in Pyjamas", "The Wiggles", "Ben and Holly's Little Kingdom", "Dora the Explorer", "Blue's Clues", "Peter Rabbit", "Puffin Rock"]
+
+[pools.kids]
+kinds = ["kids", "cartoon"]
+max_rating = "PG"
+prefer = ["SpongeBob SquarePants", "Bluey", "Avatar: The Last Airbender", "Phineas and Ferb", "The Amazing World of Gumball", "Adventure Time", "Regular Show", "Teen Titans Go!", "Gravity Falls", "Ben 10", "Scooby-Doo, Where Are You!", "Looney Tunes", "Tom and Jerry", "Pokémon", "Kim Possible", "Hey Arnold!", "Rugrats"]
+
+[pools.cn_classic]
+kinds = ["cartoon", "kids"]
+max_rating = "PG"
+prefer = ["Dexter's Laboratory", "The Powerpuff Girls", "Johnny Bravo", "Ed, Edd n Eddy", "Courage the Cowardly Dog", "Cow and Chicken", "Samurai Jack", "Codename: Kids Next Door", "The Grim Adventures of Billy & Mandy", "Foster's Home for Imaginary Friends", "I Am Weasel", "Camp Lazlo", "Teen Titans", "Justice League", "Batman: The Animated Series", "Scooby-Doo, Where Are You!", "Tom and Jerry", "Looney Tunes", "The Flintstones", "The Jetsons"]
+
+[pools.cn_modern]
+kinds = ["cartoon", "kids"]
+max_rating = "PG"
+prefer = ["Adventure Time", "Regular Show", "The Amazing World of Gumball", "Teen Titans Go!", "Steven Universe", "We Bare Bears", "Ben 10", "Clarence", "Craig of the Creek", "Over the Garden Wall", "Uncle Grandpa", "Apple & Onion", "Summer Camp Island", "OK K.O.! Let's Be Heroes", "Victor and Valentino"]
+
+[pools.nick]
+kinds = ["kids", "cartoon"]
+max_rating = "PG"
+prefer = ["SpongeBob SquarePants", "The Fairly OddParents", "The Adventures of Jimmy Neutron: Boy Genius", "Rugrats", "Hey Arnold!", "Danny Phantom", "Avatar: The Last Airbender", "The Loud House", "Rocko's Modern Life", "Invader Zim", "CatDog", "The Wild Thornberrys", "Aaahh!!! Real Monsters", "Teenage Mutant Ninja Turtles", "The Legend of Korra", "Kung Fu Panda: Legends of Awesomeness"]
+
+[pools.tween_live]
+kinds = ["kids_live_action"]
+max_rating = "PG"
+prefer = ["iCarly", "Drake & Josh", "Kenan & Kel", "All That", "Victorious", "Zoey 101", "The Suite Life of Zack & Cody", "Hannah Montana", "Lizzie McGuire", "Wizards of Waverly Place", "H2O: Just Add Water", "Mako Mermaids", "Round the Twist", "Lockie Leonard", "The Saddle Club"]
+
+[pools.sitcom_classic]
+kinds = ["sitcom"]
+exclude_kinds = ["kids", "kids_live_action"]
+prefer = ["Frasier", "Seinfeld", "Friends", "Everybody Loves Raymond", "The King of Queens", "Malcolm in the Middle", "That '70s Show", "Cheers", "The Fresh Prince of Bel-Air", "Married... with Children", "Home Improvement", "The Nanny", "Will & Grace", "Mad About You", "The Golden Girls", "Roseanne", "M*A*S*H", "Scrubs", "Kath & Kim", "Still Game", "Fawlty Towers", "Only Fools and Horses", "Mr. Bean", "Blackadder"]
+
+[pools.sitcom_modern]
+kinds = ["sitcom"]
+exclude_kinds = ["kids", "kids_live_action"]
+prefer = ["The Big Bang Theory", "Modern Family", "How I Met Your Mother", "The Office", "Brooklyn Nine-Nine", "Two and a Half Men", "Parks and Recreation", "Young Sheldon", "New Girl", "Community", "The Middle", "Superstore", "Schitt's Creek", "It's Always Sunny in Philadelphia", "Arrested Development", "30 Rock", "Mom", "The Goldbergs", "Ghosts", "Abbott Elementary", "Fresh Off the Boat", "Black-ish", "Utopia", "Rosehaven", "Upper Middle Bogan"]
+
+[pools.sitcom]
+kinds = ["sitcom"]
+exclude_kinds = ["kids", "kids_live_action"]
+prefer = ["Frasier", "The Big Bang Theory", "Modern Family", "Friends", "Seinfeld", "How I Met Your Mother", "The Office", "Everybody Loves Raymond", "Brooklyn Nine-Nine", "Malcolm in the Middle", "Two and a Half Men", "Scrubs", "That '70s Show", "Parks and Recreation", "The King of Queens"]
+
+[pools.prime_animation]
+kinds = ["prime_animation"]
+prefer = ["The Simpsons", "Family Guy", "American Dad!", "Futurama", "Bob's Burgers", "King of the Hill", "The Cleveland Show", "The Great North", "Solar Opposites"]
+prefer_boost = 6.0
+
+[pools.adult_animation]
+kinds = ["adult_animation"]
+prefer = ["South Park", "Family Guy", "Rick and Morty", "American Dad!", "Futurama", "The Simpsons", "Archer", "Bob's Burgers", "King of the Hill", "BoJack Horseman", "Solar Opposites", "Robot Chicken", "The Boondocks", "Big Mouth", "Aqua Teen Hunger Force", "Harley Quinn", "Koala Man"]
+
+[pools.adult_swim_lead]
+kinds = ["prime_animation"]
+prefer = ["King of the Hill", "Bob's Burgers", "American Dad!", "Family Guy", "Futurama", "The Cleveland Show"]
+prefer_boost = 6.0
+
+[pools.adult_swim]
+kinds = ["adult_animation"]
+exclude_shows = ["The Simpsons"]
+prefer = ["Rick and Morty", "Robot Chicken", "Aqua Teen Hunger Force", "The Venture Bros.", "Smiling Friends", "Squidbillies", "Metalocalypse", "Harvey Birdman, Attorney at Law", "Sealab 2021", "Space Ghost Coast to Coast", "The Boondocks", "Mr. Pickles", "Primal", "Superjail!", "Moral Orel", "Frisky Dingo", "12 oz. Mouse", "Home Movies", "Family Guy", "American Dad!", "Futurama"]
+
+[pools.toonami]
+kinds = ["anime"]
+prefer = ["Dragon Ball Z", "Cowboy Bebop", "Naruto", "One Piece", "Bleach", "Attack on Titan", "My Hero Academia", "Fullmetal Alchemist: Brotherhood", "Demon Slayer: Kimetsu no Yaiba", "Jujutsu Kaisen", "One-Punch Man", "Mobile Suit Gundam Wing", "Sailor Moon", "Outlaw Star", "Inuyasha", "Samurai Champloo", "Hunter x Hunter", "Mob Psycho 100", "Black Clover", "Sword Art Online", "Yu Yu Hakusho", "Dragon Ball"]
+
+[pools.comedy_central]
+kinds = ["sitcom", "adult_animation"]
+exclude_kinds = ["kids", "kids_live_action"]
+prefer = ["South Park", "Futurama", "The Office", "Key & Peele", "Chappelle's Show", "Workaholics", "Broad City", "Reno 911!", "Brooklyn Nine-Nine", "Scrubs", "It's Always Sunny in Philadelphia", "Seinfeld", "Parks and Recreation", "Archer", "Nathan for You", "Drunk History", "Tosh.0", "Detroiters"]
+
+[pools.southpark]
+shows = ["South Park"]
+
+[pools.drama]
+kinds = ["drama"]
+exclude_kinds = ["anime"]
+prefer = ["NCIS", "Grey's Anatomy", "House", "Bones", "Law & Order: Special Victims Unit", "Criminal Minds", "Castle", "The Mentalist", "Blue Bloods", "Chicago Fire", "9-1-1", "Suits", "Doctor Who", "Supernatural", "The X-Files", "Neighbours", "Home and Away", "Packed to the Rafters", "Offspring", "Wentworth"]
+
+[pools.crime]
+kinds = ["crime", "procedural"]
+exclude_kinds = ["anime", "adult_animation", "sitcom"]
+prefer = ["NCIS", "Law & Order: Special Victims Unit", "CSI: Crime Scene Investigation", "Criminal Minds", "Bones", "The Mentalist", "Castle", "Blue Bloods", "Hawaii Five-0", "NCIS: Los Angeles", "Law & Order", "Elementary", "Bosch", "Midsomer Murders", "The Blacklist", "Underbelly", "Rake"]
+
+[pools.fox_prime]
+kinds = ["drama", "action"]
+exclude_kinds = ["anime", "kids", "cartoon", "adult_animation", "sitcom"]
+prefer = ["Supernatural", "The Flash", "Arrow", "Lucifer", "Gotham", "Glee", "Riverdale", "Legends of Tomorrow", "Superman & Lois", "9-1-1", "Prison Break", "Bones", "House", "The X-Files", "Fringe", "24", "The Walking Dead", "Doctor Who", "Lost"]
+
+[pools.action]
+kinds = ["action"]
+exclude_kinds = ["kids", "cartoon", "anime", "preschool", "adult_animation", "sitcom"]
+
+[pools.reality]
+kinds = ["reality"]
+prefer = ["Survivor", "MasterChef Australia", "The Amazing Race", "Gogglebox Australia", "Border Security: Australia's Front Line", "RBT", "Highway Patrol", "The Block", "Australian Ninja Warrior", "Hell's Kitchen", "Kitchen Nightmares", "Bondi Rescue", "Deadliest Catch", "Pawn Stars", "Storage Wars", "Top Gear", "MythBusters", "Gold Rush", "Ice Road Truckers", "Outback Truckers"]
+
+[pools.doco]
+kinds = ["doco"]
+
+[pools.blokes]
+kinds = ["reality", "doco", "action"]
+exclude_kinds = ["kids", "cartoon", "anime", "adult_animation", "sitcom"]
+prefer = ["Top Gear", "The Grand Tour", "MythBusters", "Highway Patrol", "RBT", "Border Security: Australia's Front Line", "Deadliest Catch", "Gold Rush", "Ice Road Truckers", "Outback Truckers", "Pawn Stars", "American Pickers", "Storage Wars", "Air Crash Investigation", "Bondi Rescue", "Ultimate Fighter"]
+
+[pools.general]
+kinds = ["sitcom", "drama", "reality", "prime_animation", "procedural"]
+exclude_kinds = ["kids", "kids_live_action", "anime"]
+
+[pools.kids_safe]
+kinds = ["kids", "cartoon", "preschool"]
+max_rating = "PG"
+
+# ---- movies
+[pools.movies_family]
+movies = true
+genres = ["Family", "Animation"]
+max_rating = "PG"
+
+[pools.movies_kids]
+movies = true
+genres = ["Animation", "Family"]
+max_rating = "PG"
+max_minutes = 130
+
+[pools.movies_comedy]
+movies = true
+genres = ["Comedy"]
+exclude_genres = ["Animation"]
+
+[pools.movies_action]
+movies = true
+genres = ["Action", "Adventure", "Thriller", "Science Fiction", "Crime", "War"]
+exclude_genres = ["Animation"]
+
+[pools.movies_horror]
+movies = true
+genres = ["Horror"]
+
+[pools.movies_blockbuster]
+movies = true
+exclude_genres = ["Documentary", "Music"]
+min_minutes = 85
+
+# =============================================================================
+#  NETWORK-STYLE CHANNELS
+# =============================================================================
+
+# ---------------------------------------------------------------- 10 (Network Ten)
+[[channels]]
+number = 796
+name = "Syndicate Prime"
+color = "#0b7285"
+color2 = "#1b1b3a"
+style = "fta"
+fallback = "general"
+weekday = [
+  { at = "05:00", pool = "sitcom_classic", block = [2, 2] },
+  { at = "06:00", pool = "kids", block = [2, 3] },
+  { at = "08:00", pool = "sitcom_classic", block = [1, 2] },
+  { at = "09:00", pool = "reality", block = [1, 2] },
+  { at = "12:00", pool = "movies_comedy" },
+  { at = "14:00", pool = "crime", block = [1, 2] },
+  { at = "16:00", pool = "sitcom_modern", block = [2, 2] },
+  { at = "17:00", pool = "reality", block = [1, 1] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2], strip = true },   # the Simpsons-at-6 tradition
+  { at = "19:00", pool = "sitcom_modern", block = [1, 1], strip = true },
+  { at = "19:30", pool = "reality", block = [1, 1], tentpole = true },
+  { at = "20:30", pool = "crime", block = [1, 2], tentpole = true },
+  { at = "22:30", pool = "sitcom_modern", block = [2, 2] },
+  { at = "23:30", pool = "adult_animation", block = [2, 2] },
+  { at = "00:30", pool = "sitcom_classic", block = [2, 3] },
+  { at = "02:00", pool = "reality", block = [1, 2] },
+]
+weekend = [
+  { at = "05:00", pool = "sitcom_classic", block = [2, 2] },
+  { at = "06:00", pool = "kids", block = [3, 4] },
+  { at = "10:00", pool = "reality", block = [1, 2] },
+  { at = "12:00", pool = "movies_family" },
+  { at = "14:00", pool = "sitcom_modern", marathon = true, block = [3, 4] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2] },
+  { at = "19:00", pool = "sitcom_modern", block = [1, 1] },
+  { at = "19:30", pool = "movies_blockbuster" },
+  { at = "22:00", pool = "movies_action" },
+  { at = "00:30", pool = "sitcom_classic", block = [2, 3] },
+  { at = "02:00", pool = "reality", block = [1, 2] },
+]
+
+# ---------------------------------------------------------------- 10 Peach / 10 Comedy
+[[channels]]
+number = 701
+name = "Laugh Track"
+color = "#f08c00"
+color2 = "#a61e4d"
+style = "fta"
+fallback = "sitcom"
+weekday = [
+  { at = "05:00", pool = "sitcom_classic", block = [2, 3] },
+  { at = "09:00", pool = "sitcom_classic", block = [2, 3] },
+  { at = "12:00", pool = "sitcom_modern", block = [2, 3] },
+  { at = "15:00", pool = "sitcom_classic", block = [2, 2] },
+  { at = "17:00", pool = "sitcom_modern", block = [2, 2], strip = true },
+  { at = "18:00", pool = "sitcom_classic", block = [2, 2], strip = true },
+  { at = "19:00", pool = "sitcom_modern", block = [2, 2], strip = true },
+  { at = "20:00", pool = "sitcom_modern", block = [2, 2], tentpole = true },
+  { at = "21:00", pool = "movies_comedy" },
+  { at = "23:00", pool = "adult_animation", block = [2, 3] },
+  { at = "01:00", pool = "sitcom_classic", block = [2, 4] },
+]
+weekend = [
+  { at = "05:00", pool = "sitcom_classic", block = [2, 3] },
+  { at = "10:00", pool = "sitcom_modern", marathon = true, block = [4, 6] },
+  { at = "15:00", pool = "sitcom_classic", marathon = true, block = [4, 6] },
+  { at = "19:30", pool = "movies_comedy" },
+  { at = "21:30", pool = "adult_animation", block = [2, 2] },
+  { at = "23:30", pool = "sitcom_modern", block = [2, 3] },
+  { at = "02:00", pool = "sitcom_classic", block = [2, 4] },
+]
+
+# ---------------------------------------------------------------- 10 Bold
+[[channels]]
+number = 702
+name = "Case File"
+color = "#c92a2a"
+color2 = "#212529"
+style = "fta"
+fallback = "drama"
+weekday = [
+  { at = "05:00", pool = "crime", block = [1, 2] },
+  { at = "09:00", pool = "drama", block = [1, 2] },
+  { at = "12:00", pool = "movies_action" },
+  { at = "14:00", pool = "crime", block = [1, 2] },
+  { at = "17:00", pool = "reality", block = [1, 2] },
+  { at = "19:30", pool = "crime", block = [1, 2], tentpole = true },
+  { at = "21:30", pool = "movies_action" },
+  { at = "23:30", pool = "crime", block = [2, 2] },
+  { at = "02:00", pool = "drama", block = [1, 2] },
+]
+weekend = [
+  { at = "05:00", pool = "crime", block = [1, 2] },
+  { at = "09:00", pool = "reality", marathon = true, block = [2, 3] },
+  { at = "13:00", pool = "movies_action" },
+  { at = "15:00", pool = "crime", marathon = true, block = [2, 3] },
+  { at = "19:30", pool = "movies_action" },
+  { at = "21:30", pool = "movies_action" },
+  { at = "23:30", pool = "crime", block = [2, 2] },
+]
+
+# ---------------------------------------------------------------- 7mate
+[[channels]]
+number = 703
+name = "The Shed"
+color = "#5c940d"
+color2 = "#2b2b2b"
+style = "fta"
+fallback = "general"
+weekday = [
+  { at = "05:00", pool = "blokes", block = [1, 2] },
+  { at = "12:00", pool = "movies_action" },
+  { at = "14:00", pool = "blokes", block = [2, 2] },
+  { at = "17:00", pool = "prime_animation", block = [2, 2] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2], strip = true },
+  { at = "19:00", pool = "sitcom_modern", block = [1, 1] },
+  { at = "19:30", pool = "movies_action" },
+  { at = "21:30", pool = "adult_animation", block = [2, 2] },
+  { at = "22:30", pool = "movies_action" },
+  { at = "00:30", pool = "blokes", block = [1, 2] },
+]
+weekend = [
+  { at = "05:00", pool = "blokes", block = [1, 2] },
+  { at = "12:00", pool = "movies_action" },
+  { at = "14:00", pool = "blokes", marathon = true, block = [2, 3] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2] },
+  { at = "19:30", pool = "movies_action" },
+  { at = "21:30", pool = ["movies_horror", "movies_action"] },
+  { at = "23:30", pool = "adult_animation", block = [2, 3] },
+]
+
+# ---------------------------------------------------------------- ABC Kids / ABC Entertains-style
+[[channels]]
+number = 704
+name = "Tiny Telly"
+color = "#12b886"
+color2 = "#1971c2"
+style = "kids"
+fallback = "kids_safe"
+weekday = [
+  { at = "05:00", pool = "preschool", block = [2, 3] },
+  { at = "15:00", pool = "kids", block = [2, 3] },
+  { at = "17:30", pool = "tween_live", block = [1, 2] },
+  { at = "19:30", pool = "kids", block = [2, 3] },
+  { at = "22:00", pool = "preschool", block = [2, 4] },
+]
+weekend = [
+  { at = "05:00", pool = "preschool", block = [2, 3] },
+  { at = "07:00", pool = "kids", block = [2, 4] },
+  { at = "12:00", pool = "movies_kids" },
+  { at = "14:00", pool = "kids", marathon = true, block = [3, 4] },
+  { at = "17:30", pool = "tween_live", block = [1, 2] },
+  { at = "19:30", pool = "kids", block = [2, 3] },
+  { at = "22:00", pool = "preschool", block = [2, 4] },
+]
+
+# ---------------------------------------------------------------- FOX8
+[[channels]]
+number = 708
+name = "FOX8"
+color = "#1864ab"
+color2 = "#0b1d3a"
+style = "subscription"
+fallback = "general"
+weekday = [
+  { at = "05:00", pool = "prime_animation", block = [2, 3] },
+  { at = "07:00", pool = "sitcom_classic", block = [2, 2] },
+  { at = "09:00", pool = "sitcom_modern", block = [2, 3] },
+  { at = "12:00", pool = "prime_animation", block = [2, 4] },
+  { at = "15:00", pool = "sitcom_modern", block = [2, 2] },
+  { at = "16:00", pool = "prime_animation", block = [2, 4] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2], strip = true },
+  { at = "19:00", pool = "prime_animation", block = [1, 1], strip = true },
+  { at = "19:30", pool = "fox_prime", block = [1, 2], tentpole = true },
+  { at = "21:30", pool = "adult_animation", block = [2, 2] },
+  { at = "23:30", pool = "adult_animation", block = [2, 3] },
+  { at = "02:00", pool = "prime_animation", block = [3, 4] },
+]
+weekend = [
+  { at = "05:00", pool = "prime_animation", block = [2, 3] },
+  { at = "08:00", pool = "sitcom_modern", block = [2, 3] },
+  { at = "12:00", pool = "prime_animation", marathon = true, block = [4, 6] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2] },
+  { at = "19:30", pool = "movies_blockbuster" },
+  { at = "21:30", pool = "adult_animation", block = [2, 3] },
+  { at = "02:00", pool = "prime_animation", block = [3, 4] },
+]
+
+# ---------------------------------------------------------------- Comedy Central
+[[channels]]
+number = 720
+name = "Comedy Vault"
+color = "#e8590c"
+color2 = "#862e9c"
+style = "subscription"
+fallback = "comedy_central"
+weekday = [
+  { at = "05:00", pool = "sitcom_modern", block = [2, 3] },
+  { at = "09:00", pool = "comedy_central", block = [2, 3] },
+  { at = "12:00", pool = "southpark", block = [4, 6] },
+  { at = "15:00", pool = "sitcom_modern", block = [2, 3] },
+  { at = "18:00", pool = "comedy_central", block = [2, 2] },
+  { at = "19:00", pool = "sitcom_modern", block = [2, 2], strip = true },
+  { at = "20:00", pool = "southpark", block = [2, 4], tentpole = true },
+  { at = "21:30", pool = "adult_animation", block = [2, 3] },
+  { at = "23:00", pool = "southpark", block = [4, 6] },
+  { at = "02:00", pool = "comedy_central", block = [3, 4] },
+]
+weekend = [
+  { at = "05:00", pool = "sitcom_modern", block = [2, 3] },
+  { at = "10:00", pool = "southpark", marathon = true, block = [6, 8] },   # South Park Day
+  { at = "18:00", pool = "sitcom_modern", block = [2, 2] },
+  { at = "20:00", pool = "movies_comedy" },
+  { at = "22:00", pool = "adult_animation", block = [2, 3] },
+  { at = "01:00", pool = "comedy_central", block = [3, 4] },
+]
+
+# ---------------------------------------------------------------- Cartoon Network -> Adult Swim
+[[channels]]
+number = 730
+name = "Cartoon Network"
+color = "#7048e8"
+color2 = "#e64980"
+style = "subscription"
+fallback = "kids_safe"
+weekday = [
+  { at = "05:00", pool = "cn_classic", block = [2, 3] },
+  { at = "07:00", pool = "cn_modern", block = [2, 3] },
+  { at = "12:00", pool = "cn_classic", block = [2, 3] },
+  { at = "15:00", pool = "cn_modern", block = [2, 3], strip = true },
+  { at = "17:00", pool = "cn_modern", block = [2, 2] },
+  { at = "19:00", pool = "adult_swim_lead", block = [2, 2] },     # [adult swim] starts
+  { at = "21:00", pool = "adult_swim", block = [2, 3] },
+  { at = "23:00", pool = "adult_swim", block = [2, 4] },
+  { at = "02:00", pool = "adult_swim_lead", block = [2, 3] },
+]
+weekend = [
+  { at = "05:00", pool = "cn_classic", block = [2, 3] },
+  { at = "06:00", pool = "cn_modern", block = [3, 4] },             # Saturday-morning cartoons
+  { at = "12:00", pool = "cn_classic", marathon = true, block = [3, 4] },
+  { at = "17:00", pool = "cn_modern", block = [2, 3] },
+  { at = "19:00", pool = "adult_swim_lead", block = [2, 2] },
+  { at = "21:00", pool = "adult_swim", block = [2, 3] },
+  { at = "02:00", pool = "adult_swim_lead", block = [2, 3] },
+]
+saturday = [
+  { at = "05:00", pool = "cn_classic", block = [2, 3] },
+  { at = "06:00", pool = "cn_modern", block = [3, 4] },
+  { at = "12:00", pool = "cn_classic", marathon = true, block = [3, 4] },
+  { at = "17:00", pool = "cn_modern", block = [2, 3] },
+  { at = "19:00", pool = "adult_swim_lead", block = [2, 2] },
+  { at = "21:00", pool = "adult_swim", block = [2, 3] },
+  { at = "00:00", pool = "toonami", block = [2, 3] },               # Toonami, Saturday late
+  { at = "04:00", pool = "adult_swim_lead", block = [2, 2] },
+]
+
+# ---------------------------------------------------------------- Nickelodeon -> Nick at Nite
+[[channels]]
+number = 731
+name = "Playground"
+color = "#fd7e14"
+color2 = "#e03131"
+style = "subscription"
+fallback = "kids_safe"
+weekday = [
+  { at = "05:00", pool = "preschool", block = [2, 3] },             # Nick Jr. mornings
+  { at = "08:00", pool = "nick", block = [2, 3] },
+  { at = "12:00", pool = "preschool", block = [2, 3] },
+  { at = "15:00", pool = "nick", block = [2, 3], strip = true },
+  { at = "17:00", pool = "tween_live", block = [1, 2] },
+  { at = "19:00", pool = "nick", block = [2, 2] },
+  { at = "21:00", pool = "sitcom_classic", block = [2, 3] },        # Nick at Nite
+]
+weekend = [
+  { at = "05:00", pool = "preschool", block = [2, 3] },
+  { at = "07:00", pool = "nick", block = [3, 4] },
+  { at = "12:00", pool = "movies_kids" },
+  { at = "14:00", pool = "nick", marathon = true, block = [3, 4] },
+  { at = "17:00", pool = "tween_live", block = [1, 2] },
+  { at = "19:00", pool = "nick", block = [2, 2] },
+  { at = "21:00", pool = "sitcom_classic", block = [2, 3] },
+]
+
+# =============================================================================
+#  GENRE CHANNELS
+# =============================================================================
+[[channels]]
+number = 740
+name = "Adult Animation"
+color = "#862e9c"
+color2 = "#1b1b3a"
+style = "subscription"
+fallback = "adult_animation"
+daily = [
+  { at = "05:00", pool = "prime_animation", block = [2, 4] },
+  { at = "12:00", pool = "adult_animation", block = [2, 4] },
+  { at = "18:00", pool = "prime_animation", block = [2, 2], strip = true },
+  { at = "19:00", pool = "adult_animation", block = [2, 2] },
+  { at = "20:30", pool = "adult_animation", block = [2, 3], tentpole = true },
+  { at = "22:00", pool = "adult_swim", block = [2, 4] },
+  { at = "02:00", pool = "adult_animation", block = [3, 4] },
+]
+
+[[channels]]
+number = 741
+name = "Kids"
+color = "#1c7ed6"
+color2 = "#37b24d"
+style = "kids"
+fallback = "kids_safe"
+weekday = [
+  { at = "05:00", pool = "preschool", block = [2, 3] },
+  { at = "09:00", pool = "kids", block = [2, 3] },
+  { at = "12:00", pool = "preschool", block = [2, 3] },
+  { at = "15:00", pool = "kids", block = [2, 3] },
+  { at = "18:00", pool = "movies_kids" },
+  { at = "20:00", pool = "kids", block = [2, 4] },
+]
+weekend = [
+  { at = "05:00", pool = "preschool", block = [2, 3] },
+  { at = "07:00", pool = "kids", block = [3, 4] },
+  { at = "11:00", pool = "movies_kids" },
+  { at = "13:00", pool = "kids", marathon = true, block = [3, 4] },
+  { at = "18:00", pool = "movies_kids" },
+  { at = "20:00", pool = "kids", block = [2, 4] },
+]
+
+[[channels]]
+number = 742
+name = "Sitcoms"
+color = "#d6336c"
+color2 = "#5f3dc4"
+style = "subscription"
+fallback = "sitcom"
+weekday = [
+  { at = "05:00", pool = "sitcom_classic", block = [2, 3] },
+  { at = "12:00", pool = "sitcom", block = [2, 3] },
+  { at = "17:00", pool = "sitcom_classic", block = [2, 2], strip = true },
+  { at = "18:00", pool = "sitcom_modern", block = [2, 2], strip = true },
+  { at = "19:00", pool = "sitcom_modern", block = [2, 2], strip = true },
+  { at = "20:00", pool = "sitcom", block = [2, 2], tentpole = true },
+  { at = "21:00", pool = "sitcom", block = [2, 3] },
+  { at = "00:00", pool = "sitcom_classic", block = [3, 4] },
+]
+weekend = [
+  { at = "05:00", pool = "sitcom_classic", block = [2, 3] },
+  { at = "09:00", pool = "sitcom", marathon = true, block = [4, 6] },
+  { at = "15:00", pool = "sitcom", marathon = true, block = [4, 6] },
+  { at = "20:00", pool = "sitcom", block = [2, 3] },
+  { at = "00:00", pool = "sitcom_classic", block = [3, 4] },
+]
+
+[[channels]]
+number = 743
+name = "Toonami"
+color = "#1098ad"
+color2 = "#0b1d3a"
+style = "none"
+fallback = "toonami"
+daily = [
+  { at = "05:00", pool = "toonami", block = [2, 3] },
+  { at = "17:00", pool = "toonami", block = [2, 2], strip = true },
+  { at = "19:00", pool = "toonami", block = [2, 3] },
+]
+
+[[channels]]
+number = 750
+name = "Syndicate Movies"
+color = "#c92a2a"
+color2 = "#1b1b1b"
+style = "subscription"
+fallback = "movies_blockbuster"
+daily = [
+  { at = "05:00", pool = "movies_family" },
+  { at = "09:00", pool = "movies_comedy" },
+  { at = "13:00", pool = "movies_action" },
+  { at = "17:00", pool = "movies_family" },
+  { at = "19:30", pool = "movies_blockbuster" },
+  { at = "21:30", pool = ["movies_action", "movies_horror"] },
+  { at = "00:00", pool = "movies_blockbuster" },
+]
+
+# =============================================================================
+#  SINGLE-SHOW CHANNELS  (random episodes across every season, created only
+#  if the show is in your/your friends' libraries). Add more with the same 3 lines.
+# =============================================================================
+[[channels]]
+number = 761
+name = "South Park"
+show = "South Park"
+
+[[channels]]
+number = 762
+name = "Family Guy"
+show = "Family Guy"
+
+[[channels]]
+number = 763
+name = "The Simpsons"
+color = "#f59f00"
+color2 = "#1c7ed6"
+show = "The Simpsons"
+
+[[channels]]
+number = 764
+name = "American Dad"
+show = "American Dad!"
+
+[[channels]]
+number = 765
+name = "Futurama"
+show = "Futurama"
+
+[[channels]]
+number = 766
+name = "Bob's Burgers"
+show = "Bob's Burgers"
+
+[[channels]]
+number = 767
+name = "King of the Hill"
+show = "King of the Hill"
+
+[[channels]]
+number = 768
+name = "Rick and Morty"
+show = "Rick and Morty"
+
+[[channels]]
+number = 770
+name = "Frasier"
+show = "Frasier"
+
+[[channels]]
+number = 771
+name = "Seinfeld"
+show = "Seinfeld"
+
+[[channels]]
+number = 772
+name = "Friends"
+show = "Friends"
+
+[[channels]]
+number = 773
+name = "The Big Bang Theory"
+show = "The Big Bang Theory"
+
+[[channels]]
+number = 774
+name = "Modern Family"
+show = "Modern Family"
+
+[[channels]]
+number = 775
+name = "The Office"
+show = "The Office"
+
+[[channels]]
+number = 776
+name = "How I Met Your Mother"
+show = "How I Met Your Mother"
+
+[[channels]]
+number = 780
+name = "SpongeBob"
+show = "SpongeBob SquarePants"
+block = [2, 4]
+
+[[channels]]
+number = 781
+name = "Bluey"
+show = "Bluey"
+block = [3, 6]

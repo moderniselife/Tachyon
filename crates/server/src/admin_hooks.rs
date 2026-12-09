@@ -114,6 +114,7 @@ pub struct ServerAdmin {
     next_job: AtomicU64,
     probe_now: Arc<Notify>,
     me: std::sync::OnceLock<std::sync::Weak<ServerAdmin>>,
+    canary: std::sync::OnceLock<Arc<crate::canary::Canary>>,
 }
 
 pub struct Init {
@@ -150,6 +151,7 @@ impl ServerAdmin {
             next_job: AtomicU64::new(1),
             probe_now: Arc::new(Notify::new()),
             me: std::sync::OnceLock::new(),
+            canary: std::sync::OnceLock::new(),
         })
     }
 
@@ -313,6 +315,17 @@ pub async fn probe(cfg: &SourceConfig) -> ProbeResult {
 
 #[async_trait::async_trait]
 impl AdminHooks for ServerAdmin {
+    async fn run_canary(&self) -> Result<(), tachyon_api::admin::CanaryError> {
+        match self.canary.get() {
+            Some(c) => c.run_once().await,
+            None => Err(tachyon_api::admin::CanaryError::Unavailable),
+        }
+    }
+
+    fn canary_running(&self) -> bool {
+        self.canary.get().is_some_and(|c| c.is_running())
+    }
+
     fn cache_dir(&self) -> Option<PathBuf> {
         Some(self.cache_dir.clone())
     }
@@ -566,6 +579,11 @@ impl ServerAdmin {
     }
 
     /// Call once after `new`, so jobs can hold the hooks.
+    /// The health canary, for "run now" on the Health page.
+    pub fn set_canary(&self, c: Arc<crate::canary::Canary>) {
+        let _ = self.canary.set(c);
+    }
+
     pub fn install(self: &Arc<Self>) {
         let _ = self.me.set(Arc::downgrade(self));
     }

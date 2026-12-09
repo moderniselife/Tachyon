@@ -457,3 +457,20 @@ select.ad-input { appearance: none; background-image: linear-gradient(45deg, tra
 /* The ambient title art belongs to the viewer app; the admin keeps its own calm wash. */
 body:has(.ad-shell) .ambient { display: none; }
 .ad-path { margin-top: 6px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+
+/* Health page */
+.ad-health-line { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-family: var(--font-head); font-size: 22px; font-weight: 600; }
+.ad-health-line.is-bad span { color: var(--tone-bad); }
+.ad-health-line.is-warn span { color: var(--tone-warn); }
+.ad-spark { display: block; max-width: 100%; }
+.ad-inline-select select { padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 14px; }
+
+/* ---- real tuners: discovery and signal ---- */
+.tv-found, .tv-signal { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.tv-found > li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.tv-found-probe { display: flex; align-items: flex-end; gap: 10px; }
+.tv-found-probe .ad-field { flex: 1; }
+.tv-signal > li { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.tv-signal-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 640px) { .tv-signal-meters { grid-template-columns: minmax(0, 1fr); } }
+.tv-pick { display: inline-flex; align-items: center; gap: 8px; }

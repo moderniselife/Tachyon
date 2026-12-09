@@ -6,6 +6,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { useAct, useSettings } from '../api';
 import { SettingsForm } from './Settings';
 import { Async, Card, Field, Modal, PageHeader, Pill, Toggle, useConfirm } from '../ui';
+import { DirectoryModal, DiscoverModal, ScanModal, SignalCard, type DiscoveredDevice } from './LiveTvDevices';
 
 export interface AdminTuner {
   id: string;
@@ -14,6 +15,7 @@ export interface AdminTuner {
   url: string;
   xmltvUrl: string | null;
   tunerCount: number;
+  deviceTranscode?: string | null;
   enabled: boolean;
   origin: 'config' | 'admin';
   lastRefreshAt: string | null;
@@ -53,6 +55,8 @@ function TunerForm({ tuner, onClose }: { tuner?: AdminTuner; onClose: () => void
   const [url, setUrl] = useState(tuner?.url ?? '');
   const [xmltv, setXmltv] = useState(tuner?.xmltvUrl ?? '');
   const [count, setCount] = useState(tuner?.tunerCount ? String(tuner.tunerCount) : '');
+  const [transcode, setTranscode] = useState(tuner?.deviceTranscode ?? '');
+  const [finding, setFinding] = useState(false);
   const save = useAct(
     (b: Record<string, unknown>) => (tuner ? api.patch(`/admin/livetv/tuners/${tuner.id}`, b) : api.post('/admin/livetv/tuners', b)),
     [tunersKey, channelsKey, ['livetv']],
@@ -64,6 +68,7 @@ function TunerForm({ tuner, onClose }: { tuner?: AdminTuner; onClose: () => void
     url: url.trim(),
     xmltvUrl: xmltv.trim() || null,
     ...(count.trim() ? { tunerCount: Number(count) } : {}),
+    ...(kind === 'hdhomerun' ? { deviceTranscode: transcode } : {}),
   });
   const valid = name.trim() && /^https?:\/\//.test(url.trim()) && (!count.trim() || Number(count) > 0);
   return (
@@ -86,6 +91,11 @@ function TunerForm({ tuner, onClose }: { tuner?: AdminTuner; onClose: () => void
           </select>
         </Field>
       )}
+      {!tuner && kind === 'hdhomerun' && (
+        <div className="ad-form-actions">
+          <button type="button" className="btn btn-sm focusable" onClick={() => setFinding(true)}>Find on my network</button>
+        </div>
+      )}
       <Field label={kind === 'm3u' ? 'Playlist URL' : 'Device URL'} hint={kind === 'm3u' ? 'http://host/playlist.m3u' : 'http://192.168.1.124:5005'}>
         <input className="ad-input" value={url} onChange={(e) => setUrl(e.target.value)} disabled={fromConfig} spellCheck={false} />
       </Field>
@@ -95,6 +105,29 @@ function TunerForm({ tuner, onClose }: { tuner?: AdminTuner; onClose: () => void
       <Field label="Simultaneous streams" hint={kind === 'hdhomerun' ? 'Blank: read from the device' : 'Blank: 4'}>
         <input className="ad-input" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))} disabled={fromConfig} />
       </Field>
+      {kind === 'hdhomerun' && (
+        <Field label="Transcode on the device" hint="Only HDHomeRun models with a built-in transcoder (EXTEND, SCRIBE). Leave off otherwise.">
+          <select className="ad-input" value={transcode} onChange={(e) => setTranscode(e.target.value)} disabled={fromConfig}>
+            <option value="">Off: Tachyon converts the stream if needed</option>
+            <option value="mobile">Mobile</option>
+            <option value="internet720">Internet 720p</option>
+            <option value="internet480">Internet 480p</option>
+            <option value="internet360">Internet 360p</option>
+            <option value="internet240">Internet 240p</option>
+            <option value="heavy">Heavy (original quality, H.264)</option>
+          </select>
+        </Field>
+      )}
+      {finding && (
+        <DiscoverModal
+          onClose={() => setFinding(false)}
+          onPick={(d: DiscoveredDevice) => {
+            setName((n) => n || d.name?.trim() || `HDHomeRun ${d.deviceId}`);
+            setUrl(d.baseUrl);
+            if (d.tunerCount) setCount(String(d.tunerCount));
+          }}
+        />
+      )}
     </Modal>
   );
 }
@@ -102,6 +135,10 @@ function TunerForm({ tuner, onClose }: { tuner?: AdminTuner; onClose: () => void
 function Tuners() {
   const q = useQuery({ queryKey: tunersKey, queryFn: ({ signal }) => api.get<{ items: AdminTuner[]; recordingsDir?: string }>('/admin/livetv/tuners', undefined, signal), refetchInterval: 15_000 });
   const [edit, setEdit] = useState<AdminTuner | 'new' | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [folder, setFolder] = useState(false);
+  const [scanning, setScanning] = useState<AdminTuner | null>(null);
+  const [signal, setSignal] = useState<AdminTuner | null>(null);
   const confirm = useConfirm();
   const toggle = useAct((t: AdminTuner) => api.patch(`/admin/livetv/tuners/${t.id}`, { enabled: !t.enabled }), [tunersKey, channelsKey, ['livetv']]);
   const refresh = useAct((t: AdminTuner | null) => api.post(t ? `/admin/livetv/tuners/${t.id}/refresh` : '/admin/livetv/refresh'), [tunersKey], 'Refreshing channels and guide.');
@@ -109,7 +146,7 @@ function Tuners() {
   return (
     <Card
       title="Tuners"
-      actions={<><button type="button" className="btn btn-sm focusable" onClick={() => refresh.mutate(null)}>Refresh all</button><button type="button" className="btn btn-sm btn-primary focusable" onClick={() => setEdit('new')}>Add tuner</button></>}
+      actions={<><button type="button" className="btn btn-sm focusable" onClick={() => setFinding(true)}>Find tuners on my network</button><button type="button" className="btn btn-sm focusable" onClick={() => setFolder(true)}>Add from a folder</button><button type="button" className="btn btn-sm focusable" onClick={() => refresh.mutate(null)}>Refresh all</button><button type="button" className="btn btn-sm btn-primary focusable" onClick={() => setEdit('new')}>Add tuner</button></>}
     >
       <Async q={q}>
         {(d) =>
@@ -133,6 +170,8 @@ function Tuners() {
                   <div className="ad-form-actions">
                     <Toggle checked={t.enabled} onChange={() => toggle.mutate(t)} label="Enabled" />
                     <button type="button" className="btn btn-sm focusable" onClick={() => refresh.mutate(t)}>Refresh</button>
+                    {t.kind === 'hdhomerun' && <button type="button" className="btn btn-sm focusable" onClick={() => setScanning(t)}>Scan channels</button>}
+                    {t.kind === 'hdhomerun' && <button type="button" className="btn btn-sm focusable" onClick={() => setSignal(signal?.id === t.id ? null : t)}>Signal</button>}
                     <button type="button" className="btn btn-sm focusable" onClick={() => setEdit(t)}>Edit</button>
                     {t.origin !== 'config' && (
                       <button
@@ -153,6 +192,10 @@ function Tuners() {
         }
       </Async>
       {edit && <TunerForm tuner={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
+      {finding && <DiscoverModal onClose={() => setFinding(false)} />}
+      {folder && <DirectoryModal onClose={() => setFolder(false)} />}
+      {scanning && <ScanModal tunerId={scanning.id} name={scanning.name} onClose={() => setScanning(null)} />}
+      {signal && <SignalCard tunerId={signal.id} name={signal.name} onClose={() => setSignal(null)} />}
     </Card>
   );
 }

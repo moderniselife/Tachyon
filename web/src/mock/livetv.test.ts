@@ -26,3 +26,14 @@ describe('mock live TV', () => {
     expect(handleLiveTv('DELETE', `/livetv/recordings/${(r.body as { id: string }).id}`, new URLSearchParams(), undefined)!.status).toBe(204);
   });
 });
+
+describe('mock networks', () => {
+  it('lists the networks in order with counts, and one with its channels', () => {
+    const list = handleLiveTv('GET', '/livetv/networks', new URLSearchParams(), undefined)!.body as { items: { id: string; channelCount: number; onNowCount: number }[] };
+    expect(list.items.map((n) => n.id)).toEqual(['seven', 'nine', 'ten', 'abc', 'sbs', 'your-channels']);
+    expect(list.items.reduce((a, n) => a + n.channelCount, 0)).toBe(36);
+    const seven = handleLiveTv('GET', '/livetv/networks/seven', new URLSearchParams(), undefined)!.body as { channels: { name: string; network: { id: string } }[] };
+    expect(seven.channels.map((c) => c.name)).toEqual(['7', '7two', '7mate', '7flix']);
+    expect(handleLiveTv('GET', '/livetv/networks/nope', new URLSearchParams(), undefined)!.status).toBe(404);
+  });
+});

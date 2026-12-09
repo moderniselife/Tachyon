@@ -29,8 +29,32 @@ export interface Channel {
   groupTitle: string | null;
   enabled: boolean;
   favourite: boolean;
+  network?: ChannelNetwork | null;
   now?: Programme | null;
   next?: Programme | null;
+}
+
+export interface ChannelNetwork {
+  id: string;
+  name: string;
+  /** #rrggbb; null means the viewer's accent colour. */
+  colour: string | null;
+}
+
+export interface NetworkSummary {
+  id: string;
+  name: string;
+  colour: string | null;
+  logo: string | null;
+  logoChannelId: string | null;
+  channelCount: number;
+  onNowCount: number;
+  /** Pictures of what is on now. */
+  thumbs: string[];
+}
+
+export interface NetworkDetail extends NetworkSummary {
+  channels: Channel[];
 }
 
 export type RecordingState = 'scheduled' | 'conflict' | 'recording' | 'recorded' | 'failed' | 'cancelled';
@@ -101,6 +125,8 @@ export const tvKeys = {
   status: ['tv', 'status'] as const,
   channels: ['tv', 'channels'] as const,
   guide: (start: string, end: string) => ['tv', 'guide', start, end] as const,
+  networks: ['tv', 'networks'] as const,
+  network: (id: string) => ['tv', 'network', id] as const,
   recordings: ['tv', 'recordings'] as const,
   rules: ['tv', 'rules'] as const,
 };
@@ -117,8 +143,22 @@ export const useChannels = () =>
     staleTime: 30_000,
   });
 
-export const useGuide = (start: string, end: string) =>
+/** The networks with counts, logo, colour and a few pictures; refreshed every minute. */
+export const useNetworks = () =>
   useQuery({
+    queryKey: tvKeys.networks,
+    queryFn: ({ signal }) => api.get<{ items: NetworkSummary[] }>('/livetv/networks', undefined, signal).then((r) => r.items),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+
+/** One network with its channels, each with what is on now and next. */
+export const useNetwork = (id: string) =>
+  useQuery({ queryKey: tvKeys.network(id), queryFn: ({ signal }) => api.get<NetworkDetail>(`/livetv/networks/${encodeURIComponent(id)}`, undefined, signal), refetchInterval: 60_000, staleTime: 30_000, retry: false });
+
+export const useGuide = (start: string, end: string, enabled = true) =>
+  useQuery({
+    enabled,
     queryKey: tvKeys.guide(start, end),
     queryFn: ({ signal }) => api.get<Guide>('/livetv/guide', { start, end }, signal),
     placeholderData: keepPreviousData,
@@ -144,7 +184,10 @@ export function useToggleFavourite() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, on }: { id: string; on: boolean }) => (on ? api.put(`/livetv/channels/${id}/favourite`, {}) : api.del(`/livetv/channels/${id}/favourite`)),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: tvKeys.channels }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: tvKeys.channels });
+      void qc.invalidateQueries({ queryKey: ['tv', 'network'] });
+    },
   });
 }
 

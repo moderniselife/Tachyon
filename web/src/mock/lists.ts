@@ -2,6 +2,7 @@
 import * as db from './data';
 import type { CollectionSummary, EpisodeCard, PlaylistDetail, PlaylistSummary, PlayQueue, TitleCard } from '../api/types';
 import { MISSING_FILMS } from './people';
+import { MARKETING } from './marketing';
 import type { AdminCollection, BadgeConfig, CollectionRules } from '../admin/types';
 
 type Reply = { status: number; body?: unknown };
@@ -9,13 +10,13 @@ const ok = (body?: unknown): Reply => ({ status: body === undefined ? 204 : 200,
 const err = (status: number, message: string): Reply => ({ status, body: { error: { code: status === 404 ? 'not_found' : 'bad_request', message } } });
 type Card = TitleCard | EpisodeCard;
 
-const watchlist: string[] = ['dune', 'severance'].filter((id) => db.find(id));
+const watchlist: string[] = (MARKETING ? ['cosmos-laundromat', 'charge'] : ['dune', 'severance']).filter((id) => db.find(id));
 const favorites = new Set<string>();
 const ratings = new Map<string, number>();
 
 interface Coll { id: string; name: string; description: string | null; kind: 'smart' | 'manual' | 'tmdb'; rules: CollectionRules; pinned: boolean; pos: number; titleIds: string[] }
 let seq = 10;
-const colls: Coll[] = [
+const colls: Coll[] = MARKETING ? [{ id: '1', name: 'Blender open movies', description: 'Films made in the open by the Blender Foundation.', kind: 'smart', rules: { kind: 'movie', sort: 'year' }, pinned: false, pos: 0, titleIds: [] }] : [
   { id: '1', name: 'Binge ready', description: 'Finished series, ready to watch end to end.', kind: 'smart', rules: { kind: 'show', status: ['Ended'], sort: 'rating' }, pinned: true, pos: 0, titleIds: [] },
   { id: '3', name: 'Blade Runner Collection', description: 'Replicants and the people who hunt them.', kind: 'tmdb', rules: { titleRegex: '^Blade Runner', kind: 'movie', sort: 'year' }, pinned: false, pos: 2, titleIds: [] },
   { id: '2', name: 'Recent anime', description: null, kind: 'smart', rules: { addedWithinDays: 30, sort: 'added', limit: 20 }, pinned: false, pos: 1, titleIds: [] },

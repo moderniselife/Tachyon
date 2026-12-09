@@ -21,6 +21,8 @@ pub enum TunerKind {
     #[serde(alias = "hdhr")]
     Hdhomerun,
     M3u,
+    /// The built-in channels; not accepted in the config file (see [`crate::virt`]).
+    Virtual,
 }
 
 impl TunerKind {
@@ -28,6 +30,7 @@ impl TunerKind {
         match self {
             Self::Hdhomerun => "hdhomerun",
             Self::M3u => "m3u",
+            Self::Virtual => "virtual",
         }
     }
 }
@@ -45,6 +48,9 @@ pub struct TunerConfig {
     /// Simultaneous streams. HDHomeRun: read from `/discover.json` unless set here. M3U: default 4.
     #[serde(default)]
     pub tuner_count: Option<i32>,
+    /// HDHomeRun EXTEND/SCRIBE models only: have the device transcode (`mobile`, `internet720`, ...).
+    #[serde(default, alias = "transcode")]
+    pub device_transcode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -57,6 +63,9 @@ pub struct Tuner {
     pub url: String,
     pub xmltv_url: Option<String>,
     pub tuner_count: i32,
+    pub device_transcode: Option<String>,
+    /// The directory index this tuner was added from, if any.
+    pub source_dir: Option<String>,
     pub enabled: bool,
     pub origin: String,
     pub last_refresh_at: Option<DateTime<Utc>>,
@@ -94,6 +103,16 @@ pub struct Channel {
     pub favourite: bool,
     #[serde(skip)]
     pub stream_url: String,
+    /// Copy-protected: the tuner won't stream it.
+    pub drm: bool,
+    /// What the lineup says the stream carries (ffprobe names), used to decide copy or transcode up front.
+    #[serde(skip)]
+    pub video_codec: Option<String>,
+    #[serde(skip)]
+    pub audio_codec: Option<String>,
+    /// The network it belongs to (Seven, ABC, "Your channels", ...); filled in by `LiveTv`, not the database.
+    #[sqlx(skip)]
+    pub network: Option<crate::networks::ChannelNetwork>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]

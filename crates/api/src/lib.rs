@@ -4,6 +4,7 @@
 //! only it knows: whether a file's open index is cached, and how to build its stream URL.
 
 pub mod admin;
+mod channels;
 pub mod ai;
 mod admin_queries;
 mod versions;
@@ -11,6 +12,7 @@ mod analysis;
 pub mod art;
 pub mod auth;
 pub mod badges;
+pub mod canary;
 pub mod collections;
 pub mod downloads;
 pub mod dto;
@@ -33,7 +35,7 @@ mod missing;
 pub mod languages;
 pub mod parental;
 pub use queries::probed_to_info;
-mod sysinfo;
+pub mod sysinfo;
 pub mod ops;
 pub mod remote;
 pub mod update;
@@ -577,7 +579,10 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     let mut play = state.q().play_session(target, a.profile, &a.token, &session_id, req).await?;
     ai::add_tracks(&state, a.profile, &session_id, &mut play).await;
     let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
-    state.hooks.on_play(target.0, upcoming);
+    // The health canary plays real files but must not make the indexer read the next episodes too.
+    if ci.client != canary::CANARY_CLIENT {
+        state.hooks.on_play(target.0, upcoming);
+    }
     let meta = admin::session_started(&state, &a, &ci, &session_id, target.0, &play).await;
     let mut sessions = state.sessions.lock().expect("sessions lock");
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);

@@ -11,8 +11,10 @@ mod ai_match;
 mod ai_tasks;
 mod analysis;
 mod api;
+mod canary;
 mod catalog_cli;
 mod events;
+mod hdhr_http;
 mod indexer;
 mod livetv;
 mod metadata_cli;
@@ -967,6 +969,10 @@ impl Config {
         set!(self.livetv.guide_refresh_hours, f("guide_refresh_hours"));
         set!(self.livetv.dvr_pad_before_secs, u("dvr_pad_before_secs").map(|v| v as i32));
         set!(self.livetv.dvr_pad_after_secs, u("dvr_pad_after_secs").map(|v| v as i32));
+        set!(self.livetv.channels_hdhr_enabled, b("channels_hdhr_enabled"));
+        if let Some(k) = t("channels_hdhr_key") {
+            self.livetv.channels_hdhr_key = Some(k).filter(|k| !k.is_empty());
+        }
         if let Some(c) = t("recording_container") {
             self.livetv.recording_container = if c == "ts" { tachyon_livetv::Container::Ts } else { tachyon_livetv::Container::Mkv };
         }
@@ -1203,7 +1209,10 @@ async fn main() -> anyhow::Result<()> {
                 catalog_cli::register_sources(&catalog, &cfg.sources).await?;
                 let ingester = Arc::new(tachyon_ingest::Ingester::new(catalog.clone()));
                 ingester.refresh_libraries().await?;
-                let livetv = livetv::start(&cfg.livetv, &catalog, ingester.clone(), playback_service, &cfg.playback.ffmpeg_path, &cfg.cache_dir).await?;
+                let livetv = livetv::start(&cfg.livetv, &catalog, ingester.clone(), playback_service, &cfg.playback.ffmpeg_path, &cfg.cache_dir, app.clone()).await?;
+                if let Some(key) = livetv::hdhr_key(&cfg.livetv, &catalog).await {
+                    extra = extra.merge(hdhr_http::routes(livetv.clone(), key));
+                }
                 let admin = admin_hooks::ServerAdmin::new(admin_hooks::Init {
                     catalog: catalog.clone(),
                     ingester: ingester.clone(),
@@ -1217,6 +1226,9 @@ async fn main() -> anyhow::Result<()> {
                 });
                 admin.install();
                 admin.spawn_health_loop();
+                let canary = canary::Canary::new(catalog.clone(), tokens.clone(), port, app.sources.clone(), cfg.cache_dir.clone(), admin.tasks.clone());
+                canary.spawn();
+                admin.set_canary(canary);
                 let ai = tachyon_ai::AiService::new(catalog.pool().clone(), cfg.cache_dir.join("ai"), cfg.ai.clone());
                 ai.load().await;
                 ai_tasks::spawn(ai.clone(), admin.tasks.clone());

@@ -302,6 +302,18 @@ impl Core {
         let ch_id = rec.channel_id.ok_or_else(|| anyhow::anyhow!("the channel no longer exists"))?;
         let ch = self.store.channel(0, ch_id).await?.ok_or_else(|| anyhow::anyhow!("the channel no longer exists"))?;
         let tuner = self.store.tuner(ch.tuner_id).await?.ok_or_else(|| anyhow::anyhow!("the tuner no longer exists"))?;
+        // The built-in channels are recorded from their own playout (a local HLS playlist); the
+        // hold keeps that run alive until the recording ends.
+        let mut _hold = None;
+        let mut input = ch.stream_url.clone();
+        let from_playout = crate::virt::parse_channel_url(&ch.stream_url).is_some();
+        if from_playout {
+            let p = self.playout.get().ok_or_else(|| anyhow::anyhow!("recording the built-in channels needs ffmpeg playout"))?;
+            let pc = self.playout_channel(&ch).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            let hold = p.hold(&pc, None).await?;
+            input = hold.playlist_path().to_string_lossy().into_owned();
+            _hold = Some(hold);
+        }
         self.slots.add_recording(rec.id, ch.tuner_id, ch.id);
         if let Some(live) = &self.live {
             live.make_room(ch.tuner_id, tuner.tuner_count as usize, ch.id).await;
@@ -328,7 +340,14 @@ impl Core {
             }
             tracing::info!(recording = rec.id, channel = %ch.name, title = %rec.title, attempt, "recording started");
             let mut cmd = Command::new(&self.settings.ffmpeg_path);
-            cmd.args(["-hide_banner", "-loglevel", "warning", "-y", "-fflags", "+genpts", "-i", &ch.stream_url, "-t", &remaining.to_string()]);
+            cmd.args(["-hide_banner", "-loglevel", "warning", "-y", "-fflags", "+genpts"]);
+            if from_playout {
+                cmd.args(["-allowed_extensions", "ALL"]);
+            }
+            // playlist-specified request headers go in front of the input
+            let (plain_input, headers) = if from_playout { (input.clone(), vec![]) } else { crate::m3u::split_stream_url(&input) };
+            cmd.args(crate::m3u::ffmpeg_header_args(&headers));
+            cmd.args(["-i", &plain_input, "-t", &remaining.to_string()]);
             cmd.args(["-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero", "-f", self.settings.container.format()]);
             cmd.arg(&path).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
             let mut child = cmd.spawn()?;

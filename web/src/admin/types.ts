@@ -253,7 +253,7 @@ export type SettingValue = string | number | boolean;
 export interface SettingItem {
   key: string;
   label: string;
-  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library';
+  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health';
   type: 'string' | 'bool' | 'int' | 'number' | 'select';
   description: string;
   value: SettingValue;
@@ -501,4 +501,81 @@ export interface UpdateInfo {
   checkedAt: string | null;
   error: string | null;
   install: { method: 'docker' | 'script' | 'unknown'; command: string; alternative?: string; note: string };
+}
+
+// ---- health canary ----
+
+export type ProbeStatus = 'ok' | 'slow' | 'fail' | 'skipped';
+
+export interface CanaryProbe {
+  id: string;
+  name: string;
+  status: ProbeStatus;
+  ms?: number;
+  detail?: string;
+  error?: string;
+}
+
+export interface CanarySeriesPoint {
+  at: string;
+  ms: number | null;
+  status: ProbeStatus;
+}
+
+export interface CanaryProbeSummary {
+  id: string;
+  name: string;
+  /** Runs that did not skip this probe. */
+  runs: number;
+  /** 0..1; null when it never ran. */
+  successRate: number | null;
+  slow: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  lastStatus: ProbeStatus;
+  lastFailure: { at: string; error: string; runId: number } | null;
+  series: CanarySeriesPoint[];
+}
+
+export interface CanaryRunInfo {
+  id: number;
+  at: string;
+  ok: boolean;
+  durationMs: number;
+  /** Ids of the probes that failed in this run. */
+  failed: string[];
+}
+
+export interface CanarySourceStat {
+  name: string;
+  health: Health;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  learnedRequestsPerMinute: number | null;
+  requestsLastMinute: number;
+  recentlyBusy: boolean;
+  freeConnections: number;
+  maxConnections: number;
+}
+
+export interface CanaryLatest {
+  id: number;
+  at: string;
+  ok: boolean;
+  durationMs: number;
+  probes: CanaryProbe[];
+  sources: CanarySourceStat[];
+  host: { ioPressureAvg60: number | null; diskFreePercent: number | null; dataDir?: string } | null;
+}
+
+export interface CanaryResponse {
+  days: number;
+  enabled: boolean;
+  intervalMinutes: number;
+  running: boolean;
+  slowMs: number;
+  failMs: number;
+  runs: CanaryRunInfo[];
+  probes: CanaryProbeSummary[];
+  latest: CanaryLatest | null;
 }

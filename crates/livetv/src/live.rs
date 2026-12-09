@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tachyon_playback::ffmpeg::FfmpegConfig;
-use tachyon_playback::live::{decide_live, live_hls_args, LiveDecision, LiveJob, LiveVideo};
-use tachyon_playback::probe::run_ffprobe;
+use tachyon_playback::live::{decide_live, interlaced_from_field_order, live_hls_args, LiveAudio, LiveDecision, LiveJob, LiveSource, LiveVideo};
+use tachyon_playback::probe::{run_ffprobe, run_ffprobe_with};
 use tachyon_playback::{ClientProfile, FetchError};
 use tokio::process::{Child, Command};
 use tokio::sync::OnceCell;
 
+use crate::hdhr::{map_tuner_error, TunerError};
+use crate::m3u::{ffmpeg_header_args, insert_input_args, split_stream_url};
 use crate::slots::Slots;
 
 #[derive(Debug, Clone)]
@@ -48,12 +50,19 @@ pub struct ChannelRef {
     pub tuner_name: String,
     pub tuner_count: usize,
     pub url: String,
+    /// What the tuner's lineup says the stream carries (ffprobe names), if it says.
+    pub video_hint: Option<String>,
+    pub audio_hint: Option<String>,
+    /// A real HDHomeRun-style device: a failed start is diagnosed against its HTTP error headers.
+    pub hdhr: bool,
 }
 
 #[derive(Debug)]
 pub enum LiveError {
     /// Every tuner slot is in use by other channels.
     Busy { tuner: String, in_use: usize, count: usize },
+    /// The device itself says its tuners are taken (HTTP 503, `X-HDHomeRun-Error` 805, 806, 807).
+    TunerBusy(String),
     Failed(String),
 }
 
@@ -61,7 +70,7 @@ impl std::fmt::Display for LiveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Busy { tuner, in_use, count } => write!(f, "all {count} tuner slots of {tuner} are busy ({in_use} in use)"),
-            Self::Failed(m) => write!(f, "{m}"),
+            Self::TunerBusy(m) | Self::Failed(m) => write!(f, "{m}"),
         }
     }
 }
@@ -93,9 +102,16 @@ struct Run {
     dir: PathBuf,
     started: Instant,
     child: Mutex<Option<Child>>,
-    ready: OnceCell<Result<(), String>>,
+    ready: OnceCell<Result<(), StartErr>>,
     decision: OnceLock<LiveDecision>,
     empty_since: Mutex<Option<Instant>>,
+}
+
+/// Why a run did not start.
+#[derive(Debug, Clone)]
+enum StartErr {
+    Busy(String),
+    Failed(String),
 }
 
 struct Sess {
@@ -106,8 +122,8 @@ struct Sess {
 /// How long a probed codec/height is trusted.
 const PROBE_TTL: Duration = Duration::from_secs(24 * 3600);
 
-/// When a channel was probed, and the video codec and height found.
-type ProbeEntry = (Instant, Option<String>, Option<i32>);
+/// When a channel was probed, and what was found.
+type ProbeEntry = (Instant, LiveSource);
 
 #[derive(Default)]
 struct State {
@@ -120,6 +136,7 @@ pub struct LiveManager {
     slots: Arc<Slots>,
     state: Mutex<State>,
     probes: Mutex<HashMap<i64, ProbeEntry>>,
+    http: reqwest::Client,
 }
 
 fn profile_sig(p: Option<&ClientProfile>) -> String {
@@ -129,7 +146,10 @@ fn profile_sig(p: Option<&ClientProfile>) -> String {
             let mut v: Vec<String> = p.video_codecs.iter().map(|c| tachyon_playback::profile::norm_codec(c)).collect();
             v.sort();
             v.dedup();
-            format!("{}|{:?}|{:?}|{}", v.join(","), p.max_height, p.max_bitrate_kbps, p.hls)
+            // only the audio codecs that change the decision (AC-3 and E-AC-3 are copied when listed)
+            let mut a: Vec<String> = ["ac3", "eac3"].into_iter().filter(|c| p.lists_audio(c)).map(str::to_string).collect();
+            a.sort();
+            format!("{}|{:?}|{:?}|{}|{}", v.join(","), p.max_height, p.max_bitrate_kbps, p.hls, a.join(","))
         }
     }
 }
@@ -148,7 +168,7 @@ async fn kill_child(child: Option<Child>) {
 
 impl LiveManager {
     pub fn new(cfg: LiveConfig, slots: Arc<Slots>) -> Arc<Self> {
-        Arc::new(Self { cfg, slots, state: Mutex::new(State::default()), probes: Mutex::new(HashMap::new()) })
+        Arc::new(Self { cfg, slots, state: Mutex::new(State::default()), probes: Mutex::new(HashMap::new()), http: reqwest::Client::new() })
     }
 
     pub fn config(&self) -> &LiveConfig {
@@ -226,34 +246,74 @@ impl LiveManager {
             Err(e) => {
                 self.stop(&sid).await;
                 self.remove_run(&run).await;
-                Err(LiveError::Failed(e.clone()))
+                Err(match e {
+                    StartErr::Busy(m) => LiveError::TunerBusy(m.clone()),
+                    StartErr::Failed(m) => LiveError::Failed(m.clone()),
+                })
             }
         }
     }
 
-    fn cached_probe(&self, ch: &ChannelRef) -> Option<(Option<String>, Option<i32>)> {
+    fn cached_probe(&self, ch: &ChannelRef) -> Option<LiveSource> {
         let probes = self.probes.lock().unwrap();
-        probes.get(&ch.id).filter(|(at, _, _)| at.elapsed() < PROBE_TTL).map(|(_, c, h)| (c.clone(), *h))
+        probes.get(&ch.id).filter(|(at, _)| at.elapsed() < PROBE_TTL).map(|(_, s)| s.clone())
     }
 
-    /// Probes the first local output (fast, no tuner connection) to learn the source's codec and height.
-    /// Only meaningful when the video is copied, so the output carries the source's codec.
-    async fn probe_local(&self, run: &Run) -> Option<(String, Option<i32>)> {
-        let init = run.dir.join("init.mp4");
-        let res = run_ffprobe(&self.cfg.ffprobe, &init.to_string_lossy(), Duration::from_secs(5)).await;
-        match res {
-            Ok(p) => p.streams.iter().find(|s| s.kind == "video").map(|s| (s.codec.clone(), s.height)),
+    /// Probes the first local output (fast, no tuner connection): the playlist, whose frames
+    /// reveal the field order, or the init segment. Only meaningful when the video is copied, so
+    /// the output carries the source's picture.
+    async fn probe_local(&self, run: &Run) -> Option<LiveSource> {
+        for name in ["index.m3u8", "init.mp4"] {
+            let path = run.dir.join(name);
+            match run_ffprobe(&self.cfg.ffprobe, &path.to_string_lossy(), Duration::from_secs(5)).await {
+                Ok(p) => return source_from_probe(&p),
+                Err(e) => tracing::debug!(channel = run.channel_id, "probing {name} failed: {e}"),
+            }
+        }
+        tracing::warn!(channel = run.channel_id, "probing the first segment failed; keeping the decision made from the lineup");
+        None
+    }
+
+    /// Probes the tuner's own stream (used only after a start failed, when ffmpeg no longer holds a tuner).
+    async fn probe_input(&self, ch: &ChannelRef) -> Option<LiveSource> {
+        let (url, headers) = split_stream_url(&ch.url);
+        match run_ffprobe_with(&self.cfg.ffprobe, &url, &ffmpeg_header_args(&headers), Duration::from_secs(12)).await {
+            Ok(p) => source_from_probe(&p),
             Err(e) => {
-                tracing::warn!(channel = run.channel_id, "probing the first segment failed ({e}); keeping the assumed H.264 decision");
+                tracing::debug!(channel = ch.id, "probing the stream failed: {e}");
                 None
             }
+        }
+    }
+
+    /// After a failed start on a real tuner: asks it again, to learn why (all tuners in use,
+    /// no signal, ...). `None` when it streams happily now or the channel is not on such a device.
+    async fn diagnose(&self, ch: &ChannelRef) -> Option<StartErr> {
+        if !ch.hdhr {
+            return None;
+        }
+        let (url, headers) = split_stream_url(&ch.url);
+        let mut req = self.http.get(&url).timeout(Duration::from_secs(6));
+        for (k, v) in &headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let res = req.send().await.ok()?;
+        let status = res.status().as_u16();
+        let header = res.headers().get("x-hdhomerun-error").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let body = if status >= 400 { res.text().await.unwrap_or_default() } else { String::new() };
+        match map_tuner_error(status, header.as_deref(), &body)? {
+            TunerError::Busy(m) => Some(StartErr::Busy(format!("{}: {m}", ch.tuner_name))),
+            TunerError::Failed(m) => Some(StartErr::Failed(format!("{} ({}): {m}", ch.name, ch.tuner_name))),
         }
     }
 
     async fn spawn(&self, run: &Run, ch: &ChannelRef, decision: &LiveDecision) -> Result<(), String> {
         let _ = tokio::fs::remove_dir_all(&run.dir).await;
         tokio::fs::create_dir_all(&run.dir).await.map_err(|e| format!("creating {}: {e}", run.dir.display()))?;
-        let args = live_hls_args(&self.cfg.ffmpeg, &LiveJob { input_url: &ch.url, out_dir: &run.dir, video: &decision.video, segment_secs: self.cfg.segment_secs, list_size: self.cfg.list_size });
+        // playlist-specified request headers (user agent, referer, cookie) go in front of the input
+        let (input_url, headers) = split_stream_url(&ch.url);
+        let mut args = live_hls_args(&self.cfg.ffmpeg, &LiveJob { input_url: &input_url, out_dir: &run.dir, video: &decision.video, audio: &decision.audio, segment_secs: self.cfg.segment_secs, list_size: self.cfg.list_size });
+        insert_input_args(&mut args, ffmpeg_header_args(&headers));
         let log = std::fs::File::create(run.dir.join("ffmpeg.log")).map_err(|e| e.to_string())?;
         let child = Command::new(&self.cfg.ffmpeg.path)
             .args(&args)
@@ -287,24 +347,47 @@ impl LiveManager {
         }
     }
 
-    async fn start_run(&self, run: &Arc<Run>, ch: &ChannelRef, profile: Option<&ClientProfile>) -> Result<(), String> {
-        // With a cached probe the decision is final. Without one nothing touches the tuner but
-        // ffmpeg: assume H.264, and check the real codec on the first local segment.
+    async fn start_run(&self, run: &Arc<Run>, ch: &ChannelRef, profile: Option<&ClientProfile>) -> Result<(), StartErr> {
+        // What is known up front: a probe from an earlier run, else the lineup's hints, else
+        // nothing (H.264 is assumed and checked on the first local segment).
+        let hinted = LiveSource { video_codec: ch.video_hint.clone(), audio_codec: ch.audio_hint.clone(), ..Default::default() };
         let cached = self.cached_probe(ch);
-        let (codec, height) = cached.clone().unwrap_or((None, None));
-        let mut decision = decide_live(profile, codec.as_deref(), height);
-        self.spawn(run, ch, &decision).await?;
-        self.wait_ready(run, ch).await?;
-        if cached.is_none() && matches!(decision.video, LiveVideo::Copy { .. }) {
-            if let Some((codec, height)) = self.probe_local(run).await {
-                self.probes.lock().unwrap().insert(ch.id, (Instant::now(), Some(codec.clone()), height));
-                if let Some(better) = restart_with(&decision, profile, Some(&codec), height) {
-                    tracing::info!(channel = ch.id, codec, "restarting the live run: the stream is not what was assumed");
+        let mut decision = decide_live(profile, cached.as_ref().unwrap_or(&hinted));
+        self.spawn(run, ch, &decision).await.map_err(StartErr::Failed)?;
+        if let Err(first) = self.wait_ready(run, ch).await {
+            let old = run.child.lock().unwrap().take();
+            kill_child(old).await;
+            if let Some(why) = self.diagnose(ch).await {
+                return Err(why);
+            }
+            // ffmpeg may have choked on something the fMP4 muxer can't carry: look at the stream itself
+            let better = match (&cached, self.probe_input(ch).await) {
+                (None, Some(src)) => {
+                    self.probes.lock().unwrap().insert(ch.id, (Instant::now(), src.clone()));
+                    Some(decide_live(profile, &src)).filter(|d| *d != decision)
+                }
+                _ => None,
+            };
+            let Some(better) = better else { return Err(StartErr::Failed(first)) };
+            tracing::info!(channel = ch.id, "restarting the live run: the stream is not what was assumed");
+            decision = better;
+            self.spawn(run, ch, &decision).await.map_err(StartErr::Failed)?;
+            self.wait_ready(run, ch).await.map_err(StartErr::Failed)?;
+        } else if cached.is_none() && matches!(decision.video, LiveVideo::Copy { .. }) {
+            if let Some(mut probed) = self.probe_local(run).await {
+                // the output only shows the source's audio when it was copied
+                probed.audio_codec = ch.audio_hint.clone().or(match &decision.audio {
+                    LiveAudio::Copy { codec } => Some(codec.clone()),
+                    LiveAudio::Aac => None,
+                });
+                self.probes.lock().unwrap().insert(ch.id, (Instant::now(), probed.clone()));
+                if let Some(better) = restart_with(&decision, profile, &probed) {
+                    tracing::info!(channel = ch.id, codec = ?probed.video_codec, interlaced = ?probed.interlaced, "restarting the live run: the stream is not what was assumed");
                     let old = run.child.lock().unwrap().take();
                     kill_child(old).await;
                     decision = better;
-                    self.spawn(run, ch, &decision).await?;
-                    self.wait_ready(run, ch).await?;
+                    self.spawn(run, ch, &decision).await.map_err(StartErr::Failed)?;
+                    self.wait_ready(run, ch).await.map_err(StartErr::Failed)?;
                 }
             }
         }
@@ -421,9 +504,20 @@ const READY_SEGMENTS: usize = 1;
 
 /// Given what the first segment revealed about the source, `Some(decision)` when the run must
 /// restart with it, `None` when the current decision still holds.
-fn restart_with(current: &LiveDecision, profile: Option<&ClientProfile>, codec: Option<&str>, height: Option<i32>) -> Option<LiveDecision> {
-    let better = decide_live(profile, codec, height);
+fn restart_with(current: &LiveDecision, profile: Option<&ClientProfile>, src: &LiveSource) -> Option<LiveDecision> {
+    let better = decide_live(profile, src);
     (&better != current).then_some(better)
+}
+
+/// The first video and audio stream of a probe as a source description.
+fn source_from_probe(p: &tachyon_playback::probe::ProbeResult) -> Option<LiveSource> {
+    let v = p.streams.iter().find(|s| s.kind == "video")?;
+    Some(LiveSource {
+        video_codec: Some(v.codec.clone()),
+        height: v.height,
+        interlaced: interlaced_from_field_order(v.field_order.as_deref()),
+        audio_codec: p.streams.iter().find(|s| s.kind == "audio").map(|s| s.codec.clone()),
+    })
 }
 
 async fn tail_log(dir: &std::path::Path) -> String {
@@ -450,17 +544,45 @@ mod tests {
         assert_ne!(profile_sig(Some(&a)), profile_sig(None));
     }
 
+    fn src(v: Option<&str>, h: Option<i32>, interlaced: Option<bool>) -> LiveSource {
+        LiveSource { video_codec: v.map(str::to_string), height: h, interlaced, audio_codec: None }
+    }
+
     #[test]
     fn restart_only_when_the_decision_changes() {
         let p = ClientProfile { video_codecs: vec!["h264".into()], hls: true, max_height: Some(720), ..Default::default() };
-        let current = decide_live(Some(&p), None, None);
+        let current = decide_live(Some(&p), &LiveSource::default());
         assert_eq!(current.method(), "remux");
-        assert!(restart_with(&current, Some(&p), Some("h264"), Some(576)).is_none());
-        assert_eq!(restart_with(&current, Some(&p), Some("h264"), Some(1080)).unwrap().method(), "transcode");
-        assert_eq!(restart_with(&current, Some(&p), Some("hevc"), Some(720)).unwrap().method(), "transcode");
+        assert!(restart_with(&current, Some(&p), &src(Some("h264"), Some(576), Some(false))).is_none());
+        assert_eq!(restart_with(&current, Some(&p), &src(Some("h264"), Some(1080), None)).unwrap().method(), "transcode");
+        assert_eq!(restart_with(&current, Some(&p), &src(Some("hevc"), Some(720), None)).unwrap().method(), "transcode");
+        // interlaced H.264 that was assumed progressive: restart with deinterlacing
+        let d = restart_with(&current, Some(&p), &src(Some("h264"), Some(576), Some(true))).unwrap();
+        assert!(matches!(d.video, LiveVideo::Encode { deinterlace: true, .. }));
         let any = ClientProfile { video_codecs: vec!["h264".into(), "hevc".into()], hls: true, ..Default::default() };
-        let cur = decide_live(Some(&any), None, None);
-        assert_eq!(restart_with(&cur, Some(&any), Some("hevc"), None).unwrap().video, LiveVideo::Copy { hevc: true });
-        assert!(restart_with(&cur, Some(&any), Some("h264"), Some(1080)).is_none());
+        let cur = decide_live(Some(&any), &LiveSource::default());
+        assert_eq!(restart_with(&cur, Some(&any), &src(Some("hevc"), None, None)).unwrap().video, LiveVideo::Copy { hevc: true });
+        assert!(restart_with(&cur, Some(&any), &src(Some("h264"), Some(1080), Some(false))).is_none());
+    }
+
+    #[test]
+    fn probe_becomes_a_source() {
+        let p = tachyon_playback::probe::parse_ffprobe(
+            r#"{"format":{"format_name":"hls"},"streams":[
+                {"index":0,"codec_type":"video","codec_name":"h264","height":1080,"field_order":"tt"},
+                {"index":1,"codec_type":"audio","codec_name":"ac3","channels":6}]}"#,
+        )
+        .unwrap();
+        let s = source_from_probe(&p).unwrap();
+        assert_eq!((s.video_codec.as_deref(), s.height, s.interlaced, s.audio_codec.as_deref()), (Some("h264"), Some(1080), Some(true), Some("ac3")));
+    }
+
+    #[test]
+    fn audio_codecs_split_runs() {
+        let a = ClientProfile { video_codecs: vec!["h264".into()], hls: true, ..Default::default() };
+        let b = ClientProfile { audio_codecs: vec!["aac".into(), "ac3".into()], ..a.clone() };
+        let c = ClientProfile { audio_codecs: vec!["aac".into(), "opus".into()], ..a.clone() };
+        assert_ne!(profile_sig(Some(&a)), profile_sig(Some(&b)));
+        assert_eq!(profile_sig(Some(&a)), profile_sig(Some(&c)));
     }
 }

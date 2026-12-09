@@ -6,7 +6,7 @@ import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
-  RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
+  CanaryResponse, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
 } from './types';
 
 export const POLL_MS = 5000;
@@ -158,6 +158,13 @@ export const useSaveBadges = () => useAct((c: BadgeConfig) => api.put<BadgeConfi
 /** Titles with redundant copies and the space they use (read-only). */
 export const useDuplicates = (offset: number, limit = 25) =>
   useQuery({ queryKey: ['admin', 'duplicates', offset, limit], queryFn: ({ signal }) => api.get<DuplicateReport>('/admin/duplicates', { offset, limit }, signal), staleTime: 30_000, placeholderData: (prev) => prev });
+
+// ---- health canary ----
+
+const canaryKey = (days: number) => ['admin', 'canary', days] as const;
+export const useCanary = (days: number) => useQuery({ queryKey: canaryKey(days), queryFn: ({ signal }) => api.get<CanaryResponse>('/admin/health/canary', { days }, signal), refetchInterval: 30_000, staleTime: 10_000 });
+/** Run the checks now; waits for them (up to a minute). */
+export const useRunCanary = () => useAct(() => api.post<{ ok: boolean }>('/admin/health/canary/run'), [['admin', 'canary'], ak.tasks], (r) => (r.ok ? 'Health check done: all good.' : 'Health check done: something failed.'));
 
 // ---- first-run setup ----
 

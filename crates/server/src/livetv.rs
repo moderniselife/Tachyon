@@ -7,6 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tachyon_catalog::{Catalog, LibraryKind};
 use tachyon_ingest::{FileEvent, Ingester};
+use tachyon_livetv::playout::{ChannelFormat, PickHint, PlayoutBackend, PlayoutConfig, PlayoutManager, SourceMedia, SystemClock};
+use tachyon_livetv::virt::PgSchedule;
 use tachyon_livetv::{Container, LiveConfig, LiveTv, RecordingSink, Settings, TunerConfig};
 use tachyon_playback::PlaybackService;
 use tachyon_source::{SourceConfig, SourceKind};
@@ -39,6 +41,37 @@ pub struct LiveTvSettings {
     /// Where live HLS segments are written; default `<cache_dir>/live`.
     #[serde(default)]
     pub live_dir: Option<PathBuf>,
+    /// Built-in channels: serve them to HDHomeRun clients (Plex DVR, ...) under
+    /// `/hdhr/<channels_hdhr_key>/`. Off by default.
+    #[serde(default)]
+    pub channels_hdhr_enabled: bool,
+    /// The device key in the HDHomeRun URLs (Plex can't send headers, so the URL is the secret).
+    /// Generated and saved when HDHomeRun output is on and none is set.
+    #[serde(default)]
+    pub channels_hdhr_key: Option<String>,
+    /// Picture every built-in channel is normalised to (default 1280x720 at 25 fps).
+    #[serde(default = "default_channels_width")]
+    pub channels_width: u32,
+    #[serde(default = "default_channels_height")]
+    pub channels_height: u32,
+    #[serde(default = "default_channels_fps")]
+    pub channels_fps: u32,
+    /// Copy a programme whose video already matches the channel's picture (else re-encode).
+    #[serde(default = "default_true")]
+    pub channels_copy: bool,
+}
+
+fn default_channels_width() -> u32 {
+    1280
+}
+fn default_channels_height() -> u32 {
+    720
+}
+fn default_channels_fps() -> u32 {
+    25
+}
+fn default_true() -> bool {
+    true
 }
 
 fn default_refresh_hours() -> f64 {
@@ -61,6 +94,12 @@ impl Default for LiveTvSettings {
             dvr_pad_before_secs: default_pad_before(),
             dvr_pad_after_secs: default_pad_after(),
             live_dir: None,
+            channels_hdhr_enabled: false,
+            channels_hdhr_key: None,
+            channels_width: default_channels_width(),
+            channels_height: default_channels_height(),
+            channels_fps: default_channels_fps(),
+            channels_copy: true,
         }
     }
 }
@@ -112,6 +151,72 @@ pub async fn ensure_library(catalog: &Catalog) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What the built-in channels' playout needs from the media server: the best file of a title
+/// (healthy source, a version that can be copied when there is one) and reads through this
+/// server's own `/stream` (read-ahead, index cache) rather than any other server.
+pub struct ChannelsBackend {
+    pub app: Arc<crate::App>,
+    pub playback: Arc<PlaybackService>,
+    pub catalog: Catalog,
+}
+
+#[async_trait]
+impl PlayoutBackend for ChannelsBackend {
+    async fn resolve(&self, title_id: i64, file_id: Option<i64>, hint: PickHint) -> anyhow::Result<SourceMedia> {
+        let mut versions = tachyon_catalog::versions(self.catalog.pool(), &[title_id]).await?.remove(&title_id).unwrap_or_default();
+        anyhow::ensure!(!versions.is_empty(), "title {title_id} has no available file");
+        // live source health rather than the value stored every minute
+        for v in versions.iter_mut() {
+            v.source_down = self.app.source_down(&v.source);
+        }
+        let pinned = file_id.and_then(|f| versions.iter().find(|v| v.file_id == f && !v.source_down));
+        let v = match pinned {
+            Some(v) => v,
+            // among healthy sources a version the channel can copy (H.264 at or below its height) comes first
+            None => tachyon_catalog::pick(&versions, |v| v.vcodec.as_deref() == Some("h264") && v.tier.is_some_and(|t| t as u32 <= hint.height)).expect("not empty"),
+        };
+        anyhow::ensure!(!v.source_down, "every copy of title {title_id} is on a source that is down");
+        let path = v.path.trim_start_matches('/').to_string();
+        // build the open index first so ffprobe and ffmpeg read from the cache
+        if !self.app.cache.contains(&v.source, &path).await {
+            if let Err(e) = self.app.build_index(&v.source, &path, None).await {
+                tracing::debug!(source = %v.source, path, "index before playout failed: {e}");
+            }
+        }
+        Ok(SourceMedia { file_id: v.file_id, input: self.playback.loopback_url(&v.source, &path), source: v.source.clone(), path })
+    }
+
+    async fn warm(&self, media: &SourceMedia, offset_ms: i64) {
+        let Ok(file) = self.app.open(&media.source, &media.path).await else { return };
+        let duration = self.app.cache.get(&media.source, &media.path).await.ok().flatten().and_then(|e| e.meta.duration_ms).filter(|d| *d > 0);
+        let offset = match duration {
+            Some(d) if offset_ms > 0 => (file.size as f64 * (offset_ms as f64 / d as f64)).min(file.size as f64) as u64,
+            _ => 0,
+        };
+        file.warm_from(offset.min(file.size.saturating_sub(1)));
+    }
+}
+
+/// A device key for the HDHomeRun output: the configured one, else a new one saved in the settings.
+pub async fn hdhr_key(s: &LiveTvSettings, catalog: &Catalog) -> Option<String> {
+    if !s.channels_hdhr_enabled {
+        return None;
+    }
+    if let Some(k) = s.channels_hdhr_key.as_deref().map(str::trim).filter(|k| k.len() >= 16) {
+        return Some(k.to_string());
+    }
+    let key = tachyon_livetv::hdhr_out::generate_key();
+    let saved = sqlx::query("INSERT INTO settings (key, value) VALUES ('channels_hdhr_key', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()")
+        .bind(serde_json::json!(key))
+        .execute(catalog.pool())
+        .await;
+    if let Err(e) = saved {
+        tracing::warn!("saving the HDHomeRun device key: {e}");
+    }
+    tracing::info!("HDHomeRun output for the built-in channels is on: the device key was generated and saved as channels_hdhr_key");
+    Some(key)
+}
+
 /// Builds Live TV, syncs the configured tuners and starts its background tasks.
 pub async fn start(
     s: &LiveTvSettings,
@@ -120,12 +225,13 @@ pub async fn start(
     playback: Option<Arc<PlaybackService>>,
     ffmpeg_path: &str,
     cache_dir: &std::path::Path,
+    app: Arc<crate::App>,
 ) -> anyhow::Result<Arc<LiveTv>> {
     if s.recordings_dir.is_some() {
         ensure_library(catalog).await?;
         ingester.refresh_libraries().await?;
     }
-    let live = playback.map(|pb| {
+    let live = playback.clone().map(|pb| {
         let c = pb.config();
         let dir = s.live_dir.clone().unwrap_or_else(|| cache_dir.join("live"));
         // leftovers of a crashed run
@@ -149,6 +255,18 @@ pub async fn start(
     };
     let sink: Option<Arc<dyn RecordingSink>> = s.recordings_dir.is_some().then(|| Arc::new(IngestSink { ingester }) as Arc<dyn RecordingSink>);
     let tv = LiveTv::new(catalog.pool().clone(), settings, live, sink);
+    // The built-in channels: the "Tachyon channels" tuner, played from the schedule.
+    let playout = playback.map(|pb| {
+        let c = pb.config();
+        let dir = s.live_dir.clone().unwrap_or_else(|| cache_dir.join("live")).join("playout");
+        let _ = std::fs::create_dir_all(&dir);
+        let mut cfg = PlayoutConfig::new(c.ffmpeg.clone(), c.ffprobe_path.clone(), dir);
+        cfg.format = ChannelFormat { width: s.channels_width.max(160) & !1, height: s.channels_height.max(90) & !1, fps: s.channels_fps.clamp(10, 60) };
+        cfg.allow_copy = s.channels_copy;
+        let backend = Arc::new(ChannelsBackend { app, playback: pb, catalog: catalog.clone() });
+        PlayoutManager::new(cfg, Arc::new(PgSchedule::new(catalog.pool().clone())), backend, Arc::new(SystemClock))
+    });
+    tv.enable_virtual(Arc::new(PgSchedule::new(catalog.pool().clone())), playout);
     tv.start().await.map_err(|e| anyhow::anyhow!("starting live TV: {e}"))?;
     tracing::info!(tuners = s.tuners.len(), recordings = s.recordings_dir.is_some(), "live TV enabled");
     Ok(Arc::new(tv))

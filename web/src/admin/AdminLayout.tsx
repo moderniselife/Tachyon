@@ -17,6 +17,7 @@ const NAV = [
   { to: '/admin/users', label: 'Users & Invites', icon: <IUsers /> },
   { to: '/admin/playback', label: 'Playback', icon: <ISliders /> },
   { to: '/admin/livetv', label: 'Live TV', icon: <IServer /> },
+  { to: '/admin/health', label: 'Health', icon: <IChart /> },
   { to: '/admin/tasks', label: 'Scheduled Tasks', icon: <IClock /> },
   { to: '/admin/logs', label: 'Logs', icon: <ITerminal /> },
   { to: '/admin/ai', label: 'AI', icon: <ISliders /> },

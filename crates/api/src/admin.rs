@@ -171,6 +171,22 @@ pub trait AdminHooks: Send + Sync + 'static {
     fn restart(&self) -> Result<(), String> {
         Err("restart is not available on this server".into())
     }
+    /// Run the health canary now and store the run (`POST /admin/health/canary/run`).
+    async fn run_canary(&self) -> Result<(), CanaryError> {
+        Err(CanaryError::Unavailable)
+    }
+    /// Whether a canary run is in progress.
+    fn canary_running(&self) -> bool {
+        false
+    }
+}
+
+/// Why a canary run did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CanaryError {
+    Busy,
+    Unavailable,
+    Failed(String),
 }
 
 struct NoAdmin;
@@ -548,6 +564,8 @@ fn defs() -> Vec<Def> {
         d("jellyfin_discovery", "Answer Jellyfin app discovery", "general", Ty::Bool, json!(true), true, "Let Jellyfin apps on your network find this server automatically (UDP 7359)."),
         d("jellyfin_public_url", "Address announced to Jellyfin apps", "general", Ty::String, json!(""), true, "Use this instead of the network address when apps connect through a reverse proxy. Leave empty to announce the local address."),
         d("remote_access_enabled", "Remote access", "remote", Ty::Bool, json!(false), false, "Record that the server is reachable from outside your network."),
+        d("canary_enabled", "Health checks", "health", Ty::Bool, json!(true), false, "Every few minutes play a movie and an episode, tune each live TV tuner and time the main pages, so you find problems before your viewers do. See the Health page."),
+        Def { min: Some(1.0), max: Some(1440.0), ..d("canary_interval_minutes", "Health check every (minutes)", "health", Ty::Int, json!(15), false, "Minutes between health checks. Each one reads a few hundred kilobytes from your sources, so keep it modest.") },
         d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
     ]
 }
@@ -646,6 +664,7 @@ pub fn router() -> Router<ApiState> {
         .route("/about", get(about))
         .merge(crate::collections::admin_router())
         .merge(crate::livetv::admin_router())
+        .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())
         .merge(crate::requests::admin_router())
         .merge(crate::languages::admin_router())
@@ -654,6 +673,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::versions::admin_router())
         .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
+        .merge(crate::canary::admin_router())
 }
 
 /// The public invite routes, mounted at `/auth/invite/:code` by the main router.

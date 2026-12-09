@@ -1,0 +1,44 @@
+{
+  "/api/channels": [
+    {"id": "chan-a", "number": 5, "name": "Classic Comedy", "groupTitle": "Tunarr", "icon": {"path": "http://tunarr/logo/a.png", "width": 0, "duration": 0, "position": "bottom-right"}},
+    {"id": "chan-b", "number": 6, "name": "Old Shape", "icon": {"path": ""}},
+    {"id": "chan-c", "number": 7, "name": "Friends Only"}
+  ],
+  "/api/media-sources": [
+    {"id": "src-own", "name": "Own Server", "type": "plex", "uuid": "own-machine"},
+    {"id": "src-bob", "name": "Bob's Plex", "type": "plex", "uuid": "bob-machine"}
+  ],
+  "/api/channels/chan-a/programming": {
+    "lineup": [
+      {"type": "content", "id": "p1", "durationMs": 1320000},
+      {"type": "content", "id": "p2", "durationMs": 1320000},
+      {"type": "flex", "durationMs": 60000},
+      {"type": "content", "id": "p3", "durationMs": 5700000},
+      {"type": "content", "id": "p4", "durationMs": 1320000},
+      {"type": "content", "id": "p5", "durationMs": 1800000},
+      {"type": "content", "id": "p6", "durationMs": 1320000},
+      {"type": "redirect", "channel": "other-chan"},
+      {"type": "content", "id": "p7", "durationMs": 1320000}
+    ],
+    "programs": {
+      "p1": {"id": "p1", "type": "content", "subtype": "episode", "title": "Ep 1", "showTitle": "Frasier", "seasonNumber": 1, "episodeNumber": 1, "duration": 1320000, "externalSourceType": "plex", "externalSourceName": "Own Server", "externalKey": "pk-Frasier-1"},
+      "p2": {"id": "p2", "type": "content", "subtype": "episode", "title": "Ep 2", "showTitle": "Frasier", "seasonNumber": 1, "episodeNumber": 2, "duration": 1320000, "externalSourceType": "plex", "externalSourceName": "Own Server", "externalKey": "99999"},
+      "p3": {"id": "p3", "type": "content", "subtype": "movie", "title": "Tmdb Movie", "year": 1999, "duration": 5700000, "externalSourceType": "plex", "externalSourceName": "Own Server", "externalKey": "12345", "externalIds": [{"source": "tmdb", "id": "603"}, {"source": "imdb", "id": "tt0133093"}]},
+      "p4": {"id": "p4", "type": "content", "subtype": "episode", "title": "Ep 3", "showTitle": "The Frasier", "seasonNumber": 1, "episodeNumber": 3, "duration": 1320000, "externalSourceType": "plex", "externalSourceName": "Own Server", "externalKey": "88888"},
+      "p5": {"id": "p5", "type": "content", "subtype": "episode", "title": "Pilot", "showTitle": "Bobs Show", "seasonNumber": 1, "episodeNumber": 1, "duration": 1800000, "rating": "TV-14", "externalSourceType": "plex", "externalSourceName": "Bob's Plex", "externalKey": "pk-Frasier-1"},
+      "p6": {"id": "p6", "type": "content", "subtype": "episode", "title": "Gone", "showTitle": "Nowhere Show", "seasonNumber": 2, "episodeNumber": 4, "duration": 1320000, "externalSourceType": "plex", "externalSourceName": "Own Server", "externalKey": "77777"},
+      "p7": {"id": "p7", "type": "content", "subtype": "movie", "title": "Plain Movie", "year": 2001, "duration": 6000000, "externalSourceType": "plex", "externalSourceName": "Own Server", "externalKey": "66666"}
+    }
+  },
+  "/api/channels/chan-b/programming": [
+    {"type": "episode", "title": "Ep 1", "showTitle": "Friends", "season": 1, "episode": 1, "duration": 1320000, "serverKey": "Own Server", "ratingKey": "pk-Friends-1"},
+    {"type": "episode", "title": "Ep 4", "showTitle": "Friends", "season": 1, "episode": 4, "duration": 1320000, "serverKey": "Own Server", "ratingKey": "nope"}
+  ],
+  "/api/channels/chan-c/programming": {
+    "lineup": [ {"type": "content", "id": "f1", "durationMs": 1800000} ],
+    "programs": { "f1": {"id": "f1", "subtype": "episode", "title": "Pilot", "showTitle": "Bobs Show", "seasonNumber": 1, "episodeNumber": 1, "duration": 1800000, "externalSourceType": "plex", "externalSourceName": "Bob's Plex", "externalKey": "4242"} }
+  },
+  "/api/filler-lists": [ {"id": "fl1", "name": "Bumpers"} ],
+  "/api/filler-lists/fl1/programs": [ {"id": "x1", "subtype": "movie", "title": "Plain Movie", "year": 2001, "duration": 6000000}, {"id": "x2", "subtype": "movie", "title": "Unknown Bumper", "duration": 5000} ],
+  "/api/custom-shows": []
+}

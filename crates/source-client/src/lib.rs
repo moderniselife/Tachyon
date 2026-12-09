@@ -369,6 +369,11 @@ impl Source {
         self.learner.lock().unwrap().busy_within(Instant::now(), std::time::Duration::from_secs(600))
     }
 
+    /// Requests this source has sent in the last minute (what the learned budget is measured against).
+    pub fn requests_last_minute(&self) -> u32 {
+        self.learner.lock().unwrap().requests_last_minute(Instant::now())
+    }
+
     /// Counts a request (from here or from a walk) toward the learned budget.
     pub fn note_request(&self) {
         self.learner.lock().unwrap().sent(Instant::now());

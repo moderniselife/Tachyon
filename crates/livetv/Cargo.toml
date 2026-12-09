@@ -15,12 +15,15 @@ tokio.workspace = true
 tracing.workspace = true
 reqwest.workspace = true
 hex.workspace = true
+flate2 = "1"
+sha2.workspace = true
 bytes.workspace = true
 rand = "0.8"
 quick-xml = "0.37"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "chrono", "derive"] }
 tachyon-playback = { path = "../playback" }
+tachyon-channels = { path = "../channels" }
 
 [dev-dependencies]
 tempfile = "3"

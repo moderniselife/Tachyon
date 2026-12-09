@@ -16,10 +16,10 @@ pub struct Store {
 const PROG_COLS: &str = "p.id, p.channel_id, p.start_at, p.stop_at, p.title, p.subtitle, p.description, p.episode_num, p.categories, p.icon, \
     p.is_new, p.is_premiere, r.id AS recording_id, r.state AS recording_state";
 const PROG_FROM: &str = "tv_programmes p LEFT JOIN tv_recordings r ON r.channel_id = p.channel_id AND r.start_at = p.start_at AND r.state <> 'cancelled'";
-const CHANNEL_SQL: &str = "SELECT c.id, c.tuner_id, t.name AS tuner_name, c.number, c.name, c.logo, c.hd, c.group_title, c.enabled, c.stream_url, \
+const CHANNEL_SQL: &str = "SELECT c.id, c.tuner_id, t.name AS tuner_name, c.number, c.name, c.logo, c.hd, c.group_title, c.enabled, c.stream_url, c.drm, c.video_codec, c.audio_codec, \
     (f.channel_id IS NOT NULL) AS favourite FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id \
     LEFT JOIN tv_favorites f ON f.channel_id = c.id AND f.profile_id = $1";
-const TUNER_SQL: &str = "SELECT t.id, t.name, t.kind, t.url, t.xmltv_url, t.tuner_count, t.enabled, t.origin, t.last_refresh_at, t.last_error, \
+const TUNER_SQL: &str = "SELECT t.id, t.name, t.kind, t.url, t.xmltv_url, t.tuner_count, t.device_transcode, t.source_dir, t.enabled, t.origin, t.last_refresh_at, t.last_error, \
     (SELECT count(*) FROM tv_channels c WHERE c.tuner_id = t.id) AS channel_count, \
     (SELECT count(*) FROM tv_programmes p JOIN tv_channels c ON c.id = p.channel_id WHERE c.tuner_id = t.id AND p.stop_at > now()) AS programme_count \
     FROM tv_tuners t";
@@ -34,6 +34,15 @@ pub struct NewChannel {
     pub group_title: Option<String>,
     pub guide_id: Option<String>,
     pub sort_order: i32,
+}
+
+/// What a lineup says about a channel's stream.
+#[derive(Debug, Clone, Default)]
+pub struct ChannelHint {
+    pub key: String,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub drm: bool,
 }
 
 pub struct NewRecording {
@@ -86,8 +95,9 @@ impl Store {
     pub async fn upsert_config_tuner(&self, c: &TunerConfig) -> Result<i64> {
         let count = c.tuner_count.unwrap_or(default_count(c.kind)).max(1);
         sqlx::query_scalar(
-            "INSERT INTO tv_tuners (name, kind, url, xmltv_url, tuner_count, tuner_count_set, origin) VALUES ($1,$2,$3,$4,$5,$6,'config')
+            "INSERT INTO tv_tuners (name, kind, url, xmltv_url, tuner_count, tuner_count_set, origin, device_transcode) VALUES ($1,$2,$3,$4,$5,$6,'config',$7)
              ON CONFLICT (name) DO UPDATE SET kind = EXCLUDED.kind, url = EXCLUDED.url, xmltv_url = EXCLUDED.xmltv_url, origin = 'config',
+               device_transcode = EXCLUDED.device_transcode,
                tuner_count_set = EXCLUDED.tuner_count_set,
                tuner_count = CASE WHEN EXCLUDED.tuner_count_set THEN EXCLUDED.tuner_count ELSE tv_tuners.tuner_count END
              RETURNING id",
@@ -98,13 +108,14 @@ impl Store {
         .bind(&c.xmltv_url)
         .bind(count)
         .bind(c.tuner_count.is_some())
+        .bind(&c.device_transcode)
         .fetch_one(&self.pool)
         .await
     }
 
     pub async fn create_tuner(&self, c: &TunerConfig) -> Result<i64> {
         sqlx::query_scalar(
-            "INSERT INTO tv_tuners (name, kind, url, xmltv_url, tuner_count, tuner_count_set, origin) VALUES ($1,$2,$3,$4,$5,$6,'admin') RETURNING id",
+            "INSERT INTO tv_tuners (name, kind, url, xmltv_url, tuner_count, tuner_count_set, origin, device_transcode) VALUES ($1,$2,$3,$4,$5,$6,'admin',$7) RETURNING id",
         )
         .bind(&c.name)
         .bind(c.kind.as_str())
@@ -112,6 +123,7 @@ impl Store {
         .bind(&c.xmltv_url)
         .bind(c.tuner_count.unwrap_or(default_count(c.kind)).max(1))
         .bind(c.tuner_count.is_some())
+        .bind(&c.device_transcode)
         .fetch_one(&self.pool)
         .await
     }
@@ -140,8 +152,36 @@ impl Store {
         Ok(r.rows_affected() > 0)
     }
 
+    /// Sets (or clears, with None) a tuner's device-side transcode profile.
+    pub async fn set_tuner_transcode(&self, id: i64, profile: Option<&str>) -> Result<bool> {
+        Ok(sqlx::query("UPDATE tv_tuners SET device_transcode = $2 WHERE id = $1").bind(id).bind(profile).execute(&self.pool).await?.rows_affected() > 0)
+    }
+
+    pub async fn set_tuner_source_dir(&self, id: i64, dir: Option<&str>) -> Result<bool> {
+        Ok(sqlx::query("UPDATE tv_tuners SET source_dir = $2 WHERE id = $1").bind(id).bind(dir).execute(&self.pool).await?.rows_affected() > 0)
+    }
+
     pub async fn delete_tuner(&self, id: i64) -> Result<bool> {
         Ok(sqlx::query("DELETE FROM tv_tuners WHERE id = $1").bind(id).execute(&self.pool).await?.rows_affected() > 0)
+    }
+
+    /// The built-in tuner of the virtual channels: created once, enabled/disabled by the admin.
+    pub async fn ensure_virtual_tuner(&self, name: &str, count: i32) -> Result<i64> {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO tv_tuners (name, kind, url, tuner_count, tuner_count_set, origin) VALUES ($1, 'virtual', 'tachyon://channels', $2, TRUE, 'builtin')
+             ON CONFLICT (name) DO UPDATE SET kind = 'virtual', url = 'tachyon://channels', tuner_count = EXCLUDED.tuner_count, tuner_count_set = TRUE, origin = 'builtin'
+             RETURNING id",
+        )
+        .bind(name)
+        .bind(count)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
+    /// Removes every channel of a tuner (a lineup that became empty).
+    pub async fn clear_lineup(&self, tuner: i64) -> Result<u64> {
+        Ok(sqlx::query("DELETE FROM tv_channels WHERE tuner_id = $1").bind(tuner).execute(&self.pool).await?.rows_affected())
     }
 
     /// Config tuners no longer in the config file are removed.
@@ -198,6 +238,30 @@ impl Store {
         }
         tx.commit().await?;
         Ok(out)
+    }
+
+    /// Stores what a lineup says about each channel's streams, by source key. Channels of other
+    /// kinds of tuners are never passed here, so a refresh of an M3U tuner leaves the columns null.
+    pub async fn set_channel_hints(&self, tuner: i64, hints: &[ChannelHint]) -> Result<()> {
+        if hints.is_empty() {
+            return Ok(());
+        }
+        let keys: Vec<&str> = hints.iter().map(|h| h.key.as_str()).collect();
+        let video: Vec<Option<&str>> = hints.iter().map(|h| h.video_codec.as_deref()).collect();
+        let audio: Vec<Option<&str>> = hints.iter().map(|h| h.audio_codec.as_deref()).collect();
+        let drm: Vec<bool> = hints.iter().map(|h| h.drm).collect();
+        sqlx::query(
+            "UPDATE tv_channels c SET video_codec = u.v, audio_codec = u.a, drm = u.d
+             FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bool[]) AS u(k, v, a, d) WHERE c.tuner_id = $1 AND c.source_key = u.k",
+        )
+        .bind(tuner)
+        .bind(&keys)
+        .bind(&video)
+        .bind(&audio)
+        .bind(&drm)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn channels(&self, profile: i64, only_enabled: bool) -> Result<Vec<Channel>> {
@@ -527,6 +591,7 @@ pub fn default_count(kind: TunerKind) -> i32 {
     match kind {
         TunerKind::Hdhomerun => 2,
         TunerKind::M3u => 4,
+        TunerKind::Virtual => 16,
     }
 }
 

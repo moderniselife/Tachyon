@@ -174,7 +174,7 @@ pub struct UserRow {
 
 pub async fn users(pool: &PgPool) -> Result<Vec<UserRow>, ApiError> {
     let users: Vec<(i64, String, Value, DateTime<Utc>)> =
-        sqlx::query_as("SELECT id, name, permissions, created_at FROM users ORDER BY id").fetch_all(pool).await?;
+        sqlx::query_as("SELECT id, name, permissions, created_at FROM users WHERE left(name, 2) <> '__' ORDER BY id").fetch_all(pool).await?;
     let profiles: Vec<(i64, i64, String)> = sqlx::query_as("SELECT id, user_id, name FROM profiles ORDER BY id").fetch_all(pool).await?;
     let last: Vec<(i64, DateTime<Utc>)> =
         sqlx::query_as("SELECT user_id, max(started_at) FROM play_history WHERE user_id IS NOT NULL GROUP BY 1").fetch_all(pool).await?;

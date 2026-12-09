@@ -1,5 +1,6 @@
 // Mock of people pages and the deeper TMDB metadata on title pages (cast, trailers, keywords, ratings, more like this).
 import * as db from './data';
+import { MARKETING } from './marketing';
 import type { Credit, FilmographyItem, MissingFilm, PersonDetail, TitleDetail } from '../api/types';
 
 type Reply = { status: number; body?: unknown };
@@ -33,6 +34,20 @@ const toCredit = (p: Person, character: string | null, job: string | null): Cred
 
 /** Extra fields of a title detail. */
 export function extrasFor(def: db.Def): Partial<TitleDetail> {
+  if (MARKETING) {
+    const person = (name: string, character: string | null, job: string | null): Credit => ({ personId: null, name, photo: null, character, job });
+    const credits: Record<string, { cast: Credit[]; crew: Credit[] }> = {
+      sintel: { cast: [person('Halina Reijn', 'Sintel', null), person('Thom Hoffman', 'Shaman', null)], crew: [person('Colin Levy', null, 'Director')] },
+      'tears-of-steel': { cast: [person('Derek de Lint', null, null), person('Sergio Hasselbaink', null, null), person('Vanja Rukavina', null, null)], crew: [person('Ian Hubert', null, 'Director')] },
+    };
+    return {
+      cast: credits[def.id]?.cast ?? [],
+      crew: credits[def.id]?.crew ?? [],
+      keywords: def.genres.map((g) => g.toLowerCase()).concat('open movie').slice(0, 6),
+      trailers: [],
+      moreLikeThis: db.allDefs().filter((x) => x.id !== def.id && x.kind === def.kind).slice(0, 8).map(db.cardOf),
+    };
+  }
   const cast = PEOPLE.filter((p) => p.titles.includes(def.id)).map((p) => toCredit(p, 'Lead role', null));
   const crew = PEOPLE.filter((p) => p.directed?.includes(def.id)).map((p) => toCredit(p, null, def.kind === 'show' ? 'Creator' : 'Director'));
   const more = db.allDefs().filter((x) => x.id !== def.id && x.kind === def.kind && x.genres.some((g) => def.genres.includes(g))).slice(0, 8).map(db.cardOf);

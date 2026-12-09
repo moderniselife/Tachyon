@@ -229,7 +229,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
         async move {
             match spa {
                 Some(spa) if is_web_page(&req) => match spa.oneshot(Request::builder().uri("/index.html").body(axum::body::Body::empty()).unwrap()).await {
-                    Ok(res) => res.into_response(),
+                    Ok(res) => web_cache_headers("/index.html", res.into_response()),
                     Err(never) => match never {},
                 },
                 _ => next.run(req).await,
@@ -245,15 +245,32 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             if tachyon_jellyfin_server::is_jellyfin_path(req.uri().path()) && !(spa.is_some() && is_web_page(&req)) {
                 return tachyon_jellyfin_server::error::JfError::not_found("no such route").into_response();
             }
+            let path = req.uri().path().to_owned();
             match spa {
                 Some(spa) => match spa.oneshot(req).await {
-                    Ok(res) => res.into_response(),
+                    Ok(res) => web_cache_headers(&path, res.into_response()),
                     Err(never) => match never {},
                 },
                 None => StatusCode::NOT_FOUND.into_response(),
             }
         }
     })
+}
+
+/// Caching for the web app: the HTML page must be checked every time (a deploy changes which
+/// bundle it loads, and a browser's guessed freshness kept people on an old app for hours), while
+/// the hashed files under /assets never change and can be kept for good.
+fn web_cache_headers(path: &str, mut res: Response) -> Response {
+    let html = res.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let value = if html {
+        "no-cache"
+    } else if path.starts_with("/assets/") && res.status().is_success() {
+        "public, max-age=31536000, immutable"
+    } else {
+        return res;
+    };
+    res.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static(value));
+    res
 }
 
 /// A browser navigation (GET for HTML) to one of the web app's pages whose path Jellyfin also uses.

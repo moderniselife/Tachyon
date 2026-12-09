@@ -40,5 +40,6 @@ tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
 tachyon-ai = { path = "../ai" }
 reqwest.workspace = true
+rand = "0.8"
 percent-encoding.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

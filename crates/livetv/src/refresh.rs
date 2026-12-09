@@ -7,10 +7,10 @@ use chrono::Utc;
 use serde::Serialize;
 
 use crate::hdhr::{parse_discover, parse_lineup};
-use crate::m3u::parse_m3u;
+use crate::m3u::{parse_m3u, playlist_guide_url};
 use crate::matching::{match_channels, LineupChannel};
 use crate::model::{number_sort, Tuner};
-use crate::store::NewChannel;
+use crate::store::{ChannelHint, NewChannel};
 use crate::xmltv::{fill_missing_stops, parse_xmltv, Item, XmltvChannel, XmltvProgramme};
 use crate::Core;
 
@@ -34,6 +34,10 @@ pub struct Line {
     pub url: String,
     pub hd: bool,
     pub group: Option<String>,
+    /// From a real tuner's lineup (`VideoCodec`, `AudioCodec`, `DRM`).
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub drm: bool,
 }
 
 /// A parsed guide: channel definitions, every channel id seen, programmes per XMLTV id.
@@ -69,6 +73,24 @@ pub fn parse_guide(bytes: &[u8], keep_from: chrono::DateTime<Utc>, keep_to: chro
     Ok(g)
 }
 
+/// Drops channels listed twice with the same key and stream (a playlist that repeats a channel
+/// per region). Only within one tuner: other tuners keep their own copies.
+fn dedupe_exact(lines: &mut Vec<Line>) {
+    let mut seen = HashSet::new();
+    lines.retain(|l| seen.insert((l.key.clone(), l.url.clone())));
+}
+
+/// Gunzips a guide when it is gzip (by magic bytes), capped at 1 GiB.
+pub fn maybe_gunzip(bytes: bytes::Bytes) -> anyhow::Result<bytes::Bytes> {
+    use std::io::Read;
+    if bytes.len() < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b {
+        return Ok(bytes);
+    }
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(&bytes[..]).take(1 << 30).read_to_end(&mut out).map_err(|e| anyhow::anyhow!("the guide is not valid gzip: {e}"))?;
+    Ok(out.into())
+}
+
 /// Gives every channel a key that is unique within the tuner.
 fn unique_keys(lines: &mut [Line]) {
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -89,7 +111,7 @@ impl Core {
     }
 
     /// The lineup and, for HDHomeRun, the tuner count.
-    async fn fetch_lineup(&self, t: &Tuner) -> anyhow::Result<(Vec<Line>, Option<i32>)> {
+    async fn fetch_lineup(&self, t: &Tuner) -> anyhow::Result<(Vec<Line>, Option<i32>, Option<String>)> {
         let base = t.url.trim_end_matches('/');
         match t.kind.as_str() {
             "hdhomerun" => {
@@ -100,8 +122,19 @@ impl Core {
                         None
                     }
                 };
-                let body = self.get_bytes(&format!("{base}/lineup.json")).await?;
-                let entries = parse_lineup(&String::from_utf8_lossy(&body), base)?;
+                // `show=found` lists everything the device found, copy-protected channels included
+                // (flagged `DRM`); software emulators ignore the query.
+                let found = match self.get_bytes(&format!("{base}/lineup.json?show=found")).await {
+                    Ok(b) => parse_lineup(&String::from_utf8_lossy(&b), base).ok().filter(|l| !l.is_empty()),
+                    Err(_) => None,
+                };
+                let entries = match found {
+                    Some(e) => e,
+                    None => {
+                        let body = self.get_bytes(&format!("{base}/lineup.json")).await?;
+                        parse_lineup(&String::from_utf8_lossy(&body), base)?
+                    }
+                };
                 let mut lines: Vec<Line> = entries
                     .into_iter()
                     .map(|e| Line {
@@ -111,15 +144,20 @@ impl Core {
                         logo: e.logo,
                         url: e.url,
                         hd: e.hd,
-                        group: None,
+                        group: e.favorite.then(|| "Favorites".to_string()),
+                        video_codec: e.video_codec,
+                        audio_codec: e.audio_codec,
+                        drm: e.drm,
                     })
                     .collect();
                 unique_keys(&mut lines);
-                Ok((lines, count))
+                Ok((lines, count, None))
             }
             _ => {
                 let body = self.get_bytes(&t.url).await?;
-                let entries = parse_m3u(&String::from_utf8_lossy(&body));
+                let text = String::from_utf8_lossy(&body);
+                let guide_hint = playlist_guide_url(&text);
+                let entries = parse_m3u(&text);
                 let mut lines: Vec<Line> = entries
                     .into_iter()
                     .enumerate()
@@ -133,17 +171,22 @@ impl Core {
                             logo: e.logo,
                             url: e.url,
                             group: e.group,
+                            video_codec: None,
+                            audio_codec: None,
+                            drm: false,
                         }
                     })
                     .collect();
+                dedupe_exact(&mut lines);
                 unique_keys(&mut lines);
-                Ok((lines, None))
+                Ok((lines, None, guide_hint))
             }
         }
     }
 
     async fn fetch_guide(&self, url: &str) -> anyhow::Result<ParsedGuide> {
         let bytes = self.get_bytes(url).await?;
+        let bytes = tokio::task::spawn_blocking(move || maybe_gunzip(bytes)).await??;
         let now = Utc::now();
         let (from, to) = (now - chrono::Duration::hours(6), now + chrono::Duration::days(15));
         tokio::task::spawn_blocking(move || parse_guide(&bytes, from, to)).await?
@@ -156,7 +199,15 @@ impl Core {
             return RefreshReport { error: Some("no such tuner".into()), ..Default::default() };
         };
         let mut report = RefreshReport { tuner: t.name.clone(), ..Default::default() };
-        let res = self.refresh_inner(&t, &mut report).await;
+        let res = if t.kind == crate::virt::TUNER_KIND {
+            self.sync_virtual(t.id).await.map(|(c, p)| {
+                report.channels = c;
+                report.programmes = p;
+                None
+            })
+        } else {
+            self.refresh_inner(&t, &mut report).await
+        };
         let error = match res {
             Ok(guide_error) => guide_error,
             Err(e) => Some(e.to_string()),
@@ -174,12 +225,12 @@ impl Core {
 
     /// Ok(Some(msg)): the lineup was stored but the guide could not be.
     async fn refresh_inner(&self, t: &Tuner, report: &mut RefreshReport) -> anyhow::Result<Option<String>> {
-        let (lines, count) = self.fetch_lineup(t).await?;
+        let (lines, count, guide_hint) = self.fetch_lineup(t).await?;
         anyhow::ensure!(!lines.is_empty(), "the lineup is empty");
         if let Some(c) = count {
             self.discovered.lock().unwrap().insert(t.id, c);
         }
-        let xmltv = t.xmltv_url.clone().filter(|u| !u.trim().is_empty()).or_else(|| (t.kind == "hdhomerun").then(|| format!("{}/epg.xml", t.url.trim_end_matches('/'))));
+        let xmltv = t.xmltv_url.clone().filter(|u| !u.trim().is_empty()).or(guide_hint).or_else(|| (t.kind == "hdhomerun").then(|| format!("{}/epg.xml", t.url.trim_end_matches('/'))));
         let (guide, guide_error) = match xmltv {
             Some(u) => match self.fetch_guide(&u).await {
                 Ok(g) => (Some(g), None),
@@ -205,6 +256,12 @@ impl Core {
             })
             .collect();
         let ids = self.store.replace_lineup(t.id, &new).await?;
+        if t.kind == "hdhomerun" {
+            let hints: Vec<ChannelHint> = lines.iter().map(|l| ChannelHint { key: l.key.clone(), video_codec: l.video_codec.clone(), audio_codec: l.audio_codec.clone(), drm: l.drm }).collect();
+            if let Err(e) = self.store.set_channel_hints(t.id, &hints).await {
+                tracing::warn!(tuner = %t.name, "storing the lineup's codec hints: {e}");
+            }
+        }
         report.channels = ids.len();
         report.matched = matched.len();
         if let Some(g) = &guide {
@@ -268,9 +325,27 @@ mod tests {
 
     #[test]
     fn duplicate_keys_become_unique() {
-        let mk = |k: &str| Line { key: k.into(), number: "1".into(), name: "n".into(), logo: None, url: "u".into(), hd: false, group: None };
+        let mk = |k: &str| Line { key: k.into(), number: "1".into(), name: "n".into(), logo: None, url: "u".into(), hd: false, group: None, video_codec: None, audio_codec: None, drm: false };
         let mut v = vec![mk("x"), mk("x"), mk("y"), mk("x")];
         unique_keys(&mut v);
         assert_eq!(v.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["x", "x#2", "y", "x#3"]);
+    }
+
+    #[test]
+    fn gzip_guides_are_unpacked_and_plain_ones_pass() {
+        use std::io::Write;
+        let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        e.write_all(b"<tv></tv>").unwrap();
+        let gz = bytes::Bytes::from(e.finish().unwrap());
+        assert_eq!(&maybe_gunzip(gz).unwrap()[..], b"<tv></tv>");
+        assert_eq!(&maybe_gunzip(bytes::Bytes::from_static(b"<tv/>")).unwrap()[..], b"<tv/>");
+    }
+
+    #[test]
+    fn repeated_channels_are_dropped_within_a_tuner() {
+        let mk = |k: &str, u: &str| Line { key: k.into(), number: "1".into(), name: "n".into(), logo: None, url: u.into(), hd: false, group: None, video_codec: None, audio_codec: None, drm: false };
+        let mut v = vec![mk("a", "u1"), mk("a", "u1"), mk("a", "u2"), mk("b", "u1")];
+        dedupe_exact(&mut v);
+        assert_eq!(v.len(), 3);
     }
 }

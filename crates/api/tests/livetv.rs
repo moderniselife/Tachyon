@@ -471,3 +471,72 @@ async fn records_a_programme_and_hands_it_to_the_catalog_sink() {
     assert!(!t.rec_dir.path().join("Test Show").exists(), "empty folder removed");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn networks_are_derived_overridden_and_listed() {
+    let t = t!(false, false);
+    let base = fake_tuner().await;
+    let m3u_app = Router::new().route(
+        "/p.m3u",
+        get(|| async {
+            "#EXTM3U\n#EXTINF:-1 tvg-id=\"one.au\" tvg-chno=\"72\",7two\nhttp://127.0.0.1:1/a\n#EXTINF:-1 tvg-id=\"two.au\" tvg-chno=\"9\",Channel 9 (Newcastle)\nhttp://127.0.0.1:1/b\n\
+             #EXTINF:-1 tvg-chno=\"90\",9Gem\nhttp://127.0.0.1:1/c\n#EXTINF:-1 tvg-chno=\"22\" group-title=\"News\",ABC News\nhttp://127.0.0.1:1/d\n#EXTINF:-1 tvg-chno=\"500\" group-title=\"Movies\",Some Movie Channel\nhttp://127.0.0.1:1/e\n"
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let m3u = format!("http://{}/p.m3u", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, m3u_app).await.unwrap() });
+    let v = t.ok("POST", "/admin/livetv/tuners", Some(json!({"name": "Antenna", "kind": "m3u", "url": m3u, "xmltvUrl": format!("{base}/epg.xml")}))).await;
+    t.ok("POST", &format!("/admin/livetv/tuners/{}/refresh?wait=true", v["id"].as_str().unwrap()), None).await;
+
+    // every channel says which network it is in
+    let ch = t.ok("GET", "/livetv/channels?nowNext=true", None).await;
+    let nets: Vec<(&str, &str)> = ch["items"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap(), c["network"]["id"].as_str().unwrap())).collect();
+    assert!(nets.contains(&("7two", "seven")) && nets.contains(&("Channel 9 (Newcastle)", "nine")) && nets.contains(&("9Gem", "nine")) && nets.contains(&("ABC News", "abc")) && nets.contains(&("Some Movie Channel", "movies")), "{nets:?}");
+
+    // the list: Australian networks first in their usual order, then the others
+    let list = t.ok("GET", "/livetv/networks", None).await;
+    let items = list["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["seven", "nine", "abc", "movies"]);
+    assert_eq!(items[0]["name"], "Seven");
+    assert_eq!(items[0]["colour"], "#d80018");
+    assert_eq!((items[0]["channelCount"].clone(), items[0]["onNowCount"].clone()), (json!(1), json!(1)));
+    assert_eq!((items[1]["channelCount"].clone(), items[1]["onNowCount"].clone()), (json!(2), json!(1)), "9Gem has no guide");
+    assert!(items[3]["colour"].is_null(), "no logo, no colour: the client uses its accent");
+    assert!(items[0]["thumbs"].is_array());
+
+    // one network with its channels and what is on
+    let nine = t.ok("GET", "/livetv/networks/nine", None).await;
+    assert_eq!(nine["name"], "Nine");
+    let chans = nine["channels"].as_array().unwrap();
+    assert_eq!(chans.len(), 2);
+    let newcastle = chans.iter().find(|c| c["name"] == "Channel 9 (Newcastle)").unwrap();
+    assert_eq!(newcastle["now"]["title"], "Other");
+    assert_eq!(newcastle["next"]["title"], "Two Show");
+    assert_eq!(newcastle["network"]["id"], "nine");
+    assert_eq!(t.call("GET", "/livetv/networks/nope", None).await.0, StatusCode::NOT_FOUND);
+
+    // an admin moves a channel, then puts it back
+    let gem = chans.iter().find(|c| c["name"] == "9Gem").unwrap()["id"].as_str().unwrap().to_string();
+    let moved = t.ok("PATCH", &format!("/admin/livetv/channels/{gem}"), Some(json!({"network": "Seven"}))).await;
+    assert_eq!(moved["network"]["id"], "seven");
+    assert_eq!(t.ok("GET", "/livetv/networks/seven", None).await["channelCount"], 2);
+    assert_eq!(t.ok("GET", "/livetv/networks/nine", None).await["channelCount"], 1);
+    let made = t.ok("PATCH", &format!("/admin/livetv/channels/{gem}"), Some(json!({"network": "Gem Club"}))).await;
+    assert_eq!((made["network"]["id"].as_str(), made["network"]["name"].as_str()), (Some("gem-club"), Some("Gem Club")));
+    let back = t.ok("PATCH", &format!("/admin/livetv/channels/{gem}"), Some(json!({"network": null}))).await;
+    assert_eq!(back["network"]["id"], "nine");
+    assert_eq!(t.call("PATCH", "/admin/livetv/channels/999999", Some(json!({"network": "Seven"}))).await.0, StatusCode::NOT_FOUND);
+
+    // rename and recolour; null puts the default back
+    let n = t.ok("PATCH", "/admin/livetv/networks/seven", Some(json!({"name": "Channel Seven", "colour": "#010203"}))).await;
+    assert_eq!((n["name"].as_str(), n["colour"].as_str()), (Some("Channel Seven"), Some("#010203")));
+    assert_eq!(t.ok("GET", "/livetv/channels", None).await["items"].as_array().unwrap().iter().find(|c| c["name"] == "7two").unwrap()["network"]["colour"], "#010203");
+    let n = t.ok("PATCH", "/admin/livetv/networks/seven", Some(json!({"name": null, "colour": null}))).await;
+    assert_eq!((n["name"].as_str(), n["colour"].as_str()), (Some("Seven"), Some("#d80018")));
+    assert_eq!(t.call("PATCH", "/admin/livetv/networks/seven", Some(json!({"colour": "red"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.call("PATCH", "/admin/livetv/networks/nope", Some(json!({"name": "x"}))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.ok("GET", "/admin/livetv/networks", None).await["items"].as_array().unwrap().len(), 4);
+    t.finish().await;
+}

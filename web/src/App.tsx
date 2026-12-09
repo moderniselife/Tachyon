@@ -9,6 +9,7 @@ import Home from './pages/Home';
 import Library from './pages/Library';
 import LivePlayer from './pages/LivePlayer';
 import LiveTv from './pages/LiveTv';
+import LiveNetwork from './pages/LiveNetwork';
 import Login from './pages/Login';
 import Player from './pages/Player';
 import Playlist from './pages/Playlist';
@@ -70,6 +71,7 @@ export default function App() {
           <Route path="settings" element={<Settings />} />
           <Route path="play/:id" element={<Player />} />
           <Route path="live" element={<LiveTv />} />
+          <Route path="live/network/:id" element={<LiveNetwork />} />
           <Route path="live/:id" element={<LivePlayer />} />
           <Route path="recordings" element={<Recordings />} />
         </Route>

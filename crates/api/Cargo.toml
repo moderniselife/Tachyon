@@ -31,17 +31,18 @@ tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }
 tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
+tachyon-channels = { path = "../channels" }
 tachyon-media = { path = "../media" }
 tachyon-source = { path = "../source-client" }
 tokio-util = { version = "0.7", features = ["io"] }
 tachyon-ai = { path = "../ai" }
 bytes.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
 tachyon-ingest = { path = "../ingest" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 async-trait.workspace = true

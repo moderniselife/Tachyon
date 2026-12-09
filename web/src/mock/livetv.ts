@@ -1,10 +1,41 @@
 /** Mock Live TV: 36 channels with four days of programmes (thousands of cells) and a few recordings. */
 import type { Channel, Programme, Recording, RecordingState, Rule } from '../api/livetv';
+import { MARKETING, FILMS, artUrls } from './marketing';
 
 const HOUR = 3600_000;
 const MIN = 60_000;
 
-const NAMES = ['10', '10 Bold', '10 Peach', '10 Shake', '9', '9Gem', '9Go!', '9Life', '9Rush', '7', '7two', '7mate', '7flix', 'ABC', 'ABC Kids', 'ABC Me', 'ABC News', 'SBS', 'SBS Viceland', 'SBS Food', 'NITV', 'Tunarr Sitcoms', 'Tunarr Movies', 'Tunarr Cartoons', 'Tunarr 80s', 'Tunarr Mystery', 'Tunarr Sci-Fi', 'Tunarr Docs', 'Tunarr Kids', 'Tunarr Music', 'Tunarr Crime', 'Tunarr Westerns', 'Tunarr Anime', 'Tunarr Sport', 'Tunarr Weather', 'Tunarr Classics'];
+// Marketing set: made-up networks and channels, with the open movies airing among made-up programmes.
+const MKT_NAMES = ['Beacon', 'Beacon 2', 'Beacon Kids', 'Beacon Cine', 'Kestrel One', 'Kestrel Two', 'Kestrel Docs', 'Kestrel Sport', 'Meridian', 'Meridian 2', 'Meridian Life', 'Meridian News', 'Harbour', 'Harbour Gold', 'Harbour Kids', 'Open Movies', 'Short Films', 'Animation Station', 'Late Cinema'];
+const MKT_OWN = 15; // channels from this index on are scheduled channels (the second "tuner")
+interface MktShow { title: string; cat: string; blurb: string; art?: string }
+const MKT_SHOWS: MktShow[] = [
+  { title: 'Evening Bulletin', cat: 'News', blurb: 'The day\u2019s news, weather and sport.' },
+  { title: 'Morning Light', cat: 'Lifestyle', blurb: 'Breakfast television with news, recipes and a walk through the garden.', art: 'spring' },
+  { title: 'The Weekend Quiz', cat: 'Entertainment', blurb: 'Two teams, one buzzer and a great many trick questions.' },
+  { title: 'Harbour Lights', cat: 'Drama', blurb: 'Life in a fishing town that is quieter than it looks.', art: 'cosmos-laundromat' },
+  { title: 'Match of the Week', cat: 'Sport', blurb: 'Highlights and talking points from the weekend\u2019s games.' },
+  { title: 'Wild Coastlines', cat: 'Documentary', blurb: 'A season on a stretch of coast, told through the animals that live there.', art: 'spring' },
+  { title: 'Kitchen Table', cat: 'Lifestyle', blurb: 'Home cooks, one recipe each, and a very long table.' },
+  { title: 'The Late Review', cat: 'Talk', blurb: 'Critics argue about the week\u2019s films, books and television.' },
+  { title: 'Tiny Explorers', cat: 'Kids', blurb: 'Small adventures for small people, with a llama.', art: 'caminandes-llamigos' },
+  { title: 'Cartoon Corner', cat: 'Kids', blurb: 'A mixed bag of animated shorts.', art: 'big-buck-bunny' },
+  { title: 'Inspector Hale', cat: 'Drama', blurb: 'A tired detective, a small town and a case that will not stay closed.', art: 'elephants-dream' },
+  { title: 'Night Owls', cat: 'Comedy', blurb: 'Sketches and stand-up for people who are still awake.', art: 'sprite-fright' },
+];
+const MKT_FILM_SHOWS: MktShow[] = FILMS.map((f) => ({ title: f.title, cat: 'Movie', blurb: f.overview, art: f.slug }));
+const MKT_BY = (titles: string[]) => MKT_SHOWS.filter((x) => titles.includes(x.title));
+function mktPool(name: string): MktShow[] {
+  if (/Cine|Films|Movies|Short/.test(name)) return MKT_FILM_SHOWS;
+  if (name === 'Animation Station') return MKT_FILM_SHOWS.filter((x) => /Animation/.test(FILMS.find((f) => f.title === x.title)!.genres.join()));
+  if (/Kids/.test(name)) return MKT_BY(['Tiny Explorers', 'Cartoon Corner']);
+  if (/Docs/.test(name)) return MKT_BY(['Wild Coastlines', 'Kitchen Table']);
+  if (/News/.test(name)) return MKT_BY(['Evening Bulletin', 'The Late Review']);
+  if (/Sport/.test(name)) return MKT_BY(['Match of the Week', 'Evening Bulletin']);
+  return [...MKT_SHOWS.filter((x) => x.cat !== 'Kids'), ...MKT_FILM_SHOWS.slice(0, 3)];
+}
+
+const NAMES = MARKETING ? MKT_NAMES : ['10', '10 Bold', '10 Peach', '10 Shake', '9', '9Gem', '9Go!', '9Life', '9Rush', '7', '7two', '7mate', '7flix', 'ABC', 'ABC Kids', 'ABC Me', 'ABC News', 'SBS', 'SBS Viceland', 'SBS Food', 'NITV', 'Tunarr Sitcoms', 'Tunarr Movies', 'Tunarr Cartoons', 'Tunarr 80s', 'Tunarr Mystery', 'Tunarr Sci-Fi', 'Tunarr Docs', 'Tunarr Kids', 'Tunarr Music', 'Tunarr Crime', 'Tunarr Westerns', 'Tunarr Anime', 'Tunarr Sport', 'Tunarr Weather', 'Tunarr Classics'];
 const SHOWS = ['Neighbours', 'The Chase', 'Home and Away', 'Seinfeld', 'Bluey', 'Gardening Australia', 'Evening News', 'MasterChef', 'Cricket: Test Match', 'Doctor Who', 'Columbo', 'Taskmaster', 'Planet Earth', 'Judge Judy', 'The Simpsons', 'Star Trek', 'Four Corners', 'Midsomer Murders', 'Grand Designs', 'QI'];
 const SUBS = ['The Reckoning', 'Pilot', 'Second Thoughts', 'A Quiet Night', 'Homecoming', 'The Long Road', 'Off the Grid', 'Final Hour'];
 
@@ -16,17 +47,55 @@ function rng(seed: number) {
   };
 }
 
+/** The mock's stand-in for the server's network rules. */
+function networkOf(name: string, tunarr: boolean): { id: string; name: string; colour: string | null } {
+  if (MARKETING) {
+    if (tunarr) return { id: 'your-channels', name: 'Your channels', colour: null };
+    if (/^Beacon/.test(name)) return { id: 'beacon', name: 'Beacon', colour: '#e5533d' };
+    if (/^Kestrel/.test(name)) return { id: 'kestrel', name: 'Kestrel', colour: '#3b82f6' };
+    if (/^Meridian/.test(name)) return { id: 'meridian', name: 'Meridian', colour: '#e0a526' };
+    return { id: 'harbour', name: 'Harbour', colour: '#14b8a6' };
+  }
+  if (tunarr) return { id: 'your-channels', name: 'Your channels', colour: null };
+  if (/^7/.test(name)) return { id: 'seven', name: 'Seven', colour: '#d80018' };
+  if (/^9/.test(name)) return { id: 'nine', name: 'Nine', colour: '#3090d8' };
+  if (/^10/.test(name)) return { id: 'ten', name: '10', colour: '#2a5cff' };
+  if (/^ABC/.test(name)) return { id: 'abc', name: 'ABC', colour: '#18a8d8' };
+  return { id: 'sbs', name: 'SBS', colour: '#e8b000' };
+}
+
+/** A channel logo as an inline picture: the name in white, so the mock needs no image files. */
+const MKT_MARKS: Record<string, string> = { Beacon: 'B', 'Beacon 2': 'B2', 'Beacon Kids': 'B Kids', 'Beacon Cine': 'B Films', 'Kestrel One': 'K1', 'Kestrel Two': 'K2', 'Kestrel Docs': 'K Docs', 'Kestrel Sport': 'K Sport', Meridian: 'M', 'Meridian 2': 'M2', 'Meridian Life': 'M Life', 'Meridian News': 'M News', Harbour: 'H', 'Harbour Gold': 'H Gold', 'Harbour Kids': 'H Kids', 'Open Movies': 'Open', 'Short Films': 'Shorts', 'Animation Station': 'Anim', 'Late Cinema': 'Late' };
+const logoOf = (name: string, mark = false) => {
+  const text = MARKETING && mark ? MKT_MARKS[name] ?? name : name;
+  const size = MARKETING ? Math.max(20, Math.min(52, Math.round(138 / (0.78 * text.length)))) : name.length > 7 ? 26 : 44;
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90" viewBox="0 0 160 90"><text x="80" y="${MARKETING ? 45 + Math.round(size * 0.36) : 58}" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="${size}" fill="#fff" text-anchor="middle">${text.replace(/&/g, '&amp;')}</text></svg>`)}`;
+};
+
+/** Programme art for a few shows: a gradient with the title, enough to exercise the billboard. */
+const ART: Record<string, string> = { 'Cricket: Test Match': 'Sport', 'Planet Earth': 'Documentary', 'Star Trek': 'Movie', Columbo: 'Movie', 'Doctor Who': 'Drama', 'Grand Designs': 'Lifestyle' };
+function artOf(title: string): string {
+  let h = 0;
+  for (const ch of title) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h},60%,38%)"/><stop offset="1" stop-color="hsl(${(h + 50) % 360},55%,14%)"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><text x="640" y="390" font-family="Arial, sans-serif" font-weight="700" font-size="72" fill="rgba(255,255,255,.85)" text-anchor="middle">${title.replace(/&/g, '&amp;')}</text></svg>`)}`;
+}
+
+const OWN_FROM = MARKETING ? MKT_OWN : 21; // first scheduled channel
+const T1_COUNT = MARKETING ? MKT_OWN : 22;
+const T1_NAME = MARKETING ? 'Home tuner' : '10 Play';
+const T2_NAME = MARKETING ? 'Scheduled channels' : 'Tunarr';
 export const CHANNELS: Channel[] = NAMES.map((name, i) => ({
   id: String(i + 1),
-  tunerId: i < 22 ? '1' : '2',
-  tunerName: i < 22 ? '10 Play' : 'Tunarr',
-  number: String(i < 22 ? i + 1 : 100 + i - 21),
+  tunerId: (MARKETING ? i < OWN_FROM : i < 22) ? '1' : '2',
+  tunerName: (MARKETING ? i < OWN_FROM : i < 22) ? T1_NAME : T2_NAME,
+  number: String((MARKETING ? i < OWN_FROM : i < 22) ? i + 1 : 100 + i - OWN_FROM),
   name,
-  logo: null,
+  logo: logoOf(name.replace(/^Tunarr /, ''), true),
   hd: i % 3 === 0,
   groupTitle: null,
   enabled: true,
-  favourite: i === 0 || i === 13,
+  favourite: MARKETING ? i === 0 || i === 3 || i === 15 : i === 0 || i === 13,
+  network: networkOf(name, i >= OWN_FROM),
 }));
 
 const base = Math.floor(Date.now() / (30 * MIN)) * 30 * MIN - 6 * HOUR;
@@ -39,6 +108,19 @@ for (const c of CHANNELS) {
   const list: Programme[] = [];
   while (t < base + 96 * HOUR) {
     const len = [30, 30, 60, 60, 90, 120][Math.floor(r() * 6)] * MIN;
+    if (MARKETING) {
+      const pool = mktPool(c.name);
+      const show = pool[Math.floor(r() * pool.length)];
+      const film = show.cat === 'Movie';
+      const ep = 1 + Math.floor(r() * 12);
+      list.push({
+        id: String(pid++), channelId: c.id, start: new Date(t).toISOString(), stop: new Date(t + len).toISOString(), title: show.title,
+        subtitle: film ? null : `Episode ${ep}`, description: show.blurb, episodeNum: film ? null : `S0${1 + Math.floor(r() * 3)}E${String(ep).padStart(2, '0')}`,
+        categories: [show.cat], icon: show.art ? artUrls(show.art).backdrop : null, isNew: !film && r() < 0.3, isPremiere: film && r() < 0.15, recordingId: null, recordingState: null,
+      });
+      t += len;
+      continue;
+    }
     const title = SHOWS[Math.floor(r() * SHOWS.length)];
     const ep = 1 + Math.floor(r() * 20);
     list.push({
@@ -50,8 +132,8 @@ for (const c of CHANNELS) {
       subtitle: SUBS[Math.floor(r() * SUBS.length)],
       description: `${title}: an episode full of ${SUBS[Math.floor(r() * SUBS.length)].toLowerCase()}. Mock guide data for ${c.name}.`,
       episodeNum: `S0${1 + Math.floor(r() * 4)}E${String(ep).padStart(2, '0')}`,
-      categories: [['Drama', 'Comedy', 'News', 'Sport', 'Kids'][Math.floor(r() * 5)]],
-      icon: null,
+      categories: [ART[title] ?? ['Drama', 'Comedy', 'News', 'Sport', 'Kids'][Math.floor(r() * 5)]],
+      icon: ART[title] ? artOf(title) : null,
       isNew: r() < 0.3,
       isPremiere: r() < 0.03,
       recordingId: null,
@@ -65,7 +147,7 @@ for (const c of CHANNELS) {
 
 let recId = 1;
 const RECORDINGS: Recording[] = [];
-const RULES: Rule[] = [{ id: '1', kind: 'series', title: 'Bluey', keyword: null, channelId: null, newOnly: false, padBeforeSecs: 60, padAfterSecs: 180, keepLast: 5, enabled: true }];
+const RULES: Rule[] = [{ id: '1', kind: 'series', title: MARKETING ? 'Tiny Explorers' : 'Bluey', keyword: null, channelId: null, newOnly: false, padBeforeSecs: 60, padAfterSecs: 180, keepLast: 5, enabled: true }];
 
 function addRecording(p: Programme, state: RecordingState = 'scheduled', detail: string | null = null): Recording {
   const ch = CHANNELS.find((c) => c.id === p.channelId)!;
@@ -82,7 +164,7 @@ function addRecording(p: Programme, state: RecordingState = 'scheduled', detail:
 {
   const upcoming = PROGRAMMES.filter((p) => Date.parse(p.start) > Date.now() + HOUR);
   addRecording(upcoming[10]);
-  addRecording(upcoming[200], 'conflict', 'Tunarr has no free tuner slot (4): also recording Taskmaster (Tunarr Sitcoms)');
+  addRecording(upcoming[200], 'conflict', MARKETING ? 'Scheduled channels has no free tuner slot (4): also recording Night Owls (Late Cinema)' : 'Tunarr has no free tuner slot (4): also recording Taskmaster (Tunarr Sitcoms)');
   const past = PROGRAMMES.filter((p) => Date.parse(p.stop) < Date.now() - HOUR);
   addRecording(past[5], 'recorded');
   addRecording(past[90], 'recorded');
@@ -100,11 +182,27 @@ export function handleLiveTv(method: string, path: string, q: URLSearchParams, b
     return { now: l[i] ?? null, next: l[i + 1] ?? null };
   };
   if (method === 'GET' && path === '/livetv/status') {
-    return json({ enabled: true, canPlay: true, canRecord: true, tuners: [{ id: '1', name: '10 Play', tunerCount: 2, inUse: 0, recordings: 0, enabled: true, channels: 22 }, { id: '2', name: 'Tunarr', tunerCount: 4, inUse: 0, recordings: 0, enabled: true, channels: 14 }] });
+    return json({ enabled: true, canPlay: true, canRecord: true, tuners: [{ id: '1', name: T1_NAME, tunerCount: 2, inUse: 0, recordings: 0, enabled: true, channels: T1_COUNT }, { id: '2', name: T2_NAME, tunerCount: 4, inUse: 0, recordings: 0, enabled: true, channels: CHANNELS.length - T1_COUNT }] });
   }
   if (method === 'GET' && path === '/livetv/channels') {
     const withNN = q.get('nowNext') === 'true';
     return json({ items: CHANNELS.map((c) => (withNN ? { ...c, ...nowNext(c.id) } : c)) });
+  }
+  if (method === 'GET' && (path === '/livetv/networks' || (m = /^\/livetv\/networks\/([^/]+)$/.exec(path)))) {
+    const order = MARKETING ? ['beacon', 'kestrel', 'meridian', 'harbour', 'your-channels'] : ['seven', 'nine', 'ten', 'abc', 'sbs', 'your-channels'];
+    const summaries = order.flatMap((id) => {
+      const chans = CHANNELS.filter((c) => c.enabled && c.network?.id === id);
+      if (!chans.length) return [];
+      const withNow = chans.map((c) => ({ c, ...nowNext(c.id) }));
+      return [{
+        id, name: chans[0].network!.name, colour: chans[0].network!.colour, logo: MARKETING && id !== 'your-channels' ? logoOf(chans[0].network!.name) : chans[0].logo, logoChannelId: chans[0].id, channelCount: chans.length,
+        onNowCount: withNow.filter((x) => x.now).length, thumbs: [...new Set(withNow.map((x) => x.now?.icon).filter((x): x is string => !!x))].slice(0, 3),
+        channels: withNow.map((x) => ({ ...x.c, now: x.now, next: x.next })),
+      }];
+    });
+    if (path === '/livetv/networks') return json({ items: summaries.map(({ channels: _c, ...n }) => n) });
+    const one = summaries.find((n) => n.id === m![1]);
+    return one ? json(one) : json({ error: { code: 'not_found', message: 'no such network' } }, 404);
   }
   if (method === 'GET' && (m = /^\/livetv\/guide$/.exec(path)) && m) {
     const start = Date.parse(q.get('start') ?? '') || now - HOUR;
@@ -179,9 +277,9 @@ export const MOCK_PROGRAMME_COUNT = PROGRAMMES.length;
 
 // ---- admin (mock) ----
 const ADMIN_TUNERS = [
-  { id: '1', name: '10 Play', kind: 'hdhomerun', url: 'http://192.168.1.124:5005', xmltvUrl: null, tunerCount: 4, enabled: true, origin: 'config', lastRefreshAt: new Date(Date.now() - 600_000).toISOString(), lastError: null, channelCount: 22, programmeCount: 1480, inUse: 1, liveViewers: 1, recordings: 0 },
-  { id: '2', name: 'Tunarr', kind: 'hdhomerun', url: 'http://192.168.1.124:8000', xmltvUrl: 'http://192.168.1.124:8000/api/xmltv.xml', tunerCount: 2, enabled: true, origin: 'admin', lastRefreshAt: new Date(Date.now() - 3_600_000).toISOString(), lastError: null, channelCount: CHANNELS.length - 22, programmeCount: 4660, inUse: 0, liveViewers: 0, recordings: 0 },
-  { id: '3', name: '9Now', kind: 'hdhomerun', url: 'http://192.168.1.124:5006', xmltvUrl: null, tunerCount: 2, enabled: true, origin: 'config', lastRefreshAt: null, lastError: 'lineup.json answered 500 Internal Server Error', channelCount: 0, programmeCount: 0, inUse: 0, liveViewers: 0, recordings: 0 },
+  { id: '1', name: T1_NAME, kind: 'hdhomerun', url: 'http://192.168.1.124:5005', xmltvUrl: null, tunerCount: 4, enabled: true, origin: 'config', lastRefreshAt: new Date(Date.now() - 600_000).toISOString(), lastError: null, channelCount: T1_COUNT, programmeCount: 1480, inUse: 1, liveViewers: 1, recordings: 0 },
+  { id: '2', name: T2_NAME, kind: 'hdhomerun', url: 'http://192.168.1.124:8000', xmltvUrl: 'http://192.168.1.124:8000/api/xmltv.xml', tunerCount: 2, enabled: true, origin: 'admin', lastRefreshAt: new Date(Date.now() - 3_600_000).toISOString(), lastError: null, channelCount: CHANNELS.length - T1_COUNT, programmeCount: 4660, inUse: 0, liveViewers: 0, recordings: 0 },
+  { id: '3', name: MARKETING ? 'Spare tuner' : '9Now', kind: 'hdhomerun', url: 'http://192.168.1.124:5006', xmltvUrl: null, tunerCount: 2, enabled: true, origin: 'config', lastRefreshAt: null, lastError: 'lineup.json answered 500 Internal Server Error', channelCount: 0, programmeCount: 0, inUse: 0, liveViewers: 0, recordings: 0 },
 ];
 export function handleLiveTvAdmin(method: string, path: string, body: unknown): { status: number; body?: unknown } | null {
   if (!path.startsWith('/admin/livetv')) return null;
@@ -206,7 +304,8 @@ export function handleLiveTvAdmin(method: string, path: string, body: unknown): 
   if (m && method === 'PATCH') {
     const c = CHANNELS.find((x) => x.id === m![1]);
     if (!c) return { status: 404 };
-    c.enabled = !!(body as { enabled?: boolean }).enabled;
+    const b = body as { enabled?: boolean };
+    if (b.enabled !== undefined) c.enabled = b.enabled;
     return { status: 200, body: c };
   }
   return null;

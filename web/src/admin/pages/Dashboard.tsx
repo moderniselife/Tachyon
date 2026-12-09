@@ -9,6 +9,7 @@ import { Async, Card, Dot, Empty, Meter, PageHeader, Pill, Stat } from '../ui';
 import type { Dashboard as DashboardData } from '../types';
 import { ProgressLine, SessionTitle } from './NowPlaying';
 import UpdateBanner from '../UpdateBanner';
+import CanaryBanner from '../CanaryBanner';
 
 const HISTORY = 40;
 
@@ -207,6 +208,7 @@ export default function Dashboard() {
     <>
       <PageHeader title="Dashboard" subtitle={q.data ? `${q.data.server.name} · version ${q.data.server.version} · up ${fmtUptime(q.data.server.uptimeSecs)}` : 'Live view of this server, refreshed every 5 seconds.'} />
       <UpdateBanner />
+      <CanaryBanner />
       <Async q={q} rows={6}>
         {(d) => {
           const sourceTone: Tone = d.sources.some((s) => s.health === 'down') ? 'bad' : d.sources.some((s) => s.health === 'degraded') ? 'warn' : 'ok';

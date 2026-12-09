@@ -1,6 +1,6 @@
 // Realistic, mutable admin data for `npm run dev:mock`. Mirrors /api/v1/admin/*.
 import type {
-  About, ActivityStats, AdminLibrary, DuplicateCopy, DuplicateItem, DuplicateReport, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
+  About, ActivityStats, CanaryProbe, CanaryProbeSummary, CanaryResponse, CanaryRunInfo, ProbeStatus, AdminLibrary, DuplicateCopy, DuplicateItem, DuplicateReport, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
   LogLevel, LogLine, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SettingItem, SettingValue, SourceInput, SyncJob, TaskInfo, TranscodeWorker, UpdateInfo, WorkersResponse,
 } from '../admin/types';
 
@@ -122,9 +122,65 @@ const settingDefs: SettingItem[] = [
   { key: 'trickplay_per_hour', label: 'Scrub previews per hour', group: 'analysis', type: 'int', description: 'Files that get scrub-preview thumbnails each hour (0 = off).', value: 12, default: 12, restart: true, min: 0, max: 10000, options: [] },
   { key: 'guide_refresh_hours', label: 'Refresh the guide every (hours)', group: 'livetv', type: 'number', description: 'How often channel lineups and the programme guide are refreshed.', value: 6, default: 6, restart: true, min: 0, max: 168, options: [] },
   { key: 'metadata_language', label: 'Metadata language', group: 'library', type: 'string', description: 'Language for titles and summaries from TMDB.', value: 'en-US', default: 'en-US', restart: true, min: null, max: null, options: [] },
+  { key: 'canary_enabled', label: 'Health checks', group: 'health', type: 'bool', description: 'Every few minutes play a movie and an episode, tune each live TV tuner and time the main pages.', value: true, default: true, restart: false, min: null, max: null, options: [] },
+  { key: 'canary_interval_minutes', label: 'Health check every (minutes)', group: 'health', type: 'int', description: 'Minutes between health checks.', value: 15, default: 15, restart: false, min: 1, max: 1440, options: [] },
   { key: 'remote_access_enabled', label: 'Remote access', group: 'remote', type: 'bool', description: 'Mark this server as reachable from outside your network.', value: false, default: false, restart: false, min: null, max: null, options: [] },
   { key: 'public_url', label: 'Public URL', group: 'remote', type: 'string', description: 'Used when building invite links.', value: '', default: '', restart: false, min: null, max: null, options: [] },
 ];
+
+// ---- health canary ---------------------------------------------------------------------------
+const CANARY_PROBES: [string, string, number][] = [
+  ['movie_start', 'Movie start', 1400], ['movie_seek', 'Movie seek to 40%', 900], ['episode_start', 'Episode start', 1200], ['episode_seek', 'Episode seek to 40%', 800],
+  ['direct_pattern', 'Direct play: tail read', 600], ['live_1', 'Live TV: HDHomeRun', 3100], ['search', 'Search', 90], ['home', 'Home page', 140], ['admin', 'Admin dashboard', 60],
+];
+const grade = (ms: number): ProbeStatus => (ms > 15_000 ? 'fail' : ms > 6_000 ? 'slow' : 'ok');
+const rnd = (i: number, k: number) => {
+  const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+};
+/** One run per 15 minutes for 7 days; a couple of failures and slow starts to look lived in. */
+const canaryRuns: { id: number; at: string; durationMs: number; probes: CanaryProbe[] }[] = Array.from({ length: 7 * 96 }, (_, n) => {
+  const i = 7 * 96 - 1 - n;
+  const probes: CanaryProbe[] = CANARY_PROBES.map(([id, name, base], k) => {
+    const r = rnd(i, k);
+    let ms = Math.round(base * (0.6 + r * 0.9));
+    if (id === 'movie_start' && i % 211 === 5) ms = 16_400;
+    if (id === 'live_1' && i % 130 === 7) return { id, name, status: 'fail', error: 'no segment after 20 s (HTTP 502: tuner did not answer)' } as CanaryProbe;
+    if (id === 'episode_start' && i % 97 === 3) ms = 7_300;
+    if (id === 'episode_start' && i % 53 === 9) return { id, name, status: 'skipped', detail: 'skipped: provider pushing back (seedbox-b)' } as CanaryProbe;
+    const status = grade(ms);
+    return { id, name, status, ms, detail: status === 'ok' ? undefined : undefined, error: status === 'fail' ? `took ${(ms / 1000).toFixed(1)} s (over 15 s)` : undefined };
+  });
+  return { id: 1000 + n, at: ago(i * 900 + 60), durationMs: 9000 + Math.round(rnd(i, 99) * 4000), probes };
+});
+
+function canaryResponse(days: number): CanaryResponse {
+  const since = Date.now() - days * 86400_000;
+  const runs = canaryRuns.filter((r) => new Date(r.at).getTime() >= since);
+  const probes: CanaryProbeSummary[] = CANARY_PROBES.map(([id, name]) => {
+    const pts = runs.map((r) => ({ at: r.at, p: r.probes.find((x) => x.id === id)! })).filter((x) => x.p && x.p.status !== 'skipped');
+    const ms = pts.map((x) => x.p.ms ?? 0).sort((a, b) => a - b);
+    const rank = (q: number) => (ms.length ? ms[Math.min(ms.length, Math.max(1, Math.ceil(q * ms.length))) - 1] : null);
+    const fails = pts.filter((x) => x.p.status === 'fail');
+    const lastFail = fails[fails.length - 1];
+    return {
+      id, name, runs: pts.length, successRate: pts.length ? (pts.length - fails.length) / pts.length : null, slow: pts.filter((x) => x.p.status === 'slow').length,
+      p50Ms: rank(0.5), p95Ms: rank(0.95), lastStatus: runs.length ? runs[runs.length - 1].probes.find((x) => x.id === id)!.status : 'ok',
+      lastFailure: lastFail ? { at: lastFail.at, error: lastFail.p.error ?? 'failed', runId: 0 } : null,
+      series: pts.slice(-96).map((x) => ({ at: x.at, ms: x.p.ms ?? null, status: x.p.status })),
+    };
+  });
+  const runInfo: CanaryRunInfo[] = runs.map((r) => ({ id: r.id, at: r.at, ok: !r.probes.some((x) => x.status === 'fail'), durationMs: r.durationMs, failed: r.probes.filter((x) => x.status === 'fail').map((x) => x.id) }));
+  const last = runs[runs.length - 1];
+  return {
+    days, enabled: true, intervalMinutes: 15, running: false, slowMs: 6000, failMs: 15000, runs: runInfo, probes,
+    latest: last ? {
+      id: last.id, at: last.at, ok: !last.probes.some((x) => x.status === 'fail'), durationMs: last.durationMs, probes: last.probes,
+      sources: sources.filter((x) => x.kind === 'http').map((x) => ({ name: x.name, health: x.health, p50Ms: x.latencyP50Ms, p95Ms: x.latencyP95Ms, learnedRequestsPerMinute: x.name === 'seedbox-a' ? 96 : null, requestsLastMinute: x.name === 'seedbox-a' ? 31 : 4, recentlyBusy: x.name === 'seedbox-b', freeConnections: x.connections ? x.connections.max - x.connections.inUse : 0, maxConnections: x.maxConnections ?? 0 })),
+      host: { ioPressureAvg60: 1.8, diskFreePercent: 42.5 },
+    } : null,
+  };
+}
 
 // ---- tasks -----------------------------------------------------------------------------------
 const tasks: TaskInfo[] = [
@@ -530,6 +586,13 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
       } else return err(400, 'bad_request', `${k} is not a setting a source has`);
     }
     return ok({ saved: true, appliedNow: true, restartRequired, canRestart: false });
+  }
+
+  if (method === 'GET' && p === '/health/canary') return ok(canaryResponse(Math.min(30, Math.max(1, Number(q.get('days')) || 7))));
+  if (method === 'POST' && p === '/health/canary/run') {
+    const probes: CanaryProbe[] = CANARY_PROBES.map(([id, name, base]) => ({ id, name, status: 'ok', ms: Math.round(base * (0.7 + Math.random() * 0.6)) }));
+    canaryRuns.push({ id: 1000 + canaryRuns.length, at: new Date().toISOString(), durationMs: 9500, probes });
+    return ok({ id: 1, at: new Date().toISOString(), ok: true, durationMs: 9500, probes });
   }
 
   if (method === 'GET' && p === '/tasks') return ok({ tasks });

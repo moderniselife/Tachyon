@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { mediaUrl } from '../api/client';
+import { getToken, mediaUrl } from '../api/client';
+import { useHome } from '../api/hooks';
 
 /** What the ambient backdrop shows: a backdrop image and its tint. */
 export interface AmbientArt {
@@ -60,6 +61,7 @@ export function AmbientProvider({ children }: { children: ReactNode }) {
   });
   return (
     <Ctx.Provider value={set}>
+      {!saved()?.image && getToken() && <AmbientSeed />}
       <div className="ambient" aria-hidden="true" style={tint ? ({ '--ambient': tint } as React.CSSProperties) : undefined}>
         <div className="ambient-tint" />
         {(['a', 'b'] as const).map((k) => (
@@ -69,4 +71,18 @@ export function AmbientProvider({ children }: { children: ReactNode }) {
       {children}
     </Ctx.Provider>
   );
+}
+
+/** Nothing remembered yet (a new browser, or only tints so far): start from the home billboard,
+ *  which is what was played most recently, so no page opens on plain black. */
+function AmbientSeed() {
+  const { data } = useHome();
+  const set = useContext(Ctx);
+  const art = data?.hero?.art;
+  const image = art?.backdrop ?? art?.poster ?? null;
+  useEffect(() => {
+    // A page that set its own art while this loaded wins.
+    if (image && !saved()?.image) set({ image, tint: art?.bg ?? null });
+  }, [image, art?.bg, set]);
+  return null;
 }

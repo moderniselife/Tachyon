@@ -111,9 +111,19 @@ pub fn derive_with_stream(name: &str, group: Option<&str>, tuner_name: &str, tun
     if let Some(d) = by_name(tuner_name) {
         return d;
     }
+    // i.mjh.nz groups by region ("Au", "Sydney"), which is no network: one shelf for the rest,
+    // apart from its international "World" group.
+    if is_mjh(stream_url) && !group.is_some_and(|g| g.trim().eq_ignore_ascii_case("world")) {
+        return known("more", "More channels");
+    }
     let other = group.map(str::trim).filter(|g| !g.is_empty()).unwrap_or(tuner_name.trim());
     let other = if other.is_empty() { "Other" } else { other };
     Derived { key: slug(other), name: other.to_string() }
+}
+
+fn is_mjh(url: &str) -> bool {
+    let url = url.split('|').next().unwrap_or("").trim().to_lowercase();
+    url.split("://").nth(1).and_then(|r| r.split('/').next()).is_some_and(|h| h == "mjh.nz" || h.ends_with(".mjh.nz"))
 }
 
 /// The Australian networks by a channel's (or a tuner's) name.
@@ -149,11 +159,10 @@ fn by_name(name: &str) -> Option<Derived> {
 /// The network an i.mjh.nz stream id names: `10-…`, `9…`, `7…`, `sbs-…`, `abc-…`, or a FAST
 /// channel (`…-fast`). Other playlists: nothing.
 fn by_stream(url: &str) -> Option<Derived> {
-    let url = url.split('|').next().unwrap_or("").trim().to_lowercase();
-    let host = url.split("://").nth(1)?.split('/').next()?;
-    if !(host == "mjh.nz" || host.ends_with(".mjh.nz")) {
+    if !is_mjh(url) {
         return None;
     }
+    let url = url.split('|').next().unwrap_or("").trim().to_lowercase();
     let file = url.split(['?', '#']).next()?.rsplit('/').next()?;
     let id = file.strip_suffix(".m3u8").unwrap_or(file);
     if number(id, "7") || word(id, "seven") {
@@ -467,7 +476,8 @@ mod tests {
         assert_eq!(m("ABC TV", "https://c.mjh.nz/abc-nsw.m3u8"), "abc");
         assert_eq!(m("Mystery", "https://i.mjh.nz/.r/9mysteryparanormal-fast.m3u8"), "nine");
         assert_eq!(m("Water Rats", "https://i.mjh.nz/.r/waterrats-fast.m3u8"), "fast");
-        assert_eq!(m("Sky Racing #2", "https://i.mjh.nz/.r/sky-racing-2.m3u8"), "au");
+        assert_eq!(m("Sky Racing #2", "https://i.mjh.nz/.r/sky-racing-2.m3u8"), "more");
+        assert_eq!(derive_with_stream("DW English", Some("World"), "x", "m3u", "https://i.mjh.nz/.r/dw.m3u8").key, "world");
         // other hosts are not read
         assert_eq!(derive_with_stream("Shockwave", Some("Pay TV"), "x", "m3u", "https://example.com/10-shockwave.m3u8").key, "pay-tv");
         // a tuner named for no network changes nothing

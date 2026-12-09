@@ -315,6 +315,12 @@ impl Ingester {
                                 }
                             }
                         }
+                        // A cached show or season that was merged away meanwhile: start clean once.
+                        Err(IngestError::Catalog(tachyon_catalog::Error::NotFound(what))) if attempt == 0 => {
+                            attempt += 1;
+                            tracing::warn!("chunk refers to a {what} that no longer exists; clearing title cache and retrying");
+                            st.clear_titles();
+                        }
                         Err(e) => return Err(e),
                     }
                 };

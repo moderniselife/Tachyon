@@ -224,11 +224,16 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
     let method = reqwest::Method::from_bytes(b"PROPFIND").expect("valid method");
     let mut delay = Duration::from_millis(250);
     let mut last = String::new();
-    for attempt in 0..cfg.attempts.max(1) {
+    // A server that says it's busy (429) gets more patience than one that fails: up to six more
+    // tries, waiting longer each time, so a rate-limited walk slows down instead of giving up.
+    let mut busy = 0u32;
+    let mut attempt = 0u32;
+    while attempt < cfg.attempts.max(1) + busy.min(6) {
         if attempt > 0 {
             tokio::time::sleep(delay).await;
-            delay *= 2;
+            delay = (delay * 2).min(Duration::from_secs(60));
         }
+        attempt += 1;
         let mut req = client
             .request(method.clone(), &url)
             .header("Depth", "1")
@@ -245,8 +250,12 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
                     return parse_multistatus(&body).map_err(|e| IngestError::walk(&url, e));
                 }
                 if status.as_u16() == 429 || status.is_server_error() {
+                    if status.as_u16() == 429 {
+                        busy += 1;
+                        delay = delay.max(Duration::from_secs(5));
+                    }
                     if let Some(s) = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()) {
-                        delay = Duration::from_secs(s.min(30));
+                        delay = Duration::from_secs(s.min(60));
                     }
                     last = format!("answered {status}");
                     continue;

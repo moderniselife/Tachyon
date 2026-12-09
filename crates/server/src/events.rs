@@ -134,6 +134,9 @@ pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_i
             while (src.free_connections() < want || src.health().backing_off_ms > 0) && started.elapsed() < Duration::from_secs(120) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
+            // Each folder listing is a request like any other: it comes out of the background
+            // share of the source's request budget.
+            tachyon_source::background(src.pace()).await;
         })
     })))
 }

@@ -28,6 +28,9 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+pub mod limit;
+pub use limit::background;
+
 /// Characters escaped in a path segment.
 const SEGMENT: &AsciiSet = &CONTROLS
     .add(b' ').add(b'"').add(b'#').add(b'%').add(b'<').add(b'>').add(b'?')
@@ -73,6 +76,11 @@ pub struct SourceConfig {
     /// redirected to before asking the source again. Default 1800 seconds; 0 = always ask.
     #[serde(default)]
     pub link_cache_secs: Option<u32>,
+    /// Most requests a minute to this source, across playback, indexing and walks (background
+    /// work gets half). Set it to the provider's limit, with margin: going over can get an
+    /// account banned. Unset: no limit beyond `max_connections`.
+    #[serde(default)]
+    pub requests_per_minute: Option<u32>,
 }
 
 fn default_connections() -> usize {
@@ -108,6 +116,7 @@ pub struct Source {
     health: Arc<health::Health>,
     /// path -> (the URL its reads redirected to, when that was learned)
     links: std::sync::Mutex<std::collections::HashMap<String, (String, Instant)>>,
+    limit: Option<limit::Limiter>,
 }
 
 impl Source {
@@ -123,7 +132,8 @@ impl Source {
             .build()?;
         let permits = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
         let health = Arc::new(health::Health::new(cfg.slow_ms.unwrap_or(8000)));
-        Ok(Self { cfg, client, permits, health, links: Default::default() })
+        let limit = cfg.requests_per_minute.map(limit::Limiter::new);
+        Ok(Self { cfg, client, permits, health, links: Default::default(), limit })
     }
 
     pub fn name(&self) -> &str {
@@ -227,6 +237,7 @@ impl Source {
                 health::Gate::Wait(d) => tokio::time::sleep(d).await,
                 health::Gate::Go => {}
             }
+            self.pace().await;
             let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
             let sent = Instant::now();
             match self.request(&url, &range).send().await {
@@ -277,6 +288,14 @@ impl Source {
             delay = (delay * 2).min(Duration::from_secs(8));
         }
         Err(last)
+    }
+
+    /// Waits for room in this source's request budget (`requests_per_minute`); background work
+    /// (see [`limit::background`]) only gets half of it.
+    pub async fn pace(&self) {
+        if let Some(l) = &self.limit {
+            l.acquire().await;
+        }
     }
 
     pub fn config(&self) -> &SourceConfig {
@@ -491,11 +510,11 @@ mod tests {
     use super::*;
 
     fn source(base: &str) -> Source {
-        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None }).unwrap()
+        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None }).unwrap()
     }
 
     fn local(root: &std::path::Path) -> Source {
-        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None }).unwrap()
+        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None }).unwrap()
     }
 
     /// A bridge that redirects every file to a CDN path, and the CDN, which can be told to fail.

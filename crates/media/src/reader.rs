@@ -158,7 +158,7 @@ mod tests {
                 password: None,
                 max_connections: 2,
                 start_chunk_seconds: None,
-                slow_ms: None, link_cache_secs: None,
+                slow_ms: None, link_cache_secs: None, requests_per_minute: None,
             })
             .unwrap(),
         )

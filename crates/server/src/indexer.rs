@@ -174,7 +174,8 @@ impl Indexer {
                 let _ = tokio::time::timeout(Duration::from_secs(30), self.notify.notified()).await;
                 continue;
             };
-            let retry = self.run(&job).await;
+            // Indexing is background work: it gets half of a source's request budget at most.
+            let retry = tachyon_source::background(self.run(&job)).await;
             self.q.lock().unwrap().running.remove(&job.file);
             if retry {
                 // The source said "too many requests": not this file's fault. Try it again later.

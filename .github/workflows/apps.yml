@@ -190,6 +190,14 @@ jobs:
             fi
           else
             tag=nightly
+            # A platform that did not build this time (a failed or never-started job) keeps its
+            # previous nightly package rather than vanishing from the download page.
+            if gh release view "$tag" >/dev/null 2>&1; then
+              for pat in '*.ipa' '*.apk' '*.msix*' '*.appx*'; do
+                compgen -G "pkgs/$pat" >/dev/null || gh release download "$tag" -p "$pat" -D pkgs 2>/dev/null || true
+              done
+              files=(pkgs/*)
+            fi
             # Rolling prerelease: drop the old release (assets included), keep the tag moving to this commit.
             gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
             gh release create "$tag" "${files[@]}" \

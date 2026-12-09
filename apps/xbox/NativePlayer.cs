@@ -84,9 +84,9 @@ namespace Tachyon.Xbox
                 item.TimedMetadataTracksChanged += (it, a) =>
                 {
                     if (defaultLang == null) return;
-                    for (uint i = 0; i < it.TimedMetadataTracks.Count; i++)
+                    for (int i = 0; i < it.TimedMetadataTracks.Count; i++)
                         if (it.TimedMetadataTracks[i].Label == defaultLang)
-                            it.TimedMetadataTracks.SetPresentationMode(i, TimedMetadataTrackPresentationMode.PlatformPresented);
+                            it.TimedMetadataTracks.SetPresentationMode((uint)i, TimedMetadataTrackPresentationMode.PlatformPresented);
                 };
 
                 _mp = new MediaPlayer { AutoPlay = true, Source = item };

@@ -35,6 +35,22 @@ function LivePlayerInner({ id }: { id: string }) {
   const noMedia = !!session && session.url.startsWith('mock:');
 
   const channel = session?.channel ?? channels?.find((c) => c.id === id);
+
+  // A tuner that accepts the channel but never sends a picture would leave the spinner up for
+  // good: after 25 s of nothing, say so instead.
+  const started = useRef(false);
+  useEffect(() => {
+    started.current = false;
+  }, [session]);
+  useEffect(() => {
+    if (!session || noMedia || casting || mediaError) return;
+    const t = setTimeout(() => {
+      if (!started.current) {
+        setMediaError(`${channel ? channel.name : 'This channel'} isn't sending a picture. Its tuner may be having trouble with it: try another channel, or try this one again in a minute.`);
+      }
+    }, 25_000);
+    return () => clearTimeout(t);
+  }, [session, noMedia, casting, mediaError, channel]);
   usePageTitle(channel ? `${channel.name} · Live` : 'Live TV');
 
   const stop = useCallback(() => {
@@ -235,7 +251,8 @@ function LivePlayerInner({ id }: { id: string }) {
           onClick={toggle}
           onDoubleClick={toggleFs}
           onPlay={() => !castingRef.current && setPaused(false)}
-          onPlaying={(e) => { if (castingRef.current) { e.currentTarget.pause(); return; } setPaused(false); setWaiting(false); }}
+          onPlaying={(e) => { if (castingRef.current) { e.currentTarget.pause(); return; } started.current = true; setPaused(false); setWaiting(false); }}
+          onTimeUpdate={(e) => { if (!e.currentTarget.paused && e.currentTarget.currentTime > 0) { started.current = true; setWaiting(false); } }}
           onPause={() => !castingRef.current && setPaused(true)}
           onWaiting={() => setWaiting(true)}
           onCanPlay={() => setWaiting(false)}

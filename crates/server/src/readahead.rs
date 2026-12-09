@@ -104,9 +104,12 @@ pub struct OpenFile {
     pub last_used: Mutex<Instant>,
     pub opened_at: Instant,
     /// The segment the reader asked for last: a running read stays within `window` of it.
-    reader_at: std::sync::atomic::AtomicU64,
-    /// Fetches running for this file.
-    active: std::sync::atomic::AtomicUsize,
+    /// Where readers have been reading lately (segment, when): a player reads the start and
+    /// often the end of a file (an index) as well as where it is playing, and each of those
+    /// places keeps its own window.
+    readers: Mutex<Vec<(u64, Instant)>>,
+    /// Segments a running fetch is filling right now.
+    filling: Mutex<std::collections::BTreeSet<u64>>,
 }
 
 impl OpenFile {
@@ -120,8 +123,8 @@ impl OpenFile {
             segments: Mutex::new(BTreeMap::new()),
             last_used: Mutex::new(Instant::now()),
             opened_at: Instant::now(),
-            reader_at: std::sync::atomic::AtomicU64::new(0),
-            active: std::sync::atomic::AtomicUsize::new(0),
+            readers: Mutex::new(Vec::new()),
+            filling: Mutex::new(std::collections::BTreeSet::new()),
         })
     }
 
@@ -152,7 +155,8 @@ impl OpenFile {
         if segs.len() > self.cfg.keep {
             let lo = n.saturating_sub(2);
             let hi = n + self.cfg.window + 2;
-            let stale: Vec<u64> = segs.keys().copied().filter(|k| *k < lo || *k > hi).collect();
+            // Stale: not near this segment, nor in any recent reader's window.
+            let stale: Vec<u64> = segs.keys().copied().filter(|k| (*k < lo || *k > hi) && !self.wanted(*k)).collect();
             let excess = segs.len() - self.cfg.keep;
             for k in stale.into_iter().take(excess) {
                 segs.remove(&k);
@@ -181,6 +185,33 @@ impl OpenFile {
         }
     }
 
+/// A reader read segment `n`: move the reader that was reading near it, or add one.
+    fn note_reader(&self, n: u64) {
+        let now = Instant::now();
+        let mut r = self.readers.lock().unwrap();
+        r.retain(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(60));
+        let near = self.cfg.window + 2;
+        match r.iter_mut().find(|(at, _)| n + near >= *at && n <= *at + near) {
+            Some(e) => *e = (n, now),
+            None => {
+                if r.len() >= 8 {
+                    r.remove(0);
+                }
+                r.push((n, now));
+            }
+        }
+    }
+
+    /// Whether segment `n` is within the window ahead of (or just behind) any recent reader.
+    fn wanted(&self, n: u64) -> bool {
+        let now = Instant::now();
+        self.readers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(at, t)| now.duration_since(*t) < std::time::Duration::from_secs(60) && n + 2 >= *at && n <= at + self.cfg.window)
+    }
+
     fn fully_cached(&self, start: u64, end: u64) -> bool {
         let whole = end - start;
         self.index
@@ -197,9 +228,9 @@ impl OpenFile {
     /// segment within the window that nobody has yet.
     pub fn ensure_window(self: &Arc<Self>, n: u64) {
         *self.last_used.lock().unwrap() = Instant::now();
-        self.reader_at.store(n, std::sync::atomic::Ordering::Relaxed);
+        self.note_reader(n);
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
-        let mut started = self.active.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        let mut started = self.filling.lock().unwrap().range(n + 1..=n + self.cfg.window).next().is_some();
         for i in n..=(n + self.cfg.window).min(last) {
             let start = i * self.cfg.segment_bytes;
             let end = (start + self.cfg.segment_bytes).min(self.size);
@@ -241,10 +272,12 @@ impl OpenFile {
     /// so asking again for every few megabytes made playback crawl. Players and Plex read this
     /// way too. A segment someone else is already fetching ends the run.
     async fn fetch(self: Arc<Self>, seg: Arc<Segment>, opened: Option<RangeStream>) {
-        self.active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let me = self.clone();
-        let _active = scopeguard(move || {
-            me.active.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        let current = Arc::new(std::sync::atomic::AtomicU64::new(seg.start / self.cfg.segment_bytes));
+        let cur = current.clone();
+        self.filling.lock().unwrap().insert(current.load(std::sync::atomic::Ordering::Relaxed));
+        let _filling = scopeguard(move || {
+            me.filling.lock().unwrap().remove(&cur.load(std::sync::atomic::Ordering::Relaxed));
         });
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
         let mut seg = seg;
@@ -317,12 +350,9 @@ impl OpenFile {
             if next > last {
                 return;
             }
-            // The reader jumped ahead of this run (a seek): another run serves it now.
-            if next + 2 < self.reader_at.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
+            // Only while some reader will want it (a seek elsewhere leaves this run without one).
             let waited = Instant::now();
-            while next > self.reader_at.load(std::sync::atomic::Ordering::Relaxed) + self.cfg.window {
+            while !self.wanted(next) {
                 if waited.elapsed() > std::time::Duration::from_secs(20) || Arc::strong_count(&seg) <= 1 {
                     return;
                 }
@@ -340,6 +370,12 @@ impl OpenFile {
             if bounded {
                 body = None;
             }
+            {
+                let mut f = self.filling.lock().unwrap();
+                f.remove(&current.load(std::sync::atomic::Ordering::Relaxed));
+                f.insert(next);
+            }
+            current.store(next, std::sync::atomic::Ordering::Relaxed);
             seg = nseg;
         }
     }

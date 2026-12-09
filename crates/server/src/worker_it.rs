@@ -339,7 +339,16 @@ async fn workers_authenticate_and_get_rewritten_arguments() {
     assert_eq!(env.call(M::PUT, &format!("jobs/{job_id}/segments/raw_00003.mp4"), Some(KEY), b"x".to_vec()).await.0, 410, "cancelled jobs are told to stop");
     assert!(!dir.exists() || !dir.join("raw_00003.mp4").exists());
     waiter.abort();
-    assert_eq!(env.svc.workers().unwrap().list()[0].slots_in_use, 0);
+    // The slot is handed back by the cancelled job's own task, which may still be unwinding.
+    let mut freed = false;
+    for _ in 0..50 {
+        if env.svc.workers().unwrap().list()[0].slots_in_use == 0 {
+            freed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(freed, "the cancelled job's slot is freed");
     let _ = std::fs::remove_dir_all(&env.root);
 }
 

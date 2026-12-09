@@ -703,6 +703,9 @@ impl Enricher {
             None => Some(d.id),
         };
         let air = d.date().map(str::to_owned);
+        // A name with no letters at all (a disc's 00000.m2ts, a bare number) is not a name: TMDB's
+        // replaces it. Titles that read like names keep the one they were filed under.
+        let fixed_name = local.title.clone().or_else(|| Some(d.display_name().to_owned())).filter(|n| n.chars().any(char::is_alphabetic));
         locks::strip_locked(&mut set, locked);
         locks::strip_locked(&mut fill, locked);
         sqlx::query(
@@ -713,6 +716,8 @@ impl Enricher {
                  overview = CASE WHEN 'overview' = ANY(locked_fields) THEN overview ELSE COALESCE(NULLIF(overview, ''), NULLIF($5, '')) END,
                  air_date = COALESCE(air_date, $6::date),
                  metadata = ($7::jsonb || metadata) || $8::jsonb,
+                 name = CASE WHEN $9::text IS NOT NULL AND name !~ '[[:alpha:]]' AND NOT ('title' = ANY(locked_fields)) THEN $9 ELSE name END,
+                 sort_name = CASE WHEN $9::text IS NOT NULL AND name !~ '[[:alpha:]]' AND NOT ('title' = ANY(locked_fields)) AND NOT ('sortTitle' = ANY(locked_fields)) THEN $10 ELSE sort_name END,
                  updated_at = now()
              WHERE id = $1",
         )
@@ -724,6 +729,8 @@ impl Enricher {
         .bind(air)
         .bind(Value::Object(fill))
         .bind(Value::Object(set))
+        .bind(fixed_name.as_deref())
+        .bind(fixed_name.as_deref().map(tachyon_catalog::sort_name_of))
         .execute(&self.pool)
         .await?;
         Ok(())

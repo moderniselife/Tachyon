@@ -996,3 +996,19 @@ async fn show_and_episode_nfos() {
     assert!(nfo.pending(10, &[]).await.unwrap().is_empty());
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_name_without_letters_takes_the_tmdb_title() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let (base, _mock) = tmdb_server().await;
+    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, ArtStore::new(art_dir.path()).unwrap());
+    // A Blu-ray stream file under a folder the parser didn't read: the name is the file stem.
+    let disc = c.upsert_movie(&NewTitle { name: "00000".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
+    assert!(matches!(e.enrich_title(disc.0).await.unwrap(), Outcome::Matched { .. }));
+    let t = c.title(disc).await.unwrap().unwrap();
+    assert_eq!(t.name, "The Matrix");
+    db.finish().await;
+}

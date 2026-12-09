@@ -50,6 +50,8 @@ struct Info {
     audio: Option<Audio>,
     languages: Vec<String>,
     dual_audio: bool,
+    dubbed: bool,
+    subbed: bool,
     multi_sub: bool,
     group: Option<String>,
     crc: Option<String>,
@@ -224,6 +226,8 @@ pub fn parse(path: &str) -> Release {
         audio: pick!(audio),
         languages,
         dual_audio: f.dual_audio || ds.iter().any(|d| d.dual_audio),
+        dubbed: f.dubbed || ds.iter().any(|d| d.dubbed),
+        subbed: f.subbed || ds.iter().any(|d| d.subbed),
         multi_sub: f.multi_sub || ds.iter().any(|d| d.multi_sub),
         group: pick!(group),
         crc: f.crc.clone(),
@@ -804,8 +808,14 @@ fn analyze(seg: &str, kind: Seg) -> Info {
         if l.code == "multi" && ms.iter().any(|&(a, b)| l.start >= a && l.start < b) {
             continue;
         }
-        if !info.languages.iter().any(|x| x == l.code) {
-            info.languages.push(l.code.to_string());
+        match l.code {
+            "subbed" => info.subbed = true,
+            "dubbed" => info.dubbed = true,
+            code => {
+                if !info.languages.iter().any(|x| x == code) {
+                    info.languages.push(code.to_string());
+                }
+            }
         }
     }
 
@@ -1117,7 +1127,14 @@ fn lang_code(word: &str) -> &'static str {
     match word.to_ascii_lowercase().as_str() {
         "english" | "eng" => "en",
         "german" | "ger" | "deu" => "de",
-        "french" | "truefrench" | "vostfr" | "vff" | "vfq" | "vfi" => "fr",
+        "french" | "truefrench" | "vff" | "vfq" | "vfi" => "fr",
+        "vostfr" | "subbed" => "subbed",
+        "dubbed" | "dub" => "dubbed",
+        "tamil" => "ta",
+        "telugu" => "te",
+        "nordic" => "nordic",
+        "esp" => "es",
+        "pl" => "pl",
         "italian" | "ita" => "it",
         "spanish" | "spa" | "latino" | "castellano" => "es",
         "japanese" | "jap" | "jpn" => "ja",
@@ -1163,10 +1180,26 @@ fn lang_tokens(s: &str, dotted: bool) -> Vec<LangTok> {
             caps
         };
         if ok {
-            out.push(LangTok { start: m.start(), code: lang_code(text), caps: caps || (multi && text.starts_with("MULT")) });
+            // "ENGLISH SUBS", "Sub.French": the language is the subtitles', not the audio.
+            let code = if !multi && sub_context(s, m.start(), m.end()) { "subbed" } else { lang_code(text) };
+            out.push(LangTok { start: m.start(), code, caps: caps || (multi && text.starts_with("MULT")) });
         }
     }
     out
+}
+
+/// Whether the word at `start..end` is a subtitle language: followed by "sub(s)/subtitles/st" or
+/// preceded by "sub(s)/subs-".
+fn sub_context(s: &str, start: usize, end: usize) -> bool {
+    let sep = |c: char| matches!(c, ' ' | '.' | '_' | '-' | '+' | '&');
+    let after = s[end..].trim_start_matches(sep).to_ascii_lowercase();
+    let word: String = after.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    if matches!(word.as_str(), "sub" | "subs" | "subtitle" | "subtitles" | "subbed" | "st") {
+        return true;
+    }
+    let before = s[..start].trim_end_matches(sep).to_ascii_lowercase();
+    let word: String = before.chars().rev().take_while(|c| c.is_ascii_alphabetic()).collect::<Vec<_>>().into_iter().rev().collect();
+    matches!(word.as_str(), "sub" | "subs" | "subtitle" | "subtitles" | "softsub" | "hardsub")
 }
 
 fn is_crc(inner: &str) -> bool {

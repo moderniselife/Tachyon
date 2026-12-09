@@ -79,6 +79,15 @@ pub fn parse_search(body: &[u8]) -> Result<Vec<SearchHit>, TmdbError> {
     serde_json::from_slice::<SearchResults>(body).map(|r| r.results).map_err(|e| TmdbError::Parse(e.to_string()))
 }
 
+/// A language or country entry of a TMDB detail (`iso_639_1` / `iso_3166_1`).
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct IsoRef {
+    #[serde(default)]
+    pub iso_639_1: Option<String>,
+    #[serde(default)]
+    pub iso_3166_1: Option<String>,
+}
+
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct Named {
     #[serde(default)]
@@ -308,6 +317,15 @@ pub struct Details {
     pub networks: Vec<Named>,
     #[serde(default)]
     pub production_companies: Vec<Named>,
+    /// Languages spoken in the title (in the same detail response as everything else).
+    #[serde(default)]
+    pub spoken_languages: Vec<IsoRef>,
+    /// Shows: origin countries (ISO 3166-1).
+    #[serde(default)]
+    pub origin_country: Vec<String>,
+    /// Movies: production countries.
+    #[serde(default)]
+    pub production_countries: Vec<IsoRef>,
     #[serde(default)]
     pub poster_path: Option<String>,
     #[serde(default)]
@@ -374,6 +392,21 @@ fn valid_youtube_key(k: &str) -> bool {
 }
 
 impl Details {
+    /// Languages spoken in the title, lowercase ISO 639-1.
+    pub fn spoken_language_codes(&self) -> Vec<String> {
+        self.spoken_languages.iter().filter_map(|l| l.iso_639_1.as_deref()).filter(|c| !c.is_empty() && *c != "xx").map(str::to_ascii_lowercase).collect()
+    }
+
+    /// Origin / production countries, upper-case ISO 3166-1.
+    pub fn country_codes(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.origin_country.clone();
+        v.extend(self.production_countries.iter().filter_map(|c| c.iso_3166_1.clone()));
+        v.iter_mut().for_each(|c| *c = c.to_ascii_uppercase());
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn display_name(&self) -> &str {
         self.title.as_deref().or(self.name.as_deref()).unwrap_or("")
     }

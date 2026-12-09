@@ -357,7 +357,9 @@ impl Canary {
         let method = play.get("method").and_then(Value::as_str).unwrap_or("direct").to_owned();
         let url = play.get("hlsUrl").and_then(Value::as_str).filter(|_| method != "direct").or_else(|| play.get("url").and_then(Value::as_str)).unwrap_or_default().to_owned();
         let out = if method == "direct" { self.direct_start_seek(&url, token, run, t0).await } else { self.hls_start_seek(&url, token, run, t0).await };
-        let how = format!("{tname} on {source} ({method})");
+        // A slow provider sets the floor for a cold start: say how slow, so a red row is read right.
+        let floor = self.sources.get(&source).and_then(|s| s.health().p50_ms).filter(|ms| *ms >= 5000).map(|ms| format!("; {source} takes about {:.0} s to start sending", ms as f64 / 1000.0)).unwrap_or_default();
+        let how = format!("{tname} on {source} ({method}){floor}");
         let probes = match out {
             Ok((start_ms, seek_ms)) => vec![Probe::timed(&sid, &sname, start_ms, Some(how.clone())), Probe::timed(&kid, &kname, seek_ms, Some(how))],
             // The start worked (`Some`), the seek did not.

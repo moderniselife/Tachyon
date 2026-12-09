@@ -14,10 +14,18 @@
 .missing-season-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.1); background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
 .missing-season-head p { margin: 0; color: var(--muted-2); }
 .season-check { margin: 10px 0 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.1); background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
-.season-check legend { padding: 0 6px; font-size: 14px; color: var(--muted); }
+.season-check legend { float: left; width: 100%; padding: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--muted-2); }
 .season-check-row { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
 .season-check-row.is-done { opacity: 0.6; cursor: default; }
-.season-check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+.season-check-row input {
+  appearance: none; -webkit-appearance: none; flex: none; width: 20px; height: 20px; margin: 0; border-radius: 7px; cursor: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.24); background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2); transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.season-check-row input:checked {
+  border-color: transparent; background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 10.5l3.2 3L15 6.5' fill='none' stroke='%2305060a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 18px no-repeat;
+}
+.season-check-row input:disabled { opacity: 0.5; }
 .season-check-meta { color: var(--muted); font-size: 13px; }
 [data-mode='tv'] .ep-missing .ep-blurb { font-size: 1.8rem; }
 [data-mode='tv'] .missing-line { font-size: 2rem; }

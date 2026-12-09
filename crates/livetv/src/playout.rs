@@ -890,11 +890,15 @@ struct Cover {
     secs: f64,
     text: Option<PathBuf>,
     deadline: Duration,
+    /// When the current wait began: the file being found and read, then (from when that is done)
+    /// ffmpeg opening it. Each gets the whole deadline, because a programme given up on is a
+    /// slate for its entire slot.
+    waiting_since: Instant,
 }
 
 impl Cover {
     fn expired(&self) -> bool {
-        self.started.elapsed() > self.deadline
+        self.waiting_since.elapsed() > self.deadline
     }
 }
 
@@ -1189,7 +1193,7 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
             Plan::Programme { airing, seek_ms, .. } => {
                 if cover.as_ref().is_none_or(|(s, _)| *s != airing.starts_at) {
                     let text = write_cover_text(&d, &run, &airing).await;
-                    cover = Some((airing.starts_at, Cover { started: Instant::now(), secs: 0.0, text, deadline: d.cfg.programme_deadline }));
+                    cover = Some((airing.starts_at, Cover { started: Instant::now(), secs: 0.0, text, deadline: d.cfg.programme_deadline, waiting_since: Instant::now() }));
                 }
                 let cv = &mut cover.as_mut().expect("set above").1;
                 let ready = match staged.take().filter(|s| s.0 == airing.starts_at) {
@@ -1208,6 +1212,8 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                             Prep::Failed(e) => Err(e),
                             Prep::Ready(r) => {
                                 let (m, p) = *r;
+                                // the file is found: ffmpeg opening it gets a deadline of its own
+                                cv.waiting_since = Instant::now();
                                 if cv.secs > before {
                                     // a slate played meanwhile: plan again from where it ended
                                     cursor += ms(cv.secs - before);

@@ -107,6 +107,9 @@ main:focus { outline: none; }
 }
 .m-header.is-scrolled { background: linear-gradient(180deg, rgba(5, 6, 10, 0.7), rgba(5, 6, 10, 0.35)); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06); }
 .m-brand { font-family: var(--font-head); font-weight: 650; font-size: 20px; letter-spacing: -0.02em; padding: 6px 0; border-radius: 8px; }
+/* the bell sits beside the account button, not in the middle of the bar */
+.m-header { gap: 10px; }
+.m-header .m-brand { margin-right: auto; }
 .shell-mobile > main { padding: 8px var(--gutter) 24px; }
 .tabbar {
   position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 30; display: flex; justify-content: space-around; padding: 6px;

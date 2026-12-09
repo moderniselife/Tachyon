@@ -336,7 +336,9 @@ impl LiveTv {
             .map(|(key, (derived, chans))| {
                 let name = r.name(&key, &derived);
                 let want = norm_name(&name);
-                let lead = chans.iter().find(|c| c.logo.is_some() && norm_name(&c.name) == want).or_else(|| chans.iter().find(|c| c.logo.is_some()));
+                // a broadcaster can wear its main channel's logo; a shelf of assorted channels (FAST,
+                // "Your channels", a playlist group) would only wear one of them, so it has none
+                let lead = chans.iter().find(|c| c.logo.is_some() && norm_name(&c.name) == want).or_else(|| chans.iter().find(|c| c.logo.is_some()).filter(|_| ORDER.contains(&key.as_str())));
                 let logo = lead.and_then(|c| c.logo.clone());
                 let colour = r.colour(&key, logo.as_deref());
                 let colour_pending = (colour.is_none() && key != YOUR_CHANNELS).then(|| logo.clone().filter(|l| l.starts_with("http://") || l.starts_with("https://"))).flatten();

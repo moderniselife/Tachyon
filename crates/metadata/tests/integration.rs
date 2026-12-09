@@ -542,7 +542,7 @@ async fn season_of(c: &Catalog, show: TitleId) -> TitleId {
 }
 
 #[tokio::test]
-async fn tmdb_id_owned_by_another_title_is_left_off() {
+async fn tmdb_id_owned_by_another_title_merges_into_it() {
     let db = db!();
     let c = &db.cat;
     let art_dir = tempfile::tempdir().unwrap();
@@ -552,11 +552,10 @@ async fn tmdb_id_owned_by_another_title_is_left_off() {
     let owner = c.upsert_movie(&NewTitle { name: "The Matrix (HD)".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
     let dup = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
     assert_eq!(e.enrich_title(dup.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
-    let d = c.title(dup).await.unwrap().unwrap();
-    assert_eq!(d.tmdb_id, None);
-    assert_eq!(d.metadata["tmdbDuplicateOf"], owner.0);
-    assert_eq!(d.metadata["tmdbId"], 603);
-    assert!(d.overview.is_some(), "the rest of the metadata still lands");
+    // A confident match onto a title that already owns the TMDB id folds the copy into it.
+    assert!(c.title(dup).await.unwrap().is_none(), "the duplicate was merged away");
+    let o = c.title(owner).await.unwrap().unwrap();
+    assert_eq!(o.tmdb_id, Some(603));
     db.finish().await;
 }
 

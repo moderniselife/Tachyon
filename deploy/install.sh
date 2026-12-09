@@ -499,7 +499,11 @@ download_release() {
 }
 
 install_binary() {
-  have systemctl || die "systemd is required for the binary install (use --docker otherwise)."
+  if ! have systemctl; then
+    # A dry run shows the plan anyway; a real run cannot go on.
+    [ "${DRY_RUN}" = 1 ] || die "systemd is required for the binary install (use --docker otherwise)."
+    warn "systemd is not available here; a real run would stop at this point (use --docker otherwise)"
+  fi
   info "Installing the release binary under systemd"
   ensure_user
   gpu="$(gpu_kind)"

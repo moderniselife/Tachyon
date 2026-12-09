@@ -77,6 +77,15 @@ function LivePlayerInner({ id }: { id: string }) {
     if (s) void api.post(`/livetv/sessions/${s.id}/stop`, {}, { keepalive: true }).catch(() => undefined);
   }, []);
 
+  // Tuners can take a while to hand over a first picture: say so rather than leave a bare spinner.
+  const [slowStart, setSlowStart] = useState(false);
+  useEffect(() => {
+    setSlowStart(false);
+    if (session) return;
+    const t = setTimeout(() => setSlowStart(true), 10_000);
+    return () => clearTimeout(t);
+  }, [id, session]);
+
   // start (or join) the live stream
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +164,7 @@ function LivePlayerInner({ id }: { id: string }) {
         setMediaError("This browser can't play HLS streams.");
         return;
       }
-      const h = new Hls({ liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 8, maxBufferLength: 20, backBufferLength: 20, lowLatencyMode: false });
+      const h = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 8, maxBufferLength: 20, backBufferLength: 20, lowLatencyMode: false });
       let recovered = false;
       h.on(Hls.Events.ERROR, (_e, d) => {
         if (!d.fatal) return;
@@ -279,6 +288,7 @@ function LivePlayerInner({ id }: { id: string }) {
       {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
       {session && !noMedia && waiting && !casting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
       {!session && !error && <div className="pl-spinner" role="status" aria-label="Starting channel" />}
+      {!session && !error && <p className="pl-tuning" aria-live="polite">{slowStart ? `Still tuning${channel ? ` ${channel.name}` : ''}. Some channels take up to 45 seconds to start.` : `Tuning${channel ? ` ${channel.name}` : ''}…`}</p>}
 
       <div className="pl-top pl-controls" aria-hidden={!active}>
         <Link to="/live" onClick={(e) => { e.preventDefault(); goBack(); }} className="pl-back focusable" aria-label="Back to guide"><IconBack size={24} /></Link>

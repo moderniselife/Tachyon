@@ -93,15 +93,16 @@ interface Dest { id: string; to: string; label: string }
 function libraryMenuItems(libraries: Library[], liveEnabled: boolean, pins: string[], toggle: (id: string) => void, more: MenuItem[]): MenuItem[] {
   const items: MenuItem[] = [];
   const pinOf = (id: string, name: string) => ({ pinned: pins.includes(id), label: `${pins.includes(id) ? 'Unpin' : 'Pin'} ${name}`, onToggle: () => toggle(id) });
+  // Libraries in type order with no subheadings (the icons say the type), then Live TV, which is a
+  // library too, then everything else under More.
   for (const g of groupLibraries(libraries.filter((l) => !(liveEnabled && l.kind === 'live')))) {
-    items.push({ key: `sec-${g.id}`, label: g.label, section: true });
     for (const l of g.libraries) {
       const Icon = KIND_ICON[l.kind];
       items.push({ key: l.id, label: l.name, hint: l.countLabel, href: `/library/${l.id}`, icon: Icon ? <Icon size={18} /> : undefined, pin: pinOf(l.id, l.name) });
     }
   }
-  items.push({ key: 'sec-more', label: 'More', section: true });
   if (liveEnabled) items.push({ key: LIVE_PIN, label: 'Live TV', href: '/live', icon: <IconRadio size={18} />, pin: pinOf(LIVE_PIN, 'Live TV') });
+  if (more.length > 0) items.push({ key: 'sec-more', label: 'More', section: true });
   return [...items, ...more];
 }
 
@@ -190,6 +191,7 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
           {shown.map((d) => <NavLink key={d.id} to={d.to} className="topnav-link focusable">{d.label}</NavLink>)}
           <Menu
             heading="Libraries"
+            showHeading={false}
             className="libs"
             align="start"
             items={libraryMenuItems(libs, liveOn, pins, toggle, more)}
@@ -248,7 +250,7 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
       <div className="tvnav-links" ref={listRef}>
         <NavLink to="/" end className="tvnav-link focusable">Home</NavLink>
         {dests.slice(0, fit).map((d) => <NavLink key={d.id} to={d.to} className="tvnav-link focusable">{d.label}</NavLink>)}
-        <Menu heading="Libraries" className="libs" align="start" items={libraryMenuItems(libs, liveOn, pins, toggle, more)} button={({ props }) => button(props)} />
+        <Menu heading="Libraries" showHeading={false} className="libs" align="start" items={libraryMenuItems(libs, liveOn, pins, toggle, more)} button={({ props }) => button(props)} />
         <div className="tvnav-measure" ref={measureRef} aria-hidden="true">
           <span className="tvnav-link">Home</span>
           {dests.map((d) => <span key={d.id} className="tvnav-link">{d.label}</span>)}

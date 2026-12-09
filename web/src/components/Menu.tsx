@@ -25,6 +25,8 @@ interface Props {
   button: (p: { open: boolean; props: Record<string, unknown> }) => ReactNode;
   items: MenuItem[];
   heading?: string;
+  /** Show the heading as a title in the menu (it always labels the menu for screen readers). */
+  showHeading?: boolean;
   placement?: 'bottom' | 'top';
   align?: 'start' | 'end';
   className?: string;
@@ -32,7 +34,7 @@ interface Props {
   footer?: ReactNode;
 }
 
-export function Menu({ button, items, heading, placement = 'bottom', align = 'end', className = '', radio = false, footer }: Props) {
+export function Menu({ button, items, heading, showHeading = true, placement = 'bottom', align = 'end', className = '', radio = false, footer }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -114,7 +116,7 @@ export function Menu({ button, items, heading, placement = 'bottom', align = 'en
       })}
       {open && pos && createPortal(
         <div id={id} ref={list} className={`menu-pop menu-${placement} menu-${align} ${className ? `${className}-pop` : ''}`} style={pos} role="menu" aria-label={heading} data-focus-trap>
-          {heading && <div className="menu-heading" aria-hidden="true">{heading}</div>}
+          {heading && showHeading && <div className="menu-heading" aria-hidden="true">{heading}</div>}
           {items.map((it) => {
             if (it.section) return <div key={it.key} className="menu-section" role="presentation">{it.label}</div>;
             const row = (

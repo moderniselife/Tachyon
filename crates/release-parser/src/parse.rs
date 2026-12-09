@@ -213,9 +213,14 @@ pub fn parse(path: &str) -> Release {
         || r.absolute_episode.is_some()
         || r.air_date.is_some()
         || r.special;
+    // A file with no episode marker inside a multi-season pack ("24 (2001) S01-S09/06 - Prop
+    // Department.mkv") is the pack's bonus material, not a film of the show's name.
+    let in_tv_pack = ds.iter().any(|d| d.multi_season);
+    let bonus_in_pack = in_tv_pack && !f.has_episode_marker && f.season.is_none() && f.absolute.is_none() && f.air_date.is_none() && !f.special && f.episodes.is_empty();
     let extra = f.extra_sample
         || (f.extra_tail && !f.has_episode_marker)
-        || ds.iter().any(|d| d.extra_folder);
+        || ds.iter().any(|d| d.extra_folder)
+        || bonus_in_pack;
     r.kind = if extra {
         Kind::Extra
     } else if is_episode {

@@ -128,7 +128,7 @@ fn hit_json(h: &SearchHit) -> Value {
 async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyhow::Result<Value> {
     let user = json!({ "libraryTitle": t.name, "year": t.year, "kind": t.kind, "library": t.library, "files": t.paths }).to_string();
     let guess = ai
-        .complete_json(Feature::Organise, GUESS_SYSTEM, &user, 300, 2, |v| {
+        .complete_json(Feature::Organise, GUESS_SYSTEM, &user, 1024, 2, |v| {
             let title = v.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("title is missing")?;
             Ok((title.to_owned(), v.get("year").and_then(Value::as_i64).map(|y| y as i32), v.get("kind").and_then(Value::as_str).unwrap_or("").to_owned(), v.get("alternatives").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).take(3).collect::<Vec<_>>()).unwrap_or_default()))
         })
@@ -162,7 +162,7 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
     let ids: Vec<i64> = hits.iter().map(|h| h.id).collect();
     let user = json!({ "libraryTitle": t.name, "year": t.year, "kind": t.kind, "files": t.paths, "candidates": cands }).to_string();
     let (pick, confidence, reason) = ai
-        .complete_json(Feature::Organise, PICK_SYSTEM, &user, 300, 2, |v| {
+        .complete_json(Feature::Organise, PICK_SYSTEM, &user, 1024, 2, |v| {
             let id = v.get("tmdbId").and_then(Value::as_i64);
             if let Some(id) = id {
                 if !ids.contains(&id) {

@@ -134,6 +134,7 @@ fn cases() -> Vec<Case> {
         movie("movies/1992 (2024)/1992.2022.1080p.BluRay.H264-MiMESiS.mkv", "1992", 2024),
         movie("Movies/Dune (2021) {tmdb-438631}/Dune.2021.2160p.mkv", "Dune", 2021),
         ep("Shows/Doctor Who (2005)/Season 1/Doctor.Who.2005.S01E01.Rose.mkv", "Doctor Who", 1, &[1]),
+        c("realdebrid/__all__/24 (2001) S01-S09 (1080p BluRay x265 10bit Mixed Silence)/06 - Prop Department Part 1 Weapons.mkv", Extra, "06 - Prop Department Part 1 Weapons"),
         ep("tvs/The Office (US)/Uncategorized/The.Office.Superfan.Extended.Cut.720p.10bit.WEBRip.x265-budgetbits/The.Office.Extended.Cut.S01.720p.10bit.WEBRip.x265-budgetbits/The.Office.Extended.Cut.S01E01.Pilot.720p.10bit.WEBRip.x265-budgetbits.mkv", "The Office (US)", 1, &[1]),
         // ---------------- scene TV ----------------
         ep("shows/The Office (US)/Season 02/The.Office.US.S02E05.720p.WEB-DL.DD5.1.H.264-NTb.mkv", "The Office (US)", 2, &[5])

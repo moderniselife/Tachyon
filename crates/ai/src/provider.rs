@@ -117,7 +117,10 @@ impl LlmClient {
                 .map(|parts| parts.iter().filter(|p| p.get("type").and_then(Value::as_str).unwrap_or("text") == "text").filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(""))
                 .unwrap_or_default();
             if text.is_empty() {
-                return Err(AiError::Invalid("the answer has no text".into()));
+                // Say why: a refusal, running out of tokens (thinking can use them all), …
+                let stop = v.get("stop_reason").and_then(Value::as_str).unwrap_or("unknown");
+                let kinds: Vec<&str> = v.get("content").and_then(Value::as_array).map(|p| p.iter().filter_map(|x| x.get("type").and_then(Value::as_str)).collect()).unwrap_or_default();
+                return Err(AiError::Invalid(format!("the answer has no text (stop reason {stop}, blocks {kinds:?})")));
             }
             let u = v.get("usage");
             let n = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);

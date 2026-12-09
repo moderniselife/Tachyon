@@ -317,6 +317,11 @@ impl Source {
     /// Waits for room in this source's request budget (`requests_per_minute`); background work
     /// (see [`limit::background`]) only gets half of it.
     pub async fn pace(&self) {
+        // Background work stands aside entirely while the provider has recently pushed back, so
+        // playback gets the whole (shared, per-account) budget; it resumes after ten calm minutes.
+        while limit::is_background() && self.recently_busy() {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
         self.limit.acquire().await;
     }
 
@@ -355,6 +360,13 @@ impl Source {
         let n = self.learner.lock().unwrap().busy(Instant::now());
         tracing::warn!(source = %self.cfg.name, "{} said it is busy; keeping to {n} requests a minute", self.cfg.name);
         self.apply_rate();
+    }
+
+    /// The provider said "too many requests" in the last ten minutes. Optional work (index
+    /// builds, scans) should leave the whole budget to playback until it has been calm a while:
+    /// the limit is usually per account, shared with whatever else (Plex, Tunarr) uses it.
+    pub fn recently_busy(&self) -> bool {
+        self.learner.lock().unwrap().busy_within(Instant::now(), std::time::Duration::from_secs(600))
     }
 
     /// Counts a request (from here or from a walk) toward the learned budget.

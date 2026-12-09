@@ -83,6 +83,11 @@ impl Learner {
         Some(next)
     }
 
+    /// Whether the provider pushed back within `within`.
+    pub fn busy_within(&self, now: Instant, within: Duration) -> bool {
+        self.last_busy.is_some_and(|b| now.duration_since(b) < within)
+    }
+
     pub fn learned(&self) -> Option<u32> {
         self.learned
     }

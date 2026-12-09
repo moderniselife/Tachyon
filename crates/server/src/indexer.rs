@@ -201,7 +201,7 @@ impl Indexer {
         // Also while the source is rate-limiting us (its limit is shared with playback), and
         // while anyone is watching something from this source: a slow provider answers one
         // request after another, so an index build there makes the viewer's next segment wait.
-        while (src.free_connections() < want || src.health().backing_off_ms > 0 || self.watching_from(&job.source)) && started.elapsed() < Duration::from_secs(600) {
+        while (src.free_connections() < want || src.health().backing_off_ms > 0 || src.recently_busy() || self.watching_from(&job.source)) && started.elapsed() < Duration::from_secs(600) {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }

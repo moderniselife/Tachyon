@@ -338,7 +338,11 @@ impl LiveManager {
                 return Ok(());
             }
             if let Some(status) = exited {
-                return Err(format!("{} ({}): ffmpeg exited ({status}) before the stream started: {}", ch.name, ch.tuner_name, tail_log(&run.dir).await));
+                let log = tail_log(&run.dir).await;
+                if log.contains("Invalid data found when processing input") {
+                    return Err(format!("{} ({}) answered but sent nothing playable; the channel may be off air right now. ({log})", ch.name, ch.tuner_name));
+                }
+                return Err(format!("{} ({}): ffmpeg exited ({status}) before the stream started: {log}", ch.name, ch.tuner_name));
             }
             if Instant::now() > deadline {
                 return Err(format!("{} ({}) didn't send any video within {} s: {}", ch.name, ch.tuner_name, self.cfg.start_timeout.as_secs(), tail_log(&run.dir).await));

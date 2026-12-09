@@ -90,19 +90,43 @@ fn channel_n(lower: &str, n: &str, w: &str) -> bool {
 
 /// The network of a channel by rules.
 pub fn derive(name: &str, group: Option<&str>, tuner_name: &str, tuner_kind: &str) -> Derived {
+    derive_with_stream(name, group, tuner_name, tuner_kind, "")
+}
+
+/// The network of a channel by rules, also reading its stream address: an IPTV playlist such as
+/// i.mjh.nz names its streams by network ("10-shockwave", "sbs-sbs-chill", "...-fast").
+pub fn derive_with_stream(name: &str, group: Option<&str>, tuner_name: &str, tuner_kind: &str, stream_url: &str) -> Derived {
     let tn = tuner_name.to_lowercase();
     if tuner_kind == "virtual" || tn.contains("tunarr") || tn.contains("tachyon") {
         return known(YOUR_CHANNELS, "Your channels");
     }
+    if let Some(d) = by_name(name) {
+        return d;
+    }
+    if let Some(d) = by_stream(stream_url) {
+        return d;
+    }
+    // A tuner that is itself one network's app (the 7plus, 9Now or 10 Play tuners): its FAST
+    // channels belong with that network rather than under the tuner's name.
+    if let Some(d) = by_name(tuner_name) {
+        return d;
+    }
+    let other = group.map(str::trim).filter(|g| !g.is_empty()).unwrap_or(tuner_name.trim());
+    let other = if other.is_empty() { "Other" } else { other };
+    Derived { key: slug(other), name: other.to_string() }
+}
+
+/// The Australian networks by a channel's (or a tuner's) name.
+fn by_name(name: &str) -> Option<Derived> {
     let base = strip_parens(name);
     let lower = base.to_lowercase();
     // "ABC" and "SBS" lead a word that may carry on ("ABCNews", "SBS Viceland") but not "Abcdef".
     let acronym = |a: &str| lower.starts_with(a) && !base.chars().nth(a.len()).is_some_and(char::is_lowercase);
     if number(&lower, "7") || word(&lower, "seven") || channel_n(&lower, "7", "seven") {
-        return known("seven", "Seven");
+        return Some(known("seven", "Seven"));
     }
     if number(&lower, "9") || word(&lower, "nine") || channel_n(&lower, "9", "nine") {
-        return known("nine", "Nine");
+        return Some(known("nine", "Nine"));
     }
     if number(&lower, "10")
         || lower == "ten"
@@ -111,17 +135,46 @@ pub fn derive(name: &str, group: Option<&str>, tuner_name: &str, tuner_kind: &st
         || word(&lower, "nickelodeon")
         || lower.starts_with("nick jr")
     {
-        return known("ten", "10");
+        return Some(known("ten", "10"));
     }
     if acronym("abc") {
-        return known("abc", "ABC");
+        return Some(known("abc", "ABC"));
     }
     if acronym("sbs") || word(&lower, "nitv") {
-        return known("sbs", "SBS");
+        return Some(known("sbs", "SBS"));
     }
-    let other = group.map(str::trim).filter(|g| !g.is_empty()).unwrap_or(tuner_name.trim());
-    let other = if other.is_empty() { "Other" } else { other };
-    Derived { key: slug(other), name: other.to_string() }
+    None
+}
+
+/// The network an i.mjh.nz stream id names: `10-…`, `9…`, `7…`, `sbs-…`, `abc-…`, or a FAST
+/// channel (`…-fast`). Other playlists: nothing.
+fn by_stream(url: &str) -> Option<Derived> {
+    let url = url.split('|').next().unwrap_or("").trim().to_lowercase();
+    let host = url.split("://").nth(1)?.split('/').next()?;
+    if !(host == "mjh.nz" || host.ends_with(".mjh.nz")) {
+        return None;
+    }
+    let file = url.split(['?', '#']).next()?.rsplit('/').next()?;
+    let id = file.strip_suffix(".m3u8").unwrap_or(file);
+    if number(id, "7") || word(id, "seven") {
+        return Some(known("seven", "Seven"));
+    }
+    if number(id, "9") || word(id, "nine") {
+        return Some(known("nine", "Nine"));
+    }
+    if number(id, "10") || word(id, "ten") {
+        return Some(known("ten", "10"));
+    }
+    if word(id, "abc") {
+        return Some(known("abc", "ABC"));
+    }
+    if word(id, "sbs") || word(id, "nitv") {
+        return Some(known("sbs", "SBS"));
+    }
+    if id.ends_with("-fast") {
+        return Some(known("fast", "FAST channels"));
+    }
+    None
 }
 
 /// Where a network stands for sorting: the Australian ones in their usual order, then others by
@@ -206,7 +259,7 @@ impl Resolver {
             return (k.clone(), n);
         }
         let (tn, tk) = self.tuners.get(&c.tuner_id).cloned().unwrap_or((c.tuner_name.clone(), String::new()));
-        let d = derive(&c.name, c.group_title.as_deref(), &tn, &tk);
+        let d = derive_with_stream(&c.name, c.group_title.as_deref(), &tn, &tk, &c.stream_url);
         (d.key, d.name)
     }
 
@@ -399,6 +452,26 @@ mod tests {
         assert_eq!(derive("Ninety", None, "Foxtel", "m3u").key, "foxtel");
         assert_eq!(derive("Abcdef", None, "Foxtel", "m3u").key, "foxtel");
         assert_eq!(derive("Tennis Channel", None, "Foxtel", "m3u").key, "foxtel");
+    }
+
+    #[test]
+    fn network_apps_and_iptv_streams() {
+        // FAST channels on a network's own tuner join that network
+        assert_eq!(derive("Surveillance Central", None, "7plus", "hdhomerun").key, "seven");
+        assert_eq!(derive("Jamie Oliver", None, "10 Play", "hdhomerun").key, "ten");
+        assert_eq!(derive("Married at First Sight", None, "9Now", "hdhomerun").key, "nine");
+        // i.mjh.nz names its streams by network
+        let m = |name: &str, url: &str| derive_with_stream(name, Some("Au"), "Free-to-air (i.mjh.nz Sydney)", "m3u", url).key;
+        assert_eq!(m("Shockwave", "https://i.mjh.nz/.r/10-shockwave.m3u8|User-Agent=x"), "ten");
+        assert_eq!(m("Insight", "https://i.mjh.nz/.r/sbs-sb02.m3u8"), "sbs");
+        assert_eq!(m("ABC TV", "https://c.mjh.nz/abc-nsw.m3u8"), "abc");
+        assert_eq!(m("Mystery", "https://i.mjh.nz/.r/9mysteryparanormal-fast.m3u8"), "nine");
+        assert_eq!(m("Water Rats", "https://i.mjh.nz/.r/waterrats-fast.m3u8"), "fast");
+        assert_eq!(m("Sky Racing #2", "https://i.mjh.nz/.r/sky-racing-2.m3u8"), "au");
+        // other hosts are not read
+        assert_eq!(derive_with_stream("Shockwave", Some("Pay TV"), "x", "m3u", "https://example.com/10-shockwave.m3u8").key, "pay-tv");
+        // a tuner named for no network changes nothing
+        assert_eq!(derive("Some Channel", None, "HDHomeRun", "hdhomerun").key, "hdhomerun");
     }
 
     #[test]

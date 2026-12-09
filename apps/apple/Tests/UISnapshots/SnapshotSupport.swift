@@ -111,16 +111,9 @@ enum Snapshotter {
     @MainActor
     static func capture<V: View>(_ name: String, size: CGSize, settle: TimeInterval = 3, test: XCTestCase, @ViewBuilder _ view: () -> V) async throws {
         let app = makeModel()
-        #if os(iOS)
-        let offline = OfflineManager()
-        offline.attach(app)
         let root = view()
             .environment(app)
-            .environment(offline)
-        #else
-        let root = view()
-            .environment(app)
-        #endif
+            .modifier(OfflineEnvironment(app: app))
             .environment(\.accent, app.accentColor)
             .tint(app.accentColor)
             .preferredColorScheme(.dark)
@@ -149,5 +142,19 @@ enum Snapshotter {
         attachment.lifetime = .keepAlways
         test.add(attachment)
         window.isHidden = true
+    }
+}
+
+/// The iPhone app's screens expect the offline manager in the environment; tvOS has none.
+private struct OfflineEnvironment: ViewModifier {
+    let app: AppModel
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        let offline = OfflineManager()
+        offline.attach(app)
+        return content.environment(offline)
+        #else
+        return content
+        #endif
     }
 }

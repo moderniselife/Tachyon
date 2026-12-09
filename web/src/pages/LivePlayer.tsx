@@ -34,6 +34,20 @@ function LivePlayerInner({ id }: { id: string }) {
   const castingRef = useRef(false);
   const noMedia = !!session && session.url.startsWith('mock:');
 
+  // Leaving the player: drop the stream now. A <video> taken out of the page keeps its connection
+  // open until it is garbage-collected, and the browser only allows six per server.
+  const lastVideo = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (videoRef.current) lastVideo.current = videoRef.current;
+  });
+  useEffect(() => () => {
+    const v = lastVideo.current;
+    if (!v) return;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  }, []);
+
   const channel = session?.channel ?? channels?.find((c) => c.id === id);
 
   // A tuner that accepts the channel but never sends a picture would leave the spinner up for

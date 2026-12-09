@@ -93,8 +93,8 @@ async fn view(st: &ApiState, id: i64) -> Result<Value, ApiError> {
     let m = &r.metadata;
     let text = |k: &str| m.get(k).and_then(Value::as_str);
     let files: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM files f WHERE f.state = 'available' AND (f.title_id = $1
-            OR f.title_id IN (SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = $1))",
+        "SELECT count(*) FROM files f WHERE f.state = 'available' AND f.title_id = ANY(ARRAY(
+            SELECT $1::bigint UNION ALL SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = $1))",
     )
     .bind(id)
     .fetch_one(st.catalog.pool())
@@ -587,8 +587,8 @@ async fn review_matches(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Q
     type ReviewRow = (i64, String, String, Option<i32>, Option<i64>, Option<f64>, Option<String>, i64, Option<String>);
     let rows: Vec<ReviewRow> = sqlx::query_as(&format!(
         "SELECT t.id, t.kind, t.name, t.year, t.tmdb_id, (t.metadata->>'matchConfidence')::float8, t.metadata->>'poster',
-                (SELECT count(*) FROM files f WHERE f.state = 'available' AND (f.title_id = t.id
-                    OR f.title_id IN (SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = t.id))),
+                (SELECT count(*) FROM files f WHERE f.state = 'available' AND f.title_id = ANY(ARRAY(
+                    SELECT t.id UNION ALL SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = t.id))),
                 (SELECT f.path FROM files f WHERE f.title_id = t.id AND f.state = 'available' ORDER BY f.size DESC LIMIT 1)
          FROM titles t WHERE {WHERE}
          ORDER BY (t.tmdb_id IS NOT NULL), (t.metadata->>'matchConfidence')::float8 NULLS LAST, t.added_at DESC, t.id DESC

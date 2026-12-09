@@ -708,6 +708,12 @@ async fn native_requests_search_tmdb_and_send_releases_without_seerr() {
     assert_eq!(items.iter().map(|i| i["tmdbId"].as_i64().unwrap()).collect::<Vec<_>>(), [603, 604]);
     assert_eq!((items[0]["status"].as_str(), items[0]["titleId"].as_str()), (Some("available"), Some(have.to_string().as_str())));
     assert_eq!(items[1]["status"], "none");
+    // The same search again is answered from the cache with the same result.
+    assert_eq!(t.call("GET", "/requests/search?q=The%20Matrix", None).await.1["items"], v["items"]);
+    // A show's seasons are available by TMDB id, whether or not the library has it.
+    let (s, seasons) = t.call("GET", "/requests/shows/37854/seasons", None).await;
+    assert_eq!(s, StatusCode::OK, "{seasons}");
+    assert_eq!(seasons["tmdbId"], 37854);
 
     // An admin's request is approved straight away; the worker picks the 1080p release (not the cam).
     let (s, v) = t.call("POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 604}))).await;

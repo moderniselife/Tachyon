@@ -300,3 +300,6 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 
 .tp-language-note { margin: 10px 0 0; font-size: 0.9rem; color: var(--text-dim, #b8b8c4); }
 .tp-language-note .link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+
+.search-missing { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; }
+.search-missing-title { margin: 0; font-size: 18px; font-weight: 600; }

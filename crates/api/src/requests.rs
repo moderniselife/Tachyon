@@ -153,6 +153,7 @@ pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/requests/status", get(status))
         .route("/requests/search", get(search))
+        .route("/requests/shows/:tmdb_id/seasons", get(show_seasons))
         .route("/requests", get(list).post(create))
         .route("/requests/:id", axum::routing::delete(cancel))
 }
@@ -173,6 +174,12 @@ async fn may_request(state: &ApiState, a: &Authed) -> Result<Settings, ApiError>
         return Err(ApiError::forbidden("this profile can't request titles"));
     }
     Ok(s)
+}
+
+/// Seasons of a show by TMDB id (for a show the library may not have), shaped like `/titles/{id}/missing`.
+async fn show_seasons(State(state): State<ApiState>, a: Authed, Path(tmdb_id): Path<i64>) -> Result<Json<Value>, ApiError> {
+    may_request(&state, &a).await?;
+    Ok(Json(crate::missing::report_by_tmdb(&state, tmdb_id).await?))
 }
 
 async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
@@ -240,10 +247,50 @@ fn hit_status(status: &str) -> &'static str {
     }
 }
 
-/// TMDB search (movies and shows together, most popular first) for native requests.
-async fn native_search(state: &ApiState, a: &Authed, term: &str) -> Result<Json<Value>, ApiError> {
+/// Recent TMDB searches (term to hits), so typing and retyping doesn't hammer TMDB.
+struct SearchCache {
+    ttl: std::time::Duration,
+    cap: usize,
+    map: std::collections::HashMap<String, (std::time::Instant, Vec<SearchHit>)>,
+}
+
+impl SearchCache {
+    fn new(ttl: std::time::Duration, cap: usize) -> Self {
+        Self { ttl, cap, map: Default::default() }
+    }
+    fn get(&mut self, key: &str) -> Option<Vec<SearchHit>> {
+        let fresh = self.map.get(key).is_some_and(|(t, _)| t.elapsed() < self.ttl);
+        if !fresh {
+            self.map.remove(key);
+            return None;
+        }
+        self.map.get(key).map(|(_, h)| h.clone())
+    }
+    fn put(&mut self, key: String, hits: Vec<SearchHit>) {
+        self.map.retain(|_, (t, _)| t.elapsed() < self.ttl);
+        if self.map.len() >= self.cap {
+            if let Some(oldest) = self.map.iter().min_by_key(|(_, (t, _))| *t).map(|(k, _)| k.clone()) {
+                self.map.remove(&oldest);
+            }
+        }
+        self.map.insert(key, (std::time::Instant::now(), hits));
+    }
+}
+
+fn search_cache() -> &'static std::sync::Mutex<SearchCache> {
+    static C: std::sync::OnceLock<std::sync::Mutex<SearchCache>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(SearchCache::new(std::time::Duration::from_secs(300), 128)))
+}
+
+/// TMDB's own answer for a term (cached for a few minutes, never waits on TMDB for more than 5 s).
+async fn tmdb_hits(state: &ApiState, term: &str) -> Result<Vec<SearchHit>, ApiError> {
+    let key = term.to_lowercase();
+    if let Some(h) = search_cache().lock().ok().and_then(|mut c| c.get(&key)) {
+        return Ok(h);
+    }
     let tmdb = tmdb_of(state)?;
-    let (movies, shows) = tokio::join!(tmdb.search_movie(term, None), tmdb.search_tv(term, None));
+    let both = async { tokio::join!(tmdb.search_movie(term, None), tmdb.search_tv(term, None)) };
+    let (movies, shows) = tokio::time::timeout(std::time::Duration::from_secs(5), both).await.map_err(|_| ApiError::timeout("TMDB took too long to answer"))?;
     let err = |e: tachyon_metadata::tmdb::TmdbError| ApiError::bad_gateway(&format!("TMDB: {e}"));
     let mut all: Vec<(f64, SearchHit)> = Vec::new();
     for (mt, list) in [("movie", movies.map_err(err)?), ("tv", shows.map_err(err)?)] {
@@ -265,7 +312,16 @@ async fn native_search(state: &ApiState, a: &Authed, term: &str) -> Result<Json<
         }
     }
     all.sort_by(|x, y| y.0.total_cmp(&x.0));
-    let mut hits: Vec<SearchHit> = all.into_iter().map(|(_, h)| h).take(30).collect();
+    let hits: Vec<SearchHit> = all.into_iter().map(|(_, h)| h).take(30).collect();
+    if let Ok(mut c) = search_cache().lock() {
+        c.put(key, hits.clone());
+    }
+    Ok(hits)
+}
+
+/// TMDB search (movies and shows together, most popular first) for native requests.
+async fn native_search(state: &ApiState, a: &Authed, term: &str) -> Result<Json<Value>, ApiError> {
+    let mut hits = tmdb_hits(state, term).await?;
     // Anyone's request for the same title counts: it will arrive for everyone.
     let ids: Vec<i64> = hits.iter().map(|h| h.tmdb_id).collect();
     let reqs: Vec<(String, i64, String)> = sqlx::query_as("SELECT media_type, tmdb_id, status FROM media_requests WHERE tmdb_id = ANY($1) AND backend = 'native'")
@@ -933,6 +989,21 @@ async fn mark_part_arrivals(pool: &PgPool, tmdb: Option<&tachyon_metadata::TmdbC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_cache_expires_and_evicts_oldest() {
+        let hit = |id| SearchHit { media_type: "movie".into(), tmdb_id: id, title: "x".into(), year: None, overview: None, poster: None, status: "none".into(), title_id: None };
+        let mut c = SearchCache::new(std::time::Duration::from_secs(60), 2);
+        c.put("a".into(), vec![hit(1)]);
+        c.put("b".into(), vec![hit(2)]);
+        assert_eq!(c.get("a").map(|h| h[0].tmdb_id), Some(1));
+        c.put("c".into(), vec![hit(3)]);
+        assert!(c.get("a").is_none(), "the oldest entry made room");
+        assert!(c.get("b").is_some() && c.get("c").is_some());
+        let mut short = SearchCache::new(std::time::Duration::ZERO, 2);
+        short.put("a".into(), vec![hit(1)]);
+        assert!(short.get("a").is_none(), "expired");
+    }
 
     #[test]
     fn hits_keep_movies_and_shows() {

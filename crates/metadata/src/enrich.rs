@@ -50,6 +50,10 @@ const DERIVED_CONFIDENCE_CAP: f64 = 0.8;
 
 /// Matches below this confidence (and titles with no match at all) go to the review queue.
 pub const REVIEW_THRESHOLD: f64 = 0.7;
+/// The least sure a name-only match can be (no year to compare) and still be reported as a hint
+/// that a title is the other kind: a hint changes nothing, and titles with an episode marker
+/// rarely have a year.
+const HINT_MIN_CONFIDENCE: f64 = 0.6;
 
 /// Choose the search hit that is this title: an exact (normalised) name match, within a year of
 /// the title's year when it has one, the nearest year first, then the most popular.
@@ -640,7 +644,7 @@ impl Enricher {
                 break;
             }
         }
-        Ok(found.filter(|(_, c)| *c >= REVIEW_THRESHOLD).map(|(id, c)| json!({"kind": if other { "show" } else { "movie" }, "tmdbId": id, "confidence": c})))
+        Ok(found.filter(|(_, c)| *c >= HINT_MIN_CONFIDENCE).map(|(id, c)| json!({"kind": if other { "show" } else { "movie" }, "tmdbId": id, "confidence": c})))
     }
 
     pub(crate) async fn fetch_art(&self, size: &str, path: &str) -> Option<String> {
@@ -788,7 +792,22 @@ impl Enricher {
         // 00000.m2ts), all one case ("1 happy family usa" from 1.happy.family.usa), or the same
         // words with worse punctuation ("1 Happy Family USA" for "#1 Happy Family USA"). A name
         // that reads like a name of its own keeps the one it was filed under.
-        let fixed_name = local.title.clone().or_else(|| Some(d.display_name().to_owned())).filter(|n| n.chars().any(char::is_alphabetic));
+        let mut fixed_name = local.title.clone().or_else(|| Some(d.display_name().to_owned())).filter(|n| n.chars().any(char::is_alphabetic));
+        // Another title already filed under that name and year (one name per kind and year): keep
+        // this one's name rather than fail the whole update. The tmdb id check above flags it to merge.
+        if let Some(n) = fixed_name.as_deref() {
+            let clash: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM titles o, titles me WHERE me.id = $1 AND o.id <> me.id AND o.kind = me.kind
+                     AND lower(o.name) = lower($2) AND coalesce(o.year, 0) = coalesce(me.year, 0))",
+            )
+            .bind(t.id)
+            .bind(n)
+            .fetch_one(&self.pool)
+            .await?;
+            if clash {
+                fixed_name = None;
+            }
+        }
         locks::strip_locked(&mut set, locked);
         locks::strip_locked(&mut fill, locked);
         sqlx::query(

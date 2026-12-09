@@ -250,6 +250,12 @@ async fn missing(State(state): State<ApiState>, a: Authed, Path(id): Path<String
     let pool = state.catalog.pool();
     let row: Option<(String, Option<i64>)> = sqlx::query_as("SELECT kind, tmdb_id FROM titles WHERE id = $1").bind(id.0).fetch_optional(pool).await?;
     let Some((_, Some(tmdb_id))) = row.filter(|(k, t)| k == "show" && t.is_some()) else { return Err(ApiError::not_found("no TMDB match for this show")) };
+    Ok(Json(report_by_tmdb(&state, tmdb_id).await?))
+}
+
+/// The missing report for a show by TMDB id (the library need not have it).
+pub(crate) async fn report_by_tmdb(state: &ApiState, tmdb_id: i64) -> Result<Value, ApiError> {
+    let pool = state.catalog.pool();
     let tmdb = state.enricher.as_deref().map(|e| e.tmdb());
     let Some(show) = show_data(pool, tmdb, tmdb_id).await? else { return Err(ApiError::unavailable("TMDB isn't set up on this server")) };
     let present = present_episodes(pool, tmdb_id).await?;
@@ -257,7 +263,7 @@ async fn missing(State(state): State<ApiState>, a: Authed, Path(id): Path<String
     let mut out = report(&show, &present, &today);
     out["requested"] = requested(pool, tmdb_id).await?;
     out["tmdbId"] = json!(tmdb_id);
-    Ok(Json(out))
+    Ok(out)
 }
 
 #[cfg(test)]

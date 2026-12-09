@@ -377,6 +377,20 @@ function PlayerInner({ id }: { id: string }) {
     if (v) v.volume = userVol.current * levelFactor(session?.loudness, levelVolume);
   }, [session, levelVolume]);
 
+  // Leaving the player: drop the stream now. A <video> taken out of the page keeps its connection
+  // open until it is garbage-collected, and the browser only allows six per server.
+  const lastVideo = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (videoRef.current) lastVideo.current = videoRef.current;
+  });
+  useEffect(() => () => {
+    const v = lastVideo.current;
+    if (!v) return;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  }, []);
+
   // ---- HLS (remux and transcode): hls.js where the browser can't do it natively ----
   useEffect(() => {
     const v = videoRef.current;

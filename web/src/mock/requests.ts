@@ -58,6 +58,14 @@ export function handleRequests(method: string, path: string, q: URLSearchParams,
     const inLibrary = libraryShows().map((d) => ({ mediaType: 'tv', tmdbId: tmdbOf(d), title: d.title, year: d.year, overview: d.overview, poster: null, status: 'available', titleId: d.id }));
     return json({ items: [...catalogue, ...inLibrary].filter((c) => c.title.toLowerCase().includes(s)), page: 1, totalPages: 1 });
   }
+  const seasonsOf = /^\/requests\/shows\/(\d+)\/seasons$/.exec(path);
+  if (method === 'GET' && seasonsOf) {
+    const id = Number(seasonsOf[1]);
+    const open = requests.filter((r) => r.tmdbId === id && r.mediaType === 'tv' && r.status !== 'declined' && r.status !== 'available');
+    const requested = { all: open.some((r) => !r.seasons && !r.episodes), seasons: open.flatMap((r) => (r.seasons as number[] | null) ?? []), episodes: [] as Array<{ season: number; episode: number }> };
+    const seasons = [1, 2, 3].map((n) => ({ number: n, name: `Season ${n}`, airDate: `${2010 + n}-01-15`, episodeCount: 8, haveCount: 0, wholeSeasonMissing: true, missing: Array.from({ length: 8 }, (_, i) => ({ episode: i + 1, name: `Episode ${i + 1}`, airDate: `${2010 + n}-02-1${i}`, still: null })) }));
+    return json({ tmdbId: id, seasons, upcoming: null, requested });
+  }
   const miss = /^\/titles\/([^/]+)\/missing$/.exec(path);
   if (method === 'GET' && miss) {
     const def = find(miss[1]);

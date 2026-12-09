@@ -89,6 +89,36 @@ export const useRequestSearch = (q: string, enabled: boolean) =>
     enabled: enabled && q.trim().length > 1,
     placeholderData: keepPreviousData,
   });
+/** TMDB matches for the search page: gives up after 5 s so a slow TMDB never holds the page. */
+export const useTmdbSearch = (q: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['requests', 'tmdb-search', q] as const,
+    queryFn: async ({ signal }) => {
+      const limit = new AbortController();
+      const stop = () => limit.abort();
+      const timer = setTimeout(stop, 5000);
+      signal.addEventListener('abort', stop);
+      try {
+        return await api.get<{ items: RequestHit[] }>('/requests/search', { q }, limit.signal);
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+      }
+    },
+    enabled: enabled && q.trim().length > 1,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+/** Seasons of a show by TMDB id, for a show the library doesn't have. */
+export const useShowSeasons = (tmdbId: number, enabled: boolean) =>
+  useQuery({
+    queryKey: ['requests', 'seasons', tmdbId] as const,
+    queryFn: ({ signal }) => api.get<MissingReport>(`/requests/shows/${tmdbId}/seasons`, undefined, signal),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
 export const useMyRequests = (scope: 'mine' | 'all' = 'mine') =>
   useQuery({ queryKey: rkeys.list(scope), queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope } : undefined, signal) });
 

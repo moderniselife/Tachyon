@@ -1050,6 +1050,9 @@ async fn enrich_named(c: &Catalog, e: &Enricher, name: &str, year: Option<i32>, 
     let t = NewTitle { name: name.into(), year, ..Default::default() };
     let id = if show { c.upsert_show(&t).await.unwrap() } else { c.upsert_movie(&t).await.unwrap() };
     let out = e.enrich_title(id.0).await.unwrap();
+    // The mock gives every film TMDB id 603, and an unassigned title merges into one that already has
+    // its id: let go of it so each variant case stays its own title to read back.
+    sqlx::query("UPDATE titles SET tmdb_id = NULL WHERE id = $1").bind(id.0).execute(c.pool()).await.unwrap();
     (out, meta(c.pool(), id).await)
 }
 

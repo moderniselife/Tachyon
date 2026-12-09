@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { useAiSearch, useAiStatus } from '../api/ai';
 import { useLibraries, useSearch } from '../api/hooks';
 import { useMusicSearch } from '../api/media';
-import { useRequestsStatus } from '../api/requests';
+import { useRequestsStatus, useTmdbSearch } from '../api/requests';
+import { NotInLibrary } from '../components/NotInLibrary';
+import { notInLibrary } from '../lib/notInLibrary';
 import { Link } from 'react-router-dom';
 import { MusicResults, musicHits } from './media/MusicResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
@@ -29,7 +31,7 @@ export default function Search() {
     const t = setTimeout(() => {
       setDebounced(value);
       if (value !== urlQ) setParams(value ? { q: value } : {}, { replace: true });
-    }, 250);
+    }, 300);
     return () => clearTimeout(t);
   }, [value, ask]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -54,11 +56,14 @@ export default function Search() {
   const hasMusic = !!libraries?.some((l) => l.kind === 'music');
   const music = useMusicSearch(!ask && hasMusic ? debounced.trim() : '');
   const musicCount = !ask && hasMusic ? musicHits(music.data) : 0;
+  // TMDB runs beside the library search, never in front of it.
+  const tmdb = useTmdbSearch(!ask && reqs?.enabled ? debounced.trim() : '', !!reqs?.enabled);
   const smart = useAiSearch(asked, ask);
   const q = ask ? smart : text;
   const items = (ask ? smart.data?.items : text.data?.items) ?? [];
   const active = (ask ? asked : debounced).trim();
   const has = active.length > 0;
+  const more = notInLibrary(tmdb.data?.items ?? [], items.map((t) => t.id));
   const chips = ask && smart.data?.mode === 'ai' ? describeRules(smart.data.rules) : [];
 
   return (
@@ -103,7 +108,8 @@ export default function Search() {
       </div>}
       {has && !ask && music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="Music · " /></div>}
       {has && q.data && items.length === 0 && musicCount === 0 && <p className="empty">No matches.</p>}
-      {has && !ask && q.data && reqs?.canRequest && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}
+      {has && !ask && reqs?.enabled && <NotInLibrary items={more} canRequest={!!reqs.canRequest} pending={tmdb.isFetching && !tmdb.data} failed={tmdb.isError} />}
+      {has && !ask && q.data && reqs?.canRequest && more.length === 0 && !tmdb.isFetching && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}
     </div>
   );
 }

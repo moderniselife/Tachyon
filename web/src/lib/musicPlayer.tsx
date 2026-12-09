@@ -67,6 +67,10 @@ interface Slot {
 }
 
 const sec = (ms: number | null | undefined) => (ms ? ms / 1000 : 0);
+/** Start loading the next track this long before the current one ends. */
+const PRELOAD_LEAD_SEC = 30;
+/** Let go of a paused track's stream after this long. */
+const RELEASE_AFTER_MS = 45_000;
 
 /**
  * Two <audio> elements: one plays while the other preloads the next track. When a track flows into
@@ -131,6 +135,9 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  /** Where a long-paused track was let go (see RELEASE_AFTER_MS), or null while it holds its stream. */
+  const released = useRef<number | null>(null);
+
   const load = (slot: number, item: QueueItem, startSec = 0) => {
     const e = el(slot);
     slots.current[slot] = { id: item.id, offset: item.method === 'transcode' ? startSec : 0 };
@@ -140,9 +147,18 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     e.load();
   };
 
-  /** Make sure the idle element holds the track that follows `index`. */
+  /**
+   * Make sure the idle element holds the track that follows `index`, once the playing track is
+   * within PRELOAD_LEAD_SEC of its end. Loading it any earlier would hold a second connection open
+   * for the whole track, and the browser only allows six per server: with a video or another tab
+   * open, the rest of the app waits behind them.
+   */
   const preload = useCallback((q: Q) => {
-    const n = preloadIndex(q.items.length, q.index, q.repeat);
+    const playingItem = q.items[q.index];
+    const e = el(active.current);
+    const dur = Number.isFinite(e.duration) && e.duration > 0 ? e.duration : sec(playingItem?.durationMs);
+    const early = !!playingItem && dur > 0 && dur - (e.currentTime + slots.current[active.current].offset) > PRELOAD_LEAD_SEC;
+    const n = early ? null : preloadIndex(q.items.length, q.index, q.repeat);
     const idle = 1 - active.current;
     if (n === null) {
       if (slots.current[idle].id !== null) {
@@ -158,6 +174,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback((q: Q, index: number) => {
     const next = { ...q, index };
+    released.current = null;
     setQueue(next);
     const item = next.items[index];
     if (!item) return;
@@ -258,10 +275,13 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       const pos = e.currentTime + slots.current[active.current].offset;
       setPosition((p) => (Math.abs(p - pos) >= 0.2 ? pos : p));
       const n = nextIndex(q.items.length, q.index, q.repeat);
+      const p = preloadIndex(q.items.length, q.index, q.repeat);
+      const dur = Number.isFinite(e.duration) && e.duration > 0 ? e.duration : sec(item.durationMs);
+      if (p !== null && dur > 0 && dur - pos <= PRELOAD_LEAD_SEC && slots.current[1 - active.current].id !== q.items[p].id) preload(q);
       if (n !== null && n !== q.index && shouldSwitch(item, q.items[n], e.currentTime, e.duration)) swapTo(n);
     }, 50);
     return () => window.clearInterval(t);
-  }, [playing, swapTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playing, swapTo, preload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const build = useCallback(async (req: QueueRequest): Promise<MusicQueue> => api.post<MusicQueue>('/music/queue', { profile: profile(), ...req }), []);
 
@@ -281,11 +301,45 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     else preload(nq);
   }, [build, start, preload, setQueue]);
 
+  // Paused for a while: let go of the stream (a paused <audio> keeps its connection open) and
+  // pick it up again from the same spot on play.
+  useEffect(() => {
+    if (playing || castingRef.current || queueRef.current.index < 0) return;
+    const t = window.setTimeout(() => {
+      const e = cur();
+      if (!e.paused || castingRef.current || released.current !== null || !e.getAttribute('src')) return;
+      released.current = e.currentTime + slots.current[active.current].offset;
+      for (const s of [0, 1]) {
+        el(s).removeAttribute('src');
+        el(s).load();
+        slots.current[s] = { id: null, offset: 0 };
+      }
+    }, RELEASE_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const resumeReleased = () => {
+    const q = queueRef.current;
+    const item = q.items[q.index];
+    const pos = released.current ?? 0;
+    released.current = null;
+    if (!item) return;
+    const a = active.current;
+    load(a, item, pos);
+    if (item.method !== 'transcode') el(a).currentTime = pos;
+    setLoading(true);
+    void el(a).play().catch(() => setPlaying(false));
+  };
+
   const toggle = useCallback(() => {
     const e = cur();
     if (queueRef.current.index < 0) return;
     if (castingRef.current) {
       castPlayPause();
+      return;
+    }
+    if (released.current !== null) {
+      resumeReleased();
       return;
     }
     if (e.paused) void e.play().catch(() => undefined);
@@ -307,6 +361,11 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     if (castingRef.current) {
       if (item.method === 'transcode') void castTrack(item, s);
       else castSeek(s);
+      setPosition(s);
+      return;
+    }
+    if (released.current !== null) {
+      released.current = s;
       setPosition(s);
       return;
     }

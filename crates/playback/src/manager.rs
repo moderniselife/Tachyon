@@ -260,7 +260,8 @@ impl Session {
     }
 }
 
-type DirListing = (Instant, Arc<Vec<String>>);
+/// A folder listing: when it was asked for, and the answer (shared by everyone asking at once).
+type DirListing = (Instant, Arc<tokio::sync::OnceCell<Option<Arc<Vec<String>>>>>);
 
 pub struct PlaybackService {
     cfg: PlaybackConfig,
@@ -415,16 +416,28 @@ impl PlaybackService {
 
     async fn dir_names(&self, source: &str, dir: &str) -> Option<Arc<Vec<String>>> {
         let key = (source.to_string(), dir.to_string());
-        if let Some((at, v)) = self.dir_cache.lock().unwrap().get(&key) {
-            if at.elapsed() < Duration::from_secs(300) {
-                return Some(v.clone());
+        // One listing per folder at a time: a play asks while the same folder is already being
+        // listed ahead of it (see `warm_sidecars`), and waits for that answer.
+        let cell = {
+            let mut c = self.dir_cache.lock().unwrap();
+            c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
+            c.entry(key.clone()).or_insert_with(|| (Instant::now(), Arc::new(tokio::sync::OnceCell::new()))).1.clone()
+        };
+        let names = cell.get_or_init(|| async { self.backend.list_dir(source, dir).await.map(Arc::new) }).await.clone();
+        if names.is_none() {
+            // not remembered: the next play asks again
+            let mut c = self.dir_cache.lock().unwrap();
+            if c.get(&key).is_some_and(|(_, x)| Arc::ptr_eq(x, &cell)) {
+                c.remove(&key);
             }
         }
-        let names = Arc::new(self.backend.list_dir(source, dir).await?);
-        let mut c = self.dir_cache.lock().unwrap();
-        c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
-        c.insert(key, (Instant::now(), names.clone()));
-        Some(names)
+        names
+    }
+
+    /// Lists a file's folder now, so the subtitle files beside it are known by the time its
+    /// play starts (on a slow source the listing is a round trip of its own).
+    pub async fn warm_sidecars(&self, source: &str, path: &str) {
+        let _ = self.sidecars(source, path).await;
     }
 
     /// Sidecar subtitle files next to a file, from a cached folder listing.

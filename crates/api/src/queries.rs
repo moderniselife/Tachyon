@@ -931,6 +931,11 @@ impl Q<'_> {
         // Not probed yet: look at the file now, and keep the result for next time
         if streams.is_empty() && req.as_ref().is_some_and(|r| r.profile.is_some()) {
             if let Some(pb) = &playback {
+                // the folder listing (subtitle files) is a round trip of its own: alongside the probe
+                {
+                    let (pb, source, path) = (pb.clone(), file.source.clone(), file.path.clone());
+                    tokio::spawn(async move { pb.warm_sidecars(&source, &path).await });
+                }
                 match pb.probe(&file.source, &file.path).await {
                     Ok(p) => {
                         let infos: Vec<tachyon_catalog::StreamInfo> = p.streams.iter().map(probed_to_info).collect();

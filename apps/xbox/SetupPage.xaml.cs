@@ -35,7 +35,7 @@ namespace Tachyon.Xbox
                 Status.Text = "That does not look like a server address.";
                 return;
             }
-            Connect.IsEnabled = false;
+            ConnectButton.IsEnabled = false;
             Status.Text = "";
             Message.Text = "Connecting to " + server + "...";
             try
@@ -52,7 +52,7 @@ namespace Tachyon.Xbox
             {
                 Message.Text = "Enter the address of your Tachyon server.";
                 Status.Text = "Could not reach " + server + ". Check the address and that the server is running on your network.";
-                Connect.IsEnabled = true;
+                ConnectButton.IsEnabled = true;
             }
         }
     }

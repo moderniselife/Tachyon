@@ -11,7 +11,7 @@
             <TextBlock x:Name="Message" TextWrapping="Wrap" FontSize="22" Opacity="0.7"
                        Text="Enter the address of your Tachyon server, for example 192.168.1.20 or https://tachyon.example.com. A bare address uses port 8790." />
             <TextBox x:Name="Address" PlaceholderText="192.168.1.20" FontSize="28" InputScope="Url" KeyDown="Address_KeyDown" />
-            <Button x:Name="Connect" Content="Connect" FontSize="28" Padding="40,12" Click="Connect_Click" />
+            <Button x:Name="ConnectButton" Content="Connect" FontSize="28" Padding="40,12" Click="Connect_Click" />
             <TextBlock x:Name="Status" FontSize="22" Foreground="#FF7B7B" TextWrapping="Wrap" />
         </StackPanel>
     </Grid>

@@ -173,10 +173,11 @@ impl Canary {
         probes.extend(self.play_probe("movie", "Movie", &token, &mut run).await);
         probes.extend(self.play_probe("episode", "Episode", &token, &mut run).await);
         probes.push(self.direct_pattern(&mut run).await);
-        probes.extend(self.live_probes(&token, step).await);
+        let admin = self.admin_token().await;
+        probes.extend(self.live_probes(&token, admin.as_deref(), step).await);
         probes.push(self.timed_get("search", "Search", "/api/v1/search?q=the", &token).await);
         probes.push(self.timed_get("home", "Home page", "/api/v1/home", &token).await);
-        match self.admin_token().await {
+        match admin {
             Some(t) => probes.push(self.timed_get("admin", "Admin dashboard", "/api/v1/admin/dashboard", &t).await),
             None => probes.push(Probe::skipped("admin", "Admin dashboard", "no admin account to sign in as")),
         }
@@ -443,7 +444,8 @@ impl Canary {
 
     // ---- live TV -----------------------------------------------------------------------
 
-    async fn live_probes(&self, token: &str, step: usize) -> Vec<Probe> {
+    /// `admin` (read only) tells built-in channel tuners apart and follows their runs.
+    async fn live_probes(&self, token: &str, admin: Option<&str>, step: usize) -> Vec<Probe> {
         let status = match self.fetch("/api/v1/livetv/status", token, None, None, true).await {
             Ok(f) => serde_json::from_slice::<Value>(&f.body).unwrap_or(Value::Null),
             Err(_) => return vec![],
@@ -457,7 +459,7 @@ impl Canary {
             Err(e) => return vec![Probe::failed("live_channels", "Live TV: channel list", None, e)],
         };
         // which tuners are built-in channels (the viewers' status leaves the kind out)
-        let virtual_ids: Vec<String> = match self.fetch("/api/v1/admin/livetv/tuners", token, None, None, true).await {
+        let virtual_ids: Vec<String> = match self.fetch("/api/v1/admin/livetv/tuners", admin.unwrap_or_default(), None, None, true).await {
             Ok(f) => serde_json::from_slice::<Value>(&f.body)
                 .ok()
                 .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
@@ -484,16 +486,16 @@ impl Canary {
             }
             let ch = mine[step % mine.len()];
             let built_in = virtual_ids.iter().any(|v| v == tid);
-            out.push(self.live_one(&id, &name, ch, token, built_in).await);
+            out.push(self.live_one(&id, &name, ch, token, admin.filter(|_| built_in)).await);
         }
         out
     }
 
     /// Seconds until a built-in channel's run plays its programme rather than the slate that
     /// covers the start; None when it hasn't within `PROGRAMME_WAIT`.
-    async fn programme_after(&self, cid: &str, token: &str, t0: Instant) -> Option<u64> {
+    async fn programme_after(&self, cid: &str, admin: &str, t0: Instant) -> Option<u64> {
         while t0.elapsed() < PROGRAMME_WAIT {
-            if let Ok(f) = self.fetch("/api/v1/admin/livetv/sessions", token, None, None, true).await {
+            if let Ok(f) = self.fetch("/api/v1/admin/livetv/sessions", admin, None, None, true).await {
                 let v = serde_json::from_slice::<Value>(&f.body).unwrap_or(Value::Null);
                 let method = v.get("items").and_then(Value::as_array).and_then(|a| a.iter().find(|r| r.get("channelId").and_then(Value::as_str) == Some(cid))).and_then(|r| r.get("method")).and_then(Value::as_str).unwrap_or("").to_owned();
                 if method.starts_with("playout (") && !method.contains("slate") && !method.contains("starting") {
@@ -505,7 +507,8 @@ impl Canary {
         None
     }
 
-    async fn live_one(&self, id: &str, name: &str, ch: &Value, token: &str, built_in: bool) -> Probe {
+    /// `follow` (an admin token): a built-in channel whose programme is waited for after the slate.
+    async fn live_one(&self, id: &str, name: &str, ch: &Value, token: &str, follow: Option<&str>) -> Probe {
         let cid = ch.get("id").and_then(Value::as_str).unwrap_or_default();
         let cname = format!("{} {}", ch.get("number").and_then(Value::as_str).unwrap_or(""), ch.get("name").and_then(Value::as_str).unwrap_or("")).trim().to_owned();
         let t0 = Instant::now();
@@ -531,8 +534,8 @@ impl Canary {
         };
         // A built-in channel shows a slate at once while its programme opens: say how long the
         // programme itself took, and fail when it never came.
-        let programme = match (&result, built_in) {
-            (Ok(_), true) => Some(self.programme_after(cid, token, t0).await),
+        let programme = match (&result, follow) {
+            (Ok(_), Some(admin)) => Some(self.programme_after(cid, admin, t0).await),
             _ => None,
         };
         let _ = self.post(&format!("/api/v1/livetv/sessions/{session}/stop"), token, json!({})).await;

@@ -146,11 +146,62 @@ jobs:
           path: ${{ runner.temp }}/android-out/*.apk
           if-no-files-found: error
 
+  xbox:
+    name: Xbox (sideload package)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/xbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      # A throw-away self-signed certificate: enough for Developer Mode sideloading, not the Store.
+      # The subject must equal the Publisher in Package.appxmanifest.
+      - name: Create test signing certificate
+        run: |
+          $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Tachyon' -KeyUsage DigitalSignature `
+            -FriendlyName 'Tachyon test' -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pw = [guid]::NewGuid().ToString('N')
+          "CERT_PASSWORD=$pw" >> $env:GITHUB_ENV
+          $secure = ConvertTo-SecureString -String $pw -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\tachyon-test.pfx" -Password $secure | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\xbox-out" | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\xbox-out\Tachyon-test.cer" | Out-Null
+      - name: Restore
+        run: msbuild Tachyon.Xbox.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+      - name: Pick the newest installed Windows SDK
+        run: |
+          $sdk = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Platforms\UAP" -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+          Write-Host "Windows SDK: $sdk"
+          "WINSDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build the package (x64, Release, no bundle)
+        run: >-
+          msbuild Tachyon.Xbox.csproj /m /p:Configuration=Release /p:Platform=x64
+          "/p:TargetPlatformVersion=$env:WINSDK"
+          /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly
+          /p:AppxPackageSigningEnabled=true
+          "/p:PackageCertificateKeyFile=$env:RUNNER_TEMP\tachyon-test.pfx"
+          "/p:PackageCertificatePassword=$env:CERT_PASSWORD"
+          "/p:AppxPackageDir=$env:RUNNER_TEMP\xbox-out\"
+      # One zip for the release page: the package, its dependencies and the test certificate.
+      - name: Zip the package
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\xbox-zip" | Out-Null
+          Compress-Archive -Path "$env:RUNNER_TEMP\xbox-out\*" -DestinationPath "$env:GITHUB_WORKSPACE\xbox-zip\Tachyon-Xbox-x64.zip"
+          Get-ChildItem "$env:GITHUB_WORKSPACE\xbox-zip" | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbox-app
+          path: xbox-zip/Tachyon-Xbox-x64.zip
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: [apple, android]
+    needs: [apple, android, xbox]
     # Publish whatever built; one platform failing should not block the other's download.
-    if: ${{ always() && (needs.apple.result == 'success' || needs.android.result == 'success') }}
+    if: ${{ always() && (needs.apple.result == 'success' || needs.android.result == 'success' || needs.xbox.result == 'success') }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -163,7 +214,7 @@ jobs:
           pattern: "{apple-ipas,android-apks}"
           merge-multiple: true
 
-      # Optional: attached when another job in this run uploaded an artifact named "xbox-app".
+      # Optional: the Xbox job above may have failed; the rest still publish.
       - name: Collect Xbox package (optional)
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -193,7 +244,7 @@ jobs:
             # A platform that did not build this time (a failed or never-started job) keeps its
             # previous nightly package rather than vanishing from the download page.
             if gh release view "$tag" >/dev/null 2>&1; then
-              for pat in '*.ipa' '*.apk' '*.msix*' '*.appx*'; do
+              for pat in '*.ipa' '*.apk' '*.zip'; do
                 compgen -G "pkgs/$pat" >/dev/null || gh release download "$tag" -p "$pat" -D pkgs 2>/dev/null || true
               done
               files=(pkgs/*)
@@ -204,5 +255,5 @@ jobs:
               --target "$GITHUB_SHA" \
               --prerelease \
               --title "Nightly apps ($short)" \
-              --notes "Automated build of commit ${GITHUB_SHA}. Unsigned iOS/tvOS IPAs (re-sign with AltStore, SideStore or Sideloadly) and Android/Android TV APKs. See docs/install-apps.md. Replaced on every push to main."
+              --notes "Automated build of commit ${GITHUB_SHA}. Unsigned iOS/tvOS IPAs (re-sign with AltStore, SideStore or Sideloadly) Android/Android TV APKs, and an Xbox package (Tachyon-Xbox-x64.zip, for Developer Mode). See docs/install-apps.md. Replaced on every push to main."
           fi

@@ -24,7 +24,7 @@ CI (`xbox` job in `.github/workflows/ci.yml`) does this with a throw-away certif
 
 1. Register a Microsoft Partner Center developer account (one-off fee, individual is fine). On the console install "Dev Home" (Store > Dev Home... it is the Xbox Dev Mode activation app) and sign in with the same account to switch the console to Dev Mode; it restarts into the Dev Home dashboard.
 2. In Dev Home note the console's IP address and open the Device Portal (`https://<console-ip>:11443`); set a username and password on first use and accept the certificate warning.
-3. Download the `xbox-app` artifact from the CI run. In Device Portal: My games and apps > Add, choose the `.msix`, tick "Allow me to select optional packages" and add everything in `Dependencies\x64` (VCLibs, .NET Native runtime, Microsoft.UI.Xaml), then Start. A test-signed package installs on a Dev Mode console without importing the `.cer`.
+3. Download `Tachyon-Xbox-x64.zip` from the GitHub release (nightly or a tagged one) and unzip it. In Device Portal: My games and apps > Add, choose the `.msix`, tick "Allow me to select optional packages" and add everything in `Dependencies\x64` (VCLibs, .NET Native runtime, Microsoft.UI.Xaml), then Start. A test-signed package installs on a Dev Mode console without importing the `.cer`.
 4. Switch the console back to Retail mode when done; Dev Mode apps only run in Dev Mode (they appear under "Dev Home" > "Dev apps" and "Games and apps").
 
 ## Store publishing (later)

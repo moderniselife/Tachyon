@@ -40,8 +40,9 @@ struct HomeView: View {
             }
             .padding(.bottom, 40)
         }
-        // The billboard runs up under the status bar.
-        .ignoresSafeArea(edges: .top)
+        // The billboard runs up under the status bar (and, on TV, edge to edge; the rows keep
+        // their own gutter, which is wider than the TV's safe area).
+        .ignoresSafeArea(edges: Metrics.isTV ? [.top, .horizontal] : .top)
         .background { AmbientBackdrop(art: home.value?.hero?.card.art) }
         #if os(iOS)
         .overlay(alignment: .top) { HomeHeader() }

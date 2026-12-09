@@ -102,6 +102,8 @@ pub struct OpenFile {
     fetch_permits: Arc<Semaphore>,
     pub last_used: Mutex<Instant>,
     pub opened_at: Instant,
+    /// The segment the reader asked for last: a running read stays within `window` of it.
+    reader_at: std::sync::atomic::AtomicU64,
 }
 
 impl OpenFile {
@@ -117,6 +119,7 @@ impl OpenFile {
             fetch_permits: Arc::new(Semaphore::new(parallel)),
             last_used: Mutex::new(Instant::now()),
             opened_at: Instant::now(),
+            reader_at: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -206,6 +209,7 @@ impl OpenFile {
     /// Fetches segment `n` for a reader and queues the `window` after it.
     pub fn ensure_window(self: &Arc<Self>, n: u64) {
         *self.last_used.lock().unwrap() = Instant::now();
+        self.reader_at.store(n, std::sync::atomic::Ordering::Relaxed);
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
         for i in n..=(n + self.cfg.window).min(last) {
             let start = i * self.cfg.segment_bytes;
@@ -230,68 +234,105 @@ impl OpenFile {
         }
     }
 
-    async fn fetch(self: Arc<Self>, seg: Arc<Segment>, mut opened: Option<RangeStream>) {
-        let mut attempts = 0;
+    /// Fills `seg` from the source, then keeps reading the same response into the segments that
+    /// follow while they are within the window ahead of the reader.
+    ///
+    /// One long read instead of one request per segment: many sources (debrid WebDAV bridges
+    /// especially) take ten seconds or more to answer each new request but then send quickly,
+    /// so asking again for every few megabytes made playback crawl. Players and Plex read this
+    /// way too. A segment someone else is already fetching ends the run.
+    async fn fetch(self: Arc<Self>, seg: Arc<Segment>, opened: Option<RangeStream>) {
+        let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
+        let mut seg = seg;
+        // An adopted first request only covers the first segment.
+        let mut body: Option<RangeStream> = opened;
+        let mut bounded = body.is_some();
+        let mut leftover = Bytes::new();
         loop {
-            let from = seg.start + seg.filled();
-            if from >= seg.start + seg.len {
-                seg.finish(Status::Done);
-                return;
-            }
-            // Nobody holds this segment any more (evicted, file closed): stop
-            if Arc::strong_count(&seg) <= 1 {
-                return;
-            }
-            let end = seg.start + seg.len - 1;
-            let body = match opened.take() {
-                Some(b) => Ok(b),
-                None => self.source.stream(&self.path, from, Some(end)).await,
-            };
-            match body {
-                Ok(mut body) => {
-                    let mut failed = None;
-                    while let Some(chunk) = body.next().await {
-                        match chunk {
-                            Ok(c) => seg.append(&c),
-                            Err(e) => {
-                                failed = Some(e.to_string());
-                                break;
-                            }
+            let mut attempts = 0;
+            while seg.filled() < seg.len {
+                // Nobody holds this segment any more (evicted, file closed): stop
+                if Arc::strong_count(&seg) <= 1 {
+                    return;
+                }
+                if !leftover.is_empty() {
+                    let take = leftover.split_to(leftover.len().min((seg.len - seg.filled()) as usize));
+                    seg.append(&take);
+                    continue;
+                }
+                if body.is_none() {
+                    let from = seg.start + seg.filled();
+                    match self.source.stream(&self.path, from, None).await {
+                        Ok(b) => {
+                            body = Some(b);
+                            bounded = false;
                         }
-                        if seg.filled() >= seg.len {
-                            break;
+                        Err(e) => {
+                            attempts += 1;
+                            if attempts >= 3 || matches!(e, tachyon_source::SourceError::NotFound(_)) {
+                                seg.finish(Status::Failed(e.to_string()));
+                                return;
+                            }
+                            continue;
                         }
                     }
-                    match failed {
-                        None if seg.filled() >= seg.len => {
-                            seg.finish(Status::Done);
+                }
+                match body.as_mut().expect("opened above").next().await {
+                    Some(Ok(mut c)) => {
+                        let room = (seg.len - seg.filled()) as usize;
+                        if c.len() > room {
+                            leftover = c.split_off(room);
+                        }
+                        seg.append(&c);
+                    }
+                    Some(Err(e)) => {
+                        body = None;
+                        attempts += 1;
+                        if attempts >= 3 {
+                            seg.finish(Status::Failed(e.to_string()));
                             return;
                         }
-                        None => {
-                            // The source ended the body early: ask for the rest
-                            attempts += 1;
-                        }
-                        Some(e) => {
+                    }
+                    None => {
+                        // The response ended (a bounded first read, or the source closed it early):
+                        // ask for the rest.
+                        body = None;
+                        if !bounded {
                             attempts += 1;
                             if attempts >= 3 {
-                                seg.finish(Status::Failed(e));
+                                seg.finish(Status::Done);
                                 return;
                             }
                         }
                     }
-                    if attempts >= 3 {
-                        seg.finish(Status::Done);
-                        return;
-                    }
-                }
-                Err(e) => {
-                    attempts += 1;
-                    if attempts >= 3 || matches!(e, tachyon_source::SourceError::NotFound(_)) {
-                        seg.finish(Status::Failed(e.to_string()));
-                        return;
-                    }
                 }
             }
+            seg.finish(Status::Done);
+            // Carry on into the next segment, while it is within the window ahead of the reader.
+            let next = seg.start / self.cfg.segment_bytes + 1;
+            if next > last {
+                return;
+            }
+            let waited = Instant::now();
+            while next > self.reader_at.load(std::sync::atomic::Ordering::Relaxed) + self.cfg.window {
+                if waited.elapsed() > std::time::Duration::from_secs(20) || Arc::strong_count(&seg) <= 1 {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            let nstart = next * self.cfg.segment_bytes;
+            let nend = (nstart + self.cfg.segment_bytes).min(self.size);
+            if self.fully_cached(nstart, nend) {
+                return;
+            }
+            let (nseg, _) = self.entry(next);
+            if !nseg.claim() {
+                return;
+            }
+            if bounded {
+                body = None;
+            }
+            seg = nseg;
         }
     }
 }
@@ -349,5 +390,59 @@ mod tests {
         let f = OpenFile::new(local_source(&dir), "definitely-missing.bin".into(), 5000, None, cfg);
         let seg = f.segment(0);
         assert!(seg.read(0, 10).await.is_err());
+    }
+
+    /// A source that answers every new request slowly but sends fast, like a debrid WebDAV
+    /// bridge: reading straight through must not ask again for every segment.
+    #[tokio::test]
+    async fn a_straight_read_is_one_request_not_one_per_segment() {
+        use axum::{extract::State, http::HeaderMap, routing::get, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let data: Arc<Vec<u8>> = Arc::new((0..2_000_000u32).map(|i| (i % 251) as u8).collect());
+        let hits = Arc::new(AtomicUsize::new(0));
+        async fn serve(State((data, hits)): State<(Arc<Vec<u8>>, Arc<AtomicUsize>)>, h: HeaderMap) -> axum::response::Response {
+            hits.fetch_add(1, Ordering::SeqCst);
+            let r = h.get("range").and_then(|v| v.to_str().ok()).unwrap_or("bytes=0-").trim_start_matches("bytes=").to_string();
+            let (a, b) = r.split_once('-').unwrap();
+            let a: usize = a.parse().unwrap();
+            let b: usize = if b.is_empty() { data.len() - 1 } else { b.parse::<usize>().unwrap().min(data.len() - 1) };
+            axum::response::Response::builder()
+                .status(206)
+                .header("content-range", format!("bytes {a}-{b}/{}", data.len()))
+                .body(axum::body::Body::from(data[a..=b].to_vec()))
+                .unwrap()
+        }
+        let app = Router::new().route("/f.bin", get(serve)).with_state((data.clone(), hits.clone()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let src = Arc::new(
+            Source::new(SourceConfig {
+                name: "h".into(),
+                kind: SourceKind::Http,
+                base_url: format!("http://127.0.0.1:{port}"),
+                root: None,
+                user: None,
+                password: None,
+                max_connections: 4,
+                start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None,
+            })
+            .unwrap(),
+        );
+        let cfg = Arc::new(ReadaheadConfig { segment_bytes: 100_000, window: 4, parallel: 1, keep: 12 });
+        let f = OpenFile::new(src, "f.bin".into(), data.len() as u64, None, cfg);
+        let mut got = Vec::new();
+        let mut pos = 0u64;
+        while pos < 1_000_000 {
+            let n = pos / 100_000;
+            f.ensure_window(n);
+            let seg = f.segment(n);
+            let b = seg.read(pos - seg.start, 1_000_000 - pos).await.unwrap();
+            pos += b.len() as u64;
+            got.extend_from_slice(&b);
+        }
+        assert_eq!(&got[..], &data[..1_000_000]);
+        let n = hits.load(Ordering::SeqCst);
+        assert!(n <= 3, "ten segments read in a row took {n} requests");
     }
 }

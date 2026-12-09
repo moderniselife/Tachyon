@@ -4,12 +4,12 @@ Tachyon is a media server for very large libraries (aiming at 10 PB and millions
 files mostly live on remote sources: debrid services, WebDAV servers, rclone mounts and plain
 local disks. It keeps a catalog in Postgres, caches the parts of each file a player reads to
 open it, and streams the rest with read-ahead, so any title starts quickly however far away its
-file is. It serves a web app and a client API, and the native apps are in progress.
+file is. It serves a web app, an admin panel, native apps for Apple and Android devices and TVs,
+and a Jellyfin-compatible API.
 
-**Status:** pre-release. Phase 0 (fast starts) is proven and the catalog, API and web app are
-running. The [roadmap](docs/roadmap.md) lists what is done and what is queued. The
-[Phase 0 notes](docs/phase0.md) and the [design doc](https://claude.ai/artifact/HybguWPHTLKzi24fwcJdg9)
-describe the core bet.
+**Status:** pre-release, running daily on a 1.5 PB home library (517k files). The
+[roadmap](docs/roadmap.md) lists what is done and what is left; the user guide is in
+[docs/site](docs/site/src/index.md).
 
 ## How it starts a title fast
 
@@ -28,23 +28,46 @@ Measured on a 3,434-file anime library on a WebDAV server answering in about 5 s
 | Tachyon, open index cached | 4.1-7.9 s |
 | Tachyon, open index + start chunk cached | **0.11-0.16 s** |
 
-## What works today
+## What it does
 
-From the [roadmap](docs/roadmap.md):
+- **Sources:** WebDAV, debrid bridges (SchroDrive), plain HTTP and local folders, each with a
+  connection budget, health checks, 429 back-off and a circuit breaker. New files arrive in
+  seconds through a webhook or NATS JetStream; scheduled re-syncs catch the rest and give way to
+  playback.
+- **Catalog:** Postgres, built for millions of files. A release-name parser (title, year,
+  season/episode, edition, resolution, HDR, audio, group) that trusts Plex-style folder names.
+  Movies, shows, anime (absolute numbering), music, photos, books and audiobooks.
+- **Metadata:** TMDB (with people, collections, trailers, keywords), fanart.tv, OMDb ratings,
+  AniList, NFO files and a Plex importer. Manual fix-match, locks, split and merge; titles that
+  turn out to be the same film or show merge into one with versions; an AI match assistant
+  for what search can't find.
+- **Playback:** direct play, remux and transcode (NVENC, QSV, VAAPI, VideoToolbox or software)
+  with HLS, remote transcode workers, bitrate caps, mid-stream failover to another copy of the
+  file, chapters, intro and credits markers, trickplay, loudness levelling, subtitles
+  (embedded, external, OpenSubtitles, AI transcription and translation), Chromecast and AirPlay,
+  and offline downloads.
+- **Live TV and DVR:** HDHomeRun and M3U tuners, XMLTV guides, recordings and series rules.
+- **People:** users, profiles with PINs and rating limits, invites, watchlist, favourites,
+  ratings, playlists, Trakt sync, and requests (on its own through an indexer and a download
+  client such as SchroDrive, or through Seerr).
+- **Apps:** the web app (with a 10-foot TV mode) and admin panel, iOS, iPadOS and tvOS
+  (SwiftUI), Android and Android TV (Compose). A Jellyfin-compatible API lets Jellyfin clients
+  (Infuse, Swiftfin, Findroid …) connect too.
+- **AI, bring your own model:** Anthropic, OpenAI or any OpenAI-compatible server (a local one
+  works) for natural-language search, recaps, subtitle translation and library organisation.
+  Off until you configure it.
 
-- **Streaming:** range streaming from HTTP (WebDAV, debrid) and local sources, with read-ahead
-  and per-source connection budgets. Open-index cache for MKV and MP4, with start chunks sized
-  in seconds.
-- **Catalog:** a Postgres catalog of files and titles. 420k files were ingested in under a
-  minute. A release-name parser extracts title, year, season/episode, resolution, codec, HDR,
-  audio and release group.
-- **Client API and auth:** API v1 with tokens, profiles, first-run setup, and token-gated
-  streams for LAN use.
-- **Web app:** home, libraries, title pages, search, a player and a TV mode.
-- **In progress:** metadata from Plex migration and TMDB, transcoding and subtitles, the
-  Android phone and TV apps, and the indexer for the whole library.
+## Install
 
-## Quick start with Docker Compose
+On a Linux machine with Docker, the installer sets up Tachyon and Postgres with Docker Compose:
+
+```
+curl -fsSL https://raw.githubusercontent.com/moderniselife/Tachyon/main/deploy/install.sh | sudo sh
+```
+
+`--dry-run` shows what it would do; `--uninstall` removes it and keeps your data.
+
+## Docker Compose by hand
 
 Requires Docker with the Compose plugin.
 
@@ -68,7 +91,8 @@ with `/config` (read-only) and `/cache` volumes. For bare-metal installs, see
 
 Tachyon reads a TOML file (`tachyon -c <file> serve`, default `tachyon.toml`; the
 `TACHYON_CONFIG` variable also sets it). [deploy/tachyon.example.toml](deploy/tachyon.example.toml)
-documents every key.
+documents every key; the most common ones are below, and most settings can also be changed
+in the admin panel.
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -128,18 +152,27 @@ npm run lint && npm test && npm run build
 
 ```
 crates/
-  source-client/   range reads from HTTP/WebDAV and local folders, connection budgets, retries
+  source-client/   range reads from HTTP/WebDAV and local folders, connection budgets, health, retries
   container/       open-index extraction for Matroska and MP4
   index-cache/     open-index entries on disk
-  catalog/         Postgres catalog: sources, files, titles, watch state (sqlx migrations)
-  ingest/          adds a source's files to the catalog, from a path list or by walking it
-  release-parser/  release-name parser (title, year, S/E, resolution, codec, HDR, audio, group)
-  api/             client API v1, auth and the web app routes
-  jellyfin-api/    Jellyfin-compatible API (Phase 5, queued)
-  server/          the `tachyon` binary: stream server, read-ahead, index builder, API host
-web/               React/Vite web app (served from web_dir)
-deploy/            example configuration, Docker Compose, systemd unit
-docs/              roadmap, Phase 0 notes, API notes
+  catalog/         Postgres catalog (sqlx migrations, locked by migrations.lock)
+  ingest/          walks sources and applies file events to the catalog
+  release-parser/  release-name and folder parser
+  metadata/        TMDB, fanart.tv, OMDb, AniList, NFO and Plex import
+  analysis/        loudness, intro and credits detection
+  playback/        playback decisions, ffmpeg sessions, HLS, failover, subtitles, downloads
+  media/           music, photos and books
+  livetv/          tuners, guide, DVR
+  ai/              bring-your-own-model features
+  api/             client API v1, admin API, requests
+  jellyfin-api/    Jellyfin API types
+  jellyfin-server/ Jellyfin-compatible API
+  server/          the `tachyon` binary
+web/               React/Vite web app and admin panel
+apps/apple/        iOS, iPadOS and tvOS app (SwiftUI)
+apps/android/      Android and Android TV app (Compose)
+deploy/            installer, Docker Compose, example configuration, systemd unit
+docs/              roadmap, API notes, user guide (docs/site)
 ```
 
 ## License

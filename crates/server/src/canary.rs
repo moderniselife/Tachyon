@@ -34,6 +34,8 @@ const HEAD_BYTES: u64 = 256 * 1024;
 const TAIL_BYTES: u64 = 3 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LIVE_WAIT: Duration = Duration::from_secs(20);
+/// How long a built-in channel may show its starting slate before the programme counts as failed.
+const PROGRAMME_WAIT: Duration = Duration::from_secs(120);
 
 pub struct Canary {
     catalog: Catalog,
@@ -469,12 +471,29 @@ impl Canary {
                 continue;
             }
             let ch = mine[step % mine.len()];
-            out.push(self.live_one(&id, &name, ch, token).await);
+            let built_in = t.get("kind").and_then(Value::as_str) == Some("virtual");
+            out.push(self.live_one(&id, &name, ch, token, built_in).await);
         }
         out
     }
 
-    async fn live_one(&self, id: &str, name: &str, ch: &Value, token: &str) -> Probe {
+    /// Seconds until a built-in channel's run plays its programme rather than the slate that
+    /// covers the start; None when it hasn't within `PROGRAMME_WAIT`.
+    async fn programme_after(&self, cid: &str, token: &str, t0: Instant) -> Option<u64> {
+        while t0.elapsed() < PROGRAMME_WAIT {
+            if let Ok(f) = self.fetch("/api/v1/admin/livetv/sessions", token, None, None, true).await {
+                let v = serde_json::from_slice::<Value>(&f.body).unwrap_or(Value::Null);
+                let method = v.get("items").and_then(Value::as_array).and_then(|a| a.iter().find(|r| r.get("channelId").and_then(Value::as_str) == Some(cid))).and_then(|r| r.get("method")).and_then(Value::as_str).unwrap_or("").to_owned();
+                if method.starts_with("playout (") && !method.contains("slate") && !method.contains("starting") {
+                    return Some(t0.elapsed().as_millis() as u64);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        None
+    }
+
+    async fn live_one(&self, id: &str, name: &str, ch: &Value, token: &str, built_in: bool) -> Probe {
         let cid = ch.get("id").and_then(Value::as_str).unwrap_or_default();
         let cname = format!("{} {}", ch.get("number").and_then(Value::as_str).unwrap_or(""), ch.get("name").and_then(Value::as_str).unwrap_or("")).trim().to_owned();
         let t0 = Instant::now();
@@ -498,10 +517,18 @@ impl Canary {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         };
+        // A built-in channel shows a slate at once while its programme opens: say how long the
+        // programme itself took, and fail when it never came.
+        let programme = match (&result, built_in) {
+            (Ok(_), true) => Some(self.programme_after(cid, token, t0).await),
+            _ => None,
+        };
         let _ = self.post(&format!("/api/v1/livetv/sessions/{session}/stop"), token, json!({})).await;
-        match result {
-            Ok(ms) => Probe::timed(id, name, ms, Some(cname)),
-            Err(e) => Probe::failed(id, name, Some(t0.elapsed().as_millis() as u64), e),
+        match (result, programme) {
+            (Ok(_), Some(None)) => Probe::failed(id, name, Some(t0.elapsed().as_millis() as u64), format!("{cname}: the slate played but the programme had not started after {} s", PROGRAMME_WAIT.as_secs())),
+            (Ok(ms), Some(Some(p))) => Probe::timed(id, name, ms, Some(format!("{cname}; the programme itself after {:.0} s", p as f64 / 1000.0))),
+            (Ok(ms), None) => Probe::timed(id, name, ms, Some(cname)),
+            (Err(e), _) => Probe::failed(id, name, Some(t0.elapsed().as_millis() as u64), e),
         }
     }
 

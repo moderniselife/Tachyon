@@ -888,18 +888,30 @@ fn stream_router(app: Arc<App>) -> Router {
 }
 
 fn load(path: &std::path::Path) -> anyhow::Result<Arc<App>> {
-    load_with(path, Vec::new())
+    load_with(path, WebAdditions::default())
 }
 
 /// Sources added in the web app (stored in the catalog's settings) and the TMDB key entered there.
 /// Anything that goes wrong reading them is logged and ignored: the config file still works.
-async fn web_additions(cfg: &Config) -> (Vec<SourceConfig>, Option<String>) {
-    let Some(url) = cfg.database_url.as_deref() else { return (Vec::new(), None) };
+/// What the admin panel saved in the catalog that the server applies over its config file.
+#[derive(Default)]
+struct WebAdditions {
+    /// Sources added in the web app.
+    extra: Vec<SourceConfig>,
+    tmdb: Option<String>,
+    /// Per-source overrides (`{ "<source>": { "max_connections": 8, ... } }`).
+    source_overrides: serde_json::Value,
+    /// Every saved setting (the Settings, Playback, Live TV pages), by key.
+    saved: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+async fn web_additions(cfg: &Config) -> WebAdditions {
+    let Some(url) = cfg.database_url.as_deref() else { return WebAdditions::default() };
     let catalog = match api::connect(url).await {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("could not read sources added in the web app: {e}");
-            return (Vec::new(), None);
+            return WebAdditions::default();
         }
     };
     let mut extra = Vec::new();
@@ -913,15 +925,68 @@ async fn web_additions(cfg: &Config) -> (Vec<SourceConfig>, Option<String>) {
         }
     }
     let tmdb = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::TMDB_KEY).await.and_then(|v| v.as_str().map(str::to_owned)).filter(|k| !k.is_empty());
-    (extra, tmdb)
+    let source_overrides = tachyon_api::ops::source_overrides(&catalog).await;
+    let saved = tachyon_api::admin::saved_settings(&catalog).await;
+    WebAdditions { extra, tmdb, source_overrides, saved }
 }
 
-fn load_with(path: &std::path::Path, extra: Vec<SourceConfig>) -> anyhow::Result<Arc<App>> {
+impl Config {
+    /// Puts settings saved in the admin panel over the config file's values. Each key is one the
+    /// Settings pages offer; they are read here, at start.
+    fn apply_saved(&mut self, saved: &std::collections::BTreeMap<String, serde_json::Value>) {
+        let u = |k: &str| saved.get(k).and_then(|v| v.as_u64());
+        let f = |k: &str| saved.get(k).and_then(|v| v.as_f64());
+        let b = |k: &str| saved.get(k).and_then(|v| v.as_bool());
+        let t = |k: &str| saved.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+        macro_rules! set {
+            ($field:expr, $v:expr) => {
+                if let Some(v) = $v {
+                    $field = v;
+                }
+            };
+        }
+        set!(self.segment_mb, u("segment_mb"));
+        set!(self.prefetch_segments, u("prefetch_segments"));
+        set!(self.parallel_per_stream, u("parallel_per_stream").map(|v| v as usize));
+        set!(self.start_chunk_mb, u("start_chunk_mb"));
+        set!(self.start_chunk_seconds, f("start_chunk_seconds"));
+        set!(self.auto_index, b("auto_index"));
+        set!(self.playback.probe_per_minute, u("probe_per_minute").map(|v| v as u32));
+        set!(self.trickplay_per_hour, u("trickplay_per_hour").map(|v| v as u32));
+        set!(self.markers_per_hour, u("markers_per_hour").map(|v| v as u32));
+        set!(self.loudness_per_hour, u("loudness_per_hour").map(|v| v as u32));
+        set!(self.livetv.guide_refresh_hours, f("guide_refresh_hours"));
+        set!(self.livetv.dvr_pad_before_secs, u("dvr_pad_before_secs").map(|v| v as i32));
+        set!(self.livetv.dvr_pad_after_secs, u("dvr_pad_after_secs").map(|v| v as i32));
+        if let Some(c) = t("recording_container") {
+            self.livetv.recording_container = if c == "ts" { tachyon_livetv::Container::Ts } else { tachyon_livetv::Container::Mkv };
+        }
+        set!(self.media.enabled, b("media_enabled"));
+        set!(self.media.tag_workers, u("media_tag_workers").map(|v| v as usize));
+        set!(self.media.files_per_minute, u("media_files_per_minute").map(|v| v as u32));
+        set!(self.media.read_budget_mb, u("media_read_budget_mb"));
+        set!(self.media.online_lookups, b("media_online_lookups"));
+        set!(self.metadata_language, t("metadata_language").map(Some));
+        set!(self.metadata_country, t("metadata_country").map(Some));
+        set!(self.anilist, b("anilist"));
+        set!(self.token_days, u("token_days").map(|v| v as i64));
+        set!(self.jellyfin_discovery, b("jellyfin_discovery"));
+        if let Some(u) = t("jellyfin_public_url") {
+            self.jellyfin_public_url = Some(u).filter(|u| !u.is_empty());
+        }
+        set!(self.index_workers, u("index_workers").map(|v| v as usize));
+        set!(self.reconcile_hours, f("reconcile_hours"));
+    }
+}
+
+fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<App>> {
     let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
     let mut cfg: Config = toml::from_str::<Config>(&text)?.with_recordings_source();
-    cfg.sources.extend(extra);
+    cfg.sources.extend(web.extra);
+    cfg.apply_saved(&web.saved);
     let mut sources = HashMap::new();
-    for s in cfg.sources {
+    for mut s in cfg.sources {
+        tachyon_api::ops::apply_source_overrides(&mut s, &web.source_overrides);
         sources.insert(s.name.clone(), Arc::new(Source::new(s)?));
     }
     Ok(Arc::new(App {
@@ -1070,12 +1135,16 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Serve => {
             let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?.with_recordings_source();
-            let (extra, saved_tmdb) = web_additions(&cfg).await;
-            if !extra.is_empty() {
-                tracing::info!("{} source(s) added in the web app: {}", extra.len(), extra.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "));
+            let web = web_additions(&cfg).await;
+            if !web.extra.is_empty() {
+                tracing::info!("{} source(s) added in the web app: {}", web.extra.len(), web.extra.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "));
             }
-            let app = load_with(&cli.config, extra.clone())?;
+            let (extra, saved_tmdb, saved) = (web.extra.clone(), web.tmdb.clone(), web.saved.clone());
+            let app = load_with(&cli.config, web)?;
             cfg.sources.extend(extra);
+            // What the config file says, for the admin panel's "default" column, before the saved settings go over it.
+            let file_entries = admin_hooks::config_entries(&cfg);
+            cfg.apply_saved(&saved);
             if cfg.tmdb_api_key.is_none() {
                 cfg.tmdb_api_key = saved_tmdb;
             }
@@ -1134,7 +1203,7 @@ async fn main() -> anyhow::Result<()> {
                     live: app.sources.clone(),
                     cache_dir: cfg.cache_dir.clone(),
                     listen: cfg.listen.clone(),
-                    config: admin_hooks::config_entries(&cfg),
+                    config: file_entries,
                     reconcile_hours,
                 });
                 admin.install();

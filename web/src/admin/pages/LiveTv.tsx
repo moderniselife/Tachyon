@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import type { Channel } from '../../api/livetv';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { useAct } from '../api';
+import { useAct, useSettings } from '../api';
+import { SettingsForm } from './Settings';
 import { Async, Card, Field, Modal, PageHeader, Pill, Toggle, useConfirm } from '../ui';
 
 export interface AdminTuner {
@@ -216,6 +217,11 @@ function Sessions() {
   );
 }
 
+function LiveTvSettings() {
+  const q = useSettings();
+  return <Async q={q}>{(d) => <SettingsForm data={d} groups={['livetv']} title="Guide and recording" />}</Async>;
+}
+
 export default function LiveTvAdmin() {
   usePageTitle('Live TV');
   return (
@@ -223,6 +229,7 @@ export default function LiveTvAdmin() {
       <PageHeader title="Live TV" subtitle="Tuners, their channels and guide, and who is watching." />
       <Tuners />
       <Sessions />
+      <LiveTvSettings />
       <Channels />
     </>
   );

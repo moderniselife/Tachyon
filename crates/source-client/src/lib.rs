@@ -28,6 +28,7 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+pub mod learn;
 pub mod limit;
 pub use limit::background;
 
@@ -116,7 +117,27 @@ pub struct Source {
     health: Arc<health::Health>,
     /// path -> (the URL its reads redirected to, when that was learned)
     links: std::sync::Mutex<std::collections::HashMap<String, (String, Instant)>>,
-    limit: Option<limit::Limiter>,
+    limit: limit::Limiter,
+    /// What the provider's answers taught us about its rate limit.
+    learner: std::sync::Mutex<learn::Learner>,
+    /// Settings that can change while running; see [`Tuning`].
+    tuning: std::sync::RwLock<Tuning>,
+}
+
+/// The per-source settings that apply without a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Tuning {
+    pub requests_per_minute: Option<u32>,
+    pub start_chunk_seconds: Option<f64>,
+    pub slow_ms: Option<u32>,
+    pub link_cache_secs: Option<u32>,
+}
+
+impl Tuning {
+    /// What a config carries.
+    pub fn of(cfg: &SourceConfig) -> Self {
+        Self { requests_per_minute: cfg.requests_per_minute, start_chunk_seconds: cfg.start_chunk_seconds, slow_ms: cfg.slow_ms, link_cache_secs: cfg.link_cache_secs }
+    }
 }
 
 impl Source {
@@ -132,8 +153,9 @@ impl Source {
             .build()?;
         let permits = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
         let health = Arc::new(health::Health::new(cfg.slow_ms.unwrap_or(8000)));
-        let limit = cfg.requests_per_minute.map(limit::Limiter::new);
-        Ok(Self { cfg, client, permits, health, links: Default::default(), limit })
+        let limit = limit::Limiter::with_rate(cfg.requests_per_minute);
+        let tuning = std::sync::RwLock::new(Tuning::of(&cfg));
+        Ok(Self { cfg, client, permits, health, links: Default::default(), limit, learner: Default::default(), tuning })
     }
 
     pub fn name(&self) -> &str {
@@ -171,7 +193,7 @@ impl Source {
     /// Sends a range request, retrying busy and failing answers. The permit
     /// is held for as long as the caller reads the body.
     fn link_ttl(&self) -> Duration {
-        Duration::from_secs(self.cfg.link_cache_secs.unwrap_or(1800) as u64)
+        Duration::from_secs(self.tuning().link_cache_secs.unwrap_or(1800) as u64)
     }
 
     /// The URL `path` last redirected to, while fresh.
@@ -240,9 +262,11 @@ impl Source {
             self.pace().await;
             let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
             let sent = Instant::now();
+            self.note_request();
             match self.request(&url, &range).send().await {
                 Ok(res) => {
                     let status = res.status().as_u16();
+                    self.learn_from(status, res.headers());
                     if status == 200 || status == 206 {
                         self.health.success(sent.elapsed());
                         self.remember_link(path, &url, &res);
@@ -293,8 +317,65 @@ impl Source {
     /// Waits for room in this source's request budget (`requests_per_minute`); background work
     /// (see [`limit::background`]) only gets half of it.
     pub async fn pace(&self) {
-        if let Some(l) = &self.limit {
-            l.acquire().await;
+        self.limit.acquire().await;
+    }
+
+    /// The settings in force now (the config's, or what [`Source::tune`] last set).
+    pub fn tuning(&self) -> Tuning {
+        *self.tuning.read().unwrap()
+    }
+
+    /// Applies new per-source settings without a restart. The request budget changes at once;
+    /// the others are used from the next request or file on.
+    pub fn tune(&self, t: Tuning) {
+        self.health.set_slow_ms(t.slow_ms.unwrap_or(8000));
+        *self.tuning.write().unwrap() = t;
+        self.apply_rate();
+    }
+
+    /// The budget in force: the lower of the one set by hand and the one learned.
+    fn apply_rate(&self) {
+        let set = self.tuning.read().unwrap().requests_per_minute;
+        let learned = self.learner.lock().unwrap().learned();
+        let rate = match (set, learned) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.limit.set_rate(rate);
+    }
+
+    /// The request budget learned from the provider's answers, if it has pushed back.
+    pub fn learned_requests_per_minute(&self) -> Option<u32> {
+        self.learner.lock().unwrap().learned()
+    }
+
+    /// Something else talking to this source (a library walk) was told "too many requests":
+    /// lower the shared budget the same way.
+    pub fn report_busy(&self) {
+        let n = self.learner.lock().unwrap().busy(Instant::now());
+        tracing::warn!(source = %self.cfg.name, "{} said it is busy; keeping to {n} requests a minute", self.cfg.name);
+        self.apply_rate();
+    }
+
+    /// Counts a request (from here or from a walk) toward the learned budget.
+    pub fn note_request(&self) {
+        self.learner.lock().unwrap().sent(Instant::now());
+    }
+
+    fn learn_from(&self, status: u16, headers: &reqwest::header::HeaderMap) {
+        if let Some((n, w)) = learn::published_limit(headers) {
+            if let Some(r) = self.learner.lock().unwrap().published(n, w) {
+                tracing::info!(source = %self.cfg.name, "{} publishes a rate limit; keeping to {r} requests a minute", self.cfg.name);
+                self.apply_rate();
+            }
+        }
+        if status == 429 {
+            self.report_busy();
+        } else if status < 400 {
+            if let Some(r) = self.learner.lock().unwrap().quiet(Instant::now()) {
+                tracing::info!(source = %self.cfg.name, "{} has been calm; allowing {r} requests a minute", self.cfg.name);
+                self.apply_rate();
+            }
         }
     }
 
@@ -307,7 +388,7 @@ impl Source {
     }
 
     pub fn start_chunk_seconds(&self) -> Option<f64> {
-        self.cfg.start_chunk_seconds
+        self.tuning().start_chunk_seconds
     }
 
     /// The file on disk for a local source; `..` and absolute paths are refused.

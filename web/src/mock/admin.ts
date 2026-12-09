@@ -15,12 +15,21 @@ const wobble = (base: number, amp: number, period = 9000) => base + Math.sin((Da
 let seq = 0;
 const nid = (p: string) => `${p}${++seq + 100}`;
 
+const tv = <T extends number | null>(value: T) => ({ value, default: value, overridden: false });
+/** The per-source tuning a source starts with. */
+const tuned = (max: number | null, chunk: number | null, rpm: number | null = null, webAdded = false): Pick<AdminSource, 'tuning' | 'webAdded' | 'user' | 'restartPending'> => ({
+  tuning: { maxConnections: tv(max ?? 16), requestsPerMinute: tv(rpm), startChunkSeconds: tv(chunk), slowMs: tv(null), linkCacheSecs: tv(null) },
+  webAdded,
+  user: null,
+  restartPending: false,
+});
+
 // ---- sources ---------------------------------------------------------------------------------
 const sources: AdminSource[] = [
-  { id: 's1', name: 'seedbox-a', kind: 'http', health: 'healthy', latencyP50Ms: 38, latencyP95Ms: 91, checkedAt: ago(22), files: 41_320, bytes: 18.4 * TB, baseUrl: 'https://seedbox-a.example.net/dav', root: null, hasAuth: true, maxConnections: 24, startChunkSeconds: 4, connections: { inUse: 3, max: 24 } },
-  { id: 's2', name: 'seedbox-b', kind: 'http', health: 'degraded', latencyP50Ms: 412, latencyP95Ms: 1380, checkedAt: ago(41), files: 12_904, bytes: 6.1 * TB, baseUrl: 'https://seedbox-b.example.net/dav', root: null, hasAuth: true, maxConnections: 12, startChunkSeconds: 6, connections: { inUse: 1, max: 12 } },
-  { id: 's3', name: 'nas-local', kind: 'local', health: 'healthy', latencyP50Ms: 2, latencyP95Ms: 6, checkedAt: ago(8), files: 3_212, bytes: 2.2 * TB, baseUrl: null, root: '/mnt/nas/media', hasAuth: false, maxConnections: null, startChunkSeconds: null, connections: null },
-  { id: 's4', name: 'archive-cold', kind: 'http', health: 'down', latencyP50Ms: null, latencyP95Ms: null, checkedAt: ago(55), files: 802, bytes: 0.9 * TB, baseUrl: 'https://archive.example.org/files', root: null, hasAuth: false, maxConnections: 4, startChunkSeconds: null, connections: { inUse: 0, max: 4 } },
+  { id: 's1', name: 'seedbox-a', kind: 'http', health: 'healthy', latencyP50Ms: 38, latencyP95Ms: 91, checkedAt: ago(22), files: 41_320, bytes: 18.4 * TB, baseUrl: 'https://seedbox-a.example.net/dav', root: null, hasAuth: true, maxConnections: 24, startChunkSeconds: 4, connections: { inUse: 3, max: 24 }, ...tuned(24, 4, 120) },
+  { id: 's2', name: 'seedbox-b', kind: 'http', health: 'degraded', latencyP50Ms: 412, latencyP95Ms: 1380, checkedAt: ago(41), files: 12_904, bytes: 6.1 * TB, baseUrl: 'https://seedbox-b.example.net/dav', root: null, hasAuth: true, maxConnections: 12, startChunkSeconds: 6, connections: { inUse: 1, max: 12 }, ...tuned(12, 6) },
+  { id: 's3', name: 'nas-local', kind: 'local', health: 'healthy', latencyP50Ms: 2, latencyP95Ms: 6, checkedAt: ago(8), files: 3_212, bytes: 2.2 * TB, baseUrl: null, root: '/mnt/nas/media', hasAuth: false, maxConnections: null, startChunkSeconds: null, connections: null, ...tuned(null, null) },
+  { id: 's4', name: 'archive-cold', kind: 'http', health: 'down', latencyP50Ms: null, latencyP95Ms: null, checkedAt: ago(55), files: 802, bytes: 0.9 * TB, baseUrl: 'https://archive.example.org/files', root: null, hasAuth: false, maxConnections: 4, startChunkSeconds: null, connections: { inUse: 0, max: 4 }, ...tuned(4, null) },
 ];
 let jobs: SyncJob[] = [
   { id: 1, source: 'seedbox-a', state: 'done', startedAt: ago(5400), finishedAt: ago(5290), scanned: 41_320, stats: { added: 14, updated: 3, removed: 0 }, error: null },
@@ -108,6 +117,11 @@ const settingDefs: SettingItem[] = [
   { key: 'download_cache_gb', label: 'Download cache (GB)', group: 'playback', type: 'int', description: 'Space for converted offline downloads. Past it, downloads not fetched for 7 days are removed, least recently used first.', value: 50, default: 50, restart: false, min: 1, max: 1000000, options: [] },
   { key: 'transcode_hw_accel', label: 'Hardware acceleration', group: 'playback', type: 'select', description: 'Encoder used for transcoding.', value: 'none', default: 'none', restart: false, min: null, max: null, options: ['none', 'vaapi', 'nvenc', 'qsv'] },
   { key: 'transcode_threads', label: 'Transcode threads', group: 'playback', type: 'int', description: '0 lets ffmpeg decide.', value: 0, default: 0, restart: false, min: 0, max: 64, options: [] },
+  { key: 'segment_mb', label: 'Read-ahead segment size (MB)', group: 'streaming', type: 'int', description: 'How much of a file is fetched from a source in one piece while streaming.', value: 8, default: 8, fileValue: 8, saved: false, restart: true, min: 1, max: 512, options: [] },
+  { key: 'prefetch_segments', label: 'Segments fetched ahead', group: 'streaming', type: 'int', description: 'How many pieces are fetched ahead of the one being played.', value: 4, default: 4, restart: true, min: 0, max: 64, options: [] },
+  { key: 'trickplay_per_hour', label: 'Scrub previews per hour', group: 'analysis', type: 'int', description: 'Files that get scrub-preview thumbnails each hour (0 = off).', value: 12, default: 12, restart: true, min: 0, max: 10000, options: [] },
+  { key: 'guide_refresh_hours', label: 'Refresh the guide every (hours)', group: 'livetv', type: 'number', description: 'How often channel lineups and the programme guide are refreshed.', value: 6, default: 6, restart: true, min: 0, max: 168, options: [] },
+  { key: 'metadata_language', label: 'Metadata language', group: 'library', type: 'string', description: 'Language for titles and summaries from TMDB.', value: 'en-US', default: 'en-US', restart: true, min: null, max: null, options: [] },
   { key: 'remote_access_enabled', label: 'Remote access', group: 'remote', type: 'bool', description: 'Mark this server as reachable from outside your network.', value: false, default: false, restart: false, min: null, max: null, options: [] },
   { key: 'public_url', label: 'Public URL', group: 'remote', type: 'string', description: 'Used when building invite links.', value: '', default: '', restart: false, min: null, max: null, options: [] },
 ];
@@ -279,7 +293,7 @@ function setupHandlers(method: string, p: string, b: Record<string, any>): Reply
     const bad = sourceProblem(b as SourceInput, true);
     if (bad) return err(400, 'bad_request', bad);
     if (sources.some((x) => x.name === b.name)) return err(409, 'conflict', 'a source with that name already exists');
-    sources.push({ id: nid('s'), name: b.name, kind: b.kind, health: 'unknown' as AdminSource['health'], latencyP50Ms: null, latencyP95Ms: null, checkedAt: new Date().toISOString(), files: 0, bytes: 0, baseUrl: b.baseUrl ?? null, root: b.root ?? null, hasAuth: !!b.user, maxConnections: null, startChunkSeconds: null, connections: null });
+    sources.push({ id: nid('s'), name: b.name, kind: b.kind, health: 'unknown' as AdminSource['health'], latencyP50Ms: null, latencyP95Ms: null, checkedAt: new Date().toISOString(), files: 0, bytes: 0, baseUrl: b.baseUrl ?? null, root: b.root ?? null, hasAuth: !!b.user, maxConnections: null, startChunkSeconds: null, connections: null, ...tuned(null, null, null, true) });
     SOURCE_NAMES.push(b.name);
     addedInWebApp.push(b.name);
     return { status: 201, body: { name: b.name, kind: b.kind, restartRequired: true } };
@@ -482,11 +496,40 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
       if (def.type === 'int' && (typeof v !== 'number' || (def.min !== null && v < def.min) || (def.max !== null && v > def.max))) return err(400, 'bad_request', `${def.label} must be between ${def.min} and ${def.max}`);
       if (def.value !== v) {
         def.value = v;
+        def.saved = true;
         saved.push(k);
         if (def.restart) restartRequired.push(k);
       }
     }
     return ok({ saved, restartRequired });
+  }
+
+  if (method === 'DELETE' && (m = /^\/settings\/([^/]+)$/.exec(p))) {
+    const def = settingDefs.find((s) => s.key === m![1]);
+    if (!def) return err(404, 'not_found', 'unknown setting');
+    def.value = def.default;
+    def.saved = false;
+    return ok({ reset: def.key, value: def.value, restartRequired: def.restart });
+  }
+  if (method === 'PUT' && (m = /^\/sources\/([^/]+)\/settings$/.exec(p))) {
+    const src = sources.find((x) => x.name === m![1]);
+    if (!src) return err(404, 'not_found', 'no such source');
+    const restartRequired: string[] = [];
+    for (const [k, v] of Object.entries(b as Record<string, number | string | null>)) {
+      if (k in src.tuning) {
+        const t = src.tuning[k as keyof typeof src.tuning] as { value: number | null; default: number | null; overridden: boolean };
+        t.overridden = v !== null;
+        t.value = v === null ? t.default : Number(v);
+        if (k === 'maxConnections') restartRequired.push(k);
+      } else if (k === 'baseUrl' || k === 'user' || k === 'password') {
+        if (!src.webAdded) return err(400, 'bad_request', `${k} of a source from tachyon.toml is edited in the file`);
+        if (k === 'baseUrl') src.baseUrl = String(v);
+        if (k === 'user') src.user = v ? String(v) : null;
+        if (k === 'password') src.hasAuth = v !== null;
+        restartRequired.push(k);
+      } else return err(400, 'bad_request', `${k} is not a setting a source has`);
+    }
+    return ok({ saved: true, appliedNow: true, restartRequired, canRestart: false });
   }
 
   if (method === 'GET' && p === '/tasks') return ok({ tasks });

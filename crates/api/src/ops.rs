@@ -23,6 +23,10 @@ use crate::{ApiError, ApiState};
 /// Sources added in the web app live here (a JSON array of source configs); the server adds them
 /// to the ones in `tachyon.toml` when it starts.
 pub const EXTRA_SOURCES: &str = "extra_sources";
+/// Per-source overrides saved in the admin panel: `{ "<source>": { "max_connections": 8, ... } }`.
+/// The server applies them over the config file's values at start and, for the request budget and
+/// the other cheap ones, again whenever they are saved.
+pub const SOURCE_OVERRIDES: &str = "source_overrides";
 /// A TMDB key entered in the web app; the server uses it when `tmdb_api_key` is not in the config.
 pub const TMDB_KEY: &str = "tmdb_api_key";
 
@@ -34,6 +38,7 @@ pub fn admin_router() -> Router<ApiState> {
         .route("/sources/test", post(test_new_source))
         .route("/sources", post(add_source))
         .route("/sources/:name", delete(remove_source))
+        .route("/sources/:name/settings", axum::routing::put(edit_source))
         .route("/remote", get(remote_info))
         .route("/remote/nonce", post(remote_nonce))
         .route("/remote/check", post(remote_check))
@@ -43,6 +48,199 @@ pub fn admin_router() -> Router<ApiState> {
 /// `GET /health`, public.
 pub fn public_router() -> Router<ApiState> {
     Router::new().route("/health", get(health))
+}
+
+// ---- per-source tunables ------------------------------------------------------------------
+
+/// The numbers a source can be tuned with. `None` = not set (the built-in behaviour).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceTuning {
+    pub max_connections: Option<usize>,
+    pub requests_per_minute: Option<u32>,
+    pub start_chunk_seconds: Option<f64>,
+    pub slow_ms: Option<u32>,
+    pub link_cache_secs: Option<u32>,
+}
+
+/// The tunable keys as stored (snake_case), with the camelCase name the API uses.
+const TUNABLES: [(&str, &str); 5] = [
+    ("max_connections", "maxConnections"),
+    ("requests_per_minute", "requestsPerMinute"),
+    ("start_chunk_seconds", "startChunkSeconds"),
+    ("slow_ms", "slowMs"),
+    ("link_cache_secs", "linkCacheSecs"),
+];
+
+impl SourceTuning {
+    /// Reads a stored object (snake_case keys, as in a source config or an override).
+    pub fn from_stored(v: &Value) -> Self {
+        let u = |k: &str| v.get(k).and_then(Value::as_u64);
+        Self {
+            max_connections: u("max_connections").map(|n| n as usize),
+            requests_per_minute: u("requests_per_minute").map(|n| n as u32),
+            start_chunk_seconds: v.get("start_chunk_seconds").and_then(Value::as_f64),
+            slow_ms: u("slow_ms").map(|n| n as u32),
+            link_cache_secs: u("link_cache_secs").map(|n| n as u32),
+        }
+    }
+
+    pub fn of_config(c: &SourceConfig) -> Self {
+        Self {
+            max_connections: Some(c.max_connections),
+            requests_per_minute: c.requests_per_minute,
+            start_chunk_seconds: c.start_chunk_seconds,
+            slow_ms: c.slow_ms,
+            link_cache_secs: c.link_cache_secs,
+        }
+    }
+
+    /// `self` with every value the override sets replacing it.
+    pub fn over(&self, o: &SourceTuning) -> Self {
+        Self {
+            max_connections: o.max_connections.or(self.max_connections),
+            requests_per_minute: o.requests_per_minute.or(self.requests_per_minute),
+            start_chunk_seconds: o.start_chunk_seconds.or(self.start_chunk_seconds),
+            slow_ms: o.slow_ms.or(self.slow_ms),
+            link_cache_secs: o.link_cache_secs.or(self.link_cache_secs),
+        }
+    }
+}
+
+/// Puts the saved overrides for one source over its config (used at start).
+pub fn apply_source_overrides(cfg: &mut SourceConfig, overrides: &Value) {
+    let Some(o) = overrides.get(&cfg.name) else { return };
+    let o = SourceTuning::from_stored(o);
+    if let Some(n) = o.max_connections {
+        cfg.max_connections = n.max(1);
+    }
+    cfg.requests_per_minute = o.requests_per_minute.or(cfg.requests_per_minute);
+    cfg.start_chunk_seconds = o.start_chunk_seconds.or(cfg.start_chunk_seconds);
+    cfg.slow_ms = o.slow_ms.or(cfg.slow_ms);
+    cfg.link_cache_secs = o.link_cache_secs.or(cfg.link_cache_secs);
+}
+
+/// Checks one tunable's value; the message names the field the way the form does.
+fn check_tunable(key: &str, v: &Value) -> Result<Value, ApiError> {
+    let bad = |m: &str| ApiError::bad_request(m);
+    let whole = |lo: u64, hi: u64, what: &str| -> Result<Value, ApiError> {
+        match v.as_f64() {
+            Some(n) if n.fract() == 0.0 && n >= lo as f64 && n <= hi as f64 => Ok(json!(n as u64)),
+            _ => Err(bad(&format!("{what} must be a whole number from {lo} to {hi}"))),
+        }
+    };
+    match key {
+        "max_connections" => whole(1, 256, "maxConnections"),
+        "requests_per_minute" => whole(1, 100_000, "requestsPerMinute"),
+        "slow_ms" => whole(100, 600_000, "slowMs"),
+        "link_cache_secs" => whole(0, 604_800, "linkCacheSecs"),
+        _ => match v.as_f64() {
+            Some(n) if n.is_finite() && (0.0..=600.0).contains(&n) => Ok(json!(n)),
+            _ => Err(bad("startChunkSeconds must be a number from 0 to 600")),
+        },
+    }
+}
+
+/// The overrides saved so far, as an object keyed by source name.
+pub async fn source_overrides(catalog: &tachyon_catalog::Catalog) -> Value {
+    saved_setting(catalog, SOURCE_OVERRIDES).await.filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+/// `PUT /admin/sources/:name/settings`: change a source's tunables. A number sets an override,
+/// `null` goes back to the config file's value, a missing key is left alone. Sources added in
+/// the web app can also change `baseUrl`, `user` and `password` (the password is write-only: it
+/// is never sent back; `null` removes it). The request budget, start chunk, slow threshold and
+/// link cache apply at once; connections and the address after a restart.
+async fn edit_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Path<String>, Json(b): Json<Map<String, Value>>) -> Result<Json<Value>, ApiError> {
+    let pool = st.catalog.pool();
+    if !aq::source_names(pool).await?.contains(&name) {
+        return Err(ApiError::not_found("no such source"));
+    }
+    let mut all = source_overrides(&st.catalog).await;
+    let mut mine = all.get(&name).and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut restart: Vec<&str> = Vec::new();
+    let mut extra: Option<(Vec<Value>, usize)> = None;
+    let mut web_changed = false;
+    for (k, v) in &b {
+        if let Some((stored, camel)) = TUNABLES.iter().find(|t| t.1 == k) {
+            if v.is_null() {
+                mine.remove(*stored);
+            } else {
+                mine.insert((*stored).into(), check_tunable(stored, v)?);
+            }
+            if *stored == "max_connections" {
+                restart.push(camel);
+            }
+            continue;
+        }
+        if !matches!(k.as_str(), "baseUrl" | "user" | "password") {
+            return Err(ApiError::bad_request(&format!("{k} is not a setting a source has")));
+        }
+        // Address and credentials: only for sources added in the web app.
+        if extra.is_none() {
+            let list = extra_sources(&st).await;
+            let at = list.iter().position(|s| s.get("name").and_then(Value::as_str) == Some(&name));
+            let Some(at) = at else {
+                return Err(ApiError::bad_request(&format!("{k} of a source from tachyon.toml is edited in the file")));
+            };
+            extra = Some((list, at));
+        }
+        let (list, at) = extra.as_mut().expect("set above");
+        let entry = list[*at].as_object_mut().ok_or_else(|| ApiError::internal("stored source is not an object"))?;
+        if entry.get("kind").and_then(Value::as_str) != Some("http") {
+            return Err(ApiError::bad_request(&format!("{k} only applies to web sources; a local source has a folder")));
+        }
+        match (k.as_str(), v) {
+            ("baseUrl", Value::String(u)) => {
+                let u = u.trim();
+                if !(u.starts_with("http://") || u.starts_with("https://")) || u.len() < 9 {
+                    return Err(ApiError::bad_request("baseUrl: must start with http:// or https://"));
+                }
+                entry.insert("base_url".into(), json!(u));
+            }
+            ("user", Value::String(u)) => {
+                if u.trim().is_empty() {
+                    entry.remove("user");
+                } else {
+                    entry.insert("user".into(), json!(u.trim()));
+                }
+            }
+            ("user", Value::Null) | ("password", Value::Null) => {
+                entry.remove(k.as_str());
+            }
+            ("password", Value::String(p)) if !p.is_empty() => {
+                entry.insert("password".into(), json!(p));
+            }
+            _ => return Err(ApiError::bad_request(&format!("{k}: send text (a password cannot be empty; send null to remove it)"))),
+        }
+        web_changed = true;
+    }
+    if let Some((list, at)) = &extra {
+        if web_changed {
+            serde_json::from_value::<SourceConfig>(list[*at].clone()).map_err(|e| ApiError::bad_request(&e.to_string()))?;
+            aq::set_setting(pool, EXTRA_SOURCES, &Value::Array(list.clone())).await?;
+            if let Some(u) = list[*at].get("base_url") {
+                st.catalog.upsert_source(&name, tachyon_catalog::SourceKind::Http, &json!({ "base_url": u })).await?;
+            }
+            restart.extend(["baseUrl", "user", "password"].into_iter().filter(|k| b.contains_key(*k)));
+        }
+    }
+    if mine.is_empty() {
+        all.as_object_mut().expect("object").remove(&name);
+    } else {
+        all[&name] = Value::Object(mine.clone());
+    }
+    aq::set_setting(pool, SOURCE_OVERRIDES, &all).await?;
+    // Live: what the file says, then the overrides over it.
+    let file = st.admin.hooks.source_info(&name).map(|i| i.file_tuning).unwrap_or_default();
+    let now = file.over(&SourceTuning::from_stored(&Value::Object(mine)));
+    let live = st.admin.hooks.apply_source_tuning(&name, &now);
+    let mut restart: Vec<&str> = restart;
+    if !live {
+        restart.extend(TUNABLES.iter().filter(|t| t.0 != "max_connections" && b.contains_key(t.1)).map(|t| t.1));
+    }
+    restart.dedup();
+    Ok(Json(json!({ "saved": true, "appliedNow": live, "restartRequired": restart, "canRestart": st.admin.hooks.can_restart() })))
 }
 
 // ---- effective settings -------------------------------------------------------------------

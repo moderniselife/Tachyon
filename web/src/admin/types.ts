@@ -63,7 +63,31 @@ export interface AdminSource {
   hasAuth: boolean;
   maxConnections: number | null;
   startChunkSeconds: number | null;
+  /** The request budget learned from the provider pushing back (429s), when it has. */
+  learnedRequestsPerMinute?: number | null;
   connections: SourceConnections | null;
+  tuning: SourceTuning;
+  /** Added in the web app, so its address and sign-in can be edited here. */
+  webAdded: boolean;
+  /** The sign-in name of a web source; the password is never sent. */
+  user: string | null;
+  /** A saved connection limit differs from the one running. */
+  restartPending: boolean;
+}
+
+/** One per-source number: what applies now, the config file's value, and whether it was changed in the panel. */
+export interface TuningValue<T = number | null> {
+  value: T;
+  default: T;
+  overridden: boolean;
+}
+
+export interface SourceTuning {
+  maxConnections: TuningValue<number>;
+  requestsPerMinute: TuningValue;
+  startChunkSeconds: TuningValue;
+  slowMs: TuningValue;
+  linkCacheSecs: TuningValue;
 }
 
 export interface DashLibrary {
@@ -229,11 +253,15 @@ export type SettingValue = string | number | boolean;
 export interface SettingItem {
   key: string;
   label: string;
-  group: 'general' | 'playback' | 'remote';
+  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library';
   type: 'string' | 'bool' | 'int' | 'number' | 'select';
   description: string;
   value: SettingValue;
   default: SettingValue;
+  /** What the config file says, when it says something. */
+  fileValue?: SettingValue | null;
+  /** Changed in the admin panel (so there is something to reset). */
+  saved?: boolean;
   restart: boolean;
   min: number | null;
   max: number | null;

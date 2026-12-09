@@ -749,7 +749,7 @@ async fn webdav_sync_keeps_files_under_unlisted_folders_and_paces() {
     let pace = Pace(std::sync::Arc::new(move || {
         p2.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {})
-    }));
+    }), None);
     let st = ing.sync_source_paced(&cfg, Some(pace)).await.unwrap();
     assert_eq!(st.added, 2);
     assert_eq!(paced.load(Ordering::SeqCst), 3, "one wait per folder listing");

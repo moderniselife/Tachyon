@@ -98,6 +98,16 @@ export const useTestSource = () => useAct((name: string) => api.post<ProbeResult
 export const useSyncSources = () =>
   useAct((names: string[] | null) => api.post<{ jobs: SyncJob[] }>(names && names.length === 1 ? `/admin/sources/${encodeURIComponent(names[0])}/sync` : '/admin/sources/sync', names ? { sources: names } : {}), [ak.sources, ak.tasks], (r) => `Re-sync started for ${r.jobs.length} ${r.jobs.length === 1 ? 'source' : 'sources'}.`);
 
+export interface SourceEditResult {
+  saved: boolean;
+  appliedNow: boolean;
+  restartRequired: string[];
+  canRestart: boolean;
+}
+export const useEditSource = () =>
+  useAct(({ name, patch }: { name: string; patch: Record<string, unknown> }) => api.put<SourceEditResult>(`/admin/sources/${encodeURIComponent(name)}/settings`, patch), [ak.sources, dash], (_, v) => `Saved settings for ${v.name}.`);
+export const useResetSetting = () => useAct((key: string) => api.del(`/admin/settings/${encodeURIComponent(key)}`), [ak.settings, dash], 'Back to the config file value.');
+
 const users = ['admin', 'users'];
 export const useCreateUser = () => useAct((u: NewUserInput) => api.post<AdminUser>('/admin/users', u), [users], (u) => `Created ${u.name}.`);
 export const useUpdateUser = () =>

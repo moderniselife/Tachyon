@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
+import '../config.css';
 import { Link } from 'react-router-dom';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { useSaveSettings, useSettings } from '../api';
+import { useResetSetting, useSaveSettings, useSettings } from '../api';
 import { validateNumber, validatePublicUrl } from '../validate';
 import { Async, Card, DataTable, Field, PageHeader, Pill, Toggle, type Column } from '../ui';
 import type { ConfigEntry, SettingItem, SettingsResponse, SettingValue } from '../types';
@@ -35,6 +36,29 @@ export function changedValues(items: SettingItem[], draft: Draft): Record<string
   return out;
 }
 
+/** A value as people read it: On/Off, "none" for empty. */
+export function showValue(v: SettingValue | null | undefined): string {
+  if (v === null || v === undefined || v === '') return 'not set';
+  if (typeof v === 'boolean') return v ? 'On' : 'Off';
+  return String(v);
+}
+
+/** The line under a field: where its default comes from, and a way back to it once changed. */
+function Default({ s }: { s: SettingItem }) {
+  const reset = useResetSetting();
+  const fromFile = s.fileValue !== undefined && s.fileValue !== null;
+  return (
+    <p className="ad-hint cf-default">
+      {fromFile ? 'Config file' : 'Default'}: <span className="ad-mono">{showValue(s.default)}</span>
+      {s.saved && (
+        <button type="button" className="btn btn-sm focusable cf-reset" disabled={reset.isPending} onClick={() => reset.mutate(s.key)} aria-label={`Reset ${s.label} to ${fromFile ? 'the config file value' : 'its default'}`}>
+          Reset
+        </button>
+      )}
+    </p>
+  );
+}
+
 function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean }) {
   const v = shown(s, draft);
   const set = (x: string | boolean) => setDraft((d) => ({ ...d, [s.key]: x }));
@@ -44,6 +68,7 @@ function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; set
       <div className="ad-setting">
         <Toggle checked={Boolean(v)} onChange={set} label={s.label} description={s.description} />
         {badge}
+        <Default s={s} />
       </div>
     );
   }
@@ -60,6 +85,7 @@ function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; set
         )}
       </Field>
       {badge}
+      <Default s={s} />
     </div>
   );
 }
@@ -102,6 +128,7 @@ function display(v: unknown): string {
 export default function Settings() {
   usePageTitle('Settings');
   const q = useSettings();
+  const editable = new Set(q.data?.settings.map((x) => x.key));
   const configCols: Column<ConfigEntry>[] = [
     { key: 'key', header: 'Setting', cell: (c) => <span className="ad-mono">{c.key}</span> },
     { key: 'value', header: 'Value', cell: (c) => <span className="ad-mono ad-wrap">{display(c.value)}</span> },
@@ -114,12 +141,13 @@ export default function Settings() {
         {(d) => (
           <div className="ad-stack">
             <SettingsForm data={d} groups={['general']} title="General" />
+            <SettingsForm data={d} groups={['library']} title="Library and metadata" />
             <Card title="Remote access" actions={<Link to="/admin/remote" className="btn btn-sm focusable">Open</Link>}>
               <p className="ad-note">Public address: <span className="ad-mono">{d.remote.publicUrl || 'not set'}</span>. Reachability test, reverse proxy snippets, trusted proxies and the remote bitrate cap are on the Remote access page.</p>
             </Card>
             <Card title="Config file" pad={false} actions={<Pill tone="warn">Restart required</Pill>}>
-              <p className="ad-note ad-note-in">These come from the server&apos;s config file and are read when it starts. Edit the file and restart to change them. Secrets are hidden.</p>
-              <DataTable columns={configCols} rows={d.config} rowKey={(c) => c.key} caption="Config file settings" />
+              <p className="ad-note ad-note-in">These can only be changed in the server&apos;s config file (the address it listens on, where it keeps its data, the database and secrets) and are read when it starts. Secrets are hidden. Everything else is editable on the pages above, with the config file&apos;s value as the default.</p>
+              <DataTable columns={configCols} rows={d.config.filter((c) => !editable.has(c.key))} rowKey={(c) => c.key} caption="Config file settings" />
             </Card>
           </div>
         )}

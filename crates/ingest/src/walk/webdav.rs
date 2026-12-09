@@ -20,7 +20,12 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind
 
 /// Awaited before each folder listing, so a walk can wait while the source is busy streaming.
 #[derive(Clone)]
-pub struct Pace(pub std::sync::Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>);
+pub struct Pace(
+    pub std::sync::Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>,
+    /// Told when the server answers "too many requests", so the source's shared request budget
+    /// learns from walks too.
+    pub Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+);
 
 impl std::fmt::Debug for Pace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -251,6 +256,9 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
                 }
                 if status.as_u16() == 429 || status.is_server_error() {
                     if status.as_u16() == 429 {
+                        if let Some(Pace(_, Some(told))) = &cfg.pace {
+                            told();
+                        }
                         busy += 1;
                         delay = delay.max(Duration::from_secs(5));
                     }

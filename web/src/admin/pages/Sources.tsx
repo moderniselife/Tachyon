@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { fmtBytes } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { useAdminSources, useSyncSources, useTestSource } from '../api';
+import { useAdminSources, useSettings, useSyncSources, useTestSource } from '../api';
+import { SourceEditor } from '../SourceEditor';
+import { SettingsForm } from './Settings';
 import { fmtCount, fmtRelative, healthTone, pct } from '../format';
 import { IRefresh } from '../icons';
 import { useSortable, type SortValue } from '../sort';
@@ -41,6 +43,8 @@ export default function Sources() {
   const q = useAdminSources();
   const test = useTestSource();
   const sync = useSyncSources();
+  const [editing, setEditing] = useState<string | null>(null);
+  const settings = useSettings();
   const [results, setResults] = useState<Record<string, ProbeResult>>({});
   const { sorted, sort, toggle } = useSortable(q.data?.sources, value);
   const running = (q.data?.jobs ?? []).filter((j) => j.state === 'running' || j.state === 'queued').map((j) => j.source);
@@ -59,7 +63,7 @@ export default function Sources() {
         </div>
       ),
     },
-    { key: 'kind', header: 'Type', sortable: true, cell: (s) => <div className="ad-pills"><Pill>{s.kind === 'http' ? 'WebDAV / HTTP' : 'Local folder'}</Pill>{s.hasAuth && <Pill tone="muted" title="Credentials are configured on the server and never shown here">Signed in</Pill>}</div> },
+    { key: 'kind', header: 'Type', sortable: true, cell: (s) => <div className="ad-pills"><Pill>{s.kind === 'http' ? 'WebDAV / HTTP' : 'Local folder'}</Pill>{s.hasAuth && <Pill tone="muted" title="Credentials are saved on the server and never shown here">Signed in</Pill>}{s.restartPending && <Pill tone="warn" title="A saved connection limit applies after the next restart">Restart pending</Pill>}</div> },
     {
       key: 'health',
       header: 'Health',
@@ -98,6 +102,7 @@ export default function Sources() {
       align: 'right',
       cell: (s) => (
         <div className="ad-row-actions">
+          <button type="button" className="btn btn-sm focusable" onClick={() => setEditing(s.name)} aria-label={`Edit ${s.name}`}>Edit</button>
           <button type="button" className="btn btn-sm focusable" disabled={test.isPending && test.variables === s.name} onClick={() => runTest(s.name)} aria-label={`Test ${s.name}`}>{test.isPending && test.variables === s.name ? 'Testing…' : 'Test'}</button>
           <button type="button" className="btn btn-sm focusable" disabled={running.includes(s.name)} onClick={() => sync.mutate([s.name])} aria-label={`Re-sync ${s.name}`}><IRefresh size={16} />{running.includes(s.name) ? 'Syncing' : 'Re-sync'}</button>
         </div>
@@ -109,16 +114,18 @@ export default function Sources() {
     <>
       <PageHeader
         title="Sources"
-        subtitle="Where the media lives. Credentials stay in the server's config file and are never shown here."
+        subtitle="Where the media lives. Edit a source to set its request budget and limits. Credentials are never shown here."
         actions={<button type="button" className="btn focusable" disabled={sync.isPending || running.length > 0} onClick={() => sync.mutate(null)}><IRefresh size={18} />Re-sync all</button>}
       />
       <Async q={q}>
         {(d) => (
           <>
             <Card pad={false}>
-              <DataTable columns={columns} rows={sorted} rowKey={(s) => s.id} sort={sort} onSort={toggle} caption="Sources" empty={<Empty>No sources are registered. Add them to the server&apos;s config file and restart.</Empty>} />
+              <DataTable columns={columns} rows={sorted} rowKey={(s) => s.id} sort={sort} onSort={toggle} caption="Sources" empty={<Empty>No sources are registered. Add one in the setup wizard or in the server&apos;s config file.</Empty>} />
             </Card>
             <Jobs jobs={d.jobs} />
+            <Async q={settings}>{(x) => <SettingsForm data={x} groups={['streaming']} title="Streaming defaults for every source" />}</Async>
+            {editing && d.sources.find((x) => x.name === editing) && <SourceEditor source={d.sources.find((x) => x.name === editing)!} onClose={() => setEditing(null)} />}
           </>
         )}
       </Async>

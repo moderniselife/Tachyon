@@ -4,6 +4,7 @@
 //! the point, so this waits rather than failing.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,14 @@ impl Bucket {
         self.at = now;
     }
 
+    /// Changes the rate in place, keeping what is left in the bucket (up to the new size).
+    fn set_rate(&mut self, per_sec: f64, now: Instant) {
+        self.refill(now);
+        self.per_sec = per_sec;
+        self.capacity = (per_sec * BURST_SECS).max(1.0);
+        self.tokens = self.tokens.min(self.capacity);
+    }
+
     /// Time until one token is there.
     fn wait(&self) -> Duration {
         if self.tokens >= 1.0 {
@@ -59,6 +68,8 @@ impl Bucket {
 
 #[derive(Debug)]
 pub struct Limiter {
+    /// No limit set: every request goes straight through.
+    unlimited: AtomicBool,
     /// Every request.
     all: Mutex<Bucket>,
     /// Background requests also need a token from here.
@@ -68,13 +79,42 @@ pub struct Limiter {
 impl Limiter {
     pub fn new(requests_per_minute: u32) -> Self {
         let per_sec = f64::from(requests_per_minute.max(1)) / 60.0;
-        Self { all: Mutex::new(Bucket::new(per_sec)), background: Mutex::new(Bucket::new(per_sec * BACKGROUND_SHARE)) }
+        Self { unlimited: AtomicBool::new(false), all: Mutex::new(Bucket::new(per_sec)), background: Mutex::new(Bucket::new(per_sec * BACKGROUND_SHARE)) }
+    }
+
+    /// A limiter that lets everything through until `set_rate` gives it a rate.
+    pub fn unlimited() -> Self {
+        let l = Self::new(60);
+        l.unlimited.store(true, Ordering::Relaxed);
+        l
+    }
+
+    /// A limiter for an optional rate (`None` = no limit).
+    pub fn with_rate(requests_per_minute: Option<u32>) -> Self {
+        requests_per_minute.map_or_else(Self::unlimited, Self::new)
+    }
+
+    /// Changes the rate while running (`None` = no limit). Requests already waiting pick it up
+    /// on their next check, within five seconds.
+    pub fn set_rate(&self, requests_per_minute: Option<u32>) {
+        let Some(rpm) = requests_per_minute else {
+            self.unlimited.store(true, Ordering::Relaxed);
+            return;
+        };
+        let per_sec = f64::from(rpm.max(1)) / 60.0;
+        let now = Instant::now();
+        self.all.lock().unwrap().set_rate(per_sec, now);
+        self.background.lock().unwrap().set_rate(per_sec * BACKGROUND_SHARE, now);
+        self.unlimited.store(false, Ordering::Relaxed);
     }
 
     /// Waits for room for one request.
     pub async fn acquire(&self) {
         let bg = is_background();
         loop {
+            if self.unlimited.load(Ordering::Relaxed) {
+                return;
+            }
             let wait = self.try_take(bg, Instant::now());
             if wait.is_zero() {
                 return;
@@ -85,6 +125,9 @@ impl Limiter {
 
     /// Takes a token (both buckets for background work) and returns zero, or how long to wait.
     fn try_take(&self, bg: bool, now: Instant) -> Duration {
+        if self.unlimited.load(Ordering::Relaxed) {
+            return Duration::ZERO;
+        }
         let mut all = self.all.lock().unwrap();
         all.refill(now);
         if bg {
@@ -124,6 +167,22 @@ mod tests {
         assert!(l.try_take(false, t2).is_zero());
         assert!(l.try_take(false, t2).is_zero());
         assert!(!l.try_take(false, t2).is_zero());
+    }
+
+    #[test]
+    fn the_rate_can_change_while_running() {
+        let l = Limiter::new(60);
+        let t0 = Instant::now();
+        assert_eq!((0..30).filter(|_| l.try_take(false, t0).is_zero()).count(), 10);
+        // Slower: the bucket shrinks, and a second now buys half a request.
+        l.set_rate(Some(30));
+        assert!(!l.try_take(false, Instant::now()).is_zero());
+        // No limit: everything passes. Back to a limit: it applies again.
+        l.set_rate(None);
+        assert!((0..100).all(|_| l.try_take(true, t0).is_zero()));
+        l.set_rate(Some(6));
+        assert!((0..10).filter(|_| l.try_take(false, Instant::now()).is_zero()).count() <= 2, "capacity is one request at 6 a minute");
+        assert!(Limiter::with_rate(None).try_take(false, t0).is_zero());
     }
 
     #[tokio::test]

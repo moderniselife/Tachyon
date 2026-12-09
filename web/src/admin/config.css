@@ -1,0 +1,9 @@
+/* Per-source edit sheet and the "default / reset" line under editable settings. */
+.cf-sheet { display: flex; flex-direction: column; gap: 22px; }
+.cf-section { display: flex; flex-direction: column; gap: 16px; }
+.cf-section h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+.cf-num { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cf-num .ad-input { width: 9rem; }
+.cf-default { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 0; }
+.cf-reset { margin-left: 4px; }
+.cf-check { display: flex; align-items: center; gap: 8px; }

@@ -124,6 +124,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
 /// 429, so a reconcile never slows playback.
 pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_ingest::Pace> {
     let src = src?;
+    let told = src.clone();
     Some(tachyon_ingest::Pace(Arc::new(move || {
         let src = src.clone();
         Box::pin(async move {
@@ -137,8 +138,9 @@ pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_i
             // Each folder listing is a request like any other: it comes out of the background
             // share of the source's request budget.
             tachyon_source::background(src.pace()).await;
+            src.note_request();
         })
-    })))
+    }), Some(Arc::new(move || told.report_busy()))))
 }
 
 pub fn spawn_reconcile(

@@ -70,7 +70,7 @@ struct Inner {
 pub struct Health {
     inner: Mutex<Inner>,
     /// p95 above this (ms) counts as degraded.
-    slow_ms: u32,
+    slow_ms: std::sync::atomic::AtomicU32,
 }
 
 fn today() -> u64 {
@@ -102,8 +102,13 @@ impl Health {
                 bytes_today: 0,
                 day: today(),
             }),
-            slow_ms,
+            slow_ms: std::sync::atomic::AtomicU32::new(slow_ms),
         }
+    }
+
+    /// Changes the slow threshold (ms) while running.
+    pub fn set_slow_ms(&self, slow_ms: u32) {
+        self.slow_ms.store(slow_ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn gate(&self) -> Gate {
@@ -206,7 +211,7 @@ impl Health {
         let p95 = pct(0.95);
         let state = if circuit_open {
             State::Down
-        } else if error_rate > 0.2 || p95.is_some_and(|p| p > self.slow_ms) || g.backoff_until.is_some_and(|u| now < u) {
+        } else if error_rate > 0.2 || p95.is_some_and(|p| p > self.slow_ms.load(std::sync::atomic::Ordering::Relaxed)) || g.backoff_until.is_some_and(|u| now < u) {
             State::Degraded
         } else {
             State::Healthy

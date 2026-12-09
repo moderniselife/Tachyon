@@ -42,6 +42,11 @@ pub struct SourceInfo {
     pub max_connections: usize,
     pub connections_in_use: usize,
     pub start_chunk_seconds: Option<f64>,
+    /// The request budget learned from the provider pushing back (429s), when it has.
+    pub learned_requests_per_minute: Option<u32>,
+    /// What the config file (not the admin panel's overrides) sets; the "default" in the edit form.
+    #[serde(skip)]
+    pub file_tuning: crate::ops::SourceTuning,
 }
 
 /// Result of probing a source live.
@@ -146,6 +151,11 @@ pub trait AdminHooks: Send + Sync + 'static {
     /// Config-file settings (secrets already redacted). All of them need a restart to change.
     fn config_info(&self) -> Vec<ConfigEntry> {
         Vec::new()
+    }
+    /// Apply a source's tunables to the running server (the request budget and the other cheap
+    /// ones). `false` when the source is not running here; the values then apply at the next start.
+    fn apply_source_tuning(&self, _name: &str, _tuning: &crate::ops::SourceTuning) -> bool {
+        false
     }
     /// A runtime setting was saved.
     fn setting_changed(&self, _key: &str, _value: &Value) {}
@@ -511,6 +521,32 @@ fn defs() -> Vec<Def> {
         d("update_check_enabled", "Check for updates", "general", Ty::Bool, json!(true), false, "Ask GitHub once every 12 hours whether a newer release exists, and show a notice on the dashboard."),
         Def { min: Some(0.0), max: Some(16.0), ..d("download_transcodes", "Download conversions", "playback", Ty::Int, json!(1), false, "Offline downloads converted at once. They pause while viewers need every transcode slot (0 = only original-quality downloads).") },
         Def { min: Some(1.0), max: Some(1_000_000.0), ..d("download_cache_gb", "Download cache (GB)", "playback", Ty::Int, json!(50), false, "Space for converted offline downloads. Past it, downloads not fetched for 7 days are removed, least recently used first.") },
+        // Read when the server starts. The config file's value is the default shown; saving here overrides it.
+        Def { min: Some(1.0), max: Some(512.0), ..d("segment_mb", "Read-ahead segment size (MB)", "streaming", Ty::Int, json!(8), true, "How much of a file is fetched from a source in one piece while streaming. Bigger pieces mean fewer requests to the source.") },
+        Def { min: Some(0.0), max: Some(64.0), ..d("prefetch_segments", "Segments fetched ahead", "streaming", Ty::Int, json!(4), true, "How many pieces are fetched ahead of the one being played. More smooths out slow sources and uses more memory and requests.") },
+        Def { min: Some(1.0), max: Some(64.0), ..d("parallel_per_stream", "Connections per stream", "streaming", Ty::Int, json!(3), true, "Most connections one stream may use at once, within each source's own connection limit.") },
+        Def { min: Some(0.0), max: Some(4096.0), ..d("start_chunk_mb", "Start chunk size (MB)", "streaming", Ty::Int, json!(0), true, "Media saved after each file's header so playback starts instantly (0 = save only the index). A source's own start chunk seconds, or the seconds below, win over this.") },
+        Def { min: Some(0.0), max: Some(600.0), ..d("start_chunk_seconds", "Start chunk length (seconds)", "streaming", Ty::Number, json!(0), true, "Seconds of media saved after each header, sized from the file's bitrate (0 = use the size above). A source's own value wins.") },
+        d("auto_index", "Index files when first played", "streaming", Ty::Bool, json!(true), true, "Build a file's index in the background the first time it is opened, so seeking is fast from then on."),
+        Def { min: Some(0.0), max: Some(10_000.0), ..d("probe_per_minute", "Files probed per minute", "analysis", Ty::Int, json!(30), true, "How fast the background probe reads each file's streams and codecs (0 = off). Every probe is a request to the source; lower it if your provider limits requests.") },
+        Def { min: Some(0.0), max: Some(10_000.0), ..d("trickplay_per_hour", "Scrub previews per hour", "analysis", Ty::Int, json!(12), true, "Files that get scrub-preview thumbnails each hour (0 = off).") },
+        Def { min: Some(0.0), max: Some(10_000.0), ..d("markers_per_hour", "Intro and credits checks per hour", "analysis", Ty::Int, json!(30), true, "Episodes analysed each hour for skip-intro and credits markers (0 = off).") },
+        Def { min: Some(0.0), max: Some(10_000.0), ..d("loudness_per_hour", "Volume levelling per hour", "analysis", Ty::Int, json!(20), true, "Files measured each hour so loud and quiet titles play at a similar volume (0 = off).") },
+        Def { min: Some(0.0), max: Some(168.0), ..d("guide_refresh_hours", "Refresh the guide every (hours)", "livetv", Ty::Number, json!(6), true, "How often channel lineups and the programme guide are refreshed (0 = only when asked).") },
+        Def { min: Some(0.0), max: Some(7200.0), ..d("dvr_pad_before_secs", "Start recordings early (seconds)", "livetv", Ty::Int, json!(60), true, "Extra time recorded before a programme starts, unless a recording says otherwise.") },
+        Def { min: Some(0.0), max: Some(7200.0), ..d("dvr_pad_after_secs", "Keep recording after the end (seconds)", "livetv", Ty::Int, json!(180), true, "Extra time recorded after a programme ends.") },
+        Def { options: &["mkv", "ts"], ..d("recording_container", "Recording format", "livetv", Ty::Select, json!("mkv"), true, "mkv is tidier and seekable; ts keeps the broadcast stream untouched.") },
+        d("media_enabled", "Read music, photo and book tags", "library", Ty::Bool, json!(true), true, "Read tags and covers of music, photo and book libraries in the background."),
+        Def { min: Some(1.0), max: Some(32.0), ..d("media_tag_workers", "Files tagged at once", "library", Ty::Int, json!(2), true, "How many music, photo and book files are read at the same time.") },
+        Def { min: Some(0.0), max: Some(100_000.0), ..d("media_files_per_minute", "Files tagged per minute", "library", Ty::Int, json!(1200), true, "Cap on tagging speed (0 = no cap). Each file read is a request to its source.") },
+        Def { min: Some(1.0), max: Some(1024.0), ..d("media_read_budget_mb", "Most read per file (MB)", "library", Ty::Int, json!(16), true, "The most data read from a source to tag one file.") },
+        d("media_online_lookups", "Look up missing covers online", "library", Ty::Bool, json!(false), true, "Look missing album and book covers up on MusicBrainz, Cover Art Archive and Open Library (one request a second). Off by default because it talks to third parties."),
+        d("metadata_language", "Metadata language", "library", Ty::String, json!("en-US"), true, "Language for titles and summaries from TMDB, for example en-US or de-DE."),
+        d("metadata_country", "Age rating country", "library", Ty::String, json!("AU"), true, "Country whose age ratings are shown, for example AU or US. Falls back to US."),
+        d("anilist", "Use AniList for anime", "library", Ty::Bool, json!(false), true, "Match anime titles and absolute episode numbers with AniList."),
+        Def { min: Some(1.0), max: Some(3650.0), ..d("token_days", "Sign-in lasts (days)", "general", Ty::Int, json!(90), true, "How long a sign-in token stays valid. Existing tokens keep the lifetime they were issued with.") },
+        d("jellyfin_discovery", "Answer Jellyfin app discovery", "general", Ty::Bool, json!(true), true, "Let Jellyfin apps on your network find this server automatically (UDP 7359)."),
+        d("jellyfin_public_url", "Address announced to Jellyfin apps", "general", Ty::String, json!(""), true, "Use this instead of the network address when apps connect through a reverse proxy. Leave empty to announce the local address."),
         d("remote_access_enabled", "Remote access", "remote", Ty::Bool, json!(false), false, "Record that the server is reachable from outside your network."),
         d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
     ]
@@ -526,7 +562,13 @@ fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
             if d.key == "server_name" && s.is_empty() {
                 return Err("must not be empty".into());
             }
-            if d.key == "public_url" && !s.is_empty() && !(s.starts_with("http://") || s.starts_with("https://")) {
+            if d.key == "metadata_country" && !s.is_empty() && !(s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic())) {
+                return Err("must be a two-letter country code, for example AU".into());
+            }
+            if d.key == "metadata_language" && s.is_empty() {
+                return Err("must not be empty".into());
+            }
+            if (d.key == "public_url" || d.key == "jellyfin_public_url") && !s.is_empty() && !(s.starts_with("http://") || s.starts_with("https://")) {
                 return Err("must start with http:// or https://".into());
             }
             Ok(json!(s))
@@ -550,6 +592,12 @@ fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
             if d.options.contains(&s) { Ok(json!(s)) } else { Err(format!("must be one of {}", d.options.join(", "))) }
         }
     }
+}
+
+/// Every runtime setting that has been saved (applied over the config file at start).
+pub async fn saved_settings(catalog: &Catalog) -> std::collections::BTreeMap<String, Value> {
+    let rows: Vec<(String, Value)> = sqlx::query_as("SELECT key, value FROM settings").fetch_all(catalog.pool()).await.unwrap_or_default();
+    rows.into_iter().collect()
 }
 
 /// A runtime setting from the `settings` table, if it has been saved.
@@ -589,6 +637,7 @@ pub fn router() -> Router<ApiState> {
         .route("/invites", get(invites).post(create_invite))
         .route("/invites/:code", delete(delete_invite))
         .route("/settings", get(get_settings).put(put_settings))
+        .route("/settings/:key", delete(reset_setting))
         .route("/workers", get(workers))
         .route("/tasks", get(tasks))
         .route("/tasks/:id/run", post(run_task))
@@ -646,10 +695,30 @@ async fn library_summary(st: &ApiState) -> Result<Value, ApiError> {
 
 async fn source_rows(st: &ApiState) -> Result<Vec<Value>, ApiError> {
     let rows = aq::sources(st.catalog.pool()).await?;
+    let overrides = crate::ops::source_overrides(&st.catalog).await;
+    let web: Vec<Value> = saved_setting(&st.catalog, crate::ops::EXTRA_SOURCES).await.and_then(|v| v.as_array().cloned()).unwrap_or_default();
     Ok(rows
         .into_iter()
         .map(|r| {
             let info = st.admin.hooks.source_info(&r.name);
+            let entry = web.iter().find(|s| s.get("name").and_then(Value::as_str) == Some(&r.name));
+            // The config file's values (for a web source, what it was added with), then the overrides.
+            let file = match (&info, entry) {
+                (Some(i), _) => i.file_tuning.clone(),
+                (None, Some(e)) => crate::ops::SourceTuning::from_stored(e),
+                (None, None) => Default::default(),
+            };
+            let over = overrides.get(&r.name).cloned().unwrap_or(Value::Null);
+            let over_t = crate::ops::SourceTuning::from_stored(&over);
+            let now = file.over(&over_t);
+            let field = |f: Value, d: Value, o: Value| json!({ "value": f, "default": d, "overridden": !o.is_null() });
+            let tuning = json!({
+                "maxConnections": field(json!(now.max_connections.unwrap_or(16)), json!(file.max_connections.unwrap_or(16)), json!(over_t.max_connections)),
+                "requestsPerMinute": field(json!(now.requests_per_minute), json!(file.requests_per_minute), json!(over_t.requests_per_minute)),
+                "startChunkSeconds": field(json!(now.start_chunk_seconds), json!(file.start_chunk_seconds), json!(over_t.start_chunk_seconds)),
+                "slowMs": field(json!(now.slow_ms), json!(file.slow_ms), json!(over_t.slow_ms)),
+                "linkCacheSecs": field(json!(now.link_cache_secs), json!(file.link_cache_secs), json!(over_t.link_cache_secs)),
+            });
             let in_use = info.as_ref().map(|i| json!({ "inUse": i.connections_in_use, "max": i.max_connections }));
             // Only a whitelist of the stored config: it is a catalog row, but never trust it with secrets.
             let base_url = info.as_ref().and_then(|i| i.base_url.clone()).or_else(|| r.config.get("base_url").and_then(Value::as_str).map(redact_url));
@@ -659,13 +728,24 @@ async fn source_rows(st: &ApiState) -> Result<Vec<Value>, ApiError> {
                 "latencyP50Ms": r.p50, "latencyP95Ms": r.p95, "checkedAt": r.updated_at,
                 "files": r.files, "bytes": r.bytes,
                 "baseUrl": base_url, "root": root,
-                "hasAuth": info.as_ref().map(|i| i.has_auth).unwrap_or(false),
+                "hasAuth": info.as_ref().map(|i| i.has_auth).unwrap_or(false) || entry.is_some_and(|e| e.get("user").is_some() || e.get("password").is_some()),
                 "maxConnections": info.as_ref().map(|i| i.max_connections),
                 "startChunkSeconds": info.as_ref().and_then(|i| i.start_chunk_seconds),
+                "learnedRequestsPerMinute": info.as_ref().and_then(|i| i.learned_requests_per_minute),
                 "connections": in_use,
+                "tuning": tuning,
+                // Address and sign-in can be edited here only for sources added in the web app.
+                "webAdded": entry.is_some(),
+                "user": entry.and_then(|e| e.get("user")).and_then(Value::as_str),
+                "restartPending": restart_pending(info.as_ref(), &now),
             })
         })
         .collect())
+}
+
+/// Whether the running connection limit differs from what is saved (it needs a restart).
+fn restart_pending(info: Option<&SourceInfo>, now: &crate::ops::SourceTuning) -> bool {
+    info.is_some_and(|i| now.max_connections.is_some_and(|n| n != i.max_connections))
 }
 
 /// A URL without user info, query or fragment (they may carry credentials or tokens).
@@ -1281,7 +1361,8 @@ async fn get_settings(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Jso
         .map(|d| {
             json!({
                 "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
-                "value": saved.get(d.key).or_else(|| config.get(d.key)).unwrap_or(&d.default), "default": d.default, "restart": d.restart,
+                "value": saved.get(d.key).or_else(|| config.get(d.key)).unwrap_or(&d.default), "default": config.get(d.key).unwrap_or(&d.default),
+                "fileValue": config.get(d.key), "saved": saved.contains_key(d.key), "restart": d.restart,
                 "min": d.min, "max": d.max, "options": d.options,
             })
         })
@@ -1320,6 +1401,17 @@ async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json
     }
     let restart: Vec<&str> = ok.iter().filter(|(k, _)| defs.iter().any(|d| d.key == *k && d.restart)).map(|(k, _)| *k).collect();
     Ok(Json(json!({ "saved": ok.iter().map(|(k, _)| *k).collect::<Vec<_>>(), "restartRequired": restart })))
+}
+
+/// `DELETE /admin/settings/:key`: forget the saved value, so the config file's (or the built-in) applies again.
+async fn reset_setting(State(st): State<ApiState>, _a: AdminAuthed, Path(key): Path<String>) -> Result<Json<Value>, ApiError> {
+    let Some(d) = defs().into_iter().find(|d| d.key == key) else {
+        return Err(ApiError::not_found("unknown setting"));
+    };
+    sqlx::query("DELETE FROM settings WHERE key = $1").bind(d.key).execute(st.catalog.pool()).await?;
+    let file = st.admin.hooks.config_info().into_iter().find(|c| c.key == d.key).map(|c| c.value).filter(|v| !v.is_null()).unwrap_or(d.default);
+    st.admin.hooks.setting_changed(d.key, &file);
+    Ok(Json(json!({ "reset": d.key, "value": file, "restartRequired": d.restart })))
 }
 
 // ---- tasks, logs, about -------------------------------------------------------------------

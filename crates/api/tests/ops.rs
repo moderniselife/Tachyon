@@ -35,6 +35,8 @@ impl MediaHooks for Hooks {
 struct Admin {
     restart_ok: bool,
     restarted: Arc<AtomicBool>,
+    /// What `apply_source_tuning` was last given, per source.
+    tuned: Arc<std::sync::Mutex<Vec<(String, tachyon_api::ops::SourceTuning)>>>,
 }
 
 #[async_trait::async_trait]
@@ -57,6 +59,22 @@ impl AdminHooks for Admin {
             checked_at: Utc::now(),
         })
     }
+    /// "filesrc" stands for a source from tachyon.toml with a 120 a minute budget.
+    fn source_info(&self, name: &str) -> Option<tachyon_api::admin::SourceInfo> {
+        (name == "filesrc").then(|| tachyon_api::admin::SourceInfo {
+            kind: "http".into(),
+            base_url: Some("https://files.example/dav".into()),
+            has_auth: true,
+            max_connections: 16,
+            learned_requests_per_minute: None,
+            file_tuning: tachyon_api::ops::SourceTuning { max_connections: Some(16), requests_per_minute: Some(120), ..Default::default() },
+            ..Default::default()
+        })
+    }
+    fn apply_source_tuning(&self, name: &str, t: &tachyon_api::ops::SourceTuning) -> bool {
+        self.tuned.lock().unwrap().push((name.into(), t.clone()));
+        true
+    }
     fn can_restart(&self) -> bool {
         self.restart_ok
     }
@@ -77,6 +95,7 @@ struct T {
     name: String,
     token: Option<String>,
     restarted: Arc<AtomicBool>,
+    tuned: Arc<std::sync::Mutex<Vec<(String, tachyon_api::ops::SourceTuning)>>>,
 }
 
 #[derive(Default)]
@@ -109,14 +128,15 @@ impl T {
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
         let restarted = Arc::new(AtomicBool::new(false));
+        let tuned = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks))
-            .with_admin(Arc::new(Admin { restart_ok: o.restart_ok, restarted: restarted.clone() }))
+            .with_admin(Arc::new(Admin { restart_ok: o.restart_ok, restarted: restarted.clone(), tuned: tuned.clone() }))
             .with_remote(o.remote);
         if let Some(u) = &o.update_url {
             state = state.with_update_url(u);
         }
         let app = Router::new().nest("/api/v1", router(state));
-        Some(Self { app, cat, admin, name, token: None, restarted })
+        Some(Self { app, cat, admin, name, token: None, restarted, tuned })
     }
 
     async fn finish(self) {
@@ -510,4 +530,107 @@ async fn update_check_can_be_disabled_in_the_config() {
     assert_eq!(v["enabled"], false);
     assert_eq!(hits.load(Ordering::SeqCst), 0);
     t.finish().await;
+}
+
+// ---- per-source settings ------------------------------------------------------------------
+
+fn source<'a>(list: &'a Value, name: &str) -> &'a Value {
+    list["sources"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap_or_else(|| panic!("no source {name} in {list}"))
+}
+
+#[tokio::test]
+async fn source_settings_override_the_config_file_and_apply_live() {
+    let mut t = t!();
+    t.setup_admin().await;
+    t.cat.upsert_source("filesrc", SourceKind::Http, &json!({"base_url": "https://files.example/dav"})).await.unwrap();
+    // Before any edit: the config file's budget, not overridden.
+    let list = t.get("/admin/sources").await;
+    let r = &source(&list, "filesrc")["tuning"]["requestsPerMinute"];
+    assert_eq!((r["value"].clone(), r["default"].clone(), r["overridden"].clone()), (json!(120), json!(120), json!(false)));
+
+    let (s, v) = t.call("PUT", "/admin/sources/filesrc/settings", Some(json!({"requestsPerMinute": 60, "startChunkSeconds": 12.5, "maxConnections": 4}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["appliedNow"], true);
+    assert_eq!(v["restartRequired"], json!(["maxConnections"]), "only the connection limit waits for a restart");
+    let tuned = t.tuned.lock().unwrap().clone();
+    let (name, now) = tuned.last().unwrap();
+    assert_eq!((name.as_str(), now.requests_per_minute, now.start_chunk_seconds), ("filesrc", Some(60), Some(12.5)));
+    let stored: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'source_overrides'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(stored["filesrc"]["requests_per_minute"], 60);
+
+    let list = t.get("/admin/sources").await;
+    let tuning = &source(&list, "filesrc")["tuning"];
+    assert_eq!(tuning["requestsPerMinute"], json!({"value": 60, "default": 120, "overridden": true}));
+    assert_eq!(tuning["maxConnections"]["value"], 4);
+    assert_eq!(source(&list, "filesrc")["restartPending"], true, "4 connections saved, 16 open on the running source");
+
+    // null goes back to the config file's value; the others stay.
+    let (s, _) = t.call("PUT", "/admin/sources/filesrc/settings", Some(json!({"requestsPerMinute": null}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let list = t.get("/admin/sources").await;
+    let tuning = &source(&list, "filesrc")["tuning"];
+    assert_eq!(tuning["requestsPerMinute"], json!({"value": 120, "default": 120, "overridden": false}));
+    assert_eq!(tuning["startChunkSeconds"]["value"], 12.5);
+    assert_eq!(t.tuned.lock().unwrap().last().unwrap().1.requests_per_minute, Some(120));
+
+    // Bad input and unknown things are refused; nothing is saved.
+    for bad in [json!({"requestsPerMinute": 0}), json!({"slowMs": 5}), json!({"maxConnections": 1000}), json!({"startChunkSeconds": -1}), json!({"linkCacheSecs": 1.5}), json!({"nonsense": 1})] {
+        let (s, v) = t.call("PUT", "/admin/sources/filesrc/settings", Some(bad.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+    let (s, _) = t.call("PUT", "/admin/sources/nope/settings", Some(json!({"slowMs": 500}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // The address of a config-file source is edited in the file.
+    let (s, v) = t.call("PUT", "/admin/sources/filesrc/settings", Some(json!({"baseUrl": "https://elsewhere.example"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("tachyon.toml"));
+    // Admin only.
+    let (s, _, _) = t.send("PUT", "/admin/sources/filesrc/settings", Some(json!({"slowMs": 500})), None, "127.0.0.1", &[]).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn web_sources_edit_address_and_credentials_but_never_return_the_password() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (s, v) = t.call("POST", "/admin/sources", Some(json!({"name": "dav", "kind": "http", "baseUrl": "https://good.example/dav", "user": "u", "password": "hunter2", "maxConnections": 8}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let list = t.get("/admin/sources").await;
+    let dav = source(&list, "dav");
+    assert_eq!((dav["webAdded"].clone(), dav["user"].clone(), dav["hasAuth"].clone()), (json!(true), json!("u"), json!(true)));
+    assert_eq!(dav["tuning"]["maxConnections"]["default"], 8, "a web source's default is what it was added with");
+
+    let (s, v) = t.call("PUT", "/admin/sources/dav/settings", Some(json!({"baseUrl": "https://other.example/dav", "user": "me", "password": "n3w-secret", "linkCacheSecs": 0}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let restart = v["restartRequired"].to_string();
+    assert!(restart.contains("baseUrl") && restart.contains("password"), "{restart}");
+    let stored: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'extra_sources'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!((stored[0]["base_url"].clone(), stored[0]["user"].clone(), stored[0]["password"].clone()), (json!("https://other.example/dav"), json!("me"), json!("n3w-secret")));
+
+    // Nothing the admin API sends back carries either password.
+    for path in ["/admin/sources", "/admin/settings", "/admin/setup"] {
+        let body = t.get(path).await.to_string();
+        assert!(!body.contains("n3w-secret") && !body.contains("hunter2"), "{path} leaked a password");
+    }
+    let (_, v) = t.call("PUT", "/admin/sources/dav/settings", Some(json!({"slowMs": 4000}))).await;
+    assert!(!v.to_string().contains("n3w-secret"));
+    // An empty password is refused; null removes it.
+    let (s, _) = t.call("PUT", "/admin/sources/dav/settings", Some(json!({"password": ""}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t.call("PUT", "/admin/sources/dav/settings", Some(json!({"password": null, "baseUrl": "ftp://x"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "a bad address saves nothing");
+    let (s, _) = t.call("PUT", "/admin/sources/dav/settings", Some(json!({"password": null}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let stored: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'extra_sources'").fetch_one(t.cat.pool()).await.unwrap();
+    assert!(stored[0].get("password").is_none());
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn saved_overrides_are_applied_over_a_source_config() {
+    let mut cfg: SourceConfig = serde_json::from_value(json!({"name": "a", "kind": "http", "base_url": "https://x.example", "max_connections": 16, "requests_per_minute": 100})).unwrap();
+    let overrides = json!({"a": {"max_connections": 4, "requests_per_minute": 30, "slow_ms": 2000}, "b": {"max_connections": 99}});
+    tachyon_api::ops::apply_source_overrides(&mut cfg, &overrides);
+    assert_eq!((cfg.max_connections, cfg.requests_per_minute, cfg.slow_ms, cfg.link_cache_secs), (4, Some(30), Some(2000), None));
 }

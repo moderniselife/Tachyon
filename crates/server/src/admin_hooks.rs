@@ -341,8 +341,22 @@ impl AdminHooks for ServerAdmin {
             has_auth: c.user.is_some() || c.password.is_some(),
             max_connections: max,
             connections_in_use: max.saturating_sub(free),
-            start_chunk_seconds: c.start_chunk_seconds,
+            start_chunk_seconds: self.live.get(name).map(|s| s.tuning().start_chunk_seconds).unwrap_or(c.start_chunk_seconds),
+            learned_requests_per_minute: self.live.get(name).and_then(|s| s.learned_requests_per_minute()),
+            file_tuning: tachyon_api::ops::SourceTuning::of_config(c),
         })
+    }
+
+    fn apply_source_tuning(&self, name: &str, t: &tachyon_api::ops::SourceTuning) -> bool {
+        let Some(src) = self.live.get(name) else { return false };
+        src.tune(tachyon_source::Tuning {
+            requests_per_minute: t.requests_per_minute,
+            start_chunk_seconds: t.start_chunk_seconds,
+            slow_ms: t.slow_ms,
+            link_cache_secs: t.link_cache_secs,
+        });
+        tracing::info!(source = name, requests_per_minute = ?t.requests_per_minute, "source settings changed in the admin panel");
+        true
     }
 
     async fn probe_source(&self, name: &str) -> Option<ProbeResult> {
@@ -585,6 +599,22 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("trusted_proxies", cfg.trusted_proxies.clone().map(|v| json!(v)).unwrap_or(json!(["127.0.0.0/8", "::1/128"])), "Reverse proxies whose X-Forwarded-For is believed (default: this machine only)."),
         e("remote_max_bitrate_kbps", json!(cfg.remote_max_bitrate_kbps), "Bitrate cap for clients outside the local network (0 = none). The Settings page overrides it once saved."),
         e("update_check", json!(cfg.update_check), "Ask GitHub for the latest release every 12 hours."),
+        e("loudness_per_hour", json!(cfg.loudness_per_hour), "Files measured per hour for volume levelling (0 = off)."),
+        e("probe_per_minute", json!(cfg.playback.probe_per_minute), "Files probed per minute by the background worker (0 = off)."),
+        e("guide_refresh_hours", json!(cfg.livetv.guide_refresh_hours), "Hours between lineup and guide refreshes."),
+        e("dvr_pad_before_secs", json!(cfg.livetv.dvr_pad_before_secs), "Seconds recorded before a programme starts."),
+        e("dvr_pad_after_secs", json!(cfg.livetv.dvr_pad_after_secs), "Seconds recorded after a programme ends."),
+        e("recording_container", json!(format!("{:?}", cfg.livetv.recording_container).to_lowercase()), "Recording file format."),
+        e("media_enabled", json!(cfg.media.enabled), "Read tags of music, photo and book libraries."),
+        e("media_tag_workers", json!(cfg.media.tag_workers), "Files tagged at the same time."),
+        e("media_files_per_minute", json!(cfg.media.files_per_minute), "Files tagged per minute (0 = no cap)."),
+        e("media_read_budget_mb", json!(cfg.media.read_budget_mb), "Most megabytes read to tag one file."),
+        e("media_online_lookups", json!(cfg.media.online_lookups), "Look missing covers up online."),
+        e("metadata_language", cfg.metadata_language.clone().map(Value::from).unwrap_or(Value::Null), "Language for TMDB titles and summaries."),
+        e("metadata_country", cfg.metadata_country.clone().map(Value::from).unwrap_or(Value::Null), "Country for age ratings."),
+        e("anilist", json!(cfg.anilist), "Use AniList for anime."),
+        e("jellyfin_discovery", json!(cfg.jellyfin_discovery), "Answer Jellyfin app discovery on UDP 7359."),
+        e("jellyfin_public_url", cfg.jellyfin_public_url.clone().map(Value::from).unwrap_or(Value::Null), "Address announced to Jellyfin apps."),
         e("trickplay_dir", json!(cfg.trickplay_dir().display().to_string()), "Where scrub-preview sheets are stored."),
     ]
 }

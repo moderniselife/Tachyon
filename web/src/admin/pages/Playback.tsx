@@ -46,6 +46,9 @@ export default function Playback() {
           <Async q={settings}>{(d) => <SettingsForm data={d} groups={['playback']} title="Transcoding limits" />}</Async>
         </div>
         <div className="ad-span-3">
+          <Async q={settings}>{(d) => <SettingsForm data={d} groups={['analysis']} title="Background analysis" />}</Async>
+        </div>
+        <div className="ad-span-3">
           <WorkersCard />
         </div>
         <div className="ad-span-3">

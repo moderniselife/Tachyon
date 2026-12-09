@@ -75,12 +75,14 @@ async fn fake_tuner() -> String {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let lineup = json!([
         {"GuideNumber": "1", "GuideName": "One", "URL": format!("{base}/stream/1"), "HD": 1, "lineupIdentifier": "one.au"},
-        {"GuideNumber": "2", "GuideName": "Two", "URL": format!("{base}/stream/2"), "HD": 0, "Logo": "http://logo/2.png"},
+        {"GuideNumber": "2", "GuideName": "Two", "URL": format!("{base}/stream/2"), "HD": 0, "Logo": format!("{base}/logo/2.png")},
     ]);
     let app = Router::new()
         .route("/discover.json", get(|| async { axum::Json(json!({"TunerCount": 1, "DeviceID": "TEST"})) }))
         .route("/lineup.json", get(move || { let l = lineup.clone(); async move { axum::Json(l) } }))
         .route("/epg.xml", get(move || { let x = xml.clone(); async move { x } }))
+        // a reachable logo, so the server's logo check keeps advertising it
+        .route("/logo/2.png", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/png")], vec![0x89u8, b'P', b'N', b'G', 13, 10, 26, 10]) }))
         .route("/stream/:n", get(|| async {
             let mut child = tokio::process::Command::new("ffmpeg")
                 .args(["-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts", "-"])
@@ -233,7 +235,7 @@ async fn tuner_refresh_channels_and_guide() {
     assert_eq!(items[0]["next"]["title"], "Show B");
     assert_eq!(items[1]["name"], "Two");
     assert_eq!(items[1]["now"]["title"], "Other", "matched by display name 'Two HD'");
-    assert_eq!(items[1]["logo"], "http://logo/2.png");
+    assert_eq!(items[1]["logo"], format!("{base}/logo/2.png"));
     assert!(items[0].get("streamUrl").is_none(), "the tuner URL stays server side");
 
     // guide window, indexed by channel

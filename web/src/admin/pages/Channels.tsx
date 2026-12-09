@@ -11,7 +11,13 @@ import '../channels.css';
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
 export function ChannelLogo({ c }: { c: Pick<AdminChannel, 'logo' | 'name'> }) {
-  return c.logo ? <img className="ch-logo" src={c.logo} alt="" loading="lazy" /> : <span className="ch-logo" aria-hidden="true">{c.name.trim().slice(0, 1).toUpperCase()}</span>;
+  // A logo that no longer loads (an imported Tunarr address, say) falls back to the monogram.
+  const [failed, setFailed] = useState<string | null>(null);
+  return c.logo && failed !== c.logo ? (
+    <img className="ch-logo" src={c.logo} alt="" loading="lazy" onError={() => setFailed(c.logo ?? null)} />
+  ) : (
+    <span className="ch-logo" aria-hidden="true">{c.name.trim().slice(0, 1).toUpperCase()}</span>
+  );
 }
 
 type Dialog = 'tunarr' | 'syndicate' | 'ai' | 'lineup' | null;

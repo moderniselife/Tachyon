@@ -284,14 +284,8 @@ async fn cached_logo(url: String) -> Option<(String, bytes::Bytes)> {
     match hit {
         Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 }) => v,
         _ => {
-            // Only an answer that isn't an image counts as "no logo": if the server can't reach the
-            // host at all, a viewer's browser still might, so nothing is remembered.
-            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?;
-            let res = match client.get(&url).send().await {
-                Ok(r) => r,
-                Err(_) => return None,
-            };
             let got = async {
+                let res = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?.get(&url).send().await.ok()?;
                 let ct = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
                 if !res.status().is_success() || !ct.starts_with("image/") {
                     return None;

@@ -16,7 +16,7 @@ use std::{
 };
 use tachyon_index_cache::Entry;
 use tachyon_source::{RangeStream, Source};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::watch;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
@@ -88,6 +88,8 @@ impl Segment {
 pub struct ReadaheadConfig {
     pub segment_bytes: u64,
     pub window: u64,
+    /// Kept for older configs: reading ahead is now one running read per file.
+    #[allow(dead_code)]
     pub parallel: usize,
     pub keep: usize,
 }
@@ -99,16 +101,16 @@ pub struct OpenFile {
     pub index: Option<Arc<Entry>>,
     cfg: Arc<ReadaheadConfig>,
     segments: Mutex<BTreeMap<u64, Arc<Segment>>>,
-    fetch_permits: Arc<Semaphore>,
     pub last_used: Mutex<Instant>,
     pub opened_at: Instant,
     /// The segment the reader asked for last: a running read stays within `window` of it.
     reader_at: std::sync::atomic::AtomicU64,
+    /// Fetches running for this file.
+    active: std::sync::atomic::AtomicUsize,
 }
 
 impl OpenFile {
     pub fn new(source: Arc<Source>, path: String, size: u64, index: Option<Arc<Entry>>, cfg: Arc<ReadaheadConfig>) -> Arc<Self> {
-        let parallel = cfg.parallel.max(1);
         Arc::new(Self {
             source,
             path,
@@ -116,10 +118,10 @@ impl OpenFile {
             index,
             cfg,
             segments: Mutex::new(BTreeMap::new()),
-            fetch_permits: Arc::new(Semaphore::new(parallel)),
             last_used: Mutex::new(Instant::now()),
             opened_at: Instant::now(),
             reader_at: std::sync::atomic::AtomicU64::new(0),
+            active: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -179,24 +181,6 @@ impl OpenFile {
         }
     }
 
-    /// Segment `n` for later: fetched when one of this stream's prefetch slots is free,
-    /// unless a reader claims it first.
-    fn prefetch(self: &Arc<Self>, n: u64) {
-        let (seg, created) = self.entry(n);
-        if !created {
-            return;
-        }
-        let this = self.clone();
-        tokio::spawn(async move {
-            let _permit = this.fetch_permits.clone().acquire_owned().await.expect("semaphore never closes");
-            // Evicted while waiting, or a reader got there first
-            if Arc::strong_count(&seg) <= 1 || !seg.claim() {
-                return;
-            }
-            this.fetch(seg, None).await
-        });
-    }
-
     fn fully_cached(&self, start: u64, end: u64) -> bool {
         let whole = end - start;
         self.index
@@ -206,11 +190,16 @@ impl OpenFile {
             .unwrap_or(false)
     }
 
-    /// Fetches segment `n` for a reader and queues the `window` after it.
+    /// Fetches segment `n` for a reader, and makes sure something is reading ahead of it.
+    ///
+    /// Reading ahead is one running fetch that carries on from segment to segment (see
+    /// `fetch`), not a request per segment: when nothing is fetching, one starts at the first
+    /// segment within the window that nobody has yet.
     pub fn ensure_window(self: &Arc<Self>, n: u64) {
         *self.last_used.lock().unwrap() = Instant::now();
         self.reader_at.store(n, std::sync::atomic::Ordering::Relaxed);
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
+        let mut started = self.active.load(std::sync::atomic::Ordering::Relaxed) > 0;
         for i in n..=(n + self.cfg.window).min(last) {
             let start = i * self.cfg.segment_bytes;
             let end = (start + self.cfg.segment_bytes).min(self.size);
@@ -218,19 +207,29 @@ impl OpenFile {
                 continue;
             }
             if i == n {
-                self.segment(i);
-            } else {
-                self.prefetch(i);
+                let seg = self.segment(i);
+                // The reader's own segment was already being fetched (or done): fine.
+                let _ = seg;
+                started = true;
+                continue;
+            }
+            if started {
+                break;
+            }
+            let (seg, _) = self.entry(i);
+            if seg.claim() {
+                let this = self.clone();
+                tokio::spawn(async move { this.fetch(seg, None).await });
+                break;
             }
         }
     }
 
-    /// Queues the segments at `offset` without anyone reading yet (opening a file).
+    /// Starts reading at `offset` before anyone asks (opening a file whose start is cached).
     pub fn warm_from(self: &Arc<Self>, offset: u64) {
         let n = offset / self.cfg.segment_bytes;
-        let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
-        for i in n..=(n + 1).min(last) {
-            self.prefetch(i);
+        if n <= (self.size.saturating_sub(1)) / self.cfg.segment_bytes {
+            self.segment(n);
         }
     }
 
@@ -242,6 +241,11 @@ impl OpenFile {
     /// so asking again for every few megabytes made playback crawl. Players and Plex read this
     /// way too. A segment someone else is already fetching ends the run.
     async fn fetch(self: Arc<Self>, seg: Arc<Segment>, opened: Option<RangeStream>) {
+        self.active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let me = self.clone();
+        let _active = scopeguard(move || {
+            me.active.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        });
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
         let mut seg = seg;
         // An adopted first request only covers the first segment.
@@ -313,6 +317,10 @@ impl OpenFile {
             if next > last {
                 return;
             }
+            // The reader jumped ahead of this run (a seek): another run serves it now.
+            if next + 2 < self.reader_at.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             let waited = Instant::now();
             while next > self.reader_at.load(std::sync::atomic::Ordering::Relaxed) + self.cfg.window {
                 if waited.elapsed() > std::time::Duration::from_secs(20) || Arc::strong_count(&seg) <= 1 {
@@ -335,6 +343,19 @@ impl OpenFile {
             seg = nseg;
         }
     }
+}
+
+/// Runs `f` when dropped (a fetch ending in any way, including being cancelled).
+fn scopeguard<F: FnOnce()>(f: F) -> impl Drop {
+    struct Guard<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for Guard<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+        }
+    }
+    Guard(Some(f))
 }
 
 #[cfg(test)]

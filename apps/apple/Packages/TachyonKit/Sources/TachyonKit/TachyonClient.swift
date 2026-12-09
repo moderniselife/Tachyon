@@ -66,7 +66,9 @@ public final class TachyonClient: @unchecked Sendable {
         guard let url = url(path, query: query) else { throw ApiError.invalidServer }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 30
+        // Starting playback waits for the server to open the file, which on a slow remote
+        // source can take longer than an ordinary request is allowed.
+        req.timeoutInterval = path.hasSuffix("/play") ? 120 : 30
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let profileId { req.setValue(profileId, forHTTPHeaderField: "X-Tachyon-Profile") }

@@ -63,7 +63,10 @@ class ApiClient(
                 else -> method(method, (body ?: "{}").toRequestBody(jsonType))
             }
         }.build()
-        val resp = http.newCall(req).await()
+        // Starting playback waits for the server to open the file, which on a slow remote source
+        // can take longer than an ordinary request is allowed.
+        val client = if (path.endsWith("/play")) http.newBuilder().readTimeout(PLAY_TIMEOUT_SECS, TimeUnit.SECONDS).build() else http
+        val resp = client.newCall(req).await()
         resp.use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) {
@@ -227,6 +230,8 @@ class ApiClient(
         call("PUT", "/books/$id/progress", body = json.encodeToString(BookProgressBody.serializer(), BookProgressBody(positionMs.toString(), percent, finished))) { }
 
     companion object {
+        private const val PLAY_TIMEOUT_SECS = 120L
+
         fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

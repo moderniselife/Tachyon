@@ -456,6 +456,18 @@ impl Canary {
             Ok(f) => serde_json::from_slice::<Value>(&f.body).ok().and_then(|v| v.get("items").and_then(Value::as_array).cloned()).unwrap_or_default(),
             Err(e) => return vec![Probe::failed("live_channels", "Live TV: channel list", None, e)],
         };
+        // which tuners are built-in channels (the viewers' status leaves the kind out)
+        let virtual_ids: Vec<String> = match self.fetch("/api/v1/admin/livetv/tuners", token, None, None, true).await {
+            Ok(f) => serde_json::from_slice::<Value>(&f.body)
+                .ok()
+                .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter(|t| t.get("kind").and_then(Value::as_str) == Some("virtual"))
+                .filter_map(|t| t.get("id").map(|i| i.as_str().map(str::to_owned).unwrap_or_else(|| i.to_string())))
+                .collect(),
+            Err(_) => vec![],
+        };
         let mut out = Vec::new();
         for t in tuners.iter().filter(|t| t.get("enabled").and_then(Value::as_bool).unwrap_or(true)) {
             let tid = t.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -471,7 +483,7 @@ impl Canary {
                 continue;
             }
             let ch = mine[step % mine.len()];
-            let built_in = t.get("kind").and_then(Value::as_str) == Some("virtual");
+            let built_in = virtual_ids.iter().any(|v| v == tid);
             out.push(self.live_one(&id, &name, ch, token, built_in).await);
         }
         out

@@ -38,7 +38,7 @@ final class SnapshotURLProtocol: URLProtocol {
 
 enum SnapshotData {
     static func art(_ name: String, bg: String) -> String {
-        #"{"poster":"/art/\#(name)-p","backdrop":"/art/\#(name)-b","thumb":"/art/\#(name)-t","bg":"\#(bg)","ink":"#F5F5F5"}"#
+        ##"{"poster":"/art/\##(name)-p","backdrop":"/art/\##(name)-b","thumb":"/art/\##(name)-t","bg":"\##(bg)","ink":"#F5F5F5"}"##
     }
 
     static func card(_ id: String, _ title: String, kind: String = "show", bg: String = "#2A3B55", meta: String = "24 eps", progress: String = "null", badge: String = "null") -> String {

@@ -55,7 +55,7 @@ export function FindSubtitles({ titleId, fileId, defaultLanguage, className = ''
   return (
     <div className={`find-subs ${className}`} role="dialog" aria-label="Find subtitles" onKeyDown={onKey}>
       <div className="find-subs-head">
-        <span className="facts-h">FIND SUBTITLES</span>
+        <span className="facts-h">Find subtitles</span>
         <button type="button" className="btn focusable" onClick={onClose}>Close</button>
       </div>
       <label className="find-subs-lang">

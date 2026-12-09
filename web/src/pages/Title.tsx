@@ -2,8 +2,9 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
 import { mediaUrl } from '../api/client';
-import type { EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
+import type { Art as ArtT, EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
 import { Art } from '../components/Art';
+import { useAmbient } from '../components/Ambient';
 import { DownloadButton } from '../components/DownloadButton';
 import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
@@ -222,7 +223,10 @@ export default function Title() {
   const windowed = epList.slice(start, start + shown);
 
   return (
-    <div className="title-page">
+    <div className="title-view">
+      <TitleBackdrop art={t.art} />
+      <div className="tp-back-float"><BackLink /></div>
+    <div className="title-page tp-sheet glass-thick">
       <aside className="tp-side">
         <BackLink />
         <Art art={t.art} variant="poster" title={t.title} className="tp-poster" titleClassName="tp-poster-title" width={600} />
@@ -340,6 +344,19 @@ export default function Title() {
         <MoreLikeThis items={t.moreLikeThis ?? []} />
       </div>
       {trailer && <TrailerModal keyId={trailer.key} title={t.title} onClose={() => setTrailer(null)} />}
+    </div>
+    </div>
+  );
+}
+
+/** The title's backdrop, full bleed behind the sheet, and the ambient tint for the whole page. */
+function TitleBackdrop({ art }: { art: ArtT }) {
+  const [ok, setOk] = useState(false);
+  const src = mediaUrl(art.backdrop ?? art.poster, 1920);
+  useAmbient(art.backdrop ?? art.poster, art.bg);
+  return (
+    <div className="tp-backdrop" aria-hidden="true">
+      {src && <img src={src} alt="" className={ok ? 'is-loaded' : ''} onLoad={() => setOk(true)} />}
     </div>
   );
 }

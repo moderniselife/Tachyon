@@ -69,7 +69,7 @@ export default function Invite() {
   return (
     <main className="auth" id="main">
       <div className="auth-card">
-        <div className="auth-brand"><Logo size={40} /><span>TACHYON</span></div>
+        <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
         {state === 'checking' && <p className="auth-sub" role="status">Checking your invite…</p>}
         {state === 'invalid' && (
           <>

@@ -51,7 +51,7 @@ export default function Profiles() {
   return (
     <main className="auth" id="main">
       <div className="auth-card profiles-card">
-        <div className="auth-brand"><Logo size={40} /><span>TACHYON</span></div>
+        <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
         <h1>{locked ? `Enter ${locked.name}'s PIN` : "Who's watching?"}</h1>
         {locked ? (
           <form className="pin-form" onSubmit={submitPin}>

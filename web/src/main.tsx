@@ -2,13 +2,10 @@ import { createRoot } from 'react-dom/client';
 import { consumeHandoff } from './lib/handoff';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import '@fontsource/inter/latin-400.css';
-import '@fontsource/inter/latin-500.css';
-import '@fontsource/inter/latin-600.css';
-import '@fontsource/space-grotesk/latin-500.css';
-import '@fontsource/space-grotesk/latin-600.css';
-import '@fontsource/space-grotesk/latin-700.css';
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/instrument-sans/wght.css';
 import './styles/base.css';
+import './styles/glass.css';
 import './styles/shell.css';
 import './styles/cards.css';
 import './styles/pages.css';
@@ -19,6 +16,7 @@ import './styles/tv.css';
 import './styles/livetv.css';
 import './styles/ai.css';
 import App from './App';
+import { AmbientProvider } from './components/Ambient';
 import { ApiError } from './api/client';
 import { AuthProvider } from './lib/auth';
 import { MusicPlayerProvider } from './lib/musicPlayer';
@@ -46,7 +44,9 @@ async function boot() {
         <BrowserRouter>
           <AuthProvider>
             <MusicPlayerProvider>
-              <App />
+              <AmbientProvider>
+                <App />
+              </AmbientProvider>
             </MusicPlayerProvider>
           </AuthProvider>
         </BrowserRouter>

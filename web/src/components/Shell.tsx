@@ -1,33 +1,20 @@
-import { useMemo, createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { useLibraries, useStatus } from '../api/hooks';
+import { useLibraries } from '../api/hooks';
 import { useLiveStatus } from '../api/livetv';
 import { useRequestsStatus } from '../api/requests';
 import type { Library } from '../api/types';
 import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
-import { clockTime, fmtBytes } from '../lib/format';
+import { clockTime } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
-import { IconBook, IconFilm, IconHome, IconImage, IconMusic, IconRadio, IconSearch, IconTv, IconGrid, Logo } from './Icons';
+import { IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconMusic, IconRadio, IconSearch, IconTv, Logo } from './Icons';
 import { MiniPlayer } from './MiniPlayer';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { Menu } from './Menu';
-import { Skel } from './Skeleton';
 
 const ShellCtx = createContext<{ slot: HTMLElement | null }>({ slot: null });
 export const useTopbarSlot = () => useContext(ShellCtx).slot;
-
-function libIcon(l: Library) {
-  switch (l.kind) {
-    case 'movies': return <IconFilm size={18} />;
-    case 'live': return <IconRadio size={18} />;
-    case 'music': return <IconMusic size={18} />;
-    case 'photos': return <IconImage size={18} />;
-    case 'books': return <IconBook size={18} />;
-    case 'shows': case 'anime': return <IconTv size={18} />;
-    default: return <IconGrid size={18} />;
-  }
-}
 
 function AccountMenu() {
   const { profile, user, logout } = useAuth();
@@ -55,7 +42,7 @@ function AccountMenu() {
   );
 }
 
-function SearchBox({ placeholder }: { placeholder: string }) {
+function SearchBox({ placeholder, compact = false }: { placeholder: string; compact?: boolean }) {
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -68,7 +55,7 @@ function SearchBox({ placeholder }: { placeholder: string }) {
     if (q) navigate(`/search?q=${encodeURIComponent(q)}`);
   };
   return (
-    <form className="searchbox" role="search" onSubmit={submit}>
+    <form className={`searchbox ${compact ? 'searchbox-compact' : ''}`} role="search" onSubmit={submit}>
       <IconSearch size={18} />
       <label className="sr-only" htmlFor="global-search">Search</label>
       <input id="global-search" type="search" placeholder={placeholder} value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
@@ -76,53 +63,73 @@ function SearchBox({ placeholder }: { placeholder: string }) {
   );
 }
 
-function StatusCard() {
-  const { data: s } = useStatus();
-  if (!s) return <div className="health" aria-hidden="true"><Skel style={{ height: 14, width: '60%' }} /><Skel style={{ height: 12 }} /><Skel style={{ height: 12, width: '80%' }} /></div>;
-  const online = s.sources.filter((x) => x.online).length;
-  // Viewers see the library and whether it is reachable. Index building (instant-start data) is
-  // server housekeeping and lives on the admin dashboard.
-  return (
-    <div className="health">
-      <strong>Library</strong>
-      <span>{s.totalFiles ? `${s.totalFiles.toLocaleString('en-US')} files · ${fmtBytes(s.totalBytes)}` : `${fmtBytes(s.totalBytes)} on sources`}</span>
-      <span className={online === s.sources.length ? '' : 'health-warn'}>{online === s.sources.length ? `${online} sources online` : `${online} of ${s.sources.length} sources online`}</span>
-    </div>
-  );
-}
+/** Where a library sits in the nav: the media kinds people browse most come first. */
+const KIND_ORDER = ['shows', 'movies', 'anime', 'music', 'photos', 'books', 'live'];
 
-function Sidebar({ libraries }: { libraries: Library[] | undefined }) {
+/** The floating glass navigation (desktop). A glass highlight slides to the current section. */
+function TopNav({ libraries }: { libraries: Library[] | undefined }) {
   const { data: live } = useLiveStatus();
   const { data: requests } = useRequestsStatus();
+  const location = useLocation();
+  const sorted = [...(libraries ?? [])].sort((a, b) => (KIND_ORDER.indexOf(a.kind) + 1 || 99) - (KIND_ORDER.indexOf(b.kind) + 1 || 99));
+  const main = sorted.slice(0, 5);
+  const rest = sorted.slice(5);
+  const links: { to: string; label: string; end?: boolean }[] = [
+    { to: '/', label: 'Home', end: true },
+    ...main.map((l) => ({ to: `/library/${l.id}`, label: l.name })),
+    ...(live?.enabled ? [{ to: '/live', label: 'Live TV' }] : []),
+  ];
+  const more = [
+    { key: 'collections', label: 'Collections', href: '/collections' },
+    { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
+    { key: 'playlists', label: 'Playlists', href: '/playlists' },
+    ...(requests?.enabled ? [{ key: 'requests', label: 'Requests', href: '/requests' }] : []),
+    ...(live?.enabled ? [{ key: 'recordings', label: 'Recordings', href: '/recordings' }] : []),
+    { key: 'downloads', label: 'Downloads', href: '/downloads' },
+    ...rest.map((l) => ({ key: `lib-${l.id}`, label: l.name, href: `/library/${l.id}` })),
+  ];
+  const listRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = listRef.current?.querySelector<HTMLElement>('a.active');
+      setPill(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [location.pathname, libraries, live?.enabled]);
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 24);
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
   return (
-    <aside className="sidebar">
-      <Link to="/" className="brand focusable" aria-label="Tachyon home">
-        <Logo size={26} />
-        <span>TACHYON</span>
-      </Link>
-      <nav aria-label="Libraries" className="side-nav">
-        <NavLink to="/" end className="side-link focusable"><span>Home</span></NavLink>
-        <NavLink to="/collections" className="side-link focusable"><span>Collections</span></NavLink>
-        <NavLink to="/watchlist" className="side-link focusable"><span>Watchlist</span></NavLink>
-        <NavLink to="/playlists" className="side-link focusable"><span>Playlists</span></NavLink>
-        {requests?.enabled && <NavLink to="/requests" className="side-link focusable"><span>Requests</span></NavLink>}
-        {live?.enabled && (
-          <>
-            <NavLink to="/live" className="side-link focusable"><span className="side-name"><IconRadio size={18} />Live TV</span></NavLink>
-            <NavLink to="/recordings" className="side-link focusable"><span className="side-name"><IconFilm size={18} />Recordings</span></NavLink>
-          </>
-        )}
-        {libraries
-          ? libraries.map((l) => (
-              <NavLink key={l.id} to={`/library/${l.id}`} className="side-link focusable">
-                <span className="side-name">{libIcon(l)}{l.name}</span>
-                <span className="side-count">{l.countLabel}</span>
-              </NavLink>
-            ))
-          : Array.from({ length: 7 }, (_, i) => <Skel key={i} style={{ height: 38, borderRadius: 10 }} />)}
+    <header className={`topnav-wrap ${scrolled ? 'is-scrolled' : ''}`}>
+      <nav className="topnav glass" aria-label="Main">
+        <Link to="/" className="brand focusable" aria-label="Tachyon home">
+          <Logo size={24} />
+          <span>Tachyon</span>
+        </Link>
+        <div className="topnav-links" ref={listRef}>
+          {pill && <span className="topnav-pill" aria-hidden="true" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
+          {links.map((l) => (
+            <NavLink key={l.to} to={l.to} end={l.end} className="topnav-link focusable">{l.label}</NavLink>
+          ))}
+          <Menu
+            heading="More"
+            items={more}
+            button={({ props }) => <button type="button" className="topnav-link topnav-more focusable" {...props}>More<IconChevronDown size={14} /></button>}
+          />
+        </div>
+        <div className="topnav-right">
+          <SearchBox placeholder="Search" compact />
+          <AccountMenu />
+        </div>
       </nav>
-      <StatusCard />
-    </aside>
+    </header>
   );
 }
 
@@ -143,7 +150,7 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
     <nav className="tvnav" aria-label="Main">
       <Link to="/" className="brand focusable" aria-label="Tachyon home">
         <Logo size={34} />
-        <span>TACHYON</span>
+        <span>Tachyon</span>
       </Link>
       <div className="tvnav-links">
         <NavLink to="/" end className="tvnav-link focusable">Home</NavLink>
@@ -209,6 +216,15 @@ export function Shell() {
     if (!location.hash) window.scrollTo(0, 0);
   }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    if (mode !== 'mobile') return;
+    const on = () => setScrolled(window.scrollY > 8);
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, [mode]);
+
   const isPlayer = location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/') || location.pathname.startsWith('/read/');
   const isTitle = location.pathname.startsWith('/title/');
 
@@ -239,8 +255,8 @@ export function Shell() {
         <a className="skip-link" href="#main">Skip to content</a>
         <div className={`shell shell-mobile ${hasMusic ? 'has-miniplayer' : ''}`}>
           {!isTitle && (
-            <header className="m-header">
-              <Link to="/" className="m-brand focusable">TACHYON</Link>
+            <header className={`m-header ${scrolled ? 'is-scrolled' : ''}`}>
+              <Link to="/" className="m-brand focusable">Tachyon</Link>
               <AccountMenu />
             </header>
           )}
@@ -256,13 +272,10 @@ export function Shell() {
     <ShellCtx.Provider value={{ slot }}>
       <a className="skip-link" href="#main">Skip to content</a>
       <div className={`shell shell-desktop ${hasMusic ? 'has-miniplayer' : ''}`}>
-        <Sidebar libraries={libraries} />
+        <TopNav libraries={libraries} />
         <div className="d-main">
-          <div className="topbar">
-            <SearchBox placeholder={libraries ? 'Search your library' : 'Search'} />
-            <div className="topbar-actions" ref={setSlot} />
-            <AccountMenu />
-          </div>
+          {/* Page actions (a library's sort) float under the nav on the right. */}
+          <div className="topbar-actions" ref={setSlot} />
           <main id="main" tabIndex={-1}><Outlet /></main>
         </div>
         <MiniPlayer />

@@ -169,7 +169,7 @@ function FactsCard({ s, startedIn, className = '', onVersion }: { s: PlaySession
   ];
   return (
     <div className={`facts ${className}`} role="group" aria-label="Playback facts">
-      <span className="facts-h">PLAYBACK</span>
+      <span className="facts-h">Playback</span>
       {rows.map(([k, v, hl]) => (
         <div key={k} className="facts-row"><span>{k}</span><span className={hl ? 'is-hl' : ''}>{v}</span></div>
       ))}
@@ -1023,7 +1023,7 @@ function PlayerInner({ id }: { id: string }) {
         </div>
         {nextItem && (
           <div className="pm-next">
-            <span className="facts-h">UP NEXT</span>
+            <span className="facts-h">Up next</span>
             <button type="button" className="pm-next-row focusable" onClick={playNext}>
               <Art art={nextItem.art} variant="thumb" showTitle={false} className="pm-next-thumb" width={240} />
               <span className="pm-next-text">

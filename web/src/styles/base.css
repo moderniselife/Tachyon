@@ -1,25 +1,40 @@
 :root {
-  --bg: #07080c;
-  --text: #f2f4f8;
-  --muted: #9aa3b2;
-  --muted-2: #c3c9d4;
-  --dim: #8a93a3;
-  --surface: #10131b;
-  --surface-2: #1a1e2a;
-  --surface-3: #0b0d13;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-2: rgba(255, 255, 255, 0.14);
+  /* "Glass over film": see docs/design.md */
+  --night: #05060a;
+  --bg: var(--night);
+  --text: #f7f8fc;
+  --ink-2: rgba(240, 243, 255, 0.68);
+  --ink-3: rgba(240, 243, 255, 0.44);
+  --muted: var(--ink-2);
+  --muted-2: rgba(240, 243, 255, 0.8);
+  --dim: var(--ink-3);
+  /* Surfaces are translucent: the ambient art shows through them. */
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-2: rgba(255, 255, 255, 0.1);
+  --surface-3: rgba(0, 0, 0, 0.28);
+  --line: rgba(255, 255, 255, 0.09);
+  --line-2: rgba(255, 255, 255, 0.16);
   --fill: rgba(255, 255, 255, 0.08);
-  --accent: #7c9cff;
-  --b-binge: #2563eb;
-  --b-new-ep: #7c3aed;
-  --b-returning: #c2410c;
-  --b-new-series: #15803d;
-  --b-ended: #475069;
-  --font-head: 'Space Grotesk', system-ui, sans-serif;
-  --font-body: 'Inter', system-ui, sans-serif;
-  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --accent: #8aa9ff;
+  --live: #ff453a;
+  --ambient: #1b2233;
+  --b-binge: #60a5fa;
+  --b-new-ep: #a78bfa;
+  --b-returning: #fbbf24;
+  --b-new-series: #4ade80;
+  --b-ended: #94a3b8;
+  --font-head: 'Instrument Sans Variable', 'Instrument Sans', system-ui, sans-serif;
+  --font-body: 'Inter Variable', 'Inter', system-ui, sans-serif;
+  --ring: 0 0 0 2px var(--night), 0 0 0 4px var(--accent);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 160ms;
+  --t-mid: 280ms;
+  --t-slow: 420ms;
+  --r-poster: 14px;
+  --r-land: 16px;
+  --r-panel: 24px;
+  --r-sheet: 32px;
+  --gutter: 48px;
   color-scheme: dark;
 }
 [data-mode='tv'] {
@@ -30,11 +45,13 @@
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
 body {
   margin: 0;
-  background: var(--bg);
+  /* Transparent: the ambient backdrop (z-index -1) must show through; html paints the night. */
+  background: transparent;
   color: var(--text);
   font-family: var(--font-body);
   font-size: 15px;
-  line-height: 1.4;
+  line-height: 1.45;
+  font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -70,40 +87,36 @@ input { font: inherit; color: inherit; }
 }
 .skel-text { height: 1em; border-radius: 6px; }
 
-/* ---- buttons ------------------------------------------------------------------------------ */
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  height: 44px; padding: 0 20px; border-radius: 12px; border: 0;
-  background: var(--fill); color: var(--text); font-weight: 500; font-size: 15px; white-space: nowrap;
-}
-.btn:hover { background: rgba(255, 255, 255, 0.14); }
-.btn-primary { background: var(--text); color: var(--bg); font-weight: 600; }
-.btn-primary:hover { background: #fff; }
-.btn-primary:focus-visible, .btn-primary.is-focus { box-shadow: var(--ring); }
+/* ---- buttons (the material lives in glass.css) ------------------------------------------- */
 .btn svg { flex: none; }
-.btn[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.btn[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 26%, rgba(255, 255, 255, 0.06)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
   border: 0; background: transparent; color: var(--text); padding: 0;
 }
-.icon-btn:hover { background: var(--fill); }
+.icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
 .avatar {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
-  background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); font-weight: 600; font-family: inherit;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, #fff 0%), color-mix(in srgb, var(--accent) 30%, #000 40%)); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); color: #fff; font-weight: 650; font-family: var(--font-head);
 }
 .avatar:hover { border-color: rgba(255, 255, 255, 0.3); }
 
-[data-mode='tv'] .btn { height: auto; padding: 1.8rem 3.2rem; font-size: 2.4rem; border-radius: 1.4rem; gap: 1.4rem; }
+[data-mode='tv'] .btn { height: auto; padding: 1.8rem 3.4rem; font-size: 2.4rem; border-radius: 999px; gap: 1.4rem; }
 [data-mode='tv'] .btn-primary { padding: 1.8rem 3.6rem; font-weight: 600; }
 [data-mode='tv'] .icon-btn, [data-mode='tv'] .avatar { width: 4.8rem; height: 4.8rem; }
 
 /* ---- badges ------------------------------------------------------------------------------- */
-.badge { display: inline-block; color: #fff; font-weight: 600; font-size: 12px; line-height: 1; padding: 5px 8px; border-radius: 6px; white-space: nowrap; letter-spacing: 0.2px; }
-.badge-binge-ready { background: var(--b-binge); }
-.badge-new-episode { background: var(--b-new-ep); }
-.badge-returning { background: var(--b-returning); }
-.badge-new-series { background: var(--b-new-series); }
-.badge-ended { background: var(--b-ended); }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; color: #fff; font-weight: 600; font-size: 11.5px; line-height: 1; padding: 6px 10px; border-radius: 999px; white-space: nowrap;
+  background: color-mix(in srgb, var(--b, #fff) 30%, rgba(10, 12, 18, 0.55)); border: 1px solid color-mix(in srgb, var(--b, #fff) 45%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--b, #fff); box-shadow: 0 0 8px var(--b, #fff); }
+.badge-binge-ready { --b: var(--b-binge); }
+.badge-new-episode { --b: var(--b-new-ep); }
+.badge-returning { --b: var(--b-returning); }
+.badge-new-series { --b: var(--b-new-series); }
+.badge-ended { --b: var(--b-ended); }
 
 /* ---- art (poster stand-ins that fade the image in over the bg colour) --------------------- */
 .art { position: relative; overflow: hidden; background: var(--art-bg, var(--surface-2)); color: var(--art-ink, var(--text)); isolation: isolate; }

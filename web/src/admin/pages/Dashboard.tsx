@@ -50,7 +50,8 @@ function System({ d }: { d: DashboardData }) {
           <div>
             <dt>Cache disk</dt>
             <dd>
-              <Meter label={`Disk ${s.disk.path}`} text={`${fmtBytes(s.disk.free, 1)} free of ${fmtBytes(s.disk.total, 1)}`} value={pct(diskUsed, s.disk.total)} />
+              <Meter label="Used" text={`${fmtBytes(s.disk.free, 1)} free of ${fmtBytes(s.disk.total, 1)}`} value={pct(diskUsed, s.disk.total)} />
+              <div className="ad-path" title={s.disk.path}>{s.disk.path}</div>
             </dd>
           </div>
         )}

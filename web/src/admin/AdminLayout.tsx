@@ -41,7 +41,7 @@ export default function AdminLayout() {
           <aside className="ad-side">
             <Link to="/admin" className="ad-brand focusable" aria-label="Tachyon admin">
               <Logo size={26} />
-              <span>TACHYON</span>
+              <span>Tachyon</span>
               <em>Admin</em>
             </Link>
             <nav aria-label="Admin sections" className="ad-nav">

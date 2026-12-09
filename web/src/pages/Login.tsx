@@ -48,7 +48,7 @@ export default function Login() {
   return (
     <main className="auth" id="main">
       <div className="auth-card">
-        <div className="auth-brand"><Logo size={40} /><span>TACHYON</span></div>
+        <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
         <h1>{needsSetup ? 'Create your account' : 'Sign in'}</h1>
         <p className="auth-sub">{needsSetup ? 'This server is new. Create the admin account to get started.' : 'Your media, one round trip away.'}</p>
         <form onSubmit={submit} className="auth-form">

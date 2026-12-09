@@ -371,7 +371,7 @@ function Wizard({ start }: { start: Step }) {
   return (
     <div className="su">
       <div className="su-wrap">
-        <div className="su-brand"><Logo size={32} /><span>TACHYON</span></div>
+        <div className="su-brand"><Logo size={32} /><span>Tachyon</span></div>
         <Steps now={step} />
         {step === 'account' && <AccountStep onDone={() => go('source')} />}
         {step === 'source' && <SourceStep existing={sources} added={status.data?.addedInWebApp ?? []} onBack={() => go('account')} onNext={() => go(nextStep('source'))} />}

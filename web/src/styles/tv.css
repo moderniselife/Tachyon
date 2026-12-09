@@ -1,23 +1,7 @@
 /* Everything here is authored for 1920 wide at 1rem = 10px (html font-size scales with the viewport). */
 [data-mode='tv'] .home { gap: 3rem; }
-[data-mode='tv'] .home > .hero { margin: 0 calc(-1 * var(--gutter)); padding: 4rem var(--gutter) 0; max-width: 106rem; min-height: 38rem; background: none; border: 0; border-radius: 0; overflow: visible; position: static; align-items: flex-start; box-sizing: content-box; }
-[data-mode='tv'] .hero-art { position: absolute; top: 0; right: 0; bottom: auto; left: auto; width: 110rem; height: 64rem; inset: 0 0 auto auto; font-size: 1rem; z-index: 0; }
-[data-mode='tv'] .hero-art img { -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%), linear-gradient(0deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 35%); }
-[data-mode='tv'] .hero-body { gap: 2rem; max-width: 106rem; }
-[data-mode='tv'] .hero-kicker { font-size: 2rem; gap: 1.4rem; }
-[data-mode='tv'] .hero-badge { font-size: 1.6rem; padding: 0.6rem 1.2rem; border-radius: 0.8rem; }
-[data-mode='tv'] .hero-title { font-size: 10.4rem; letter-spacing: -0.3rem; line-height: 0.95; }
-[data-mode='tv'] .hero-overview { font-size: 2.4rem; max-width: 82rem; -webkit-line-clamp: 2; }
-[data-mode='tv'] .hero-actions { gap: 2rem; margin-top: 0.8rem; }
 [data-mode='tv'] .btn-icon { padding: 1.8rem 2.6rem; width: auto; }
 [data-mode='tv'] .btn svg { width: 2.2rem; height: 2.2rem; }
-[data-mode='tv'] .hero-speed { font-size: 1.8rem; gap: 0.8rem; margin-left: 1.2rem; }
-[data-mode='tv'] .hero-speed svg { width: 1.8rem; height: 1.8rem; }
-[data-mode='tv'] .hero-sk-kicker { width: 36rem; height: 3rem; }
-[data-mode='tv'] .hero-sk-title { width: 60rem; height: 10rem; border-radius: 2rem; }
-[data-mode='tv'] .hero-sk-line { height: 2.4rem; width: 82rem; }
-[data-mode='tv'] .hero-sk-btn { height: 6.8rem; width: 26rem; border-radius: 1.4rem; }
-[data-mode='tv'] .hero-sk-btn-2 { width: 18rem; }
 
 /* library, search */
 [data-mode='tv'] .lib-head { margin-bottom: 3.2rem; gap: 2rem; }
@@ -115,3 +99,17 @@
 [data-mode='tv'] .pl-nomedia strong { font-size: 3.2rem; }
 [data-mode='tv'] .pl-nomedia code { font-size: 2rem; }
 [data-mode='tv'] .player-msg { font-size: 2.4rem; }
+
+[data-mode='tv'] .billboard { margin: -16rem calc(-1 * var(--gutter)) -12rem; height: 82vh; padding: 0 var(--gutter) 18rem; }
+[data-mode='tv'] .bb-body { gap: 2.4rem; max-width: 100rem; }
+[data-mode='tv'] .bb-kicker { font-size: 2rem; gap: 1.6rem; }
+[data-mode='tv'] .bb-kicker .badge { font-size: 1.6rem; padding: 0.8rem 1.4rem; }
+[data-mode='tv'] .bb-title { font-size: 11.2rem; }
+[data-mode='tv'] .bb-title-logo img { max-height: 24rem; max-width: 80rem; }
+[data-mode='tv'] .bb-overview { font-size: 2.4rem; max-width: 80rem; -webkit-line-clamp: 2; }
+[data-mode='tv'] .bb-actions { gap: 2rem; }
+[data-mode='tv'] .bb-actions .btn { height: 7.2rem; padding: 0 4rem; font-size: 2.4rem; }
+[data-mode='tv'] .bb-actions .btn-icon { width: 7.2rem; padding: 0; }
+[data-mode='tv'] .bb-speed { font-size: 1.8rem; }
+[data-mode='tv'] .hero-sk-title { width: 60rem; height: 10rem; border-radius: 2rem; }
+[data-mode='tv'] .hero-sk-btn { height: 7.2rem; width: 26rem; }

@@ -9,54 +9,54 @@ import { IconBolt, IconCheck, IconPlay, IconPlus } from './Icons';
 import { PlayLink } from './PlayLink';
 import { Skel } from './Skeleton';
 import { useState } from 'react';
+import { useAmbient } from './Ambient';
+import { useSettings } from '../lib/settings';
 
 export function Hero({ hero }: { hero: HeroT }) {
   const { data: status } = useStatus();
+  const { mode } = useSettings();
   const [listed, toggle] = useWatchlist(hero.id);
   const [imgOk, setImgOk] = useState(false);
   const next = hero.next;
   const playId = next?.id ?? hero.id;
   const playLabel = next ? `${next.positionMs ? 'Resume' : 'Play'} ${next.code}` : 'Play';
-  const backdrop = mediaUrl(hero.art.backdrop, 1600);
-  const showSpeed = !!next?.ready && status?.medianStartMs != null;
+  // Phones get the poster (portrait), everything else the backdrop (landscape).
+  const portrait = mode === 'mobile' && !!hero.art.poster;
+  const image = mediaUrl(portrait ? hero.art.poster : hero.art.backdrop ?? hero.art.poster, portrait ? 900 : 1920);
+  useAmbient(hero.art.backdrop ?? hero.art.poster, hero.art.bg);
+  const showSpeed = !!next?.ready && status?.medianStartMs != null && status.medianStartMs >= 1000;
   return (
-    <section className="hero" aria-label="Featured" style={{ '--hero-bg': hero.art.bg, '--hero-ink': hero.art.ink } as React.CSSProperties}>
-      <div className="hero-art" aria-hidden="true">
-        {backdrop && <img src={backdrop} alt="" className={imgOk ? 'is-loaded' : ''} onLoad={() => setImgOk(true)} />}
-        <i className="ring ring-1" />
-        <i className="ring ring-2" />
-        <i className="orb" />
-        <i className="line line-1" />
-        <i className="line line-2" />
-        <i className="line line-3" />
-        <span className="ghost">{hero.title.toUpperCase()}</span>
+    <section className={`billboard ${portrait ? 'is-portrait' : ''}`} aria-label="Featured" style={{ '--hero-bg': hero.art.bg } as React.CSSProperties}>
+      <div className="bb-art" aria-hidden="true">
+        {image && <img src={image} alt="" className={imgOk ? 'is-loaded' : ''} onLoad={() => setImgOk(true)} />}
       </div>
-      <div className="hero-body">
-        <div className="hero-kicker">
-          {hero.badge ? <Badge badge={hero.badge} upper className="hero-badge" /> : <span className="badge badge-ended hero-badge">{hero.label.toUpperCase()}</span>}
-          <span>{hero.meta}</span>
-          {next && (<><span aria-hidden="true">{'·'}</span><span>{next.positionMs ? 'Resume' : 'Up next'} {next.code}</span></>)}
+      <div className="bb-body">
+        <div className="bb-kicker">
+          {hero.badge ? <Badge badge={hero.badge} className="bb-badge" /> : <span className="badge bb-badge">{hero.label}</span>}
+          <span className="bb-meta">{hero.meta}</span>
         </div>
         {hero.logo ? (
-          <h1 className="hero-title hero-title-logo"><img src={mediaUrl(hero.logo) ?? ''} alt={hero.title} /></h1>
+          <h1 className="bb-title bb-title-logo"><img src={mediaUrl(hero.logo) ?? ''} alt={hero.title} /></h1>
         ) : (
-          <h1 className="hero-title">{hero.title}</h1>
+          <h1 className="bb-title">{hero.title}</h1>
         )}
-        {hero.overview && <p className="hero-overview">{hero.overview}</p>}
-        <div className="hero-actions">
-          <PlayLink id={playId} className="btn btn-primary hero-play focusable">
-            <IconPlay size={22} />
+        {hero.overview && <p className="bb-overview">{hero.overview}</p>}
+        <div className="bb-actions">
+          <PlayLink id={playId} className="btn btn-primary bb-play hero-play focusable">
+            <IconPlay size={20} />
             {playLabel}
-            {next?.positionMs && next.durationMs ? <span className="hero-play-extra">{`\u00b7 ${Math.round(next.positionMs / 60000)} of ${Math.round(next.durationMs / 60000)} min`}</span> : null}
           </PlayLink>
-          <Link to={`/title/${hero.id}#episodes`} className="btn focusable">{hero.kind === 'movie' ? 'Details' : 'Episodes'}</Link>
+          <Link to={`/title/${hero.id}${hero.kind === 'movie' ? '' : '#episodes'}`} className="btn focusable">{hero.kind === 'movie' ? 'More info' : 'Episodes'}</Link>
           <button type="button" className="btn btn-icon focusable" aria-pressed={listed} aria-label={listed ? 'Remove from my list' : 'Add to my list'} onClick={toggle}>
-            {listed ? <IconCheck size={22} /> : <IconPlus size={22} />}
+            {listed ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>
-          {showSpeed && (
-            <span className="hero-speed"><IconBolt />Starts in {fmtSeconds(status!.medianStartMs!)}</span>
-          )}
+          {showSpeed && <span className="bb-speed"><IconBolt />Starts in {fmtSeconds(status!.medianStartMs!)}</span>}
         </div>
+        {next?.positionMs && next.durationMs ? (
+          <div className="bb-resume" aria-label={`${Math.round(next.positionMs / 60000)} of ${Math.round(next.durationMs / 60000)} minutes watched`}>
+            <i style={{ width: `${Math.min(100, (next.positionMs / next.durationMs) * 100)}%` }} />
+          </div>
+        ) : null}
       </div>
     </section>
   );
@@ -64,13 +64,13 @@ export function Hero({ hero }: { hero: HeroT }) {
 
 export function HeroSkeleton() {
   return (
-    <section className="hero" aria-hidden="true">
-      <div className="hero-body">
+    <section className="billboard is-loading" aria-hidden="true">
+      <div className="bb-body">
         <Skel className="skel-text hero-sk-kicker" />
         <Skel className="hero-sk-title" />
         <Skel className="skel-text hero-sk-line" />
         <Skel className="skel-text hero-sk-line hero-sk-line-2" />
-        <div className="hero-actions"><Skel className="hero-sk-btn" /><Skel className="hero-sk-btn hero-sk-btn-2" /></div>
+        <div className="bb-actions"><Skel className="hero-sk-btn" /><Skel className="hero-sk-btn hero-sk-btn-2" /></div>
       </div>
     </section>
   );

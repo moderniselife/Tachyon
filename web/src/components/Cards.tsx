@@ -31,6 +31,7 @@ export function LandscapeCard({ item }: { item: TitleCard | EpisodeCard }) {
           </div>
         )}
       </Art>
+      <span className="card-name">{name}</span>
       <div className="card-meta">
         <span>{sub}</span>
         <span>{left}</span>

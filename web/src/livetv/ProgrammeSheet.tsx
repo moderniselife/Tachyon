@@ -32,7 +32,7 @@ export function ProgrammeSheet({ programme, channel, status, onClose, onWatch }:
           <span>{fmtDay(programme.start)} · {fmtRange(programme.start, programme.stop)}</span>
           {onNow && <span className="tv-badge is-live">LIVE</span>}
           {programme.isNew && <span className="tv-badge">NEW</span>}
-          {programme.isPremiere && <span className="tv-badge">PREMIERE</span>}
+          {programme.isPremiere && <span className="tv-badge">Premiere</span>}
         </div>
         <h2 className="sheet-title">{programme.title}</h2>
         {(programme.subtitle || programme.episodeNum) && <div className="sheet-sub">{[programme.episodeNum, programme.subtitle].filter(Boolean).join(' · ')}</div>}

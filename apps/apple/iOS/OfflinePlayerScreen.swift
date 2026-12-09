@@ -226,14 +226,13 @@ struct OfflinePlayerScreen: View {
 
     private var controls: some View {
         ZStack {
-            LinearGradient(colors: [.black.opacity(0.7), .clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.45), .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
             VStack(spacing: 0) {
                 topBar
                 Spacer()
-                transport
-                Spacer()
+                transport.padding(.bottom, 8)
                 scrubber
             }
             .padding(.horizontal, 16)
@@ -243,6 +242,7 @@ struct OfflinePlayerScreen: View {
 
     private var topBar: some View {
         HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 4) {
             Button { app.offlinePlaying = nil } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 20, weight: .semibold))
@@ -257,7 +257,12 @@ struct OfflinePlayerScreen: View {
                 }
                 Text("Downloaded \u{00B7} \(item.quality.capitalized)").bodyText(12, style: .caption1).foregroundStyle(Palette.muted)
             }
+            .padding(.trailing, 16)
+            }
+            .glassSurface(shape: Capsule())
             Spacer(minLength: 8)
+            if !controller.subtitles.isEmpty || app.showCastButton {
+            HStack(spacing: 0) {
             if !controller.subtitles.isEmpty {
                 Menu {
                     Button { controller.selectSubtitle(nil) } label: {
@@ -278,11 +283,15 @@ struct OfflinePlayerScreen: View {
                     .frame(width: 44, height: 44)
                     .accessibilityLabel("AirPlay")
             }
+            }
+            .padding(.horizontal, 4)
+            .glassSurface(shape: Capsule())
+            }
         }
     }
 
     private var transport: some View {
-        HStack(spacing: 44) {
+        HStack(spacing: 28) {
             Button { controller.skip(by: -10); scheduleHide() } label: {
                 Image(systemName: "gobackward.10").font(.system(size: 30)).foregroundStyle(.white)
             }
@@ -291,8 +300,7 @@ struct OfflinePlayerScreen: View {
                 Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 30))
                     .foregroundStyle(.white)
-                    .frame(width: 72, height: 72)
-                    .background(Color.black.opacity(0.45), in: Circle())
+                    .frame(width: 56, height: 56)
             }
             .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
             Button { controller.skip(by: 10); scheduleHide() } label: {
@@ -300,6 +308,9 @@ struct OfflinePlayerScreen: View {
             }
             .accessibilityLabel("Forward 10 seconds")
         }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 10)
+        .glassSurface(shape: Capsule())
     }
 
     private var scrubber: some View {
@@ -333,6 +344,9 @@ struct OfflinePlayerScreen: View {
             .monospacedDigit()
             .accessibilityHidden(true)
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
     }
 
     private func subtitleOverlay(_ text: String) -> some View {
@@ -345,7 +359,7 @@ struct OfflinePlayerScreen: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                .padding(.bottom, controlsVisible ? 120 : 36)
+                .padding(.bottom, controlsVisible ? 200 : 36)
                 .padding(.horizontal, 40)
         }
         .allowsHitTesting(false)
@@ -365,7 +379,7 @@ struct OfflinePlayerScreen: View {
         hideTask?.cancel()
         guard controller.isPlaying else { return }
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             if !Task.isCancelled { withAnimation { controlsVisible = false } }
         }
     }

@@ -108,7 +108,7 @@ struct TitleView: View {
                 Spinner().frame(maxHeight: .infinity)
             }
         }
-        .background(Palette.bg)
+        .background { AmbientBackdrop(art: model.detail?.art) }
         .task(id: app.refreshToken) { await model.load(id: id, app: app) }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -246,7 +246,7 @@ struct TitleView: View {
                         .foregroundStyle(Palette.soft)
                         .padding(.horizontal, 10)
                         .padding(.vertical, Metrics.pick(5, tv: 7))
-                        .background(Palette.chip, in: RoundedRectangle(cornerRadius: 8))
+                        .glassSurface(shape: Capsule(), weight: .thin)
                 }
             }
         }
@@ -267,11 +267,11 @@ struct TitleView: View {
                         } label: {
                             Text(label)
                                 .bodyText(Metrics.pick(15, tv: 20), weight: 600, style: .subheadline)
-                                .foregroundStyle(model.seasonId == s.id ? Palette.bg : Palette.soft)
+                                .foregroundStyle(model.seasonId == s.id ? Palette.night : Palette.soft)
                                 .frame(minWidth: Metrics.pick(40, tv: 52), minHeight: Metrics.pick(38, tv: 48))
-                                .background(model.seasonId == s.id ? Palette.text : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                                .background(model.seasonId == s.id ? Palette.ink : Color.white.opacity(0.08), in: Capsule())
                         }
-                        .buttonStyle(FocusRingStyle(radius: 12))
+                        .buttonStyle(FocusRingStyle(radius: 24))
                         .accessibilityLabel("Season \(label)")
                         .accessibilityAddTraits(model.seasonId == s.id ? [.isButton, .isSelected] : [.isButton])
                     }
@@ -307,18 +307,18 @@ struct TitleView: View {
             VStack(alignment: .leading, spacing: 22) {
                 ArtView(art: d.art, title: d.title, shape: .poster, titleSize: 44, pixelWidth: 700)
                     .frame(width: 300, height: 450)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
                 tagRow(d).frame(width: 300)
                 Text(factsLine(d)).bodyText(18).foregroundStyle(Palette.muted)
                 if let n = d.episodeCount {
-                    Text(d.readyCount == n ? "\(n) episodes, all indexed" : "\(n) episodes")
+                    Text(n == 1 ? "1 episode" : "\(n) episodes")
                         .bodyText(18).foregroundStyle(Palette.muted)
                 }
             }
             .frame(width: 300)
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(d.title).display(80, weight: 700).tracking(-2).foregroundStyle(Palette.text).lineLimit(2).minimumScaleFactor(0.5)
+                    Text(d.title).display(80, weight: 700).foregroundStyle(Palette.text).lineLimit(2).minimumScaleFactor(0.5)
                     if let o = d.overview {
                         Text(o).bodyText(24).foregroundStyle(Palette.soft).lineLimit(4).frame(maxWidth: 900, alignment: .leading)
                     }
@@ -332,36 +332,66 @@ struct TitleView: View {
         }
         .padding(.leading, Metrics.gutter)
         .padding(.top, 40)
+        .background(alignment: .topTrailing) {
+            ArtView(art: d.art, title: "", shape: .backdrop, pixelWidth: 1600)
+                .frame(width: 1300, height: 730)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.5)], startPoint: .leading, endPoint: .trailing))
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                .opacity(0.6)
+                .ignoresSafeArea()
+        }
         #else
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .bottom, spacing: 16) {
-                    ArtView(art: d.art, title: d.title, shape: .poster, titleSize: 16, pixelWidth: 360)
-                        .frame(width: Metrics.pick(110, pad: 160, tv: 110), height: Metrics.pick(165, pad: 240, tv: 165))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(d.title)
-                            .display(Metrics.pick(28, pad: 40, tv: 28), weight: 700, scaled: true)
-                            .foregroundStyle(Palette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(factsLine(d)).bodyText(14, style: .subheadline).foregroundStyle(Palette.muted)
-                        if let n = d.episodeCount {
-                            Text(d.readyCount == n ? "\(n) episodes, all indexed" : "\(n) episodes")
-                                .bodyText(13, style: .footnote).foregroundStyle(Palette.muted)
-                        }
+        ZStack(alignment: .top) {
+            // Backdrop full-bleed at the top; the details rise over it in a glass sheet.
+            GeometryReader { geo in
+                ArtView(art: d.art, title: "", shape: .backdrop, pixelWidth: 1200)
+                    .frame(width: geo.size.width, height: geo.size.height * 0.62)
+                    .overlay {
+                        LinearGradient(colors: [.clear, Palette.night.opacity(0.6)], startPoint: UnitPoint(x: 0.5, y: 0.5), endPoint: .bottom)
                     }
-                }
-                tagRow(d)
-                buttons(d)
-                if let o = d.overview {
-                    Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
-                }
-                seasonPicker(d)
-                episodeList(d)
+                    .clipped()
+                    .ignoresSafeArea(edges: .top)
             }
-            .padding(.horizontal, Metrics.gutter)
-            .padding(.bottom, 40)
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .containerRelativeFrame(.vertical) { h, _ in h * (Metrics.isPad ? 0.42 : 0.38) }
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .bottom, spacing: 16) {
+                            ArtView(art: d.art, title: d.title, shape: .poster, titleSize: 16, pixelWidth: 360)
+                                .frame(width: Metrics.pick(110, pad: 160, tv: 110), height: Metrics.pick(165, pad: 240, tv: 165))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                                .padding(.top, -Metrics.pick(70, pad: 110, tv: 70))
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(d.title)
+                                    .display(Metrics.pick(28, pad: 40, tv: 28), weight: 700, scaled: true)
+                                    .foregroundStyle(Palette.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityAddTraits(.isHeader)
+                                Text(factsLine(d)).bodyText(14, style: .subheadline).foregroundStyle(Palette.ink2)
+                                if let n = d.episodeCount {
+                                    Text(n == 1 ? "1 episode" : "\(n) episodes")
+                                        .bodyText(13, style: .footnote).foregroundStyle(Palette.ink2)
+                                }
+                            }
+                        }
+                        tagRow(d)
+                        buttons(d)
+                        if let o = d.overview {
+                            Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+                        }
+                        seasonPicker(d)
+                        episodeList(d)
+                    }
+                    .padding(.horizontal, Metrics.gutter)
+                    .padding(.top, 20)
+                    .padding(.bottom, 60)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassSurface(shape: glassSheetShape(), weight: .thick)
+                }
+            }
+            .animation(Motion.spring, value: model.episodes.count)
         }
         #endif
     }
@@ -388,7 +418,7 @@ struct EpisodeRow: View {
                         if let p = episode.progress, p > 0 { ProgressBar(value: p) }
                         else if episode.watched { ProgressBar(value: 1) }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.poster - 4, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(Format.episodeLine(code: episode.code, durationMs: episode.durationMs))
                         .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
@@ -416,9 +446,9 @@ struct EpisodeRow: View {
                 #endif
             }
             .padding(Metrics.pick(6, tv: 14))
-            .background(isNext ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 16))
+            .background(isNext ? Color.white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))
         }
-        .buttonStyle(FocusRingStyle(radius: 16))
+        .buttonStyle(FocusRingStyle(radius: Radius.landscape))
         .disabled(!episode.playable)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(episode.code), \(episode.title). \(state.text)")

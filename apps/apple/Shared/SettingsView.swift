@@ -110,9 +110,8 @@ struct SettingsView: View {
     @ViewBuilder
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
-            Text(title.uppercased())
-                .bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .caption1)
-                .tracking(1)
+            Text(title)
+                .bodyText(Metrics.pick(14, tv: 20), weight: 600, style: .subheadline)
                 .foregroundStyle(Palette.muted)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 16)) {
@@ -120,7 +119,7 @@ struct SettingsView: View {
             }
             .padding(Metrics.pick(14, tv: 24))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.surface, in: RoundedRectangle(cornerRadius: Metrics.pick(16, tv: 22)))
+            .glassSurface(shape: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous), weight: .thick)
         }
     }
 

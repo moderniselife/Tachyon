@@ -19,9 +19,8 @@ struct Wordmark: View {
                 }
             }
             .frame(width: Metrics.pick(30, tv: 44), height: Metrics.pick(30, tv: 44))
-            Text("TACHYON")
-                .display(Metrics.pick(22, tv: 34), weight: 600)
-                .tracking(Metrics.pick(5, tv: 8))
+            Text("Tachyon")
+                .display(Metrics.pick(22, tv: 34), weight: 700)
                 .foregroundStyle(Palette.text)
         }
         .accessibilityElement(children: .ignore)
@@ -52,7 +51,7 @@ private struct Field: View {
         #endif
         .padding(.horizontal, Metrics.pick(14, tv: 24))
         .padding(.vertical, Metrics.pick(13, tv: 18))
-        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18)))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
         .accessibilityLabel(title)
     }
 }

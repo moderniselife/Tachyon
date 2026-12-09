@@ -73,7 +73,7 @@ struct RequestsView: View {
         }
         .padding(.horizontal, Metrics.pick(14, tv: 24))
         .padding(.vertical, Metrics.pick(12, tv: 18))
-        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18)))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
         .frame(maxWidth: Metrics.isTV ? 900 : .infinity)
     }
 
@@ -106,7 +106,7 @@ struct RequestsView: View {
             Spacer(minLength: 0)
         }
         .padding(Metrics.pick(12, tv: 20))
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: Metrics.pick(14, tv: 20)))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(14, tv: 20), style: .continuous), weight: .thick)
         .accessibilityElement(children: .contain)
     }
 
@@ -163,7 +163,7 @@ struct RequestsView: View {
             }
         }
         .padding(Metrics.pick(10, tv: 16))
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: Metrics.pick(14, tv: 20)))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(14, tv: 20), style: .continuous), weight: .thick)
     }
 
     private func poster(_ url: String?, width: CGFloat) -> some View {

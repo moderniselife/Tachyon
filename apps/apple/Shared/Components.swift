@@ -40,7 +40,7 @@ struct CachedImage: View {
 }
 
 enum ArtShape {
-    case poster, landscape
+    case poster, landscape, backdrop
 
     var ratio: CGFloat { self == .poster ? 2.0 / 3.0 : 16.0 / 9.0 }
 }
@@ -59,6 +59,7 @@ struct ArtView: View {
         switch shape {
         case .poster: return art.poster ?? art.thumb
         case .landscape: return art.thumb ?? art.backdrop ?? art.poster
+        case .backdrop: return art.backdrop ?? art.thumb ?? art.poster
         }
     }
 
@@ -93,12 +94,13 @@ struct BadgePill: View {
 
     var body: some View {
         if badge != .other, !badge.label.isEmpty {
-            Text(Metrics.isTV ? badge.label.uppercased() : badge.label)
+            Text(badge.label)
                 .bodyText(Metrics.pick(11, tv: 16), weight: 600, style: .caption2)
                 .foregroundStyle(.white)
-                .padding(.horizontal, Metrics.pick(8, tv: 12))
+                .padding(.horizontal, Metrics.pick(9, tv: 14))
                 .padding(.vertical, Metrics.pick(4, tv: 6))
-                .background(Palette.badge(badge), in: RoundedRectangle(cornerRadius: Metrics.pick(6, tv: 8)))
+                .glassSurface(shape: Capsule(), weight: .thin)
+                .background(Palette.badge(badge).opacity(0.30), in: Capsule())
                 .accessibilityLabel(badge.label)
         }
     }
@@ -106,13 +108,13 @@ struct BadgePill: View {
 
 struct ProgressBar: View {
     let value: Double
-    var height: CGFloat = 4
+    var height: CGFloat = 3
     @Environment(\.accent) private var accent
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Color.black.opacity(0.45))
+                Rectangle().fill(Color.white.opacity(0.22))
                 Rectangle().fill(accent).frame(width: geo.size.width * Format.clamp(value))
             }
         }
@@ -136,11 +138,16 @@ struct PosterCard: View {
                 .overlay(alignment: .bottom) {
                     if let p = card.progress, p > 0 { ProgressBar(value: p) }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius))
-            if Metrics.isTV {
+                .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+            Text(card.title)
+                .bodyText(Metrics.pick(13, tv: 20), weight: 500, style: .footnote)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .frame(width: Metrics.posterWidth, alignment: .leading)
+            if !card.meta.isEmpty {
                 Text(card.meta)
-                    .bodyText(18, style: .footnote)
-                    .foregroundStyle(Palette.muted)
+                    .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                    .foregroundStyle(Palette.ink2)
                     .lineLimit(1)
                     .frame(width: Metrics.posterWidth, alignment: .leading)
             }
@@ -177,14 +184,19 @@ struct LandscapeCard: View {
                 .overlay(alignment: .bottom) {
                     if let p = card.progress, p > 0 { ProgressBar(value: p, height: Metrics.pick(4, tv: 6)) }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius + 2))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))
+            Text(card.episode?.showTitle ?? card.title)
+                .bodyText(Metrics.pick(13, tv: 20), weight: 500, style: .footnote)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .frame(width: Metrics.landscapeWidth, alignment: .leading)
             HStack {
                 Text(caption).lineLimit(1)
                 Spacer(minLength: 4)
                 if let trailing { Text(trailing).lineLimit(1) }
             }
-            .bodyText(Metrics.pick(13, tv: 18), style: .footnote)
-            .foregroundStyle(Palette.muted)
+            .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+            .foregroundStyle(Palette.ink2)
             .frame(width: Metrics.landscapeWidth)
         }
         .accessibilityElement(children: .ignore)
@@ -207,30 +219,27 @@ struct FocusRingStyle: ButtonStyle {
         let radius: CGFloat
         let scale: CGFloat
         @Environment(\.isFocused) private var isFocused
-        @Environment(\.accent) private var accent
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             configuration.label
                 .overlay {
                     if isFocused {
-                        // Design: 4px page-coloured gap, then a 3px accent ring.
-                        RoundedRectangle(cornerRadius: radius + 4)
-                            .strokeBorder(Palette.bg, lineWidth: 4)
-                            .padding(-4)
-                        RoundedRectangle(cornerRadius: radius + 7)
-                            .strokeBorder(accent, lineWidth: 3)
-                            .padding(-7)
+                        // Focused cards lift and catch a light edge.
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.7), lineWidth: 2.5)
                     }
                 }
-                .scaleEffect(isFocused ? 1.03 * scale : (configuration.isPressed ? 0.97 : 1))
+                .scaleEffect(isFocused && !reduceMotion ? 1.08 * scale : (configuration.isPressed ? 0.97 : 1))
                 .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(.easeOut(duration: 0.15), value: isFocused)
+                .animation(Motion.spring, value: isFocused)
         }
     }
 }
 
 // MARK: - Buttons
 
+/// Primary: the one opaque control, a white capsule with night text.
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Inner(configuration: configuration)
@@ -239,27 +248,26 @@ struct PrimaryButtonStyle: ButtonStyle {
     private struct Inner: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isFocused) private var isFocused
-        @Environment(\.accent) private var accent
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             configuration.label
                 .bodyText(Metrics.pick(16, pad: 17, tv: 24), weight: 600, style: .headline)
-                .foregroundStyle(Palette.bg)
+                .foregroundStyle(Palette.night)
                 .padding(.horizontal, Metrics.pick(22, tv: 36))
                 .padding(.vertical, Metrics.pick(12, tv: 18))
-                .background(Palette.text, in: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14)))
+                .background(Palette.ink, in: Capsule())
                 .overlay {
-                    if isFocused {
-                        RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14) + 4).strokeBorder(Palette.bg, lineWidth: 4).padding(-4)
-                        RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14) + 7).strokeBorder(accent, lineWidth: 3).padding(-7)
-                    }
+                    if isFocused { Capsule().stroke(Palette.accentDefault, lineWidth: 4) }
                 }
-                .scaleEffect(isFocused ? 1.04 : (configuration.isPressed ? 0.97 : 1))
-                .animation(.easeOut(duration: 0.15), value: isFocused)
+                .scaleEffect(isFocused && !reduceMotion ? 1.08 : (configuration.isPressed ? 0.97 : 1))
+                .animation(Motion.quick, value: isFocused)
+                .animation(Motion.quick, value: configuration.isPressed)
         }
     }
 }
 
+/// Secondary: a glass capsule.
 struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Inner(configuration: configuration)
@@ -268,23 +276,21 @@ struct SecondaryButtonStyle: ButtonStyle {
     private struct Inner: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isFocused) private var isFocused
-        @Environment(\.accent) private var accent
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             configuration.label
                 .bodyText(Metrics.pick(16, pad: 17, tv: 24), weight: 500, style: .headline)
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(Palette.ink)
                 .padding(.horizontal, Metrics.pick(20, tv: 32))
                 .padding(.vertical, Metrics.pick(12, tv: 18))
-                .background(Palette.chip, in: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14)))
+                .glassSurface(shape: Capsule())
                 .overlay {
-                    if isFocused {
-                        RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14) + 4).strokeBorder(Palette.bg, lineWidth: 4).padding(-4)
-                        RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14) + 7).strokeBorder(accent, lineWidth: 3).padding(-7)
-                    }
+                    if isFocused { Capsule().stroke(Color.white.opacity(0.7), lineWidth: 3) }
                 }
-                .scaleEffect(isFocused ? 1.04 : (configuration.isPressed ? 0.97 : 1))
-                .animation(.easeOut(duration: 0.15), value: isFocused)
+                .scaleEffect(isFocused && !reduceMotion ? 1.08 : (configuration.isPressed ? 0.97 : 1))
+                .animation(Motion.quick, value: isFocused)
+                .animation(Motion.quick, value: configuration.isPressed)
         }
     }
 }
@@ -296,10 +302,12 @@ struct Chip: View {
     var body: some View {
         Text(label)
             .bodyText(Metrics.pick(14, tv: 22), weight: 600, style: .subheadline)
-            .foregroundStyle(selected ? Palette.bg : Palette.soft)
+            .foregroundStyle(selected ? Palette.night : Palette.soft)
             .padding(.horizontal, Metrics.pick(14, tv: 26))
             .frame(minHeight: Metrics.pick(34, tv: 56))
-            .background(selected ? Palette.text : Palette.chip, in: Capsule())
+            .background {
+                if selected { Capsule().fill(Palette.ink) } else { Capsule().fill(Color.clear).glassSurface(shape: Capsule(), weight: .thin) }
+            }
     }
 }
 

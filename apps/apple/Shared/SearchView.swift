@@ -34,7 +34,7 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, Metrics.pick(14, tv: 24))
                 .padding(.vertical, Metrics.pick(12, tv: 18))
-                .background(Palette.surface2, in: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18)))
+                .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
                 .frame(maxWidth: Metrics.isTV ? 900 : .infinity)
                 .padding(.horizontal, Metrics.gutter)
                 .padding(.top, Metrics.pick(8, tv: 12))

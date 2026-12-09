@@ -61,9 +61,22 @@ private struct PhoneTabs: View {
                 .tag(section)
             }
         }
-        .toolbarBackground(Palette.surface, for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
-        .toolbarColorScheme(.dark, for: .tabBar)
+        .modifier(TabBarStyle())
+    }
+}
+
+/// iOS 26 keeps the system floating Liquid Glass tab bar; earlier versions get a frosted bar.
+private struct TabBarStyle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+        } else {
+            content
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarColorScheme(.dark, for: .tabBar)
+        }
     }
 }
 
@@ -80,7 +93,7 @@ private struct SidebarShell: View {
             }
             .navigationTitle("Tachyon")
             .scrollContentBackground(.hidden)
-            .background(Palette.surface)
+            .background(Palette.night)
         } detail: {
             NavigationStack {
                 SectionContent(section: selection ?? .home)

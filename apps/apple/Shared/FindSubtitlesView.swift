@@ -96,7 +96,7 @@ struct FindSubtitlesView: View {
             }
             .padding(Metrics.pick(12, tv: 20))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.surface, in: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18)))
+            .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thick)
         }
         .buttonStyle(FocusRingStyle(radius: Metrics.pick(12, tv: 18)))
         .disabled(pending != nil)

@@ -258,7 +258,7 @@ private struct ChannelRow: View {
             Image(systemName: "play.fill").foregroundStyle(Palette.muted).accessibilityHidden(true)
         }
         .padding(Metrics.pick(8, tv: 14))
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.now.map { ", now \($0.title)" } ?? "")")
         .accessibilityHint("Watches live")
@@ -333,7 +333,7 @@ struct GuideView: View {
                             Text(row.channel.name).bodyText(Metrics.pick(12, tv: 20), weight: 500, style: .caption1).foregroundStyle(Palette.text).lineLimit(1)
                         }
                         .frame(width: labelWidth - 6, height: rowHeight)
-                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+                        .glassSurface(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), weight: .thick)
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -580,7 +580,7 @@ struct RecordingsView: View {
                                         .accessibilityLabel("Delete rule \(rule.label)")
                                 }
                                 .padding(Metrics.pick(8, tv: 14))
-                                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                                .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
                             }
                         }
                     }
@@ -676,7 +676,7 @@ private struct RecordingRow: View {
             if recording.isPlayable { Image(systemName: "play.fill").foregroundStyle(Palette.muted) }
         }
         .padding(Metrics.pick(10, tv: 16))
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(recording.title), \(recording.state.label), \(recording.channelName)")

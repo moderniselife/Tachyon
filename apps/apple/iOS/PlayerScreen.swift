@@ -71,14 +71,13 @@ struct PlayerScreen: View {
 
     private var controls: some View {
         ZStack {
-            LinearGradient(colors: [.black.opacity(0.7), .clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.45), .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
             VStack(spacing: 0) {
                 topBar
                 Spacer()
-                transport
-                Spacer()
+                transport.padding(.bottom, 8)
                 scrubber
             }
             .padding(.horizontal, 16)
@@ -86,8 +85,15 @@ struct PlayerScreen: View {
         }
     }
 
+    private var hasTrackMenus: Bool {
+        controller.versions.count > 1 || controller.audioOptions.count > 1 || controller.chapters.count > 1
+            || !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty || controller.subtitlesEnabled
+            || app.showCastButton
+    }
+
     private var topBar: some View {
         HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 4) {
             Button { app.playbackEnded() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 20, weight: .semibold))
@@ -102,7 +108,11 @@ struct PlayerScreen: View {
                 }
                 Text(factsLine).bodyText(12, style: .caption1).foregroundStyle(Palette.muted).lineLimit(1)
             }
+            .padding(.trailing, 16)
+            }
+            .glassSurface(shape: Capsule())
             Spacer(minLength: 8)
+            HStack(spacing: 0) {
             if controller.versions.count > 1 {
                 let groups = VersionPicker.groups(controller.versions)
                 Menu {
@@ -191,6 +201,11 @@ struct PlayerScreen: View {
                     .frame(width: 44, height: 44)
                     .accessibilityLabel("AirPlay")
             }
+            }
+            .opacity(hasTrackMenus ? 1 : 0)
+            .padding(.horizontal, hasTrackMenus ? 4 : 0)
+            .glassSurface(shape: Capsule())
+            .frame(width: hasTrackMenus ? nil : 0)
         }
     }
 
@@ -207,7 +222,7 @@ struct PlayerScreen: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 44) {
+        HStack(spacing: 28) {
             Button { controller.skip(by: -10); scheduleHide() } label: {
                 Image(systemName: "gobackward.10").font(.system(size: 30)).foregroundStyle(.white)
             }
@@ -216,8 +231,7 @@ struct PlayerScreen: View {
                 Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 30))
                     .foregroundStyle(.white)
-                    .frame(width: 72, height: 72)
-                    .background(Color.black.opacity(0.45), in: Circle())
+                    .frame(width: 56, height: 56)
             }
             .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
             Button { controller.skip(by: 10); scheduleHide() } label: {
@@ -225,6 +239,9 @@ struct PlayerScreen: View {
             }
             .accessibilityLabel("Forward 10 seconds")
         }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 10)
+        .glassSurface(shape: Capsule())
     }
 
     private var scrubber: some View {
@@ -275,6 +292,9 @@ struct PlayerScreen: View {
             .monospacedDigit()
             .accessibilityHidden(true)
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
     }
 
     /// Chapter starts as thin marks over the slider track (the track is inset by about the thumb radius).
@@ -304,7 +324,7 @@ struct PlayerScreen: View {
                     Label(controller.skipLabel, systemImage: controller.skipAction?.symbol ?? "forward.fill")
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .padding(.bottom, controlsVisible ? 96 : 24)
+                .padding(.bottom, controlsVisible ? 190 : 24)
                 .accessibilityLabel(controller.skipLabel)
             }
         }
@@ -332,7 +352,7 @@ struct PlayerScreen: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                .padding(.bottom, controlsVisible ? 120 : 36)
+                .padding(.bottom, controlsVisible ? 200 : 36)
                 .padding(.horizontal, 40)
         }
         .allowsHitTesting(false)
@@ -352,7 +372,7 @@ struct PlayerScreen: View {
         hideTask?.cancel()
         guard controller.isPlaying else { return }
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             if !Task.isCancelled { withAnimation { controlsVisible = false } }
         }
     }

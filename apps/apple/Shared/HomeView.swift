@@ -19,12 +19,11 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.pick(22, pad: 28, tv: 30)) {
-                #if os(iOS)
-                HomeHeader()
-                #endif
                 if let data = home.value {
                     if let hero = data.hero {
                         HeroView(hero: hero)
+                    } else {
+                        Color.clear.frame(height: Metrics.pick(60, tv: 120))
                     }
                     ForEach(data.rows) { row in
                         if !row.items.isEmpty { MediaRow(row: row) }
@@ -34,13 +33,17 @@ struct HomeView: View {
                     }
                 } else if let error = home.error {
                     ErrorBanner(message: error) { Task { await reload() } }
+                        .padding(.top, 80)
                 } else {
-                    Spinner()
+                    Spinner().padding(.top, 80)
                 }
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .background { AmbientBackdrop(art: home.value?.hero?.card.art) }
+        #if os(iOS)
+        .overlay(alignment: .top) { HomeHeader() }
+        #endif
         .task(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -59,10 +62,9 @@ struct HomeHeader: View {
 
     var body: some View {
         HStack {
-            Text("TACHYON")
-                .display(15, weight: 600)
-                .tracking(4)
-                .foregroundStyle(Palette.text)
+            Text("Tachyon")
+                .display(20, weight: 700)
+                .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
@@ -70,9 +72,9 @@ struct HomeHeader: View {
             } label: {
                 Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
                     .bodyText(16, weight: 600)
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.ink)
                     .frame(width: 44, height: 44)
-                    .background(Palette.surface2, in: Circle())
+                    .glassSurface(shape: Circle())
             }
             .accessibilityLabel("Account and settings")
         }
@@ -123,20 +125,22 @@ struct MediaRow: View {
         let card = row.style == .landscape ? AnyView(LandscapeCard(card: item)) : AnyView(PosterCard(card: item))
         if playsDirectly && item.playable {
             Button { app.play(item.id) } label: { card }
-                .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
+                .buttonStyle(FocusRingStyle(radius: row.style == .landscape ? Radius.landscape : Radius.poster))
         } else {
             NavigationLink(value: Route.title(item.destinationId)) { card }
-                .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
+                .buttonStyle(FocusRingStyle(radius: row.style == .landscape ? Radius.landscape : Radius.poster))
         }
     }
 }
 
 // MARK: - Hero
 
+/// Full-bleed billboard: backdrop edge to edge, scrim bottom-left, title, overview and actions.
 struct HeroView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.heroNamespace) private var heroNamespace
     let hero: Hero
+    @State private var added = false
 
     private var playId: String { hero.next?.id ?? hero.card.id }
     private var playLabel: String { Format.playLabel(next: hero.next, progress: hero.card.progress) }
@@ -148,98 +152,80 @@ struct HeroView: View {
         return parts.joined(separator: " \u{00B7} ")
     }
 
+    private var metaLine: String {
+        [hero.label, detailLine].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
     var body: some View {
-        #if os(tvOS)
-        tvBody
-        #else
-        phoneBody
-        #endif
-    }
-
-    // iPhone / iPad: a tall card; tapping it plays.
-    private var phoneBody: some View {
-        Button { app.play(playId) } label: {
-            ArtView(art: hero.card.art, title: "", shape: .landscape, pixelWidth: 900)
-                .frame(maxWidth: .infinity)
-                .frame(height: Metrics.pick(220, pad: 340, tv: 220))
-                .overlay {
-                    LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
+        ArtView(art: hero.card.art, title: "", shape: .backdrop, pixelWidth: Metrics.isTV ? 1920 : 1000)
+            .containerRelativeFrame(.vertical) { h, _ in h * (Metrics.isTV ? 0.78 : 0.68) }
+            .frame(maxWidth: .infinity)
+            .overlay {
+                // Bottom-left scrim so the text always reads, fading into the night canvas below.
+                ZStack {
+                    LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Palette.night.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [Palette.night.opacity(0.65), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.75, y: 0.5))
                 }
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let b = hero.card.badge { BadgePill(badge: b) }
-                        Text(hero.card.title)
-                            .display(Metrics.pick(34, pad: 48, tv: 48), weight: 700, scaled: true)
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                        HStack(spacing: 8) {
-                            Image(systemName: "play.fill").font(.system(size: 13))
-                            Text("\(playLabel) \u{00B7} \(detailLine)").lineLimit(1)
-                        }
-                        .bodyText(14, style: .footnote)
-                        .foregroundStyle(.white)
-                    }
-                    .padding(18)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-        }
-        .buttonStyle(FocusRingStyle(radius: 20))
-        .padding(.horizontal, Metrics.gutter)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(hero.card.title). \(hero.label). \(playLabel).")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    // Apple TV: art fades in from the right, title and buttons on the left, Resume focused first.
-    #if os(tvOS)
-    private var tvBody: some View {
-        ZStack(alignment: .topTrailing) {
-            ArtView(art: hero.card.art, title: "", shape: .landscape, pixelWidth: 1400)
-                .frame(width: 1100, height: 620)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.4), .init(color: .black, location: 1)], startPoint: .leading, endPoint: .trailing))
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                .opacity(0.9)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 14) {
-                    if let b = hero.card.badge { BadgePill(badge: b) }
-                    Text(hero.label).bodyText(20, style: .callout).foregroundStyle(Palette.muted)
-                    Text(hero.card.meta).bodyText(20, style: .callout).foregroundStyle(Palette.muted)
-                }
-                Text(hero.card.title)
-                    .display(96, weight: 700)
-                    .tracking(-3)
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.5)
-                if let overview = hero.overview {
-                    Text(overview)
-                        .bodyText(24)
-                        .foregroundStyle(Palette.soft)
-                        .lineLimit(3)
-                        .frame(maxWidth: 820, alignment: .leading)
-                }
-                HStack(spacing: 20) {
-                    Button { app.play(playId) } label: {
-                        Label(playLabel, systemImage: "play.fill")
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .heroDefaultFocus(heroNamespace)
-                    NavigationLink(value: Route.title(hero.card.id)) {
-                        Text("Details")
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                }
-                .padding(.top, 8)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Metrics.gutter)
-            .padding(.top, 20)
-        }
-        .frame(maxWidth: .infinity, minHeight: 560, alignment: .topLeading)
+            .overlay(alignment: .bottomLeading) { text }
+            .ignoresSafeArea(edges: .top)
+            .padding(.bottom, -Metrics.pick(48, tv: 72))
+            .accessibilityElement(children: .contain)
     }
-    #endif
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
+            if let b = hero.card.badge { BadgePill(badge: b) }
+            Text(hero.card.title)
+                .display(Metrics.pick(40, pad: 64, tv: 96), weight: 700, scaled: true)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(2)
+                .minimumScaleFactor(0.6)
+                .accessibilityAddTraits(.isHeader)
+            if !metaLine.isEmpty {
+                Text(metaLine)
+                    .bodyText(Metrics.pick(14, tv: 22), weight: 500, style: .subheadline)
+                    .foregroundStyle(Palette.ink2)
+                    .lineLimit(1)
+            }
+            if let overview = hero.overview, !overview.isEmpty {
+                Text(overview)
+                    .bodyText(Metrics.pick(15, pad: 17, tv: 24), style: .callout)
+                    .foregroundStyle(Palette.soft)
+                    .lineLimit(Metrics.isTV ? 3 : 2)
+                    .frame(maxWidth: Metrics.isTV ? 820 : 560, alignment: .leading)
+            }
+            HStack(spacing: Metrics.pick(10, tv: 20)) {
+                Button { app.play(playId) } label: {
+                    Label(playLabel, systemImage: "play.fill")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                #if os(tvOS)
+                .heroDefaultFocus(heroNamespace)
+                #endif
+                NavigationLink(value: Route.title(hero.card.id)) {
+                    Text("More info")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                Button {
+                    guard !added, let client = app.client else { return }
+                    added = true
+                    Task {
+                        do { try await client.setWatchlist(id: hero.card.id, on: true) } catch { added = false }
+                    }
+                } label: {
+                    Image(systemName: added ? "checkmark" : "plus")
+                        .font(.system(size: Metrics.pick(17, tv: 28), weight: .semibold))
+                }
+                .buttonStyle(GlassCircleButtonStyle(size: Metrics.pick(46, tv: 76)))
+                .accessibilityLabel(added ? "Added to watchlist" : "Add to watchlist")
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.bottom, Metrics.pick(48, tv: 72) + Metrics.pick(20, tv: 30))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 #if os(tvOS)

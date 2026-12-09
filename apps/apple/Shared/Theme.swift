@@ -12,29 +12,51 @@ extension Color {
     }
 }
 
+/// Design tokens ("Glass over film", see docs/design.md). Names are kept for existing call sites.
 enum Palette {
-    static let bg = Color(hex: "#07080C")
-    static let text = Color(hex: "#F2F4F8")
-    static let muted = Color(hex: "#9AA3B2")
-    static let soft = Color(hex: "#C3C9D4")
-    static let surface = Color(hex: "#10131B")
-    static let surface2 = Color(hex: "#1A1E2A")
+    static let night = Color(hex: "#05060A")
+    static let ink = Color(hex: "#F7F8FC")
+    static let ink2 = Color(hex: "#F0F3FF").opacity(0.68)
+    static let ink3 = Color(hex: "#F0F3FF").opacity(0.44)
+    static let accentDefault = Color(hex: "#8AA9FF")
+    static let live = Color(hex: "#FF453A")
+
+    static let bg = night
+    static let text = ink
+    static let muted = ink2
+    static let soft = Color(hex: "#F0F3FF").opacity(0.82)
+    static let surface = Color(hex: "#0B0D14")
+    static let surface2 = Color(hex: "#151823")
     static let chip = Color.white.opacity(0.08)
     static let hairline = Color.white.opacity(0.12)
 
+    /// Badge tint; draw it at 30 % on glass (see BadgePill).
     static func badge(_ badge: Badge) -> Color {
         switch badge {
-        case .bingeReady: return Color(hex: "#2563EB")
-        case .newEpisode: return Color(hex: "#7C3AED")
-        case .returning: return Color(hex: "#C2410C")
-        case .newSeries: return Color(hex: "#15803D")
-        case .ended, .other: return Color(hex: "#3F4656")
+        case .bingeReady: return Color(hex: "#60A5FA")
+        case .newEpisode: return Color(hex: "#A78BFA")
+        case .returning: return Color(hex: "#FBBF24")
+        case .newSeries: return Color(hex: "#4ADE80")
+        case .ended, .other: return Color(hex: "#94A3B8")
         }
     }
 }
 
+enum Radius {
+    static let poster: CGFloat = 14
+    static let landscape: CGFloat = 16
+    static let panel: CGFloat = 24
+    static let sheet: CGFloat = 32
+}
+
+enum Motion {
+    /// Spring-like ease used for everything that answers a touch or focus move.
+    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.82)
+    static let quick = Animation.spring(response: 0.25, dampingFraction: 0.85)
+}
+
 private struct AccentKey: EnvironmentKey {
-    static let defaultValue = Color(hex: "#7C9CFF")
+    static let defaultValue = Palette.accentDefault
 }
 
 extension EnvironmentValues {
@@ -76,13 +98,13 @@ enum Metrics {
     static var landscapeWidth: CGFloat { pick(200, pad: 270, tv: 324) }
     static var landscapeHeight: CGFloat { landscapeWidth * 9 / 16 }
     static var rowSpacing: CGFloat { pick(12, pad: 16, tv: 24) }
-    static var cardRadius: CGFloat { pick(10, pad: 12, tv: 14) }
+    static var cardRadius: CGFloat { Radius.poster }
 }
 
 // MARK: - Fonts
 
 enum TFamily: String {
-    case display = "Space Grotesk"
+    case display = "Instrument Sans"
     case body = "Inter"
 }
 
@@ -123,12 +145,13 @@ private struct TFontModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         _ = dynamicType // re-evaluate when Dynamic Type changes
-        return content.font(tachyonFont(family, size: size, weight: weight, style: style, scaled: scaled))
+        let tracking: CGFloat = family == .display ? -size * (size >= 40 ? 0.03 : 0.02) : 0
+        return content.font(tachyonFont(family, size: size, weight: weight, style: style, scaled: scaled)).tracking(tracking)
     }
 }
 
 extension View {
-    /// Space Grotesk headings (fixed size scale, but they follow Dynamic Type on iOS when `scaled`).
+    /// Instrument Sans headings (fixed size scale, but they follow Dynamic Type on iOS when `scaled`).
     func display(_ size: CGFloat, weight: CGFloat = 600, scaled: Bool = false) -> some View {
         modifier(TFontModifier(family: .display, size: size, weight: weight, style: .title2, scaled: scaled))
     }

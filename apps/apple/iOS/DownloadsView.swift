@@ -67,7 +67,7 @@ struct DownloadsView: View {
                 .buttonStyle(SecondaryButtonStyle())
         }
         .padding(12)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
         .accessibilityElement(children: .combine)
     }
 
@@ -138,7 +138,7 @@ struct DownloadsView: View {
             .accessibilityLabel("More for \(item.title)")
         }
         .padding(8)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
     }
 
     private func statusLine(_ item: OfflineItem) -> String {

@@ -9,73 +9,80 @@ struct MainShell: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TopBar(selection: $selection)
-                SectionContent(section: selection)
-                    .id(selection)
-            }
-            .focusScope(heroNamespace)
-            .environment(\.heroNamespace, heroNamespace)
-            .tachyonDestinations()
+            SectionContent(section: selection)
+                .id(selection)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    TopBar(selection: $selection)
+                }
+                .background(Palette.night.ignoresSafeArea())
+                .focusScope(heroNamespace)
+                .environment(\.heroNamespace, heroNamespace)
+                .tachyonDestinations()
         }
     }
 }
 
+/// Floating glass capsule: brand, sections with a sliding glass highlight, clock and profile.
 private struct TopBar: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.accent) private var accent
     @Binding var selection: AppSection
+    @Namespace private var highlight
 
     var body: some View {
-        HStack(spacing: 40) {
+        HStack(spacing: 28) {
             Wordmark()
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(app.visibleSections) { section in
-                    Button { selection = section } label: {
-                        Group {
-                            if section == .search {
-                                Image(systemName: "magnifyingglass").font(.system(size: 26, weight: .medium))
-                            } else {
-                                Text(section.title)
+                HStack(spacing: 8) {
+                    ForEach(app.visibleSections) { section in
+                        Button { withAnimation(Motion.spring) { selection = section } } label: {
+                            Group {
+                                if section == .search {
+                                    Image(systemName: "magnifyingglass").font(.system(size: 24, weight: .medium))
+                                } else {
+                                    Text(section.title)
+                                }
+                            }
+                            .bodyText(22, weight: 500, style: .headline)
+                            .foregroundStyle(selection == section ? Palette.ink : Palette.ink2)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 10)
+                            .background {
+                                if selection == section {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.16))
+                                        .matchedGeometryEffect(id: "navHighlight", in: highlight)
+                                }
                             }
                         }
-                        .bodyText(22, weight: 500, style: .headline)
-                        .foregroundStyle(selection == section ? Palette.text : Palette.muted)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .overlay(alignment: .bottom) {
-                            if selection == section {
-                                Rectangle().fill(accent).frame(height: 3).padding(.horizontal, 18)
-                            }
-                        }
+                        .buttonStyle(FocusRingStyle(radius: 30))
+                        .accessibilityLabel(section.title)
+                        .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])
                     }
-                    .buttonStyle(FocusRingStyle(radius: 12))
-                    .accessibilityLabel(section.title)
-                    .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])
                 }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 14)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 14)
             }
             .scrollClipDisabled()
             Spacer(minLength: 0)
             Text(Date.now, style: .time)
                 .bodyText(22)
-                .foregroundStyle(Palette.muted)
+                .foregroundStyle(Palette.ink2)
                 .accessibilityHidden(true)
             Button { app.switchProfile() } label: {
                 Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
                     .bodyText(22, weight: 600)
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.ink)
                     .frame(width: 56, height: 56)
-                    .background(Palette.surface2, in: Circle())
-                    .overlay(Circle().strokeBorder(Palette.hairline, lineWidth: 1))
+                    .background(Color.white.opacity(0.12), in: Circle())
             }
             .buttonStyle(FocusRingStyle(radius: 28))
             .accessibilityLabel("Switch profile, currently \(app.profile?.name ?? "none")")
         }
+        .padding(.horizontal, 36)
+        .padding(.vertical, 8)
+        .glassSurface(shape: Capsule())
         .padding(.horizontal, Metrics.gutter)
-        .frame(height: 112)
+        .padding(.top, 24)
+        .padding(.bottom, 12)
     }
 }

@@ -7,11 +7,10 @@ struct NextUpView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.85).ignoresSafeArea()
+            Color.black.opacity(0.7).ignoresSafeArea()
             VStack(spacing: Metrics.pick(18, tv: 32)) {
                 Text("Up next")
                     .bodyText(Metrics.pick(13, tv: 20), weight: 600, style: .footnote)
-                    .tracking(1.5)
                     .foregroundStyle(Palette.muted)
                 if let n = controller.next {
                     ArtView(art: n.art, title: n.title, shape: .landscape, titleSize: Metrics.pick(18, tv: 30), pixelWidth: 720)

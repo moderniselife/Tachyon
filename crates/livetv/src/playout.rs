@@ -1236,10 +1236,11 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                         let mode = if run.uniform || !d.cfg.allow_copy { VideoMode::Encode } else { decide_video(&probe, &run.fmt) };
                         ItemKind::Programme { airing, media, probe, mode, seek_ms }
                     }
-                    Err(e) if airing.remote.is_some() => {
-                        // a friend's server that can't give us this programme won't for the rest
-                        // of its slot either: "not available" until it ends, asked once
-                        tracing::warn!(channel = run.ch.vchannel, "cannot play the friend's-server programme: {e}");
+                    Err(e) if airing.remote.is_some() || gone(&e.to_string()) => {
+                        // a friend's server that can't give us this programme, or a file that is no
+                        // longer there, won't play for the rest of its slot either: "not available"
+                        // until it ends, asked once
+                        tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "cannot play this programme: {e}");
                         consumed.insert(airing.starts_at);
                         unavailable_until = Some(airing.ends_at);
                         cover = None;
@@ -1332,6 +1333,11 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
         }
     }
     tracing::info!(channel = run.ch.vchannel, "playout run ended");
+}
+
+/// An error that says the file itself is gone (its source answered 404 or 410).
+fn gone(e: &str) -> bool {
+    e.contains("404 Not Found") || e.contains("410 Gone") || e.contains("not found: ")
 }
 
 #[cfg(test)]

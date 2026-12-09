@@ -22,13 +22,16 @@ export function Hero({ hero }: { hero: HeroT }) {
   const playLabel = next ? `${next.positionMs ? 'Resume' : 'Play'} ${next.code}` : 'Play';
   // Phones get the poster (portrait), everything else the backdrop (landscape).
   const portrait = mode === 'mobile' && !!hero.art.poster;
-  const image = mediaUrl(portrait ? hero.art.poster : hero.art.backdrop ?? hero.art.poster, portrait ? 900 : 1920);
+  // No wide art: blur the poster into a wash and stand the poster itself on the right.
+  const posterOnly = !portrait && !hero.art.backdrop && !!hero.art.poster;
+  const image = mediaUrl(portrait || posterOnly ? hero.art.poster : hero.art.backdrop ?? hero.art.poster, portrait || posterOnly ? 900 : 1920);
   useAmbient(hero.art.backdrop ?? hero.art.poster, hero.art.bg);
   const showSpeed = !!next?.ready && status?.medianStartMs != null && status.medianStartMs >= 1000;
   return (
-    <section className={`billboard ${portrait ? 'is-portrait' : ''}`} aria-label="Featured" style={{ '--hero-bg': hero.art.bg } as React.CSSProperties}>
+    <section className={`billboard ${portrait ? 'is-portrait' : ''} ${posterOnly ? 'is-poster-only' : ''}`} aria-label="Featured" style={{ '--hero-bg': hero.art.bg } as React.CSSProperties}>
       <div className="bb-art" aria-hidden="true">
         {image && <img src={image} alt="" className={imgOk ? 'is-loaded' : ''} onLoad={() => setImgOk(true)} />}
+        {posterOnly && image && <img src={image} alt="" className={`bb-poster ${imgOk ? 'is-loaded' : ''}`} />}
       </div>
       <div className="bb-body">
         <div className="bb-kicker">

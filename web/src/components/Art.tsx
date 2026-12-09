@@ -18,7 +18,10 @@ interface Props {
 
 /** Paints art.bg immediately, fades the image in over it, and falls back to the coloured stand-in. */
 export function Art({ art, variant, title, showTitle = true, className = '', titleClassName = '', width, children, style }: Props) {
-  const src = mediaUrl(art[variant] ?? (variant === 'thumb' ? art.backdrop : null), width);
+  const own = art[variant] ?? (variant === 'thumb' ? art.backdrop : null);
+  // A wide card with no wide art crops the poster rather than showing an empty tile.
+  const fill = !own && variant !== 'poster' ? art.poster : null;
+  const src = mediaUrl(own ?? fill, width);
   const [state, setState] = useState<{ src: string | null; status: 'loading' | 'ok' | 'error' }>({ src, status: 'loading' });
   // Reset when the source changes (cards are reused across pages).
   const status = state.src === src ? state.status : 'loading';
@@ -32,7 +35,7 @@ export function Art({ art, variant, title, showTitle = true, className = '', tit
           alt=""
           loading="lazy"
           decoding="async"
-          className={status === 'ok' ? 'is-loaded' : ''}
+          className={`${status === 'ok' ? 'is-loaded' : ''}${fill ? ' is-fill' : ''}`}
           onLoad={() => setState({ src, status: 'ok' })}
           onError={() => setState({ src, status: 'error' })}
         />

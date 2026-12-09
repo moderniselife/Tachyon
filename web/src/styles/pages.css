@@ -15,6 +15,10 @@
   -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%); mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
 }
 .bb-art img.is-loaded { opacity: 1; transform: none; }
+.billboard.is-poster-only .bb-art img:not(.bb-poster) { filter: blur(56px) saturate(150%); transform: scale(1.2); }
+.billboard.is-poster-only .bb-art img.is-loaded:not(.bb-poster) { opacity: 0.6; transform: scale(1.2); }
+.bb-art img.bb-poster { position: absolute; z-index: 1; left: auto; right: max(var(--gutter), 8%); top: 50%; width: auto; height: 62%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--r-poster, 14px); transform: translateY(-46%); -webkit-mask-image: none; mask-image: none; box-shadow: 0 40px 80px -30px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.bb-art img.bb-poster.is-loaded { transform: translateY(-50%); }
 /* A soft scrim behind the words, from the lower left. */
 .bb-art::after { content: ''; position: absolute; inset: 0; background: radial-gradient(90% 70% at 0% 100%, rgba(5, 6, 10, 0.86), transparent 70%), linear-gradient(90deg, rgba(5, 6, 10, 0.55), transparent 55%); }
 .bb-body { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 16px; max-width: 640px; }

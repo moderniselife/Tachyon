@@ -97,3 +97,4 @@
 [data-mode='tv'] .card-sub { font-size: 1.7rem; line-height: 2.4rem; margin-top: -0.6rem; }
 [data-mode='tv'] .card-sk-name { height: 2.8rem; }
 [data-mode='tv'] .card-sk-sub { height: 2.4rem; }
+.art img.is-fill { object-position: center 22%; }

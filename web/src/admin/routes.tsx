@@ -15,6 +15,7 @@ const Logs = lazy(() => import('./pages/Logs'));
 const Settings = lazy(() => import('./pages/Settings'));
 const AI = lazy(() => import('./pages/AI'));
 const Review = lazy(() => import('./pages/Review'));
+const Languages = lazy(() => import('./pages/Languages'));
 const Duplicates = lazy(() => import('./pages/Duplicates'));
 const Requests = lazy(() => import('./pages/Requests'));
 const Trakt = lazy(() => import('./pages/Trakt'));
@@ -40,6 +41,7 @@ export default function AdminRoutes() {
         <Route path="settings" element={<Settings />} />
         <Route path="ai" element={<AI />} />
         <Route path="review" element={<Review />} />
+        <Route path="languages" element={<Languages />} />
         <Route path="duplicates" element={<Duplicates />} />
         <Route path="requests" element={<Requests />} />
         <Route path="trakt" element={<Trakt />} />

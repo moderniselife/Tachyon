@@ -216,6 +216,83 @@ pub fn score(r: &Release, q: &Quality) -> i64 {
 
 /// The best fitting release, with how many were ruled out and the most common reason.
 pub fn pick<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String]) -> (Option<&'a Release>, Option<String>) {
+    pick_with(rs, want, q, skip, None)
+}
+
+/// What a language-aware search needs: the audio languages wanted (ISO 639-1) and the title's
+/// original language, whose audio is also fine.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LangPref {
+    pub preferred: Vec<String>,
+    pub original: Option<String>,
+}
+
+/// How a release name's language tags sit with the preferred languages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LangFit {
+    /// Tagged with a preferred language (ENGLISH, ENG, EN).
+    Preferred,
+    /// MULTi or dual audio.
+    Multi,
+    /// No language tag at all (usually the original audio).
+    Neutral,
+    Reject(&'static str),
+}
+
+/// Language tags in release names, as ISO 639-1.
+const LANG_TAGS: &[(&str, &str)] = &[
+    ("english", "en"), ("eng", "en"), ("en", "en"),
+    ("german", "de"), ("deutsch", "de"), ("ger", "de"),
+    ("french", "fr"), ("truefrench", "fr"), ("vff", "fr"), ("vfq", "fr"), ("vfi", "fr"), ("vf2", "fr"),
+    ("italian", "it"), ("ita", "it"),
+    ("spanish", "es"), ("castellano", "es"), ("latino", "es"), ("esp", "es"),
+    ("portuguese", "pt"), ("dublado", "pt"),
+    ("russian", "ru"), ("rus", "ru"),
+    ("hindi", "hi"), ("polish", "pl"), ("lektor", "pl"), ("dutch", "nl"), ("swedish", "sv"), ("turkish", "tr"),
+    ("japanese", "ja"), ("korean", "ko"), ("chinese", "zh"), ("thai", "th"), ("czech", "cs"), ("hungarian", "hu"),
+];
+
+/// Judges the words after the title in a release name. A name tagged only with languages that
+/// are neither preferred nor the original one is rejected; MULTi and dual audio pass; an
+/// untagged name is neutral. A bare DUBBED (no language named) is rejected unless an English tag
+/// comes with it.
+pub fn lang_fit(after: &[String], pref: &LangPref) -> LangFit {
+    let tags: Vec<&str> = after.iter().filter_map(|w| LANG_TAGS.iter().find(|(t, _)| t == w).map(|(_, c)| *c)).collect();
+    let wanted = tags.iter().any(|c| pref.preferred.iter().any(|p| p == c));
+    let multi = after.iter().any(|w| w == "multi" || w == "dual" || w == "multilang");
+    if wanted {
+        return LangFit::Preferred;
+    }
+    if multi {
+        return LangFit::Multi;
+    }
+    if let Some(c) = tags.iter().find(|c| pref.original.as_deref() != Some(**c)) {
+        return LangFit::Reject(match *c {
+            "de" => "only German audio",
+            "fr" => "only French audio",
+            "it" => "only Italian audio",
+            "es" => "only Spanish audio",
+            "pt" => "only Portuguese audio",
+            "ru" => "only Russian audio",
+            _ => "only another language's audio",
+        });
+    }
+    if after.iter().any(|w| w == "dubbed" || w == "dub") && pref.original.as_deref().is_none_or(|o| !tags.contains(&o)) {
+        return LangFit::Reject("dubbed into an unknown language");
+    }
+    LangFit::Neutral
+}
+
+fn title_len(w: &[String], want: &Want) -> usize {
+    let (title, alt) = match want {
+        Want::Movie { title, alt, .. } | Want::Season { title, alt, .. } | Want::Episode { title, alt, .. } => (title, alt),
+    };
+    std::iter::once(title).chain(alt.iter()).find_map(|t| starts_with_title(w, t)).unwrap_or(0)
+}
+
+/// `pick`, and with `lang` set also rules out releases in the wrong language and prefers ones
+/// that say they have the right one.
+pub fn pick_with<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String], lang: Option<&LangPref>) -> (Option<&'a Release>, Option<String>) {
     let mut reasons: std::collections::HashMap<&'static str, usize> = Default::default();
     let mut best: Option<(&Release, i64)> = None;
     for r in rs {
@@ -227,7 +304,19 @@ pub fn pick<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String]) ->
             *reasons.entry(why).or_default() += 1;
             continue;
         }
-        let sc = score(r, q);
+        let mut sc = score(r, q);
+        if let Some(l) = lang {
+            let w = words(&r.title);
+            match lang_fit(&w[title_len(&w, want).min(w.len())..], l) {
+                LangFit::Reject(why) => {
+                    *reasons.entry(why).or_default() += 1;
+                    continue;
+                }
+                LangFit::Preferred => sc += 300,
+                LangFit::Multi => sc += 100,
+                LangFit::Neutral => {}
+            }
+        }
         if best.is_none_or(|(_, b)| sc > b) {
             best = Some((r, sc));
         }
@@ -351,5 +440,45 @@ mod tests {
         assert_eq!(query(&movie("Spider-Man: No Way Home", 2021)), "spider man no way home 2021");
         assert_eq!(query(&Want::Season { title: "Grey's Anatomy".into(), alt: vec![], season: 3 }), "greys anatomy S03");
         assert_eq!(query(&Want::Episode { title: "Severance".into(), alt: vec![], season: 2, episode: 10 }), "severance S02E10");
+    }
+
+    #[test]
+    fn language_filter() {
+        let q = Quality::default();
+        let pref = LangPref { preferred: vec!["en".into()], original: Some("en".into()) };
+        let w = movie("Dune", 2021);
+        let fit = |n: &str| {
+            let ws = words(n);
+            lang_fit(&ws[title_len(&ws, &w)..], &pref)
+        };
+        assert_eq!(fit("Dune 2021 1080p WEB ENGLISH"), LangFit::Preferred);
+        assert_eq!(fit("Dune.2021.1080p.WEB.EN.x264"), LangFit::Preferred);
+        assert_eq!(fit("Dune 2021 MULTi 1080p"), LangFit::Multi);
+        assert_eq!(fit("Dune 2021 1080p Dual Audio"), LangFit::Multi);
+        assert_eq!(fit("Dune 2021 1080p BluRay"), LangFit::Neutral);
+        assert_eq!(fit("Dune 2021 GERMAN 1080p"), LangFit::Reject("only German audio"));
+        assert_eq!(fit("Dune 2021 TRUEFRENCH 1080p"), LangFit::Reject("only French audio"));
+        assert_eq!(fit("Dune 2021 VFF 1080p"), LangFit::Reject("only French audio"));
+        assert_eq!(fit("Dune 2021 iTALiAN 1080p"), LangFit::Reject("only Italian audio"));
+        assert_eq!(fit("Dune 2021 SPANiSH 1080p"), LangFit::Reject("only Spanish audio"));
+        assert_eq!(fit("Dune 2021 LATiNO 1080p"), LangFit::Reject("only Spanish audio"));
+        assert_eq!(fit("Dune 2021 DUBBED 1080p"), LangFit::Reject("dubbed into an unknown language"));
+        assert_eq!(fit("Dune 2021 GERMAN ENGLISH 1080p"), LangFit::Preferred, "an English tag rescues it");
+        // The title's own words aren't tags: "The German Doctor" is a title.
+        let gw = movie("The German Doctor", 2013);
+        let ws = words("The German Doctor 2013 1080p");
+        assert_eq!(lang_fit(&ws[title_len(&ws, &gw)..], &pref), LangFit::Neutral);
+        // The original language is fine for a foreign-language title; a German dub of it is not.
+        let kr = LangPref { preferred: vec!["en".into()], original: Some("ko".into()) };
+        assert_eq!(lang_fit(&words("KOREAN 1080p"), &kr), LangFit::Neutral);
+        assert_eq!(lang_fit(&words("GERMAN 1080p"), &kr), LangFit::Reject("only German audio"));
+        // pick prefers the explicit English release and refuses the German one.
+        let rs = vec![r("Dune 2021 GERMAN 1080p WEB", 9.0, 900), r("Dune 2021 1080p WEB", 9.0, 100), r("Dune 2021 1080p WEB ENGLISH", 9.0, 20)];
+        assert_eq!(pick_with(&rs, &w, &q, &[], Some(&pref)).0.unwrap().title, "Dune 2021 1080p WEB ENGLISH");
+        let only = [r("Dune 2021 GERMAN 1080p WEB", 9.0, 900)];
+        let (none, why) = pick_with(&only, &w, &q, &[], Some(&pref));
+        assert!(none.is_none());
+        assert_eq!(why.as_deref(), Some("1 result found, none fit (1 only German audio)"));
+        assert!(pick_with(&only, &w, &q, &[], None).0.is_some(), "without a language preference nothing changes");
     }
 }

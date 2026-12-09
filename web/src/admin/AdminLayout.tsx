@@ -21,6 +21,7 @@ const NAV = [
   { to: '/admin/logs', label: 'Logs', icon: <ITerminal /> },
   { to: '/admin/ai', label: 'AI', icon: <ISliders /> },
   { to: '/admin/review', label: 'Review', icon: <IChart /> },
+  { to: '/admin/languages', label: 'Languages', icon: <ISliders /> },
   { to: '/admin/duplicates', label: 'Duplicates', icon: <ILibrary /> },
   { to: '/admin/requests', label: 'Requests', icon: <IUsers /> },
   { to: '/admin/trakt', label: 'Trakt', icon: <IChart /> },

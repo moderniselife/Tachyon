@@ -138,7 +138,8 @@ impl Catalog {
                      probed_at = CASE WHEN u.reprobe THEN NULL ELSE f.probed_at END
                  FROM UNNEST($2::bigint[], $3::bigint[], $4::text[], $5::timestamptz[], $6::jsonb[], $7::bigint[], $8::bool[])
                       AS u(id, size, etag, mtime, release, title_id, reprobe)
-                 WHERE f.source_id = $1 AND f.id = u.id",
+                 -- a copy replaced for its language stays hidden, whatever a rescan finds
+                 WHERE f.source_id = $1 AND f.id = u.id AND NOT f.suppressed",
             )
             .bind(source)
             .bind(&u_id)

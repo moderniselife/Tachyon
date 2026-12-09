@@ -25,6 +25,7 @@ import { defaultVersion, editionName, groupByEdition, versionText } from '../lib
 const PAGE = 100;
 
 // Admin-only editing: its code is only fetched for admins.
+const LanguageNotice = lazy(() => import('../admin/LanguageNotice'));
 const TitleTools = lazy(() => import('../admin/edit/TitleTools'));
 const SplitVersion = lazy(() => import('../admin/edit/TitleTools').then((m) => ({ default: m.SplitVersion })));
 
@@ -319,6 +320,12 @@ export default function Title() {
             </Suspense>
           )}
         </div>
+
+        {isAdmin && (t.kind === 'movie' || t.kind === 'show') && (
+          <Suspense fallback={null}>
+            <LanguageNotice id={id} kind={t.kind} />
+          </Suspense>
+        )}
 
         {t.kind === 'show' && missing && <MissingSummary report={missing} />}
 

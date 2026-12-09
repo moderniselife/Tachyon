@@ -30,6 +30,7 @@ mod opensubs;
 mod people;
 mod queries;
 mod missing;
+pub mod languages;
 pub mod parental;
 pub use queries::probed_to_info;
 mod sysinfo;

@@ -1277,6 +1277,7 @@ async fn main() -> anyhow::Result<()> {
                     });
                 }
                 tachyon_api::requests::spawn_worker(catalog.pool().clone(), api_enricher.clone().map(std::sync::Arc::new));
+                tachyon_api::languages::spawn_worker(catalog.pool().clone());
                 if let Some(e) = api_enricher.clone() {
                     ai_match::spawn(ai.clone(), e, catalog.pool().clone(), admin_tasks.clone());
                 }

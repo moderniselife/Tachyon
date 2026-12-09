@@ -149,11 +149,12 @@ impl Catalog {
                  ON CONFLICT (source_id, path) DO UPDATE SET
                      size = EXCLUDED.size, etag = EXCLUDED.etag, mtime = EXCLUDED.mtime,
                      release = EXCLUDED.release, state = 'available', probed_at = NULL
-                 WHERE f.state <> 'available'
+                 WHERE NOT f.suppressed
+                   AND (f.state <> 'available'
                     OR f.size IS DISTINCT FROM EXCLUDED.size
                     OR f.etag IS DISTINCT FROM EXCLUDED.etag
                     OR f.mtime IS DISTINCT FROM EXCLUDED.mtime
-                    OR f.release IS DISTINCT FROM EXCLUDED.release
+                    OR f.release IS DISTINCT FROM EXCLUDED.release)
                  RETURNING f.id
              )
              SELECT id FROM up

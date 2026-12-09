@@ -49,6 +49,13 @@ async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
     Ok(v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
 }
 
+/// The native indexer, download client and quality settings, when native fulfilment is set up
+/// (used to replace wrong-language copies, see `languages`).
+pub(crate) async fn native_backend(pool: &PgPool) -> Result<Option<(crate::fulfil::Indexer, crate::fulfil::Client, crate::releases::Quality)>, ApiError> {
+    let s = settings(pool).await?;
+    Ok((s.native() && s.enabled && s.indexer.ready() && s.client.ready()).then_some((s.indexer, s.client, s.quality)))
+}
+
 fn public(s: &Settings) -> Value {
     json!({
         "enabled": s.enabled, "mode": if s.native() { "native" } else { "seerr" }, "url": s.url, "hasKey": !s.api_key.is_empty(),

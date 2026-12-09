@@ -185,6 +185,8 @@ struct RunState {
     remote: Option<String>,
     first: usize,
     failures: u32,
+    /// The local ffmpeg is stopped (SIGSTOP) because it got far ahead of the player.
+    paused: bool,
 }
 
 /// What ffmpeg reads for a session now: the original file until a failover switches it.
@@ -529,7 +531,7 @@ impl PlaybackService {
             last_segment: AtomicUsize::new(0),
             want_gen: std::sync::atomic::AtomicU64::new(0),
             starts: std::sync::atomic::AtomicU64::new(0),
-            run: AsyncMutex::new(RunState { child: None, remote: None, first: 0, failures: 0 }),
+            run: AsyncMutex::new(RunState { child: None, remote: None, first: 0, failures: 0, paused: false }),
             init: OnceCell::new(),
             tracks: OnceCell::new(),
             stopped: AtomicBool::new(false),
@@ -576,9 +578,19 @@ impl PlaybackService {
                 if s.idle() > Duration::from_secs(self.cfg.idle_secs) {
                     tracing::info!(session = %s.id, "client stopped fetching: stopping ffmpeg");
                     self.kill_run(&mut run).await;
-                } else if ahead > self.cfg.ahead_segments {
-                    tracing::debug!(session = %s.id, ahead, "ffmpeg is far ahead: pausing it");
-                    self.kill_run(&mut run).await;
+                } else if ahead > self.cfg.ahead_segments && !run.paused {
+                    // Pause, don't kill: a new ffmpeg has to open and seek the input again,
+                    // which on a slow source costs ten seconds or more each time. A paused one
+                    // carries on from where it was when the player catches up.
+                    if run.remote.is_none() && signal(&run, libc::SIGSTOP) {
+                        tracing::debug!(session = %s.id, ahead, "ffmpeg is far ahead: pausing it");
+                        run.paused = true;
+                    } else {
+                        tracing::debug!(session = %s.id, ahead, "ffmpeg is far ahead: stopping it");
+                        self.kill_run(&mut run).await;
+                    }
+                } else if run.paused && ahead <= self.cfg.ahead_segments / 2 {
+                    resume(&mut run);
                 }
             }
             drop(run);
@@ -659,6 +671,9 @@ impl PlaybackService {
     /// Makes sure an ffmpeg run (local, or a job on a worker) is producing segment `n`.
     async fn ensure_run(&self, s: &Arc<Session>, n: usize) -> Result<(), FetchError> {
         let mut run = s.run.lock().await;
+        if run.paused {
+            resume(&mut run);
+        }
         let mut exited_ok = false;
         // Why the run ended badly, when it did: the input may be what died
         let mut died: Option<String> = None;
@@ -1115,7 +1130,23 @@ impl PlaybackService {
     }
 }
 
+/// Sends `sig` to the local ffmpeg. False when there is none (or it's gone).
+fn signal(run: &RunState, sig: libc::c_int) -> bool {
+    let Some(pid) = run.child.as_ref().and_then(|c| c.id()) else { return false };
+    // SAFETY: kill(2) on our own child's pid; it can't touch memory.
+    unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
+}
+
+/// Lets a paused ffmpeg carry on.
+fn resume(run: &mut RunState) {
+    if run.paused {
+        signal(run, libc::SIGCONT);
+        run.paused = false;
+    }
+}
+
 async fn kill(run: &mut RunState) {
+    run.paused = false;
     if let Some(mut c) = run.child.take() {
         let _ = c.start_kill();
         let _ = c.wait().await;

@@ -2982,6 +2982,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

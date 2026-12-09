@@ -239,6 +239,7 @@ function PlayerInner({ id }: { id: string }) {
   const [buffered, setBuffered] = useState(0);
   const [paused, setPaused] = useState(true);
   const [waiting, setWaiting] = useState(true);
+  const lastTime = useRef(-1);
   const [ended, setEnded] = useState(false);
   const [muted, setMuted] = useState(false);
   const [startedIn, setStartedIn] = useState<number | null>(null);
@@ -930,7 +931,16 @@ function PlayerInner({ id }: { id: string }) {
             if (!jsHls.current && session.startMs > 0 && (!isFinite(v.duration) || session.startMs < v.duration * 1000 - 5000)) v.currentTime = session.startMs / 1000;
           }}
           onDurationChange={(e) => isFinite(e.currentTarget.duration) && setDur(e.currentTarget.duration * 1000)}
-          onTimeUpdate={(e) => { if (castingRef.current) return; setPos(e.currentTarget.currentTime * 1000); syncBuffered(); }}
+          onTimeUpdate={(e) => {
+            if (castingRef.current) return;
+            const t = e.currentTarget.currentTime;
+            // The clock moving means it's playing: after a stall Chrome doesn't always send
+            // 'playing' or 'canplay' again, which left the buffering spinner up for good.
+            if (!e.currentTarget.paused && t !== lastTime.current) setWaiting(false);
+            lastTime.current = t;
+            setPos(t * 1000);
+            syncBuffered();
+          }}
           onProgress={syncBuffered}
           onPlay={() => !castingRef.current && setPaused(false)}
           onPlaying={(e) => {

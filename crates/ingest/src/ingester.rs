@@ -293,15 +293,30 @@ impl Ingester {
                 if !extras.is_empty() {
                     self.catalog.mark_files_missing_batch(source_id, &extras).await?;
                 }
-                let part = match self.process_chunk(&mut st, source_id, &kept).await {
-                    Ok(s) => s,
-                    Err(IngestError::Catalog(tachyon_catalog::Error::Db(e))) => {
-                        // most likely a cached title id that no longer exists: start clean once
-                        tracing::warn!(error = %e, "chunk failed; clearing title cache and retrying");
-                        st.clear_titles();
-                        self.process_chunk(&mut st, source_id, &kept).await?
+                let mut attempt = 0u32;
+                let part = loop {
+                    match self.process_chunk(&mut st, source_id, &kept).await {
+                        Ok(s) => break s,
+                        Err(IngestError::Catalog(tachyon_catalog::Error::Db(e))) if attempt < 5 => {
+                            attempt += 1;
+                            // Two ingesters writing the same titles at once can deadlock; Postgres
+                            // cancels one, which simply goes again after a short, uneven pause.
+                            // Anything else is most likely a cached title id that no longer
+                            // exists, so the cache starts clean.
+                            if tachyon_catalog::is_contention(&e) {
+                                tracing::debug!(error = %e, attempt, "chunk hit a lock conflict; retrying");
+                                let jitter = u64::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0)) % 40;
+                                tokio::time::sleep(std::time::Duration::from_millis(20 * u64::from(attempt) + jitter)).await;
+                            } else {
+                                tracing::warn!(error = %e, "chunk failed; clearing title cache and retrying");
+                                st.clear_titles();
+                                if attempt > 1 {
+                                    return Err(IngestError::Catalog(tachyon_catalog::Error::Db(e)));
+                                }
+                            }
+                        }
+                        Err(e) => return Err(e),
                     }
-                    Err(e) => return Err(e),
                 };
                 stats += part;
             }

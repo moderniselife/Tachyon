@@ -15,6 +15,16 @@ struct PlayerScreen: View {
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
     @State private var showFind = false
+    /// True when a ready-made controller is injected (UI snapshots); skips contacting the server.
+    private let isPreview: Bool
+
+    init(titleId: String, queue: QueueCursor? = nil, fileId: String? = nil, preview: PlaybackController? = nil) {
+        self.titleId = titleId
+        self.queue = queue
+        self.fileId = fileId
+        self.isPreview = preview != nil
+        _controller = State(initialValue: preview ?? PlaybackController())
+    }
 
     var body: some View {
         ZStack {
@@ -50,7 +60,7 @@ struct PlayerScreen: View {
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
+        .task { if !isPreview { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }

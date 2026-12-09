@@ -190,4 +190,40 @@ jobs:
           xcodebuild test \
             -scheme "$APPLE_SCHEME" \
             -destination "id=$UDID" \
+            -skip-testing:TachyonSnapshotTests \
             CODE_SIGNING_ALLOWED=NO
+      - name: UI snapshots (iPhone and Apple TV simulators)
+        continue-on-error: true
+        env:
+          SNAPSHOT_DIR: ${{ runner.temp }}/apple-snapshots
+          TEST_RUNNER_SNAPSHOT_DIR: ${{ runner.temp }}/apple-snapshots
+        run: |
+          mkdir -p "$SNAPSHOT_DIR"
+          pick() {
+            xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          ids = [d['udid'] for rt, ds in sorted(devices.items()) if '$1' in rt for d in ds if '$2' in d['name']]
+          print(ids[-1] if ids else '')
+          "
+          }
+          PHONE=$(pick iOS 'iPhone 16 Pro')
+          [ -z "$PHONE" ] && PHONE=$(pick iOS iPhone)
+          TV=$(pick tvOS 'Apple TV')
+          if [ -n "$PHONE" ]; then
+            xcodebuild test -scheme "$APPLE_SCHEME" -destination "id=$PHONE" \
+              -only-testing:TachyonSnapshotTests CODE_SIGNING_ALLOWED=NO || true
+          fi
+          if [ -n "$TV" ]; then
+            xcodebuild test -scheme "$APPLE_TV_SCHEME" -destination "id=$TV" \
+              -only-testing:TachyonTVSnapshotTests CODE_SIGNING_ALLOWED=NO || true
+          fi
+          ls -l "$SNAPSHOT_DIR"
+      - name: Upload UI snapshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple-snapshots
+          path: ${{ runner.temp }}/apple-snapshots
+          if-no-files-found: warn

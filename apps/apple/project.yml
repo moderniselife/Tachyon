@@ -87,16 +87,50 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.kit.tests
+  TachyonSnapshotTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/UISnapshots
+        excludes:
+          - tvOSSnapshotTests.swift
+    dependencies:
+      - target: Tachyon
+      - package: TachyonKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.snapshot.tests
+  TachyonTVSnapshotTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources:
+      - path: Tests/UISnapshots
+        excludes:
+          - iOSSnapshotTests.swift
+    dependencies:
+      - target: TachyonTV
+      - package: TachyonKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.tachyon.tv.snapshot.tests
 schemes:
   Tachyon:
     build:
       targets:
         Tachyon: all
         TachyonKitTests: [test]
+        TachyonSnapshotTests: [test]
     test:
       targets:
         - TachyonKitTests
+        - TachyonSnapshotTests
   TachyonTV:
     build:
       targets:
         TachyonTV: all
+        TachyonTVSnapshotTests: [test]
+    test:
+      targets:
+        - TachyonTVSnapshotTests

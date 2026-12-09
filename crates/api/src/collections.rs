@@ -348,15 +348,36 @@ impl Q<'_> {
         let rows: Vec<CollectionRow> = sqlx::query_as(&format!("SELECT {COLS} FROM collections ORDER BY pinned DESC, home_position, lower(name), id"))
             .fetch_all(self.pool)
             .await?;
-        let mut out = Vec::new();
-        for c in &rows {
-            match self.collection_dto(c, profile).await {
-                Ok(d) if d.count > 0 => out.push(d),
+        // Every collection's rules, a dozen at a time (one by one, a few hundred TMDB collections
+        // took 25 s), then the artwork for all of them in one go.
+        use futures::StreamExt;
+        let rows_ref = &rows;
+        let evaluated: Vec<(usize, Result<Vec<i64>, ApiError>)> =
+            futures::stream::iter(0..rows.len()).map(|i| async move { (i, self.collection_ids(&rows_ref[i], profile).await) }).buffered(12).collect().await;
+        let mut kept: Vec<(&CollectionRow, Vec<i64>)> = Vec::new();
+        for (i, r) in evaluated {
+            let c = &rows[i];
+            match r {
+                Ok(ids) if !ids.is_empty() => kept.push((c, ids)),
                 Ok(_) => {}
                 Err(e) => tracing::warn!(collection = c.id, "collection rules failed: {}", e.message),
             }
         }
-        Ok(out)
+        let firsts: Vec<i64> = kept.iter().flat_map(|(_, ids)| ids.iter().copied().take(3)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let arts: std::collections::HashMap<String, _> = self.title_cards(&firsts, profile).await?.into_iter().map(|t| (t.id.clone(), t.art)).collect();
+        Ok(kept
+            .into_iter()
+            .map(|(c, ids)| CollectionDto {
+                id: c.id.to_string(),
+                name: c.name.clone(),
+                description: c.description.clone(),
+                kind: c.kind.clone(),
+                pinned: c.pinned,
+                count: ids.len() as i64,
+                art: ids.iter().take(3).filter_map(|i| arts.get(&i.to_string()).cloned()).collect(),
+                missing: Vec::new(),
+            })
+            .collect())
     }
 
     /// Pinned collections as home rows, in the admin's order. Empty ones are skipped.

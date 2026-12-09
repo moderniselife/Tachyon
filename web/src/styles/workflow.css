@@ -36,5 +36,10 @@
 .issue-thread p { margin: 2px 0 0; white-space: pre-wrap; }
 .issue-reply { display: flex; gap: 8px; }
 .issue-reply .input { flex: 1; min-width: 0; }
-.set-kinds { border: 0; margin: 12px 0 0; padding: 0; }
+.set-kinds { border: 0; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .set-kinds legend { padding: 0 0 6px; font-weight: 600; color: var(--muted-2); }
+/* one choice to a line: a checkbox and its words, or a label, field and button in a row */
+.set-section .set-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 15px; padding: 4px 0; cursor: pointer; }
+.set-section .set-row input[type='checkbox'] { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--accent); }
+.set-section form.set-row { cursor: default; }
+.set-section form.set-row .input { flex: 1; min-width: 200px; max-width: 360px; }

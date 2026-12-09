@@ -57,6 +57,8 @@
 [data-mode='tv'] .option { padding: 2rem 2.4rem; border-radius: 1.8rem; }
 [data-mode='tv'] .option strong { font-size: 2.4rem; }
 [data-mode='tv'] .option span, [data-mode='tv'] .set-note { font-size: 2rem; }
+[data-mode='tv'] .set-section .set-row { font-size: 2rem; gap: 16px; }
+[data-mode='tv'] .set-section .set-row input[type='checkbox'] { width: 32px; height: 32px; }
 [data-mode='tv'] .auth-card { max-width: 64rem; padding: 5rem; gap: 2rem; border-radius: 3rem; }
 [data-mode='tv'] .profiles-card { max-width: 110rem; }
 [data-mode='tv'] .auth-card h1 { font-size: 5rem; }

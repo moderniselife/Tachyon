@@ -74,15 +74,22 @@ export function AmbientProvider({ children }: { children: ReactNode }) {
 }
 
 /** Nothing remembered yet (a new browser, or only tints so far): start from the home billboard,
- *  which is what was played most recently, so no page opens on plain black. */
+ *  which is what was played most recently, so no page opens on plain black. A billboard without
+ *  art (a recording, say) falls back to the first home row item that has some. */
 function AmbientSeed() {
   const { data } = useHome();
   const set = useContext(Ctx);
-  const art = data?.hero?.art;
-  const image = art?.backdrop ?? art?.poster ?? null;
+  const hero = data?.hero ?? null;
+  const pick = (a: { backdrop: string | null; poster: string | null } | undefined) => a?.backdrop ?? a?.poster ?? null;
+  const fallback = data?.rows.flatMap((r) => r.items).find((i) => pick(i.art)) ?? null;
+  const image = pick(hero?.art) ?? pick(fallback?.art) ?? null;
+  const tint = hero?.art.bg ?? fallback?.art.bg ?? null;
   useEffect(() => {
     // A page that set its own art while this loaded wins.
-    if (image && !saved()?.image) set({ image, tint: art?.bg ?? null });
-  }, [image, art?.bg, set]);
+    const now = saved();
+    if (now?.image) return;
+    if (image) set({ image, tint: now?.tint ?? tint });
+    else if (tint && !now?.tint) set({ image: null, tint });
+  }, [image, tint, set]);
   return null;
 }

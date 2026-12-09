@@ -493,8 +493,10 @@ impl Canary {
 
     /// Seconds until a built-in channel's run plays its programme rather than the slate that
     /// covers the start; None when it hasn't within `PROGRAMME_WAIT`.
-    async fn programme_after(&self, cid: &str, admin: &str, t0: Instant) -> Option<u64> {
+    async fn programme_after(&self, cid: &str, admin: &str, t0: Instant, url: &str, token: &str) -> Option<u64> {
         while t0.elapsed() < PROGRAMME_WAIT {
+            // keep watching, as a player would: a run nobody reads is stopped
+            let _ = self.hls_segments(url, token).await;
             if let Ok(f) = self.fetch("/api/v1/admin/livetv/sessions", admin, None, None, true).await {
                 let v = serde_json::from_slice::<Value>(&f.body).unwrap_or(Value::Null);
                 let method = v.get("items").and_then(Value::as_array).and_then(|a| a.iter().find(|r| r.get("channelId").and_then(Value::as_str) == Some(cid))).and_then(|r| r.get("method")).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -535,7 +537,7 @@ impl Canary {
         // A built-in channel shows a slate at once while its programme opens: say how long the
         // programme itself took, and fail when it never came.
         let programme = match (&result, follow) {
-            (Ok(_), Some(admin)) => Some(self.programme_after(cid, admin, t0).await),
+            (Ok(_), Some(admin)) => Some(self.programme_after(cid, admin, t0, &url, token).await),
             _ => None,
         };
         let _ = self.post(&format!("/api/v1/livetv/sessions/{session}/stop"), token, json!({})).await;

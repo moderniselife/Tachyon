@@ -26,6 +26,8 @@ argon2 = { version = "0.5", features = ["std"] }
 hmac = "0.12"
 base64 = "0.22"
 rand = "0.8"
+sha1 = "0.10"
+data-encoding = "2"
 tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-playback = { path = "../playback" }

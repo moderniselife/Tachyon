@@ -60,7 +60,7 @@ async fn switch_profile(State(st): State<ApiState>, a: Authed, Json(b): Json<Swi
         st.login_limiter.success(&key, &who);
     }
     let (user_dto, profiles) = st.q().user_with_profiles(user).await?;
-    let token = st.tokens.issue(user, id, chrono::Utc::now().timestamp());
+    let token = crate::accounts::switch_token(&st, &a, id);
     Ok(Json(LoginResponse { token, user: user_dto, profiles }))
 }
 

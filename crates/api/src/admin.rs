@@ -677,6 +677,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
         .merge(crate::canary::admin_router())
+        .merge(crate::accounts::admin_router())
 }
 
 /// The public invite routes, mounted at `/auth/invite/:code` by the main router.
@@ -1108,13 +1109,6 @@ fn check_username(name: &str) -> Result<String, ApiError> {
     Ok(n.to_owned())
 }
 
-fn check_password(p: &str) -> Result<(), ApiError> {
-    if p.chars().count() < 8 {
-        return Err(ApiError::bad_request("password must be at least 8 characters"));
-    }
-    Ok(())
-}
-
 /// Library ids from a request (numbers or numeric strings), checked against the catalog.
 async fn check_libraries(pool: &sqlx::PgPool, v: &Value) -> Result<Option<Vec<i64>>, ApiError> {
     if v.is_null() {
@@ -1150,7 +1144,7 @@ struct NewUser {
 async fn create_user(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<NewUser>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let pool = st.catalog.pool();
     let name = check_username(&b.name)?;
-    check_password(&b.password)?;
+    crate::accounts::check_password(&b.password, &name)?;
     if aq::name_taken(pool, &name, None).await? {
         return Err(ApiError::conflict("that username is taken"));
     }
@@ -1208,12 +1202,22 @@ struct PasswordBody {
     password: String,
 }
 
-async fn reset_password(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<PasswordBody>) -> Result<StatusCode, ApiError> {
-    check_password(&b.password)?;
+async fn reset_password(State(st): State<ApiState>, a: AdminAuthed, ci: ClientInfo, Path(id): Path<String>, Json(b): Json<PasswordBody>) -> Result<StatusCode, ApiError> {
+    let pool = st.catalog.pool();
+    let id = parse_id(&id, "no such user")?;
+    let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(id).fetch_optional(pool).await?.ok_or_else(|| ApiError::not_found("no such user"))?;
+    crate::accounts::check_password(&b.password, &name)?;
     let hash = crate::auth::hash_password(&b.password).map_err(|e| ApiError::internal(&e.to_string()))?;
-    if !aq::set_password(st.catalog.pool(), parse_id(&id, "no such user")?, &hash).await? {
+    if !aq::set_password(pool, id, &hash).await? {
         return Err(ApiError::not_found("no such user"));
     }
+    sqlx::query("UPDATE users SET password_changed_at = now() WHERE id = $1").bind(id).execute(pool).await?;
+    // Whoever had the old password is signed out (the admin's own session stays when it is theirs).
+    if let Some(s) = st.tokens.sessions() {
+        let keep = if a.0.user == id { a.0.session.clone() } else { None };
+        s.revoke_user(id, keep.as_deref()).await?;
+    }
+    crate::accounts::log_event(pool, Some(id), Some(&name), "password_reset_by_admin", Some(&ci), Some(&format!("by user {}", a.0.user))).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1318,7 +1322,7 @@ fn one() -> i32 {
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 fn new_code() -> String {
-    (0..12).map(|_| CODE_ALPHABET[rand::random::<usize>() % CODE_ALPHABET.len()] as char).collect()
+    (0..16).map(|_| CODE_ALPHABET[rand::random::<usize>() % CODE_ALPHABET.len()] as char).collect()
 }
 
 async fn create_invite(State(st): State<ApiState>, a: AdminAuthed, Json(b): Json<NewInvite>) -> Result<(StatusCode, Json<Value>), ApiError> {
@@ -1347,25 +1351,39 @@ async fn delete_invite(State(st): State<ApiState>, _a: AdminAuthed, Path(code): 
 }
 
 /// Public: is this code usable, and what does it give?
-async fn invite_info(State(st): State<ApiState>, Path(code): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn invite_info(State(st): State<ApiState>, ci: ClientInfo, Path(code): Path<String>) -> Result<Json<Value>, ApiError> {
     let code = code.trim().to_ascii_uppercase();
     let enabled = setting(&st.catalog, "invites_enabled").await.as_bool().unwrap_or(true);
+    // Checking codes is slowed like sign-in, so they can't be tried one after another.
+    let ip = ci.ip.clone().unwrap_or_else(|| "unknown".into());
+    if let Err(wait) = st.login_limiter.check(&format!("invite:{ip}"), "invite", Instant::now()) {
+        return Err(ApiError::too_many_requests(&format!("too many attempts; try again in {wait} seconds"), wait));
+    }
     match aq::usable_invite(st.catalog.pool(), &code).await? {
         Some((_, expires)) if enabled => Ok(Json(json!({ "valid": true, "expiresAt": expires, "serverName": setting(&st.catalog, "server_name").await }))),
-        _ => Err(ApiError::not_found("this invite is invalid, expired or already used")),
+        _ => {
+            st.login_limiter.failure(&format!("invite:{ip}"), "invite", Instant::now());
+            Err(ApiError::not_found("this invite is invalid, expired or already used"))
+        }
     }
 }
 
 /// Public: sign up with an invite code.
-async fn invite_signup(State(st): State<ApiState>, Path(code): Path<String>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+async fn invite_signup(State(st): State<ApiState>, ci: ClientInfo, Path(code): Path<String>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
     let pool = st.catalog.pool();
     let code = code.trim().to_ascii_uppercase();
     if !setting(&st.catalog, "invites_enabled").await.as_bool().unwrap_or(true) {
         return Err(ApiError::not_found("this invite is invalid, expired or already used"));
     }
+    // Codes are long enough not to be guessed, and guessing is slowed like sign-in anyway.
+    let ip = ci.ip.clone().unwrap_or_else(|| "unknown".into());
+    if let Err(wait) = st.login_limiter.check(&format!("invite:{ip}"), "invite", Instant::now()) {
+        return Err(ApiError::too_many_requests(&format!("too many attempts; try again in {wait} seconds"), wait));
+    }
     let name = check_username(&c.username)?;
-    check_password(&c.password)?;
+    crate::accounts::check_password(&c.password, &name)?;
     if aq::usable_invite(pool, &code).await?.is_none() {
+        st.login_limiter.failure(&format!("invite:{ip}"), "invite", Instant::now());
         return Err(ApiError::not_found("this invite is invalid, expired or already used"));
     }
     if aq::name_taken(pool, &name, None).await? {
@@ -1373,7 +1391,8 @@ async fn invite_signup(State(st): State<ApiState>, Path(code): Path<String>, Jso
     }
     let hash = crate::auth::hash_password(&c.password).map_err(|e| ApiError::internal(&e.to_string()))?;
     let (user, _) = aq::redeem_invite(pool, &code, &name, &hash).await?.ok_or_else(|| ApiError::not_found("this invite is invalid, expired or already used"))?;
-    Ok(Json(crate::issue_login(&st, user).await?))
+    crate::accounts::log_event(pool, Some(user), Some(&name), "signed_up", Some(&ci), Some("with an invite")).await;
+    Ok(Json(crate::issue_login(&st, user, Some(&ci)).await?))
 }
 
 // ---- settings -----------------------------------------------------------------------------
@@ -1585,7 +1604,7 @@ mod tests {
     #[test]
     fn invite_codes_are_unambiguous() {
         let c = new_code();
-        assert_eq!(c.len(), 12);
+        assert_eq!(c.len(), 16);
         assert!(c.bytes().all(|b| CODE_ALPHABET.contains(&b)));
         assert_ne!(new_code(), new_code());
     }

@@ -48,6 +48,9 @@ pub struct Canary {
     running: AtomicBool,
     /// Picks the next channel and title (a counter, so runs rotate).
     rotation: AtomicU64,
+    /// The health check's own sign-in tokens (user, profile) -> (token, expires), reused across runs
+    /// so each run doesn't start new sessions.
+    session_tokens: std::sync::Mutex<HashMap<(i64, i64), (String, i64)>>,
 }
 
 /// What one run carries from probe to probe.
@@ -114,7 +117,7 @@ impl Canary {
     pub fn new(catalog: Catalog, tokens: Tokens, port: u16, sources: HashMap<String, Arc<Source>>, data_dir: PathBuf, tasks: Arc<Tasks>) -> Arc<Self> {
         tasks.register("canary", "Health canary", "Plays a movie and an episode, tunes every live TV tuner and times the main pages, so problems show up before your viewers see them. Results are on the Health page.", "interval", Some(Duration::from_secs(15 * 60)), true);
         let http = reqwest::Client::builder().user_agent(CHROME_UA).timeout(REQUEST_TIMEOUT).build().expect("http client");
-        Arc::new(Self { catalog, tokens, port, sources, data_dir, tasks, http, running: AtomicBool::new(false), rotation: AtomicU64::new(rand::random::<u16>() as u64) })
+        Arc::new(Self { catalog, tokens, port, sources, data_dir, tasks, http, running: AtomicBool::new(false), rotation: AtomicU64::new(rand::random::<u16>() as u64), session_tokens: Default::default() })
     }
 
     /// Checks every half minute whether a run is due (by the last stored run, so a restart does
@@ -165,7 +168,7 @@ impl Canary {
         let started = Instant::now();
         let pool = self.catalog.pool();
         let (user, profile) = self.canary_account().await.map_err(CanaryError::Failed)?;
-        let token = self.tokens.issue(user, profile, chrono::Utc::now().timestamp());
+        let token = self.token_for(user, profile).await.map_err(CanaryError::Failed)?;
         let mut run = Run { budget: BUDGET, titles: vec![], direct: None, skip_titles: canary::recent_titles(pool, 8).await };
         let step = self.rotation.fetch_add(1, Ordering::Relaxed) as usize;
         let mut probes: Vec<Probe> = Vec::new();
@@ -226,7 +229,24 @@ impl Canary {
             .await
             .ok()
             .flatten();
-        row.map(|(u, p)| self.tokens.issue(u, p, chrono::Utc::now().timestamp()))
+        let (u, p) = row?;
+        self.token_for(u, p).await.ok()
+    }
+
+    /// A token of a health-check session of (user, profile), kept until a day before it ends.
+    async fn token_for(&self, user: i64, profile: i64) -> Result<String, String> {
+        let now = chrono::Utc::now().timestamp();
+        let cached = self.session_tokens.lock().unwrap().get(&(user, profile)).cloned();
+        if let Some((t, exp)) = cached {
+            // still live: not signed out (an admin's "sign out everywhere" ends it too)
+            if exp > now + 86_400 && self.tokens.verify_live(&t, now).await.is_some() {
+                return Ok(t);
+            }
+        }
+        let t = tachyon_api::accounts::session_token(&self.tokens, user, profile, tachyon_api::accounts::SessionKind::Service, "Tachyon health check", None).await.map_err(|e| e.to_string())?;
+        let exp = self.tokens.verify(&t, now).map(|c| c.expires).unwrap_or(now);
+        self.session_tokens.lock().unwrap().insert((user, profile), (t.clone(), exp));
+        Ok(t)
     }
 
     // ---- http ---------------------------------------------------------------------------

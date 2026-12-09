@@ -1,4 +1,6 @@
-//! Passwords (argon2id) and stateless bearer tokens (HMAC-SHA256 over user, profile and expiry).
+//! Passwords (argon2id) and bearer tokens: HMAC-SHA256 over user, profile, expiry and the sign-in
+//! session they belong to. The signature proves the token was issued here; the session (see
+//! [`crate::accounts::SessionStore`]) says it has not been signed out since.
 
 use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -24,22 +26,41 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 }
 
 /// Who a valid token belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claims {
     pub user: i64,
     pub profile: i64,
     pub expires: i64,
+    /// The sign-in session (None: a token from before sessions, or a stream token).
+    pub sid: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct Tokens {
     key: Vec<u8>,
     ttl_secs: i64,
+    /// Sign-in sessions. With them, an account's token is only good while its session is live
+    /// (and tokens from before sessions are refused); without (tests), the signature is enough.
+    sessions: Option<std::sync::Arc<crate::accounts::SessionStore>>,
 }
 
 impl Tokens {
     pub fn new(key: impl Into<Vec<u8>>, ttl_secs: i64) -> Self {
-        Self { key: key.into(), ttl_secs }
+        Self { key: key.into(), ttl_secs, sessions: None }
+    }
+
+    pub fn with_sessions(mut self, sessions: std::sync::Arc<crate::accounts::SessionStore>) -> Self {
+        self.sessions = Some(sessions);
+        self
+    }
+
+    pub fn sessions(&self) -> Option<&std::sync::Arc<crate::accounts::SessionStore>> {
+        self.sessions.as_ref()
+    }
+
+    /// How long a token lasts.
+    pub fn ttl_secs(&self) -> i64 {
+        self.ttl_secs
     }
 
     /// A random 32-byte key, hex encoded, for a fresh config.
@@ -54,8 +75,17 @@ impl Tokens {
         mac.finalize().into_bytes().to_vec()
     }
 
+    /// A token with no session (tests, and nothing else: with sessions configured such tokens
+    /// are refused).
     pub fn issue(&self, user: i64, profile: i64, now: i64) -> String {
         let body = format!("{user}.{profile}.{}", now + self.ttl_secs);
+        let sig = URL_SAFE_NO_PAD.encode(self.sign(&body));
+        format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
+    }
+
+    /// A token of a sign-in session. `expires` is the session's own end (a profile switch keeps it).
+    pub fn issue_session(&self, user: i64, profile: i64, sid: &str, expires: i64) -> String {
+        let body = format!("{user}.{profile}.{expires}.{sid}");
         let sig = URL_SAFE_NO_PAD.encode(self.sign(&body));
         format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
     }
@@ -80,8 +110,26 @@ impl Tokens {
             user: parts.next()?.parse().ok()?,
             profile: parts.next()?.parse().ok()?,
             expires: parts.next()?.parse().ok()?,
+            sid: parts.next().map(str::to_owned).filter(|s| !s.is_empty()),
         };
+        if parts.next().is_some() {
+            return None;
+        }
         (claims.expires > now).then_some(claims)
+    }
+
+    /// `verify`, and for an account's token, that its session has not been signed out. Stream
+    /// tokens (user -1) need no session.
+    pub async fn verify_live(&self, token: &str, now: i64) -> Option<Claims> {
+        let c = self.verify(token, now)?;
+        if c.user < 0 {
+            return Some(c);
+        }
+        match (&self.sessions, &c.sid) {
+            (None, _) => Some(c),
+            (Some(_), None) => None,
+            (Some(store), Some(sid)) => (store.live_user(sid).await == Some(c.user)).then_some(c),
+        }
     }
 }
 
@@ -101,7 +149,7 @@ mod tests {
     fn stream_tokens_verify_but_belong_to_no_account() {
         let t = Tokens::new(b"k".to_vec(), 100);
         let tok = t.issue_stream(1000, 7200);
-        assert_eq!(t.verify(&tok, 5000), Some(Claims { user: -1, profile: -1, expires: 8200 }));
+        assert_eq!(t.verify(&tok, 5000), Some(Claims { user: -1, profile: -1, expires: 8200, sid: None }));
         assert_eq!(t.verify(&tok, 8200), None);
     }
 
@@ -109,7 +157,7 @@ mod tests {
     fn token_round_trip_and_tamper() {
         let t = Tokens::new(b"k".to_vec(), 100);
         let tok = t.issue(7, 9, 1000);
-        assert_eq!(t.verify(&tok, 1050), Some(Claims { user: 7, profile: 9, expires: 1100 }));
+        assert_eq!(t.verify(&tok, 1050), Some(Claims { user: 7, profile: 9, expires: 1100, sid: None }));
         assert_eq!(t.verify(&tok, 1100), None, "expired");
         let other = Tokens::new(b"other".to_vec(), 100);
         assert_eq!(other.verify(&tok, 1050), None, "wrong key");
@@ -118,5 +166,20 @@ mod tests {
         assert_eq!(t.verify(&format!("{forged_body}.{s}"), 1050), None);
         assert_eq!(t.verify(b, 1050), None);
         assert_eq!(t.verify("", 1050), None);
+    }
+
+    #[test]
+    fn session_tokens_carry_their_session_and_cannot_be_rebound() {
+        let t = Tokens::new(b"k".to_vec(), 100);
+        let tok = t.issue_session(7, 9, "abc123", 5000);
+        assert_eq!(t.verify(&tok, 1000), Some(Claims { user: 7, profile: 9, expires: 5000, sid: Some("abc123".into()) }));
+        // the session id is under the signature: swapping it breaks the token
+        let (_, sig) = tok.split_once('.').unwrap();
+        let swapped = URL_SAFE_NO_PAD.encode("7.9.5000.other");
+        assert_eq!(t.verify(&format!("{swapped}.{sig}"), 1000), None);
+        // extra fields are refused rather than ignored
+        let body = "7.9.5000.abc.extra";
+        let sig = URL_SAFE_NO_PAD.encode(t.sign(body));
+        assert_eq!(t.verify(&format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body)), 1000), None);
     }
 }

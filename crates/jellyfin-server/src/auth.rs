@@ -52,7 +52,8 @@ impl FromRequestParts<JfState> for Auth {
         let token = token_of(&parts.headers, &query).ok_or_else(|| JfError::unauthorized("missing access token"))?;
         let claims = state
             .tokens
-            .verify(&token, chrono::Utc::now().timestamp())
+            .verify_live(&token, chrono::Utc::now().timestamp())
+            .await
             .filter(|c| c.user >= 0)
             .ok_or_else(|| JfError::unauthorized("invalid or expired access token"))?;
         Ok(Auth { user: claims.user, profile: claims.profile, token, device: device_header(&parts.headers) })

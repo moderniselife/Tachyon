@@ -64,6 +64,10 @@ impl ApiError {
     pub fn duplicate_match(m: &str, other: i64) -> Self {
         Self { data: Some(serde_json::json!({ "titleId": other.to_string() })), ..Self::new(StatusCode::CONFLICT, "duplicate_match", m) }
     }
+    /// The password was right; the account also needs its authenticator code (`code`).
+    pub fn two_factor_required() -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "two_factor_required", "enter the code from your authenticator app")
+    }
     pub fn internal(m: &str) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", m)
     }
@@ -74,7 +78,10 @@ impl IntoResponse for ApiError {
         if self.status.is_server_error() {
             tracing::error!(code = self.code, "{}", self.message);
         }
-        let mut error = serde_json::json!({ "code": self.code, "message": self.message });
+        // An unexpected failure's text (database errors, file paths) stays in the server log: the
+        // caller may be anyone. Deliberate 5xx answers (unavailable, bad gateway) keep theirs.
+        let message = if self.code == "internal" { "something went wrong on the server; the details are in its log".to_owned() } else { self.message };
+        let mut error = serde_json::json!({ "code": self.code, "message": message });
         if let Some(d) = self.data {
             error["data"] = d;
         }

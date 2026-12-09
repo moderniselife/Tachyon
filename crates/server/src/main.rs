@@ -1435,8 +1435,9 @@ async fn main() -> anyhow::Result<()> {
                 let key = cfg.token_key.clone().ok_or_else(|| {
                     anyhow::anyhow!("database_url needs token_key; for example token_key = \"{}\"", tachyon_api::auth::Tokens::generate_key())
                 })?;
-                let tokens = tachyon_api::auth::Tokens::new(key.into_bytes(), cfg.token_days * 86_400);
                 let catalog = api::connect(url).await?;
+                // Tokens name a sign-in session; signing out (or a password change) ends them at once.
+                let tokens = tachyon_api::auth::Tokens::new(key.into_bytes(), cfg.token_days * 86_400).with_sessions(tachyon_api::accounts::SessionStore::new(catalog.pool().clone()));
                 let hooks = api::Hooks::new(app.cache.clone());
                 let _ = app.hooks.set(hooks.clone());
                 let _ = app.catalog.set(catalog.clone());

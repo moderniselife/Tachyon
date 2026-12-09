@@ -57,7 +57,7 @@ async fn post_events(
     headers: HeaderMap,
     Json(body): Json<Body>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let trusted = peer.ip().is_loopback()
+    let trusted = crate::api::direct_local(&peer, &headers)
         || ev.key.as_deref().is_some_and(|k| headers.get("x-tachyon-key").and_then(|v| v.to_str().ok()) == Some(k));
     if !trusted {
         return Err((StatusCode::UNAUTHORIZED, "X-Tachyon-Key required".into()));

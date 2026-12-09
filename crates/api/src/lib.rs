@@ -3,6 +3,7 @@
 //! Mount [`router`] under `/api/v1`. The server supplies a [`MediaHooks`] for the things
 //! only it knows: whether a file's open index is cached, and how to build its stream URL.
 
+pub mod accounts;
 pub mod admin;
 mod channels;
 pub mod ai;
@@ -274,6 +275,7 @@ where
         .merge(downloads::router())
         .merge(people::router())
         .merge(missing::router())
+        .merge(accounts::router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
@@ -376,6 +378,10 @@ pub struct Authed {
     /// Asked to also see titles hidden for their language (`X-Tachyon-Show-Hidden: 1`); only
     /// admins get it (see `qa`).
     pub show_hidden: bool,
+    /// The sign-in session the token belongs to (None: no sessions on this server).
+    pub session: Option<String>,
+    /// When the token (and its session) ends, unix seconds.
+    pub expires: i64,
 }
 
 #[axum::async_trait]
@@ -400,7 +406,8 @@ where
             .ok_or_else(|| ApiError::unauthorized("missing token"))?;
         let claims = state
             .tokens
-            .verify(&token, chrono::Utc::now().timestamp())
+            .verify_live(&token, chrono::Utc::now().timestamp())
+            .await
             .filter(|c| c.user >= 0)
             .ok_or_else(|| ApiError::unauthorized("invalid or expired token"))?;
         let mut profile = claims.profile;
@@ -415,14 +422,14 @@ where
             profile = p;
         }
         let show_hidden = parts.headers.get("x-tachyon-show-hidden").and_then(|v| v.to_str().ok()).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-        Ok(Authed { user: claims.user, profile: ProfileId(profile), token, show_hidden })
+        Ok(Authed { user: claims.user, profile: ProfileId(profile), token, show_hidden, session: claims.sid, expires: claims.expires })
     }
 }
 
-pub(crate) async fn issue_login(state: &ApiState, user_id: i64) -> Result<LoginResponse, ApiError> {
+pub(crate) async fn issue_login(state: &ApiState, user_id: i64, ci: Option<&admin::ClientInfo>) -> Result<LoginResponse, ApiError> {
     let (user, profiles) = state.q().user_with_profiles(user_id).await?;
     let first = profiles.first().ok_or_else(|| ApiError::internal("user has no profiles"))?;
-    let token = state.tokens.issue(user_id, first.id.parse().unwrap_or(0), chrono::Utc::now().timestamp());
+    let token = accounts::sign_in_token(state, user_id, first.id.parse().unwrap_or(0), accounts::SessionKind::Login, ci).await?;
     Ok(LoginResponse { token, user, profiles })
 }
 
@@ -436,16 +443,30 @@ async fn login(State(state): State<ApiState>, ci: admin::ClientInfo, Json(c): Js
         state.login_limiter.failure(&ip, &c.username, Instant::now());
         ApiError::unauthorized("wrong username or password")
     };
+    let pool = state.catalog.pool();
     let Some((id, hash)) = state.q().user_by_name(&c.username).await? else {
         // Spend the same time as a real check so names can't be probed by timing.
         let _ = auth::verify_password(&c.password, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        accounts::log_event(pool, None, Some(&c.username), "sign_in_failed", Some(&ci), Some("no such user")).await;
         return Err(wrong(&state));
     };
     if !auth::verify_password(&c.password, &hash) {
+        accounts::log_event(pool, Some(id), Some(&c.username), "sign_in_failed", Some(&ci), Some("wrong password")).await;
         return Err(wrong(&state));
     }
+    // Two-factor: the password alone is not enough. A missing code is not a failure; a wrong
+    // one counts like a wrong password.
+    if !accounts::second_factor(pool, id, c.code.as_deref()).await? {
+        if c.code.as_deref().is_some_and(|x| !x.trim().is_empty()) {
+            accounts::log_event(pool, Some(id), Some(&c.username), "sign_in_failed", Some(&ci), Some("wrong two-factor code")).await;
+            state.login_limiter.failure(&ip, &c.username, Instant::now());
+            return Err(ApiError::unauthorized("that code is not right"));
+        }
+        return Err(ApiError::two_factor_required());
+    }
     state.login_limiter.success(&ip, &c.username);
-    Ok(Json(issue_login(&state, id).await?))
+    accounts::log_event(pool, Some(id), Some(&c.username), "sign_in", Some(&ci), None).await;
+    Ok(Json(issue_login(&state, id, Some(&ci)).await?))
 }
 
 async fn setup_needed(State(state): State<ApiState>) -> Result<Json<serde_json::Value>, ApiError> {
@@ -453,18 +474,29 @@ async fn setup_needed(State(state): State<ApiState>) -> Result<Json<serde_json::
 }
 
 /// First run only: create the admin account and its first profile.
-async fn setup(State(state): State<ApiState>, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+async fn setup(State(state): State<ApiState>, ci: admin::ClientInfo, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
     if state.q().user_count().await? > 0 {
         return Err(ApiError::conflict("already set up"));
     }
     let name = c.username.trim();
-    if name.is_empty() || c.password.len() < 8 {
-        return Err(ApiError::bad_request("username required, password at least 8 characters"));
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(ApiError::bad_request("username is required (64 characters at most)"));
     }
+    accounts::check_password(&c.password, name)?;
     let hash = auth::hash_password(&c.password).map_err(|e| ApiError::internal(&e.to_string()))?;
-    let id = state.catalog.create_user(name, &hash, &serde_json::json!({ "admin": true })).await?;
-    state.catalog.upsert_profile(id, name).await?;
-    Ok(Json(issue_login(&state, id.0).await?))
+    // Two first-run requests at once: the lock makes the second see the first's account.
+    let mut tx = state.catalog.pool().begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7342101)").execute(&mut *tx).await?;
+    let id: Option<i64> = sqlx::query_scalar("INSERT INTO users (name, password_hash, permissions) SELECT $1, $2, '{\"admin\": true}'::jsonb WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id")
+        .bind(name)
+        .bind(&hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let id = id.ok_or_else(|| ApiError::conflict("already set up"))?;
+    state.catalog.upsert_profile(tachyon_catalog::UserId(id), name).await?;
+    accounts::log_event(state.catalog.pool(), Some(id), Some(name), "set_up", Some(&ci), None).await;
+    Ok(Json(issue_login(&state, id, Some(&ci)).await?))
 }
 
 async fn me(State(state): State<ApiState>, a: Authed) -> Result<Json<LoginResponse>, ApiError> {

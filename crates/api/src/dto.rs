@@ -496,6 +496,9 @@ pub struct LoginResponse {
 pub struct Credentials {
     pub username: String,
     pub password: String,
+    /// The authenticator (or recovery) code, for accounts with two-factor sign-in.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

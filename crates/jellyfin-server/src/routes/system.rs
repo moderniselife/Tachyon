@@ -164,7 +164,13 @@ pub async fn authenticate_by_name(
         let _ = tachyon_api::auth::verify_password(&password, DUMMY_HASH);
         return Err(wrong());
     };
-    if !tachyon_api::auth::verify_password(&password, &hash) {
+    // Two-factor accounts type the authenticator code straight after the password here.
+    let two_factor = tachyon_api::accounts::two_factor_on(st.pool(), user).await?;
+    let (password, code) = if two_factor { tachyon_api::accounts::split_appended_code(&password) } else { (password.as_str(), None) };
+    if !tachyon_api::auth::verify_password(password, &hash) {
+        return Err(wrong());
+    }
+    if two_factor && !tachyon_api::accounts::second_factor(st.pool(), user, code).await.map_err(|_| JfError::unauthorized("Invalid username or password"))? {
         return Err(wrong());
     }
     st.login_limiter.success(&ip, &username);
@@ -184,7 +190,8 @@ pub async fn authenticate_by_name(
         None => profiles[0].clone(),
     };
     let admin = store::profile_account(st.pool(), profile).await?.is_some_and(|a| a.2);
-    let token = st.tokens.issue(user, profile, chrono::Utc::now().timestamp());
+    let client = header("x-emby-authorization").or_else(|| header("user-agent")).map(tachyon_api::admin::friendly_client).unwrap_or_else(|| "Jellyfin app".into());
+    let token = tachyon_api::accounts::session_token(&st.tokens, user, profile, tachyon_api::accounts::SessionKind::Jellyfin, &client, Some(&ip)).await?;
     let user_dto = dto::user_dto(profile, &pname, admin, &st.server_id);
     let device = device_header(&headers);
     Ok(Json(AuthenticationResult {
@@ -302,7 +309,10 @@ pub fn socket_message(kind: &str, data: Option<Value>) -> String {
 /// `/socket`: accepted and kept alive so apps that open it after login do not error or
 /// reconnect in a loop. No events are pushed (remote control and live refresh are not implemented).
 pub async fn socket(State(st): State<JfState>, headers: HeaderMap, p: Params, ws: WebSocketUpgrade) -> Response {
-    let ok = token_of(&headers, &p).is_some_and(|t| st.tokens.verify(&t, chrono::Utc::now().timestamp()).is_some());
+    let ok = match token_of(&headers, &p) {
+        Some(t) => st.tokens.verify_live(&t, chrono::Utc::now().timestamp()).await.is_some_and(|c| c.user >= 0),
+        None => false,
+    };
     if !ok {
         return JfError::unauthorized("invalid or missing access token").into_response();
     }

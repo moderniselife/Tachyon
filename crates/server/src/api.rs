@@ -189,9 +189,17 @@ impl MediaHooks for Hooks {
     }
 }
 
-/// `/stream` needs a valid token, except from this machine (Plex, scripts, benchmarks).
+/// Whether a request really comes from a program on this machine, rather than from someone on the
+/// internet through a reverse proxy or tunnel that runs here (cloudflared, nginx, Caddy): those
+/// connect from loopback too, but always say whom they forward for.
+pub fn direct_local(peer: &SocketAddr, headers: &axum::http::HeaderMap) -> bool {
+    peer.ip().is_loopback()
+        && !["x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "true-client-ip", "x-forwarded-host", "cf-ray"].iter().any(|h| headers.contains_key(*h))
+}
+
+/// `/stream` needs a valid token, except from programs on this machine (ffmpeg, the health check).
 pub async fn stream_auth(State(tokens): State<Tokens>, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
-    if peer.ip().is_loopback() {
+    if direct_local(&peer, req.headers()) {
         return next.run(req).await;
     }
     let from_query = req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
@@ -200,9 +208,14 @@ pub async fn stream_auth(State(tokens): State<Tokens>, ConnectInfo(peer): Connec
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "));
-    match from_query.or(from_header) {
-        Some(t) if tokens.verify(t, chrono_now()).is_some() => next.run(req).await,
-        _ => (StatusCode::UNAUTHORIZED, "token required").into_response(),
+    let ok = match from_query.or(from_header) {
+        Some(t) => tokens.verify_live(t, chrono_now()).await.is_some(),
+        None => false,
+    };
+    if ok {
+        next.run(req).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "token required").into_response()
     }
 }
 

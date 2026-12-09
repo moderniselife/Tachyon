@@ -178,7 +178,7 @@ impl PlayoutBackend for ChannelsBackend {
         anyhow::ensure!(!v.source_down, "every copy of title {title_id} is on a source that is down");
         let path = v.path.trim_start_matches('/').to_string();
         // build the open index first so ffprobe and ffmpeg read from the cache
-        if !self.app.cache.contains(&v.source, &path).await {
+        if !self.app.has_index(&v.source, &path).await {
             if let Err(e) = self.app.build_index(&v.source, &path, None).await {
                 tracing::debug!(source = %v.source, path, "index before playout failed: {e}");
             }
@@ -194,7 +194,7 @@ impl PlayoutBackend for ChannelsBackend {
         // a slot on the friend's server for as long as this airing plays
         let lease = friends.lease(&r.machine_identifier, &format!("channel:{vchannel}")).await?;
         let path = m.path.clone();
-        if !self.app.cache.contains(&m.source, &path).await {
+        if !self.app.has_index(&m.source, &path).await {
             if let Err(e) = self.app.build_index(&m.source, &path, None).await {
                 tracing::debug!(source = %m.source, path, "index before playout failed: {e}");
             }

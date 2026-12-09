@@ -253,6 +253,7 @@ impl Backend for LoopbackBackend {
     }
 
     async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes> {
+        let (source, path) = self.app.route(source, path.trim_start_matches('/'));
         let src = self.app.source_opt(source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
         let size = src.size(path).await? as usize;
         Ok(src.read(path, 0, size.min(max_bytes)).await?)
@@ -312,7 +313,7 @@ pub fn spawn_probe_worker(catalog: Catalog, app: Arc<App>, playback: Arc<Playbac
                         _ => continue,
                     },
                 };
-                if !app.cache.contains(&name, &f.path).await {
+                if !app.has_index(&name, &f.path).await {
                     continue;
                 }
                 did = true;

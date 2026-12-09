@@ -227,7 +227,7 @@ impl Indexer {
     async fn run(&self, job: &Job) -> bool {
         self.wait_for_headroom(job).await;
         let key = IndexCache::key(&job.source, &job.path);
-        if self.app.cache.contains(&job.source, &job.path).await {
+        if self.app.has_index(&job.source, &job.path).await {
             let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;
             return false;
         }

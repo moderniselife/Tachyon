@@ -385,6 +385,10 @@ struct App {
     read_errors: Mutex<HashMap<(String, String), (Instant, String)>>,
     /// Friends' Plex servers: their files are read through sources that come and go at runtime.
     friends: std::sync::OnceLock<Arc<tachyon_plexfriends::PlexFriends>>,
+    /// Local folders that are remote storage mounted here (a `path_map` names the source that
+    /// serves them): (local source, folder, that source). Reads go to that source instead, so
+    /// they keep its rate limit and skip the mount's own cache and read-ahead.
+    redirects: Vec<(String, String, String)>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -538,6 +542,7 @@ impl App {
     /// When the file's size is known the head and the tail are fetched together (two requests
     /// at once), which is all the container walkers need for nearly every file.
     async fn build_index(self: &Arc<Self>, source: &str, path: &str, start_chunk: Option<u64>) -> anyhow::Result<IndexReport> {
+        let (source, path) = self.route(source, path.trim_start_matches('/'));
         let src = self.source(source).map_err(|e| anyhow::anyhow!(e.1))?;
         // Someone (a play, the indexer, a title page) is building this file's index right now:
         // wait for that one. A second build would repeat the same slow requests.
@@ -604,8 +609,29 @@ impl App {
         })
     }
 
+    /// The source and path a read really goes to: a remote mount's file is read from the source
+    /// that serves the mount (see `redirects`).
+    fn route<'a>(&'a self, source: &'a str, path: &'a str) -> (&'a str, &'a str) {
+        for (from, folder, to) in &self.redirects {
+            if from == source {
+                if let Some(rest) = path.strip_prefix(folder.as_str()).and_then(|r| r.strip_prefix('/')) {
+                    return (to.as_str(), rest);
+                }
+            }
+        }
+        (source, path)
+    }
+
+    /// Whether a file has its index, asked where its reads really go (see `route`).
+    async fn has_index(&self, source: &str, path: &str) -> bool {
+        let (source, path) = self.route(source, path.trim_start_matches('/'));
+        self.cache.contains(source, path).await
+    }
+
     async fn open(self: &Arc<Self>, source: &str, path: &str) -> Result<Arc<OpenFile>, AppError> {
-        let path = path.trim_start_matches('/').to_string();
+        let path = path.trim_start_matches('/');
+        let (source, path) = self.route(source, path);
+        let path = path.to_string();
         let key = (source.to_string(), path.clone());
         if let Some(f) = self.open.lock().unwrap().get(&key) {
             return Ok(f.clone());
@@ -1219,6 +1245,8 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
     let mut cfg: Config = toml::from_str::<Config>(&text)?.with_recordings_source();
     cfg.sources.extend(web.extra);
     cfg.apply_saved(&web.saved);
+    let redirects: Vec<(String, String, String)> =
+        remote_mounts(&cfg.sources, &cfg.path_map).into_iter().filter(|(_, _, to)| cfg.sources.iter().any(|s| &s.name == to)).collect();
     let mut sources = HashMap::new();
     for mut s in cfg.sources {
         tachyon_api::ops::apply_source_overrides(&mut s, &web.source_overrides);
@@ -1243,6 +1271,7 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
         catalog: std::sync::OnceLock::new(),
         read_errors: Mutex::new(HashMap::new()),
         friends: std::sync::OnceLock::new(),
+        redirects,
     }))
 }
 
@@ -1287,7 +1316,7 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
             let (done, skipped, failed, index_bytes, chunk_bytes, build_ms, failures, print) =
                 (&done, &skipped, &failed, &index_bytes, &chunk_bytes, &build_ms, &failures, &print);
             async move {
-                if !force && app.cache.contains(source, &path).await {
+                if !force && app.has_index(source, &path).await {
                     skipped.fetch_add(1, Relaxed);
                     return;
                 }
@@ -1432,7 +1461,7 @@ async fn main() -> anyhow::Result<()> {
                 let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers").await.and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(cfg.index_workers);
                 let reconcile_hours = tachyon_api::admin::saved_setting(&catalog, "reconcile_hours").await.and_then(|v| v.as_f64()).unwrap_or(cfg.reconcile_hours);
                 let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), index_workers);
-                indexer.set_remote_mounts(remote_mounts(&cfg.sources, &cfg.path_map));
+                indexer.set_remote_mounts(remote_mounts(&cfg.sources, &cfg.path_map).into_iter().map(|(s, p, _)| (s, p)).collect());
                 if index_workers > 0 {
                     indexer.start();
                 }
@@ -1551,14 +1580,15 @@ mod cold_start_it;
 mod worker_it;
 
 /// Folders of local sources that a `path_map` sends to another source: remote storage mounted
-/// locally (SchroDrive's rclone mounts). As (local source name, path relative to its root).
-fn remote_mounts(sources: &[SourceConfig], map: &[events::PathMap]) -> Vec<(String, String)> {
+/// locally (SchroDrive's rclone mounts). As (local source name, path relative to its root,
+/// the source that serves it).
+fn remote_mounts(sources: &[SourceConfig], map: &[events::PathMap]) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     for s in sources.iter().filter(|s| matches!(s.kind, tachyon_source::SourceKind::Local)) {
         let Some(root) = s.root.as_ref().map(|r| r.to_string_lossy().trim_end_matches('/').to_string()) else { continue };
         for m in map.iter().filter(|m| m.source != s.name) {
             if let Some(rel) = m.prefix.trim_end_matches('/').strip_prefix(&format!("{root}/")) {
-                out.push((s.name.clone(), rel.to_string()));
+                out.push((s.name.clone(), rel.to_string(), m.source.clone()));
             }
         }
     }
@@ -1603,7 +1633,7 @@ mod tests {
             events::PathMap { prefix: "/srv/drive/webdav/1/".into(), source: "dav".into() },
             events::PathMap { prefix: "/elsewhere/x".into(), source: "dav".into() },
         ];
-        assert_eq!(remote_mounts(&[local, http], &map), vec![("mounts".to_string(), "webdav/1".to_string())]);
+        assert_eq!(remote_mounts(&[local, http], &map), vec![("mounts".to_string(), "webdav/1".to_string(), "dav".to_string())]);
     }
 
     use super::*;

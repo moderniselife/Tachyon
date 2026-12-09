@@ -16,6 +16,7 @@ import './styles/tv.css';
 import './styles/livetv.css';
 import './styles/ai.css';
 import App from './App';
+import { trackInputModality } from './lib/inputModality';
 import { AmbientProvider } from './components/Ambient';
 import { ApiError } from './api/client';
 import { AuthProvider } from './lib/auth';
@@ -56,3 +57,4 @@ async function boot() {
 }
 
 void boot();
+trackInputModality();

@@ -25,22 +25,25 @@ a.chip { display: inline-flex; align-items: center; }
 /* guide grid */
 .gg-wrap { position: relative; }
 .gg-now-btn { position: absolute; right: 12px; top: 6px; z-index: 12; height: 28px; font-size: 12px; background: var(--surface-2); }
-.gg-scroll { position: relative; overflow: auto; height: calc(100vh - 210px); min-height: 320px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-3); overscroll-behavior: contain; }
+.gg-scroll { position: relative; overflow: auto; height: calc(100vh - 210px); min-height: 320px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 24px; background: rgba(8, 10, 16, 0.62); -webkit-backdrop-filter: blur(30px) saturate(150%); backdrop-filter: blur(30px) saturate(150%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12); overscroll-behavior: contain; }
+/* The guide scrolls under its time row and channel column, so those are solid: see-through, the
+   programmes behind them would make both unreadable. */
+.gg-scroll { --gg-solid: #0c0f16; }
 .gg-inner { position: relative; }
-.gg-head { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line); }
-.gg-corner { position: sticky; left: 0; z-index: 11; height: 100%; background: var(--surface); border-right: 1px solid var(--line); }
+.gg-head { position: sticky; top: 0; z-index: 10; background: var(--gg-solid); border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.gg-corner { position: sticky; left: 0; z-index: 11; height: 100%; background: var(--gg-solid); border-right: 1px solid rgba(255, 255, 255, 0.08); }
 .gg-tick { position: absolute; top: 0; height: 100%; display: flex; align-items: center; padding-left: 8px; font-size: 12px; color: var(--muted); border-left: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .gg-tick.is-major { color: var(--muted-2); border-left-color: var(--line-2); }
 .gg-body { position: absolute; left: 0; right: 0; }
 .gg-row { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--line); }
-.gg-chan { position: sticky; left: 0; z-index: 6; width: 180px; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--surface); border: 0; border-right: 1px solid var(--line); color: var(--text); text-align: left; }
-.gg-chan:hover { background: var(--surface-2); }
+.gg-chan { position: sticky; left: 0; z-index: 6; width: 180px; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--gg-solid); border: 0; border-right: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 12px 0 24px -16px rgba(0, 0, 0, 0.8); color: var(--text); text-align: left; }
+.gg-chan:hover { background: #151925; }
 .gg-num { width: 28px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; flex: none; }
 .gg-logo { width: 34px; height: 26px; object-fit: contain; flex: none; }
 .gg-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gg-cell { position: absolute; top: 4px; height: calc(100% - 8px); display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 10px; text-align: left; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
+.gg-cell { position: absolute; top: 4px; height: calc(100% - 8px); display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 10px; text-align: left; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; background: rgba(255, 255, 255, 0.05); color: var(--text); }
 .gg-cell:hover { background: var(--surface-2); border-color: var(--line-2); }
-.gg-cell.is-live { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.gg-cell.is-live { background: color-mix(in srgb, var(--accent) 16%, rgba(255, 255, 255, 0.04)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .gg-cell.is-cs { border-top-left-radius: 2px; border-bottom-left-radius: 2px; }
 .gg-cell.is-ce { border-top-right-radius: 2px; border-bottom-right-radius: 2px; }
 .gg-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
@@ -95,3 +98,4 @@ a.chip { display: inline-flex; align-items: center; }
 
 [data-mode='mobile'] .tv-list { grid-template-columns: 1fr; }
 [data-mode='mobile'] .gg-scroll { height: calc(100vh - 260px); }
+

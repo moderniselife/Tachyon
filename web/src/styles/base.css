@@ -25,7 +25,8 @@
   --b-ended: #94a3b8;
   --font-head: 'Instrument Sans Variable', 'Instrument Sans', system-ui, sans-serif;
   --font-body: 'Inter Variable', 'Inter', system-ui, sans-serif;
-  --ring: 0 0 0 2px var(--night), 0 0 0 4px var(--accent);
+  /* Focus is a soft light edge and glow, like light catching glass, not a hard blue outline. */
+  --ring: 0 0 0 1.5px rgba(255, 255, 255, 0.7), 0 0 22px 2px color-mix(in srgb, var(--accent) 40%, transparent);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --t-fast: 160ms;
   --t-mid: 280ms;
@@ -64,6 +65,11 @@ input { font: inherit; color: inherit; }
 
 :focus { outline: none; }
 :focus-visible { outline: none; box-shadow: var(--ring); }
+/* After a mouse or touch, nothing shows focus (the browser still moves it, e.g. back to a button
+   when a menu or sheet closes); a keyboard or TV remote brings it back. Text fields keep theirs. */
+[data-input='pointer'] :focus-visible:not(input):not(textarea):not(select) { box-shadow: none; }
+[data-input='pointer'] .card:focus-visible .card-art { box-shadow: 0 24px 50px -20px rgba(0, 0, 0, 0.85); }
+[data-input='pointer'] .btn:focus-visible { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26); }
 /* Controls that already paint a box-shadow keep it through the focus ring via --rest-shadow. */
 .focusable { transition: box-shadow 0.16s var(--ease), background-color 0.16s var(--ease), color 0.16s var(--ease), transform 0.2s var(--ease), border-color 0.16s var(--ease); }
 [data-mode='tv'] a, [data-mode='tv'] button { scroll-margin: 4rem 9.6rem; }

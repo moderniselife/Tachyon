@@ -41,13 +41,15 @@ const Row = memo(function Row({
             type="button"
             role="gridcell"
             className={`gg-cell focusable ${live ? 'is-live' : ''} ${c.clippedStart ? 'is-cs' : ''} ${c.clippedEnd ? 'is-ce' : ''} ${c.p.recordingState ? `rec-${c.p.recordingState}` : ''}`}
-            style={{ left: CHANNEL_W + c.left, width: c.width - 2 }}
+            // A programme that started before the visible time keeps its words in view, just right
+            // of the channel column, instead of scrolling them away under it.
+            style={{ left: CHANNEL_W + c.left, width: c.width - 2, paddingLeft: 10 + Math.max(0, Math.min(scrollLeft - c.left, c.width - 120)) }}
             onClick={() => onSelect(c.p, channel)}
-            title={`${c.p.title} · ${fmtTime(c.p.start)}`}
+            title={`${c.p.title || channel.name} · ${fmtTime(c.p.start)}`}
           >
             <span className="gg-title">
               {c.p.recordingState && c.p.recordingState !== 'cancelled' && <i className="gg-dot" aria-label={`Recording ${c.p.recordingState}`} />}
-              {c.p.title}
+              {c.p.title || channel.name}
             </span>
             <span className="gg-sub">{c.p.subtitle ?? c.p.episodeNum ?? fmtTime(c.p.start)}{c.p.isNew ? ' · New' : ''}</span>
           </button>

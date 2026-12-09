@@ -1236,6 +1236,15 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                         let mode = if run.uniform || !d.cfg.allow_copy { VideoMode::Encode } else { decide_video(&probe, &run.fmt) };
                         ItemKind::Programme { airing, media, probe, mode, seek_ms }
                     }
+                    Err(e) if airing.remote.is_some() => {
+                        // a friend's server that can't give us this programme won't for the rest
+                        // of its slot either: "not available" until it ends, asked once
+                        tracing::warn!(channel = run.ch.vchannel, "cannot play the friend's-server programme: {e}");
+                        consumed.insert(airing.starts_at);
+                        unavailable_until = Some(airing.ends_at);
+                        cover = None;
+                        continue;
+                    }
                     Err(e) => {
                         tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "cannot play: {e}");
                         forced_slate = Some((cursor + chrono::Duration::seconds(15)).min(until));

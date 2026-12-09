@@ -182,8 +182,8 @@ pub async fn plan_next(s: &dyn Schedule, channel: i64, at: DateTime<Utc>, consum
             tracing::warn!(channel, "reading the schedule: {e}");
             slate(at + chrono::Duration::seconds(10), SlateReason::Unknown)
         }
-        // a programme that only exists on a friend's server (title 0) cannot be played from here
-        Ok(Some(a)) if a.ends_at > at && a.title_id == 0 => slate(a.ends_at, SlateReason::Gap),
+        // nothing to play in this slot (title 0 and no friend's-server programme to fetch)
+        Ok(Some(a)) if a.ends_at > at && a.title_id == 0 && a.remote.is_none() => slate(a.ends_at, SlateReason::Gap),
         Ok(Some(a)) if a.ends_at > at => {
             if consumed.contains(&a.starts_at) {
                 slate(a.ends_at, SlateReason::Exhausted)
@@ -399,9 +399,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_friend_server_programme_is_a_slate_for_its_slot() {
+    async fn a_slot_with_nothing_to_play_is_a_slate() {
         let s = FakeSchedule::with(vec![(1, airing(0, t(20, 0, 0), t(20, 30, 0)))]);
         assert_eq!(plan_next(&s, 1, t(20, 10, 0), &HashSet::new(), Duration::from_secs(3600)).await, Plan::Slate { until: t(20, 30, 0), reason: SlateReason::Gap });
+    }
+
+    #[tokio::test]
+    async fn a_friend_server_programme_is_played() {
+        let mut a = airing(0, t(20, 0, 0), t(20, 30, 0));
+        a.remote = Some(tachyon_channels::model::RemoteRef::default());
+        let s = FakeSchedule::with(vec![(1, a)]);
+        assert!(matches!(plan_next(&s, 1, t(20, 10, 0), &HashSet::new(), Duration::from_secs(3600)).await, Plan::Programme { .. }));
     }
 
     #[tokio::test]

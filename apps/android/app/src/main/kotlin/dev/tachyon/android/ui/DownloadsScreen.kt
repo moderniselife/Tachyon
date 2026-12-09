@@ -51,7 +51,7 @@ fun DownloadsScreen(app: AppContainer, header: @Composable () -> Unit, onPlay: (
         item { header() }
         item {
             Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Downloads", fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp)
+                Text("Downloads", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp)
                 val used = OfflineLogic.used(items)
                 val summary = listOfNotNull(
                     if (!online) "Offline: downloads still play" else null,
@@ -87,11 +87,11 @@ private fun DownloadRow(i: OfflineItem, onPlay: () -> Unit, onRemove: () -> Unit
     val ink = Format.parseColor(i.ink, TColors.Text)
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(bg), contentAlignment = Alignment.Center) {
-            Text(i.title.take(1).uppercase(), color = ink, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            Text(i.title.take(1).uppercase(), color = ink, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 22.sp)
             if (i.done && i.durationMs != null && i.positionMs > 0 && !i.played) ProgressBar((i.positionMs.toFloat() / i.durationMs).coerceIn(0f, 1f), Modifier.align(Alignment.BottomCenter), 3.dp)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(i.title, fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(i.title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             i.subtitle?.let { Text(it, color = TColors.Muted2, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val meta = listOfNotNull(OfflineLogic.label(i.quality), if (i.sizeBytes > 0) OfflineLogic.size(i.sizeBytes) else null, Format.runtime(i.durationMs), if (i.played) "Watched" else null).joinToString(" · ")
             Text(meta, color = TColors.Muted, fontSize = 12.sp)

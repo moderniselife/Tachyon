@@ -43,7 +43,7 @@ fun Logo(modifier: Modifier = Modifier) {
                 drawLine(accent, androidx.compose.ui.geometry.Offset(x0 * s, y * s), androidx.compose.ui.geometry.Offset(16 * s, y * s), strokeWidth = 2 * s, cap = androidx.compose.ui.graphics.StrokeCap.Round)
             }
         }
-        Text("TACHYON", fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 4.sp, color = TColors.Text)
+        Text("Tachyon", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, letterSpacing = (-0.4).sp, color = TColors.Text)
     }
 }
 
@@ -146,7 +146,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                     ) {
                         Avatar(p.name, if (tv) 72.dp else 80.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
                         Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        if (p.hasPin) Text("PIN", color = TColors.Dim, fontSize = 11.sp, letterSpacing = 1.sp)
+                        if (p.hasPin) Text("PIN", color = TColors.Dim, fontSize = 11.sp)
                     }
                 }
             }

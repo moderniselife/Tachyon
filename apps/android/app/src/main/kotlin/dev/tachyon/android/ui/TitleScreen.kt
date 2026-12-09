@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -54,68 +56,87 @@ private fun TitleBody(app: dev.tachyon.android.AppContainer, vm: TitleVm, action
     val isMovie = d.kind == "movie" || d.kind == "episode"
     val watched = (d.progress ?: 0.0) >= 0.9
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item {
-            Box(Modifier.fillMaxWidth().height(if (tv) 230.dp else 230.dp)) {
-                ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.matchParentSize(), corner = 0.dp, showTitleWhenEmpty = false) {
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, TColors.Ground))))
-                }
-                if (!tv) TButton("Back", onBack, Modifier.padding(12.dp).align(Alignment.TopStart))
-            }
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val inset = LocalTopInset.current
+    val sheetTop = screenH * (if (tv) 0.45f else 0.55f)
+    val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    AmbientArt(d.art)
+    Box(Modifier.fillMaxSize()) {
+        // Backdrop full-bleed at the top, under the status bar.
+        ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.fillMaxWidth().offset(y = -inset).height(sheetTop + 48.dp + inset), corner = 0.dp, showTitleWhenEmpty = false) {
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to TColors.Ground.copy(alpha = 0.7f))))
         }
-        item {
-            Column(Modifier.padding(horizontal = pad).offset(y = (-48).dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                BadgePill(d.badge)
-                Text(d.title, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (tv) 44.sp else 34.sp, lineHeight = if (tv) 46.sp else 36.sp, letterSpacing = (-1).sp)
-                val meta = listOfNotNull(
-                    d.year?.toString(), Format.runtime(d.runtimeMs),
-                    d.seasonCount?.let { "$it season${if (it == 1) "" else "s"}" },
-                    d.episodeCount?.let { "$it episodes" },
-                    d.genres.take(3).joinToString(", ").takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                if (meta.isNotBlank()) Text(meta, color = TColors.Muted, fontSize = 14.sp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(sheetTop))
+            Box(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min = screenH - sheetTop).glass(sheetShape, GlassWeight.Thick).padding(horizontal = pad).padding(top = 24.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val posterW = if (tv) 120.dp else 104.dp
+                    val hasPoster = d.art.poster != null
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (hasPoster) 112.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        if (hasPoster) Spacer(Modifier.width(posterW))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BadgePill(d.badge)
+                            Text(d.title, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 44.sp else 30.sp, lineHeight = if (tv) 46.sp else 32.sp, letterSpacing = (-0.9).sp)
+                            val meta = listOfNotNull(
+                                d.year?.toString(), Format.runtime(d.runtimeMs),
+                                d.seasonCount?.let { "$it season${if (it == 1) "" else "s"}" },
+                                d.episodeCount?.let { "$it episodes" },
+                                d.genres.take(3).joinToString(", ").takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            if (meta.isNotBlank()) Text(meta, color = TColors.Ink2, fontSize = 14.sp)
+                        }
+                    }
                 if (d.tags.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(d.tags) { t -> Text(t, color = TColors.Muted2, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TColors.Fill).padding(horizontal = 8.dp, vertical = 4.dp)) }
-                }
-                d.overview?.let { Text(it, color = TColors.Muted2, fontSize = if (tv) 15.sp else 15.sp, lineHeight = 22.sp, maxLines = if (tv) 4 else 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 640.dp)) }
-                if (d.readyCount != null && d.episodeCount != null && d.readyCount > 0) {
-                    Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
-                }
-                if (picker) PlaylistPicker(actions, onDismiss = { picker = false })
-                if (versionPicker) VersionPicker(d.versions, chosen?.fileId, onPick = { picked = it }, onDismiss = { versionPicker = false })
-                actions.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
-                FlowRow(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (playTarget != null && d.playable) {
-                        TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
+                        items(d.tags) { t -> Text(t, color = TColors.Muted2, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TColors.Fill).padding(horizontal = 8.dp, vertical = 4.dp)) }
                     }
-                    if (chosen != null) TButton("Version: ${chosen.label}", { versionPicker = true })
-                    if (isMovie && d.playable) {
-                        DownloadAction(app, d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, onOpenDownloads = onDownloads)
-                    } else if (d.kind == "show" && d.next != null) {
-                        DownloadAction(app, d.next.id, d.next.durationMs, d.next.positionMs, null, onOpenDownloads = onDownloads)
+                    d.overview?.let { Text(it, color = TColors.Muted2, fontSize = if (tv) 15.sp else 15.sp, lineHeight = 22.sp, maxLines = if (tv) 4 else 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 640.dp)) }
+                    if (d.readyCount != null && d.episodeCount != null && d.readyCount > 0) {
+                        Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
                     }
-                    if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { vm.toggleWatched(d.id, !watched) })
-                    else TButton("Mark all watched", { vm.toggleWatched(d.id, true) })
-                    val onList = actions.inWatchlist == true
-                    TButton(if (onList) "On watchlist" else "Add to watchlist", { actions.toggleWatchlist() }, selected = onList)
-                    TButton(if (actions.favorite == true) "Favourited" else "Favourite", { actions.toggleFavorite() }, selected = actions.favorite == true)
-                    if (d.kind == "show") TButton("Shuffle", { onShuffle(d.id) })
-                    TButton("Add to playlist", { actions.loadPlaylists(); actions.message = null; picker = true })
+                    if (picker) PlaylistPicker(actions, onDismiss = { picker = false })
+                    if (versionPicker) VersionPicker(d.versions, chosen?.fileId, onPick = { picked = it }, onDismiss = { versionPicker = false })
+                    actions.message?.let { Text(it, color = LocalAccent.current, fontSize = 13.sp) }
+                    FlowRow(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (playTarget != null && d.playable) {
+                            TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
+                        }
+                        if (chosen != null) TButton("Version: ${chosen.label}", { versionPicker = true })
+                        if (isMovie && d.playable) {
+                            DownloadAction(app, d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, onOpenDownloads = onDownloads)
+                        } else if (d.kind == "show" && d.next != null) {
+                            DownloadAction(app, d.next.id, d.next.durationMs, d.next.positionMs, null, onOpenDownloads = onDownloads)
+                        }
+                        if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { vm.toggleWatched(d.id, !watched) })
+                        else TButton("Mark all watched", { vm.toggleWatched(d.id, true) })
+                        val onList = actions.inWatchlist == true
+                        TButton(if (onList) "On watchlist" else "Add to watchlist", { actions.toggleWatchlist() }, selected = onList)
+                        TButton(if (actions.favorite == true) "Favourited" else "Favourite", { actions.toggleFavorite() }, selected = actions.favorite == true)
+                        if (d.kind == "show") TButton("Shuffle", { onShuffle(d.id) })
+                        TButton("Add to playlist", { actions.loadPlaylists(); actions.message = null; picker = true })
+                    }
+
+                    if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                        items(d.seasons, key = { it.id }) { s -> Chip(s.title, vm.selectedSeason?.id == s.id) { vm.selectSeason(s) } }
+                    }
+                    when (val eps = vm.episodes) {
+                        is Load.Loading -> if (d.seasons.isNotEmpty() || d.kind == "season") Box(Modifier.fillMaxWidth().height(120.dp)) { Spinner() }
+                        is Load.Err -> Text(eps.message, color = TColors.Ink2)
+                        is Load.Ok -> eps.value.forEach { ep ->
+                            key(ep.id) {
+                                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, onDownload = { DownloadAction(app, ep.id, ep.durationMs, ep.positionMs, null, compact = true, onOpenDownloads = onDownloads) })
+                            }
+                        }
+                    }
+                }
+                if (d.art.poster != null) {
+                    ArtBox(d.art, d.title, ArtKind.Poster, Modifier.padding(start = pad).offset(y = (-56).dp).width(if (tv) 120.dp else 104.dp).aspectRatio(2f / 3f), corner = 14.dp, showTitleWhenEmpty = false)
                 }
             }
         }
-        if (d.seasons.isNotEmpty()) item {
-            LazyRow(Modifier.focusGroup().offset(y = (-32).dp), contentPadding = PaddingValues(horizontal = pad - 4.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(d.seasons, key = { it.id }) { s -> Chip(s.title, vm.selectedSeason?.id == s.id) { vm.selectSeason(s) } }
-            }
-        }
-        when (val eps = vm.episodes) {
-            is Load.Loading -> if (d.seasons.isNotEmpty() || d.kind == "season") item { Box(Modifier.fillMaxWidth().height(120.dp)) { Spinner() } }
-            is Load.Err -> item { Text(eps.message, color = TColors.Muted2, modifier = Modifier.padding(horizontal = pad)) }
-            is Load.Ok -> items(eps.value, key = { it.id }) { ep ->
-                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { vm.toggleWatched(ep.id, !ep.watched) }, onDownload = { DownloadAction(app, ep.id, ep.durationMs, ep.positionMs, null, compact = true, onOpenDownloads = onDownloads) }, modifier = Modifier.padding(horizontal = pad).offset(y = (-32).dp))
-            }
-        }
+        if (!tv) TButton("Back", onBack, Modifier.padding(12.dp).align(Alignment.TopStart))
     }
 }
 
@@ -124,14 +145,14 @@ fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier
     val tv = LocalIsTv.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).tvClickable(12f, tv, onPlay).clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(8.dp),
+            Modifier.weight(1f).tvClickable(16f, tv, onPlay).glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ArtBox(ep.art, ep.code ?: ep.title, ArtKind.Thumb, Modifier.width(if (tv) 150.dp else 124.dp).aspectRatio(16f / 9f), corner = 8.dp, titleSize = 14) {
+            ArtBox(ep.art, ep.code ?: ep.title, ArtKind.Thumb, Modifier.width(if (tv) 150.dp else 124.dp).aspectRatio(16f / 9f), corner = 10.dp, titleSize = 14) {
                 ep.progress?.takeIf { it > 0 && !ep.watched }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter), 3.dp) }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(Format.runtime(ep.durationMs), if (ep.ready) "Ready" else null, if (ep.watched) "Watched" else Format.left(ep.durationMs, ep.positionMs)).joinToString(" · ")
                 if (sub.isNotBlank()) Text(sub, color = TColors.Muted, fontSize = 12.sp)
                 ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -141,7 +162,7 @@ fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier
         Text(
             if (ep.watched) "Watched" else "Mark",
             color = if (ep.watched) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
-            modifier = Modifier.tvClickable(999f, tv, onToggle).clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.tvClickable(999f, tv, onToggle).glass(androidx.compose.foundation.shape.CircleShape, GlassWeight.Thin).padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
 }

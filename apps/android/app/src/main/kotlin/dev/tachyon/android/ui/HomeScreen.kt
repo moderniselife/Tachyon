@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -34,10 +35,12 @@ fun HomeScreen(vm: HomeVm, actions: HomeActions, header: @Composable () -> Unit)
         val pad = if (tv) 48.dp else 20.dp
         val heroFocus = remember { FocusRequester() }
         LaunchedEffect(data.hero?.id) { if (tv && data.hero != null) runCatching { heroFocus.requestFocus() } }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 22.dp)) {
-            item { header() }
+        AmbientArt(data.hero?.art)
+        val inset = LocalTopInset.current
+        LazyColumn(Modifier.fillMaxSize().extendUp(inset), contentPadding = PaddingValues(top = if (data.hero == null) inset else 0.dp, bottom = if (tv) 32.dp else 120.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 22.dp)) {
+            if (data.hero == null) item { header() }
             data.hero?.let { hero ->
-                item { if (tv) TvHero(hero, actions, heroFocus) else PhoneHero(hero, actions) }
+                item { Box(Modifier.overlapBottom(48.dp)) { Billboard(hero, actions, if (tv) heroFocus else null, header) } }
             }
             if (data.hero == null && data.rows.isEmpty()) {
                 item { Text("Nothing here yet. Add a library on your server.", color = TColors.Muted, modifier = Modifier.padding(pad)) }
@@ -70,44 +73,54 @@ private fun Hero.resumeLine(): String {
     }
 }
 
-@Composable
-private fun PhoneHero(hero: Hero, a: HomeActions) {
-    val target = hero.next?.id ?: hero.id.takeIf { hero.kind == "movie" }
-    ArtBox(
-        hero.art, hero.title, ArtKind.Backdrop,
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(220.dp).tvClickable(20f, false) { if (target != null) a.play(target) else a.openId(hero.id) },
-        corner = 20.dp, showTitleWhenEmpty = false, scrim = true,
-    ) {
-        Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BadgePill(hero.badge)
-            val ink = Format.parseColor(hero.art.ink, TColors.Text)
-            Text(hero.title, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 36.sp, color = ink, letterSpacing = (-1).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("> " + hero.resumeLine(), color = ink, fontSize = 14.sp)
-        }
-    }
+/** Grows this node upward by [by] (into the status bar) while keeping its bottom edge fixed. */
+fun Modifier.extendUp(by: androidx.compose.ui.unit.Dp): Modifier = this.layout { m, c ->
+    val up = by.roundToPx()
+    val p = m.measure(c.copy(minHeight = c.minHeight + up, maxHeight = if (c.hasBoundedHeight) c.maxHeight + up else c.maxHeight))
+    layout(p.width, p.height - up) { p.place(0, -up) }
 }
 
+/** Lets the next item tuck [by] under this one's bottom edge (the first row overlaps the billboard). */
+private fun Modifier.overlapBottom(by: androidx.compose.ui.unit.Dp): Modifier = this.layout { m, c ->
+    val p = m.measure(c)
+    val h = (p.height - by.roundToPx()).coerceAtLeast(0)
+    layout(p.width, h) { p.place(0, 0) }
+}
+
+/** Full-bleed billboard: backdrop under the status bar, bottom-left scrim, display title, Play + More info. */
 @Composable
-private fun TvHero(hero: Hero, a: HomeActions, focus: FocusRequester) {
-    val accent = LocalAccent.current
-    Box(Modifier.fillMaxWidth().height(250.dp)) {
-        // backdrop fades into the ground on the left
-        ArtBox(hero.art, hero.title, ArtKind.Backdrop, Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.62f).fillMaxHeight(), corner = 0.dp, showTitleWhenEmpty = false) {
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(TColors.Ground, Color.Transparent))))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, TColors.Ground))))
+private fun Billboard(hero: Hero, a: HomeActions, focus: FocusRequester?, header: @Composable () -> Unit) {
+    val tv = LocalIsTv.current
+    val inset = LocalTopInset.current
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val height = (if (tv) screenH * 0.62f else screenH * 0.66f).dp.coerceAtLeast(300.dp)
+    val pad = if (tv) 48.dp else 20.dp
+    val target = hero.next?.id ?: hero.id.takeIf { hero.kind == "movie" }
+    Box(Modifier.fillMaxWidth()) {
+        ArtBox(
+            hero.art, hero.title, ArtKind.Backdrop,
+            Modifier.fillMaxWidth().height(height + inset), corner = 0.dp, showTitleWhenEmpty = false,
+        ) {
+            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(TColors.Ground.copy(alpha = 0.78f), Color.Transparent), endX = if (tv) 1800f else 1100f)))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to TColors.Ground)))
         }
-        Column(Modifier.padding(horizontal = 48.dp, vertical = 12.dp).fillMaxWidth(0.55f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BadgePill(hero.badge)
-                Text(listOfNotNull(hero.label.takeIf { it.isNotBlank() }, hero.meta.takeIf { it.isNotBlank() }).joinToString(" · "), color = TColors.Muted, fontSize = 14.sp)
-            }
-            Text(hero.title, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = 48.sp, lineHeight = 48.sp, letterSpacing = (-1.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            hero.overview?.let { Text(it, color = TColors.Muted2, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp).focusGroup()) {
-                val target = hero.next?.id ?: hero.id.takeIf { hero.kind == "movie" }
-                TButton(hero.resumeLine(), { if (target != null) a.play(target) else a.openId(hero.id) }, Modifier.focusRequester(focus), primary = true)
-                if (hero.kind != "movie") TButton("Episodes", { a.openId(hero.id) }) else TButton("Details", { a.openId(hero.id) })
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(start = pad, end = if (tv) 400.dp else pad, bottom = 72.dp).fillMaxWidth(if (tv) 0.6f else 1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BadgePill(hero.badge)
+            Text(
+                hero.title, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 56.sp else 40.sp, lineHeight = if (tv) 58.sp else 42.sp,
+                letterSpacing = (-1.2).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = TColors.Text,
+            )
+            val meta = listOfNotNull(hero.label.takeIf { it.isNotBlank() }, hero.meta.takeIf { it.isNotBlank() }).joinToString(" · ")
+            if (meta.isNotBlank()) Text(meta, color = TColors.Ink2, fontSize = 14.sp)
+            hero.overview?.let { Text(it, color = TColors.Ink2, fontSize = if (tv) 15.sp else 14.sp, lineHeight = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp).focusGroup()) {
+                TButton(hero.resumeLine(), { if (target != null) a.play(target) else a.openId(hero.id) }, if (focus != null) Modifier.focusRequester(focus) else Modifier, primary = true)
+                TButton("More info", { a.openId(hero.id) })
             }
         }
+        Box(Modifier.align(Alignment.TopStart).padding(top = inset)) { header() }
     }
 }

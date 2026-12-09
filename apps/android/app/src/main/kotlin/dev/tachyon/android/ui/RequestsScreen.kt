@@ -88,7 +88,7 @@ fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit) {
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Requests", fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
+        item { Text("Requests", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
         item {
             TTextField(
                 vm.query, vm::onQuery, "Find a film or series to request", Modifier.widthIn(max = 640.dp),

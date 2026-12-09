@@ -11,7 +11,7 @@ import kotlinx.serialization.builtins.ListSerializer
 
 private val Context.dataStore by preferencesDataStore("tachyon")
 
-val ACCENTS = listOf(0xFF7C9CFF, 0xFF5EEAD4, 0xFFF0B35A, 0xFFF472B6)
+val ACCENTS = listOf(0xFF8AA9FF, 0xFF5EE6C8, 0xFFFFB86B, 0xFFFF7AB6)
 
 data class Settings(
     val serverUrl: String? = null,

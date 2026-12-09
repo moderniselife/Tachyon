@@ -35,20 +35,22 @@ fun screenPad(): Dp = if (LocalIsTv.current) 48.dp else 20.dp
 
 @Composable
 fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (LocalIsTv.current) 30.sp else 26.sp, modifier = modifier)
+    Text(text, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (LocalIsTv.current) 30.sp else 26.sp, modifier = modifier)
 }
 
 /** Modal card used for small forms and pickers; Back dismisses it. */
 @Composable
 fun TDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
+      CompositionLocalProvider(LocalHaze provides null) {
         Column(
-            Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(18.dp)).background(TColors.Surface).padding(18.dp),
+            Modifier.widthIn(max = 420.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()
         }
+      }
     }
 }
 
@@ -95,7 +97,7 @@ fun WatchlistScreen(vm: PagedListVm<TitleCard>, onOpen: (TitleCard) -> Unit) {
 @Composable
 fun Mosaic(art: List<Art>, name: String, size: Dp, modifier: Modifier = Modifier) {
     Column(modifier.size(size).clip(RoundedCornerShape(12.dp)).background(TColors.Surface2), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (art.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(name.take(1).uppercase(), fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = 32.sp, color = TColors.Muted) }
+        if (art.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(name.take(1).uppercase(), fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 32.sp, color = TColors.Muted) }
         else {
             val cells = (art + List(4) { null }).take(4)
             cells.chunked(2).forEach { row ->

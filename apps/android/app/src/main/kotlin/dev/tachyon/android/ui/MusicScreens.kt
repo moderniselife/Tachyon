@@ -163,7 +163,7 @@ fun MiniPlayer(hub: AudioHub, onOpen: () -> Unit) {
     if (!s.hasMedia) return
     val tv = LocalIsTv.current
     Row(
-        Modifier.fillMaxWidth().background(TColors.Surface2).padding(horizontal = if (tv) 48.dp else 12.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = if (tv) 48.dp else 12.dp, vertical = 6.dp).glass(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtBox(Art(poster = s.artUrl), s.title, ArtKind.Poster, Modifier.size(40.dp), corner = 6.dp, showTitleWhenEmpty = false)
@@ -194,7 +194,7 @@ fun NowPlayingScreen(hub: AudioHub, onClose: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 ArtBox(Art(poster = s.artUrl), s.title, ArtKind.Poster, Modifier.size(if (tv) 200.dp else 140.dp), titleSize = 16)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(s.title, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 24.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(s.title, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 24.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(s.subtitle, color = TColors.Muted2, fontSize = 16.sp)
                     s.chapterTitle?.let { Text(it, color = LocalAccent.current, fontSize = 14.sp) }
                 }

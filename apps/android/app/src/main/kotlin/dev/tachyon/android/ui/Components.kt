@@ -41,7 +41,7 @@ fun ArtBox(
     title: String,
     kind: ArtKind,
     modifier: Modifier = Modifier,
-    corner: Dp = 12.dp,
+    corner: Dp = 14.dp,
     titleSize: Int = 17,
     showTitleWhenEmpty: Boolean = true,
     scrim: Boolean = false,
@@ -55,7 +55,7 @@ fun ArtBox(
     }
     val width = when (kind) { ArtKind.Poster -> 400; ArtKind.Backdrop -> 1280; ArtKind.Thumb -> 640 }
     val full = Urls.media(media.base, url, media.token, width)
-    val bg = Format.parseColor(art.bg, TColors.Surface2)
+    val bg = Format.parseColor(art.bg, TColors.Fill)
     val ink = Format.parseColor(art.ink, TColors.Text)
     var loaded by remember(full) { mutableStateOf(false) }
     Box(modifier.clip(RoundedCornerShape(corner)).background(bg)) {
@@ -72,7 +72,7 @@ fun ArtBox(
         if (showTitleWhenEmpty && !loaded) {
             Box(Modifier.matchParentSize().padding(10.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
-                    title, color = ink, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold,
+                    title, color = ink, fontFamily = Display, fontWeight = FontWeight.Bold,
                     fontSize = titleSize.sp, lineHeight = (titleSize * 1.05f).sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -84,18 +84,19 @@ fun ArtBox(
 @Composable
 fun BadgePill(badge: String?, modifier: Modifier = Modifier, small: Boolean = false) {
     val color = TColors.badge(badge) ?: return
-    val label = Format.badgeLabel(badge) ?: return
+    val label = Format.badgeLabel(badge)?.lowercase()?.replaceFirstChar { it.uppercase() } ?: return
     Text(
-        label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (small) 10.sp else 12.sp,
-        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 8.dp, vertical = 4.dp),
+        label, color = TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = if (small) 10.sp else 12.sp,
+        modifier = modifier.glass(CircleShape, GlassWeight.Thin).background(color.copy(alpha = 0.30f), CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
         maxLines = 1,
     )
 }
 
+/** 3dp accent progress bar inside the bottom edge of a card. */
 @Composable
-fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 4.dp) {
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) {
     val accent = LocalAccent.current
-    Box(modifier.fillMaxWidth().height(height).background(Color(0x73000000))) {
+    Box(modifier.fillMaxWidth().height(height).background(Color(0x40FFFFFF))) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(accent))
     }
 }
@@ -103,37 +104,35 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 4.d
 @Composable
 fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tv = LocalIsTv.current
-    val w = if (tv) 100.dp else 108.dp
-    val h = if (tv) 148.dp else 160.dp
+    val w = if (tv) 112.dp else 124.dp
     Column(modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, card.title, ArtKind.Poster,
-            Modifier.size(w, h).tvClickable(10f, tv, onClick),
-            corner = 10.dp, titleSize = if (tv) 14 else 15,
+            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv, onClick),
+            corner = 14.dp, titleSize = if (tv) 14 else 15,
         ) {
             BadgePill(card.badge, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), small = true)
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
         }
-        if (card.meta.isNotBlank()) Text(card.meta, color = TColors.Muted, fontSize = if (tv) 12.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(card.title, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (card.meta.isNotBlank()) Text(card.meta, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tv = LocalIsTv.current
-    val w = if (tv) 162.dp else 200.dp
-    val h = if (tv) 91.dp else 112.dp
+    val w = if (tv) 180.dp else 208.dp
     Column(modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, if (card.isEpisode) (card.showTitle ?: card.title) else card.title, ArtKind.Thumb,
-            Modifier.size(w, h).tvClickable(12f, tv, onClick), titleSize = if (tv) 15 else 17,
+            Modifier.width(w).aspectRatio(16f / 9f).tvClickable(16f, tv, onClick), corner = 16.dp, titleSize = if (tv) 15 else 17,
         ) {
-            card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter), if (tv) 3.dp else 4.dp) }
+            card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
         }
+        Text(if (card.isEpisode) (card.showTitle ?: card.title) else card.title, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val line = if (card.isEpisode) Format.episodeLine(card) else card.meta
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(line, color = TColors.Muted, fontSize = if (tv) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        }
+        Text(line, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -186,23 +185,20 @@ fun TButton(
 ) {
     val tv = LocalIsTv.current
     val accent = LocalAccent.current
-    val bg = when {
-        primary -> TColors.Text
-        selected -> accent.copy(alpha = 0.22f)
-        else -> TColors.Fill
-    }
     val fg = if (primary) TColors.Ground else TColors.Text
+    val shape = CircleShape
+    val surface = if (primary) Modifier.clip(shape).background(TColors.Text) else Modifier.glass(shape, if (selected) GlassWeight.Thin else GlassWeight.Regular)
     Row(
         modifier
-            .tvClickable(if (tv) 10f else 12f, tv) { if (enabled) onClick() }
-            .clip(RoundedCornerShape(if (tv) 10.dp else 12.dp))
-            .background(bg)
-            .padding(horizontal = if (tv) 20.dp else 18.dp, vertical = if (tv) 11.dp else 12.dp),
+            .tvClickable(999f, tv) { if (enabled) onClick() }
+            .then(surface)
+            .then(if (selected) Modifier.background(accent.copy(alpha = 0.22f), shape) else Modifier)
+            .padding(horizontal = if (tv) 24.dp else 20.dp, vertical = if (tv) 12.dp else 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()
-        Text(label, color = fg.copy(alpha = if (enabled) 1f else 0.5f), fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium, fontSize = if (tv) 15.sp else 15.sp, maxLines = 1)
+        Text(label, color = fg.copy(alpha = if (enabled) 1f else 0.5f), fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp, maxLines = 1)
     }
 }
 
@@ -212,19 +208,19 @@ fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val accent = LocalAccent.current
     Text(
         label,
-        color = if (selected) TColors.Text else TColors.Muted2,
-        fontSize = if (tv) 14.sp else 14.sp,
+        color = if (selected) TColors.Text else TColors.Ink2,
+        fontSize = 14.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
             .tvClickable(999f, tv, onClick)
-            .clip(CircleShape)
-            .background(if (selected) accent.copy(alpha = 0.22f) else TColors.Fill)
-            .padding(horizontal = 14.dp, vertical = if (tv) 8.dp else 8.dp),
+            .glass(CircleShape, GlassWeight.Thin)
+            .then(if (selected) Modifier.background(accent.copy(alpha = 0.28f), CircleShape) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
 
 @Composable
-fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color = TColors.Surface2) {
+fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color = TColors.Fill) {
     Box(modifier.size(size).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
         Text(name.take(1).uppercase(), color = TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.4f).sp)
     }
@@ -244,7 +240,7 @@ fun TTextField(
     val tv = LocalIsTv.current
     val accent = LocalAccent.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, color = TColors.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         var focused by remember { mutableStateOf(false) }
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = singleLine,
@@ -255,9 +251,8 @@ fun TTextField(
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused }
-                .clip(RoundedCornerShape(12.dp))
-                .background(TColors.Surface2)
-                .then(if (focused) Modifier.background(accent.copy(alpha = 0.10f)) else Modifier)
+                .glass(RoundedCornerShape(16.dp), GlassWeight.Thin)
+                .then(if (focused) Modifier.background(accent.copy(alpha = 0.10f), RoundedCornerShape(16.dp)) else Modifier)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }

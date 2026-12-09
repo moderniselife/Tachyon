@@ -346,7 +346,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
         if (buffering && error == null) Spinner()
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Can't play this channel", fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                Text("Can't play this channel", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
                 Text(msg, color = TColors.Muted2, fontSize = 14.sp, maxLines = 4)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Retry", { vm.start(session.channel.id) }, primary = true); TButton("Back", onExit) }
             }
@@ -356,7 +356,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD000000)))).padding(horizontal = if (tv) 48.dp else 24.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("${session.channel.number}  ${session.channel.name}", fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                Text("${session.channel.number}  ${session.channel.name}", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
                 session.now?.let { Text("${it.title}  ·  ${span(it)}", fontSize = 15.sp) }
                 session.next?.let { Text("Next: ${it.title}  ${Iso.ms(it.start)?.let(::clock) ?: ""}", color = TColors.Muted2, fontSize = 13.sp) }
                 if (session.method == "transcode") Text("Transcoding", color = TColors.Dim, fontSize = 11.sp)

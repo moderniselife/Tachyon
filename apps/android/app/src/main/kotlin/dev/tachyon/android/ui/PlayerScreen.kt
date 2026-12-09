@@ -68,6 +68,12 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit) {
+    // Over video there is no ambient art to blur, so glass uses its darker fallback fill.
+    CompositionLocalProvider(LocalHaze provides null) { PlayerBody(vm, onExit) }
+}
+
+@Composable
+private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit) {
     when (val s = vm.session) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { Spinner() }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -252,7 +258,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 lastCastPos = cast.position; position = lastCastPos; playing = cast.playing; ended = cast.ended
             } else position = player.currentPosition
             if (player.duration > 0) duration = player.duration
-            if (controls && playing && menu == Menu.None && System.currentTimeMillis() - lastInteraction > 4000) controls = false
+            if (controls && playing && menu == Menu.None && System.currentTimeMillis() - lastInteraction > 3000) controls = false
             delay(250)
         }
     }
@@ -349,7 +355,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Can't play this", fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                Text("Can't play this", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
                 Text(msg, color = TColors.Muted2, fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TButton("Retry", { error = null; player.prepare(); player.play() }, primary = true)
@@ -367,37 +373,57 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             LaunchedEffect(msg) { delay(6000); castError = null }
         }
         if (casting) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Casting to ${cast.deviceName ?: "your Chromecast"}", color = TColors.Muted2, fontFamily = SpaceGrotesk, fontSize = 18.sp)
+            Text("Casting to ${cast.deviceName ?: "your Chromecast"}", color = TColors.Muted2, fontFamily = Display, fontSize = 18.sp)
         }
 
         // ---- controls ----
-        if (controls && error == null) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent, Color(0xCC000000)))))
-            Column(Modifier.align(Alignment.TopStart).padding(horizontal = if (tv) 40.dp else 24.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(heading, fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 22.sp else 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                subheading?.let { Text(it, color = TColors.Muted2, fontSize = 14.sp) }
-            }
-            Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundControl("-10", { seekBy(-10_000) }, 56.dp)
-                RoundControl(if (playing) "II" else ">", { togglePlay() }, 72.dp, Modifier.focusRequester(playFocus), primary = true)
-                RoundControl("+10", { seekBy(10_000) }, 56.dp)
-            }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (tv) 40.dp else 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Scrubber(position, duration, accent, session.trickplay, session.chapters, onSeek = { p -> seekTo(p); poke() }, onNudge = { d -> seekBy(d) })
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${Format.clock(position)} / ${Format.clock(duration)}", color = TColors.Muted2, fontSize = 13.sp)
-                    Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (vm.hasPrevious) TButton("Previous", { stopAndLeave { vm.back() } })
-                        if (!casting) TButton("Audio", { menu = Menu.Audio; poke() })
-                        TButton("Subtitles", { menu = Menu.Subs; poke() })
-                        if (session.chapters.size > 1) TButton("Chapters", { menu = Menu.Chapters; poke() })
-                        if (session.versions.size > 1 && !casting) TButton("Version", { menu = Menu.Version; poke() })
-                        if (castEnabled) TButton(if (casting) "Casting: ${cast.deviceName ?: "device"}" else "Cast", { menu = Menu.Cast; poke() }, selected = casting)
-                        if (next != null) TButton("Next", { playNext() })
-                    }
+        androidx.compose.animation.AnimatedVisibility(
+            controls && error == null, Modifier.fillMaxSize(),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, easing = TEase)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200, easing = TEase)),
+        ) {
+          Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
+            val gutter = if (tv) 40.dp else 16.dp
+            // Back + title, top left.
+            Row(
+                Modifier.align(Alignment.TopStart).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Back", fontWeight = FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.tvClickable(999f, tv) { stopAndLeave(onExit) }.background(Color(0x1FFFFFFF), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp))
+                Column(Modifier.widthIn(max = if (tv) 520.dp else 220.dp)) {
+                    Text(heading, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 18.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    subheading?.let { Text(it, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
+            // Tracks, top right.
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (!casting) PlayerChip("Audio") { menu = Menu.Audio; poke() }
+                PlayerChip("Subtitles") { menu = Menu.Subs; poke() }
+                if (session.chapters.size > 1) PlayerChip("Chapters") { menu = Menu.Chapters; poke() }
+                if (session.versions.size > 1 && !casting) PlayerChip("Version") { menu = Menu.Version; poke() }
+                if (castEnabled) PlayerChip(if (casting) "Casting: ${cast.deviceName ?: "device"}" else "Cast", casting) { menu = Menu.Cast; poke() }
+            }
+            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Scrubber in its own capsule.
+                Row(Modifier.fillMaxWidth().widthIn(max = 900.dp).glass(CircleShape).padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(Format.clock(position), color = TColors.Ink2, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                    Box(Modifier.weight(1f)) { Scrubber(position, duration, accent, session.trickplay, session.chapters, onSeek = { p -> seekTo(p); poke() }, onNudge = { d -> seekBy(d) }) }
+                    Text(Format.clock(duration), color = TColors.Ink2, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                }
+                // Transport capsule, bottom centre.
+                Row(Modifier.glass(CircleShape).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (vm.hasPrevious) PlayerChip("Previous") { stopAndLeave { vm.back() } }
+                    RoundControl("-10", { seekBy(-10_000) }, 44.dp)
+                    RoundControl(if (playing) "II" else ">", { togglePlay() }, 56.dp, Modifier.focusRequester(playFocus), primary = true)
+                    RoundControl("+10", { seekBy(10_000) }, 44.dp)
+                    if (next != null) PlayerChip("Next") { playNext() }
+                }
+            }
+          }
         }
 
         // ---- skip intro / skip credits ----
@@ -418,11 +444,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         if (promptNext && next != null && menu == Menu.None) {
             Column(
                 Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).width(280.dp)
-                    .clip(RoundedCornerShape(14.dp)).background(TColors.Surface.copy(alpha = 0.95f)).padding(14.dp),
+                    .glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(if (countdown > 0) "Next in $countdown" else if (vm.inQueue) "Up next in queue" else "Next episode", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(listOfNotNull(next.code, next.title).joinToString("  "), fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(next.code, next.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TButton(if (vm.inQueue) "Play next" else "Next episode", { playNext() }, primary = true, modifier = if (skip == Skip.None) Modifier.focusRequester(skipFocus) else Modifier)
                     TButton("Dismiss", { nextDismissed = true; countdown = -1 })
@@ -447,7 +473,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 Column(
-                    Modifier.padding(24.dp).width(340.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(16.dp)).background(TColors.Surface).padding(12.dp)
+                    Modifier.padding(24.dp).width(340.dp).heightIn(max = 360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(12.dp)
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -459,8 +485,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                             val o = opts[i]
                             Row(
                                 Modifier.fillMaxWidth().then(if (o.selected || (i == 0 && opts.none { it.selected })) Modifier.focusRequester(first) else Modifier)
-                                    .tvClickable(10f, tv) { menu = Menu.None; o.onSelect(); poke() }
-                                    .clip(RoundedCornerShape(10.dp)).background(if (o.selected) accent.copy(alpha = 0.2f) else TColors.Fill).padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .tvClickable(14f, tv) { menu = Menu.None; o.onSelect(); poke() }
+                                    .clip(RoundedCornerShape(14.dp)).background(if (o.selected) accent.copy(alpha = 0.25f) else TColors.Fill).padding(horizontal = 12.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(o.label, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -475,10 +501,19 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 }
 
 @Composable
+private fun PlayerChip(label: String, selected: Boolean = false, onClick: () -> Unit) {
+    val tv = LocalIsTv.current
+    Text(
+        label, color = TColors.Text, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1,
+        modifier = Modifier.tvClickable(999f, tv, onClick).background(if (selected) LocalAccent.current.copy(alpha = 0.30f) else Color.Transparent, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
+    )
+}
+
+@Composable
 private fun RoundControl(label: String, onClick: () -> Unit, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, primary: Boolean = false) {
     val tv = LocalIsTv.current
     Box(
-        modifier.size(size).tvClickable(size.value, tv, onClick).clip(CircleShape).background(if (primary) TColors.Text else Color(0x33FFFFFF)),
+        modifier.size(size).tvClickable(size.value, tv, onClick).clip(CircleShape).background(if (primary) TColors.Text else Color(0x1FFFFFFF)),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = if (primary) TColors.Ground else TColors.Text, fontWeight = FontWeight.Bold, fontSize = if (primary) 20.sp else 15.sp) }
 }

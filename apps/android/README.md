@@ -8,7 +8,7 @@ client API v1 described in `docs/api.md`.
 - minSdk 26, target/compile SDK 35, Kotlin 2.0, Compose BOM 2024.12, Media3 1.5.
 - Networking: OkHttp + kotlinx.serialization. Images: Coil 3. Settings/token: DataStore. DI: a
   small hand-written `AppContainer`.
-- Fonts (Space Grotesk, Inter; SIL OFL, licences in `app/licenses-fonts/`) are bundled as variable TTFs in
+- Fonts (Instrument Sans, Inter; SIL OFL, licences in `app/licenses-fonts/`) are bundled as variable TTFs in
   `app/src/main/res/font`.
 
 ## Build

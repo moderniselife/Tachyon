@@ -3,6 +3,7 @@ package dev.tachyon.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -36,10 +37,13 @@ import kotlinx.coroutines.launch
 fun TachyonRoot(app: AppContainer) {
     val settings by app.settings.collectAsState()
     val s = settings
-    val accent = Color(s?.accent ?: 0xFF7C9CFF)
+    val accent = Color(s?.accent ?: 0xFF8AA9FF)
     TachyonTheme(accent, app.isTv) {
         CompositionLocalProvider(LocalMedia provides MediaCtx(s?.serverUrl.orEmpty(), s?.token)) {
-            Box(Modifier.fillMaxSize().background(TColors.Ground).safeDrawingPaddingIfPhone()) {
+            AmbientScaffold {
+            val topInset = if (app.isTv) 0.dp else WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+            CompositionLocalProvider(LocalTopInset provides topInset) {
+            Box(Modifier.fillMaxSize().safeDrawingPaddingIfPhone()) {
                 when {
                     s == null -> Spinner()
                     s.serverUrl.isNullOrBlank() -> {
@@ -54,6 +58,8 @@ fun TachyonRoot(app: AppContainer) {
                     s.profileId == null && s.profiles.size > 1 -> ProfileGate(app, s)
                     else -> MainNav(app, s)
                 }
+            }
+            }
             }
         }
     }
@@ -377,16 +383,19 @@ private fun Shell(
     if (tv) {
         val items = tvItems(features)
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(
+                Modifier.padding(horizontal = 48.dp, vertical = 16.dp).fillMaxWidth().glass(CircleShape).padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 Logo()
-                LazyRow(Modifier.weight(1f).focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
+                LazyRow(Modifier.weight(1f).focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) {
                     items(items.size) { i ->
                         val it2 = items[i]
                         val sel = it2.match(current)
+                        val hl by androidx.compose.animation.animateColorAsState(if (sel) Color(0x2EFFFFFF) else Color.Transparent, androidx.compose.animation.core.tween(280, easing = TEase), label = "navHl")
                         Text(
-                            it2.label, color = if (sel) TColors.Text else TColors.Muted, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1,
-                            modifier = Modifier.tvClickable(10f, true) { go(it2.route) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                                .then(if (sel) Modifier.background(LocalAccent.current.copy(alpha = 0.18f), RoundedCornerShape(8.dp)).padding(horizontal = 2.dp) else Modifier),
+                            it2.label, color = if (sel) TColors.Text else TColors.Ink2, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1,
+                            modifier = Modifier.tvClickable(999f, true) { go(it2.route) }.background(hl, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp),
                         )
                     }
                 }
@@ -396,37 +405,43 @@ private fun Shell(
             MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
         }
     } else {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) {
-                content {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Logo()
-                        Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 40.dp, Modifier.tvClickable(999f, false) { nav.navigate(Routes.PROFILES) })
+        val accent = LocalAccent.current
+        val firstVideo = features.video.firstOrNull()
+        val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS)
+        val bar = buildList {
+            add(Triple("Home", Routes.HOME, current == Routes.HOME))
+            if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
+            add(Triple("Search", Routes.SEARCH, current == Routes.SEARCH))
+            if (features.liveEnabled) add(Triple("Live", Routes.LIVE, current == Routes.LIVE))
+            features.music.firstOrNull()?.let { add(Triple("Music", Routes.music(it.id), current.startsWith("music/"))) }
+            add(Triple("More", Routes.MORE, current in moreRoutes || current.startsWith("photos/") || current.startsWith("books/")))
+        }
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    content {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Logo()
+                            Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 40.dp, Modifier.tvClickable(999f, false) { nav.navigate(Routes.PROFILES) })
+                        }
                     }
                 }
+                MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
+                // Room for the floating bar, except on Home where the billboard runs underneath it.
+                Spacer(Modifier.height(if (current == Routes.HOME && !hub.state.hasMedia) 0.dp else 76.dp))
             }
-            MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
-            val accent = LocalAccent.current
-            val firstVideo = features.video.firstOrNull()
-            val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS)
-            val bar = buildList {
-                add(Triple("Home", Routes.HOME, current == Routes.HOME))
-                if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
-                add(Triple("Search", Routes.SEARCH, current == Routes.SEARCH))
-                if (features.liveEnabled) add(Triple("Live", Routes.LIVE, current == Routes.LIVE))
-                features.music.firstOrNull()?.let { add(Triple("Music", Routes.music(it.id), current.startsWith("music/"))) }
-                add(Triple("More", Routes.MORE, current in moreRoutes || current.startsWith("photos/") || current.startsWith("books/")))
-            }
-            Row(Modifier.fillMaxWidth().background(TColors.Surface3).padding(horizontal = 4.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
+            // Floating glass tab bar, 12dp in from the edges.
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().glass(CircleShape).padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 bar.forEach { (label, route, sel) ->
-                    val color = if (sel) accent else TColors.Dim
-                    Column(
-                        Modifier.weight(1f).tvClickable(10f, false) { go(route) }.padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(if (sel) accent.copy(alpha = 0.25f) else Color.Transparent).border2(color))
-                        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
+                    val hl by androidx.compose.animation.animateColorAsState(if (sel) accent.copy(alpha = 0.28f) else Color.Transparent, androidx.compose.animation.core.tween(280, easing = TEase), label = "tabHl")
+                    Text(
+                        label, color = if (sel) TColors.Text else TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.weight(1f).tvClickable(999f, false) { go(route) }.background(hl, CircleShape).padding(vertical = 11.dp),
+                    )
                 }
             }
         }
@@ -451,7 +466,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, go: (String)
         item { header() }
         items(rows.size) { i ->
             val (label, route) = rows[i]
-            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = pad).fillMaxWidth().tvClickable(12f, false) { go(route) }.clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(16.dp))
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = pad).fillMaxWidth().tvClickable(12f, false) { go(route) }.glass(RoundedCornerShape(20.dp), GlassWeight.Thin).padding(16.dp))
         }
     }
 }

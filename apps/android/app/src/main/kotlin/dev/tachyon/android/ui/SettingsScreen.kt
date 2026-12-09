@@ -38,7 +38,7 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
     val accent = LocalAccent.current
     profiles.ratingTarget?.let { p -> RatingDialog(p, profiles) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item { Text("Settings", fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
+        item { Text("Settings", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
         item {
             Group("Accent colour") {
                 Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

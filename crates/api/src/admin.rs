@@ -669,6 +669,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::requests::admin_router())
         .merge(crate::notify::admin_router())
         .merge(crate::languages::admin_router())
+        .merge(crate::langhide::admin_router())
         .merge(crate::trakt::admin_router())
         .merge(crate::opensubs::admin_router())
         .merge(crate::versions::admin_router())

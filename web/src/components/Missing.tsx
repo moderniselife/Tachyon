@@ -1,7 +1,7 @@
 import '../styles/missing.css';
 import { useState } from 'react';
 import { ApiError } from '../api/client';
-import { isRequested, missingParts, useCreateRequest, type MissingEpisode, type MissingReport, type MissingSeason } from '../api/requests';
+import { foreignMissingNote, isRequested, missingParts, useCreateRequest, type MissingEpisode, type MissingReport, type MissingSeason } from '../api/requests';
 import { plural } from '../lib/format';
 
 const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
@@ -20,7 +20,7 @@ export function MissingEpisodeRow({ report, season, ep }: { report: MissingRepor
       <div className="ep-text">
         <span className="ep-code">{`S${pad(season)} E${pad(ep.episode)}`}{ep.airDate ? ` · ${new Date(ep.airDate).toLocaleDateString()}` : ''}</span>
         <span className="ep-title">{ep.name ?? `Episode ${ep.episode}`}</span>
-        <span className="ep-blurb">{create.isError ? errorText(create.error) : 'Not in your library'}</span>
+        <span className="ep-blurb">{create.isError ? errorText(create.error) : (ep.reason ?? 'Not in your library')}</span>
       </div>
       {requested ? (
         <span className="chip is-static missing-chip">Requested</span>
@@ -47,7 +47,7 @@ export function MissingSeasonPanel({ report, season }: { report: MissingReport; 
     <div className="missing-season">
       <div className="missing-season-head">
         <p>
-          <strong>{season.name ?? `Season ${season.number}`}</strong> isn’t in your library. {plural(season.episodeCount, 'episode')} {season.episodeCount === 1 ? 'has' : 'have'} aired.
+          <strong>{season.name ?? `Season ${season.number}`}</strong> {season.reason ? `isn’t in your languages (${season.reason.toLowerCase()}).` : 'isn’t in your library.'} {plural(season.episodeCount, 'episode')} {season.episodeCount === 1 ? 'has' : 'have'} aired.
         </p>
         {requested ? (
           <span className="chip is-static missing-chip">Requested</span>
@@ -79,7 +79,7 @@ export function MissingSummary({ report }: { report: MissingReport }) {
     <p className="missing-line" aria-live="polite">
       {all.length > 0 && (
         <>
-          <span>Missing: {words}</span>
+          <span>Missing: {words}{foreignMissingNote(report) ? ` (${foreignMissingNote(report)})` : ''}</span>
           {open && !create.isSuccess ? (
             <>
               <span aria-hidden="true"> · </span>
@@ -128,7 +128,7 @@ export function SeasonChecklist({ report }: { report: MissingReport }) {
           <label key={s.number} className={`season-check-row ${requested ? 'is-done' : ''}`}>
             <input type="checkbox" disabled={requested} checked={!requested && picked.includes(s.number)} onChange={() => toggle(s.number)} />
             <span>{s.name ?? `Season ${s.number}`}</span>
-            <span className="season-check-meta">{s.wholeSeasonMissing ? plural(s.episodeCount, 'episode') : `${s.missing.length} of ${s.episodeCount} missing`}</span>
+            <span className="season-check-meta">{s.wholeSeasonMissing ? plural(s.episodeCount, 'episode') : `${s.missing.length} of ${s.episodeCount} missing`}{s.reason ? ` · ${s.reason}` : ''}</span>
             {requested && <span className="chip is-static missing-chip">Requested</span>}
           </label>
         );

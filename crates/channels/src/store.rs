@@ -62,6 +62,16 @@ pub struct Channel {
 }
 
 impl Channel {
+    /// Nothing to air: a manual channel (imports) whose lineup has only flex or missing items,
+    /// else an enabled channel the library has nothing for.
+    pub fn is_empty(&self) -> bool {
+        if self.kind == "manual" {
+            !crate::model::lineup_of(&self.config).iter().any(|i| i.title_id.is_some() || (i.remote.is_some() && self.allow_friend_servers))
+        } else {
+            self.enabled && !self.active
+        }
+    }
+
     /// The channel as the planner sees it.
     pub fn spec(&self, settings: &Settings) -> ChannelSpec {
         let mut template: Template = serde_json::from_value(self.template.clone()).unwrap_or_default();

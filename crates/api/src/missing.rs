@@ -173,7 +173,8 @@ pub(crate) async fn present_episodes(pool: &PgPool, tmdb_id: i64) -> Result<Hash
          JOIN titles se ON se.parent_id = sh.id AND se.kind = 'season'
          JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
          WHERE sh.tmdb_id = $1 AND sh.kind = 'show' AND se.season_number IS NOT NULL
-           AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')",
+           AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+           AND NOT e.lang_hidden",
     )
     .bind(tmdb_id)
     .fetch_all(pool)
@@ -181,10 +182,33 @@ pub(crate) async fn present_episodes(pool: &PgPool, tmdb_id: i64) -> Result<Hash
     Ok(rows.into_iter().collect())
 }
 
+/// Episodes the library has files for that are hidden for their language (counted as missing
+/// above), with the languages their copies are in: `(season, episode)` to ISO 639-1 codes.
+pub(crate) async fn hidden_episodes(pool: &PgPool, tmdb_id: i64) -> Result<HashMap<(i32, i32), Vec<String>>, ApiError> {
+    let rows: Vec<(i32, i32, Vec<String>)> = sqlx::query_as(
+        "SELECT se.season_number, e.episode_number, e.lang_found FROM titles sh
+         JOIN titles se ON se.parent_id = sh.id AND se.kind = 'season'
+         JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
+         WHERE sh.tmdb_id = $1 AND sh.kind = 'show' AND se.season_number IS NOT NULL AND e.lang_hidden AND e.kind = 'episode'",
+    )
+    .bind(tmdb_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(s, e, f)| ((s, e), f)).collect())
+}
+
+/// "Only in German", "Only in German and French".
+pub(crate) fn only_in(found: &[String]) -> String {
+    if found.is_empty() {
+        return "Only in another language".into();
+    }
+    format!("Only in {}", found.iter().map(|c| crate::languages::lang_name(c)).collect::<Vec<_>>().join(" and "))
+}
+
 // ---- the endpoint -------------------------------------------------------------------------
 
 /// The report: seasons with what's missing, the next unaired episode.
-pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, today: &str) -> Value {
+pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, hidden: &HashMap<(i32, i32), Vec<String>>, today: &str) -> Value {
     let mut upcoming: Option<(String, i32, i32, Option<String>)> = None;
     let mut seasons = Vec::new();
     for s in &show.seasons {
@@ -204,16 +228,31 @@ pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, today: &str
             if present.contains(&(s.number, e.episode)) {
                 have += 1;
             } else {
-                missing.push(json!({ "episode": e.episode, "name": e.name, "airDate": e.air_date, "still": e.still.as_ref().map(|p| format!("{STILL}{p}")) }));
+                let mut m = json!({ "episode": e.episode, "name": e.name, "airDate": e.air_date, "still": e.still.as_ref().map(|p| format!("{STILL}{p}")) });
+                if let Some(f) = hidden.get(&(s.number, e.episode)) {
+                    m["reason"] = json!(only_in(f));
+                }
+                missing.push(m);
             }
         }
         if total == 0 {
             continue;
         }
-        seasons.push(json!({
+        // Every missing episode is one the library has in a language nobody here wants.
+        let reason = (!missing.is_empty() && missing.iter().all(|m| m["reason"].is_string())).then(|| {
+            let mut langs: Vec<String> = s.episodes.iter().filter_map(|e| hidden.get(&(s.number, e.episode))).flatten().cloned().collect();
+            langs.sort();
+            langs.dedup();
+            only_in(&langs)
+        });
+        let mut season = json!({
             "number": s.number, "name": s.name, "airDate": s.air_date, "episodeCount": total, "haveCount": have,
             "wholeSeasonMissing": have == 0, "missing": missing,
-        }));
+        });
+        if let Some(r) = reason {
+            season["reason"] = json!(r);
+        }
+        seasons.push(season);
     }
     let upcoming = upcoming.map(|(d, s, e, n)| json!({ "season": s, "episode": e, "name": n, "airDate": d }));
     json!({ "seasons": seasons, "upcoming": upcoming })
@@ -246,7 +285,10 @@ pub(crate) async fn requested(pool: &PgPool, tmdb_id: i64) -> Result<Value, ApiE
 
 async fn missing(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
     let id = crate::parse_id(&id)?;
-    state.qa(&a).await?.check_title(id).await?;
+    // A show hidden for its language is still asked about here: its episodes count as missing.
+    let mut q = state.qa(&a).await?;
+    q.show_hidden = true;
+    q.check_title(id).await?;
     let pool = state.catalog.pool();
     let row: Option<(String, Option<i64>)> = sqlx::query_as("SELECT kind, tmdb_id FROM titles WHERE id = $1").bind(id.0).fetch_optional(pool).await?;
     let Some((_, Some(tmdb_id))) = row.filter(|(k, t)| k == "show" && t.is_some()) else { return Err(ApiError::not_found("no TMDB match for this show")) };
@@ -260,7 +302,8 @@ pub(crate) async fn report_by_tmdb(state: &ApiState, tmdb_id: i64) -> Result<Val
     let Some(show) = show_data(pool, tmdb, tmdb_id).await? else { return Err(ApiError::unavailable("TMDB isn't set up on this server")) };
     let present = present_episodes(pool, tmdb_id).await?;
     let today = chrono::Utc::now().date_naive().to_string();
-    let mut out = report(&show, &present, &today);
+    let hidden = hidden_episodes(pool, tmdb_id).await?;
+    let mut out = report(&show, &present, &hidden, &today);
     out["requested"] = requested(pool, tmdb_id).await?;
     out["tmdbId"] = json!(tmdb_id);
     Ok(out)
@@ -283,12 +326,25 @@ mod tests {
     #[test]
     fn reports_missing_and_upcoming() {
         let present: HashSet<(i32, i32)> = [(1, 2)].into();
-        let r = report(&show(), &present, "2026-01-01");
+        let r = report(&show(), &present, &HashMap::new(), "2026-01-01");
         assert_eq!(r["seasons"][0]["haveCount"], 1);
         assert_eq!(r["seasons"][0]["missing"][0]["episode"], 1);
         assert_eq!(r["seasons"][1]["wholeSeasonMissing"], true);
         assert_eq!(r["seasons"][1]["episodeCount"], 1, "unaired episodes don't count");
         assert_eq!(r["upcoming"]["episode"], 2);
+    }
+
+    #[test]
+    fn hidden_episodes_carry_a_reason() {
+        let present: HashSet<(i32, i32)> = [(1, 2)].into();
+        let hidden: HashMap<(i32, i32), Vec<String>> = [((1, 1), vec!["de".to_string()]), ((2, 1), vec!["de".to_string(), "fr".to_string()])].into();
+        let r = report(&show(), &present, &hidden, "2026-01-01");
+        assert_eq!(r["seasons"][0]["missing"][0]["reason"], "Only in German");
+        assert_eq!(r["seasons"][0]["reason"], "Only in German");
+        assert_eq!(r["seasons"][1]["reason"], "Only in German and French");
+        let none = report(&show(), &present, &HashMap::new(), "2026-01-01");
+        assert!(none["seasons"][0]["missing"][0]["reason"].is_null());
+        assert!(none["seasons"][0]["reason"].is_null());
     }
 
     #[test]

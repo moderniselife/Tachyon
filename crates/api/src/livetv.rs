@@ -103,6 +103,9 @@ struct ChannelsQuery {
 async fn channels(State(state): State<ApiState>, a: Authed, Query(q): Query<ChannelsQuery>) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let mut chans = tv.channels(a.profile.0, false).await?;
+    for c in chans.iter_mut() {
+        c.logo = advertised_logo(c.logo.take());
+    }
     if q.favourites == Some(true) {
         chans.retain(|c| c.favourite);
     }
@@ -121,7 +124,8 @@ async fn channels(State(state): State<ApiState>, a: Authed, Query(q): Query<Chan
 async fn channel(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let cid = id(&cid, "channel")?;
-    let c = tv.channel(a.profile.0, cid).await?;
+    let mut c = tv.channel(a.profile.0, cid).await?;
+    c.logo = advertised_logo(c.logo.take());
     let nn = tv.now_next(&[cid]).await?.into_iter().next();
     let mut v = serde_json::to_value(&c).unwrap_or(Value::Null);
     v["now"] = serde_json::to_value(nn.as_ref().and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
@@ -203,7 +207,13 @@ pub fn dominant_colour(bytes: &[u8]) -> Option<String> {
 /// pictures of what is on.
 async fn networks(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
-    let items = tv.networks(a.profile.0).await?;
+    let mut items = tv.networks(a.profile.0).await?;
+    for n in items.iter_mut() {
+        n.logo = advertised_logo(n.logo.take());
+        if n.logo.is_none() {
+            n.logo_channel_id = None;
+        }
+    }
     let pending: Vec<(String, String)> = items.iter().filter_map(|n| n.colour_pending.clone().map(|u| (n.id.clone(), u))).collect();
     if !pending.is_empty() {
         colour_networks_from_logos(tv, pending);
@@ -214,7 +224,14 @@ async fn networks(State(state): State<ApiState>, a: Authed) -> Result<Json<Value
 /// `GET /livetv/networks/:id`: one network with its channels, each with what is on now and next.
 async fn network(State(state): State<ApiState>, a: Authed, Path(nid): Path<String>) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
-    let d = tv.network(a.profile.0, &nid).await?;
+    let mut d = tv.network(a.profile.0, &nid).await?;
+    d.network.logo = advertised_logo(d.network.logo.take());
+    if d.network.logo.is_none() {
+        d.network.logo_channel_id = None;
+    }
+    for c in d.channels.iter_mut() {
+        c.channel.logo = advertised_logo(c.channel.logo.take());
+    }
     if let Some(u) = d.network.colour_pending.clone() {
         colour_networks_from_logos(tv, vec![(d.network.id.clone(), u)]);
     }
@@ -231,18 +248,50 @@ async fn channel_logo(State(state): State<ApiState>, a: Authed, Path(cid): Path<
     Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "private, max-age=86400".to_owned())], b).into_response())
 }
 
+type LogoEntry = (std::time::Instant, Option<(String, bytes::Bytes)>);
+type LogoCache = tokio::sync::Mutex<std::collections::HashMap<String, LogoEntry>>;
+
+fn logo_cache() -> &'static LogoCache {
+    static CACHE: std::sync::OnceLock<LogoCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// The logo a channel advertises: None when there is nothing to serve (no logo, or an address the
+/// server has found unreachable), so clients show their monogram without a failed request. An
+/// address not tried yet is tried in the background and counts from the next listing on.
+fn advertised_logo(logo: Option<String>) -> Option<String> {
+    let logo = logo.filter(|l| !l.trim().is_empty())?;
+    if !(logo.starts_with("http://") || logo.starts_with("https://")) {
+        return Some(logo);
+    }
+    let known = logo_cache().try_lock().ok().and_then(|m| m.get(&logo).filter(|(at, v)| at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 })).map(|(_, v)| v.is_some()));
+    match known {
+        Some(ok) => ok.then_some(logo),
+        None => {
+            let url = logo.clone();
+            tokio::spawn(async move {
+                let _ = cached_logo(url).await;
+            });
+            Some(logo)
+        }
+    }
+}
+
 /// A logo fetched by the server and kept for a day (a failure for ten minutes).
 async fn cached_logo(url: String) -> Option<(String, bytes::Bytes)> {
-    use std::sync::OnceLock;
-    type Entry = (std::time::Instant, Option<(String, bytes::Bytes)>);
-    static CACHE: OnceLock<tokio::sync::Mutex<std::collections::HashMap<String, Entry>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = logo_cache();
     let hit = cache.lock().await.get(&url).cloned();
     match hit {
         Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 }) => v,
         _ => {
+            // Only an answer that isn't an image counts as "no logo": if the server can't reach the
+            // host at all, a viewer's browser still might, so nothing is remembered.
+            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?;
+            let res = match client.get(&url).send().await {
+                Ok(r) => r,
+                Err(_) => return None,
+            };
             let got = async {
-                let res = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?.get(&url).send().await.ok()?;
                 let ct = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
                 if !res.status().is_success() || !ct.starts_with("image/") {
                     return None;

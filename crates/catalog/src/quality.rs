@@ -1,7 +1,7 @@
 //! Versions of a title: one per available file, with a quality score derived in SQL (the
 //! `file_quality` view, migration 0900), a readable label, and the order Tachyon picks in.
 //!
-//! Pick order: healthy source, then not on a friend's Plex server (those come last), then a file the
+//! Pick order: healthy source, then audio in a wanted language, then not on a friend's Plex server (those come last), then a file the
 //! client direct-plays, then score, then size.
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,8 @@ use sqlx::FromRow;
 pub const VERSION_SELECT: &str = "SELECT q.file_id, q.title_id, q.path, q.size, q.duration_ms, q.container, \
      s.name AS source, (s.health = 'down') AS source_down, \
      q.edition, q.tier, q.hdr, q.vcodec, q.src, q.kbps, q.channels, q.acodec, q.atmos, q.score, \
-     sh.shadowed_by, (s.kind = 'plex_remote') AS on_friend, s.config->>'label' AS friend_server \
+     sh.shadowed_by, (s.kind = 'plex_remote') AS on_friend, s.config->>'label' AS friend_server, \
+     COALESCE((SELECT lf2.lang_foreign FROM files lf2 WHERE lf2.id = q.file_id LIMIT 1), false) AS lang_foreign \
      FROM file_quality q JOIN sources s ON s.id = q.source_id \
      LEFT JOIN LATERAL (SELECT x.shadowed_by FROM file_shadows x JOIN files lf ON lf.id = x.shadowed_by AND lf.state = 'available' \
                         WHERE x.file_id = q.file_id LIMIT 1) sh ON true";
@@ -62,6 +63,11 @@ pub struct Version {
     #[sqlx(default)]
     #[serde(default)]
     pub friend_server: Option<String>,
+    /// No audio in a wanted language (see `titles.lang_hidden`, migration 1200): another copy with
+    /// wanted audio is the default instead, and this one stays under "More ways to watch".
+    #[sqlx(default)]
+    #[serde(default)]
+    pub lang_foreign: bool,
 }
 
 impl Version {
@@ -229,7 +235,7 @@ pub fn pick(versions: &[Version], direct: impl Fn(&Version) -> bool) -> Option<&
         versions
             .iter()
             .filter(|v| v.hidden() == hidden)
-            .min_by_key(|v| (v.source_down, v.on_friend, !direct(v), std::cmp::Reverse(v.score), std::cmp::Reverse(v.size), v.file_id))
+            .min_by_key(|v| (v.source_down, v.lang_foreign, v.on_friend, !direct(v), std::cmp::Reverse(v.score), std::cmp::Reverse(v.size), v.file_id))
     };
     // A hidden (copied-locally) remote version is never the default while a visible one exists.
     best(false).or_else(|| best(true))
@@ -345,6 +351,7 @@ mod tests {
             shadowed_by: None,
             on_friend: false,
             friend_server: None,
+            lang_foreign: false,
         }
     }
 

@@ -3,6 +3,8 @@ import { readStore } from '../lib/storage';
 
 export const TOKEN_KEY = 'tachyon.token';
 export const PROFILE_KEY = 'tachyon.profile';
+/** An admin's "Show hidden languages" switch: ask the server to include titles hidden for their language. */
+export const SHOW_HIDDEN_KEY = 'tachyon.showHiddenLanguages';
 export const API_BASE = '/api/v1';
 
 export class ApiError extends Error {
@@ -49,6 +51,7 @@ function headers(extra?: HeadersInit): Headers {
   if (token) h.set('Authorization', `Bearer ${token}`);
   const profile = readStore(PROFILE_KEY);
   if (profile) h.set('X-Tachyon-Profile', profile);
+  if (readStore(SHOW_HIDDEN_KEY) === '1') h.set('X-Tachyon-Show-Hidden', '1');
   return h;
 }
 

@@ -85,7 +85,7 @@ pub struct LibraryRow {
 
 /// A title is playable while it, or a descendant, has an available file (same rule as `/api/v1`).
 /// Kept current by triggers on `files` (migration 0600).
-pub const PLAYABLE: &str = "t.playable";
+pub const PLAYABLE: &str = "(t.playable AND NOT t.lang_hidden)";
 
 /// `SELECT ... FROM titles t ...` producing [`ItemRow`]; the caller appends `WHERE`.
 pub fn item_select(profile: i64) -> String {
@@ -115,7 +115,7 @@ pub fn item_select(profile: i64) -> String {
              FROM titles s JOIN titles e ON e.parent_id = s.id
              LEFT JOIN watch_state w2 ON w2.profile_id = {profile} AND w2.title_id = e.id
              WHERE ((t.kind = 'show' AND s.parent_id = t.id) OR (t.kind = 'season' AND s.id = t.id))
-               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available') AND NOT e.lang_hidden
          ) c ON t.kind IN ('show', 'season')"
     )
 }
@@ -291,7 +291,7 @@ pub async fn following_n(pool: &PgPool, id: i64, n: i64) -> JfResult<Vec<i64>> {
          SELECT e.id FROM me, titles se JOIN titles e ON e.parent_id = se.id
          WHERE se.parent_id = me.show AND se.season_number > 0
            AND (se.season_number, e.episode_number) > (me.s, me.n)
-           AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+           AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available') AND NOT e.lang_hidden
          ORDER BY se.season_number, e.episode_number LIMIT $2",
     )
     .bind(id)

@@ -116,6 +116,18 @@ async fn setup(t: &T) {
 }
 
 #[tokio::test]
+async fn a_nul_in_a_server_id_is_a_400_not_a_500() {
+    let mock = MockPlex::spawn(lib()).await;
+    let Some(t) = T::new(&mock).await else { return };
+    setup(&t).await;
+    for (m, path) in [("POST", "/admin/plex/servers/%00/import"), ("POST", "/admin/plex/servers/%00/libraries"), ("PUT", "/admin/plex/servers/%00"), ("PUT", "/admin/plex/servers/x/libraries/%00")] {
+        let (st, _) = t.call(m, path, Some(json!({"enabled": true}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{m} {path}");
+    }
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn the_admin_sees_servers_and_never_a_token() {
     let mock = MockPlex::spawn(lib()).await;
     let Some(t) = T::new(&mock).await else { return };

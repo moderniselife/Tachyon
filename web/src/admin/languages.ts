@@ -84,3 +84,119 @@ export const useLanguageAction = () =>
   useAct(({ id, action }: { id: string; action: 'replace' | 'another' | 'ignore' | 'retry' }) => api.post<LanguageItem>(`/admin/languages/${id}/${action}`, {}), [KEY], (_r, v) => (v.action === 'replace' ? 'Sent to the download client.' : 'Updated.'));
 export const useLanguageScan = () => useAct(() => api.post<{ found: number }>('/admin/languages/scan', {}), [KEY], (r) => (r.found === 0 ? 'No wrong-language copies found.' : `${r.found} to look at.`));
 export const useFindEnglish = () => useAct((id: string) => api.post<{ created: number }>(`/admin/languages/title/${id}/find`, {}), [KEY], (r) => (r.created === 0 ? 'The audio looks fine.' : 'Added to Languages for review.'));
+
+// ---- hiding titles that aren't in the owner's languages --------------------------------------
+
+export type AnimeRule = 'any' | 'only';
+export type LibraryMode = 'default' | 'exempt' | 'custom';
+export type WhenReplaced = 'keep' | 'remove';
+
+export interface LibraryRule {
+  mode: LibraryMode;
+  languages: string[];
+}
+
+export interface HidingCounts {
+  episodes: number;
+  films: number;
+  shows: number;
+  unknown: number;
+  exempt: number;
+  /** Movies and episodes still waiting to be judged. */
+  pending: number;
+}
+
+export interface HidingConfig {
+  enabled: boolean;
+  preferred: string[];
+  anime: AnimeRule;
+  animeLanguages: string[];
+  libraries: Record<string, LibraryRule>;
+  whenReplaced: WhenReplaced;
+  languages: { code: string; name: string }[];
+  libraryList: { id: string; name: string; kind: string }[];
+  counts: HidingCounts;
+}
+
+export interface HiddenTitle {
+  id: string;
+  kind: 'movie' | 'show';
+  title: string;
+  year: number | null;
+  tmdbId: number | null;
+  found: { code: string; name: string }[];
+  summary: string;
+  kept: boolean;
+  exempt: boolean;
+  hiddenEpisodes: number;
+}
+
+export interface UnknownTitle {
+  id: string;
+  kind: 'movie' | 'show';
+  title: string;
+  year: number | null;
+  unknownEpisodes?: number;
+}
+
+export interface HidingTitles {
+  hidden: HiddenTitle[];
+  exempt: HiddenTitle[];
+  unknown: UnknownTitle[];
+  counts: HidingCounts;
+}
+
+export type HidingAction = 'request' | 'keep' | 'unkeep' | 'exempt' | 'unexempt';
+
+/** "312 episodes hidden, 41 films hidden" (zero parts are left out; nothing hidden says so). */
+export function hiddenSummary(c: Pick<HidingCounts, 'episodes' | 'films' | 'shows'>): string {
+  const part = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many} hidden`;
+  const parts = [c.episodes > 0 ? part(c.episodes, 'episode', 'episodes') : '', c.films > 0 ? part(c.films, 'film', 'films') : '', c.shows > 0 ? part(c.shows, 'show', 'shows') : ''].filter(Boolean);
+  return parts.length ? parts.join(', ') : 'Nothing is hidden';
+}
+
+/** Adds or removes a language code, keeping the list in the order picked and never empty-duplicating. */
+export function toggleCode(list: string[], code: string, on: boolean): string[] {
+  const rest = list.filter((c) => c !== code);
+  return on ? [...rest, code] : rest;
+}
+
+/** A library's rule from the saved ones; libraries without one follow the global rule. */
+export function ruleFor(libraries: Record<string, LibraryRule>, id: string): LibraryRule {
+  return libraries[id] ?? { mode: 'default', languages: [] };
+}
+
+/** Changes one library's mode; `custom` starts from the preferred languages. Default rules aren't kept. */
+export function setLibraryMode(libraries: Record<string, LibraryRule>, id: string, mode: LibraryMode, preferred: string[]): Record<string, LibraryRule> {
+  const next = { ...libraries };
+  if (mode === 'default') delete next[id];
+  else next[id] = { mode, languages: mode === 'custom' ? (next[id]?.languages.length ? next[id].languages : preferred) : [] };
+  return next;
+}
+
+/** Whether the form differs from what is saved, and is valid to save. */
+export function hidingDraftState(saved: HidingConfig, d: Pick<HidingConfig, 'enabled' | 'anime' | 'animeLanguages' | 'libraries' | 'whenReplaced'>): { dirty: boolean; valid: boolean; problem: string | null } {
+  const customEmpty = Object.values(d.libraries).some((r) => r.mode === 'custom' && r.languages.length === 0);
+  let problem: string | null = null;
+  if (d.anime === 'only' && d.animeLanguages.length === 0) problem = 'Pick at least one language for anime.';
+  else if (customEmpty) problem = 'A library with its own languages needs at least one.';
+  const same = JSON.stringify([saved.enabled, saved.anime, saved.animeLanguages, saved.libraries, saved.whenReplaced]) === JSON.stringify([d.enabled, d.anime, d.animeLanguages, d.libraries, d.whenReplaced]);
+  return { dirty: !same, valid: problem === null, problem };
+}
+
+/** Request English is for what has a TMDB match; the rest can only be kept or marked fine. */
+export function canRequest(t: Pick<HiddenTitle, 'tmdbId'>): boolean {
+  return t.tmdbId !== null;
+}
+
+const HKEY = ['admin', 'language-hiding'];
+
+export const useHidingConfig = () => useQuery({ queryKey: [...HKEY, 'config'], queryFn: ({ signal }) => api.get<HidingConfig>('/admin/language-hiding', undefined, signal), refetchInterval: (q) => ((q.state.data?.counts.pending ?? 0) > 0 ? 3000 : false) });
+export const useHidingTitles = () => useQuery({ queryKey: [...HKEY, 'titles'], queryFn: ({ signal }) => api.get<HidingTitles>('/admin/language-hiding/titles', undefined, signal), refetchInterval: 15_000 });
+export const useSaveHiding = () =>
+  useAct((b: Partial<Pick<HidingConfig, 'enabled' | 'preferred' | 'anime' | 'animeLanguages' | 'libraries' | 'whenReplaced'>>) => api.put<HidingConfig>('/admin/language-hiding', b), [HKEY, KEY, ['libraries'], ['home']], (r, v) => (v.enabled === undefined || v.enabled === r.enabled ? (v.enabled === undefined ? 'Language settings saved.' : r.enabled ? 'Hiding is on. Checking your library…' : 'Hiding is off.') : 'Saved.'));
+export const useRecheckHiding = () => useAct(() => api.post<{ counts: HidingCounts }>('/admin/language-hiding/recheck', {}), [HKEY], 'Checking every title again…');
+export const useHidingAction = () =>
+  useAct(({ id, action }: { id: string; action: HidingAction }) => api.post<{ counts: HidingCounts }>(`/admin/language-hiding/title/${id}/${action}`, {}), [HKEY, ['libraries'], ['home']], (_r, v) =>
+    v.action === 'request' ? 'Requested in English.' : v.action === 'exempt' ? 'Marked as fine. It is shown again.' : v.action === 'unexempt' ? 'Hidden again.' : 'Updated.',
+  );

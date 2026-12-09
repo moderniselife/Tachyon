@@ -370,11 +370,54 @@ pub struct TunarrOptions {
     pub own_servers: Vec<String>,
     /// Channels made by the import keep friend-server programmes in their lineups.
     pub allow_friend_servers: bool,
+    /// Where channel logos are copied to, so they do not depend on Tunarr staying up. Without it
+    /// the logo is dropped (a Tunarr address would only break later).
+    #[serde(skip)]
+    pub art: Option<tachyon_metadata::art::ArtStore>,
+}
+
+/// Copies a Tunarr icon into the art store: the address Tunarr gave, then the same path on the
+/// base URL the import used (Tunarr reports its icons on a port it does not serve them on). None
+/// when neither works.
+pub async fn store_logo(art: &tachyon_metadata::art::ArtStore, base_url: &str, icon: &str) -> Option<String> {
+    let icon = icon.trim();
+    if icon.is_empty() {
+        return None;
+    }
+    if tachyon_metadata::art::key_from_url(icon).is_some() {
+        return Some(icon.to_owned());
+    }
+    let base = if base_url.trim().is_empty() { DEFAULT_BASE_URL } else { base_url.trim() }.trim_end_matches('/').to_owned();
+    let mut candidates: Vec<String> = vec![];
+    if icon.starts_with("http://") || icon.starts_with("https://") {
+        candidates.push(icon.to_owned());
+        if let Ok(u) = reqwest::Url::parse(icon) {
+            let mut path = u.path().to_owned();
+            if let Some(q) = u.query() {
+                path = format!("{path}?{q}");
+            }
+            candidates.push(format!("{base}{path}"));
+        }
+    } else {
+        candidates.push(format!("{base}/{}", icon.trim_start_matches('/')));
+    }
+    candidates.dedup();
+    for url in candidates {
+        match art.fetch(&url, &url, &[]).await {
+            Ok(key) => return Some(tachyon_metadata::art::url_for(&key)),
+            Err(e) => tracing::debug!(url, "copying a Tunarr logo: {e}"),
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TunarrSummary {
+    /// The channels this import created or updated (they are planned right after).
+    pub channel_ids: Vec<i64>,
+    /// Of those, the ones with nothing to air yet (only flex or missing programmes).
+    pub empty: usize,
     pub run_id: i64,
     pub channels: usize,
     pub created: usize,
@@ -493,7 +536,12 @@ async fn run_import(pool: &PgPool, api: &dyn TunarrApi, opts: &TunarrOptions, ru
                 *d = lineup_durs.get(i).copied().unwrap_or(0);
             }
         }
-        data.push(ChanData { tid, number, name, logo: c.get("icon").and_then(|i| i.get("path")).and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned), group: s(c, "groupTitle"), start_ms: n(c, "startTime"), slots });
+        let icon = c.get("icon").and_then(|i| i.get("path")).and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned);
+        let logo = match (&opts.art, icon) {
+            (Some(art), Some(i)) => store_logo(art, &opts.base_url, &i).await,
+            _ => None,
+        };
+        data.push(ChanData { tid, number, name, logo, group: s(c, "groupTitle"), start_ms: n(c, "startTime"), slots });
     }
 
     // which servers are yours
@@ -544,12 +592,16 @@ async fn run_import(pool: &PgPool, api: &dyn TunarrApi, opts: &TunarrOptions, ru
         let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, origin FROM vchannels WHERE number = $1").bind(cd.number).fetch_optional(pool).await?;
         match existing {
             None => {
-                create_channel(pool, NewChannel { number: cd.number, name: cd.name.clone(), logo: cd.logo.clone(), group_title: cd.group.clone(), kind: Some("manual".into()), template: None, config: Some(config), brief: None, classification: Some("none".into()), enabled: Some(true), filler_list_ids: None, allow_friend_servers: Some(opts.allow_friend_servers), origin: Some("tunarr".into()) }).await?;
+                let c = create_channel(pool, NewChannel { number: cd.number, name: cd.name.clone(), logo: cd.logo.clone(), group_title: cd.group.clone(), kind: Some("manual".into()), template: None, config: Some(config), brief: None, classification: Some("none".into()), enabled: Some(true), filler_list_ids: None, allow_friend_servers: Some(opts.allow_friend_servers), origin: Some("tunarr".into()) }).await?;
+                sum.channel_ids.push(c.id);
+                sum.empty += usize::from(matched + friend == 0);
                 sum.created += 1;
             }
             Some((id, origin)) if origin == "tunarr" => {
                 let patch = json!({"name": cd.name, "logo": cd.logo, "groupTitle": cd.group, "config": config});
                 update_channel(pool, id, &ChannelPatch(patch.as_object().cloned().unwrap_or_default())).await?;
+                sum.channel_ids.push(id);
+                sum.empty += usize::from(matched + friend == 0);
                 sum.updated += 1;
             }
             Some(_) => {

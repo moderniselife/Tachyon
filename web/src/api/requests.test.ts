@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRequested, missingParts, requestParts, type MissingReport } from './requests';
+import { foreignMissingNote, isRequested, missingParts, requestParts, type MissingReport } from './requests';
 
 const ep = (episode: number) => ({ episode, name: null, airDate: null, still: null });
 const report: MissingReport = {
@@ -27,5 +27,17 @@ describe('missing seasons and episodes', () => {
     expect(requestParts({ mediaType: 'tv', seasons: null, episodes: null })).toBe('All seasons');
     expect(requestParts({ mediaType: 'tv', seasons: [2, 3], episodes: [{ season: 1, episode: 4 }] })).toBe('Seasons 2, 3 and episode S1E4');
     expect(requestParts({ mediaType: 'movie', seasons: null })).toBe('');
+  });
+});
+
+describe('foreignMissingNote', () => {
+  const mep = (episode: number, reason?: string) => ({ episode, name: null, airDate: null, still: null, ...(reason ? { reason } : {}) });
+  it('counts the missing episodes the library has in another language', () => {
+    const seasons = [
+      { number: 1, name: null, airDate: null, episodeCount: 3, haveCount: 0, wholeSeasonMissing: true, missing: [mep(1, 'Only in German'), mep(2, 'Only in German'), mep(3)] },
+      { number: 2, name: null, airDate: null, episodeCount: 1, haveCount: 0, wholeSeasonMissing: true, missing: [mep(1, 'Only in French')] },
+    ];
+    expect(foreignMissingNote({ seasons })).toBe('2 episodes only in German, 1 episode only in French');
+    expect(foreignMissingNote({ seasons: [{ ...seasons[0], missing: [mep(3)] }] })).toBeNull();
   });
 });

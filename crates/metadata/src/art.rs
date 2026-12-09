@@ -57,6 +57,12 @@ pub struct ArtStore {
     resize_slots: Arc<Semaphore>,
 }
 
+impl std::fmt::Debug for ArtStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArtStore").field("dir", &self.dir).finish()
+    }
+}
+
 /// Snap a requested width up to one of [`WIDTHS`] (the largest for anything bigger).
 pub fn snap_width(w: u32) -> u32 {
     WIDTHS.iter().copied().find(|&s| s >= w).unwrap_or(WIDTHS[WIDTHS.len() - 1])

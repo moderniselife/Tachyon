@@ -30,6 +30,8 @@ export interface MissingEpisode {
   name: string | null;
   airDate: string | null;
   still: string | null;
+  /** Why it counts as missing though the library has it: "Only in German". */
+  reason?: string;
 }
 
 export interface MissingSeason {
@@ -41,6 +43,8 @@ export interface MissingSeason {
   haveCount: number;
   wholeSeasonMissing: boolean;
   missing: MissingEpisode[];
+  /** Set when everything missing here is in another language. */
+  reason?: string;
 }
 
 /** `GET /titles/{id}/missing`: what TMDB says has aired against what the library has. */
@@ -168,6 +172,14 @@ export const statusLabel: Record<string, string> = {
 /** Whether an open request already covers a season (and, given, one of its episodes). */
 export function isRequested(r: MissingReport['requested'], season: number, episode?: number): boolean {
   return r.all || r.seasons.includes(season) || (episode != null && r.episodes.some((e) => e.season === season && e.episode === episode));
+}
+
+/** "3 episodes only in German" for the missing episodes the library has in another language; null when there are none. */
+export function foreignMissingNote(report: Pick<MissingReport, 'seasons'>): string | null {
+  const by = new Map<string, number>();
+  for (const s of report.seasons) for (const m of s.missing) if (m.reason) by.set(m.reason, (by.get(m.reason) ?? 0) + 1);
+  if (by.size === 0) return null;
+  return [...by].map(([reason, n]) => `${n} ${n === 1 ? 'episode' : 'episodes'} ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`).join(', ');
 }
 
 /** What "Request all" would ask for: whole seasons that have nothing here, single episodes of the rest. */

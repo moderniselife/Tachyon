@@ -35,6 +35,14 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/plex-remote/hls/:session/:file", get(hls_file))
 }
 
+/// Path ids come from the client: no NUL or control characters (the database refuses them).
+fn clean(parts: &[&str]) -> Result<(), ApiError> {
+    if parts.iter().any(|p| p.chars().any(char::is_control)) {
+        return Err(ApiError::bad_request("the id can't contain control characters"));
+    }
+    Ok(())
+}
+
 fn svc(st: &ApiState) -> Result<Arc<PlexFriends>, ApiError> {
     st.friends.clone().ok_or_else(|| ApiError::not_found("streaming from friends' Plex servers is not set up on this server"))
 }
@@ -47,7 +55,7 @@ pub(crate) fn friend_err(e: FriendError) -> ApiError {
         FriendError::Offline(..) | FriendError::Plex(_) => ApiError::bad_gateway(&e.to_string()),
         FriendError::Busy(_) => ApiError::unavailable(&e.to_string()),
         FriendError::Other(m) => ApiError::bad_request(&m),
-        FriendError::Db(e) => ApiError::internal(&e.to_string()),
+        FriendError::Db(e) => ApiError::from(e),
     }
 }
 
@@ -163,22 +171,26 @@ struct EnabledIn {
 }
 
 async fn set_server(State(st): State<ApiState>, _a: AdminAuthed, Path(machine): Path<String>, Json(b): Json<EnabledIn>) -> Result<Json<Value>, ApiError> {
+    clean(&[&machine])?;
     let s = svc(&st)?.set_enabled(&machine, b.enabled).await.map_err(friend_err)?;
     Ok(Json(json!({ "machineId": s.machine_id, "enabled": s.enabled, "online": s.online, "error": s.error })))
 }
 
 async fn refresh_libraries(State(st): State<ApiState>, _a: AdminAuthed, Path(machine): Path<String>) -> Result<Json<Value>, ApiError> {
+    clean(&[&machine])?;
     let n = svc(&st)?.sync_libraries(&machine).await.map_err(friend_err)?;
     Ok(Json(json!({ "libraries": n })))
 }
 
 async fn set_library(State(st): State<ApiState>, _a: AdminAuthed, Path((machine, key)): Path<(String, String)>, Json(b): Json<EnabledIn>) -> Result<StatusCode, ApiError> {
+    clean(&[&machine, &key])?;
     svc(&st)?.set_library_enabled(&machine, &key, b.enabled).await.map_err(friend_err)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /admin/plex/servers/{id}/import`: imports the picked libraries in the background.
 async fn start_import(State(st): State<ApiState>, _a: AdminAuthed, Path(machine): Path<String>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    clean(&[&machine])?;
     let f = svc(&st)?;
     let s = f.server(&machine).await.map_err(friend_err)?;
     if !s.enabled {

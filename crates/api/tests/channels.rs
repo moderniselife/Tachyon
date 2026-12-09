@@ -54,7 +54,12 @@ impl T {
         cat.migrate().await.unwrap();
         let dir = tempfile::tempdir().unwrap();
         let ai = AiService::new(pool.clone(), dir.path().join("ai"), FileConfig::default());
-        let state = ApiState::new(cat.clone(), Tokens::new(b"k".to_vec(), 3600), Arc::new(Hooks)).with_ai(ai);
+        let art = tachyon_metadata::art::ArtStore::new(dir.path().join("art")).unwrap();
+        // Live TV with the built-in channels, as the server wires it (the periodic sync has run once, on nothing)
+        let tv = tachyon_livetv::LiveTv::new(pool.clone(), tachyon_livetv::Settings::default(), None, None);
+        tv.enable_virtual(Arc::new(tachyon_livetv::virt::PgSchedule::new(pool.clone())), None);
+        tv.start().await.unwrap();
+        let state = ApiState::new(cat.clone(), Tokens::new(b"k".to_vec(), 3600), Arc::new(Hooks)).with_ai(ai).with_art(art).with_livetv(Arc::new(tv));
         let app = Router::new().nest("/api/v1", router(state));
         let source: i64 = sqlx::query_scalar("INSERT INTO sources (name, kind) VALUES ('t', 'local') RETURNING id").fetch_one(&pool).await.unwrap();
         let mut t = T { app, cat, admin, name, token: String::new(), source, _dir: dir };
@@ -226,6 +231,66 @@ async fn tunarr_import_over_http_with_friend_server_report() {
     // an unreachable Tunarr is a 4xx/5xx, not a hang
     let (s, _) = t.call("POST", "/admin/channels/import/tunarr", Some(json!({"baseUrl": "http://127.0.0.1:1"}))).await;
     assert!(s.is_client_error() || s.is_server_error());
+    t.finish().await;
+}
+
+const PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+/// Import plans the channels and mirrors them into the "Tachyon channels" tuner by itself; logos
+/// are copied into the art store (the port Tunarr reports may be wrong: the import's base URL is
+/// tried too); channels with nothing to air are shown as empty and kept out of the guide.
+#[tokio::test]
+async fn tunarr_import_plans_mirrors_and_keeps_logos() {
+    let t = t!();
+    t.show("King Gary", &["Comedy"], "TV-PG", 3, 22).await;
+    let fixture: std::collections::HashMap<String, Value> = serde_json::from_str(include_str!("../../channels/tests/fixtures/tunarr.json")).unwrap();
+    let fixture = Arc::new(fixture);
+    let f = fixture.clone();
+    let app = Router::new().fallback(get(move |uri: axum::http::Uri| {
+        let f = f.clone();
+        async move {
+            if uri.path().starts_with("/images/") {
+                return ([(axum::http::header::CONTENT_TYPE, "image/png")], PNG.to_vec()).into_response_();
+            }
+            match f.get(uri.path()) {
+                Some(v) => Json(v.clone()).into_response_(),
+                None => axum::http::StatusCode::NOT_FOUND.into_response_(),
+            }
+        }
+    }));
+    let base = serve(app).await;
+    // nothing is mirrored yet
+    assert_eq!(t.ok("GET", "/livetv/channels", None).await["items"].as_array().unwrap().len(), 0);
+    let r = t.ok("POST", "/admin/channels/import/tunarr", Some(json!({"baseUrl": base, "ownServers": ["Home Plex"]}))).await;
+    assert_eq!(r["empty"], 2, "{r}");
+
+    // no manual replan or tuner refresh: the playable channel is scheduled and mirrored
+    let list = t.ok("GET", "/admin/channels", None).await;
+    let items = list["items"].as_array().unwrap();
+    let by = |n: i64| items.iter().find(|c| c["number"] == n).unwrap();
+    assert_eq!(by(701)["active"], true, "{}", by(701));
+    assert_eq!(by(701)["empty"], false);
+    // flex-only channels are shown as empty and are not scheduled
+    for n in [1, 790] {
+        assert_eq!((by(n)["empty"].clone(), by(n)["active"].clone()), (json!(true), json!(false)), "{}", by(n));
+    }
+    let live = t.ok("GET", "/livetv/channels", None).await;
+    let numbers: Vec<String> = live["items"].as_array().unwrap().iter().map(|c| c["number"].as_str().unwrap().to_string()).collect();
+    assert_eq!(numbers, vec!["701".to_string()], "only the channel with content is in the guide");
+    assert_eq!(live["items"][0]["network"]["name"], "Your channels");
+
+    // an empty channel's schedule answers at once, with the note and no days
+    let t0 = std::time::Instant::now();
+    let sc = t.ok("GET", &format!("/admin/channels/{}/schedule", by(1)["id"]), None).await;
+    assert!(t0.elapsed() < std::time::Duration::from_secs(2), "{:?}", t0.elapsed());
+    assert_eq!((sc["days"].as_array().unwrap().len(), &sc["empty"]), (0, &json!(true)), "{sc}");
+    // logos live in Tachyon's art store: the reported address worked on Tunarr's base URL; none for no icon
+    let logo = by(701)["logo"].as_str().unwrap();
+    assert!(logo.starts_with("/api/v1/art/"), "{logo}");
+    assert!(by(1)["logo"].as_str().is_some_and(|l| l.starts_with("/api/v1/art/")), "the wrong port falls back to the base URL: {}", by(1));
+    assert!(by(790)["logo"].is_null());
+    // the mirrored channel carries it too, so no failed request for a tuner address
+    assert_eq!(live["items"][0]["logo"], logo);
     t.finish().await;
 }
 

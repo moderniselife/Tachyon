@@ -35,6 +35,8 @@ export interface AdminChannel {
   classification: Classification;
   enabled: boolean;
   active: boolean;
+  /** Nothing to air (only flex or missing programmes): the admin shows "empty — add content". */
+  empty?: boolean;
   fillerListIds: number[];
   allowFriendServers: boolean;
   origin: string;

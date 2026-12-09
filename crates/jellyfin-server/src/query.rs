@@ -381,7 +381,7 @@ pub async fn next_up(pool: &PgPool, profile: i64, series: Option<i64>, library: 
              FROM titles se JOIN titles e ON e.parent_id = se.id
              LEFT JOIN watch_state w ON w.profile_id = {profile} AND w.title_id = e.id
              WHERE se.parent_id = {show} AND se.season_number > 0
-               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available') AND NOT e.lang_hidden
              ORDER BY se.season_number, e.episode_number"
         ))
         .fetch_all(pool)

@@ -214,7 +214,7 @@ impl Indexer {
             let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;
             return false;
         }
-        match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, None)).await {
+        match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, (job.prio >= Priority::NextUp).then(|| self.app.warm_chunk(&job.source)))).await {
             Ok(Ok(r)) => {
                 self.built.fetch_add(1, Relaxed);
                 let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, r.index_bytes as i64, &key).await;

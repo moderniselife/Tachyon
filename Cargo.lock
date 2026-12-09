@@ -2843,6 +2843,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "tachyon-catalog",
+ "tachyon-metadata",
  "tokio",
  "toml",
  "tracing",

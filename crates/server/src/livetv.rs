@@ -210,6 +210,28 @@ impl PlayoutBackend for ChannelsBackend {
         Ok(SourceMedia { lease: Some(tachyon_livetv::playout::MediaLease(Arc::new(lease))), file_id, input: self.playback.loopback_url(&m.source, &path), source: m.source, path })
     }
 
+    /// The catalog's streams table instead of an ffprobe over a slow remote. It has no frame rate
+    /// or field order, so the rate is left unknown (0): the file is re-encoded, never copied.
+    async fn stream_info(&self, media: &SourceMedia) -> Option<tachyon_livetv::playout::SourceProbe> {
+        if media.file_id <= 0 {
+            return None;
+        }
+        let rows: Vec<(String, Option<String>, Option<i32>, Option<i32>)> =
+            sqlx::query_as("SELECT kind, codec, width, height FROM streams WHERE file_id = $1 ORDER BY is_default DESC, idx").bind(media.file_id).fetch_all(self.catalog.pool()).await.ok()?;
+        let video = rows.iter().find(|r| r.0 == "video" && r.1.is_some() && r.2.unwrap_or(0) > 0 && r.3.unwrap_or(0) > 0)?;
+        let duration_ms: Option<i64> = sqlx::query_scalar("SELECT duration_ms FROM files WHERE id = $1").bind(media.file_id).fetch_optional(self.catalog.pool()).await.ok()?.flatten();
+        Some(tachyon_livetv::playout::SourceProbe {
+            vcodec: tachyon_playback::profile::norm_codec(video.1.as_deref().unwrap_or_default()),
+            width: video.2.unwrap_or(0),
+            height: video.3.unwrap_or(0),
+            fps: 0.0,
+            pix_fmt: None,
+            interlaced: false,
+            has_audio: rows.iter().any(|r| r.0 == "audio"),
+            duration_ms: duration_ms.filter(|d| *d > 0),
+        })
+    }
+
     async fn warm(&self, media: &SourceMedia, offset_ms: i64) {
         let Ok(file) = self.app.open(&media.source, &media.path).await else { return };
         let duration = self.app.cache.get(&media.source, &media.path).await.ok().flatten().and_then(|e| e.meta.duration_ms).filter(|d| *d > 0);

@@ -175,7 +175,7 @@ pub async fn config(pool: &PgPool) -> Result<Config, ApiError> {
     Ok(c)
 }
 
-fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
+pub(crate) fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
     let mut c = cur.clone();
     if let Some(p) = b.get("preferred") {
         let list: Vec<String> = serde_json::from_value(p.clone()).map_err(|_| ApiError::bad_request("preferred must be a list of language codes"))?;
@@ -201,6 +201,21 @@ fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
         c.keep_old = k;
     }
     Ok(c)
+}
+
+/// A language name or code from the settings as an ISO 639-1 code we know; `None` otherwise.
+pub(crate) fn known_code(l: &str) -> Option<String> {
+    norm(l).filter(|c| LANGS.iter().any(|(x, _, _)| x == c))
+}
+
+/// The language list for the settings screens.
+pub(crate) fn language_list() -> Vec<Value> {
+    LANGS.iter().map(|(c, _, n)| json!({"code": c, "name": n})).collect()
+}
+
+pub(crate) async fn save_config(pool: &PgPool, c: &Config) -> Result<(), ApiError> {
+    sqlx::query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value").bind(KEY).bind(serde_json::to_value(c).unwrap_or_default()).execute(pool).await?;
+    Ok(())
 }
 
 fn config_json(c: &Config) -> Value {

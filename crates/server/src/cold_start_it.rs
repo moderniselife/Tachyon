@@ -70,6 +70,7 @@ impl Mock {
 }
 
 struct Rig {
+    app: Arc<crate::App>,
     svc: Arc<PlaybackService>,
     base: String,
     mock: Mock,
@@ -80,6 +81,10 @@ impl Rig {
     /// Files are made into the mock's folder by `make_files`; the server runs with its remote
     /// source pointing at the mock. `sizes`: files whose size the catalog would know.
     async fn new(tag: &str, make_files: impl FnOnce(&Path), known_sizes: bool) -> Rig {
+        Self::with(tag, make_files, known_sizes, 2, 2).await
+    }
+
+    async fn with(tag: &str, make_files: impl FnOnce(&Path), known_sizes: bool, segment_mb: u64, chunk_mb: u64) -> Rig {
         let root = std::env::temp_dir().join(format!("tachyon-cold-{tag}-{}", std::process::id()));
         let media = root.join("media");
         std::fs::create_dir_all(&media).unwrap();
@@ -90,7 +95,7 @@ impl Rig {
         std::fs::write(
             &cfg,
             format!(
-                "listen = \"127.0.0.1:{port}\"\ncache_dir = {:?}\nauto_index = true\nsegment_mb = 2\nstart_chunk_mb = 2\n\n[[sources]]\nname = \"slow\"\nkind = \"http\"\nbase_url = \"http://127.0.0.1:{}\"\nmax_connections = 6\n",
+                "listen = \"127.0.0.1:{port}\"\ncache_dir = {:?}\nauto_index = true\nsegment_mb = {segment_mb}\nstart_chunk_mb = {chunk_mb}\n\n[[sources]]\nname = \"slow\"\nkind = \"http\"\nbase_url = \"http://127.0.0.1:{}\"\nmax_connections = 6\n",
                 root.join("cache").to_str().unwrap(),
                 mock.port
             ),
@@ -108,7 +113,7 @@ impl Rig {
         let router = crate::stream_router(app.clone()).nest("/api/v1", tachyon_api::playback_router(svc.clone()));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
         tokio::spawn(async move { axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() });
-        Rig { svc, base: format!("http://127.0.0.1:{port}"), mock, root }
+        Rig { app, svc, base: format!("http://127.0.0.1:{port}"), mock, root }
     }
 
     fn upstream(&self) -> u64 {
@@ -252,4 +257,83 @@ async fn direct_play_reads_start_tail_then_middle() {
     // only a read somewhere new asks again, and the background index build adds none
     assert!(after_mid.1 <= 3, "the middle took {} requests in all", after_mid.1);
     std::fs::remove_dir_all(&r.root).ok();
+}
+
+/// A real-structure mkv (chapters, a font attachment, tags, cues at the end), big enough that
+/// the head, the tail and the media are far apart, with the production settings (8 MB segments,
+/// no start chunk) and its open index already built, as on the real server.
+fn make_real(d: &Path) {
+    std::fs::write(d.join("ch.txt"), ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=30000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=30000\nEND=60000\ntitle=Two\n").unwrap();
+    let font: Vec<u8> = (0..600_000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+    std::fs::write(d.join("f.ttf"), font).unwrap();
+    let o = Command::new("ffmpeg")
+        .current_dir(d)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:size=320x240:rate=24:duration=60,geq=random(1)*255:128:128", "-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-i", "ch.txt"])
+        .args(["-map", "0:v", "-map", "1:a", "-map_metadata", "2", "-map_chapters", "2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-g", "48", "-c:a", "aac", "-attach", "f.ttf", "-metadata:s:t", "mimetype=font/ttf", "-metadata", "title=real", "-f", "matroska", "real.mkv"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn probe_of_an_indexed_real_mkv_needs_at_most_two_requests() {
+    if !have("ffmpeg") || !have("ffprobe") {
+        return;
+    }
+    let r = Rig::with("real", make_real, true, 8, 0).await;
+    // the index was built a moment ago (the indexer, or the play before)
+    r.app.build_index("slow", "real.mkv", None).await.unwrap();
+    let built = r.mock.log.lock().unwrap().len();
+    eprintln!("REAL index build: {built} requests {:?}", r.mock.log.lock().unwrap());
+    let (t0, q0) = (Instant::now(), r.upstream());
+    let p = r.svc.probe("slow", "real.mkv").await.expect("probe");
+    let log: Vec<String> = r.mock.log.lock().unwrap()[built..].to_vec();
+    eprintln!("REAL probe after index: {} ms, {} requests {:?}", t0.elapsed().as_millis(), r.upstream() - q0, log);
+    assert_eq!(p.chapters.len(), 2);
+    assert!(log.len() <= 2, "probe took {} requests: {log:?}", log.len());
+    std::fs::remove_dir_all(&r.root).ok();
+}
+
+/// The indexer (or a title page warming the file) is building the index while the play probes
+/// the same file: one set of requests, not two.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_probe_during_an_index_build_shares_its_requests() {
+    if !have("ffmpeg") || !have("ffprobe") {
+        return;
+    }
+    let r = Rig::with("shared", make_real, true, 8, 0).await;
+    let chunk = r.app.warm_chunk("slow");
+    let app = r.app.clone();
+    let build = tokio::spawn(async move { app.build_index("slow", "real.mkv", Some(chunk)).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let t0 = Instant::now();
+    let p = r.svc.probe("slow", "real.mkv").await.expect("probe");
+    build.await.unwrap().unwrap();
+    let log = r.mock.log.lock().unwrap().clone();
+    eprintln!("REAL build + probe at once: {} ms, {} requests {:?}", t0.elapsed().as_millis(), log.len(), log);
+    assert_eq!(p.chapters.len(), 2);
+    // the build's pair, plus the run that carries on past the start chunk for the first segments
+    assert!(log.len() <= 3 && log[..2].iter().any(|l| l.starts_with("bytes=0-")), "{} requests: {log:?}", log.len());
+    assert!(t0.elapsed() < Duration::from_millis(2 * DELAY_MS + 1500), "took {:?}", t0.elapsed());
+}
+
+/// A title page warmed the file (header, a few MB of media, and the tail in one request pair):
+/// pressing Play probes and starts with nothing more asked of the source.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warmed_title_probes_without_new_requests() {
+    if !have("ffmpeg") || !have("ffprobe") {
+        return;
+    }
+    let r = Rig::with("warmed", make_real, true, 8, 0).await;
+    let chunk = r.app.warm_chunk("slow");
+    r.app.build_index("slow", "real.mkv", Some(chunk)).await.unwrap();
+    let built = r.mock.log.lock().unwrap().len();
+    let t0 = Instant::now();
+    r.svc.probe("slow", "real.mkv").await.expect("probe");
+    let log: Vec<String> = r.mock.log.lock().unwrap()[built..].to_vec();
+    eprintln!("REAL warmed probe: build {built} requests, probe {} ms, {} more requests {log:?}", t0.elapsed().as_millis(), log.len());
+    assert_eq!(built, 2);
+    // nothing the probe waits for: only the run past the start chunk, started in the background
+    assert!(log.len() <= 1 && log.iter().all(|l| l.starts_with("bytes=8388608-")), "{log:?}");
+    assert!(t0.elapsed() < Duration::from_millis(DELAY_MS), "probe waited {:?}", t0.elapsed());
 }

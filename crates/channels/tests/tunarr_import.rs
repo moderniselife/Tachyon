@@ -69,7 +69,7 @@ async fn maps_the_lineup_in_order_with_flex_friend_and_missing_items() {
     let chans = store::list_channels(&db.pool).await.unwrap();
     let a = chans.iter().find(|c| c.number == 701).unwrap();
     assert_eq!((a.kind.as_str(), a.origin.as_str(), a.group_title.as_deref(), a.allow_friend_servers), ("manual", "tunarr", Some("Syndicate"), false));
-    assert_eq!(a.logo.as_deref(), Some("http://192.168.1.124:8010/images/uploads/83cc822b-4888-42b2-a490-240f129e6567.png"));
+    assert_eq!(a.logo, None, "without an art store the Tunarr address is not kept");
     let lineup = tachyon_channels::model::lineup_of(&a.config);
     assert_eq!(lineup.len(), 41, "every lineup item keeps its place");
     assert_eq!(lineup[0].title_id, Some(e1));

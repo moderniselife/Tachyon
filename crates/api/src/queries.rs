@@ -27,6 +27,8 @@ pub(crate) struct Q<'a> {
     pub max_age: Option<i32>,
     /// Friends' Plex servers, for versions that live on one.
     pub friends: Option<std::sync::Arc<tachyon_plexfriends::PlexFriends>>,
+    /// An admin reviewing titles hidden for their language (`X-Tachyon-Show-Hidden: 1`).
+    pub show_hidden: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,7 +120,8 @@ impl Sort {
 }
 
 /// Kept current by triggers on `files` (migration 0600).
-pub(crate) const PLAYABLE: &str = "t.playable";
+/// Playable and not hidden for its language (`titles.lang_hidden`, migration 1200).
+pub(crate) const PLAYABLE: &str = "(t.playable AND NOT t.lang_hidden)";
 
 #[derive(Debug, Clone, FromRow)]
 struct CardRow {
@@ -269,6 +272,24 @@ impl Q<'_> {
         self.allowed.as_ref().is_none_or(|a| a.contains(&library))
     }
 
+    /// The playable test for titles (`t`); admins reviewing hidden languages see those too.
+    pub(crate) fn playable(&self) -> &'static str {
+        if self.show_hidden {
+            "t.playable"
+        } else {
+            PLAYABLE
+        }
+    }
+
+    /// The same for children (`alias`): hidden episodes and seasons are not listed.
+    pub(crate) fn not_hidden(&self, alias: &str) -> String {
+        if self.show_hidden {
+            String::new()
+        } else {
+            format!(" AND NOT {alias}.lang_hidden")
+        }
+    }
+
     /// SQL for top-level titles (`t`) allowed by the parental limit ("" without one).
     pub(crate) fn rating_sql(&self) -> String {
         match self.max_age {
@@ -279,6 +300,9 @@ impl Q<'_> {
 
     /// 404 unless the title belongs to a library the caller may see and fits their rating limit.
     pub async fn check_title(&self, id: TitleId) -> Result<(), ApiError> {
+        if !self.show_hidden && sqlx::query_scalar::<_, bool>("SELECT lang_hidden FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?.unwrap_or(false) {
+            return Err(ApiError::not_found("no such title"));
+        }
         if let Some(age) = self.max_age {
             if crate::parental::filter_ids(self.pool, &[id.0], age).await?.is_empty() {
                 return Err(ApiError::not_found("no such title"));
@@ -293,6 +317,12 @@ impl Q<'_> {
 
     /// The ids the caller may see, in the given order.
     pub async fn visible(&self, ids: Vec<i64>) -> Result<Vec<i64>, ApiError> {
+        let ids = if self.show_hidden || ids.is_empty() {
+            ids
+        } else {
+            let hidden: std::collections::HashSet<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE id = ANY($1) AND lang_hidden").bind(&ids).fetch_all(self.pool).await?.into_iter().collect();
+            ids.into_iter().filter(|i| !hidden.contains(i)).collect()
+        };
         let ids = match &self.allowed {
             None => ids,
             Some(a) => crate::admin_queries::ids_in_libraries(self.pool, &ids, a).await?,
@@ -474,9 +504,10 @@ impl Q<'_> {
         if !self.lib_ok(lib) {
             return Err(ApiError::not_found("no such library"));
         }
+        let playable = self.playable();
         let sql = format!(
             "SELECT t.id FROM titles t
-             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {PLAYABLE} {}{}
+             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {playable} {}{}
              ORDER BY {} LIMIT $3 OFFSET $4",
             filter.sql(),
             self.rating_sql(),
@@ -496,10 +527,11 @@ impl Q<'_> {
 
     pub async fn children(&self, id: TitleId, profile: ProfileId) -> Result<Vec<Card>, ApiError> {
         self.check_title(id).await?;
-        let ids: Vec<i64> = sqlx::query_scalar(
-            "SELECT id FROM titles WHERE parent_id = $1
-             ORDER BY (season_number = 0), season_number NULLS LAST, episode_number NULLS LAST, id",
-        )
+        let ids: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT t.id FROM titles t WHERE t.parent_id = $1{}
+             ORDER BY (t.season_number = 0), t.season_number NULLS LAST, t.episode_number NULLS LAST, t.id",
+            self.not_hidden("t")
+        ))
         .bind(id.0)
         .fetch_all(self.pool)
         .await?;
@@ -527,7 +559,7 @@ impl Q<'_> {
             "SELECT e.id, w.position_ms, w.played, w.last_played
              FROM titles se JOIN titles e ON e.parent_id = se.id
              LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = e.id
-             WHERE {scope} AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+             WHERE {scope} AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available') AND NOT e.lang_hidden
              ORDER BY (se.season_number = 0), se.season_number, e.episode_number"
         ))
         .bind(id.0)
@@ -724,9 +756,10 @@ impl Q<'_> {
         rows.extend(self.collection_rows(profile).await?);
         let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id").fetch_all(self.pool).await?;
         let mut recent_hero: Option<i64> = None;
+        let playable = self.playable();
         for (lib, name) in libs.into_iter().filter(|(id, _)| self.lib_ok(*id)) {
             let ids: Vec<i64> = sqlx::query_scalar(&format!(
-                "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {PLAYABLE}{}
+                "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {playable}{}
                  ORDER BY t.added_at DESC, t.id DESC LIMIT 24",
                 self.rating_sql()
             ))
@@ -807,7 +840,7 @@ impl Q<'_> {
              SELECT e.id FROM me, titles se JOIN titles e ON e.parent_id = se.id
              WHERE se.parent_id = me.show AND se.season_number > 0
                AND (se.season_number, e.episode_number) > (me.s, me.n)
-               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available') AND NOT e.lang_hidden
              ORDER BY se.season_number, e.episode_number LIMIT 1",
         )
         .bind(id.0)
@@ -823,7 +856,7 @@ impl Q<'_> {
              SELECT e.id FROM me, titles se JOIN titles e ON e.parent_id = se.id
              WHERE se.parent_id = me.show AND se.season_number > 0
                AND (se.season_number, e.episode_number) > (me.s, me.n)
-               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available') AND NOT e.lang_hidden
              ORDER BY se.season_number, e.episode_number LIMIT $2",
         )
         .bind(id.0)

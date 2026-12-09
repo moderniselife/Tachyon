@@ -38,6 +38,7 @@ mod people;
 mod queries;
 mod missing;
 pub mod languages;
+pub mod langhide;
 pub mod parental;
 pub use queries::probed_to_info;
 pub mod sysinfo;
@@ -225,7 +226,7 @@ impl ApiState {
 
     fn q(&self) -> queries::Q<'_> {
         let badges = self.badges.lock().expect("badges lock").1.clone();
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None, friends: self.friends.clone() }
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None, friends: self.friends.clone(), show_hidden: false }
     }
 
     /// The badge rules, reloaded from the settings when the copy is over 30 seconds old.
@@ -247,7 +248,7 @@ impl ApiState {
         self.badge_config().await;
         let perms = admin_queries::permissions_of(self.catalog.pool(), a.user).await?.ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
         let max_age = parental::limit_for(self.catalog.pool(), &perms, a.profile.0).await?;
-        Ok(queries::Q { allowed: admin::allowed_libraries(&perms), max_age, ..self.q() })
+        Ok(queries::Q { allowed: admin::allowed_libraries(&perms), max_age, show_hidden: a.show_hidden && admin::is_admin(&perms), ..self.q() })
     }
 }
 
@@ -372,6 +373,9 @@ pub struct Authed {
     pub user: i64,
     pub profile: ProfileId,
     pub token: String,
+    /// Asked to also see titles hidden for their language (`X-Tachyon-Show-Hidden: 1`); only
+    /// admins get it (see `qa`).
+    pub show_hidden: bool,
 }
 
 #[axum::async_trait]
@@ -410,7 +414,8 @@ where
             }
             profile = p;
         }
-        Ok(Authed { user: claims.user, profile: ProfileId(profile), token })
+        let show_hidden = parts.headers.get("x-tachyon-show-hidden").and_then(|v| v.to_str().ok()).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        Ok(Authed { user: claims.user, profile: ProfileId(profile), token, show_hidden })
     }
 }
 

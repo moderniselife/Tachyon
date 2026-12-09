@@ -404,6 +404,26 @@ impl RangeRead for SourceFile {
     }
 }
 
+/// An index build in progress; dropping it tells everyone waiting.
+struct BuildGuard {
+    app: Arc<App>,
+    key: (String, String),
+}
+
+impl BuildGuard {
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.app.indexing.lock().unwrap().get(&self.key).map(|tx| tx.subscribe()).expect("build is registered")
+    }
+}
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.app.indexing.lock().unwrap().remove(&self.key) {
+            let _ = tx.send(true);
+        }
+    }
+}
+
 /// Reads an open file through its read-ahead (and kept tail): the index builder uses it to
 /// share the play's own requests instead of making new ones.
 struct FileReader(Arc<OpenFile>);
@@ -497,6 +517,13 @@ impl App {
         size.filter(|s| *s > 0).map(|s| s as u64)
     }
 
+    /// The start chunk for a file someone is about to play: at least what ffprobe reads past
+    /// the header (5 MB), so the probe and the first segment are served without a new request.
+    fn warm_chunk(&self, source: &str) -> u64 {
+        let plan = self.sources.get(source).map(|s| self.chunk_plan(s, None)).unwrap_or(tachyon_container::StartChunk::None);
+        plan.bytes(1 << 40, None).max(8 << 20)
+    }
+
     fn remember_size(&self, source: &str, path: &str, size: u64) {
         let mut h = self.size_hints.lock().unwrap();
         if h.len() > 50_000 {
@@ -510,8 +537,31 @@ impl App {
     ///
     /// When the file's size is known the head and the tail are fetched together (two requests
     /// at once), which is all the container walkers need for nearly every file.
-    async fn build_index(&self, source: &str, path: &str, start_chunk: Option<u64>) -> anyhow::Result<IndexReport> {
+    async fn build_index(self: &Arc<Self>, source: &str, path: &str, start_chunk: Option<u64>) -> anyhow::Result<IndexReport> {
         let src = self.source(source).map_err(|e| anyhow::anyhow!(e.1))?;
+        // Someone (a play, the indexer, a title page) is building this file's index right now:
+        // wait for that one. A second build would repeat the same slow requests.
+        let _guard = match self.begin_build(source, path) {
+            Ok(g) => g,
+            Err(mut rx) => {
+                let _ = tokio::time::timeout(Duration::from_secs(300), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+                if let Some(e) = self.cache.get(source, path.trim_start_matches('/')).await? {
+                    return Ok(IndexReport {
+                        source: source.into(),
+                        path: path.into(),
+                        size: e.meta.size,
+                        format: format!("{:?}", e.meta.format),
+                        duration_ms: e.meta.duration_ms,
+                        tracks: e.meta.tracks.iter().map(|t| format!("{} {}", t.kind, t.codec)).collect(),
+                        index_bytes: e.bytes(),
+                        start_chunk_bytes: e.meta.start_chunk,
+                        reads: 0,
+                        ms: 0,
+                    });
+                }
+                anyhow::bail!("the index build that was running for {path} did not finish");
+            }
+        };
         let plan = self.chunk_plan(&src, start_chunk);
         let mut prefetched = None;
         if let Some(size) = self.known_size(source, path).await {
@@ -561,6 +611,11 @@ impl App {
             return Ok(f.clone());
         }
         let src = self.source(source)?;
+        // A build already asking the source for this file's head and tail: let it finish, then
+        // the index serves the head (a second cold open would repeat the same slow requests).
+        if let Some(mut rx) = self.build_running(source, &path) {
+            let _ = tokio::time::timeout(Duration::from_secs(30), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+        }
         // With an index, the size is known and nothing touches the source yet
         let entry = self.cache.get(source, &path).await.map_err(AppError::internal)?;
         let file = match entry {
@@ -613,29 +668,43 @@ impl App {
     /// without asking the source again. Returns when the build is done; a build already
     /// running for the file is joined, not repeated.
     fn index_open(self: &Arc<Self>, file: &Arc<OpenFile>) -> tokio::sync::watch::Receiver<bool> {
-        let key = (file.source.name().to_string(), file.path.clone());
-        let mut running = self.indexing.lock().unwrap();
-        if let Some(tx) = running.get(&key) {
-            return tx.subscribe();
-        }
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        running.insert(key.clone(), tx);
-        drop(running);
+        let guard = match self.begin_build(file.source.name(), &file.path) {
+            Ok(g) => g,
+            Err(rx) => return rx,
+        };
+        let rx = guard.subscribe();
         let app = self.clone();
         let file = file.clone();
         tokio::spawn(async move {
+            let _guard = guard;
             let plan = app.chunk_plan(&file.source, None);
             let reader = FileReader(file.clone());
-            match tokio::time::timeout(Duration::from_secs(120), app.finish_index(&key.0, &key.1, &reader, plan, false)).await {
+            let (source, path) = (file.source.name().to_string(), file.path.clone());
+            match tokio::time::timeout(Duration::from_secs(120), app.finish_index(&source, &path, &reader, plan, false)).await {
                 Ok(Ok(r)) => tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed"),
-                Ok(Err(e)) => tracing::warn!(source = %key.0, path = %key.1, "index failed: {e}"),
-                Err(_) => tracing::warn!(source = %key.0, path = %key.1, "index timed out"),
-            }
-            if let Some(tx) = app.indexing.lock().unwrap().remove(&key) {
-                let _ = tx.send(true);
+                Ok(Err(e)) => tracing::warn!(%source, %path, "index failed: {e}"),
+                Err(_) => tracing::warn!(%source, %path, "index timed out"),
             }
         });
         rx
+    }
+
+    /// Claims the right to build this file's index: Ok(guard) (done when dropped), or Err(rx)
+    /// when a build is already running (rx turns true when it ends).
+    fn begin_build(self: &Arc<Self>, source: &str, path: &str) -> Result<BuildGuard, tokio::sync::watch::Receiver<bool>> {
+        let key = (source.to_string(), path.trim_start_matches('/').to_string());
+        let mut running = self.indexing.lock().unwrap();
+        if let Some(tx) = running.get(&key) {
+            return Err(tx.subscribe());
+        }
+        let (tx, _) = tokio::sync::watch::channel(false);
+        running.insert(key.clone(), tx);
+        Ok(BuildGuard { app: self.clone(), key })
+    }
+
+    /// The build running for this file, if any.
+    fn build_running(&self, source: &str, path: &str) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.indexing.lock().unwrap().get(&(source.to_string(), path.trim_start_matches('/').to_string())).map(|tx| tx.subscribe())
     }
 
     /// The open file for a play (probe or ffmpeg), with its index built from the same reads.
@@ -643,6 +712,14 @@ impl App {
         let path = path.trim_start_matches('/');
         if let Some(e) = self.cache.get(source, path).await.map_err(AppError::internal)? {
             return Ok(e.meta.duration_ms);
+        }
+        // An index build for this file is already asking the source (the indexer, a title page
+        // warming it): wait for its answer instead of asking again.
+        if let Some(mut rx) = self.build_running(source, path) {
+            let _ = tokio::time::timeout(Duration::from_secs(120), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+            if let Some(e) = self.cache.get(source, path).await.map_err(AppError::internal)? {
+                return Ok(e.meta.duration_ms);
+            }
         }
         let file = self.open(source, path).await?;
         if file.index.is_none() {
@@ -1444,6 +1521,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 tachyon_api::requests::spawn_worker(catalog.pool().clone(), api_enricher.clone().map(std::sync::Arc::new));
                 tachyon_api::languages::spawn_worker(catalog.pool().clone());
+                tachyon_api::langhide::spawn_worker(catalog.pool().clone());
                 if let Some(e) = api_enricher.clone() {
                     ai_match::spawn(ai.clone(), e, catalog.pool().clone(), admin_tasks.clone());
                 }

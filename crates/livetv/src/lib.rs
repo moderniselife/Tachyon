@@ -481,6 +481,22 @@ impl LiveTv {
         }
     }
 
+    /// Mirrors the built-in channels and their guide into the "Tachyon channels" tuner now (the
+    /// schedule just changed), instead of at the next periodic sync. No-op when they are off.
+    pub async fn refresh_virtual(&self) {
+        if !self.virtual_enabled() {
+            return;
+        }
+        let tuners = match self.core.store.tuners().await {
+            Ok(t) => t,
+            Err(e) => return tracing::warn!("listing tuners: {e}"),
+        };
+        for t in tuners.into_iter().filter(|t| t.kind == virt::TUNER_KIND && t.enabled) {
+            self.core.refresh_tuner(t.id).await;
+        }
+        self.core.dvr_dirty.store(true, Ordering::Relaxed);
+    }
+
     /// Starts a refresh without waiting for it.
     pub fn refresh_in_background(&self, tuner: Option<i64>) {
         let me = self.clone();

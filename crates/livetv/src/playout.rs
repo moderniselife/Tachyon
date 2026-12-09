@@ -325,6 +325,12 @@ pub trait PlayoutBackend: Send + Sync + 'static {
     }
     /// Starts reading the file (from `offset_ms`) into the read-ahead before ffmpeg asks.
     async fn warm(&self, media: &SourceMedia, offset_ms: i64);
+    /// What the catalog already knows about the file (codec, size, audio, duration), so playout
+    /// does not have to ffprobe it: on a slow remote every probe request costs seconds. None when
+    /// the catalog has nothing; ffprobe through `media.input` is the fallback.
+    async fn stream_info(&self, _media: &SourceMedia) -> Option<SourceProbe> {
+        None
+    }
 }
 
 pub trait Clock: Send + Sync + 'static {
@@ -363,6 +369,12 @@ pub struct PlayoutConfig {
     /// If playout falls this far behind the clock (a transcode slower than real time), it
     /// jumps to the present instead of airing old content.
     pub max_lag: Duration,
+    /// A programme that is not on the air within this long (file lookup, probe, ffmpeg's first
+    /// segment) is replaced by a "not available" slate for its slot.
+    pub programme_deadline: Duration,
+    /// A cold run (nothing on the air yet) waits this long for the programme before it airs the
+    /// "Starting..." slate; a run that already has output waits twice that, at least 2 s.
+    pub cover_grace: Duration,
 }
 
 impl PlayoutConfig {
@@ -377,10 +389,12 @@ impl PlayoutConfig {
             start_timeout: Duration::from_secs(30),
             session_idle: Duration::from_secs(30),
             run_grace: Duration::from_secs(10),
-            warm_lead: Duration::from_secs(60),
+            warm_lead: Duration::from_secs(75),
             max_slate: Duration::from_secs(300),
             allow_copy: true,
             max_lag: Duration::from_secs(20),
+            programme_deadline: Duration::from_secs(45),
+            cover_grace: Duration::from_millis(800),
         }
     }
 }
@@ -792,7 +806,10 @@ impl Inner {
         if let Some(p) = self.probes.lock().unwrap().get(&m.file_id) {
             return Ok(p.clone());
         }
-        let p = probe_file(&self.cfg.ffprobe, &m.input).await?;
+        let p = match self.backend.stream_info(m).await {
+            Some(p) => p,
+            None => probe_file(&self.cfg.ffprobe, &m.input).await?,
+        };
         self.probes.lock().unwrap().insert(m.file_id, p.clone());
         Ok(p)
     }
@@ -813,6 +830,8 @@ struct ItemOutcome {
     produced: f64,
     exited_ok: bool,
     stopped: bool,
+    /// The programme's ffmpeg gave no segment before the deadline.
+    timed_out: bool,
 }
 
 /// Deletes retired segment files a few playlists after they left the window, so a player that
@@ -860,6 +879,34 @@ struct Driver {
     /// Seconds of media on the playlist so far.
     timeline: f64,
     seen_items: u32,
+    pace: Pace,
+}
+
+/// The slate that plays while a programme is made ready (its file looked up, ffmpeg opening it
+/// on a slow source), so a viewer sees a picture within seconds instead of a failed tune.
+struct Cover {
+    started: Instant,
+    /// Seconds of slate played so far.
+    secs: f64,
+    text: Option<PathBuf>,
+    deadline: Duration,
+}
+
+impl Cover {
+    fn expired(&self) -> bool {
+        self.started.elapsed() > self.deadline
+    }
+}
+
+/// How long a run that already has output waits (at least) before it fills with a slate.
+const COVER_GRACE: Duration = Duration::from_secs(2);
+const COVER_CHUNK_SECS: f64 = 2.0;
+
+enum Prep {
+    Ready(Box<(SourceMedia, SourceProbe)>),
+    Failed(String),
+    TimedOut,
+    Stopped,
 }
 
 impl Driver {
@@ -888,24 +935,27 @@ impl Driver {
         added
     }
 
-    /// Runs one ffmpeg and stitches its segments until it ends. `warm` is the schedule time at
-    /// which the next programme is prepared, with the instant the item's first segment covers.
-    async fn run_item(&mut self, args: Vec<String>, prefix: &str, planned: f64, cursor: DateTime<Utc>, until: DateTime<Utc>, stop: &mut watch::Receiver<bool>) -> ItemOutcome {
+    fn spawn_ffmpeg(&self, args: &[String], prefix: &str) -> Option<Child> {
         let log = std::fs::File::create(self.run.dir.join(format!("{prefix}.log"))).ok();
         let mut cmd = Command::new(&self.d.cfg.ffmpeg.path);
-        cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
         match log {
             Some(l) => cmd.stderr(l),
             None => cmd.stderr(Stdio::null()),
         };
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
+        match cmd.spawn() {
+            Ok(c) => Some(c),
             Err(e) => {
                 tracing::warn!("cannot run {}: {e}", self.d.cfg.ffmpeg.path);
-                return ItemOutcome { produced: 0.0, exited_ok: false, stopped: false };
+                None
             }
-        };
-        self.stitcher.begin_item(&format!("{prefix}_init.mp4"));
+        }
+    }
+
+    /// Stitches the segments of a running ffmpeg until it ends: (seconds produced, exited fine, stopped).
+    /// `warm` is (the instant the item's first segment covers, the item's end): the next
+    /// programme is prepared shortly before that end.
+    async fn pump(&mut self, child: &mut Child, prefix: &str, warm: Option<(DateTime<Utc>, DateTime<Utc>)>, stop: &mut watch::Receiver<bool>) -> (f64, bool, bool) {
         let mut seen = HashSet::new();
         let mut produced = 0.0;
         let mut warmed = false;
@@ -925,17 +975,123 @@ impl Driver {
                 _ = tokio::time::sleep(Duration::from_millis(120)) => {}
             }
             produced += self.drain(prefix, &mut seen).await;
-            // prepare the next programme shortly before this one ends
-            if !warmed && secs_between(cursor + ms(produced), until) <= self.d.cfg.warm_lead.as_secs_f64() && until > self.d.clock.now() {
-                warmed = true;
-                let (d, run) = (self.d.clone(), self.run.clone());
-                tokio::spawn(async move { prefetch(d, run, until).await });
+            if let Some((cursor, until)) = warm {
+                if !warmed && secs_between(cursor + ms(produced), until) <= self.d.cfg.warm_lead.as_secs_f64() && until > self.d.clock.now() {
+                    warmed = true;
+                    let (d, run) = (self.d.clone(), self.run.clone());
+                    tokio::spawn(async move { prefetch(d, run, until).await });
+                }
             }
         }
         produced += self.drain(prefix, &mut seen).await;
         let _ = tokio::fs::remove_file(self.run.dir.join(format!("{prefix}.m3u8"))).await;
-        let _ = planned;
-        ItemOutcome { produced, exited_ok, stopped }
+        (produced, exited_ok, stopped)
+    }
+
+    /// Runs one ffmpeg and stitches its segments until it ends. With a `cover`, a slate plays
+    /// until ffmpeg has written its first segment (a slow source can take a long while to open);
+    /// if that takes longer than the cover's deadline ffmpeg is stopped and `timed_out` is set.
+    async fn run_item(&mut self, args: Vec<String>, prefix: &str, cursor: DateTime<Utc>, until: DateTime<Utc>, cover: Option<&mut Cover>, stop: &mut watch::Receiver<bool>) -> ItemOutcome {
+        let Some(mut child) = self.spawn_ffmpeg(&args, prefix) else {
+            return ItemOutcome { produced: 0.0, exited_ok: false, stopped: false, timed_out: false };
+        };
+        if let Some(cv) = cover {
+            let list = self.run.dir.join(format!("{prefix}.m3u8"));
+            loop {
+                let text = tokio::fs::read_to_string(&list).await.unwrap_or_default();
+                if !parse_media_playlist(&text).is_empty() {
+                    break;
+                }
+                let gone = matches!(child.try_wait(), Ok(Some(_)) | Err(_));
+                if gone || *stop.borrow() || cv.expired() {
+                    let stopped = *stop.borrow();
+                    let _ = child.kill().await;
+                    return ItemOutcome { produced: 0.0, exited_ok: false, stopped, timed_out: !gone && !stopped };
+                }
+                if self.cover_open(cv) {
+                    if self.cover_step(cv, stop).await {
+                        let _ = child.kill().await;
+                        return ItemOutcome { produced: 0.0, exited_ok: false, stopped: true, timed_out: false };
+                    }
+                } else {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+        self.stitcher.begin_item(&format!("{prefix}_init.mp4"));
+        let (produced, exited_ok, stopped) = self.pump(&mut child, prefix, Some((cursor, until)), stop).await;
+        ItemOutcome { produced, exited_ok, stopped, timed_out: false }
+    }
+
+    /// Whether the cover slate should play now (the wait has outlasted its grace).
+    fn cover_open(&self, cv: &Cover) -> bool {
+        let cold = !self.run.status.lock().unwrap().ready;
+        let grace = self.d.cfg.cover_grace;
+        cv.started.elapsed() > if cold { grace } else { grace.max(COVER_GRACE) }
+    }
+
+    /// Plays a short slate chunk, paced so the slate never runs far ahead of the clock. True when
+    /// the run was stopped.
+    async fn cover_step(&mut self, cv: &mut Cover, stop: &mut watch::Receiver<bool>) -> bool {
+        if cv.secs - cv.started.elapsed().as_secs_f64() > 3.0 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            return *stop.borrow();
+        }
+        let (secs, stopped) = self.slate_chunk(COVER_CHUNK_SECS, cv.text.as_deref(), stop).await;
+        if secs <= 0.0 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        cv.secs += secs;
+        stopped
+    }
+
+    /// One slate of `secs` seconds as its own item; (seconds produced, stopped).
+    async fn slate_chunk(&mut self, secs: f64, text: Option<&Path>, stop: &mut watch::Receiver<bool>) -> (f64, bool) {
+        self.seen_items += 1;
+        let prefix = format!("a{}", self.seen_items);
+        let text = text.zip(self.d.font.as_deref());
+        let job = SlateJob { dur_secs: secs, fmt: &self.run.fmt, text, ts_offset: self.timeline, prefix: &prefix, dir: &self.run.dir, segment_secs: self.d.cfg.segment_secs, pace: self.pace };
+        let args = slate_args(&self.d.cfg.ffmpeg, &job);
+        let n = self.seen_items;
+        self.set_status(|s| {
+            s.method = "slate";
+            s.items = n;
+        });
+        if self.seen_items > 3 {
+            let _ = tokio::fs::remove_file(self.run.dir.join(format!("a{}.log", self.seen_items - 3))).await;
+        }
+        let Some(mut child) = self.spawn_ffmpeg(&args, &prefix) else { return (0.0, false) };
+        self.stitcher.begin_item(&format!("{prefix}_init.mp4"));
+        let (produced, _, stopped) = self.pump(&mut child, &prefix, None, stop).await;
+        self.timeline += produced;
+        (produced, stopped)
+    }
+
+    /// Looks the programme's file up and reads what it contains in the background while a slate
+    /// plays (after a moment, or at once on a cold start).
+    async fn wait_prepared(&mut self, airing: &Airing, cv: &mut Cover, stop: &mut watch::Receiver<bool>) -> Prep {
+        let (d, run, a) = (self.d.clone(), self.run.clone(), airing.clone());
+        let mut handle = tokio::spawn(async move { d.prepare(&run, &a).await.map_err(|e| e.to_string()) });
+        loop {
+            match tokio::time::timeout(Duration::from_millis(250), &mut handle).await {
+                Ok(Ok(Ok(r))) => return Prep::Ready(Box::new(r)),
+                Ok(Ok(Err(e))) => return Prep::Failed(e),
+                Ok(Err(e)) => return Prep::Failed(e.to_string()),
+                Err(_) => {}
+            }
+            if *stop.borrow() {
+                handle.abort();
+                return Prep::Stopped;
+            }
+            if cv.expired() {
+                handle.abort();
+                return Prep::TimedOut;
+            }
+            if self.cover_open(cv) && self.cover_step(cv, stop).await {
+                handle.abort();
+                return Prep::Stopped;
+            }
+        }
     }
 }
 
@@ -965,6 +1121,22 @@ async fn prefetch(d: Arc<Inner>, run: Arc<Run>, boundary: DateTime<Utc>) {
     }
 }
 
+/// The "Starting..." slate of a programme: channel, what is coming, and a note.
+async fn write_cover_text(d: &Inner, run: &Run, airing: &Airing) -> Option<PathBuf> {
+    d.font.as_ref()?;
+    let title = match d.schedule.titles(&[airing.title_id]).await.ok().and_then(|mut m| m.remove(&airing.title_id)) {
+        Some(t) => match (t.subtitle, t.season, t.episode) {
+            (Some(sub), Some(s), Some(e)) => format!("{} - S{s:02}E{e:02} {sub}", t.title),
+            (Some(sub), _, _) => format!("{} - {sub}", t.title),
+            _ => t.title,
+        },
+        None => String::new(),
+    };
+    let path = run.dir.join("starting.txt");
+    let body = if title.is_empty() { format!("{}\nStarting...", run.ch.name) } else { format!("{}\n{title}\nStarting...", run.ch.name) };
+    tokio::fs::write(&path, body).await.ok().map(|_| path)
+}
+
 async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
     if let Err(e) = tokio::fs::create_dir_all(&run.dir).await {
         run.status.lock().unwrap().error = Some(format!("creating {}: {e}", run.dir.display()));
@@ -973,11 +1145,14 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
     let pace = *d.pace.get_or_init(|| detect_pace(&d.cfg.ffmpeg.path)).await;
     let slate_text = run.dir.join("slate.txt");
     let have_text = d.font.is_some() && tokio::fs::write(&slate_text, format!("{}\nBack soon", run.ch.name)).await.is_ok();
+    let missing_text = run.dir.join("missing.txt");
+    let have_missing = d.font.is_some() && tokio::fs::write(&missing_text, format!("{}\nThis programme isn't available right now", run.ch.name)).await.is_ok();
     let mut dr = Driver {
         stitcher: Stitcher::new(d.cfg.list_size, d.cfg.segment_secs),
         retired: Retired { dir: run.dir.clone(), queue: VecDeque::new() },
         timeline: 0.0,
         seen_items: 0,
+        pace,
         d: d.clone(),
         run: run.clone(),
     };
@@ -985,6 +1160,11 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
     let mut consumed: HashSet<DateTime<Utc>> = HashSet::new();
     let mut forced_slate: Option<DateTime<Utc>> = None;
     let mut slate_failures = 0;
+    // programmes that could not start in time: their slot shows "not available"
+    let mut unavailable_until: Option<DateTime<Utc>> = None;
+    // the cover of the programme being started, and what was prepared while it played
+    let mut cover: Option<(DateTime<Utc>, Cover)> = None;
+    let mut staged: Option<(DateTime<Utc>, SourceMedia, SourceProbe)> = None;
     tracing::info!(channel = run.ch.vchannel, name = %run.ch.name, w = run.fmt.width, h = run.fmt.height, "playout started");
     loop {
         if *stop.borrow() {
@@ -1004,24 +1184,64 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
             }
         }
         let until = plan.until();
+        let mut slate_is_missing = false;
         let kind = match plan {
-            Plan::Programme { airing, seek_ms, .. } => match d.prepare(&run, &airing).await {
-                Ok((media, probe)) if probe.duration_ms.is_some_and(|dur| seek_ms + 1500 >= dur) => {
-                    tracing::info!(channel = run.ch.vchannel, file = %media.path, "the file is shorter than its slot; slate for the rest");
-                    consumed.insert(airing.starts_at);
-                    continue;
+            Plan::Programme { airing, seek_ms, .. } => {
+                if cover.as_ref().is_none_or(|(s, _)| *s != airing.starts_at) {
+                    let text = write_cover_text(&d, &run, &airing).await;
+                    cover = Some((airing.starts_at, Cover { started: Instant::now(), secs: 0.0, text, deadline: d.cfg.programme_deadline }));
                 }
-                Ok((media, probe)) => {
-                    let mode = if run.uniform || !d.cfg.allow_copy { VideoMode::Encode } else { decide_video(&probe, &run.fmt) };
-                    ItemKind::Programme { airing, media, probe, mode, seek_ms }
+                let cv = &mut cover.as_mut().expect("set above").1;
+                let ready = match staged.take().filter(|s| s.0 == airing.starts_at) {
+                    Some((_, m, p)) => Ok((m, p)),
+                    None => {
+                        let before = cv.secs;
+                        match dr.wait_prepared(&airing, cv, &mut stop).await {
+                            Prep::Stopped => break,
+                            Prep::TimedOut => {
+                                tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "the programme could not be prepared in time; slate for its slot");
+                                consumed.insert(airing.starts_at);
+                                unavailable_until = Some(airing.ends_at);
+                                cover = None;
+                                continue;
+                            }
+                            Prep::Failed(e) => Err(e),
+                            Prep::Ready(r) => {
+                                let (m, p) = *r;
+                                if cv.secs > before {
+                                    // a slate played meanwhile: plan again from where it ended
+                                    cursor += ms(cv.secs - before);
+                                    staged = Some((airing.starts_at, m, p));
+                                    continue;
+                                }
+                                Ok((m, p))
+                            }
+                        }
+                    }
+                };
+                match ready {
+                    Ok((media, probe)) if probe.duration_ms.is_some_and(|dur| seek_ms + 1500 >= dur) => {
+                        tracing::info!(channel = run.ch.vchannel, file = %media.path, "the file is shorter than its slot; slate for the rest");
+                        consumed.insert(airing.starts_at);
+                        cover = None;
+                        continue;
+                    }
+                    Ok((media, probe)) => {
+                        let mode = if run.uniform || !d.cfg.allow_copy { VideoMode::Encode } else { decide_video(&probe, &run.fmt) };
+                        ItemKind::Programme { airing, media, probe, mode, seek_ms }
+                    }
+                    Err(e) => {
+                        tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "cannot play: {e}");
+                        forced_slate = Some((cursor + chrono::Duration::seconds(15)).min(until));
+                        cover = None;
+                        continue;
+                    }
                 }
-                Err(e) => {
-                    tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "cannot play: {e}");
-                    forced_slate = Some((cursor + chrono::Duration::seconds(15)).min(until));
-                    continue;
-                }
-            },
-            Plan::Slate { .. } => ItemKind::Slate,
+            }
+            Plan::Slate { reason, .. } => {
+                slate_is_missing = reason == SlateReason::Exhausted && unavailable_until.is_some_and(|u| cursor < u);
+                ItemKind::Slate
+            }
         };
         dr.seen_items += 1;
         let prefix = format!("a{}", dr.seen_items);
@@ -1032,7 +1252,8 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                 (programme_args(&d.cfg.ffmpeg, &job), format!("title {} ({})", airing.title_id, media.path), if *mode == VideoMode::Copy { "remux" } else { "transcode" })
             }
             ItemKind::Slate => {
-                let text = have_text.then(|| (slate_text.as_path(), d.font.as_deref().unwrap_or_default()));
+                let (have, path) = if slate_is_missing { (have_missing, &missing_text) } else { (have_text, &slate_text) };
+                let text = have.then(|| (path.as_path(), d.font.as_deref().unwrap_or_default()));
                 let job = SlateJob { dur_secs: dur, fmt: &run.fmt, text, ts_offset: dr.timeline, prefix: &prefix, dir: &run.dir, segment_secs: d.cfg.segment_secs, pace };
                 (slate_args(&d.cfg.ffmpeg, &job), "slate".to_string(), "slate")
             }
@@ -1047,10 +1268,24 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
         if dr.seen_items > 3 {
             let _ = tokio::fs::remove_file(run.dir.join(format!("a{}.log", dr.seen_items - 3))).await;
         }
-        let out = dr.run_item(args, &prefix, dur, cursor, until, &mut stop).await;
-        dr.timeline += out.produced;
+        let spawn_ts = dr.timeline;
+        let cv = if matches!(kind, ItemKind::Programme { .. }) { cover.as_mut().map(|c| &mut c.1) } else { None };
+        let out = dr.run_item(args, &prefix, cursor, until, cv, &mut stop).await;
+        // slate chunks that covered the start may have used the programme's first timestamps
+        dr.timeline = dr.timeline.max(spawn_ts + out.produced);
         if out.stopped {
             break;
+        }
+        if matches!(kind, ItemKind::Programme { .. }) {
+            cover = None;
+        }
+        if out.timed_out {
+            if let ItemKind::Programme { airing, .. } = &kind {
+                tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "the programme did not start in time; slate for its slot");
+                consumed.insert(airing.starts_at);
+                unavailable_until = Some(airing.ends_at);
+            }
+            continue;
         }
         if out.produced >= dur - 1.5 {
             cursor = until;
@@ -1241,6 +1476,7 @@ mod it {
         ]));
         let mut cfg = PlayoutConfig::new(FfmpegConfig::software("ffmpeg"), "ffprobe".into(), dir.join("work"));
         cfg.format = ChannelFormat { width: 640, height: 360, fps: 25 };
+        cfg.cover_grace = Duration::from_secs(10);
         std::fs::create_dir_all(&cfg.work_dir).unwrap();
         let m = PlayoutManager::new(cfg, sched, files.clone(), Arc::new(SystemClock));
         let ch = PlayoutChannel { id: 10, vchannel: 1, name: "Seven".into(), tuner_id: 1, tuner_name: "Tachyon channels".into(), tuner_count: 4 };
@@ -1398,6 +1634,133 @@ mod it {
         tokio::time::sleep(Duration::from_millis(500)).await;
         m.sweep().await;
         assert!(m.runs().is_empty(), "the idle run was stopped");
+    }
+
+    /// A backend whose lookups are slow (a remote that takes ages to answer), and that knows
+    /// the file's streams from the catalog.
+    struct Slow {
+        files: HashMap<i64, PathBuf>,
+        /// Title ids whose lookup never finishes.
+        stuck: Vec<i64>,
+        delay: Duration,
+        resolved: AtomicUsize,
+        catalog: Option<SourceProbe>,
+    }
+
+    #[async_trait]
+    impl PlayoutBackend for Slow {
+        async fn resolve(&self, title_id: i64, _file_id: Option<i64>, _hint: PickHint) -> anyhow::Result<SourceMedia> {
+            if self.stuck.contains(&title_id) {
+                std::future::pending::<()>().await;
+            }
+            tokio::time::sleep(self.delay).await;
+            self.resolved.fetch_add(1, Ordering::SeqCst);
+            let p = self.files.get(&title_id).ok_or_else(|| anyhow::anyhow!("no file"))?;
+            Ok(SourceMedia { lease: None, file_id: title_id, input: p.to_string_lossy().into_owned(), source: "test".into(), path: "f.mp4".into() })
+        }
+        async fn warm(&self, _media: &SourceMedia, _offset_ms: i64) {}
+        async fn stream_info(&self, _media: &SourceMedia) -> Option<SourceProbe> {
+            self.catalog.clone()
+        }
+    }
+
+    fn slow_manager(dir: &Path, backend: Arc<Slow>, sched: Arc<FakeSchedule>, ffprobe: &str, deadline: Duration) -> (Arc<PlayoutManager>, PlayoutChannel) {
+        let mut cfg = PlayoutConfig::new(FfmpegConfig::software("ffmpeg"), ffprobe.into(), dir.join("work"));
+        cfg.format = ChannelFormat { width: 320, height: 180, fps: 25 };
+        cfg.programme_deadline = deadline;
+        cfg.start_timeout = Duration::from_secs(10);
+        std::fs::create_dir_all(&cfg.work_dir).unwrap();
+        let m = PlayoutManager::new(cfg, sched, backend, Arc::new(SystemClock));
+        (m, PlayoutChannel { id: 3, vchannel: 7, name: "Slow TV".into(), tuner_id: 1, tuner_name: "t".into(), tuner_count: 2 })
+    }
+
+    fn catalog_probe() -> SourceProbe {
+        SourceProbe { vcodec: "h264".into(), width: 320, height: 240, fps: 0.0, pix_fmt: None, interlaced: false, has_audio: true, duration_ms: Some(30_000) }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_slate_airs_first_and_the_programme_rolls_in_when_it_is_ready() {
+        if !have("ffmpeg") {
+            eprintln!("skipping: ffmpeg not available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.mp4");
+        make_file(&f, "320x240", 30);
+        // ffprobe is not there: the catalog's stream info is all playout has
+        let backend = Arc::new(Slow { files: HashMap::from([(1, f)]), stuck: vec![], delay: Duration::from_secs(6), resolved: AtomicUsize::new(0), catalog: Some(catalog_probe()) });
+        let now = Utc::now();
+        let sched = Arc::new(FakeSchedule::with(vec![(7, airing(1, now - chrono::Duration::seconds(1), now + chrono::Duration::seconds(40)))]));
+        let (m, ch) = slow_manager(dir.path(), backend.clone(), sched, "/nonexistent/ffprobe", Duration::from_secs(45));
+        let t0 = Instant::now();
+        let s = m.play(&ch, None).await.expect("the tune succeeds with the slate");
+        assert!(t0.elapsed() < Duration::from_secs(5), "first segment from the slate in {:?}", t0.elapsed());
+        assert_eq!(backend.resolved.load(Ordering::SeqCst), 0, "the programme is not even resolved yet");
+        let list = fetch(&m, &s.id, "index.m3u8").await.unwrap();
+        assert!(list.contains("#EXTINF") && !list.contains("DISCONTINUITY"), "only the slate so far");
+        // the programme follows (a discontinuity) once it is ready
+        let mut rolled = false;
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let list = fetch(&m, &s.id, "index.m3u8").await.unwrap_or_default();
+            if m.runs()[0].now_playing.starts_with("title 1") && list.contains("#EXT-X-DISCONTINUITY") {
+                rolled = true;
+                break;
+            }
+        }
+        assert!(rolled, "the programme took over from the slate");
+        assert_eq!(backend.resolved.load(Ordering::SeqCst), 1);
+        m.stop_all().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_programme_that_never_becomes_ready_gets_a_slot_slate_and_the_run_goes_on() {
+        if !have("ffmpeg") {
+            eprintln!("skipping: ffmpeg not available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("b.mp4");
+        make_file(&f, "320x240", 30);
+        let backend = Arc::new(Slow { files: HashMap::from([(2, f)]), stuck: vec![1], delay: Duration::from_millis(10), resolved: AtomicUsize::new(0), catalog: Some(catalog_probe()) });
+        let now = Utc::now();
+        let sched = Arc::new(FakeSchedule::with(vec![
+            (7, airing(1, now - chrono::Duration::seconds(1), now + chrono::Duration::seconds(14))),
+            (7, airing(2, now + chrono::Duration::seconds(14), now + chrono::Duration::seconds(60))),
+        ]));
+        let (m, ch) = slow_manager(dir.path(), backend, sched, "/nonexistent/ffprobe", Duration::from_secs(4));
+        let s = m.play(&ch, None).await.expect("tune");
+        // past the deadline the run is still there and still producing
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        assert_eq!(m.runs().len(), 1, "the run did not end");
+        assert!(fetch(&m, &s.id, "index.m3u8").await.unwrap().contains("#EXTINF"));
+        assert!(!m.runs()[0].now_playing.starts_with("title 1"));
+        // and moves on to the next programme at its boundary
+        let mut next = false;
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let _ = fetch(&m, &s.id, "index.m3u8").await;
+            if m.runs().first().is_some_and(|r| r.now_playing.starts_with("title 2")) {
+                next = true;
+                break;
+            }
+        }
+        assert!(next, "the next programme aired");
+        m.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn catalog_stream_info_is_used_without_ffprobe() {
+        let backend = Arc::new(Slow { files: HashMap::new(), stuck: vec![], delay: Duration::ZERO, resolved: AtomicUsize::new(0), catalog: Some(catalog_probe()) });
+        let dir = tempfile::tempdir().unwrap();
+        let (m, _) = slow_manager(dir.path(), backend, Arc::new(FakeSchedule::with(vec![])), "/nonexistent/ffprobe", Duration::from_secs(1));
+        let media = SourceMedia { lease: None, file_id: 9, input: "http://127.0.0.1:1/never".into(), source: "s".into(), path: "p".into() };
+        let p = m.d.probe(&media).await.expect("no ffprobe needed");
+        assert_eq!((p.vcodec.as_str(), p.height), ("h264", 240));
+        // without catalog info the fallback is ffprobe, which is missing here
+        let backend = Arc::new(Slow { files: HashMap::new(), stuck: vec![], delay: Duration::ZERO, resolved: AtomicUsize::new(0), catalog: None });
+        let (m, _) = slow_manager(dir.path(), backend, Arc::new(FakeSchedule::with(vec![])), "/nonexistent/ffprobe", Duration::from_secs(1));
+        assert!(m.d.probe(&media).await.is_err());
     }
 
     struct Routing;

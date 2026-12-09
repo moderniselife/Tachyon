@@ -258,7 +258,7 @@ async fn search(State(state): State<ApiState>, a: Authed, Query(q): Query<Search
 async fn mark_library(state: &ApiState, a: &Authed, hits: &mut [SearchHit]) -> Result<(), ApiError> {
     let ids: Vec<i64> = hits.iter().map(|h| h.tmdb_id).collect();
     let rows: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT t.tmdb_id, t.kind, t.id FROM titles t WHERE t.tmdb_id = ANY($1) AND t.kind IN ('movie', 'show') AND t.playable",
+        "SELECT t.tmdb_id, t.kind, t.id FROM titles t WHERE t.tmdb_id = ANY($1) AND t.kind IN ('movie', 'show') AND t.playable AND NOT t.lang_hidden",
     )
     .bind(&ids)
     .fetch_all(state.catalog.pool())
@@ -1083,7 +1083,7 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
         "UPDATE media_requests r SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now()
          WHERE r.backend = 'native' AND r.status NOT IN ('available', 'declined')
            AND (r.media_type = 'movie' OR (r.seasons IS NULL AND r.episodes IS NULL))
-           AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable)
+           AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden)
          RETURNING r.id",
     )
     .fetch_all(pool)
@@ -1130,7 +1130,8 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
         sqlx::query("UPDATE media_requests SET status = 'searching', updated_at = now() WHERE id = $1").bind(job.id).execute(pool).await?;
         let mut tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
         let present = if job.media_type == "tv" { crate::missing::present_episodes(pool, job.tmdb_id).await? } else { Default::default() };
-        let outcome = fulfil_one(&s, tmdb, &job, &tried, &present).await;
+        let lang = crate::langhide::release_pref(pool).await;
+        let outcome = fulfil_one(&s, tmdb, &job, &tried, &present, lang.as_ref()).await;
         match outcome {
             Ok(sent) if !sent.is_empty() => {
                 let detail = format!("Sent {}", sent.join(", "));
@@ -1173,8 +1174,10 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
 }
 
 /// Searches and sends for one request; returns the release names sent.
-async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job, tried: &[String], present: &std::collections::HashSet<(i32, i32)>) -> Result<Vec<String>, String> {
-    use crate::releases::{pick, query, Want};
+async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job, tried: &[String], present: &std::collections::HashSet<(i32, i32)>, lang: Option<&crate::releases::LangPref>) -> Result<Vec<String>, String> {
+    use crate::releases::{pick_with, query, Want};
+    // With language hiding on, releases in the wrong language are ruled out and ones that say
+    // they have a wanted language come first (so a foreign-only title is fetched in English).
     let movie = job.media_type == "movie";
     let d = if movie { tmdb.movie(job.tmdb_id).await } else { tmdb.tv(job.tmdb_id).await }.map_err(|e| format!("TMDB: {e}"))?;
     let title = d.display_name().to_string();
@@ -1183,7 +1186,7 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
     if movie {
         let want = Want::Movie { title, alt, year: d.date().and_then(|x| x.get(..4)).and_then(|y| y.parse().ok()) };
         let rs = crate::fulfil::search(&s.indexer, &query(&want), true).await?;
-        let (best, why) = pick(&rs, &want, &s.quality, tried);
+        let (best, why) = pick_with(&rs, &want, &s.quality, tried, lang);
         let r = best.ok_or_else(|| why.unwrap_or_default())?;
         crate::fulfil::send(&s.client, r).await?;
         sent.push(r.title.clone());
@@ -1215,7 +1218,7 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
         let want = Want::Season { title: title.clone(), alt: alt.clone(), season };
         searches += 1;
         let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
-        if let (Some(r), _) = pick(&rs, &want, &s.quality, tried) {
+        if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
             crate::fulfil::send(&s.client, r).await?;
             sent.push(r.title.clone());
             continue;
@@ -1229,7 +1232,7 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
             searches += 1;
             let want = Want::Episode { title: title.clone(), alt: alt.clone(), season, episode: ep };
             let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
-            if let (Some(r), _) = pick(&rs, &want, &s.quality, tried) {
+            if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
                 crate::fulfil::send(&s.client, r).await?;
                 sent.push(r.title.clone());
                 got += 1;
@@ -1246,7 +1249,7 @@ async fn fulfil_one(s: &Settings, tmdb: &tachyon_metadata::TmdbClient, job: &Job
         searches += 1;
         let want = Want::Episode { title: title.clone(), alt: alt.clone(), season: e.season, episode: e.episode };
         let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
-        match pick(&rs, &want, &s.quality, tried) {
+        match pick_with(&rs, &want, &s.quality, tried, lang) {
             (Some(r), _) => {
                 crate::fulfil::send(&s.client, r).await?;
                 sent.push(r.title.clone());

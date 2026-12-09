@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { mediaUrl } from '../../api/client';
 import { Link, useNavigate } from 'react-router-dom';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { Async, Card, DataTable, Empty, PageHeader, Pill, useConfirm, type Column } from '../ui';
@@ -14,7 +15,7 @@ export function ChannelLogo({ c }: { c: Pick<AdminChannel, 'logo' | 'name'> }) {
   // A logo that no longer loads (an imported Tunarr address, say) falls back to the monogram.
   const [failed, setFailed] = useState<string | null>(null);
   return c.logo && failed !== c.logo ? (
-    <img className="ch-logo" src={c.logo} alt="" loading="lazy" onError={() => setFailed(c.logo ?? null)} />
+    <img className="ch-logo" src={mediaUrl(c.logo, 160) ?? c.logo} alt="" loading="lazy" onError={() => setFailed(c.logo ?? null)} />
   ) : (
     <span className="ch-logo" aria-hidden="true">{c.name.trim().slice(0, 1).toUpperCase()}</span>
   );

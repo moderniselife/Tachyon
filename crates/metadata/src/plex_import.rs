@@ -777,7 +777,8 @@ impl PlexImporter {
 
 const UPDATE_ROWS: &str = "
 UPDATE titles t SET
-    name = COALESCE(r.name, t.name),
+    -- Plex names a bare Blu-ray stream after its file (00000): keep a real name over one with no letters.
+    name = CASE WHEN r.name IS NULL OR (r.name !~ '[[:alpha:]]' AND t.name ~ '[[:alpha:]]') THEN t.name ELSE r.name END,
     overview = COALESCE(NULLIF(r.overview, ''), t.overview),
     air_date = COALESCE(r.air_date, t.air_date),
     tmdb_id = COALESCE(t.tmdb_id, r.tmdb_id),

@@ -697,8 +697,17 @@ fn unavailable(app: &App, tried: &[(String, String)], why: &str) -> Response {
 /// from the read-ahead.
 async fn read_chunk(file: &Arc<OpenFile>, pos: u64, end: u64) -> Result<Bytes, String> {
     let want = (end + 1 - pos).min(1 << 20);
-    if let Some(b) = file.index.as_ref().and_then(|i| i.slice_at(pos, want)) {
-        return Ok(b);
+    if let Some(idx) = file.index.as_ref() {
+        if let Some(b) = idx.slice_at(pos, want) {
+            // Served from the index (a file's header and start chunk): already fetch what comes
+            // after it, so a slow source's first answer (10-20 s on some) arrives before the
+            // player runs out of cached bytes instead of after.
+            let next = idx.cached_run_end(pos);
+            if next < file.size {
+                file.ensure_window(next / file.segment_bytes());
+            }
+            return Ok(b);
+        }
     }
     let limit = want.min(file.uncached_until(pos) - pos).max(1);
     let n = pos / file.segment_bytes();

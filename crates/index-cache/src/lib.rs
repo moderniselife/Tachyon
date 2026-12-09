@@ -76,6 +76,13 @@ impl Entry {
         Some(data.slice(rel as usize..end as usize))
     }
 
+    /// Where the cached run holding `offset` ends (`offset` itself when it isn't cached).
+    pub fn cached_run_end(&self, offset: u64) -> u64 {
+        let Some(i) = self.ranges.partition_point(|(o, _)| *o <= offset).checked_sub(1) else { return offset };
+        let (o, data) = &self.ranges[i];
+        (o + data.len() as u64).max(offset)
+    }
+
     /// The first cached offset after `offset`, if any (where a gap ends).
     pub fn next_cached_after(&self, offset: u64) -> Option<u64> {
         self.ranges.iter().map(|(o, _)| *o).find(|o| *o > offset)

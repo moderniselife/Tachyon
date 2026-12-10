@@ -7,12 +7,13 @@ const base: AiConfig = {
   sttConfigured: false,
   llm: { provider: null, baseUrl: '', model: '', hasKey: false },
   stt: { provider: null, baseUrl: '', model: '', hasKey: false, language: '' },
+  posterLlm: { provider: null, baseUrl: '', model: '', hasKey: false, configured: false },
   timeoutSecs: 90,
   sttTimeoutSecs: 300,
   retries: 2,
-  features: { subtitles: false, translation: false, organise: false, search: false, recap: false },
-  budgets: { subtitles: 1200, translation: 3000000, organise: 500000, search: 500000, recap: 500000 },
-  available: { subtitles: false, translation: false, organise: false, search: false, recap: false },
+  features: { subtitles: false, translation: false, organise: false, search: false, recap: false, posters: false },
+  budgets: { subtitles: 1200, translation: 3000000, organise: 500000, search: 500000, recap: 500000, posters: 400000 },
+  available: { subtitles: false, translation: false, organise: false, search: false, recap: false, posters: false },
   autoApply: { enabled: false, threshold: 0.95 },
 };
 
@@ -35,6 +36,20 @@ describe('AI settings draft', () => {
       budgets: { search: null },
       autoApply: { threshold: 0.9 },
     });
+  });
+
+  it('gives posters their own model and key only when one is set', () => {
+    const d = draftFromConfig(base);
+    d.posterLlm.provider = 'openai';
+    d.posterLlm.model = 'gpt-4o-mini';
+    d.posterLlm.apiKey = 'sk-posters';
+    d.features.posters = true;
+    expect(buildUpdate(d, base)).toEqual({
+      posterLlm: { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-posters' },
+      features: { posters: true },
+    });
+    d.posterLlm.baseUrl = 'nope';
+    expect(draftErrors(d)['posterLlm.baseUrl']).toBeTruthy();
   });
 
   it('keeps a saved key unless asked to remove it', () => {

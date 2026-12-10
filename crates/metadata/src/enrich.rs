@@ -143,7 +143,7 @@ pub fn valid_image_path(p: &str) -> bool {
 const MATCH_KEYS: &[&str] = &[
     "tmdbMatched", "tmdbDepth", "enrichedAt", "status", "cast", "genres", "networks", "studios", "contentRating", "certifications", "keywords", "videos",
     "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate",
-    "tagline", "poster", "posterGenerated", "posterStyle", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
+    "tagline", "poster", "posterGenerated", "posterStyle", "posterDirected", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
     "fanartAt", "clearlogo", "clearart", "banner", "anilistAt", "anime",
 ];
 

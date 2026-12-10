@@ -28,10 +28,10 @@ pub struct Settings {
     pub per_hour: u32,
 }
 
-/// (title id, title, year, kind, source, path, duration ms)
-type Candidate = (i64, String, Option<i32>, String, String, String, i64);
+/// (title id, title, year, kind, source, path, duration ms, overview, tagline)
+type Candidate = (i64, String, Option<i32>, String, String, String, i64, Option<String>, Option<String>);
 
-pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Settings, tasks: Arc<Tasks>) {
+pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Settings, tasks: Arc<Tasks>, ai: Option<Arc<tachyon_ai::service::AiService>>) {
     tasks.register(
         "posters",
         "Generated posters",
@@ -56,7 +56,8 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Setti
             while busy(&app) {
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
-            let cand = match next(&catalog).await {
+            let redo = ai.as_ref().is_some_and(|a| a.posters_on());
+            let cand = match next(&catalog, redo).await {
                 Ok(Some(c)) => c,
                 Ok(None) => {
                     tokio::time::sleep(Duration::from_secs(600)).await;
@@ -70,7 +71,7 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Setti
             };
             tasks.start("posters");
             let name = cand.1.clone();
-            let r = make_one(&catalog, &art, &backend, &s.ffmpeg, cand).await;
+            let r = make_one(&catalog, &art, &backend, &s.ffmpeg, cand, ai.as_deref()).await;
             match &r {
                 Ok(style) => tracing::info!(title = %name, style, "generated a poster"),
                 Err(e) => tracing::debug!(title = %name, "no poster: {e}"),
@@ -90,16 +91,19 @@ fn busy(app: &App) -> bool {
 
 /// The next title without a poster: films and shows (a show by its first episode), whose file
 /// is indexed, not tried in the last two weeks, newest first.
-async fn next(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Error> {
+/// With `redo`, generated posters made without a model's direction are candidates too, after
+/// every title with none.
+async fn next(catalog: &Catalog, redo: bool) -> Result<Option<Candidate>, sqlx::Error> {
     sqlx::query_as(
         "WITH wanted AS (
-             SELECT t.id, t.name, t.year, t.kind, t.added_at FROM titles t
+             SELECT t.id, t.name, t.year, t.kind, t.added_at, t.overview, t.metadata->>'tagline' AS tagline, coalesce(t.metadata->>'poster', '') <> '' AS has_poster FROM titles t
              WHERE t.kind IN ('movie', 'show') AND t.playable AND NOT t.lang_hidden
-               AND coalesce(t.metadata->>'poster', '') = ''
+               AND (coalesce(t.metadata->>'poster', '') = ''
+                    OR ($1 AND t.metadata->>'posterGenerated' = 'true' AND coalesce(t.metadata->>'posterDirected', 'false') <> 'true'))
                AND coalesce((t.metadata->>'posterTriedAt')::timestamptz, 'epoch') < now() - interval '14 days'
-             ORDER BY t.added_at DESC LIMIT 200
+             ORDER BY coalesce(t.metadata->>'poster', '') <> '', t.added_at DESC LIMIT 200
          )
-         SELECT w.id, w.name, w.year, w.kind, s.name, f.path, f.duration_ms
+         SELECT w.id, w.name, w.year, w.kind, s.name, f.path, f.duration_ms, w.overview, w.tagline
          FROM wanted w
          JOIN LATERAL (
              SELECT f.* FROM files f
@@ -112,15 +116,16 @@ async fn next(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Error> {
              LIMIT 1
          ) f ON true
          JOIN sources s ON s.id = f.source_id
-         ORDER BY w.added_at DESC
+         ORDER BY w.has_poster, w.added_at DESC
          LIMIT 1",
     )
+    .bind(redo)
     .fetch_optional(catalog.pool())
     .await
 }
 
-async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, ffmpeg: &str, c: Candidate) -> anyhow::Result<&'static str> {
-    let (id, name, year, kind, source, path, duration_ms) = c;
+async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, ffmpeg: &str, c: Candidate, ai: Option<&tachyon_ai::service::AiService>) -> anyhow::Result<&'static str> {
+    let (id, name, year, kind, source, path, duration_ms, overview, tagline) = c;
     // Tried, whatever happens, so a file that can't be read isn't picked again straight away.
     sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('posterTriedAt', now()) WHERE id = $1").bind(id).execute(catalog.pool()).await?;
     let url = backend.loopback_url(&source, &path);
@@ -128,31 +133,61 @@ async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, 
     if frames.len() < 3 {
         anyhow::bail!("only {} frames could be read", frames.len());
     }
+    let tagline = tagline.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && t.chars().count() <= 70);
+    let show = kind == "show";
+    // With a model that can see switched on for posters: let it art-direct (best frames, what to
+    // leave out, layout, title colour, a tagline). Without one, or if it fails, the poster is
+    // made the same way from this crate's own scores.
+    let mut dir = tachyon_poster::Direction::default();
+    let mut ai_tagline = None;
+    let mut directed = false;
+    if let Some(ai) = ai.filter(|a| a.posters_on()) {
+        let sheet = {
+            let frames = frames.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut jpeg = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&tachyon_poster::contact_sheet(&frames)).map(|_| jpeg)
+            })
+            .await??
+        };
+        let brief = tachyon_ai::posters::PosterBrief { title: &name, year, show, overview: overview.as_deref(), tagline: tagline.as_deref() };
+        match ai.direct_poster(sheet, frames.len(), &brief).await {
+            Ok(d) => {
+                dir = tachyon_poster::Direction { order: d.order, reject: d.reject, style: d.style.as_deref().and_then(tachyon_poster::Style::from_name), title_colour: d.title_colour };
+                ai_tagline = d.tagline;
+                directed = true;
+            }
+            Err(e) => tracing::debug!(title = %name, "poster direction failed, using scores: {e}"),
+        }
+    }
     let info = tachyon_poster::Info {
         title: name,
         year,
-        kind: if kind == "show" { tachyon_poster::Kind::Show } else { tachyon_poster::Kind::Movie },
+        kind: if show { tachyon_poster::Kind::Show } else { tachyon_poster::Kind::Movie },
         label: None,
-        tagline: None,
+        tagline: tagline.or(ai_tagline),
     };
     let made = tokio::task::spawn_blocking(move || {
-        let trimmed: Vec<RgbImage> = frames.iter().map(tachyon_poster::trim_bars).collect();
-        let ranked = tachyon_poster::rank(&trimmed);
-        let style = tachyon_poster::choose_style(&ranked, tachyon_poster::seed_of(&info.title, info.year));
-        tachyon_poster::make(&frames, &info, Some(style)).map(|img| (img, style))
+        if dir.style.is_none() {
+            let trimmed: Vec<RgbImage> = frames.iter().map(tachyon_poster::trim_bars).collect();
+            let ranked = tachyon_poster::rank(&trimmed);
+            dir.style = Some(tachyon_poster::choose_style(&ranked, tachyon_poster::seed_of(&info.title, info.year)));
+        }
+        let style = dir.style.expect("set above");
+        tachyon_poster::make_directed(&frames, &info, &dir).map(|img| (img, style))
     })
     .await?;
     let Some((img, style)) = made else { anyhow::bail!("no usable frame") };
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode_image(&img)?;
     let key = art.put(&jpeg).await?;
-    let mut set = json!({ "poster": tachyon_metadata::art::url_for(&key), "posterGenerated": true, "posterStyle": style.name() });
+    let mut set = json!({ "poster": tachyon_metadata::art::url_for(&key), "posterGenerated": true, "posterStyle": style.name(), "posterDirected": directed });
     if let Ok((bg, ink)) = art.palette(&key).await {
         set["bg"] = json!(bg);
         set["ink"] = json!(ink);
     }
-    // Only if the slot is still empty: enrichment may have found a real poster meanwhile.
-    sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb, updated_at = now() WHERE id = $1 AND coalesce(metadata->>'poster', '') = ''")
+    // Only if the slot is still empty or generated: enrichment may have found a real poster meanwhile.
+    sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb, updated_at = now() WHERE id = $1 AND (coalesce(metadata->>'poster', '') = '' OR metadata->>'posterGenerated' = 'true')")
         .bind(id)
         .bind(set)
         .execute(catalog.pool())

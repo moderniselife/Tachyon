@@ -100,19 +100,46 @@ pub fn choose_style(ranked: &[(usize, Metrics)], seed: u64) -> Style {
     }
 }
 
+/// Choices made by someone looking at the frames (an art director, or a model that can see):
+/// which frames to prefer, which to leave out, the layout and the colour of the title.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Direction {
+    /// Frame numbers (indexes into `frames`), best first. Frames not named follow, by score.
+    pub order: Vec<usize>,
+    /// Frames never to use: type on screen, spoilers, blur.
+    pub reject: Vec<usize>,
+    pub style: Option<Style>,
+    /// The title's colour, when the frame suggests a better one than the palette's light tone.
+    pub title_colour: Option<[u8; 3]>,
+}
+
 /// Makes a 1000×1500 poster from a video's frames. `frames` can be in any order and include bad
 /// ones; `None` when none of them is usable.
 pub fn make(frames: &[RgbImage], info: &Info, style: Option<Style>) -> Option<RgbImage> {
+    make_directed(frames, info, &Direction { style, ..Direction::default() })
+}
+
+/// [`make`], following `dir`. A frame this crate finds unusable (black, blown out, covered in
+/// type) stays out even when `dir` prefers it.
+pub fn make_directed(frames: &[RgbImage], info: &Info, dir: &Direction) -> Option<RgbImage> {
     let trimmed: Vec<RgbImage> = frames.iter().map(trim_bars).collect();
-    let ranked = rank(&trimmed);
+    let mut ranked: Vec<(usize, Metrics)> = rank(&trimmed).into_iter().filter(|(i, _)| !dir.reject.contains(i)).collect();
     if ranked.is_empty() {
         return None;
     }
+    if !dir.order.is_empty() {
+        let pos = |i: usize| dir.order.iter().position(|&o| o == i).unwrap_or(usize::MAX);
+        // stable: frames the direction does not name keep their score order after the named ones
+        ranked.sort_by_key(|(i, _)| pos(*i));
+    }
     let seed = seed_of(&info.title, info.year);
-    let style = style.unwrap_or_else(|| choose_style(&ranked, seed));
+    let style = dir.style.unwrap_or_else(|| choose_style(&ranked, seed));
     let fonts = Fonts::load();
     let best = &trimmed[ranked[0].0];
-    let pal = palette(best);
+    let mut pal = palette(best);
+    if let Some(c) = dir.title_colour {
+        pal.light = c.map(|v| v as f32 / 255.0);
+    }
     let mut img = match style {
         Style::OneSheet => one_sheet(best, &pal, info, &fonts),
         Style::Prestige => prestige(best, &pal, info, &fonts),
@@ -152,13 +179,30 @@ fn new_mask() -> GrayImage {
 }
 
 fn tagline(img: &mut RgbImage, info: &Info, fonts: &Fonts, colour: [f32; 3], y: f32) {
-    if let Some(t) = &info.tagline {
-        let mut m = new_mask();
-        let text = upper(t);
-        let b = fit(&fonts.oswald, &text, W as f32 - 220.0, 2, 30.0, 0.18, 1.45);
-        draw_block(&mut m, &fonts.oswald, &b, 110.0, W as f32 - 220.0, y, Align::Centre, 0.18);
+    tagline_at(img, info, fonts, colour, y, Align::Centre, 110.0, true);
+}
+
+/// The tagline in small spaced capitals; returns where it ends (`y` when there is none).
+#[allow(clippy::too_many_arguments)]
+fn tagline_at(img: &mut RgbImage, info: &Info, fonts: &Fonts, colour: [f32; 3], y: f32, align: Align, margin: f32, shadowed: bool) -> f32 {
+    let Some(t) = info.tagline.as_deref().map(str::trim).filter(|t| !t.is_empty()) else { return y };
+    let mut m = new_mask();
+    let text = upper(t);
+    let width = W as f32 - 2.0 * margin;
+    let b = fit(&fonts.oswald, &text, width, 2, 30.0, 0.18, 1.45);
+    let end = draw_block(&mut m, &fonts.oswald, &b, margin, width, y, align, 0.18);
+    if shadowed {
         shadow(img, &m, [0.0; 3], 6.0, 0.5);
-        paint(img, &m, colour, 0.92);
+    }
+    paint(img, &m, colour, 0.92);
+    end
+}
+
+/// Height of the tagline block, or 0.
+fn tagline_height(info: &Info, fonts: &Fonts, margin: f32) -> f32 {
+    match info.tagline.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => block_height(&fonts.oswald, &fit(&fonts.oswald, &upper(t), W as f32 - 2.0 * margin, 2, 30.0, 0.18, 1.45)),
+        None => 0.0,
     }
 }
 
@@ -245,7 +289,11 @@ fn ensemble(frames: &[&RgbImage], pal: &Palette, info: &Info, fonts: &Fonts) -> 
     let type_h = block_height(&fonts.oswald, &b) + if credit.is_empty() { 0.0 } else { 70.0 };
     let bottom_pad = 80.0;
     let title_top = H as f32 - bottom_pad - type_h;
-    let (top, gap) = (40u32, 10u32);
+    let tag_h = tagline_height(info, fonts, 110.0);
+    if tag_h > 0.0 {
+        tagline_at(&mut img, info, fonts, mix_f(pal.light, pal.accent, 0.3), 44.0, Align::Centre, 110.0, false);
+    }
+    let (top, gap) = (if tag_h > 0.0 { (44.0 + tag_h + 30.0) as u32 } else { 40u32 }, 10u32);
     let band_h = (((title_top - 60.0) as u32).saturating_sub(top + 2 * gap) / 3).max(120);
     for (i, f) in frames.iter().enumerate() {
         let mut band = cover(f, W - 2 * 40, band_h);
@@ -281,9 +329,18 @@ fn duotone_sheet(frame: &RgbImage, pal: &Palette, info: &Info, fonts: &Fonts) ->
     shadow(&mut img, &m, dark, 12.0, 0.6);
     paint(&mut img, &m, [0.98, 0.97, 0.94], 1.0);
     let credit = credit_line(info);
+    let credit_y = (end + 70.0).max(H as f32 - 90.0).min(H as f32 - 70.0);
+    let tag_h = tagline_height(info, fonts, margin);
+    if tag_h > 0.0 {
+        // above the credit line, clear of the title
+        let y = credit_y - 60.0 - tag_h;
+        if y > end + 40.0 {
+            tagline_at(&mut img, info, fonts, [0.98, 0.97, 0.94], y, Align::Left, margin, true);
+        }
+    }
     if !credit.is_empty() {
         let mut c = new_mask();
-        draw_mask(&mut c, &fonts.oswald, 38.0, &credit, margin, (end + 70.0).max(H as f32 - 90.0).min(H as f32 - 70.0), 0.3);
+        draw_mask(&mut c, &fonts.oswald, 38.0, &credit, margin, credit_y, 0.3);
         paint(&mut img, &c, [0.98, 0.97, 0.94], 0.95);
     }
     img
@@ -301,7 +358,11 @@ fn framed(frame: &RgbImage, pal: &Palette, info: &Info, fonts: &Fonts, seed: u64
     let mut pic = cover(frame, pic_w, pic_h);
     grade(&mut pic, pal, 0.7);
     vignette(&mut pic, 0.2);
+    if tagline_height(info, fonts, 140.0) > 0.0 {
+        fade_up(&mut pic, pal.shadow, 0.0, 0.5);
+    }
     imageops::overlay(&mut img, &pic, margin as i64, margin as i64);
+    tagline_at(&mut img, info, fonts, [0.95, 0.93, 0.88], margin as f32 + 50.0, Align::Centre, 140.0, true);
     let text_top = (margin + pic_h) as f32 + 90.0;
     let width = W as f32 - 2.0 * margin as f32;
     let title = upper(&info.title);
@@ -320,6 +381,34 @@ fn framed(frame: &RgbImage, pal: &Palette, info: &Info, fonts: &Fonts, seed: u64
         paint(&mut img, &c, ink, 0.75);
     }
     img
+}
+
+/// The frames on one sheet, four across, each numbered in its corner as its index in `frames`,
+/// for a model to look at all of them at once. About 1280 pixels wide.
+pub fn contact_sheet(frames: &[RgbImage]) -> RgbImage {
+    let (cw, ch, gap) = (320u32, 180u32, 4u32);
+    let cols = 4u32;
+    let rows = (frames.len() as u32).div_ceil(cols).max(1);
+    let mut sheet = RgbImage::from_pixel(cols * cw + (cols - 1) * gap, rows * ch + (rows - 1) * gap, Rgb([0, 0, 0]));
+    let fonts = Fonts::load();
+    for (i, f) in frames.iter().enumerate() {
+        let (x, y) = ((i as u32 % cols) * (cw + gap), (i as u32 / cols) * (ch + gap));
+        let cell = cover(f, cw, ch);
+        imageops::overlay(&mut sheet, &cell, x as i64, y as i64);
+        // a black tab with the number in white
+        let label = i.to_string();
+        let size = 34.0;
+        let tw = text_width(&fonts.bebas, size, &label, 0.0);
+        for yy in y..y + 40 {
+            for xx in x..x + (tw as u32 + 18).min(cw) {
+                sheet.put_pixel(xx, yy, Rgb([0, 0, 0]));
+            }
+        }
+        let mut m = GrayImage::new(sheet.width(), sheet.height());
+        draw_mask(&mut m, &fonts.bebas, size, &label, x as f32 + 9.0, y as f32 + 34.0, 0.0);
+        paint(&mut sheet, &m, [1.0, 1.0, 1.0], 1.0);
+    }
+    sheet
 }
 
 fn to_rgb(c: [f32; 3]) -> Rgb<u8> {
@@ -364,5 +453,28 @@ mod tests {
     fn a_title_keeps_its_seed() {
         assert_eq!(seed_of("Sintel", Some(2010)), seed_of("sintel", Some(2010)));
         assert_ne!(seed_of("Sintel", Some(2010)), seed_of("Sintel", Some(2011)));
+    }
+
+    #[test]
+    fn a_direction_picks_and_rejects_frames() {
+        let frames: Vec<RgbImage> = (0..4).map(scene).collect();
+        let info = Info { title: "Pick".into(), year: None, kind: Kind::Movie, label: None, tagline: None };
+        // rejecting every frame leaves nothing to use
+        let none = Direction { reject: vec![0, 1, 2, 3], ..Direction::default() };
+        assert!(make_directed(&frames, &info, &none).is_none());
+        // a preferred frame is the picture: framed style with frame 2 first matches frame 2 alone
+        let dir = Direction { order: vec![2], style: Some(Style::OneSheet), ..Direction::default() };
+        let a = make_directed(&frames, &info, &dir).unwrap();
+        let b = make_directed(&frames[2..3], &info, &Direction { style: Some(Style::OneSheet), ..Direction::default() }).unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_contact_sheet_has_every_frame() {
+        let frames: Vec<RgbImage> = (0..12).map(scene).collect();
+        let sheet = contact_sheet(&frames);
+        assert_eq!(sheet.dimensions(), (4 * 320 + 3 * 4, 3 * 180 + 2 * 4));
+        // the number tab is black with white figures in it
+        assert!((0..40).any(|x| (0..40).any(|y| sheet.get_pixel(x, y).0[0] > 200)));
     }
 }

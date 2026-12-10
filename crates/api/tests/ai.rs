@@ -773,7 +773,21 @@ async fn setting_up_a_model_switches_its_features_on() {
     // Only the model, as an admin does on the AI page: the features it powers come on.
     t.ok("PUT", "/admin/ai/config", Some(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "sk-X"}}))).await;
     let f = t.ok("GET", "/admin/ai/config", None).await["config"]["features"].clone();
-    assert_eq!(f, json!({"organise": true, "search": true, "recap": true, "translation": true, "subtitles": false}), "{f}");
+    // Posters cost per title with no poster, so they wait to be asked for.
+    assert_eq!(f, json!({"organise": true, "search": true, "recap": true, "translation": true, "subtitles": false, "posters": false}), "{f}");
+    // Posters use the main model until they have their own; their own key is never shown.
+    let c = t.ok("PUT", "/admin/ai/config", Some(json!({"features": {"posters": true}}))).await;
+    let c = if c["config"].is_object() { c } else { t.ok("GET", "/admin/ai/config", None).await };
+    assert_eq!(c["config"]["available"]["posters"], true);
+    assert_eq!(c["config"]["posterLlm"]["configured"], false);
+    t.ok("PUT", "/admin/ai/config", Some(json!({"posterLlm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "eyes", "apiKey": "sk-POSTERS"}}))).await;
+    let c = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(c["config"]["posterLlm"]["configured"], true);
+    assert_eq!(c["config"]["posterLlm"]["hasKey"], true);
+    assert!(!c.to_string().contains("sk-POSTERS"), "keys are never sent back");
+    let tried = t.ok("POST", "/admin/ai/test", Some(json!({"target": "posters"}))).await;
+    assert_eq!(tried["posters"]["ok"], true, "{tried}");
+    assert_eq!(tried["posters"]["model"], "eyes");
     // Switched off later, they stay off when the model is saved again.
     t.ok("PUT", "/admin/ai/config", Some(json!({"features": {"recap": false}}))).await;
     t.ok("PUT", "/admin/ai/config", Some(json!({"llm": {"model": "m2"}}))).await;

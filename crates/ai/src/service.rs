@@ -113,6 +113,8 @@ impl AiService {
         match f {
             Feature::Subtitles if !s.stt_configured() => Err(AiError::NotConfigured("speech-to-text is not set up".into())),
             Feature::Subtitles => Ok(s),
+            Feature::Posters if s.poster_llm_effective().is_none() => Err(AiError::NotConfigured("no language model is set up for posters".into())),
+            Feature::Posters => Ok(s),
             _ if !s.llm_configured() => Err(AiError::NotConfigured("no language model is set up".into())),
             _ => Ok(s),
         }
@@ -182,7 +184,7 @@ impl AiService {
     pub async fn complete(&self, f: Feature, req: &LlmRequest<'_>) -> Result<Completion> {
         let s = self.gate(f)?;
         self.check_budget(&s, f).await?;
-        let client = LlmClient::new(self.http.clone(), &s)?;
+        let client = if f == Feature::Posters { LlmClient::for_posters(self.http.clone(), &s)? } else { LlmClient::new(self.http.clone(), &s)? };
         let c = client.complete(req).await?;
         self.record(f, c.input_tokens, c.output_tokens, 0).await;
         Ok(c)
@@ -191,6 +193,12 @@ impl AiService {
     /// Ask for JSON and validate it; an unusable answer is asked for again (up to `tries`),
     /// with the validator's complaint appended to the request.
     pub async fn complete_json<T>(&self, f: Feature, system: &str, user: &str, max_tokens: u32, tries: usize, validate: impl Fn(&Value) -> std::result::Result<T, String>) -> Result<T> {
+        self.complete_json_seeing(f, system, user, &[], max_tokens, tries, validate).await
+    }
+
+    /// [`AiService::complete_json`] with JPEG pictures shown to the model.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_json_seeing<T>(&self, f: Feature, system: &str, user: &str, images: &[Vec<u8>], max_tokens: u32, tries: usize, validate: impl Fn(&Value) -> std::result::Result<T, String>) -> Result<T> {
         let mut complaint: Option<String> = None;
         let mut last = String::new();
         for _ in 0..tries.max(1) {
@@ -198,7 +206,7 @@ impl AiService {
                 Some(c) => format!("{user}\n\nYour previous answer was rejected: {c}. Answer again with only the corrected JSON."),
                 None => user.to_owned(),
             };
-            let c = self.complete(f, &LlmRequest { system, user: &user_msg, max_tokens, json: true }).await?;
+            let c = self.complete(f, &LlmRequest { system, user: &user_msg, max_tokens, json: true, images }).await?;
             match crate::json::extract(&c.text).ok_or_else(|| "the answer is not JSON".to_owned()).and_then(|v| validate(&v)) {
                 Ok(v) => return Ok(v),
                 Err(e) => {
@@ -217,11 +225,23 @@ impl AiService {
         if target == "llm" || target == "all" {
             let t = Instant::now();
             let r = match LlmClient::new(self.http.clone(), s) {
-                Ok(c) => c.complete(&LlmRequest { system: "", user: "Reply with the single word: ok", max_tokens: 16, json: false }).await.map(|c| c.text),
+                Ok(c) => c.complete(&LlmRequest { system: "", user: "Reply with the single word: ok", max_tokens: 16, json: false, images: &[] }).await.map(|c| c.text),
                 Err(e) => Err(e),
             };
             out.insert("llm".into(), match r {
                 Ok(text) => json!({ "ok": true, "ms": t.elapsed().as_millis() as u64, "model": s.llm.model, "reply": text.chars().take(40).collect::<String>() }),
+                Err(e) => json!({ "ok": false, "ms": t.elapsed().as_millis() as u64, "error": e.to_string() }),
+            });
+        }
+        if target == "posters" {
+            let t = Instant::now();
+            let r = match LlmClient::for_posters(self.http.clone(), s) {
+                Ok(c) => c.complete(&LlmRequest { system: "", user: "Reply with the single word: ok", max_tokens: 16, json: false, images: &[] }).await.map(|c| (c.text, ())),
+                Err(e) => Err(e),
+            };
+            let model = s.poster_llm_effective().map(|l| l.model.clone()).unwrap_or_default();
+            out.insert("posters".into(), match r {
+                Ok((text, _)) => json!({ "ok": true, "ms": t.elapsed().as_millis() as u64, "model": model, "reply": text.chars().take(40).collect::<String>() }),
                 Err(e) => json!({ "ok": false, "ms": t.elapsed().as_millis() as u64, "error": e.to_string() }),
             });
         }

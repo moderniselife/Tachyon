@@ -13,6 +13,7 @@ pub mod http;
 pub mod json;
 pub mod nl;
 pub mod organise;
+pub mod posters;
 pub mod provider;
 pub mod service;
 pub mod stt;

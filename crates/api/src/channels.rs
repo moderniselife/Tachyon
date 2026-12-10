@@ -56,7 +56,7 @@ struct AiLlm(Arc<AiService>);
 #[async_trait]
 impl Llm for AiLlm {
     async fn complete(&self, system: &str, user: &str, max_tokens: u32) -> Result<String, String> {
-        self.0.complete(Feature::Organise, &LlmRequest { system, user, max_tokens, json: true }).await.map(|c| c.text).map_err(|e| e.to_string())
+        self.0.complete(Feature::Organise, &LlmRequest { system, user, max_tokens, json: true, images: &[] }).await.map(|c| c.text).map_err(|e| e.to_string())
     }
 }
 

@@ -194,7 +194,7 @@ impl AiService {
 Use ONLY the episode summaries the user gives you: they are everything this viewer has seen. Do not add facts, names or events that are not in them, \
 do not guess what happens next, and never mention anything about the episode they are about to watch. 3 to 5 sentences, plain text, no headings, no bullet points, no preamble.";
         let user = format!("Show: {show_name}\nThe viewer is about to watch season {season}, episode {number}.\nEpisodes they have watched, in order:\n{input}");
-        let c = self.complete(Feature::Recap, &crate::provider::LlmRequest { system, user: &user, max_tokens: 400, json: false }).await?;
+        let c = self.complete(Feature::Recap, &crate::provider::LlmRequest { system, user: &user, max_tokens: 400, json: false, images: &[] }).await?;
         let text = c.text.trim().to_owned();
         sqlx::query("INSERT INTO ai_recaps (profile_id, title_id, input_hash, text) VALUES ($1, $2, $3, $4) ON CONFLICT (profile_id, title_id) DO UPDATE SET input_hash = EXCLUDED.input_hash, text = EXCLUDED.text, created_at = now()")
             .bind(profile)

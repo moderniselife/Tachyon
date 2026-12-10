@@ -3,13 +3,14 @@ import { api } from '../api/client';
 import type { ProposalDetail } from '../lib/ai';
 import { useAct } from './api';
 
-export type AiFeature = 'subtitles' | 'translation' | 'organise' | 'search' | 'recap';
+export type AiFeature = 'subtitles' | 'translation' | 'organise' | 'search' | 'recap' | 'posters';
 export const AI_FEATURES: { key: AiFeature; label: string; description: string; unit: string }[] = [
   { key: 'subtitles', label: 'AI subtitles', description: 'Transcribe the audio of a file that has no subtitles in the viewer’s language (needs speech-to-text).', unit: 'audio minutes' },
   { key: 'translation', label: 'AI translation', description: 'Translate any text subtitle track into another language.', unit: 'tokens' },
   { key: 'organise', label: 'Organisation assistant', description: 'Propose fixes for unmatched and mis-filed files, for you to review.', unit: 'tokens' },
   { key: 'search', label: 'Natural-language search and collections', description: 'Turn “90s heist films we haven’t seen” into rules; make smart collections from a sentence.', unit: 'tokens' },
   { key: 'recap', label: '“Previously on” recaps', description: 'Spoiler-free recaps built from the episodes a profile has watched.', unit: 'tokens' },
+  { key: 'posters', label: 'AI art direction for generated posters', description: 'A model that can see picks the frames, the layout, the title colour and writes a tagline for titles with no poster. Off, posters are still made, from the frames’ scores.', unit: 'tokens' },
 ];
 
 export const LLM_PROVIDERS = [
@@ -32,6 +33,8 @@ export interface AiConfig {
   sttConfigured: boolean;
   llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
   stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  /** Generated posters' own model and key; empty means they use `llm`. */
+  posterLlm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; configured: boolean };
   timeoutSecs: number;
   sttTimeoutSecs: number;
   retries: number;
@@ -61,6 +64,7 @@ export interface AiDraft {
   killSwitch: boolean;
   llm: { provider: string; baseUrl: string; model: string; apiKey: string; clearKey: boolean };
   stt: { provider: string; baseUrl: string; model: string; apiKey: string; language: string; clearKey: boolean };
+  posterLlm: { provider: string; baseUrl: string; model: string; apiKey: string; clearKey: boolean };
   timeoutSecs: string;
   retries: string;
   features: Record<AiFeature, boolean>;
@@ -76,6 +80,7 @@ export function draftFromConfig(c: AiConfig): AiDraft {
     killSwitch: c.killSwitch,
     llm: { provider: c.llm.provider ?? '', baseUrl: c.llm.baseUrl, model: c.llm.model, apiKey: '', clearKey: false },
     stt: { provider: c.stt.provider ?? '', baseUrl: c.stt.baseUrl, model: c.stt.model, apiKey: '', language: c.stt.language, clearKey: false },
+    posterLlm: { provider: c.posterLlm.provider ?? '', baseUrl: c.posterLlm.baseUrl, model: c.posterLlm.model, apiKey: '', clearKey: false },
     timeoutSecs: String(c.timeoutSecs),
     retries: String(c.retries),
     features: { ...c.features },
@@ -94,6 +99,8 @@ export function draftErrors(d: AiDraft): Record<string, string> {
   };
   url('llm.baseUrl', d.llm.baseUrl);
   url('stt.baseUrl', d.stt.baseUrl);
+  url('posterLlm.baseUrl', d.posterLlm.baseUrl);
+  if (d.posterLlm.apiKey && /\s/.test(d.posterLlm.apiKey.trim())) e['posterLlm.apiKey'] = 'That does not look like an API key.';
   if (d.llm.apiKey && /\s/.test(d.llm.apiKey.trim())) e['llm.apiKey'] = 'That does not look like an API key.';
   if (d.stt.apiKey && /\s/.test(d.stt.apiKey.trim())) e['stt.apiKey'] = 'That does not look like an API key.';
   if (!wholeNumber(d.timeoutSecs) || Number(d.timeoutSecs) < 5 || Number(d.timeoutSecs) > 600) e.timeoutSecs = 'Between 5 and 600 seconds.';
@@ -108,7 +115,7 @@ export function draftErrors(d: AiDraft): Record<string, string> {
 export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (d.killSwitch !== c.killSwitch) out.killSwitch = d.killSwitch;
-  const section = (name: 'llm' | 'stt', cur: AiConfig['llm'] | AiConfig['stt'], now: AiDraft['llm'] | AiDraft['stt']) => {
+  const section = (name: 'llm' | 'stt' | 'posterLlm', cur: AiConfig['llm'] | AiConfig['stt'] | AiConfig['posterLlm'], now: AiDraft['llm'] | AiDraft['stt'] | AiDraft['posterLlm']) => {
     const s: Record<string, unknown> = {};
     if (now.provider !== (cur.provider ?? '')) s.provider = now.provider;
     if (now.baseUrl.trim() !== cur.baseUrl) s.baseUrl = now.baseUrl.trim();
@@ -120,6 +127,7 @@ export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
   };
   section('llm', c.llm, d.llm);
   section('stt', c.stt, d.stt);
+  section('posterLlm', c.posterLlm, d.posterLlm);
   if (Number(d.timeoutSecs) !== c.timeoutSecs) out.timeoutSecs = Number(d.timeoutSecs);
   if (Number(d.retries) !== c.retries) out.retries = Number(d.retries);
   const features: Record<string, boolean> = {};
@@ -141,6 +149,7 @@ export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
 export interface AiTestResult {
   llm?: { ok: boolean; ms: number; model?: string; reply?: string; error?: string };
   stt?: { ok: boolean; ms: number; error?: string };
+  posters?: { ok: boolean; ms: number; model?: string; reply?: string; error?: string };
 }
 
 export const useAiConfig = () => useQuery({ queryKey: ['admin', 'ai', 'config'], queryFn: ({ signal }) => api.get<AiConfigResponse>('/admin/ai/config', undefined, signal), staleTime: 5_000 });

@@ -72,7 +72,7 @@ fn fast(mut s: Settings) -> Settings {
     s
 }
 
-const REQ: LlmRequest<'static> = LlmRequest { system: "be brief", user: "say ok", max_tokens: 50, json: false };
+const REQ: LlmRequest<'static> = LlmRequest { system: "be brief", user: "say ok", max_tokens: 50, json: false, images: &[] };
 
 #[tokio::test]
 async fn anthropic_round_trip() {

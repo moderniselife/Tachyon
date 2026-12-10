@@ -336,12 +336,12 @@ async fn admin_put_config(State(st): State<ApiState>, _a: AdminAuthed, Json(b): 
     Ok(Json(config_view(ai).await?))
 }
 
-/// Try a configuration, saved or not: `{"target": "llm" | "stt" | "all", ...the same fields as PUT}`.
+/// Try a configuration, saved or not: `{"target": "llm" | "stt" | "posters" | "all", ...the same fields as PUT}`.
 async fn admin_test(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
     let ai = ai_of(&st)?;
     let target = b.get("target").and_then(Value::as_str).unwrap_or("all").to_owned();
-    if !["llm", "stt", "all"].contains(&target.as_str()) {
-        return Err(ApiError::bad_request("target must be llm, stt or all"));
+    if !["llm", "stt", "posters", "all"].contains(&target.as_str()) {
+        return Err(ApiError::bad_request("target must be llm, stt, posters or all"));
     }
     let s = ai.candidate(&b).await.map_err(|m| ApiError::bad_request(&m))?;
     Ok(Json(ai.test(&s, &target).await))

@@ -53,9 +53,11 @@ pub enum Feature {
     Organise,
     Search,
     Recap,
+    /// Generated posters: picking frames and layout, writing the tagline.
+    Posters,
 }
 
-pub const FEATURES: [Feature; 5] = [Feature::Subtitles, Feature::Translation, Feature::Organise, Feature::Search, Feature::Recap];
+pub const FEATURES: [Feature; 6] = [Feature::Subtitles, Feature::Translation, Feature::Organise, Feature::Search, Feature::Recap, Feature::Posters];
 
 impl Feature {
     pub fn as_str(self) -> &'static str {
@@ -65,6 +67,7 @@ impl Feature {
             Feature::Organise => "organise",
             Feature::Search => "search",
             Feature::Recap => "recap",
+            Feature::Posters => "posters",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -81,6 +84,8 @@ impl Feature {
             Feature::Organise => 500_000,
             Feature::Search => 500_000,
             Feature::Recap => 500_000,
+            // a contact sheet of 12 frames is about 1,600 tokens in, 150 out
+            Feature::Posters => 400_000,
         }
     }
 }
@@ -206,15 +211,17 @@ pub struct Settings {
     pub retries: u32,
     /// First retry delay; doubles each time (a provider's `Retry-After` wins).
     pub retry_base_ms: u64,
-    features: [bool; 5],
-    budgets: [Option<u64>; 5],
+    features: [bool; FEATURES.len()],
+    budgets: [Option<u64>; FEATURES.len()],
+    /// Its own model and key for generated posters; empty means the main language model.
+    pub poster_llm: LlmSettings,
     pub auto_apply: bool,
     pub auto_apply_threshold: f64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        let mut budgets = [None; 5];
+        let mut budgets = [None; FEATURES.len()];
         for f in FEATURES {
             budgets[f.idx()] = Some(f.default_budget());
         }
@@ -226,12 +233,21 @@ impl Default for Settings {
             stt_timeout_secs: 300,
             retries: 2,
             retry_base_ms: 800,
-            features: [false; 5],
+            features: [false; FEATURES.len()],
+            poster_llm: LlmSettings::default(),
             budgets,
             auto_apply: false,
             auto_apply_threshold: 0.95,
         }
     }
+}
+
+fn llm_ready(l: &LlmSettings) -> bool {
+    let Some(k) = l.kind else { return false };
+    if l.model.is_empty() {
+        return false;
+    }
+    if k.is_official() { l.api_key.is_set() } else { !l.base_url.is_empty() }
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -258,6 +274,11 @@ impl Settings {
         me.llm.base_url = pick(s(llm, "baseUrl"), &file.base_url);
         me.llm.model = pick(s(llm, "model"), &file.model);
         me.llm.api_key = Secret::new(pick(s(llm, "apiKey"), &file.api_key));
+        let pl = st.get("posterLlm").unwrap_or(&empty);
+        me.poster_llm.kind = s(pl, "provider").and_then(|p| LlmKind::parse(&p));
+        me.poster_llm.base_url = s(pl, "baseUrl").unwrap_or_default();
+        me.poster_llm.model = s(pl, "model").unwrap_or_default();
+        me.poster_llm.api_key = Secret::new(s(pl, "apiKey").unwrap_or_default());
         me.stt.kind = SttKind::parse(&pick(s(stt, "provider"), &file.stt_provider));
         me.stt.base_url = pick(s(stt, "baseUrl"), &file.stt_base_url);
         me.stt.model = pick(s(stt, "model"), &file.stt_model);
@@ -295,11 +316,23 @@ impl Settings {
     }
 
     pub fn llm_configured(&self) -> bool {
-        let Some(k) = self.llm.kind else { return false };
-        if self.llm.model.is_empty() {
-            return false;
+        llm_ready(&self.llm)
+    }
+
+    /// Whether posters have their own model and key.
+    pub fn poster_llm_configured(&self) -> bool {
+        llm_ready(&self.poster_llm)
+    }
+
+    /// The model generated posters use: their own when set up, else the main one.
+    pub fn poster_llm_effective(&self) -> Option<&LlmSettings> {
+        if self.poster_llm_configured() {
+            Some(&self.poster_llm)
+        } else if self.llm_configured() {
+            Some(&self.llm)
+        } else {
+            None
         }
-        if k.is_official() { self.llm.api_key.is_set() } else { !self.llm.base_url.is_empty() }
     }
 
     /// The key used for speech-to-text: its own, else the OpenAI LLM key when both are OpenAI.
@@ -333,6 +366,7 @@ impl Settings {
         }
         match f {
             Feature::Subtitles => self.stt_configured(),
+            Feature::Posters => self.poster_llm_effective().is_some(),
             _ => self.llm_configured(),
         }
     }
@@ -368,6 +402,13 @@ impl Settings {
                 "hasKey": self.stt_key().is_set(),
                 "language": self.stt.language,
             },
+            "posterLlm": {
+                "provider": self.poster_llm.kind.map(LlmKind::as_str),
+                "baseUrl": self.poster_llm.base_url,
+                "model": self.poster_llm.model,
+                "hasKey": self.poster_llm.api_key.is_set(),
+                "configured": self.poster_llm_configured(),
+            },
             "timeoutSecs": self.timeout_secs,
             "sttTimeoutSecs": self.stt_timeout_secs,
             "retries": self.retries,
@@ -400,7 +441,11 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
     if let Some(v) = b.get("killSwitch") {
         out.insert("killSwitch".into(), json!(v.as_bool().ok_or("killSwitch must be true or false")?));
     }
-    for (name, kinds) in [("llm", &["anthropic", "openai", "openai-compatible", "anthropic-compatible"][..]), ("stt", &["openai", "openai-compatible", "whisper-cpp"][..])] {
+    for (name, kinds) in [
+        ("llm", &["anthropic", "openai", "openai-compatible", "anthropic-compatible"][..]),
+        ("posterLlm", &["anthropic", "openai", "openai-compatible", "anthropic-compatible"][..]),
+        ("stt", &["openai", "openai-compatible", "whisper-cpp"][..]),
+    ] {
         let Some(sec) = b.get(name) else { continue };
         let sec = sec.as_object().ok_or_else(|| format!("{name} must be an object"))?;
         let mut cur = section(&mut out, name);

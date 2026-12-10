@@ -8,23 +8,24 @@ import {
 } from '../ai';
 import { Async, Card, Field, Meter, PageHeader, Pill, Toggle } from '../ui';
 
-type Section = 'llm' | 'stt';
+type Section = 'llm' | 'stt' | 'posterLlm';
+type Target = 'llm' | 'stt' | 'posters';
 
 function Provider({ section, d, setD, errors, hasKey }: { section: Section; d: AiDraft; setD: (f: (x: AiDraft) => AiDraft) => void; errors: Record<string, string>; hasKey: boolean }) {
   const cur = d[section];
   const set = (k: string, v: string | boolean) => setD((x) => ({ ...x, [section]: { ...x[section], [k]: v } }));
-  const providers = section === 'llm' ? LLM_PROVIDERS : STT_PROVIDERS;
+  const providers = section === 'stt' ? STT_PROVIDERS : LLM_PROVIDERS;
   const hint = providers.find((p) => p.id === cur.provider)?.hint;
   const compat = cur.provider.endsWith('compatible') || cur.provider === 'whisper-cpp';
   return (
     <div className="ai-grid">
       <Field label="Provider" hint={hint ?? 'Off until you pick one.'}>
         <select className="ad-input" value={cur.provider} onChange={(e) => set('provider', e.target.value)}>
-          <option value="">Not configured</option>
+          <option value="">{section === 'posterLlm' ? 'Same as the language model' : 'Not configured'}</option>
           {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
       </Field>
-      <Field label="Model" hint={section === 'llm' ? 'For example claude-sonnet-4-5 or gpt-4o-mini' : 'For example whisper-1'}>
+      <Field label="Model" hint={section === 'stt' ? 'For example whisper-1' : section === 'posterLlm' ? 'One that can see pictures, for example claude-haiku-5-5 or gpt-4o-mini' : 'For example claude-sonnet-4-5 or gpt-4o-mini'}>
         <input className="ad-input" value={cur.model} onChange={(e) => set('model', e.target.value)} autoComplete="off" spellCheck={false} />
       </Field>
       <Field label="Base URL" hint={compat ? 'Required for this provider.' : 'Leave empty for the official endpoint.'} error={errors[`${section}.baseUrl`]}>
@@ -60,12 +61,15 @@ function Provider({ section, d, setD, errors, hasKey }: { section: Section; d: A
   );
 }
 
-function TestResult({ r, which }: { r: AiTestResult; which: Section }) {
+const TEST_NAMES: Record<Target, string> = { llm: 'Model', stt: 'Speech-to-text', posters: 'Posters model' };
+
+function TestResult({ r, which }: { r: AiTestResult; which: Target }) {
   const t = r[which];
   if (!t) return null;
+  const name = TEST_NAMES[which];
   return (
     <p className={`ai-test ${t.ok ? 'is-ok' : 'is-bad'}`} role="status">
-      {t.ok ? `${which === 'llm' ? 'Model' : 'Speech-to-text'} answered in ${t.ms} ms${'reply' in t && t.reply ? `: “${t.reply.trim()}”` : '.'}` : `${which === 'llm' ? 'Model' : 'Speech-to-text'} failed: ${t.error ?? 'no answer'}`}
+      {t.ok ? `${name} answered in ${t.ms} ms${'reply' in t && t.reply ? `: “${t.reply.trim()}”` : '.'}` : `${name} failed: ${t.error ?? 'no answer'}`}
     </p>
   );
 }
@@ -81,8 +85,8 @@ function Form({ data }: { data: AiConfigResponse }) {
   const update = useMemo(() => buildUpdate(d, c), [d, c]);
   const dirty = Object.keys(update).length > 0;
   const valid = Object.keys(errors).length === 0;
-  const runTest = (target: Section) =>
-    test.mutate({ target, ...update, ...(target === 'llm' ? { stt: undefined } : { llm: undefined }) }, { onSuccess: (r) => setResult((p) => ({ ...p, ...r })) });
+  const runTest = (target: Target) =>
+    test.mutate({ ...update, target, ...(target === 'stt' ? { llm: undefined, posterLlm: undefined } : { stt: undefined }) }, { onSuccess: (r) => setResult((p) => ({ ...p, ...r })) });
   const setFeature = (k: (typeof AI_FEATURES)[number]['key'], v: boolean) => setD((x) => ({ ...x, features: { ...x.features, [k]: v } }));
 
   return (
@@ -106,6 +110,15 @@ function Form({ data }: { data: AiConfigResponse }) {
         <TestResult r={result} which="stt" />
       </Card>
 
+      <Card title="Posters model" actions={<button type="button" className="btn btn-sm focusable" disabled={test.isPending || !valid} onClick={() => runTest('posters')}>{test.isPending && test.variables?.target === 'posters' ? 'Testing...' : 'Test connection'}</button>}>
+        <p className="ad-hint">
+          Optional. Generated posters can use their own provider, model and key, so their cost is kept apart. Leave the provider on &ldquo;Same as the language model&rdquo; to use the one above.
+          {' '}{c.posterLlm.configured ? <Pill tone="ok">Own model set</Pill> : <Pill tone="muted">Uses the language model</Pill>}
+        </p>
+        <Provider section="posterLlm" d={d} setD={setD} errors={errors} hasKey={c.posterLlm.hasKey} />
+        <TestResult r={result} which="posters" />
+      </Card>
+
       <Card title="Features and budgets">
         <p className="ad-hint">Each feature is off until you switch it on. A budget caps this month&rsquo;s use; leave it empty for no limit, or 0 to block it.</p>
         <ul className="ai-features">
@@ -120,7 +133,7 @@ function Form({ data }: { data: AiConfigResponse }) {
                     <input className="ad-input" inputMode="numeric" value={d.budgets[f.key]} placeholder="No limit" onChange={(e) => setD((x) => ({ ...x, budgets: { ...x.budgets, [f.key]: e.target.value } }))} />
                   </Field>
                   <Meter label={`Used in ${data.usage.month}`} value={budgetPercent(u.used, u.budget)} text={formatUsage(u.used, u.budget, f.unit)} />
-                  {c.features[f.key] && !available && <Pill tone="warn" title="Switched on, but not usable yet">{f.key === 'subtitles' && !c.sttConfigured ? 'Needs speech-to-text' : 'Needs a configured model'}</Pill>}
+                  {c.features[f.key] && !available && <Pill tone="warn" title="Switched on, but not usable yet">{f.key === 'subtitles' && !c.sttConfigured ? 'Needs speech-to-text' : f.key === 'posters' ? 'Needs a model (its own or the language model)' : 'Needs a configured model'}</Pill>}
                 </div>
               </li>
             );

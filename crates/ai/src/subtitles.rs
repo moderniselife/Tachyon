@@ -260,7 +260,7 @@ impl AiService {
                 let user = translate::user_prompt(cues, r.clone(), complaint.as_deref().map(|c| format!("Your previous answer was rejected: {c}. Answer again with only the corrected JSON array.")).as_deref());
                 let chars: usize = r.clone().map(|i| cues[i].text.len()).sum();
                 let max_tokens = (chars as u32 / 2 + 300).clamp(512, 8000);
-                let c = self.complete(Feature::Translation, &LlmRequest { system: &system, user: &user, max_tokens, json: true }).await?;
+                let c = self.complete(Feature::Translation, &LlmRequest { system: &system, user: &user, max_tokens, json: true, images: &[] }).await?;
                 match translate::parse_answer(&c.text, &expected) {
                     Ok(texts) => {
                         for (k, t) in texts.into_iter().enumerate() {

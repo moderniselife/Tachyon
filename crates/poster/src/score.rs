@@ -25,6 +25,8 @@ pub struct Metrics {
     /// Faces found, and the share of the frame the biggest one covers.
     pub faces: u32,
     pub face_area: f32,
+    /// Lines of on-screen text found (titles, credits, captions, signs).
+    pub text_lines: u32,
     /// Overall, 0 to 1; 0 for frames that shouldn't be used at all.
     pub score: f32,
 }
@@ -121,7 +123,8 @@ pub fn measure(img: &RgbImage) -> Metrics {
     let found = faces(img);
     let (iw, ih) = img.dimensions();
     let face_area = found.iter().map(|f| (f.2 * f.3) as f32 / (iw * ih) as f32).fold(0.0, f32::max);
-    let mut m = Metrics { mean, contrast, sharpness, colour, skin: skin as f32 / n, dark: dark as f32 / n, faces: found.len() as u32, face_area, score: 0.0 };
+    let text_lines = text_lines(img);
+    let mut m = Metrics { mean, contrast, sharpness, colour, skin: skin as f32 / n, dark: dark as f32 / n, faces: found.len() as u32, face_area, text_lines, score: 0.0 };
     m.score = score(&m);
     m
 }
@@ -149,7 +152,81 @@ pub fn score(m: &Metrics) -> f32 {
     } else {
         (m.skin / 0.06).clamp(0.0, 1.0) * 0.45
     };
-    (0.20 * exposure + 0.16 * contrast + 0.24 * sharp + 0.10 * colour + 0.30 * people).clamp(0.0, 1.0)
+    let s = (0.20 * exposure + 0.16 * contrast + 0.24 * sharp + 0.10 * colour + 0.30 * people).clamp(0.0, 1.0);
+    // Credits, title cards, captions: a poster with someone else's type on it looks wrong.
+    match m.text_lines {
+        0 => s,
+        1 => s * 0.55,
+        _ => s * 0.15,
+    }
+}
+
+/// Lines of type in a frame. Type is short, dense, high-contrast strokes on an even ground,
+/// laid out in rows: count cells with many sharp light-dark changes over a mostly flat
+/// background (foliage and hair have the changes but no flat ground), then rows of such cells
+/// running side by side.
+pub fn text_lines(img: &RgbImage) -> u32 {
+    let (w, h) = img.dimensions();
+    let nw = 640.min(w).max(1);
+    let nh = ((h as f32 * nw as f32 / w as f32).round() as u32).max(1);
+    let g = imageops::grayscale(&imageops::resize(img, nw, nh, imageops::FilterType::Triangle));
+    let (cw, ch) = (16u32, 8u32);
+    let cols = nw / cw;
+    let rows = nh / ch;
+    let mut texty = vec![false; (cols * rows) as usize];
+    for r in 0..rows {
+        for c in 0..cols {
+            let mut px: Vec<u8> = Vec::with_capacity((cw * ch) as usize);
+            let mut changes = 0u32;
+            for y in r * ch..(r + 1) * ch {
+                let mut prev: Option<u8> = None;
+                for x in c * cw..(c + 1) * cw {
+                    let v = g.get_pixel(x, y).0[0];
+                    px.push(v);
+                    if let Some(p) = prev {
+                        if (v as i32 - p as i32).abs() > 48 {
+                            changes += 1;
+                        }
+                    }
+                    prev = Some(v);
+                }
+            }
+            px.sort_unstable();
+            let median = px[px.len() / 2] as i32;
+            let flat = px.iter().filter(|&&v| (v as i32 - median).abs() <= 14).count() as f32 / px.len() as f32;
+            let spread = px[px.len() * 95 / 100] as i32 - px[px.len() * 5 / 100] as i32;
+            // strokes: several sharp changes per pixel row, strong contrast, mostly flat ground
+            texty[(r * cols + c) as usize] = changes >= 2 * ch && spread > 90 && flat >= 0.5;
+        }
+    }
+    // A line: three or more texty cells close together in one cell row (gaps of one allowed).
+    let mut lines = 0;
+    let mut prev_row_had = false;
+    for r in 0..rows {
+        let mut run = 0;
+        let mut gap = 0;
+        let mut found = false;
+        for c in 0..cols {
+            if texty[(r * cols + c) as usize] {
+                run += 1;
+                gap = 0;
+                if run >= 3 {
+                    found = true;
+                }
+            } else {
+                gap += 1;
+                if gap > 1 {
+                    run = 0;
+                }
+            }
+        }
+        // a line of type spans about two cell rows: count each band once
+        if found && !prev_row_had {
+            lines += 1;
+        }
+        prev_row_had = found;
+    }
+    lines
 }
 
 /// Faces in a frame, as (x, y, width, height) in the frame's pixels. Frontal faces of real people;
@@ -312,5 +389,44 @@ mod tests {
         }
         let t = trim_bars(&img);
         assert_eq!(t.dimensions(), (400, 200));
+    }
+
+    #[test]
+    fn rows_of_type_are_found_and_scenes_are_not() {
+        let mut card = RgbImage::from_pixel(1280, 720, image::Rgb([8, 8, 10]));
+        // three lines of "letters": thin bright strokes in rows on a flat dark ground
+        for (row, y0) in [200u32, 330, 460].iter().enumerate() {
+            for x0 in (300..980).step_by(22) {
+                if (x0 / 22 + row as u32) % 7 == 0 {
+                    continue; // word gaps
+                }
+                for y in *y0..y0 + 48 {
+                    for x in x0..x0 + 4 {
+                        card.put_pixel(x, y, image::Rgb([240, 240, 240]));
+                    }
+                    if y % 24 < 4 {
+                        for x in x0..x0 + 14 {
+                            card.put_pixel(x, y, image::Rgb([240, 240, 240]));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(text_lines(&card) >= 2, "{}", text_lines(&card));
+        // a smooth gradient with a soft shape is a picture, not type
+        let mut scene = RgbImage::new(1280, 720);
+        for (x, y, p) in scene.enumerate_pixels_mut() {
+            let d = (((x as f32 - 640.0).powi(2) + (y as f32 - 360.0).powi(2)).sqrt() / 4.0) as u8;
+            *p = image::Rgb([200u8.saturating_sub(d), 120, 60u8.saturating_add(d / 2)]);
+        }
+        assert_eq!(text_lines(&scene), 0);
+        // and type costs a frame its place
+        let mut m = Metrics { mean: 0.45, contrast: 0.22, sharpness: 0.5, colour: 0.4, skin: 0.1, dark: 0.1, faces: 1, face_area: 0.05, text_lines: 0, score: 0.0 };
+        let clean = score(&m);
+        assert!(clean > 0.3, "{clean}");
+        m.text_lines = 1;
+        assert!(score(&m) < clean * 0.6);
+        m.text_lines = 3;
+        assert!(score(&m) < clean * 0.2);
     }
 }

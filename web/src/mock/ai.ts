@@ -20,6 +20,7 @@ interface Config {
   killSwitch: boolean;
   llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
   stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  posterLlm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
   timeoutSecs: number;
   sttTimeoutSecs: number;
   retries: number;
@@ -32,14 +33,15 @@ let cfg: Config = {
   killSwitch: false,
   llm: { provider: 'anthropic', baseUrl: '', model: 'claude-sonnet-4-5', hasKey: true },
   stt: { provider: 'openai-compatible', baseUrl: 'http://localhost:8080', model: 'whisper-1', hasKey: false, language: '' },
+  posterLlm: { provider: null, baseUrl: '', model: '', hasKey: false },
   timeoutSecs: 90,
   sttTimeoutSecs: 300,
   retries: 2,
-  features: { subtitles: true, translation: true, organise: true, search: true, recap: true },
-  budgets: { subtitles: 1200, translation: 3_000_000, organise: 500_000, search: 500_000, recap: 500_000 },
+  features: { subtitles: true, translation: true, organise: true, search: true, recap: true, posters: false },
+  budgets: { subtitles: 1200, translation: 3_000_000, organise: 500_000, search: 500_000, recap: 500_000, posters: 400_000 },
   autoApply: { enabled: false, threshold: 0.95 },
 };
-const USED: Record<string, number> = { subtitles: 212, translation: 640_000, organise: 120_500, search: 18_200, recap: 9_400 };
+const USED: Record<string, number> = { subtitles: 212, translation: 640_000, organise: 120_500, search: 18_200, recap: 9_400, posters: 0 };
 
 function view() {
   const llmOn = !cfg.killSwitch && !!cfg.llm.provider;
@@ -51,7 +53,7 @@ function view() {
     usage[f] = { inputTokens: 0, outputTokens: 0, audioSeconds: 0, requests: 12, used: USED[f], budget: cfg.budgets[f], unit: f === 'subtitles' ? 'audio minutes' : 'tokens' };
   }
   return {
-    config: { ...cfg, configured: llmOn, sttConfigured: sttOn, available },
+    config: { ...cfg, posterLlm: { ...cfg.posterLlm, configured: !!cfg.posterLlm.provider && !!cfg.posterLlm.model }, configured: llmOn, sttConfigured: sttOn, available },
     usage: { month: new Date().toISOString().slice(0, 7), features: usage },
     proposals: { pending: proposals.filter((p) => p.status === 'pending').length, accepted: proposals.filter((p) => p.status === 'accepted').length, rejected: proposals.filter((p) => p.status === 'rejected').length, undone: proposals.filter((p) => p.status === 'undone').length },
   };
@@ -139,7 +141,7 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
   if (method === 'PUT' && p === '/config') {
     const next = structuredClone(cfg);
     if (typeof b.killSwitch === 'boolean') next.killSwitch = b.killSwitch;
-    for (const s of ['llm', 'stt'] as const) {
+    for (const s of ['llm', 'stt', 'posterLlm'] as const) {
       const u = b[s];
       if (!u) continue;
       if ('provider' in u) next[s].provider = u.provider || null;
@@ -156,6 +158,11 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
   }
   if (method === 'POST' && p === '/test') {
     const out: Record<string, unknown> = {};
+    if (b.target === 'posters') {
+      const m = cfg.posterLlm.provider ? cfg.posterLlm : cfg.llm;
+      out.posters = m.provider ? { ok: true, ms: 510, model: m.model, reply: 'ok' } : { ok: false, ms: 1, error: 'no language model is set up for posters' };
+      return ok(out);
+    }
     if (b.target !== 'stt') out.llm = cfg.llm.provider ? { ok: true, ms: 420, model: cfg.llm.model, reply: 'ok' } : { ok: false, ms: 1, error: 'no provider is configured' };
     if (b.target !== 'llm') out.stt = cfg.stt.provider ? { ok: true, ms: 310 } : { ok: false, ms: 1, error: 'no provider is configured' };
     return ok(out);

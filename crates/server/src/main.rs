@@ -1576,7 +1576,7 @@ async fn main() -> anyhow::Result<()> {
                 extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
                 let art = tachyon_metadata::ArtStore::new(cfg.art_dir())?;
-                posters::spawn(app.clone(), catalog.clone(), art.clone(), port, posters::Settings { ffmpeg: cfg.playback.ffmpeg_path.clone(), per_hour: cfg.posters_per_hour }, admin.tasks.clone());
+                posters::spawn(app.clone(), catalog.clone(), art.clone(), port, posters::Settings { ffmpeg: cfg.playback.ffmpeg_path.clone(), per_hour: cfg.posters_per_hour }, admin.tasks.clone(), Some(ai.clone()));
                 let mut api_enricher = None;
                 if let Some(enricher) = cfg.metadata().enricher(catalog.pool().clone(), art.clone())? {
                     let progress = hooks.metadata_progress();

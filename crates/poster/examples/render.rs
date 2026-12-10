@@ -21,7 +21,7 @@ fn main() {
     let ranked = tachyon_poster::rank(&frames.iter().map(tachyon_poster::trim_bars).collect::<Vec<_>>());
     for (i, f) in frames.iter().enumerate() {
         let m = tachyon_poster::measure(&tachyon_poster::trim_bars(f));
-        println!("{i}: score {:.2} mean {:.2} con {:.2} sharp {:.0} col {:.2} skin {:.3} dark {:.2} faces {} area {:.3}", m.score, m.mean, m.contrast, m.sharpness, m.colour, m.skin, m.dark, m.faces, m.face_area);
+        println!("{i}: score {:.2} mean {:.2} con {:.2} sharp {:.0} col {:.2} skin {:.3} dark {:.2} faces {} area {:.3} text {}", m.score, m.mean, m.contrast, m.sharpness, m.colour, m.skin, m.dark, m.faces, m.face_area, m.text_lines);
     }
     println!("ranked: {:?}", ranked.iter().map(|(i, m)| (*i, (m.score * 100.0) as i32)).collect::<Vec<_>>());
     println!("auto: {:?}", tachyon_poster::choose_style(&ranked, tachyon_poster::seed_of(&info.title, info.year)));

@@ -166,19 +166,16 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
         assert!(!d.to_string().contains(&format!("\"id\":\"{}\"", similar[0].0)), "dismissed stays gone");
     }
 
-    // The heart, and likes on anything.
-    let (s, _) = t.call("PUT", &format!("/titles/{}/rating", comedy.0), Some(json!({"rating": "love"}))).await;
+    // The heart on a title page is a loved title in the taste profile too; a low rating sinks
+    // a title's neighbours.
+    let (s, _) = t.call("PUT", &format!("/titles/{}/favorite", comedy.0), None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    let (s, _) = t.call("PUT", &format!("/titles/{}/rating", comedy.0), Some(json!({"rating": "meh"}))).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (_, r) = t.call("GET", &format!("/titles/{}/ratings", comedy.0), None).await;
-    assert_eq!(r[comedy.0.to_string()], "love");
     let (_, v) = t.call("GET", "/taste", None).await;
-    assert_eq!(v["titles"].as_array().unwrap().len(), 2, "a heart is a loved title in the taste profile too");
-    let (s, _) = t.call("DELETE", &format!("/titles/{}/rating", comedy.0), None).await;
+    assert_eq!(v["titles"].as_array().unwrap().len(), 2);
+    let (s, _) = t.call("PUT", &format!("/titles/{}/rating", arrival.0), Some(json!({"rating": 2}))).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    let (_, r) = t.call("GET", &format!("/titles/{}/ratings", comedy.0), None).await;
-    assert_eq!(r, json!({}));
+    let (_, d) = t.call("GET", "/discover", None).await;
+    assert!(!d["rows"].as_array().unwrap().iter().any(|r| r["title"] == "Because you liked Arrival"), "a 1/5 cancels the heart: {d}");
 
     // Opening a title page is recorded (at most once an hour).
     for _ in 0..2 {

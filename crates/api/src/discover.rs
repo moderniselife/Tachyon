@@ -3,7 +3,8 @@
 //! Discover page that Search shows before anything is typed.
 //!
 //! How Discover ranks a title it hasn't watched yet:
-//! - Seeds: titles the profile loved in onboarding, and titles it engaged with (finishing a show
+//! - Seeds: titles the profile hearted (in onboarding or on the title page) or rated, and titles it
+//!   engaged with (finishing a show
 //!   counts most, a few episodes some, stopping in the opening minutes counts against). A title
 //!   in a seed's TMDB "similar" or "recommendations" list scores the seed's weight, and the best
 //!   seed becomes the card's reason ("Because you liked Severance").
@@ -267,32 +268,28 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
         }
     }
     let mut weights: HashMap<i64, f32> = HashMap::new();
-    // Ratings: a show or movie rated directly is a seed (and never suggested); rated episodes and
-    // seasons count, more gently, for their show.
-    for (root, direct, rating) in sqlx::query_as::<_, (i64, bool, i16)>(
-        "SELECT CASE t.kind WHEN 'episode' THEN se.parent_id WHEN 'season' THEN t.parent_id ELSE t.id END,
-                t.kind IN ('movie', 'show'), r.rating
-         FROM title_ratings r JOIN titles t ON t.id = r.title_id
-         LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
-         WHERE r.profile_id = $1",
+    // The heart and 1-10 ratings: a show or movie marked directly is a seed (and never suggested);
+    // marked episodes and seasons count, more gently, for their show.
+    for (root, direct, fav, rating) in sqlx::query_as::<_, (i64, bool, bool, Option<i16>)>(
+        "WITH marks AS (
+             SELECT title_id, true AS fav, NULL::smallint AS rating FROM user_favorites WHERE profile_id = $1
+             UNION ALL SELECT title_id, false, rating FROM user_ratings WHERE profile_id = $1)
+         SELECT CASE t.kind WHEN 'episode' THEN se.parent_id WHEN 'season' THEN t.parent_id ELSE t.id END,
+                t.kind IN ('movie', 'show'), m.fav, m.rating
+         FROM marks m JOIN titles t ON t.id = m.title_id
+         LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id",
     )
     .bind(profile.0)
     .fetch_all(pool)
     .await?
     {
+        // 10 → +3, 8 → +1.7, 5 → about nothing, 2 → -2.3.
+        let w = if fav { 3.0 } else { rating.map(|r| (r as f32 - 5.5) / 1.5).unwrap_or(0.0) };
         if direct {
-            *weights.entry(root).or_default() += match rating {
-                2 => 3.0,
-                1 => 1.5,
-                _ => -2.0,
-            };
+            *weights.entry(root).or_default() += w;
             s.exclude.insert(root);
         } else {
-            *weights.entry(root).or_default() += match rating {
-                2 => 0.5,
-                1 => 0.25,
-                _ => -0.3,
-            };
+            *weights.entry(root).or_default() += w / 6.0;
         }
     }
     type Watched = (i64, bool, i64, i64, i64, Option<DateTime<Utc>>);
@@ -667,8 +664,6 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/discover", get(discover))
         .route("/events", post(event))
         .route("/titles/:id/not-interested", post(not_interested))
-        .route("/titles/:id/rating", axum::routing::put(set_rating).delete(clear_rating))
-        .route("/titles/:id/ratings", get(ratings_under))
 }
 
 fn allowed_fn<'a>(q: &'a Q<'a>) -> impl Fn(&Item) -> bool + 'a {
@@ -682,8 +677,8 @@ async fn taste_of(q: &Q<'_>, profile: ProfileId) -> Result<Taste, ApiError> {
             .bind(profile.0)
             .fetch_optional(q.pool)
             .await?;
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT r.title_id FROM title_ratings r JOIN titles t ON t.id = r.title_id
-         WHERE r.profile_id = $1 AND r.rating = 2 AND t.kind IN ('movie', 'show') ORDER BY r.created_at, r.title_id")
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT f.title_id FROM user_favorites f JOIN titles t ON t.id = f.title_id
+         WHERE f.profile_id = $1 AND t.kind IN ('movie', 'show') ORDER BY f.created_at, f.title_id")
         .bind(profile.0)
         .fetch_all(q.pool)
         .await?;
@@ -723,22 +718,20 @@ async fn put_taste(State(state): State<ApiState>, a: Authed, Json(body): Json<Ta
     if let Some(titles) = &body.titles {
         let ids: Vec<i64> = titles.iter().filter_map(|t| t.parse().ok()).collect();
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE id = ANY($1) AND kind IN ('movie', 'show')").bind(&ids).fetch_all(&mut *tx).await?;
+        // The loved titles are the profile's hearted shows and movies.
         sqlx::query(
-            "DELETE FROM title_ratings r USING titles t WHERE t.id = r.title_id AND t.kind IN ('movie', 'show')
-               AND r.profile_id = $1 AND r.rating = 2 AND NOT (r.title_id = ANY($2))",
+            "DELETE FROM user_favorites f USING titles t WHERE t.id = f.title_id AND t.kind IN ('movie', 'show')
+               AND f.profile_id = $1 AND NOT (f.title_id = ANY($2))",
         )
         .bind(a.profile.0)
         .bind(&ids)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
-            "INSERT INTO title_ratings (profile_id, title_id, rating, source) SELECT $1, unnest($2::bigint[]), 2, 'onboarding'
-             ON CONFLICT (profile_id, title_id) DO UPDATE SET rating = 2, updated_at = now()",
-        )
-        .bind(a.profile.0)
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("INSERT INTO user_favorites (profile_id, title_id) SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING")
+            .bind(a.profile.0)
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
     }
     if body.done {
         sqlx::query("UPDATE taste_profiles SET onboarded_at = coalesce(onboarded_at, now()), updated_at = now() WHERE profile_id = $1").bind(a.profile.0).execute(&mut *tx).await?;
@@ -926,69 +919,6 @@ async fn not_interested(State(state): State<ApiState>, a: Authed, Path(id): Path
     state.qa(&a).await?.check_title(id).await?;
     record(state.catalog.pool(), a.profile, id.0, "dismiss", Some("discover")).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
-}
-
-// ---------- ratings: the heart, and like / dislike ----------
-
-#[derive(Debug, Deserialize)]
-pub struct RatingBody {
-    /// love, like or dislike.
-    pub rating: String,
-}
-
-pub fn rating_value(r: &str) -> Option<i16> {
-    match r {
-        "love" => Some(2),
-        "like" => Some(1),
-        "dislike" => Some(-1),
-        _ => None,
-    }
-}
-
-pub fn rating_name(v: i16) -> &'static str {
-    match v {
-        2 => "love",
-        1 => "like",
-        _ => "dislike",
-    }
-}
-
-async fn set_rating(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<RatingBody>) -> Result<axum::http::StatusCode, ApiError> {
-    let id = parse_id(&id)?;
-    let v = rating_value(&b.rating).ok_or_else(|| ApiError::bad_request("rating must be love, like or dislike"))?;
-    state.qa(&a).await?.check_title(id).await?;
-    sqlx::query(
-        "INSERT INTO title_ratings (profile_id, title_id, rating) VALUES ($1, $2, $3)
-         ON CONFLICT (profile_id, title_id) DO UPDATE SET rating = $3, source = 'button', updated_at = now()",
-    )
-    .bind(a.profile.0)
-    .bind(id.0)
-    .bind(v)
-    .execute(state.catalog.pool())
-    .await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
-}
-
-async fn clear_rating(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
-    let id = parse_id(&id)?;
-    sqlx::query("DELETE FROM title_ratings WHERE profile_id = $1 AND title_id = $2").bind(a.profile.0).bind(id.0).execute(state.catalog.pool()).await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
-}
-
-/// This profile's ratings of a title and everything under it (a show's seasons and episodes), by id.
-async fn ratings_under(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<HashMap<String, String>>, ApiError> {
-    let id = parse_id(&id)?;
-    state.qa(&a).await?.check_title(id).await?;
-    let rows: Vec<(i64, i16)> = sqlx::query_as(
-        "SELECT r.title_id, r.rating FROM title_ratings r JOIN titles t ON t.id = r.title_id
-         LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
-         WHERE r.profile_id = $1 AND (t.id = $2 OR t.parent_id = $2 OR se.parent_id = $2)",
-    )
-    .bind(a.profile.0)
-    .bind(id.0)
-    .fetch_all(state.catalog.pool())
-    .await?;
-    Ok(Json(rows.into_iter().map(|(t, r)| (t.to_string(), rating_name(r).to_string())).collect()))
 }
 
 #[cfg(test)]

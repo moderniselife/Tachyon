@@ -485,6 +485,39 @@ impl Indexer {
     }
 
     /// Queue the files of titles someone is about to watch.
+    /// After a title page asked for warm-up: once its file is indexed, probe it (streams,
+    /// duration, chapters) and keep the result, so Play starts without a probe of its own (four
+    /// round trips to the source, five seconds on a busy WebDAV server).
+    pub async fn probe_when_indexed(&self, title: i64, playback: Arc<tachyon_playback::PlaybackService>) {
+        let file: Option<(i64, String, String)> = sqlx::query_as(
+            "SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
+             WHERE f.title_id = $1 AND f.state = 'available' AND f.probed_at IS NULL ORDER BY f.size DESC LIMIT 1",
+        )
+        .bind(title)
+        .fetch_optional(self.catalog.pool())
+        .await
+        .ok()
+        .flatten();
+        let Some((id, source, path)) = file else { return };
+        let started = Instant::now();
+        while !self.app.has_index(&source, &path).await {
+            if started.elapsed() > Duration::from_secs(180) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        match playback.probe(&source, &path).await {
+            Ok(p) => {
+                let streams = tachyon_api::stream_infos(&p);
+                if self.catalog.record_probe(FileId(id), p.duration_ms.unwrap_or(0), &p.container, &streams).await.is_ok() {
+                    let _ = self.catalog.record_chapters(FileId(id), &tachyon_api::chapter_rows(&p)).await;
+                    tracing::debug!(%path, "probed ahead of play");
+                }
+            }
+            Err(e) => tracing::debug!(%path, "probe ahead of play failed: {e}"),
+        }
+    }
+
     pub async fn want_titles(&self, titles: &[i64], prio: Priority) {
         // Urgent work also wants the start chunk, so a file indexed in the background still qualifies.
         let kind = if prio >= Priority::NextUp { "start_chunk" } else { "open_index" };

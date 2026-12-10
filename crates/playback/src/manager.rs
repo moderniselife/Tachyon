@@ -961,7 +961,17 @@ impl PlaybackService {
             if let Some(i) = s.init.get() {
                 return Ok(i.clone());
             }
-            self.ensure_run(&s, s.start_segment).await?;
+            // Any run's first file carries the init. A run already going for a media segment
+            // (a resume at segment 275, say) is left alone: forcing one from the start segment
+            // here killed it, the media request then killed this one, and the two took turns
+            // restarting ffmpeg every half second until the player gave up.
+            let running = {
+                let r = s.run.lock().await;
+                r.child.is_some() || r.remote.is_some()
+            };
+            if !running {
+                self.ensure_run(&s, s.start_segment).await?;
+            }
             // any raw file with a complete moov will do
             let first = { s.run.lock().await.first };
             if let Ok(bytes) = tokio::fs::read(s.raw(first)).await {

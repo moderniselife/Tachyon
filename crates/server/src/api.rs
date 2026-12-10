@@ -148,7 +148,13 @@ impl MediaHooks for Hooks {
             // the open index plus start chunk take one round trip to the source. Waiting for an
             // idle source (the NextUp rules) meant the warm-up often had not started by then.
             // It still keeps to the source's background request budget.
-            tokio::spawn(async move { ix.want_titles(&[title], crate::indexer::Priority::Now).await });
+            let playback = self.playback.get().cloned();
+            tokio::spawn(async move {
+                ix.want_titles(&[title], crate::indexer::Priority::Now).await;
+                if let Some(pb) = playback {
+                    ix.probe_when_indexed(title, pb).await;
+                }
+            });
         }
     }
 

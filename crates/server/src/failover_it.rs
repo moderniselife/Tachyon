@@ -258,7 +258,7 @@ async fn an_hls_session_survives_its_source_dying() {
         return;
     };
     // three independent rigs, run side by side
-    tokio::join!(identical_copy_takes_over(&ff), another_version_takes_over(&ff), gives_up_when_nothing_is_left(&ff), a_seek_does_not_start_a_restart_war(&ff));
+    tokio::join!(identical_copy_takes_over(&ff), another_version_takes_over(&ff), gives_up_when_nothing_is_left(&ff), a_seek_does_not_start_a_restart_war(&ff), a_resume_and_the_init_do_not_fight(&ff));
 }
 
 /// A request still waiting for the segment before a seek must not restart ffmpeg back at its
@@ -279,6 +279,27 @@ async fn a_seek_does_not_start_a_restart_war(ff: &str) {
     let _ = behind.await;
     let starts = r.svc.ffmpeg_starts(id).unwrap();
     assert!(starts <= 3, "ffmpeg was started {starts} times");
+    r.svc.stop(id).await;
+    let _ = std::fs::remove_dir_all(&r.root);
+}
+
+/// A player resuming far in asks for the init and a late segment at once. The init used to
+/// force a run from the start segment, the segment request forced one from its own place, and
+/// the two took turns restarting ffmpeg twice a second until the player failed (a real server:
+/// segment 0 and segment 275, 50 restarts in 20 s).
+async fn a_resume_and_the_init_do_not_fight(ff: &str) {
+    let r = rig("resume", ff, &[]).await;
+    let id = "id555555555555555555555";
+    r.start(id).await;
+    let total = r.svc.media_playlist(id).unwrap().matches("#EXTINF").count();
+    let far = total - 3;
+    let svc = r.svc.clone();
+    let seg = tokio::spawn(async move { svc.media_segment(id, far).await });
+    let init = r.svc.init_segment(id).await.expect("init");
+    let media = seg.await.unwrap().unwrap_or_else(|e| panic!("segment {far}: {e}"));
+    r.check_segment("resumed", &init, &media, ff);
+    let starts = r.svc.ffmpeg_starts(id).unwrap();
+    assert!(starts <= 2, "ffmpeg was started {starts} times");
     r.svc.stop(id).await;
     let _ = std::fs::remove_dir_all(&r.root);
 }

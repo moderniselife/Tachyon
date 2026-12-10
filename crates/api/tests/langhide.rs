@@ -742,3 +742,55 @@ async fn a_big_catalog_is_judged_in_batches() {
     assert!(c["unknown"].as_i64().unwrap() < 40_000, "inference decided episodes of shows with some evidence");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn marking_the_wrong_language_hides_that_copy_and_asks_for_english() {
+    let t = t!();
+    let (movies, _shows, _hallo, show) = seed(&t).await;
+    t.native_requests().await;
+    t.put_ok("/admin/language-hiding", json!({"enabled": true})).await;
+    // A film whose tracks claim English but whose audio is really something else.
+    let film = t.movie(movies, "Mislabelled", &["eng"]).await;
+    sqlx::query("UPDATE titles SET tmdb_id = 5151 WHERE id = $1").bind(film.0).execute(t.cat.pool()).await.unwrap();
+    t.judge().await;
+    assert!(!t.verdict(film).await.0);
+
+    let v = t.post_ok(&format!("/titles/{}/wrong-language", film.0), json!({})).await;
+    assert_eq!(v["marked"], 1);
+    assert_eq!(v["hidden"], true);
+    assert_eq!(v["request"]["made"], true);
+    let (hidden, _, source, ..) = t.verdict(film).await;
+    assert!(hidden);
+    assert_eq!(source.as_deref(), Some("manual"));
+    let want: Option<String> = sqlx::query_scalar("SELECT want_audio FROM media_requests WHERE tmdb_id = 5151").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(want.as_deref(), Some("en"));
+
+    // The English copy arrives: the film is back, the marked copy stays marked.
+    let src = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+    t.file(src, "/m/Mislabelled.2020.1080p.ENGLISH.mkv", film, &["eng"], json!({})).await;
+    t.judge().await;
+    assert!(!t.verdict(film).await.0);
+
+    // One season of a show: only its episodes, and the request names them.
+    let s1: i64 = sqlx::query_scalar("SELECT id FROM titles WHERE parent_id = $1 AND season_number = 1").bind(show.0).fetch_one(t.cat.pool()).await.unwrap();
+    let v = t.post_ok(&format!("/titles/{s1}/wrong-language"), json!({})).await;
+    assert!(v["marked"].as_u64().unwrap() >= 1);
+    let other_seasons_hidden: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM titles e JOIN titles se ON se.id = e.parent_id WHERE se.parent_id = $1 AND se.season_number <> 1 AND e.lang_source = 'manual'",
+    )
+    .bind(show.0)
+    .fetch_one(t.cat.pool())
+    .await
+    .unwrap();
+    assert_eq!(other_seasons_hidden, 0, "other seasons are not marked");
+    let eps: Value = sqlx::query_scalar("SELECT episodes FROM media_requests WHERE tmdb_id = 900").fetch_one(t.cat.pool()).await.unwrap();
+    assert!(eps.as_array().unwrap().iter().all(|e| e["season"] == 1), "{eps}");
+
+    // Taking the mark off undoes it.
+    let v = t.call("DELETE", &format!("/titles/{s1}/wrong-language"), None).await.1;
+    assert!(v["unmarked"].as_u64().unwrap() >= 1);
+    let manual: i64 = sqlx::query_scalar("SELECT count(*) FROM titles WHERE lang_source = 'manual'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(manual, 1, "only the film's old copy is still marked");
+    assert_eq!(t.call("POST", "/titles/999999/wrong-language", None).await.0, StatusCode::NOT_FOUND);
+    t.finish().await;
+}

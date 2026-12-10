@@ -27,7 +27,8 @@ use sqlx::PgPool;
 use crate::admin::AdminAuthed;
 use crate::langsig::display_name;
 use crate::languages::{known_code, norm};
-use crate::{ApiError, ApiState};
+use crate::{ApiError, ApiState, Authed};
+use tachyon_catalog::TitleId;
 
 const KEY: &str = "languageHiding";
 /// Leaves judged per round trip.
@@ -182,6 +183,8 @@ pub struct FileLang {
     /// Languages implied by folders (`kdrama/`).
     pub folder_langs: Vec<String>,
     pub anime_folder: bool,
+    /// Someone marked this copy as the wrong language: it is foreign, whatever else says.
+    pub marked: bool,
 }
 
 /// What TMDB says about the title (a movie, or a show for its episodes).
@@ -223,6 +226,11 @@ fn wanted_in(codes: &[String], wanted: &[String]) -> bool {
 pub fn file_audio(f: &FileLang, t: &TitleLang, wanted: &[String]) -> Audio {
     let orig = t.original.as_deref().and_then(crate::langsig::code_of);
     let orig_wanted = orig.as_ref().is_some_and(|o| wanted.contains(o));
+
+    // 0. A person said so.
+    if f.marked {
+        return Audio::Foreign(Vec::new(), Signal::Manual);
+    }
 
     // 1. Probed tracks.
     let mut known: Vec<String> = Vec::new();
@@ -459,6 +467,7 @@ struct FileRow {
     id: i64,
     path: String,
     tracks: Vec<String>,
+    marked: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -572,7 +581,8 @@ async fn judge_clean(pool: &PgPool, cfg: &HideConfig, preferred: &[String], ids:
     .await?;
     let files: Vec<FileRow> = sqlx::query_as(
         "SELECT f.title_id, f.id, f.path,
-                COALESCE((SELECT array_agg(lower(coalesce(s.language, '')) ORDER BY s.idx) FROM streams s WHERE s.file_id = f.id AND s.kind = 'audio'), '{}') AS tracks
+                COALESCE((SELECT array_agg(lower(coalesce(s.language, '')) ORDER BY s.idx) FROM streams s WHERE s.file_id = f.id AND s.kind = 'audio'), '{}') AS tracks,
+                EXISTS (SELECT 1 FROM lang_wrong_files w WHERE w.file_id = f.id) AS marked
          FROM files f WHERE f.title_id = ANY($1) AND f.state = 'available' AND NOT f.suppressed",
     )
     .bind(ids)
@@ -585,7 +595,7 @@ async fn judge_clean(pool: &PgPool, cfg: &HideConfig, preferred: &[String], ids:
         if n.multi {
             release_langs.push("multi".into());
         }
-        by_leaf.entry(f.title_id).or_default().push((f.id, FileLang { tracks: f.tracks, release_langs, dual: n.multi, dubbed: n.dubbed, subbed: n.subbed, folder_langs: n.folder_langs, anime_folder: n.anime_folder }));
+        by_leaf.entry(f.title_id).or_default().push((f.id, FileLang { tracks: f.tracks, release_langs, dual: n.multi, dubbed: n.dubbed, subbed: n.subbed, folder_langs: n.folder_langs, anime_folder: n.anime_folder, marked: f.marked }));
     }
     let mut pass = Pass { judged: leaves.len(), ..Pass::default() };
     let (mut set_id, mut set_hidden, mut set_unknown, mut set_found, mut set_source, mut set_reason) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -602,9 +612,13 @@ async fn judge_clean(pool: &PgPool, cfg: &HideConfig, preferred: &[String], ids:
             anime_folder: copies.iter().any(|c| c.1.anime_folder),
         };
         let title = TitleLang { original: l.original.clone(), spoken: str_list(l.spoken.as_ref()), countries: str_list(l.countries.as_ref()) };
-        let v = match wanted_for(cfg, preferred, &ctx) {
-            Some(w) => decide(&copies.iter().map(|c| c.1.clone()).collect::<Vec<_>>(), &title, &w),
-            None => Verdict { foreign: vec![false; copies.len()], ..Verdict::default() },
+        // A copy marked as the wrong language counts even where the rules allow any language
+        // (anime, an exempt title): the person asked for it.
+        let marked = copies.iter().any(|c| c.1.marked);
+        let wanted = wanted_for(cfg, preferred, &ctx).or_else(|| marked.then(|| preferred.to_vec()));
+        let v = match wanted {
+            Some(w) if cfg.enabled || marked => decide(&copies.iter().map(|c| c.1.clone()).collect::<Vec<_>>(), &title, &w),
+            _ => Verdict { foreign: vec![false; copies.len()], ..Verdict::default() },
         };
         for ((id, _), f) in copies.iter().zip(&v.foreign) {
             if *f { foreign_on.push(*id) } else { foreign_off.push(*id) }
@@ -907,6 +921,117 @@ async fn owner(pool: &PgPool) -> Result<Option<(i64, Option<i64>)>, ApiError> {
 /// releases are ruled out and ones that say English come first, whether or not hiding is on.
 pub fn english_pref(audio: &str) -> crate::releases::LangPref {
     crate::releases::LangPref { preferred: vec![audio.to_string()], original: None }
+}
+
+// ---- marking a copy as the wrong language ------------------------------------------------------
+
+/// `POST|DELETE /titles/{id}/wrong-language` for anyone who can see the title: a movie, an
+/// episode, a season or a whole show.
+pub fn user_router() -> Router<ApiState> {
+    Router::new().route("/titles/:id/wrong-language", post(mark_wrong).delete(unmark_wrong))
+}
+
+/// The movie or show at the top of `id`, with what a request needs.
+#[derive(sqlx::FromRow)]
+struct Root {
+    id: i64,
+    kind: String,
+    tmdb_id: Option<i64>,
+    name: String,
+    year: Option<i32>,
+    poster: Option<String>,
+}
+
+async fn root_of(pool: &PgPool, id: i64) -> Result<Root, ApiError> {
+    sqlx::query_as(
+        "WITH RECURSIVE up AS (SELECT id, parent_id, 0 AS d FROM titles WHERE id = $1
+                                UNION ALL SELECT t.id, t.parent_id, up.d + 1 FROM titles t JOIN up ON t.id = up.parent_id WHERE up.d < 3)
+         SELECT t.id, t.kind, t.tmdb_id, t.name, t.year, t.metadata->>'posterPath' AS poster
+         FROM up JOIN titles t ON t.id = up.id WHERE up.parent_id IS NULL LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| ApiError::not_found("no such title"))
+}
+
+/// The available copies of the movies and episodes under `id` (itself, a season's episodes, a
+/// show's episodes).
+const COPIES_UNDER: &str = "SELECT f.id FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN titles se ON se.id = t.parent_id
+     WHERE f.state = 'available' AND t.kind IN ('movie', 'episode') AND (t.id = $1 OR t.parent_id = $1 OR se.parent_id = $1)";
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct MarkBody {
+    /// Ask for the English version too (default yes).
+    request: Option<bool>,
+}
+
+/// Marks every copy under the title as the wrong language (so the title is hidden until a copy in
+/// a wanted language arrives) and asks for the English version through the request system, as
+/// the caller: their request permissions, quota and approval rules apply.
+async fn mark_wrong(State(st): State<ApiState>, a: Authed, Path(id): Path<String>, body: Option<Json<MarkBody>>) -> Result<Json<Value>, ApiError> {
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such title"))?;
+    let pool = st.catalog.pool();
+    st.qa(&a).await?.check_title(TitleId(id)).await?;
+    let root = root_of(pool, id).await?;
+    let marked = sqlx::query(&format!("INSERT INTO lang_wrong_files (file_id, marked_by) SELECT id, $2 FROM ({COPIES_UNDER}) c ON CONFLICT DO NOTHING"))
+        .bind(id)
+        .bind(a.user)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    mark_root(pool, root.id).await?;
+    apply(pool).await?;
+
+    let want = body.and_then(|b| b.0.request).unwrap_or(true);
+    let media_type = if root.kind == "movie" { "movie" } else { "tv" };
+    let mut requested = Value::Null;
+    if want {
+        requested = match root.tmdb_id {
+            None => json!({ "made": false, "why": "This title has no TMDB match, so it can't be requested." }),
+            Some(tmdb) => {
+                let perms = crate::reqperm::perms_of(pool, a.user).await?;
+                if !perms.can_request(media_type) {
+                    json!({ "made": false, "why": "Your account can't make requests." })
+                } else {
+                    let episodes: Vec<crate::missing::Ep> = if media_type == "tv" {
+                        let eps: Vec<(i32, i32)> = sqlx::query_as(
+                            "SELECT se.season_number, t.episode_number FROM titles t JOIN titles se ON se.id = t.parent_id
+                             WHERE t.kind = 'episode' AND se.season_number IS NOT NULL AND t.episode_number IS NOT NULL
+                               AND (t.id = $1 OR t.parent_id = $1 OR se.parent_id = $1) ORDER BY 1, 2",
+                        )
+                        .bind(id)
+                        .fetch_all(pool)
+                        .await?;
+                        eps.into_iter().map(|(season, episode)| crate::missing::Ep { season, episode }).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let status = if crate::requests::starts_approved(pool, &perms, media_type).await? { "approved" } else { "pending" };
+                    let rid = request_english(pool, a.user, Some(a.profile.0), status, media_type, tmdb, &root.name, root.year, root.poster.as_deref(), episodes, false).await?;
+                    if status == "pending" {
+                        crate::requests::notify_request(pool, rid, "request_pending", Some(a.user), None).await;
+                    }
+                    json!({ "made": true, "id": rid.to_string(), "status": status })
+                }
+            }
+        };
+    }
+    let hidden: bool = sqlx::query_scalar("SELECT lang_hidden FROM titles WHERE id = $1").bind(id).fetch_one(pool).await.unwrap_or(false);
+    Ok(Json(json!({ "marked": marked, "hidden": hidden, "request": requested })))
+}
+
+/// Takes the marks off every copy under the title.
+async fn unmark_wrong(State(st): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such title"))?;
+    let pool = st.catalog.pool();
+    st.qa(&a).await?.check_title(TitleId(id)).await?;
+    let root = root_of(pool, id).await?;
+    let n = sqlx::query(&format!("DELETE FROM lang_wrong_files WHERE file_id IN ({COPIES_UNDER})")).bind(id).execute(pool).await?.rows_affected();
+    mark_root(pool, root.id).await?;
+    apply(pool).await?;
+    Ok(Json(json!({ "unmarked": n })))
 }
 
 // ---- the admin API ------------------------------------------------------------------------

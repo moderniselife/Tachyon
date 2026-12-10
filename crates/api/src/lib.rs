@@ -277,6 +277,7 @@ where
         .merge(people::router())
         .merge(missing::router())
         .merge(accounts::router())
+        .merge(langhide::user_router())
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))

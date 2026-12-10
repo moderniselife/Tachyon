@@ -12,6 +12,7 @@ import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { MoreWays } from '../components/MoreWays';
+import { WrongLanguage, type WrongLanguageTarget } from '../components/WrongLanguage';
 import { ReportIssue } from '../components/ReportIssue';
 import { LibraryRequestStrip } from '../components/RequestStrip';
 import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary } from '../components/Missing';
@@ -246,6 +247,14 @@ export default function Title() {
   // The chosen season's missing aired episodes, slotted in order among the listed ones.
   const activeIdx = seasons.findIndex((s) => s.id === activeSeason);
   const activeNumber = t.kind === 'show' && activeIdx >= 0 ? seasonNumberOf(seasons[activeIdx], activeIdx) : null;
+  const wrongLanguageTargets: WrongLanguageTarget[] =
+    t.kind === 'movie' ? [{ id: t.id, label: 'this film' }]
+    : t.kind === 'episode' ? [{ id: t.id, label: 'this episode' }]
+    : t.kind === 'season' ? [{ id: t.id, label: 'this season' }]
+    : [
+      ...(activeSeason && activeNumber != null ? [{ id: activeSeason, label: `season ${activeNumber}` }] : []),
+      { id: t.id, label: 'the whole show' },
+    ];
   const gaps = missing && activeNumber != null ? missing.seasons.find((s) => s.number === activeNumber)?.missing ?? [] : [];
   const lo = start === 0 ? -Infinity : windowed[0]?.episodeNumber ?? -Infinity;
   const hi = start + shown >= epList.length ? Infinity : windowed[windowed.length - 1]?.episodeNumber ?? Infinity;
@@ -293,6 +302,7 @@ export default function Title() {
             <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
           )}
           {t.playable && <ReportIssue titleId={t.id} />}
+          {t.playable && <WrongLanguage targets={wrongLanguageTargets} />}
           {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
           {t.playable && (isMovie || t.kind === 'episode') && <MoreWays titleId={t.id} versions={versions} more={t.moreVersions ?? []} />}
           {isAdmin && isMovie && multi && fileId && (

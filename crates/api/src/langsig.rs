@@ -22,6 +22,8 @@ pub enum Signal {
     Season,
     /// Inferred from the other episodes of the show.
     Show,
+    /// Someone marked the copy as the wrong language.
+    Manual,
 }
 
 impl Signal {
@@ -34,16 +36,17 @@ impl Signal {
             Signal::Country => "country",
             Signal::Season => "season",
             Signal::Show => "show",
+            Signal::Manual => "manual",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Signal::Audio, Signal::Release, Signal::Folder, Signal::Tmdb, Signal::Country, Signal::Season, Signal::Show].into_iter().find(|x| x.as_str() == s)
+        [Signal::Audio, Signal::Release, Signal::Folder, Signal::Tmdb, Signal::Country, Signal::Season, Signal::Show, Signal::Manual].into_iter().find(|x| x.as_str() == s)
     }
 
     /// Whether this signal came from the file itself (what show-level inference is built on).
     pub fn is_evidence(self) -> bool {
-        matches!(self, Signal::Audio | Signal::Release | Signal::Folder)
+        matches!(self, Signal::Audio | Signal::Release | Signal::Folder | Signal::Manual)
     }
 }
 

@@ -787,10 +787,12 @@ async fn marking_the_wrong_language_hides_that_copy_and_asks_for_english() {
     assert!(eps.as_array().unwrap().iter().all(|e| e["season"] == 1), "{eps}");
 
     // Taking the mark off undoes it.
-    let v = t.call("DELETE", &format!("/titles/{s1}/wrong-language"), None).await.1;
+    let (code, v) = t.call("DELETE", &format!("/titles/{s1}/wrong-language"), None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
     assert!(v["unmarked"].as_u64().unwrap() >= 1);
-    let manual: i64 = sqlx::query_scalar("SELECT count(*) FROM titles WHERE lang_source = 'manual'").fetch_one(t.cat.pool()).await.unwrap();
-    assert_eq!(manual, 1, "only the film's old copy is still marked");
+    // The marks are on files: the show's are gone, the film's old copy keeps its own.
+    let marks: Vec<i64> = sqlx::query_scalar("SELECT f.title_id FROM lang_wrong_files w JOIN files f ON f.id = w.file_id").fetch_all(t.cat.pool()).await.unwrap();
+    assert_eq!(marks, vec![film.0], "only the film's old copy is still marked");
     assert_eq!(t.call("POST", "/titles/999999/wrong-language", None).await.0, StatusCode::NOT_FOUND);
     t.finish().await;
 }

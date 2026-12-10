@@ -1026,7 +1026,11 @@ async fn mark_wrong(State(st): State<ApiState>, a: Authed, Path(id): Path<String
 async fn unmark_wrong(State(st): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
     let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such title"))?;
     let pool = st.catalog.pool();
-    st.qa(&a).await?.check_title(TitleId(id)).await?;
+    // A marked title is usually hidden for its language: taking the mark off is the way back,
+    // so it is allowed on a hidden title (library access is still checked).
+    let mut q = st.qa(&a).await?;
+    q.show_hidden = true;
+    q.check_title(TitleId(id)).await?;
     let root = root_of(pool, id).await?;
     let n = sqlx::query(&format!("DELETE FROM lang_wrong_files WHERE file_id IN ({COPIES_UNDER})")).bind(id).execute(pool).await?.rows_affected();
     mark_root(pool, root.id).await?;

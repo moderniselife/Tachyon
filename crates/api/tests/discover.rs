@@ -149,8 +149,9 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
     assert!(because["items"].as_array().unwrap().len() >= 4);
     assert_eq!(d["genres"][0]["id"], "scifi", "loved genres first");
     // Not for me sinks: never the pick, never in the first row (the ranking itself is unit-tested).
-    assert_ne!(d["pick"]["id"], horror.0.to_string());
-    assert!(!d["rows"][0]["items"].as_array().unwrap().iter().any(|i| i["id"] == horror.0.to_string()));
+    let horror_id = horror.0.to_string();
+    assert_ne!(d["pick"]["id"], horror_id.as_str());
+    assert!(!d["rows"][0]["items"].as_array().unwrap().iter().any(|i| i["id"] == horror_id.as_str()));
 
     // Something else.
     let (_, d2) = t.call("GET", "/discover?pick=1", None).await;

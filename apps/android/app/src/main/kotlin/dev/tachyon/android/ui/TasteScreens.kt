@@ -102,7 +102,7 @@ class TasteVm(private val app: AppContainer) : ViewModel() {
         if (i >= 0) picked.removeAt(i) else picked.add(c)
     }
 
-    fun setKind(k: String) { kind = k; loadCandidates() }
+    fun chooseKind(k: String) { kind = k; loadCandidates() }
     fun onQuery(q: String) { query = q; loadCandidates(debounce = true) }
 
     private fun loadCandidates(debounce: Boolean = false) {
@@ -253,8 +253,8 @@ fun TasteScreen(vm: TasteVm, profileName: String, editing: Boolean, onClose: () 
                             }
                             Text(if (vm.kind == "movie") "Movies you’ve loved" else "Shows you’ve loved", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 40.sp else 30.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
-                                Chip("Shows", vm.kind == "show") { vm.setKind("show") }
-                                Chip("Movies", vm.kind == "movie") { vm.setKind("movie") }
+                                Chip("Shows", vm.kind == "show") { vm.chooseKind("show") }
+                                Chip("Movies", vm.kind == "movie") { vm.chooseKind("movie") }
                             }
                             TTextField(vm.query, vm::onQuery, if (vm.kind == "movie") "Find a movie you love" else "Find a show you love", Modifier.widthIn(max = 560.dp))
                         }

@@ -6,7 +6,7 @@ final class TasteTests: XCTestCase {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 
-    private let card = #""id":"7","kind":"movie","title":"Arrival","year":2016,"badge":null,"art":{"poster":"/p","backdrop":"/b","thumb":null,"bg":"#112233","ink":"#FFFFFF"},"meta":"2016 · 1h 56m","progress":null,"playable":true"#
+    private let card = ##""id":"7","kind":"movie","title":"Arrival","year":2016,"badge":null,"art":{"poster":"/p","backdrop":"/b","thumb":null,"bg":"#112233","ink":"#FFFFFF"},"meta":"2016","progress":null,"playable":true"##
 
     func testDiscoverPage() throws {
         let json = """
@@ -29,7 +29,7 @@ final class TasteTests: XCTestCase {
     }
 
     func testTaste() throws {
-        let t = try decode(Taste.self, #"{"needsOnboarding":true,"onboarded":false,"skipped":false,"genres":{"love":["comedy"],"avoid":["horror"]},"titles":[{\#(card)}]}"#)
+        let t = try decode(Taste.self, ##"{"needsOnboarding":true,"onboarded":false,"skipped":false,"genres":{"love":["comedy"],"avoid":["horror"]},"titles":[{\##(card)}]}"##)
         XCTAssertTrue(t.needsOnboarding)
         XCTAssertEqual(t.genres.avoid, ["horror"])
         XCTAssertEqual(t.titles.first?.id, "7")

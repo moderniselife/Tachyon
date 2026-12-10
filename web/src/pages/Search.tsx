@@ -9,6 +9,7 @@ import { notInLibrary } from '../lib/notInLibrary';
 import { Link } from 'react-router-dom';
 import { MusicResults, musicHits } from './media/MusicResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
+import { Discover } from '../components/Discover';
 import { IconSearch } from '../components/Icons';
 import { describeRules } from '../lib/ai';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -78,7 +79,7 @@ export default function Search() {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           autoComplete="off"
-          autoFocus={!urlQ}
+          
         />
       </form>
       {canAsk && (
@@ -100,7 +101,8 @@ export default function Search() {
       )}
       {ask && smart.data?.mode === 'ai' && smart.data.explanation && <p className="search-note">{smart.data.explanation}</p>}
       {ask && smart.data?.fallback && <p className="search-note" role="status">Could not interpret that, so this is a plain title search instead.</p>}
-      {!has && <p className="empty">{ask ? 'Describe what you are in the mood for and press Enter.' : 'Type to search every library.'}</p>}
+      {!has && ask && <p className="empty">Describe what you are in the mood for and press Enter.</p>}
+      {!has && !ask && <Discover />}
       {has && q.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}
       {(items.length > 0 || (has && !q.data && !q.isError)) && <div className="grid" aria-busy={q.isFetching}>
         {has && !q.data && !q.isError && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}

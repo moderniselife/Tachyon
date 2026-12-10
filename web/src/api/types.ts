@@ -37,6 +37,15 @@ export interface EpisodeCard extends TitleCard {
   watched: boolean;
   ready: boolean;
   overview: string | null;
+  /** TMDB's audience score for the episode, out of 10. */
+  rating?: number | null;
+  credits?: EpisodeCredits | null;
+}
+
+export interface EpisodeCredits {
+  directors: string[];
+  writers: string[];
+  guestStars: { name: string; character: string }[];
 }
 
 export interface Hero extends TitleCard {
@@ -131,6 +140,8 @@ export interface Trailer {
 }
 
 export interface ExternalRatings {
+  /** TMDB's audience score out of 10. */
+  tmdb?: number | null;
   imdb?: number | null;
   imdbVotes?: number | null;
   rottenTomatoes?: number | null;

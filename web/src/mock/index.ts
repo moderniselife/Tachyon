@@ -13,6 +13,7 @@ import { handleMedia, installMediaOverride } from './media';
 import { handleRequests } from './requests';
 import { handleSubtitles } from './subtitles';
 import { handleTrakt } from './trakt';
+import { handleTaste } from './taste';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -62,6 +63,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (trakt) return trakt;
   const subs = handleSubtitles(method, path, q, body);
   if (subs) return subs;
+  const taste = handleTaste(method, path, q, body);
+  if (taste) return taste;
   // `?firstrun` in the page address shows the first-run wizard.
   if (method === 'GET' && path === '/auth/setup') return json({ needed: new URLSearchParams(window.location.search).has('firstrun') });
   if (method === 'GET' && path === '/health') return json(mockHealth(q.get('nonce')));

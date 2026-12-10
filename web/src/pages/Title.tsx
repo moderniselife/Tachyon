@@ -1,7 +1,7 @@
 import '../styles/missing.css';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { createQueue, useChildren, useMarkWatched, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
+import { createQueue, useChildren, useMarkWatched, useMarks, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
 import { api, mediaUrl } from '../api/client';
 import { useMissing, useRequestsStatus } from '../api/requests';
 import type { Art as ArtT, EpisodeCard, TitleCard, Trailer, Version } from '../api/types';
@@ -46,23 +46,66 @@ function BackLink() {
   );
 }
 
+/** The heart and a 1-5 star rating for one episode: how Discover tells a great episode from a dud. */
+function EpisodeMarks({ ep }: { ep: EpisodeCard }) {
+  const { data: marks } = useMarks();
+  const fav = useToggleFavorite();
+  const rate = useRate();
+  const loved = marks?.favorites.includes(ep.id) ?? false;
+  const mine = marks?.ratings[ep.id];
+  const stars = mine ? Math.round(mine / 2) : 0;
+  return (
+    <div className="ep-marks">
+      <button type="button" className={`ep-mark focusable ${loved ? 'is-on' : ''}`} aria-pressed={loved} aria-label={loved ? `Loved ${ep.code}` : `Love ${ep.code}`} title={loved ? 'Loved' : 'Love this episode'} onClick={() => fav.mutate({ id: ep.id, on: !loved })}>
+        <IconHeart size={18} />
+      </button>
+      <Menu
+        heading={`Rate ${ep.code}`}
+        radio
+        items={[5, 4, 3, 2, 1].map((n) => ({ key: String(n), label: `${'★'.repeat(n)}${'☆'.repeat(5 - n)}`, selected: stars === n, onSelect: () => rate.mutate({ id: ep.id, rating: n * 2 }) })).concat(mine ? [{ key: 'clear', label: 'Clear rating', selected: false, onSelect: () => rate.mutate({ id: ep.id, rating: null }) }] : [])}
+        button={({ props }) => (
+          <button type="button" className={`ep-mark focusable ${stars ? 'is-on' : ''}`} aria-label={stars ? `Your rating: ${stars} of 5` : `Rate ${ep.code}`} title={stars ? `You gave it ${stars} of 5` : 'Rate this episode'} {...props}>
+            <IconStar size={18} />{stars > 0 && <span>{stars}</span>}
+          </button>
+        )}
+      />
+    </div>
+  );
+}
+
+function credits(ep: EpisodeCard): string {
+  const c = ep.credits;
+  if (!c) return '';
+  const parts: string[] = [];
+  if (c.directors.length) parts.push(`Directed by ${c.directors.join(', ')}`);
+  if (c.writers.length) parts.push(`Written by ${c.writers.join(', ')}`);
+  if (c.guestStars.length) parts.push(`Guest starring ${c.guestStars.slice(0, 4).map((g) => g.name).join(', ')}`);
+  return parts.join(' · ');
+}
+
 function EpisodeRow({ ep, current, readyMs }: { ep: EpisodeCard; current: boolean; readyMs: number }) {
   const left = !ep.watched ? fmtLeft(ep.durationMs, ep.positionMs) : '';
   const state = ep.watched ? 'Watched' : left || (ep.ready && readyMs >= 1000 ? `Starts in ${fmtSeconds(readyMs, 1)}` : '');
   const pct = ep.watched ? 100 : Math.round((ep.progress ?? 0) * 100);
+  const who = credits(ep);
   return (
-    <li>
+    <li className="ep-item">
       <PlayLink id={ep.id} className={`ep focusable ${current ? 'is-current' : ''}`} aria-label={`${ep.code}, ${ep.title}${state ? `, ${state}` : ''}`}>
         <Art art={ep.art} variant="thumb" showTitle={false} className="ep-thumb" width={400}>
           {pct > 0 && <div className="pbar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>}
         </Art>
         <div className="ep-text">
-          <span className="ep-code">{ep.code}{ep.durationMs ? ` · ${fmtDuration(ep.durationMs)}` : ''}</span>
+          <span className="ep-code">
+            {ep.code}{ep.durationMs ? ` · ${fmtDuration(ep.durationMs)}` : ''}
+            {ep.rating != null && <span className="ep-score" title="TMDB rating"> · ★ {ep.rating.toFixed(1)}</span>}
+          </span>
           <span className="ep-title">{ep.title}</span>
           {ep.overview && <span className="ep-blurb">{ep.overview}</span>}
+          {who && <span className="ep-credits">{who}</span>}
         </div>
         <span className={`ep-state ${state.startsWith('Ready') ? 'is-ready' : ''}`}>{state}</span>
       </PlayLink>
+      <EpisodeMarks ep={ep} />
     </li>
   );
 }
@@ -306,7 +349,7 @@ export default function Title() {
           <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
             {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>
-          <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.favorite} aria-label={t.favorite ? 'Favourited' : 'Favourite'} title={t.favorite ? 'Favourited' : 'Favourite'} onClick={() => favoriteMut.mutate({ id, on: !t.favorite })}>
+          <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.favorite} aria-label={t.favorite ? 'Loved' : 'Love this'} title={t.favorite ? 'Loved' : 'Love this'} onClick={() => favoriteMut.mutate({ id, on: !t.favorite })}>
             <IconHeart size={20} />
           </button>
           {t.playable && (isMovie || t.kind === 'episode' || next) && (

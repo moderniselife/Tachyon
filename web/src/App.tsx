@@ -17,6 +17,7 @@ import Playlists from './pages/Playlists';
 import Profiles from './pages/Profiles';
 import Recordings from './pages/Recordings';
 import Search from './pages/Search';
+import Taste from './pages/Taste';
 import Settings from './pages/Settings';
 import Person from './pages/Person';
 import Title from './pages/Title';
@@ -49,6 +50,7 @@ export default function App() {
       <Route path="/invite/:code" element={<Suspense fallback={null}><Invite /></Suspense>} />
       <Route element={<RequireAuth />}>
         <Route path="/profiles" element={<Profiles />} />
+        <Route path="/taste" element={<Taste />} />
         <Route path="/admin/*" element={<Suspense fallback={null}><AdminRoutes /></Suspense>} />
         <Route element={<Shell />}>
           <Route index element={<Home />} />

@@ -65,6 +65,7 @@ export function MoreLikeThis({ items }: { items: TitleCard[] }) {
 export function RatingsBar({ ratings }: { ratings?: ExternalRatings }) {
   if (!ratings) return null;
   const items: [string, string][] = [];
+  if (ratings.tmdb != null) items.push(['TMDB', `${ratings.tmdb.toFixed(1)}/10`]);
   if (ratings.imdb != null) items.push(['IMDb', `${ratings.imdb.toFixed(1)}/10`]);
   if (ratings.rottenTomatoes != null) items.push(['Rotten Tomatoes', `${ratings.rottenTomatoes}%`]);
   if (ratings.metacritic != null) items.push(['Metacritic', `${ratings.metacritic}`]);

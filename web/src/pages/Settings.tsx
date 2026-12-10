@@ -30,6 +30,12 @@ export default function Settings() {
       <Link to="/" className="back-link focusable"><IconBack size={20} />Home</Link>
       <h1 className="settings-h1">Settings</h1>
 
+      <section className="set-section" aria-labelledby="set-taste">
+        <h2 id="set-taste">Your taste</h2>
+        <p className="set-hint">The genres, shows and movies {profile?.name ?? 'this profile'} loves. Discover on the Search page is built from them, on every device.</p>
+        <Link to="/taste?edit" className="btn focusable">Change your picks</Link>
+      </section>
+
       <section className="set-section" aria-labelledby="set-accent">
         <h2 id="set-accent">Accent colour</h2>
         <div className="swatches" role="radiogroup" aria-label="Accent colour">

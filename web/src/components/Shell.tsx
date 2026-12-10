@@ -1,6 +1,7 @@
 import { useMemo, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
+import { useTaste } from '../api/taste';
 import { useLiveStatus } from '../api/livetv';
 import { useRequestsStatus } from '../api/requests';
 import { NotificationBell } from './NotificationBell';
@@ -337,6 +338,9 @@ export function Shell() {
 
   const isPlayer = location.pathname.startsWith('/play/') || (location.pathname.startsWith('/live/') && !location.pathname.startsWith('/live/network/')) || location.pathname.startsWith('/read/');
   const isTitle = location.pathname.startsWith('/title/');
+  // A profile that hasn't told us its taste (or skipped) is asked once, on whichever device it opens.
+  const taste = useTaste();
+  if (taste.data?.needsOnboarding && !isPlayer) return <Navigate to="/taste" replace />;
 
   if (isPlayer) {
     return (

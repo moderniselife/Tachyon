@@ -28,7 +28,7 @@ struct DownloadsView: View {
             .padding(.horizontal, Metrics.gutter)
             .padding(.vertical, 12)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .refreshable {
             await offline.refresh()
             await offline.syncProgress()

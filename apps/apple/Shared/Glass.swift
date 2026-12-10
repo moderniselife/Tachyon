@@ -148,3 +148,17 @@ struct GlassCircleButtonStyle: ButtonStyle {
         }
     }
 }
+
+/// The ambient backdrop behind a page: the art of what was last played or opened, blurred
+/// (docs/design.md, "ambient backdrop"). Every top-level and pushed page uses it, as on the web.
+struct AmbientPage: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.background { AmbientBackdrop(art: app.ambient) }
+    }
+}
+
+extension View {
+    func ambientPage() -> some View { modifier(AmbientPage()) }
+}

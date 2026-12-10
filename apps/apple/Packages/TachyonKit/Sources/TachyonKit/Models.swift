@@ -85,7 +85,7 @@ public enum LibrarySort: String, CaseIterable, Sendable, Identifiable {
 
 // MARK: - Shared shapes
 
-public struct Art: Decodable, Hashable, Sendable {
+public struct Art: Codable, Hashable, Sendable {
     public let poster: String?
     public let backdrop: String?
     public let thumb: String?

@@ -49,7 +49,7 @@ struct RequestsView: View {
             .padding(.vertical, Metrics.pick(12, tv: 24))
             .frame(maxWidth: Metrics.isTV ? 1400 : .infinity, alignment: .leading)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task {
             if !didSeed { didSeed = true; query = initialQuery }
             await loadMine()

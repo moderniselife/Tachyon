@@ -78,7 +78,7 @@ struct SearchView: View {
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
         #endif
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: query) { await search() }
     }
 

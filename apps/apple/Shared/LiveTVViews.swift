@@ -174,7 +174,7 @@ struct LiveTVView: View {
                 }
             }
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await reload() }
     }
 
@@ -510,7 +510,7 @@ struct ProgrammeSheet: View {
             .padding(Metrics.pick(20, tv: 60))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Palette.bg)
+        .ambientPage()
     }
 
     private func record() async {

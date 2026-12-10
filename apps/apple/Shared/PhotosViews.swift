@@ -62,7 +62,7 @@ struct PhotosView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }

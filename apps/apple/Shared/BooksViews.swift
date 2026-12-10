@@ -98,7 +98,7 @@ struct BooksView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: "\(filter)-\(app.refreshToken)") { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -175,7 +175,7 @@ struct BookView: View {
                 Spinner()
             }
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await load() }
         .pushedScreen()
         #if os(iOS)

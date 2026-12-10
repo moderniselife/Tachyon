@@ -59,6 +59,8 @@ struct RootView: View {
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, requests, downloads, settings
+    /// The phone tab bar's fifth tab: every section that doesn't fit.
+    case more
 
     var id: String { rawValue }
 
@@ -79,6 +81,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .requests: return "Requests"
         case .downloads: return "Downloads"
         case .settings: return "Settings"
+        case .more: return "More"
         }
     }
 
@@ -99,6 +102,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .requests: return "tray.and.arrow.down"
         case .downloads: return "arrow.down.circle"
         case .settings: return "gearshape"
+        case .more: return "ellipsis"
         }
     }
 
@@ -137,6 +141,12 @@ struct SectionContent: View {
             EmptyView()
             #endif
         case .settings: SettingsView()
+        case .more:
+            #if os(iOS)
+            MoreView()
+            #else
+            EmptyView()
+            #endif
         }
     }
 }

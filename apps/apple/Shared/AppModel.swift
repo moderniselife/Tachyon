@@ -69,6 +69,9 @@ final class AppModel {
     var refreshToken = 0
     /// A top shelf link waiting for the main screen (Apple TV): opened once the person is signed in.
     var pendingLink: TopShelfLink?
+    /// The art behind every page (the ambient backdrop): what was last played or opened, kept
+    /// across launches so no page starts on plain black.
+    var ambient: Art? = AppModel.savedAmbient()
 
     /// Title pages already loaded, so folding or unfolding (which rebuilds the shell) does not refetch them.
     @ObservationIgnored var titleModels: [String: TitleModel] = [:]
@@ -84,6 +87,19 @@ final class AppModel {
         self.evenOutVolume = settings.evenOutVolume
         self.showCastButton = settings.showCastButton
         self.serverText = settings.serverURL ?? ""
+    }
+
+    /// Pages call this with the art of what the viewer is looking at; art without an image is ignored.
+    func setAmbient(_ art: Art?) {
+        guard let art, art.backdrop ?? art.thumb ?? art.poster != nil, art != ambient else { return }
+        ambient = art
+        if let data = try? JSONEncoder().encode(art) { UserDefaults.standard.set(data, forKey: Self.ambientKey) }
+    }
+
+    private static let ambientKey = "tachyon.ambient"
+
+    private static func savedAmbient() -> Art? {
+        UserDefaults.standard.data(forKey: ambientKey).flatMap { try? JSONDecoder().decode(Art.self, from: $0) }
     }
 
     var api: TachyonClient { client! }
@@ -366,6 +382,7 @@ final class AppModel {
             case .liveTV: return liveTVEnabled
             case .requests: return requestsEnabled
             case .downloads: return !Metrics.isTV
+            case .more: return false
             case .music: return !libraries(of: .music).isEmpty
             case .photos: return !libraries(of: .photos).isEmpty
             case .books: return !libraries(of: .books).isEmpty

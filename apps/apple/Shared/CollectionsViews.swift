@@ -26,7 +26,7 @@ struct WatchlistView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -77,7 +77,7 @@ struct CollectionsView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -148,7 +148,7 @@ struct CollectionView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await reload() }
         .pushedScreen()
     }
@@ -203,7 +203,7 @@ struct PlaylistsView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -254,7 +254,7 @@ struct PlaylistView: View {
                 Spinner()
             }
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) { await load() }
         .pushedScreen()
     }

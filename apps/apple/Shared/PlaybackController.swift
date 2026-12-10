@@ -1,5 +1,8 @@
 import SwiftUI
 import AVFoundation
+#if canImport(UIKit)
+import UIKit
+#endif
 import AVKit
 import Combine
 import TachyonKit
@@ -174,6 +177,7 @@ final class PlaybackController {
             attach(url: url)
             phase = .playing
             startProgressReports()
+            installNowPlaying(art: s.title.art, client: client)
         }
     }
 
@@ -198,6 +202,7 @@ final class PlaybackController {
                     guard let self else { return }
                     self.isPlaying = status == .playing
                     self.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                    self.refreshNowPlaying()
                     if status == .playing, self.startedInMs == nil {
                         self.startedInMs = Int(Date().timeIntervalSince(self.requestedAt) * 1000)
                     }
@@ -247,6 +252,7 @@ final class PlaybackController {
     private func timeUpdated(_ seconds: Double) {
         guard seconds.isFinite else { return }
         currentSeconds = seconds
+        if abs(seconds - nowPlayingAt) >= 10 { refreshNowPlaying() }
         if let item = player.currentItem {
             let d = item.duration.seconds
             if d.isFinite, d > 0 { durationSeconds = d }
@@ -468,7 +474,51 @@ final class PlaybackController {
             Task.detached { try? await client.stop(sessionId: id, positionMs: pos) }
         }
         teardownPlayback()
+        #if os(iOS)
+        if nowPlayingInstalled {
+            NowPlayingCenter.clear()
+            nowPlayingInstalled = false
+        }
+        #endif
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    // MARK: Lock screen and Control Centre (iPhone and iPad; tvOS's own player does this)
+
+    @ObservationIgnored private var nowPlayingInstalled = false
+    @ObservationIgnored private var nowPlayingArt: UIImage?
+    @ObservationIgnored private var nowPlayingAt: Double = -100
+
+    private func installNowPlaying(art: Art, client: TachyonClient) {
+        #if os(iOS)
+        NowPlayingCenter.install(RemoteHandlers(
+            play: { [weak self] in self?.player.play() },
+            pause: { [weak self] in self?.player.pause() },
+            toggle: { [weak self] in self?.togglePlay() },
+            seek: { [weak self] t in self?.seek(toSeconds: t) },
+            skipForward: { [weak self] in self?.skip(by: 30) },
+            skipBackward: { [weak self] in self?.skip(by: -15) }
+        ))
+        nowPlayingInstalled = true
+        nowPlayingArt = nil
+        refreshNowPlaying()
+        let raw = art.thumb ?? art.backdrop ?? art.poster
+        Task { [weak self] in
+            let img = await NowPlayingCenter.loadArtwork(client: client, raw: raw)
+            guard let self, self.nowPlayingInstalled else { return }
+            self.nowPlayingArt = img
+            self.refreshNowPlaying()
+        }
+        #endif
+    }
+
+    private func refreshNowPlaying() {
+        #if os(iOS)
+        guard nowPlayingInstalled else { return }
+        nowPlayingAt = currentSeconds
+        NowPlayingCenter.update(title: subtitle.isEmpty ? title : subtitle, artist: subtitle.isEmpty ? "" : title, album: nil,
+                                duration: durationSeconds, elapsed: currentSeconds, rate: isPlaying ? 1 : 0, artwork: nowPlayingArt)
+        #endif
     }
 
     // MARK: Next episode

@@ -54,8 +54,9 @@ private struct PhoneTabs: View {
     @Binding var selection: AppSection
     let path: (AppSection) -> Binding<NavigationPath>
     private var tabs: [AppSection] {
-        let visible = Set(app.visibleSections)
-        return AppSection.phoneOrder.filter { visible.contains($0) }
+        let all = MoreView.phoneSections(app)
+        // Five fit; with more, the fifth is our own More page (the system one can't be styled).
+        return all.count <= 5 ? all : Array(all.prefix(4)) + [.more]
     }
 
     var body: some View {
@@ -119,5 +120,64 @@ private struct SidebarShell: View {
             .id(selection)
         }
         .navigationSplitViewStyle(.balanced)
+    }
+}
+
+/// The phone's More tab: the sections that don't fit in the tab bar, as glass rows over the
+/// ambient backdrop.
+struct MoreView: View {
+    @Environment(AppModel.self) private var app
+
+    static func phoneSections(_ app: AppModel) -> [AppSection] {
+        let visible = Set(app.visibleSections)
+        return AppSection.phoneOrder.filter { visible.contains($0) }
+    }
+
+    var body: some View {
+        let rest = Array(Self.phoneSections(app).dropFirst(4))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("More")
+                    .display(30, weight: 700, scaled: true)
+                    .foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 8)
+                VStack(spacing: 0) {
+                    ForEach(Array(rest.enumerated()), id: \.element) { i, section in
+                        NavigationLink {
+                            SectionContent(section: section)
+                                .navigationTitle(section.title)
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbarBackground(.hidden, for: .navigationBar)
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: section.symbol)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(app.accentColor)
+                                    .frame(width: 28)
+                                Text(section.title)
+                                    .bodyText(17, weight: 500, style: .body)
+                                    .foregroundStyle(Palette.text)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Palette.muted)
+                            }
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: 54)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if i < rest.count - 1 {
+                            Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 60)
+                        }
+                    }
+                }
+                .glassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .padding(.horizontal, Metrics.gutter)
+            .padding(.bottom, 40)
+        }
+        .ambientPage()
     }
 }

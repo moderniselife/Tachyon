@@ -17,6 +17,7 @@ struct PlayerScreen: View {
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
     @State private var showFind = false
+    @State private var pip = PiPHolder()
     /// True when a ready-made controller is injected (UI snapshots); skips contacting the server.
     private let isPreview: Bool
 
@@ -35,7 +36,7 @@ struct PlayerScreen: View {
             case .playing where posture == .tabletop:
                 tabletop
             case .playing:
-                PlayerLayerView(player: controller.player)
+                PlayerLayerView(player: controller.player, pip: pip)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { toggleControls() }
@@ -111,7 +112,7 @@ struct PlayerScreen: View {
         FoldSplit(axis: .vertical, primaryFraction: 0.5) {
             ZStack {
                 Color.black
-                PlayerLayerView(player: controller.player)
+                PlayerLayerView(player: controller.player, pip: pip)
                     .contentShape(Rectangle())
                     .onTapGesture { controller.togglePlay() }
                     .accessibilityHidden(true)
@@ -156,7 +157,7 @@ struct PlayerScreen: View {
     private var hasTrackMenus: Bool {
         controller.versions.count > 1 || controller.audioOptions.count > 1 || controller.chapters.count > 1
             || !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty || controller.subtitlesEnabled
-            || app.showCastButton
+            || app.showCastButton || pip.isPossible
     }
 
     private var topBar: some View {
@@ -268,6 +269,12 @@ struct PlayerScreen: View {
                 AirPlayButton()
                     .frame(width: 44, height: 44)
                     .accessibilityLabel("AirPlay")
+            }
+            if pip.isPossible {
+                Button { pip.start() } label: {
+                    Image(systemName: "pip.enter").frame(width: 44, height: 44).foregroundStyle(.white)
+                }
+                .accessibilityLabel("Picture in Picture")
             }
             }
             .opacity(hasTrackMenus ? 1 : 0)
@@ -459,27 +466,100 @@ struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+/// The video surface. In the background, without Picture in Picture, it lets go of the player so
+/// the sound carries on (iOS pauses a player whose video is still on a layer).
 final class PlayerUIView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    weak var player: AVPlayer?
+    weak var pip: PiPHolder?
+    private var observers: [NSObjectProtocol] = []
+
+    func watchAppState() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            // Picture in Picture may be starting on its own (swiping home): give it a moment.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                guard let self, UIApplication.shared.applicationState == .background else { return }
+                if self.pip?.isActive != true { self.playerLayer.player = nil }
+            }
+        })
+        observers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let player = self.player else { return }
+            if self.playerLayer.player !== player { self.playerLayer.player = player }
+        })
+    }
+
+    deinit {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+    }
 }
 
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
+    var pip: PiPHolder?
 
     func makeUIView(context: Context) -> PlayerUIView {
         let v = PlayerUIView()
         v.backgroundColor = .black
+        v.player = player
+        v.pip = pip
         v.playerLayer.player = player
         v.playerLayer.videoGravity = .resizeAspect
+        v.watchAppState()
+        pip?.attach(v.playerLayer)
         return v
     }
 
     func updateUIView(_ uiView: PlayerUIView, context: Context) {
-        if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
+        uiView.player = player
+        if uiView.playerLayer.player !== player, UIApplication.shared.applicationState != .background { uiView.playerLayer.player = player }
     }
 }
 
+/// Picture in Picture for the custom player: started from the button, or on its own when the app
+/// goes to the background while a video plays.
+@MainActor
+@Observable
+final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
+    var isPossible = false
+    var isActive = false
+    @ObservationIgnored private var controller: AVPictureInPictureController?
+    @ObservationIgnored private var possible: NSKeyValueObservation?
+
+    func attach(_ layer: AVPlayerLayer) {
+        guard AVPictureInPictureController.isPictureInPictureSupported(), controller?.playerLayer !== layer,
+              let c = AVPictureInPictureController(playerLayer: layer) else { return }
+        c.delegate = self
+        c.canStartPictureInPictureAutomaticallyFromInline = true
+        possible = c.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
+            let ok = c.isPictureInPicturePossible
+            Task { @MainActor in self?.isPossible = ok }
+        }
+        controller = c
+    }
+
+    func start() {
+        controller?.startPictureInPicture()
+    }
+
+    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        Task { @MainActor in self.isActive = true }
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        Task { @MainActor in self.isActive = false }
+    }
+
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        Task { @MainActor in self.isActive = false }
+    }
+
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        // The player screen stays open under Picture in Picture, so there is nothing to rebuild.
+        completion(true)
+    }
+}
 
 /// Scrub thumbnail cut from the trickplay sheet for `positionMs`.
 struct TrickplayPreview: View {

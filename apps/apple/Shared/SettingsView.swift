@@ -103,7 +103,7 @@ struct SettingsView: View {
             .padding(.vertical, Metrics.pick(12, tv: 24))
             .frame(maxWidth: Metrics.isTV ? 1100 : .infinity, alignment: .leading)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task { await status.run(app: app) { try await $0.status() } }
     }
 

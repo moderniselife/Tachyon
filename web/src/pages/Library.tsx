@@ -94,7 +94,7 @@ function VideoLibrary() {
         {/* Outside the chip row: that row scrolls sideways on phones, which hid the sort and clipped its menu. */}
         {mode !== 'desktop' && <div className="lib-sort">{sortMenu}</div>}
         <div className="chips" role="group" aria-label="Filter">
-          {FILTERS.map((f) => (
+          {FILTERS.filter((f) => lib?.kind !== 'movies' || (f.value !== 'binge-ready' && f.value !== 'returning')).map((f) => (
             <button key={f.value} type="button" className={`chip focusable ${f.value === filter ? 'is-on' : ''}`} aria-pressed={f.value === filter} onClick={() => setParam('filter', f.value, 'all')}>
               {f.label}
             </button>

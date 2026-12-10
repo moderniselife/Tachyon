@@ -136,7 +136,8 @@ struct TitleView: View {
                 Spinner().frame(maxHeight: .infinity)
             }
         }
-        .background { AmbientBackdrop(art: model.detail?.art) }
+        .ambientPage()
+        .onChange(of: model.detail?.art, initial: true) { _, art in app.setAmbient(art) }
         .task {
             // Get the file ready on the server while the page is read, so Play starts at once.
             try? await app.client?.warm(id: id)

@@ -47,7 +47,7 @@ struct MusicView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: app.refreshToken) {
             albums.reset()
             artists.reset()
@@ -196,7 +196,7 @@ struct AlbumView: View {
                 Spinner()
             }
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task { await load() }
         .pushedScreen()
     }
@@ -311,7 +311,7 @@ struct ArtistView: View {
                 Spinner()
             }
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task { await load() }
         .pushedScreen()
     }

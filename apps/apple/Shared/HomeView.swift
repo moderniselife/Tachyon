@@ -15,6 +15,8 @@ extension EnvironmentValues {
 struct HomeView: View {
     @Environment(AppModel.self) private var app
     @State private var home = Loadable<HomeData>()
+    /// Scrolled past the top: the header gets a frosted bar so rows don't run under its text.
+    @State private var scrolled = false
 
     var body: some View {
         ScrollView {
@@ -39,13 +41,25 @@ struct HomeView: View {
                 }
             }
             .padding(.bottom, 40)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: HomeScrollKey.self, value: g.frame(in: .named("home")).minY)
+            })
+        }
+        .coordinateSpace(name: "home")
+        .onPreferenceChange(HomeScrollKey.self) { y in
+            let s = y < -60
+            if s != scrolled { withAnimation(.easeOut(duration: 0.2)) { scrolled = s } }
         }
         // The billboard runs up under the status bar (and, on TV, edge to edge; the rows keep
         // their own gutter, which is wider than the TV's safe area).
         .ignoresSafeArea(edges: Metrics.isTV ? [.top, .horizontal] : .top)
-        .background { AmbientBackdrop(art: home.value?.hero?.card.art) }
+        .ambientPage()
+        // What was played most recently (the billboard), or the first row item with art.
+        .onChange(of: home.value?.hero?.card.art, initial: true) { _, art in
+            app.setAmbient(art ?? home.value?.rows.lazy.flatMap(\.items).first { $0.art.backdrop ?? $0.art.thumb != nil }?.art)
+        }
         #if os(iOS)
-        .overlay(alignment: .top) { HomeHeader() }
+        .overlay(alignment: .top) { HomeHeader(scrolled: scrolled) }
         #endif
         .task(id: app.refreshToken) { await reload() }
         #if os(iOS)
@@ -58,10 +72,16 @@ struct HomeView: View {
     }
 }
 
+private struct HomeScrollKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 #if os(iOS)
 struct HomeHeader: View {
     @Environment(AppModel.self) private var app
     @State private var showSettings = false
+    var scrolled = false
 
     var body: some View {
         HStack {
@@ -83,6 +103,18 @@ struct HomeHeader: View {
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background {
+            if scrolled {
+                // Frosted from under the status bar down, fading out at the bottom edge.
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(LinearGradient(colors: [Palette.night.opacity(0.55), Palette.night.opacity(0.2)], startPoint: .top, endPoint: .bottom))
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .ignoresSafeArea(edges: .top)
+                    .transition(.opacity)
+            }
+        }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()

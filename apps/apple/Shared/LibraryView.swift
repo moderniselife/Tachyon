@@ -101,7 +101,7 @@ struct LibraryView: View {
             }
             .padding(.bottom, 40)
         }
-        .background(Palette.bg)
+        .ambientPage()
         .task(id: key) {
             pager.reset()
             await loadMore()
@@ -141,7 +141,8 @@ struct LibraryView: View {
     private var controls: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Metrics.pick(8, tv: 12)) {
-                ForEach(LibraryFilter.allCases) { f in
+                // Binge ready and Returning describe shows; a film is neither.
+                ForEach(LibraryFilter.allCases.filter { library.kind != .movies || ($0 != .bingeReady && $0 != .returning) }) { f in
                     Button { filter = f } label: { Chip(label: f.label, selected: f == filter) }
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(17, tv: 28)))
                         .accessibilityAddTraits(f == filter ? [.isButton, .isSelected] : [.isButton])
@@ -190,7 +191,7 @@ struct LibraryKindView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.bg)
+                .ambientPage()
             } else {
                 let current = libs.first { $0.id == chosen } ?? libs[0]
                 VStack(spacing: 0) {
@@ -204,7 +205,6 @@ struct LibraryKindView: View {
                     }
                     LibraryView(library: current).id(current.id)
                 }
-                .background(Palette.bg)
             }
         }
         .task { if app.libraries.isEmpty { await app.loadLibraries() } }

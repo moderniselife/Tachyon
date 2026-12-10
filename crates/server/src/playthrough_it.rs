@@ -530,7 +530,10 @@ async fn plays_a_real_file() {
             let o = Command::new(&ffmpeg)
                 .args(["-v", "error", "-xerror", "-i"])
                 .arg(&f)
-                .args(["-f", "null", "-"])
+                // as the player does: by the stream's own timestamps (by default ffmpeg rounds
+                // them onto a guessed frame rate, and 23.976 fps on a 1/24 s grid collides at
+                // some offsets: Focker In Law from 3257.8 s)
+                .args(["-fps_mode", "passthrough", "-enc_time_base:v", "demux", "-f", "null", "-"])
                 .output()
                 .unwrap();
             if !o.status.success() || !o.stderr.is_empty() {
@@ -542,6 +545,10 @@ async fn plays_a_real_file() {
                         .collect::<Vec<_>>()
                         .join(" | ")
                 ));
+                let p = Command::new(&ffprobe).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time,duration_time,flags", "-of", "csv=p=0"]).arg(&f).output().unwrap();
+                eprintln!("    how it reads:\n      {}", String::from_utf8_lossy(&p.stdout).lines().take(10).collect::<Vec<_>>().join("\n      "));
+                let p = Command::new(&ffprobe).args(["-v", "error", "-show_entries", "stream=index,start_time:format=start_time", "-of", "csv=p=0"]).arg(&f).output().unwrap();
+                eprintln!("    starts: {}", String::from_utf8_lossy(&p.stdout).lines().collect::<Vec<_>>().join(" / "));
             }
             let dur = |sel: &str| -> f64 {
                 let o = Command::new(&ffprobe)
@@ -582,8 +589,12 @@ async fn plays_a_real_file() {
         svc.stop(&id).await;
         all.push(run);
     }
-    let _ = std::fs::remove_dir_all(&work);
     let problems: Vec<String> = all.iter().flat_map(|r| r.problems.clone()).collect();
+    if problems.is_empty() {
+        let _ = std::fs::remove_dir_all(&work);
+    } else {
+        eprintln!("kept {} for a look", work.display());
+    }
     for r in &all {
         eprintln!(
             "{}: {}",

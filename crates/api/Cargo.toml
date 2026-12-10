@@ -28,6 +28,7 @@ base64 = "0.22"
 rand = "0.8"
 tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
+tachyon-release-parser = { path = "../release-parser" }
 tachyon-playback = { path = "../playback" }
 tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
@@ -51,4 +52,3 @@ tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 async-trait.workspace = true
-tachyon-release-parser = { path = "../release-parser" }

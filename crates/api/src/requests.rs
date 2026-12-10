@@ -61,6 +61,16 @@ pub(crate) async fn native_backend(pool: &PgPool) -> Result<Option<(crate::fulfi
     Ok((s.native() && s.enabled && s.indexer.ready() && s.client.ready()).then_some((s.indexer, s.client, s.quality)))
 }
 
+/// Whether requests are fulfilled natively (no Seerr).
+pub(crate) async fn native_mode(pool: &PgPool) -> Result<bool, ApiError> {
+    Ok(settings(pool).await?.native())
+}
+
+/// Whether a new request of this type by a user with these permissions starts out approved.
+pub(crate) async fn starts_approved(pool: &PgPool, perms: &crate::reqperm::Perms, media_type: &str) -> Result<bool, ApiError> {
+    Ok(settings(pool).await?.auto_approve || perms.auto_approves(media_type))
+}
+
 fn public(s: &Settings) -> Value {
     json!({
         "enabled": s.enabled, "mode": if s.native() { "native" } else { "seerr" }, "url": s.url, "hasKey": !s.api_key.is_empty(),
@@ -1075,6 +1085,8 @@ struct Job {
     attempts: i32,
     tried: Value,
     detail: Option<String>,
+    /// Audio language the release must have (set on English-version requests).
+    want_audio: Option<String>,
 }
 
 pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) -> Result<(), ApiError> {
@@ -1098,7 +1110,7 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
     }
     let Some(tmdb) = enricher.map(|e| e.tmdb()) else { return Ok(()) };
     let jobs: Vec<Job> = sqlx::query_as(
-        "SELECT id, media_type, tmdb_id, seasons, episodes, fulfilled, status, attempts, tried, detail FROM media_requests
+        "SELECT id, media_type, tmdb_id, seasons, episodes, fulfilled, status, attempts, tried, detail, want_audio FROM media_requests
          WHERE backend = 'native' AND (status IN ('approved', 'searching') OR (status IN ('failed', 'sent') AND next_try_at <= now()))
          ORDER BY updated_at LIMIT 3",
     )
@@ -1130,7 +1142,11 @@ pub async fn tick(pool: &PgPool, enricher: Option<&tachyon_metadata::Enricher>) 
         sqlx::query("UPDATE media_requests SET status = 'searching', updated_at = now() WHERE id = $1").bind(job.id).execute(pool).await?;
         let mut tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
         let present = if job.media_type == "tv" { crate::missing::present_episodes(pool, job.tmdb_id).await? } else { Default::default() };
-        let lang = crate::langhide::release_pref(pool).await;
+        // A request for a particular audio language always rules out other languages' releases.
+        let lang = match job.want_audio.as_deref() {
+            Some(audio) => Some(crate::langhide::english_pref(audio)),
+            None => crate::langhide::release_pref(pool).await,
+        };
         let outcome = fulfil_one(&s, tmdb, &job, &tried, &present, lang.as_ref()).await;
         match outcome {
             Ok(sent) if !sent.is_empty() => {

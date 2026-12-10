@@ -39,6 +39,7 @@ mod queries;
 mod missing;
 pub mod languages;
 pub mod langhide;
+pub mod langsig;
 pub mod parental;
 pub use queries::probed_to_info;
 pub mod sysinfo;

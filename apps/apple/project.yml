@@ -32,8 +32,6 @@ targets:
         # XcodeGen writes "1" and "1.0" otherwise, so CI's build number never reached the app.
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
-        # Only standard HTTPS: exempt, so TestFlight stops asking about encryption on every build.
-        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UIAppFonts:
           - InstrumentSans-Variable.ttf
@@ -75,8 +73,6 @@ targets:
         # XcodeGen writes "1" and "1.0" otherwise, so CI's build number never reached the app.
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
-        # Only standard HTTPS: exempt, so TestFlight stops asking about encryption on every build.
-        ITSAppUsesNonExemptEncryption: false
         UIAppFonts:
           - InstrumentSans-Variable.ttf
           - Inter-Variable.ttf

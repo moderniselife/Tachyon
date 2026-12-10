@@ -148,8 +148,11 @@ impl Catalog {
                  VALUES ($1, $2, $3, $4, $5, $6)
                  ON CONFLICT (source_id, path) DO UPDATE SET
                      size = EXCLUDED.size, etag = EXCLUDED.etag, mtime = EXCLUDED.mtime,
-                     release = EXCLUDED.release, state = 'available', probed_at = NULL
+                     release = EXCLUDED.release, state = 'available', probed_at = NULL, broken_at = NULL
                  WHERE NOT f.suppressed
+                   -- a copy retired as broken stays so for three days unless the file changed
+                   AND NOT (f.broken_at IS NOT NULL AND f.broken_at > now() - interval '3 days'
+                            AND f.size IS NOT DISTINCT FROM EXCLUDED.size AND f.etag IS NOT DISTINCT FROM EXCLUDED.etag)
                    AND (f.state <> 'available'
                     OR f.size IS DISTINCT FROM EXCLUDED.size
                     OR f.etag IS DISTINCT FROM EXCLUDED.etag
@@ -582,6 +585,36 @@ impl Catalog {
         .bind(played)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    /// Counts a failure of the source to serve this copy. Three, over at least an hour, retire
+    /// it (dead, `broken_at` set): true when this call did that.
+    pub async fn file_failed(&self, file: FileId, reason: &str) -> Result<bool> {
+        let (count, span): (i32, f64) = sqlx::query_as(
+            "INSERT INTO file_failures (file_id, reason) VALUES ($1, $2)
+             ON CONFLICT (file_id) DO UPDATE SET count = file_failures.count + 1, last_at = now(), reason = EXCLUDED.reason
+             RETURNING count, extract(epoch FROM last_at - first_at)::float8",
+        )
+        .bind(file)
+        .bind(reason)
+        .fetch_one(&self.pool)
+        .await?;
+        if count < 3 || span < 3600.0 {
+            return Ok(false);
+        }
+        let n = sqlx::query("UPDATE files SET state = 'dead', broken_at = now() WHERE id = $1 AND state = 'available'")
+            .bind(file)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        sqlx::query("DELETE FROM file_failures WHERE file_id = $1").bind(file).execute(&self.pool).await?;
+        Ok(n > 0)
+    }
+
+    /// The source served this copy: forget its failures.
+    pub async fn file_served(&self, file: FileId) -> Result<()> {
+        sqlx::query("DELETE FROM file_failures WHERE file_id = $1").bind(file).execute(&self.pool).await?;
         Ok(())
     }
 

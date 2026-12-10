@@ -71,6 +71,10 @@ pub trait Backend: Send + Sync + 'static {
     async fn input_trouble(&self, _source: &str, _path: &str) -> Option<String> {
         None
     }
+
+    /// The file could not be read for this session (the session is failing over from it): the
+    /// server counts it, and retires a copy its source keeps refusing.
+    async fn input_failed(&self, _source: &str, _path: &str, _why: &str) {}
 }
 
 #[derive(Debug, Clone)]
@@ -839,6 +843,10 @@ impl PlaybackService {
     /// tried once; false and `exhausted` when none is left.
     async fn fail_over(&self, s: &Arc<Session>, segment: usize, reason: &str) -> bool {
         let cur = s.current();
+        // Not when the whole source is down: that says nothing about this file.
+        if !reason.contains("is down") {
+            self.backend.input_failed(&cur.source, &cur.path, reason).await;
+        }
         let mut tried = {
             let mut f = s.fail.lock().unwrap();
             f.tried.insert((cur.source.clone(), cur.path.trim_start_matches('/').to_string()));

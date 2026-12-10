@@ -252,6 +252,22 @@ impl Backend for LoopbackBackend {
         self.app.recent_read_error(source, path).map(|e| format!("reading {source}:{path} failed: {e}"))
     }
 
+    async fn input_failed(&self, source: &str, path: &str, why: &str) {
+        let Some(catalog) = self.app.catalog.get() else { return };
+        let file: Option<i64> = sqlx::query_scalar("SELECT f.id FROM files f JOIN sources s ON s.id = f.source_id WHERE s.name = $1 AND f.path = $2")
+            .bind(source)
+            .bind(path.trim_start_matches('/'))
+            .fetch_optional(catalog.pool())
+            .await
+            .ok()
+            .flatten();
+        if let Some(id) = file {
+            if let Ok(true) = catalog.file_failed(tachyon_catalog::FileId(id), why).await {
+                tracing::warn!(%source, %path, "retired a copy its source keeps refusing (another copy plays instead)");
+            }
+        }
+    }
+
     async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes> {
         let (source, path) = self.app.route(source, path.trim_start_matches('/'));
         let src = self.app.source_opt(source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;

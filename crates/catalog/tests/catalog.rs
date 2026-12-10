@@ -449,3 +449,30 @@ async fn quality_view_scores_from_probe_then_name_and_keeps_playable_flag() {
     assert_eq!(multi_version(c.pool()).await.unwrap().len(), 3);
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_copy_its_source_keeps_refusing_is_retired_until_it_changes() {
+    let db = db!();
+    let c = &db.cat;
+    let s = c.upsert_source("rd", SourceKind::Http, &json!({})).await.unwrap();
+    let f = c.upsert_file(s, "shows/x/S01E01.mkv", 100, Some("e1"), None, &json!({})).await.unwrap();
+    // three failures within minutes: not yet (a bad hour, not a dead file)
+    for _ in 0..3 {
+        assert!(!c.file_failed(f, "answered 503").await.unwrap());
+    }
+    // the first one was over an hour ago: the next retires it
+    sqlx::query("UPDATE file_failures SET first_at = now() - interval '2 hours' WHERE file_id = $1").bind(f).execute(c.pool()).await.unwrap();
+    assert!(c.file_failed(f, "answered 503").await.unwrap());
+    assert_eq!(c.file(f).await.unwrap().unwrap().state, FileState::Dead);
+    // an unchanged re-sync leaves it retired; a changed file (repaired torrent) brings it back
+    c.upsert_file(s, "shows/x/S01E01.mkv", 100, Some("e1"), None, &json!({})).await.unwrap();
+    assert_eq!(c.file(f).await.unwrap().unwrap().state, FileState::Dead);
+    c.upsert_file(s, "shows/x/S01E01.mkv", 120, Some("e2"), None, &json!({})).await.unwrap();
+    assert_eq!(c.file(f).await.unwrap().unwrap().state, FileState::Available);
+    // a served file forgets its failures
+    c.file_failed(f, "answered 503").await.unwrap();
+    c.file_served(f).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM file_failures").fetch_one(c.pool()).await.unwrap();
+    assert_eq!(n, 0);
+    db.finish().await;
+}

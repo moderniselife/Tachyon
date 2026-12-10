@@ -301,6 +301,7 @@ impl Indexer {
                         .await;
                 }
                 tracing::debug!(prio = ?job.prio, path = %job.path, ms = r.ms, "indexed");
+                let _ = self.catalog.file_served(FileId(job.file)).await;
             }
             Ok(Err(e)) => {
                 let why = e.to_string();
@@ -339,6 +340,17 @@ impl Indexer {
         self.failures.fetch_add(1, Relaxed);
         tracing::warn!(prio = ?job.prio, source = %job.source, path = %job.path, "index failed: {why}");
         self.q.lock().unwrap().failed.insert(job.file, Instant::now());
+        // The source refused this file (a dead debrid torrent answers 503, a removed file 404):
+        // counted, and a copy that keeps being refused is retired so another copy plays.
+        if refused(why) {
+            let (catalog, file, path) = (self.catalog.clone(), job.file, job.path.clone());
+            let why = why.to_owned();
+            tokio::spawn(async move {
+                if let Ok(true) = catalog.file_failed(FileId(file), &why).await {
+                    tracing::warn!(%path, "retired a copy its source keeps refusing");
+                }
+            });
+        }
     }
 
     async fn feeder(self: Arc<Self>) {
@@ -494,6 +506,11 @@ impl Indexer {
     }
 }
 
+/// Whether the source refused this one file (as opposed to a timeout or a source-wide problem).
+fn refused(why: &str) -> bool {
+    !source_down(why) && (["answered 404", "answered 410", "answered 500", "answered 502", "answered 503"].iter().any(|s| why.contains(s)) || why.starts_with("not found"))
+}
+
 /// Whether an index build failed because the source itself is down rather than the file: its
 /// circuit is open (after a run of failures). A single 5xx stays the file's own failure: a debrid
 /// source answers 503 for one dead link while the rest of it works.
@@ -509,6 +526,10 @@ mod tests {
         assert!(!super::source_down("http://127.0.0.1:9116/x answered 503"), "one dead link");
         assert!(!super::source_down("http://127.0.0.1:9116/x answered 404"));
         assert!(!super::source_down("not found: movies/x.mkv"));
+        assert!(super::refused("http://127.0.0.1:9115/x answered 503"));
+        assert!(super::refused("not found: movies/x.mkv"));
+        assert!(!super::refused("timed out"));
+        assert!(!super::refused("rd is failing; not trying it for a while"));
     }
 
     use super::*;

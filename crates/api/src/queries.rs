@@ -29,6 +29,8 @@ pub(crate) struct Q<'a> {
     pub friends: Option<std::sync::Arc<tachyon_plexfriends::PlexFriends>>,
     /// An admin reviewing titles hidden for their language (`X-Tachyon-Show-Hidden: 1`).
     pub show_hidden: bool,
+    /// For the file tokens in direct-play URLs.
+    pub tokens: &'a crate::auth::Tokens,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -995,7 +997,7 @@ impl Q<'_> {
             Some(n) => self.episode_card(TitleId(n), profile).await?,
             None => None,
         };
-        let direct_url = self.hooks.stream_url(&file.source, &file.path, token);
+        let direct_url = self.hooks.stream_url(&file.source, &file.path, &self.tokens.issue_file_for(token, &file.source, &file.path, chrono::Utc::now().timestamp()));
         let mut out = PlaySession {
             id: session_id.to_owned(),
             title,

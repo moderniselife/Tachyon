@@ -478,3 +478,4 @@ body:has(.ad-shell) .ambient { display: none; }
 /* Copies */
 .copy-progress { min-width: 180px; }
 .copy-progress .ad-muted { font-size: 12px; }
+.ad-session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

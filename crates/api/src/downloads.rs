@@ -448,7 +448,8 @@ async fn file(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, 
         if gone {
             return Err(ApiError::not_found("the source file is no longer in the library"));
         }
-        return Ok(Redirect::temporary(&state.hooks.stream_url(&spec.source, &spec.path, &a.token)).into_response());
+        let file_token = state.tokens.issue_file_for(&a.token, &spec.source, &spec.path, chrono::Utc::now().timestamp());
+        return Ok(Redirect::temporary(&state.hooks.stream_url(&spec.source, &spec.path, &file_token)).into_response());
     };
     let dir = state.hooks.downloads_dir().ok_or_else(|| ApiError::unavailable("downloads are not set up on this server"))?;
     serve_file(&dir.join(rel), &headers).await
@@ -617,7 +618,7 @@ async fn dtos_for(state: &ApiState, token: &str, rows: Vec<Row>, profile: Option
         let spec = r.spec();
         let ready = r.state == "ready";
         let file_url = ready.then(|| match (&r.path, &spec) {
-            (None, Some(s)) => state.hooks.stream_url(&s.source, &s.path, token),
+            (None, Some(s)) => state.hooks.stream_url(&s.source, &s.path, &state.tokens.issue_file_for(token, &s.source, &s.path, chrono::Utc::now().timestamp())),
             _ => format!("/api/v1/downloads/{}/file?token={token}", r.id),
         });
         let subtitles = r

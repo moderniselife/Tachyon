@@ -10,7 +10,8 @@ interface Auth {
   profiles: Profile[];
   profileId: string | null;
   profile: Profile | null;
-  login: (username: string, password: string) => Promise<LoginResponse>;
+  /** `code`: the authenticator code, for accounts with two-factor sign-in. */
+  login: (username: string, password: string, code?: string) => Promise<LoginResponse>;
   setup: (username: string, password: string) => Promise<LoginResponse>;
   logout: () => void;
   /** Switch profile. The server issues a token bound to it, so a PIN-protected profile can't
@@ -30,6 +31,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profileId, setProfileId] = useState<string | null>(() => readStore(PROFILE_KEY));
 
   const logout = useCallback(() => {
+    // End the session on the server too, so the token is dead even if a copy of it is around.
+    if (readStore(TOKEN_KEY)) api.post('/account/sign-out', {}).catch(() => undefined);
     writeStore(TOKEN_KEY, null);
     writeStore(PROFILE_KEY, null);
     writeStore(USER_KEY, null);
@@ -61,8 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [logout]);
 
   const authenticate = useCallback(
-    async (path: string, username: string, password: string) => {
-      const res = await api.post<LoginResponse>(path, { username, password });
+    async (path: string, username: string, password: string, code?: string) => {
+      const res = await api.post<LoginResponse>(path, code ? { username, password, code } : { username, password });
       writeStore(TOKEN_KEY, res.token);
       writeJson(USER_KEY, res.user);
       writeJson(PROFILES_KEY, res.profiles);
@@ -78,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [qc],
   );
 
-  const login = useCallback((u: string, p: string) => authenticate('/auth/login', u, p), [authenticate]);
+  const login = useCallback((u: string, p: string, code?: string) => authenticate('/auth/login', u, p, code), [authenticate]);
   const setup = useCallback((u: string, p: string) => authenticate('/auth/setup', u, p), [authenticate]);
 
   const selectProfile = useCallback(

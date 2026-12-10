@@ -244,7 +244,8 @@ async fn proxy(st: &JfState, a: &Auth, method: Method, headers: &HeaderMap, f: &
     let Some(router) = &st.stream else {
         // No in-process stream service: send the client to the token'd URL (Range is then the
         // client's to resend, which works for players that follow redirects with headers).
-        return Ok(Redirect::temporary(&st.hooks.stream_url(&f.source, &f.path, &a.token)).into_response());
+        let file_token = st.tokens.issue_file_for(&a.token, &f.source, &f.path, chrono::Utc::now().timestamp());
+        return Ok(Redirect::temporary(&st.hooks.stream_url(&f.source, &f.path, &file_token)).into_response());
     };
     let uri = format!("/stream/{}/{}", utf8_percent_encode(&f.source, SEGMENT), utf8_percent_encode(&f.path, PATH));
     let mut req = Request::builder().method(if method == Method::HEAD { Method::HEAD } else { Method::GET }).uri(uri);

@@ -132,9 +132,9 @@ async fn needs_an_admin() {
     assert_eq!(t.call("GET", "/admin/health/canary", None, None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(t.call("POST", "/admin/health/canary/run", None, None).await.0, StatusCode::UNAUTHORIZED);
     // A viewer is not an admin.
-    let (s, _) = t.as_admin("POST", "/admin/users", Some(json!({"name": "maya", "password": "pw pw pw pw", "admin": false}))).await;
+    let (s, _) = t.as_admin("POST", "/admin/users", Some(json!({"name": "maya", "password": "pw for tests 7", "admin": false}))).await;
     assert!(s.is_success(), "{s}");
-    let (s, v) = t.call("POST", "/auth/login", Some(json!({"username": "maya", "password": "pw pw pw pw"})), None).await;
+    let (s, v) = t.call("POST", "/auth/login", Some(json!({"username": "maya", "password": "pw for tests 7"})), None).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let viewer = v["token"].as_str().unwrap().to_owned();
     assert_eq!(t.call("GET", "/admin/health/canary", None, Some(&viewer)).await.0, StatusCode::FORBIDDEN);

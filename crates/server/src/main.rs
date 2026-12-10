@@ -1559,7 +1559,7 @@ async fn main() -> anyhow::Result<()> {
                 extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote, api_enricher));
                 tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
             }
-            let router = base.merge(extra).layer(axum::middleware::from_fn(api::media_cors));
+            let router = base.merge(extra).layer(axum::middleware::from_fn(api::media_cors)).layer(axum::middleware::from_fn(api::security_headers));
             let listener = tokio::net::TcpListener::bind(&listen).await?;
             tracing::info!("tachyon listening on {listen}");
             // Jellyfin matches paths case-insensitively: lower-case those requests before routing.

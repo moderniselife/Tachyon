@@ -227,7 +227,7 @@ impl ApiState {
 
     fn q(&self) -> queries::Q<'_> {
         let badges = self.badges.lock().expect("badges lock").1.clone();
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None, friends: self.friends.clone(), show_hidden: false }
+        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None, friends: self.friends.clone(), show_hidden: false, tokens: &self.tokens }
     }
 
     /// The badge rules, reloaded from the settings when the copy is over 30 seconds old.

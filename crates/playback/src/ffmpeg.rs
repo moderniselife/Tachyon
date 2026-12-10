@@ -218,7 +218,7 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
     if start > 0.0 {
         push(&["-ss", &format!("{start:.3}")]);
     }
-    push(&["-i", job.input_url]);
+    push(&["-protocol_whitelist", INPUT_PROTOCOLS, "-i", job.input_url]);
 
     if let Some(g) = &vf_graph {
         if d.burn_subtitle.is_some() {
@@ -377,9 +377,13 @@ fn burn_graph(chain: &str, sub: i32, hw: Hwaccel) -> String {
     format!("[0:v:0]{pre}[a];[a][0:{sub}]overlay=eof_action=pass[b];[b]{post}[v]")
 }
 
+/// What an input may be read over: local files and HTTP(S). A playlist or container from a
+/// remote server can't point ffmpeg at anything else (another protocol, a local socket).
+pub const INPUT_PROTOCOLS: &str = "file,http,https,tcp,tls,crypto";
+
 /// `ffmpeg` arguments that extract embedded text subtitles to WebVTT files, one pass.
 pub fn subtitle_args(input_url: &str, outputs: &[(i32, std::path::PathBuf)], format: &str) -> Vec<String> {
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", input_url].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", INPUT_PROTOCOLS, "-i", input_url].iter().map(|s| s.to_string()).collect();
     for (idx, path) in outputs {
         a.extend(["-map".to_string(), format!("0:{idx}"), "-vn".into(), "-an".into(), "-f".into(), format.to_string(), path.to_string_lossy().into_owned()]);
     }
@@ -442,7 +446,7 @@ mod tests {
         let d = decision(VideoPlan::Copy, AudioPlan::Copy);
         let a = run(&FfmpegConfig::software("ffmpeg"), &d, 5);
         assert_eq!(val(&a, "-ss"), "20.000");
-        assert!(has(&a, &["-ss", "20.000", "-i", "http://127.0.0.1:8790/stream/s/a.mkv"]), "-ss goes before -i");
+        assert!(has(&a, &["-ss", "20.000", "-protocol_whitelist", INPUT_PROTOCOLS, "-i", "http://127.0.0.1:8790/stream/s/a.mkv"]), "-ss goes before -i");
         assert_eq!(val(&a, "-segment_start_number"), "5");
         // the next cut is segment 6 at 24 s, 4 s after the seek point
         assert!(val(&a, "-segment_times").starts_with("3.900,7.900"));

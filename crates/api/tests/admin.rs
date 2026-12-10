@@ -203,8 +203,8 @@ async fn admin_routes_are_admin_only() {
     let mut t = t!();
     let admin_tok = t.setup_admin().await;
     t.seed().await;
-    t.post_ok("/admin/users", json!({"name": "kid", "password": "kid password"})).await;
-    let kid = t.login("kid", "kid password").await;
+    t.post_ok("/admin/users", json!({"name": "kid", "password": "blue whale 42"})).await;
+    let kid = t.login("kid", "blue whale 42").await;
 
     let gets = [
         "/admin/dashboard", "/admin/sessions", "/admin/activity/history", "/admin/activity/stats", "/admin/libraries", "/admin/sources", "/admin/sync",
@@ -298,7 +298,7 @@ async fn library_crud() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 
     // Deleting a library keeps its titles and removes it from access lists.
-    t.post_ok("/admin/users", json!({"name": "pal", "password": "pal password", "libraries": [1, id.parse::<i64>().unwrap()]})).await;
+    t.post_ok("/admin/users", json!({"name": "pal", "password": "blue whale 43", "libraries": [1, id.parse::<i64>().unwrap()]})).await;
     let (s, _) = t.call("DELETE", &format!("/admin/libraries/{id}"), None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (s, _) = t.call("DELETE", &format!("/admin/libraries/{id}"), None).await;
@@ -329,18 +329,18 @@ async fn user_crud_and_invites() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "a", "password": "long enough", "libraries": [999]}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "unknown library");
-    let (s, v) = t.call("POST", "/admin/users", Some(json!({"name": "Ann", "password": "ann password", "libraries": [1], "maxRating": "PG-13"}))).await;
+    let (s, v) = t.call("POST", "/admin/users", Some(json!({"name": "Ann", "password": "green otter 7", "libraries": [1], "maxRating": "PG-13"}))).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
     assert_eq!(v["libraries"], json!(["1"]));
     assert_eq!(v["maxRating"], "PG-13");
     assert_eq!(v["admin"], false);
     assert_eq!(v["profiles"][0]["name"], "Ann");
     let ann_id = v["id"].as_str().unwrap().to_owned();
-    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "ann", "password": "ann password"}))).await;
+    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "ann", "password": "green otter 7"}))).await;
     assert_eq!(s, StatusCode::CONFLICT, "names are unique ignoring case");
     let stored: Value = sqlx::query_scalar("SELECT permissions FROM users WHERE name = 'Ann'").fetch_one(t.cat.pool()).await.unwrap();
     assert_eq!(stored, json!({"admin": false, "libraries": [1], "maxRating": "PG-13"}));
-    let ann = t.login("Ann", "ann password").await;
+    let ann = t.login("Ann", "green otter 7").await;
     assert_eq!(t.send("GET", "/auth/me", None, Some(&ann), &[]).await.1["user"]["admin"], false);
 
     // edit access, promote, rename
@@ -368,7 +368,7 @@ async fn user_crud_and_invites() {
     // password reset
     assert_eq!(t.call("POST", &format!("/admin/users/{ann_id}/password"), Some(json!({"password": "short"}))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(t.call("POST", &format!("/admin/users/{ann_id}/password"), Some(json!({"password": "brand new pass"}))).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(t.send("POST", "/auth/login", Some(json!({"username": "Annie", "password": "ann password"})), None, &[]).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(t.send("POST", "/auth/login", Some(json!({"username": "Annie", "password": "green otter 7"})), None, &[]).await.0, StatusCode::UNAUTHORIZED);
     t.login("Annie", "brand new pass").await;
 
     // profiles
@@ -392,7 +392,7 @@ async fn user_crud_and_invites() {
     let (s, inv) = t.call("POST", "/admin/invites", Some(json!({"expiresInHours": 24, "libraries": [2], "note": "for Sam"}))).await;
     assert_eq!(s, StatusCode::CREATED, "{inv}");
     let code = inv["code"].as_str().unwrap().to_owned();
-    assert_eq!(code.len(), 12);
+    assert_eq!(code.len(), 16);
     assert_eq!(inv["status"], "active");
     assert_eq!(inv["libraries"], json!(["2"]));
 
@@ -402,28 +402,28 @@ async fn user_crud_and_invites() {
     assert_eq!(t.send("GET", "/auth/invite/NOPE", None, None, &[]).await.0, StatusCode::NOT_FOUND);
     assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "sam", "password": "short"})), None, &[]).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "root", "password": "long enough"})), None, &[]).await.0, StatusCode::CONFLICT);
-    let (s, v) = t.send("POST", &format!("/auth/invite/{}", code.to_lowercase()), Some(json!({"username": "sam", "password": "sam password"})), None, &[]).await;
+    let (s, v) = t.send("POST", &format!("/auth/invite/{}", code.to_lowercase()), Some(json!({"username": "sam", "password": "red panda 99"})), None, &[]).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["user"]["name"], "sam");
     assert_eq!(v["user"]["admin"], false);
     let sam: Value = sqlx::query_scalar("SELECT permissions FROM users WHERE name = 'sam'").fetch_one(t.cat.pool()).await.unwrap();
     assert_eq!(sam, json!({"admin": false, "libraries": [2]}), "the invite's library access carries over");
     // one use only
-    assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "sam2", "password": "sam password"})), None, &[]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code}"), Some(json!({"username": "sam2", "password": "red panda 99"})), None, &[]).await.0, StatusCode::NOT_FOUND);
     assert_eq!(t.get("/admin/invites").await["invites"][0]["status"], "used");
 
     // expiry
     let (_, inv2) = t.call("POST", "/admin/invites", Some(json!({}))).await;
     let code2 = inv2["code"].as_str().unwrap().to_owned();
     sqlx::query("UPDATE invites SET expires_at = now() - interval '1 minute' WHERE code = $1").bind(&code2).execute(t.cat.pool()).await.unwrap();
-    assert_eq!(t.send("POST", &format!("/auth/invite/{code2}"), Some(json!({"username": "late", "password": "late password"})), None, &[]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code2}"), Some(json!({"username": "late", "password": "red panda 100"})), None, &[]).await.0, StatusCode::NOT_FOUND);
     // switched off in settings
     let (_, inv3) = t.call("POST", "/admin/invites", Some(json!({"maxUses": 5}))).await;
     let code3 = inv3["code"].as_str().unwrap().to_owned();
     t.call("PUT", "/admin/settings", Some(json!({"invites_enabled": false}))).await;
-    assert_eq!(t.send("POST", &format!("/auth/invite/{code3}"), Some(json!({"username": "off", "password": "off password"})), None, &[]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code3}"), Some(json!({"username": "off", "password": "pw ffo 2026"})), None, &[]).await.0, StatusCode::NOT_FOUND);
     t.call("PUT", "/admin/settings", Some(json!({"invites_enabled": true}))).await;
-    assert_eq!(t.send("POST", &format!("/auth/invite/{code3}"), Some(json!({"username": "on", "password": "on password"})), None, &[]).await.0, StatusCode::OK);
+    assert_eq!(t.send("POST", &format!("/auth/invite/{code3}"), Some(json!({"username": "on", "password": "pw no 2026"})), None, &[]).await.0, StatusCode::OK);
     assert_eq!(t.call("DELETE", &format!("/admin/invites/{code3}"), None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(t.call("DELETE", &format!("/admin/invites/{code3}"), None).await.0, StatusCode::NOT_FOUND);
 
@@ -620,8 +620,8 @@ async fn now_playing_and_history() {
     let mut t = t!();
     t.setup_admin().await;
     let (_, _, show, movie) = t.seed().await;
-    t.post_ok("/admin/users", json!({"name": "viewer", "password": "viewer password"})).await;
-    let viewer = t.login("viewer", "viewer password").await;
+    t.post_ok("/admin/users", json!({"name": "viewer", "password": "pw reweiv 2026"})).await;
+    let viewer = t.login("viewer", "pw reweiv 2026").await;
     assert_eq!(t.get("/admin/sessions").await["sessions"].as_array().unwrap().len(), 0);
 
     let hdr = [("x-tachyon-client", "Tachyon Web"), ("x-forwarded-for", "203.0.113.7")];

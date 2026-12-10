@@ -179,9 +179,9 @@ impl T {
 
     /// A signed-in ordinary user: (id, token).
     async fn user(&self, name: &str) -> (String, String) {
-        let v = self.ok_as(&self.token, "POST", "/admin/users", Some(json!({"name": name, "password": "user password"}))).await;
+        let v = self.ok_as(&self.token, "POST", "/admin/users", Some(json!({"name": name, "password": "pw resu 2026"}))).await;
         let id = v["id"].as_str().unwrap().to_owned();
-        let l = self.ok_as("", "POST", "/auth/login", Some(json!({"username": name, "password": "user password"}))).await;
+        let l = self.ok_as("", "POST", "/auth/login", Some(json!({"username": name, "password": "pw resu 2026"}))).await;
         (id, l["token"].as_str().unwrap().to_owned())
     }
 

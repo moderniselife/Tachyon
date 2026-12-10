@@ -84,6 +84,16 @@ pub struct SourceConfig {
     pub requests_per_minute: Option<u32>,
 }
 
+/// A path that stays under a remote source's base URL: no `.` or `..` segments (plain or
+/// percent-encoded) and no control characters.
+pub fn safe_remote_path(path: &str) -> bool {
+    !path.chars().any(char::is_control)
+        && path.trim_start_matches('/').split('/').all(|seg| {
+            let decoded = percent_encoding::percent_decode_str(seg).decode_utf8_lossy();
+            decoded != "." && decoded != ".." && !decoded.contains('/') && !decoded.contains('\\')
+        })
+}
+
 fn default_connections() -> usize {
     16
 }
@@ -263,6 +273,11 @@ impl Source {
     }
 
     async fn send(&self, path: &str, range: String) -> Result<(reqwest::Response, OwnedSemaphorePermit)> {
+        // `..` would climb out of the source's base path on its host (URLs resolve dot segments),
+        // and control characters have no business in a path.
+        if !safe_remote_path(path) {
+            return Err(SourceError::BadPath(path.to_string()));
+        }
         let n = self.upstream.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         tracing::debug!(source = %self.cfg.name, path, %range, n, "upstream range request");
         if let Some(link) = self.cached_link(path) {
@@ -729,6 +744,16 @@ mod tests {
         assert_eq!(&tail[..], &data[2_999_990..]);
         assert!(matches!(s.size("shows/missing.mkv").await, Err(SourceError::NotFound(_))));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn remote_paths_cannot_climb_out_of_the_base() {
+        assert!(safe_remote_path("tvs/Show/S01E01.mkv"));
+        assert!(safe_remote_path("/movies/A (2020)/a.mkv"));
+        assert!(safe_remote_path("movies/Mr. Robot/x..y.mkv"));
+        for bad in ["../etc/passwd", "tvs/../../admin", "a/./b", "%2e%2e/x", "a/%2E%2E/b", "a%2Fb", "x\u{0}y", "a\r\nb", "a/..%2f..%2fb"] {
+            assert!(!safe_remote_path(bad), "{bad}");
+        }
     }
 
     #[test]

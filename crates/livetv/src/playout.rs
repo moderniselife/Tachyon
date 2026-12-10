@@ -226,7 +226,7 @@ pub fn programme_args(cfg: &FfmpegConfig, j: &ProgrammeJob) -> Vec<String> {
     if j.seek_ms > 0 {
         a.extend(["-ss".into(), format!("{:.3}", j.seek_ms as f64 / 1000.0)]);
     }
-    a.extend(["-fflags".into(), "+genpts+discardcorrupt".into(), "-analyzeduration".into(), "3000000".into(), "-probesize".into(), "8000000".into(), "-i".into(), j.input.into()]);
+    a.extend(["-fflags".into(), "+genpts+discardcorrupt".into(), "-analyzeduration".into(), "3000000".into(), "-probesize".into(), "8000000".into(), "-protocol_whitelist".into(), "file,http,https,tcp,tls,crypto".into(), "-i".into(), j.input.into()]);
     if !j.probe.has_audio {
         a.extend(["-f".into(), "lavfi".into(), "-i".into(), "anullsrc=r=48000:cl=stereo".into()]);
     }

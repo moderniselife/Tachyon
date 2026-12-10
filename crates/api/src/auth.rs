@@ -98,6 +98,36 @@ impl Tokens {
         format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
     }
 
+    /// A token for one file's `/stream` URL, handed to the holder of `caller` (user -2: no account
+    /// has it). It opens that file and nothing else, until the caller's session ends or is signed
+    /// out; so a direct-play link can't be turned into a way to read the rest of the sources.
+    pub fn issue_file_for(&self, caller: &str, source: &str, path: &str, now: i64) -> String {
+        let (expires, sid) = self.verify(caller, now).map(|c| (c.expires, c.sid.unwrap_or_default())).unwrap_or((now + 3600, String::new()));
+        let body = format!("-2.-1.{expires}.{}~{sid}", file_scope(source, path));
+        let sig = URL_SAFE_NO_PAD.encode(self.sign(&body));
+        format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
+    }
+
+    /// Whether `token` opens `/stream/{source}/{path}`: a worker's stream token (any file), or a
+    /// file token for exactly this file whose session is still live. Account tokens don't.
+    pub async fn opens_file(&self, token: &str, source: &str, path: &str, now: i64) -> bool {
+        let Some(c) = self.verify(token, now) else { return false };
+        match c.user {
+            -1 => true,
+            -2 => {
+                let Some((scope, sid)) = c.sid.as_deref().and_then(|s| s.split_once('~')) else { return false };
+                if scope != file_scope(source, path) {
+                    return false;
+                }
+                match (&self.sessions, sid) {
+                    (_, "") | (None, _) => true,
+                    (Some(store), sid) => store.live_user(sid).await.is_some(),
+                }
+            }
+            _ => false,
+        }
+    }
+
     pub fn verify(&self, token: &str, now: i64) -> Option<Claims> {
         let (body64, sig64) = token.split_once('.')?;
         let body = String::from_utf8(URL_SAFE_NO_PAD.decode(body64).ok()?).ok()?;
@@ -133,9 +163,35 @@ impl Tokens {
     }
 }
 
+/// What a file token is bound to: a hash of the file's source and path.
+pub fn file_scope(source: &str, path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(source.as_bytes());
+    h.update([0]);
+    h.update(path.trim_start_matches('/').as_bytes());
+    h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn file_tokens_open_one_file_only() {
+        let t = Tokens::new(b"k".to_vec(), 3600);
+        let user = t.issue_session(7, 9, "sid1", 5000);
+        let f = t.issue_file_for(&user, "webdav", "Films/A (2020)/a.mkv", 1000);
+        assert!(t.opens_file(&f, "webdav", "Films/A (2020)/a.mkv", 1000).await);
+        assert!(t.opens_file(&f, "webdav", "/Films/A (2020)/a.mkv", 1000).await);
+        assert!(!t.opens_file(&f, "webdav", "Films/B/b.mkv", 1000).await, "another file");
+        assert!(!t.opens_file(&f, "local", "Films/A (2020)/a.mkv", 1000).await, "another source");
+        assert!(!t.opens_file(&f, "webdav", "Films/A (2020)/a.mkv", 5000).await, "ends with the session");
+        assert!(!t.opens_file(&user, "webdav", "Films/A (2020)/a.mkv", 1000).await, "an account token is not a file token");
+        assert!(t.opens_file(&t.issue_stream(1000, 60), "webdav", "x.mkv", 1000).await, "workers read any file");
+        let c = t.verify(&f, 1000).unwrap();
+        assert!(c.user < 0, "file tokens belong to no account, so the API refuses them");
+    }
 
     #[test]
     fn password_round_trip() {

@@ -16,6 +16,9 @@ export default function Login() {
   const [password, setPassword] = useState(MOCK ? 'demo' : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Two-factor accounts: after the password, the code from the authenticator (or a recovery code).
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState('');
   usePageTitle(needsSetup ? 'Set up' : 'Sign in');
 
   // First run: the server has no admin yet.
@@ -32,14 +35,22 @@ export default function Login() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (needsSetup && password.length < 8) return setError('Choose a password of at least 8 characters.');
+    if (needsSetup && password.length < 10) return setError('Choose a password of at least 10 characters.');
     if (needsSetup && password !== confirm) return setError('The passwords do not match.');
     setBusy(true);
     try {
-      const res = needsSetup ? await setup(username.trim(), password) : await login(username.trim(), password);
+      const res = needsSetup ? await setup(username.trim(), password) : await login(username.trim(), password, needsCode ? code.trim() : undefined);
       navigate(res.profiles.length > 1 ? '/profiles' : '/', { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? 'That username or password is not right.' : err instanceof Error ? err.message : 'Could not sign in.');
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        if (needsCode && code) setError('That code is not right. Codes change every 30 seconds; try the current one.');
+        setNeedsCode(true);
+        setCode('');
+      } else if (err instanceof ApiError && err.status === 429) {
+        setError('Too many attempts. Wait a few minutes and try again.');
+      } else {
+        setError(err instanceof ApiError && err.status === 401 ? 'That username or password is not right.' : err instanceof Error ? err.message : 'Could not sign in.');
+      }
     } finally {
       setBusy(false);
     }
@@ -54,12 +65,19 @@ export default function Login() {
         <form onSubmit={submit} className="auth-form">
           <label>
             <span>Username</span>
-            <input className="field" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" required autoFocus />
+            <input className="field" value={username} onChange={(e) => { setUsername(e.target.value); setNeedsCode(false); }} autoComplete="username" autoCapitalize="none" required autoFocus />
           </label>
           <label>
             <span>Password</span>
-            <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={needsSetup ? 'new-password' : 'current-password'} minLength={needsSetup ? 8 : undefined} required />
+            <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={needsSetup ? 'new-password' : 'current-password'} minLength={needsSetup ? 10 : undefined} required />
           </label>
+          {needsCode && (
+            <label>
+              <span>Code from your authenticator app</span>
+              <input className="field" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" inputMode="text" autoCapitalize="none" spellCheck={false} placeholder="123456" required autoFocus />
+              <small className="auth-hint">Lost your phone? Enter one of your recovery codes instead.</small>
+            </label>
+          )}
           {needsSetup && (
             <label>
               <span>Confirm password</span>

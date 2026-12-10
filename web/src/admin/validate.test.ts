@@ -18,6 +18,8 @@ describe('validation', () => {
     expect(validateUsername('')).toBeTruthy();
     expect(validateUsername('joe')).toBeNull();
     expect(validatePassword('short')).toBeTruthy();
+    expect(validatePassword('nine-char')).toBeTruthy();
+    expect(validatePassword('ten-chars!')).toBeNull();
     expect(validatePassword('long enough')).toBeNull();
   });
   it('validates numbers and URLs', () => {

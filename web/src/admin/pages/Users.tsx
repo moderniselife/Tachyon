@@ -11,6 +11,7 @@ import { validatePassword, validateProfileName, validateUsername } from '../vali
 import { useToast } from '../toast';
 import { Async, Card, Check, DataTable, Empty, Field, Fieldset, Modal, PageHeader, Pill, Toggle, useConfirm, useCopy, type Column } from '../ui';
 import type { AdminLibrary, AdminUser, Invite } from '../types';
+import { SecurityLog, UserSessions } from '../AccountSecurityAdmin';
 import { defaultRequestPerms, parseQuota, RequestPerms, type UserRequestPerms } from '../RequestPerms';
 
 type Lib = Pick<AdminLibrary, 'id' | 'name'>;
@@ -146,6 +147,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
           <button type="button" className="btn focusable" disabled={!password || reset.isPending} onClick={changePassword}>Set password</button>
         </div>
       </section>
+      <UserSessions userId={user.id} />
       <section className="ad-subsection" aria-labelledby="pr-h">
         <h3 id="pr-h">Profiles</h3>
         <ul className="ad-profile-list">
@@ -292,6 +294,7 @@ export default function Users() {
       <Card title="Invites" pad={false}>
         <Async q={invites}>{(rows) => <DataTable columns={inviteCols} rows={rows} rowKey={(i) => i.code} caption="Invites" empty={<Empty action={<button type="button" className="btn focusable" onClick={() => setInviting(true)}>Create invite</button>}>No invites. Make one to let a friend sign up without you creating their account.</Empty>} />}</Async>
       </Card>
+      <SecurityLog />
       {creating && <CreateUser libraries={libraries} onClose={() => setCreating(false)} />}
       {inviting && <CreateInvite libraries={libraries} onClose={() => setInviting(false)} />}
       {editUser && <EditUser key={editUser.id} user={editUser} libraries={libraries} me={editUser.id === me} onClose={() => setEditing(null)} />}

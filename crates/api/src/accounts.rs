@@ -316,7 +316,7 @@ pub async fn log_event(pool: &PgPool, user: Option<i64>, username: Option<&str>,
         .bind(username.map(|u| u.chars().take(64).collect::<String>()))
         .bind(event)
         .bind(ci.and_then(|c| c.ip.clone()))
-        .bind(ci.map(|c| c.client.clone()))
+        .bind(ci.map(|c| c.client.chars().take(120).collect::<String>()))
         .bind(detail)
         .execute(pool)
         .await;
@@ -528,7 +528,7 @@ async fn sign_out_user(State(st): State<ApiState>, a: AdminAuthed, ci: ClientInf
 
 async fn security_log(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
     let rows: Vec<EventRow> =
-        sqlx::query_as("SELECT at, user_id, username, event, ip, client, detail FROM auth_events ORDER BY at DESC LIMIT 500").fetch_all(st.catalog.pool()).await?;
+        sqlx::query_as("SELECT e.at, e.user_id, COALESCE(e.username, u.name), e.event, e.ip, e.client, e.detail FROM auth_events e LEFT JOIN users u ON u.id = e.user_id ORDER BY e.at DESC LIMIT 500").fetch_all(st.catalog.pool()).await?;
     Ok(Json(json!({
         "items": rows.into_iter().map(|(at, user, name, event, ip, client, detail)| json!({ "at": at, "userId": user.map(|u| u.to_string()), "username": name, "event": event, "ip": ip, "client": client, "detail": detail })).collect::<Vec<_>>()
     })))

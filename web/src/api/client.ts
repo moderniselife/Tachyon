@@ -97,7 +97,7 @@ export const api = {
   post: <T = void>(path: string, body?: unknown, opts?: { keepalive?: boolean }) => request<T>('POST', path, { body: body ?? {}, keepalive: opts?.keepalive }),
   put: <T = void>(path: string, body: unknown) => request<T>('PUT', path, { body }),
   patch: <T = void>(path: string, body: unknown) => request<T>('PATCH', path, { body }),
-  del: <T = void>(path: string) => request<T>('DELETE', path),
+  del: <T = void>(path: string, body?: unknown) => request<T>('DELETE', path, body === undefined ? {} : { body }),
   /** A multipart upload (the browser sets the boundary, so no content type here). */
   upload: async <T = void>(path: string, form: FormData) => {
     const res = await fetch(buildUrl(path), { method: 'POST', headers: headers({ 'X-Tachyon-Client': 'Tachyon Web' }), body: form });

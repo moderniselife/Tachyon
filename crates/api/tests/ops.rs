@@ -205,7 +205,7 @@ async fn wizard_flow_account_source_library_key() {
     assert_eq!(t.get("/auth/setup").await["needed"], true);
     t.setup_admin().await;
     assert_eq!(t.get("/auth/setup").await["needed"], false);
-    let (s, _) = t.call("POST", "/auth/setup", Some(json!({"username": "again", "password": "another password"}))).await;
+    let (s, _) = t.call("POST", "/auth/setup", Some(json!({"username": "again", "password": "pw rehtona 2026"}))).await;
     assert_eq!(s, StatusCode::CONFLICT, "setup works once");
 
     let st = t.get("/admin/setup").await;
@@ -282,9 +282,9 @@ async fn wizard_flow_account_source_library_key() {
 async fn setup_routes_are_admin_only_and_restart_needs_a_supervisor() {
     let mut t = t!();
     let admin = t.setup_admin().await;
-    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "kid", "password": "kid password"}))).await;
+    let (s, _) = t.call("POST", "/admin/users", Some(json!({"name": "kid", "password": "pw dik 2026"}))).await;
     assert_eq!(s, StatusCode::CREATED);
-    let (_, _, v) = t.send("POST", "/auth/login", Some(json!({"username": "kid", "password": "kid password"})), None, "127.0.0.1", &[]).await;
+    let (_, _, v) = t.send("POST", "/auth/login", Some(json!({"username": "kid", "password": "pw dik 2026"})), None, "127.0.0.1", &[]).await;
     let kid = v["token"].as_str().unwrap().to_owned();
     let routes = [
         ("GET", "/admin/setup"), ("POST", "/admin/setup/tmdb"), ("POST", "/admin/restart"), ("POST", "/admin/sources/test"), ("POST", "/admin/sources"),
@@ -316,7 +316,7 @@ async fn login_is_rate_limited_per_address_and_user() {
     let (s, _, _) = login_as(&t, "root", "correct horse", "203.0.113.9", &[]).await;
     assert_eq!(s, StatusCode::OK);
     for i in 0..5 {
-        let (s, _, v) = login_as(&t, "root", "wrong password", "203.0.113.9", &[]).await;
+        let (s, _, v) = login_as(&t, "root", "pw gnorw 2026", "203.0.113.9", &[]).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED, "attempt {i}: {v}");
     }
     // locked out: even the right password is refused, with a Retry-After

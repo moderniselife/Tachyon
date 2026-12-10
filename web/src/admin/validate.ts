@@ -28,7 +28,7 @@ export function validateUsername(name: string): string | null {
 }
 
 export function validatePassword(password: string): string | null {
-  if (password.length < 8) return 'Use at least 8 characters.';
+  if (password.length < 10) return 'Use at least 10 characters.';
   return null;
 }
 

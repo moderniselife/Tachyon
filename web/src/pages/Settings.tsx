@@ -14,6 +14,9 @@ const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
 ];
 
 import { NotificationPrefs } from '../components/NotificationPrefs';
+import { AccountSecurity } from '../components/AccountSecurity';
+
+const MOCK = import.meta.env.VITE_MOCK === '1';
 
 export default function Settings() {
   const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume } = useSettings();
@@ -98,6 +101,13 @@ export default function Settings() {
           <button type="button" className="btn focusable" onClick={logout}>Sign out</button>
         </div>
       </section>
+
+      {!MOCK && (
+        <section className="set-section" aria-labelledby="set-security">
+          <h2 id="set-security">Sign-in and security</h2>
+          <AccountSecurity />
+        </section>
+      )}
     </div>
   );
 }

@@ -318,3 +318,16 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .ways-meta { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ways-badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .ways-badge.is-local { color: var(--text, inherit); border-color: currentColor; }
+.auth-hint { color: var(--muted); font-size: 12px; font-weight: 400; }
+.acct-block { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+.acct-block h3 { font-size: 16px; font-weight: 600; }
+.acct-form { display: flex; flex-direction: column; gap: 12px; max-width: 420px; }
+.acct-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.acct-sessions li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.acct-sessions li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-sessions strong { font-weight: 600; overflow-wrap: anywhere; }
+.acct-here { margin-left: 8px; font-size: 12px; color: var(--accent); font-weight: 600; }
+.acct-qr { width: 200px; height: 200px; border-radius: 10px; }
+.acct-key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; letter-spacing: 0.5px; overflow-wrap: anywhere; }
+.acct-codes { list-style: none; margin: 0; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; border: 1px solid var(--line); border-radius: 12px; }
+.acct-codes code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }

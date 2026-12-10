@@ -208,15 +208,27 @@ pub async fn stream_auth(State(tokens): State<Tokens>, ConnectInfo(peer): Connec
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "));
-    let ok = match from_query.or(from_header) {
-        Some(t) => tokens.verify_live(t, chrono_now()).await.is_some(),
-        None => false,
+    // Only `/stream` is open to other machines, and only with a token for the file asked for (or a
+    // worker's stream token): an account's own token would read every file of every source,
+    // whatever libraries it may see. `/index` and `/stats` are for this machine.
+    let file = stream_target(req.uri().path());
+    let ok = match (from_query.or(from_header), file) {
+        (Some(t), Some((source, path))) => tokens.opens_file(t, &source, &path, chrono_now()).await,
+        _ => false,
     };
     if ok {
         next.run(req).await
     } else {
         (StatusCode::UNAUTHORIZED, "token required").into_response()
     }
+}
+
+/// `(source, path)` of a `/stream/{source}/{path}` request, decoded as the handler sees them.
+fn stream_target(uri_path: &str) -> Option<(String, String)> {
+    let rest = uri_path.strip_prefix("/stream/")?;
+    let (source, path) = rest.split_once('/')?;
+    let dec = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8().ok().map(|c| c.into_owned());
+    Some((dec(source)?, dec(path)?))
 }
 
 fn chrono_now() -> i64 {
@@ -331,6 +343,28 @@ fn is_web_page(req: &Request) -> bool {
     html && matches!(first, "playlists" | "collections") && rest <= 1
 }
 
+/// What the web app may load, for its HTML pages: its own files, artwork from anywhere (TMDB,
+/// guide images), the Chromecast sender from gstatic, YouTube trailers in a frame, and nothing
+/// else. Scripts injected through a title's metadata would have nowhere to come from.
+const CSP: &str = "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https://www.gstatic.com; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// Headers on every answer: no type sniffing, only the origin (never a path with a token in it)
+/// sent as a referrer to other sites,
+/// no framing of the app by other sites, and the content policy on HTML.
+pub async fn security_headers(req: Request, next: Next) -> Response {
+    use axum::http::header::{HeaderValue, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
+    let mut res = next.run(req).await;
+    let html = res.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let h = res.headers_mut();
+    h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    if html {
+        h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        h.insert(axum::http::header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    }
+    res
+}
+
 /// Media paths that cast receivers (Chromecast) and other origins load directly: HLS playlists
 /// and segments, subtitles and streams. Their credential is in the URL (a session id or token),
 /// so allowing any origin to read them exposes nothing a URL holder couldn't already fetch.
@@ -402,5 +436,32 @@ mod cors_tests {
         assert_eq!(get_.headers()["access-control-allow-origin"], "*");
         let other = app.oneshot(axum::http::Request::builder().uri("/api/v1/home").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert!(other.headers().get("access-control-allow-origin").is_none());
+    }
+
+    #[test]
+    fn stream_targets_decode_like_the_handler() {
+        assert_eq!(stream_target("/stream/webdav/Films/A%20(2020)/a.mkv"), Some(("webdav".into(), "Films/A (2020)/a.mkv".into())));
+        assert_eq!(stream_target("/stream/web%64av/x.mkv"), Some(("webdav".into(), "x.mkv".into())));
+        assert_eq!(stream_target("/index/webdav/x.mkv"), None, "only /stream takes file tokens");
+        assert_eq!(stream_target("/stats"), None);
+    }
+
+    #[tokio::test]
+    async fn security_headers_on_pages_and_api() {
+        let app = axum::Router::new()
+            .route("/", get(|| async { axum::response::Html("<!doctype html>") }))
+            .route("/api/v1/home", get(|| async { axum::Json(serde_json::json!({})) }))
+            .layer(axum::middleware::from_fn(security_headers));
+        let get_ = |p: &'static str| app.clone().oneshot(axum::http::Request::builder().uri(p).body(axum::body::Body::empty()).unwrap());
+        let page = get_("/").await.unwrap();
+        let h = page.headers();
+        assert_eq!(h["x-frame-options"], "DENY");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert!(csp.contains("frame-ancestors 'none'") && csp.contains("object-src 'none'") && !csp.contains("unsafe-eval"));
+        assert!(!csp.split(';').any(|d| d.trim().starts_with("script-src") && d.contains("unsafe-inline")), "no inline scripts");
+        let api = get_("/api/v1/home").await.unwrap();
+        assert_eq!(api.headers()["x-content-type-options"], "nosniff");
+        assert!(api.headers().get("content-security-policy").is_none());
     }
 }

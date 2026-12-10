@@ -23,7 +23,16 @@ struct RootView: View {
         .task { await app.bootstrap() }
         .task(id: app.phase) {
             app.syncTopShelf()
-            if app.phase == .ready { await app.loadServerFeatures() }
+            if app.phase == .ready {
+                await app.loadServerFeatures()
+                await app.loadTaste()
+            }
+        }
+        .fullScreenCover(isPresented: $bindable.showTaste) {
+            TasteView(editing: app.tasteEditing)
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
         }
         .fullScreenCover(item: $bindable.playing, onDismiss: { app.refreshToken += 1; app.syncTopShelf() }) { target in
             PlayerScreen(titleId: target.titleId, queue: target.queue, fileId: target.fileId)

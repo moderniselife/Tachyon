@@ -43,10 +43,7 @@ struct SearchView: View {
                 if let error {
                     ErrorBanner(message: error)
                 } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text("Search your whole library by title.")
-                        .bodyText(Metrics.pick(15, tv: 24))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, Metrics.gutter)
+                    DiscoverView()
                 } else if results.isEmpty && !searching {
                     VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 20)) {
                         Text("No results for \u{201C}\(query)\u{201D}.")

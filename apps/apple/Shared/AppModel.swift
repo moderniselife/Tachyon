@@ -69,6 +69,14 @@ final class AppModel {
     let audiobook = AudiobookController()
     /// Bumped when playback ends so screens refresh their progress.
     var refreshToken = 0
+    /// This profile's taste: the onboarding shows while the server says it hasn't been asked.
+    var taste: Taste?
+    var showTaste = false
+    var tasteEditing = false
+    /// A section to switch to (Open Discover after the onboarding).
+    var requestedSection: AppSection?
+    /// Bumped when taste changes, so Discover reloads.
+    var tasteToken = 0
     /// A top shelf link waiting for the main screen (Apple TV): opened once the person is signed in.
     var pendingLink: TopShelfLink?
     /// The art behind every page (the ambient backdrop): what was last played or opened, kept
@@ -92,6 +100,31 @@ final class AppModel {
     }
 
     /// Pages call this with the art of what the viewer is looking at; art without an image is ignored.
+    /// Asks once per profile, on whichever device opens first: the server keeps the answer.
+    func loadTaste() async {
+        guard let client, phase == .ready else { return }
+        guard let t = try? await client.taste() else { return }
+        taste = t
+        if t.needsOnboarding && !showTaste {
+            tasteEditing = false
+            showTaste = true
+        }
+    }
+
+    func editTaste() {
+        tasteEditing = true
+        showTaste = true
+    }
+
+    func tasteChanged() {
+        tasteToken += 1
+        Task { taste = try? await client?.taste() }
+    }
+
+    func openDiscover() {
+        requestedSection = .search
+    }
+
     func setAmbient(_ art: Art?) {
         guard let art, art.backdrop ?? art.thumb ?? art.poster != nil, art != ambient else { return }
         ambient = art

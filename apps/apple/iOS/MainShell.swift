@@ -32,6 +32,11 @@ struct MainShell: View {
         .task(id: app.phase) {
             if app.phase == .ready, !app.offlineOnly { await offline.resume() }
         }
+        .onChange(of: app.requestedSection) { _, s in
+            guard let s else { return }
+            selection = s
+            app.requestedSection = nil
+        }
         .fullScreenCover(item: $bindable.offlinePlaying) { item in
             OfflinePlayerScreen(item: item)
                 .environment(app)

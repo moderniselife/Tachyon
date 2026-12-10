@@ -37,6 +37,12 @@ struct MainShell: View {
         .environment(\.tvBarHeight, barHeight)
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
+        .onChange(of: app.requestedSection) { _, s in
+            guard let s else { return }
+            path = NavigationPath()
+            selection = s
+            app.requestedSection = nil
+        }
     }
 
     /// A top shelf item: its title page, or straight into playback.

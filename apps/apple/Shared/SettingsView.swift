@@ -60,6 +60,15 @@ struct SettingsView: View {
                 group("Downloads") { DownloadSettingsRows() }
                 #endif
 
+                group("Your taste") {
+                    Text("The genres, shows and movies \(app.profile?.name ?? "this profile") loves. Discover on the Search page is built from them, on every device.")
+                        .bodyText(Metrics.pick(13, tv: 22))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Change your picks") { app.editTaste() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+
                 group("Profile") {
                     row("Watching as", value: app.profile?.name ?? "")
                     if app.profiles.count > 1 {

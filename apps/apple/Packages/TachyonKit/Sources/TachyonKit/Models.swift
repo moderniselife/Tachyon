@@ -149,6 +149,10 @@ public struct EpisodeCard: Card, Decodable, Hashable, Identifiable, Sendable {
     public let watched: Bool
     public let ready: Bool
     public let overview: String?
+    /// TMDB's audience score for the episode, out of 10.
+    public let rating: Double?
+    /// Directors, writers and guest stars, from TMDB.
+    public let credits: EpisodeCredits?
 }
 
 /// A row item or play-session title: an `EpisodeCard` when it carries `showId`, else a `TitleCard`.
@@ -257,12 +261,14 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let favorite: Bool
     public let userRating: Int?
     public let rating: Double?
+    /// TMDB, IMDb, Rotten Tomatoes and Metacritic, as far as the server has them.
+    public let ratings: ExternalRatings?
     /// Every available copy of a movie or episode, best first; empty when the server has no version list.
     public let versions: [Version]
 
     private enum Keys: String, CodingKey {
         case overview, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
-        case inWatchlist, favorite, userRating, rating, versions
+        case inWatchlist, favorite, userRating, rating, ratings, versions
     }
 
     public init(from decoder: Decoder) throws {
@@ -283,6 +289,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         userRating = try c.decodeIfPresent(Int.self, forKey: .userRating)
         rating = try c.decodeIfPresent(Double.self, forKey: .rating)
+        ratings = (try? c.decodeIfPresent(ExternalRatings.self, forKey: .ratings)) ?? nil
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
     }
 

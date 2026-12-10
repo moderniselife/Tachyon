@@ -17,9 +17,16 @@ final class TitleModel {
     var notice: String?
     /// The version picked on the title page; nil plays the server's default.
     var pickedFile: String?
+    /// This profile's hearts and 1-10 ratings, for the episode rows.
+    var loved: Set<String> = []
+    var ratings: [String: Int] = [:]
 
     func load(id: String, app: AppModel) async {
         guard let client = app.client else { return }
+        if let m = try? await client.marks() {
+            loved = Set(m.favorites)
+            ratings = m.ratings
+        }
         do {
             let d = try await client.title(id: id)
             if Task.isCancelled { return }
@@ -90,6 +97,34 @@ final class TitleModel {
         } catch {
             favoriteOverride = !target
             self.error = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    /// The heart on an episode.
+    func toggleLove(_ id: String, app: AppModel) async {
+        guard let client = app.client else { return }
+        let on = !loved.contains(id)
+        if on { loved.insert(id) } else { loved.remove(id) }
+        do {
+            try await client.setFavorite(id: id, on: on)
+            app.tasteChanged()
+        } catch {
+            if on { loved.remove(id) } else { loved.insert(id) }
+            app.handle(error)
+        }
+    }
+
+    /// 1-5 stars (stored as 1-10), or nil to clear.
+    func rate(_ id: String, stars: Int?, app: AppModel) async {
+        guard let client = app.client else { return }
+        let before = ratings[id]
+        ratings[id] = stars.map { $0 * 2 }
+        do {
+            try await client.setRating(id: id, rating: stars.map { $0 * 2 })
+            app.tasteChanged()
+        } catch {
+            ratings[id] = before
             app.handle(error)
         }
     }
@@ -218,6 +253,18 @@ struct TitleView: View {
         return line
     }
 
+    /// TMDB, Rotten Tomatoes, IMDb and Metacritic, as far as the server has them.
+    @ViewBuilder
+    private func ratingsLine(_ d: TitleDetail, size: CGFloat) -> some View {
+        if let r = d.ratings, !r.line.isEmpty {
+            Label(r.line, systemImage: "star.fill")
+                .labelStyle(.titleAndIcon)
+                .bodyText(size, weight: 600, style: .footnote)
+                .foregroundStyle(Palette.soft)
+                .accessibilityLabel("Ratings: \(r.line)")
+        }
+    }
+
     private func buttons(_ d: TitleDetail) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             buttonRow(d).padding(.vertical, 8).padding(.horizontal, 8)
@@ -259,7 +306,7 @@ struct TitleView: View {
                 Image(systemName: fav ? "heart.fill" : "heart")
             }
             .buttonStyle(IconButtonStyle())
-            .accessibilityLabel(fav ? "Remove from favourites" : "Favourite")
+            .accessibilityLabel(fav ? "Loved. Remove the heart" : "Love this")
 
             #if os(iOS)
             if d.kind == .movie || d.kind == .episode {
@@ -391,7 +438,14 @@ struct TitleView: View {
                 } else {
                     LazyVStack(spacing: Metrics.pick(6, tv: 12)) {
                         ForEach(model.episodes) { ep in
-                            EpisodeRow(episode: ep, isNext: ep.id == d.next?.id)
+                            EpisodeRow(
+                                episode: ep,
+                                isNext: ep.id == d.next?.id,
+                                loved: model.loved.contains(ep.id),
+                                stars: ((model.ratings[ep.id] ?? 0) + 1) / 2,
+                                onLove: { Task { await model.toggleLove(ep.id, app: app) } },
+                                onRate: { stars in Task { await model.rate(ep.id, stars: stars, app: app) } }
+                            )
                         }
                     }
                 }
@@ -409,6 +463,7 @@ struct TitleView: View {
                     .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
                 tagRow(d).frame(width: 300)
                 Text(factsLine(d)).bodyText(18).foregroundStyle(Palette.muted)
+                ratingsLine(d, size: 18)
                 if let n = d.episodeCount {
                     Text(n == 1 ? "1 episode" : "\(n) episodes")
                         .bodyText(18).foregroundStyle(Palette.muted)
@@ -478,6 +533,7 @@ struct TitleView: View {
                         Text(n == 1 ? "1 episode" : "\(n) episodes")
                             .bodyText(13, style: .footnote).foregroundStyle(Palette.ink2)
                     }
+                    ratingsLine(d, size: 13)
                     tagRow(d)
                     buttons(d)
                     if let o = d.overview {
@@ -540,6 +596,7 @@ struct TitleView: View {
                                 }
                             }
                         }
+                        ratingsLine(d, size: 13)
                         tagRow(d)
                         buttons(d)
                         if let o = d.overview {
@@ -565,6 +622,51 @@ struct EpisodeRow: View {
     @Environment(AppModel.self) private var app
     let episode: EpisodeCard
     let isNext: Bool
+    var loved = false
+    /// The profile's 1-5 stars; 0 = not rated.
+    var stars = 0
+    var onLove: (() -> Void)?
+    var onRate: ((Int?) -> Void)?
+
+    /// "S01 E04 · 52m · ★ 8.4" (TMDB's score).
+    private var codeLine: String {
+        var line = Format.episodeLine(code: episode.code, durationMs: episode.durationMs)
+        if let r = episode.rating { line += String(format: " \u{00B7} \u{2605} %.1f", r) }
+        return line
+    }
+
+    @ViewBuilder
+    private var marks: some View {
+        if loved || stars > 0 {
+            HStack(spacing: 4) {
+                if loved { Image(systemName: "heart.fill") }
+                if stars > 0 { Text(String(repeating: "\u{2605}", count: stars)) }
+            }
+            .bodyText(Metrics.pick(11, tv: 16), weight: 600, style: .caption1)
+            .foregroundStyle(app.accentColor)
+            .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var rateMenu: some View {
+        Button { onLove?() } label: {
+            Label(loved ? "Remove the heart" : "Love this episode", systemImage: loved ? "heart.slash" : "heart")
+        }
+        Menu {
+            ForEach([5, 4, 3, 2, 1], id: \.self) { n in
+                let text = String(repeating: "\u{2605}", count: n) + String(repeating: "\u{2606}", count: 5 - n)
+                Button { onRate?(n) } label: {
+                    if stars == n { Label(text, systemImage: "checkmark") } else { Text(text) }
+                }
+            }
+            if stars > 0 {
+                Button(role: .destructive) { onRate?(nil) } label: { Label("Clear rating", systemImage: "xmark") }
+            }
+        } label: {
+            Label(stars > 0 ? "Your rating: \(stars) of 5" : "Rate this episode", systemImage: "star")
+        }
+    }
 
     private var state: (text: String, accent: Bool) {
         if episode.watched { return ("Watched", false) }
@@ -584,9 +686,12 @@ struct EpisodeRow: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Radius.poster - 4, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(Format.episodeLine(code: episode.code, durationMs: episode.durationMs))
-                        .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
-                        .foregroundStyle(Palette.muted)
+                    HStack(spacing: 8) {
+                        Text(codeLine)
+                            .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                            .foregroundStyle(Palette.muted)
+                        marks
+                    }
                     Text(episode.title)
                         .bodyText(Metrics.pick(16, tv: 24), weight: 600, style: .headline)
                         .foregroundStyle(Palette.text)
@@ -597,6 +702,12 @@ struct EpisodeRow: View {
                             .foregroundStyle(Palette.muted)
                             .lineLimit(Metrics.isTV ? 1 : 2)
                     }
+                    if let c = episode.credits, !c.line.isEmpty, Metrics.isTV || Metrics.isPad {
+                        Text(c.line)
+                            .bodyText(Metrics.pick(11, tv: 16), style: .caption2)
+                            .foregroundStyle(Palette.ink3)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
                 if !state.text.isEmpty {
@@ -605,8 +716,8 @@ struct EpisodeRow: View {
                         .foregroundStyle(state.accent ? app.accentColor : Palette.muted)
                 }
                 #if os(iOS)
-                // Room for the download button drawn over the row's trailing edge.
-                Color.clear.frame(width: 36, height: 1)
+                // Room for the heart and download buttons drawn over the row's trailing edge.
+                Color.clear.frame(width: onLove != nil ? 72 : 36, height: 1)
                 #endif
             }
             .padding(Metrics.pick(6, tv: 14))
@@ -615,14 +726,28 @@ struct EpisodeRow: View {
         .buttonStyle(FocusRingStyle(radius: Radius.landscape))
         .disabled(!episode.playable)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(episode.code), \(episode.title). \(state.text)")
+        .accessibilityLabel("\(episode.code), \(episode.title). \(state.text)" + (loved ? ". Loved" : "") + (stars > 0 ? ". You rated it \(stars) of 5" : ""))
         .accessibilityHint("Plays this episode")
+        // Love and rate: a long press on the phone, iPad and Apple TV remote.
+        .contextMenu { if onLove != nil { rateMenu } }
         #if os(iOS)
         .overlay(alignment: .trailing) {
-            if episode.playable {
-                DownloadButton(titleId: episode.id, durationMs: episode.durationMs, compact: true)
-                    .padding(.trailing, 4)
+            HStack(spacing: 0) {
+                if onLove != nil {
+                    Button { onLove?() } label: {
+                        Image(systemName: loved ? "heart.fill" : "heart")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(loved ? app.accentColor : Palette.muted)
+                            .frame(width: 36, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(loved ? "Loved \(episode.code). Remove the heart" : "Love \(episode.code)")
+                }
+                if episode.playable {
+                    DownloadButton(titleId: episode.id, durationMs: episode.durationMs, compact: true)
+                }
             }
+            .padding(.trailing, 4)
         }
         #endif
     }

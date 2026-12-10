@@ -280,7 +280,18 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
     // ---- audio ----
     match &d.audio {
         AudioPlan::None => push(&["-an"]),
-        AudioPlan::Copy => push(&["-c:a", "copy"]),
+        AudioPlan::Copy => {
+            push(&["-c:a", "copy"]);
+            // A run that starts mid-file seeks to the keyframe before `start`. Re-encoded video is
+            // trimmed to `start` exactly, but copied audio kept everything from that keyframe, up
+            // to a whole GOP early: the run's timestamps started at the audio, every cut landed
+            // that much before its boundary, and the first segment's audio ran ahead of its
+            // picture. Drop the copied audio from before `start` too. (Copied video starts on the
+            // keyframe at `start` itself, so a remux needs nothing.)
+            if matches!(d.video, VideoPlan::Encode { .. }) && start > 0.0 {
+                push(&["-copypriorss:a", "0"]);
+            }
+        }
         AudioPlan::Aac { channels, bitrate_kbps } => push(&["-c:a", "aac", "-ac", &channels.to_string(), "-b:a", &format!("{bitrate_kbps}k")]),
         AudioPlan::Ac3 { channels, bitrate_kbps } => push(&["-c:a", "ac3", "-ac", &channels.to_string(), "-b:a", &format!("{bitrate_kbps}k")]),
     }
@@ -449,6 +460,23 @@ mod tests {
         // A copied AC-3 track needs it just the same (Focker In Law, South Park S28E02).
         let aac = run(&FfmpegConfig::software("ffmpeg"), &decision(VideoPlan::Copy, AudioPlan::Aac { channels: 2, bitrate_kbps: 192 }), 0);
         assert!(val(&aac, "-segment_format_options").contains("delay_moov"), "on for every codec");
+    }
+
+    #[test]
+    fn a_resumed_reencode_drops_copied_audio_from_before_the_seek() {
+        // South Park S28E02 (x265 re-encoded, AC-3 copied) resumed at 18 min: the audio began at
+        // the keyframe before the seek and every cut of the run landed early.
+        let enc = VideoPlan::Encode { codec: VideoCodecOut::H264, max_height: None, bitrate_kbps: 6000 };
+        let resumed = run(&FfmpegConfig::software("ffmpeg"), &decision(enc.clone(), AudioPlan::Copy), 5);
+        assert!(has(&resumed, &["-c:a", "copy", "-copypriorss:a", "0"]));
+        let from_zero = run(&FfmpegConfig::software("ffmpeg"), &decision(enc.clone(), AudioPlan::Copy), 0);
+        assert!(!from_zero.contains(&"-copypriorss:a".to_string()));
+        // A remux starts on the keyframe at the boundary: nothing to drop.
+        let remux = run(&FfmpegConfig::software("ffmpeg"), &decision(VideoPlan::Copy, AudioPlan::Copy), 5);
+        assert!(!remux.contains(&"-copypriorss:a".to_string()));
+        // Encoded audio is trimmed by its decoder already.
+        let aac = run(&FfmpegConfig::software("ffmpeg"), &decision(enc, AudioPlan::Aac { channels: 2, bitrate_kbps: 192 }), 5);
+        assert!(!aac.contains(&"-copypriorss:a".to_string()));
     }
 
     #[test]

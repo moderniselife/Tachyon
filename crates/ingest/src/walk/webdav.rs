@@ -251,8 +251,15 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
             Ok(res) => {
                 let status = res.status();
                 if status.as_u16() == 207 || status.is_success() {
-                    let body = res.text().await.map_err(|e| IngestError::walk(&url, e))?;
-                    return parse_multistatus(&body).map_err(|e| IngestError::walk(&url, e));
+                    // A big folder's listing (tens of thousands of entries) can take minutes to
+                    // arrive from a slow server; a body that broke off is worth another try.
+                    match res.text().await {
+                        Ok(body) => return parse_multistatus(&body).map_err(|e| IngestError::walk(&url, e)),
+                        Err(e) => {
+                            last = format!("listing broke off: {e}");
+                            continue;
+                        }
+                    }
                 }
                 if status.as_u16() == 429 || status.is_server_error() {
                     if status.as_u16() == 429 {
@@ -283,7 +290,15 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
 pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
     tokio::spawn(async move {
-        let client = match reqwest::Client::builder().timeout(cfg.timeout).connect_timeout(Duration::from_secs(10)).build() {
+        // `timeout` is how long the server may go quiet, not how long a listing may take: the
+        // top folders of a large library list for minutes, which the old total timeout cut off
+        // ("error decoding response body"), so those folders were never re-read.
+        let client = match reqwest::Client::builder()
+            .read_timeout(cfg.timeout)
+            .timeout(cfg.timeout.saturating_mul(30).max(Duration::from_secs(1800)))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+        {
             Ok(c) => c,
             Err(e) => {
                 let _ = tx.send(Err(IngestError::walk(&cfg.base_url, e))).await;

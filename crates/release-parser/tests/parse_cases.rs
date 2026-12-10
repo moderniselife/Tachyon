@@ -498,3 +498,14 @@ fn edition_comes_from_the_folder_name_too() {
         assert_eq!(parse(path).edition.as_deref(), want, "{path}");
     }
 }
+
+#[test]
+fn pack_labels_are_not_part_of_the_show_name() {
+    for (p, t) in [
+        ("__all__/Vikings Complete Series Mp4 1080p/Vikings S01E01.mp4", "Vikings"),
+        ("shows/Bones Complete Series/Season 1/Bones S01E01.mkv", "Bones"),
+        ("shows/Friends - The Complete Series (1994-2004)/Season 2/Friends S02E03.mkv", "Friends"),
+    ] {
+        assert_eq!(parse(p).title, t, "{p}");
+    }
+}

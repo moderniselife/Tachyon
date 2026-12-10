@@ -1325,6 +1325,10 @@ fn clean_title(raw: &str) -> String {
             break;
         }
     }
+    let packless = RE_CONTAINER_TAIL.replace(&RE_PACK_TAIL.replace(&res, ""), "").trim().to_string();
+    if !packless.is_empty() {
+        res = packless;
+    }
     if RE_ACRONYM_TAIL.is_match(&res) {
         res.push('.');
     }

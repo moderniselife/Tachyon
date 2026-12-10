@@ -88,6 +88,9 @@ re!(
     r"\b[A-Za-z](?:\.[A-Za-z])+(?:\.|\b)"
 );
 re!(RE_ACRONYM_TAIL, r"\b[A-Za-z](?:\.[A-Za-z])+$");
+// "Vikings Complete Series Mp4 1080p", "Bones The Complete Collection": a pack's label, not the show's name.
+re!(RE_PACK_TAIL, r"(?i)\s+(?:the\s+)?complete\s+(?:series|collection|seasons?|box\s*set|show)\b.*$");
+re!(RE_CONTAINER_TAIL, r"(?i)\s+(?:mp4|mkv|avi|m4v)$");
 
 /// True if the bytes around `start..end` are not ASCII alphanumerics.
 pub(crate) fn start_ok(s: &str, start: usize) -> bool {

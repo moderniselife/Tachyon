@@ -1543,6 +1543,21 @@ async fn main() -> anyhow::Result<()> {
                     admin.tasks.clone(),
                     admin.reconcile_now.clone(),
                 );
+                {
+                    // Bonus files loose in a film's folder, ingested as films of their own name.
+                    let pool = catalog.pool().clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(120)).await;
+                        loop {
+                            match tachyon_ingest::loose_extras::hide_loose_extras(&pool).await {
+                                Ok(0) => {}
+                                Ok(n) => tracing::info!(files = n, "hid bonus files loose in film folders"),
+                                Err(e) => tracing::warn!("loose extras: {e}"),
+                            }
+                            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                        }
+                    });
+                }
                 let evs = events::Events { ingester, indexer: indexer.clone(), key: cfg.ingest_key.clone(), map: Arc::new(cfg.path_map.clone()) };
                 if let Some(n) = cfg.nats.clone() {
                     nats::spawn(n, evs.clone());

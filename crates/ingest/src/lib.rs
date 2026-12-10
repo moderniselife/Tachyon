@@ -12,6 +12,7 @@
 mod error;
 mod event;
 pub mod filter;
+pub mod loose_extras;
 mod ingester;
 pub mod plan;
 pub mod rules;

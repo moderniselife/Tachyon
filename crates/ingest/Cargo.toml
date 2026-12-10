@@ -20,8 +20,8 @@ tachyon-catalog = { path = "../catalog" }
 tachyon-release-parser = { path = "../release-parser" }
 tachyon-source = { path = "../source-client" }
 tachyon-media = { path = "../media" }
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
 
 [dev-dependencies]
 axum.workspace = true
 tempfile = "3"
-sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }

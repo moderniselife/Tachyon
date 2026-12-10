@@ -58,8 +58,11 @@ private struct PhoneTabs: View {
     let path: (AppSection) -> Binding<NavigationPath>
     private var tabs: [AppSection] {
         let all = MoreView.phoneSections(app)
-        // Five fit; with more, the fifth is our own More page (the system one can't be styled).
-        return all.count <= 5 ? all : Array(all.prefix(4)) + [.more]
+        // iOS shows five tabs at most, Search included: a sixth sends the rest to the system's
+        // own More list. So four of ours (the fourth is our More page when there are more) and
+        // Search beside them.
+        let n = MoreView.barSections
+        return all.count <= n + 1 ? all : Array(all.prefix(n)) + [.more]
     }
 
     private func stack(_ section: AppSection) -> some View {
@@ -147,6 +150,9 @@ private struct SidebarShell: View {
 struct MoreView: View {
     @Environment(AppModel.self) private var app
 
+    /// Sections in the phone's tab bar before our More tab (Search is a tab of its own).
+    static let barSections = 3
+
     static func phoneSections(_ app: AppModel) -> [AppSection] {
         let visible = Set(app.visibleSections)
         // Search has its own tab (the floating bubble), never a place in the bar or under More.
@@ -154,7 +160,7 @@ struct MoreView: View {
     }
 
     var body: some View {
-        let rest = Array(Self.phoneSections(app).dropFirst(4))
+        let rest = Array(Self.phoneSections(app).dropFirst(Self.barSections))
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("More")

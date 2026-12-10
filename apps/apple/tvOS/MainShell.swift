@@ -1,7 +1,7 @@
 import SwiftUI
 import TachyonKit
 
-/// Apple TV: a top tab bar (Home, Shows, Movies, Anime, Search, Settings) over the section content.
+/// Apple TV: a top bar (Home, the main libraries, a Libraries menu, Search, Settings) over every page.
 struct MainShell: View {
     @Environment(AppModel.self) private var app
     @State private var selection: AppSection = .home
@@ -9,16 +9,21 @@ struct MainShell: View {
     @Namespace private var heroNamespace
 
     var body: some View {
+        // The bar sits above the navigation stack, so it stays on every page (a title, a
+        // collection), not only on the section roots; choosing a section goes back to its root.
         NavigationStack(path: $path) {
             SectionContent(section: selection)
                 .id(selection)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    TopBar(selection: $selection)
-                }
                 .background(Palette.night.ignoresSafeArea())
                 .focusScope(heroNamespace)
                 .environment(\.heroNamespace, heroNamespace)
                 .tachyonDestinations()
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            TopBar(selection: Binding(get: { selection }, set: { s in
+                path = NavigationPath()
+                selection = s
+            }))
         }
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
@@ -39,51 +44,60 @@ struct MainShell: View {
     }
 }
 
-/// Floating glass capsule: brand, sections with a sliding glass highlight, clock and profile.
+/// Floating glass capsule: brand, Home and the main libraries, a Libraries menu with everything
+/// else (as on the web's TV layout), search, settings, clock and profile. Fixed, never scrolling:
+/// however many libraries a server has, the bar fits the screen.
 private struct TopBar: View {
     @Environment(AppModel.self) private var app
     @Binding var selection: AppSection
     @Namespace private var highlight
 
+    /// Shown in the bar itself when the server has them; the rest go in the Libraries menu.
+    private static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV]
+    /// Not libraries: icons at the end of the bar.
+    private static let tools: [AppSection] = [.search, .settings]
+
+    private var bar: [AppSection] { app.visibleSections.filter { Self.pinned.contains($0) } }
+    private var menu: [AppSection] { app.visibleSections.filter { !Self.pinned.contains($0) && !Self.tools.contains($0) } }
+
     var body: some View {
         HStack(spacing: 28) {
             Wordmark()
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(app.visibleSections) { section in
-                        Button { withAnimation(Motion.spring) { selection = section } } label: {
-                            Group {
-                                if section == .search {
-                                    Image(systemName: "magnifyingglass").font(.system(size: 24, weight: .medium))
-                                } else {
-                                    Text(section.title)
-                                }
-                            }
-                            .bodyText(22, weight: 500, style: .headline)
-                            .foregroundStyle(selection == section ? Palette.ink : Palette.ink2)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 10)
-                            .background {
-                                if selection == section {
-                                    Capsule()
-                                        .fill(Color.white.opacity(0.16))
-                                        .matchedGeometryEffect(id: "navHighlight", in: highlight)
-                                }
+            HStack(spacing: 8) {
+                ForEach(bar) { section in
+                    tab(section) { Text(section.title) }
+                }
+                if !menu.isEmpty {
+                    let inMenu = menu.contains(selection)
+                    Menu {
+                        ForEach(menu) { section in
+                            Button { withAnimation(Motion.spring) { selection = section } } label: {
+                                Label(section.title, systemImage: section.symbol)
                             }
                         }
-                        .buttonStyle(FocusRingStyle(radius: 30))
-                        .accessibilityLabel(section.title)
-                        .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])
+                    } label: {
+                        HStack(spacing: 10) {
+                            // The current section's name when it is one of these, so the bar says where you are.
+                            Text(inMenu ? selection.title : "Libraries")
+                            Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold))
+                        }
+                        .modifier(TabLabel(selected: inMenu, highlight: highlight))
                     }
+                    .buttonStyle(FocusRingStyle(radius: 30))
+                    .accessibilityLabel(inMenu ? "Libraries, showing \(selection.title)" : "Libraries")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 14)
             }
-            .scrollClipDisabled()
-            Spacer(minLength: 0)
+            .padding(.vertical, 14)
+            Spacer(minLength: 12)
+            ForEach(Self.tools.filter { app.visibleSections.contains($0) }) { section in
+                tab(section) {
+                    Image(systemName: section == .search ? "magnifyingglass" : "gearshape").font(.system(size: 24, weight: .medium))
+                }
+            }
             Text(Date.now, style: .time)
                 .bodyText(22)
                 .foregroundStyle(Palette.ink2)
+                .fixedSize()
                 .accessibilityHidden(true)
             Button { app.switchProfile() } label: {
                 Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
@@ -95,11 +109,42 @@ private struct TopBar: View {
             .buttonStyle(FocusRingStyle(radius: 28))
             .accessibilityLabel("Switch profile, currently \(app.profile?.name ?? "none")")
         }
+        .lineLimit(1)
         .padding(.horizontal, 36)
         .padding(.vertical, 8)
         .glassSurface(shape: Capsule())
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 24)
         .padding(.bottom, 12)
+    }
+
+    private func tab<L: View>(_ section: AppSection, @ViewBuilder label: () -> L) -> some View {
+        Button { withAnimation(Motion.spring) { selection = section } } label: {
+            label().modifier(TabLabel(selected: selection == section, highlight: highlight))
+        }
+        .buttonStyle(FocusRingStyle(radius: 30))
+        .accessibilityLabel(section.title)
+        .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])
+    }
+}
+
+/// A bar item: its text, and the sliding glass highlight behind the selected one.
+private struct TabLabel: ViewModifier {
+    let selected: Bool
+    let highlight: Namespace.ID
+
+    func body(content: Content) -> some View {
+        content
+            .bodyText(22, weight: 500, style: .headline)
+            .foregroundStyle(selected ? Palette.ink : Palette.ink2)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 10)
+            .background {
+                if selected {
+                    Capsule()
+                        .fill(Color.white.opacity(0.16))
+                        .matchedGeometryEffect(id: "navHighlight", in: highlight)
+                }
+            }
     }
 }

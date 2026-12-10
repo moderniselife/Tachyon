@@ -105,6 +105,10 @@ jobs:
           if [ "${{ matrix.platform }}" = tvOS ]; then
             sign "$app" Config/TachyonTV.entitlements com.mojolayers.tachyon
             codesign -d --entitlements - --xml "$app" | grep -q com.mojolayers.tachyon.shared || { echo "::error::Apple TV app lost its Keychain group"; exit 1; }
+            # The app and the top shelf find each other through this Info.plist key: it must carry the team prefix.
+            for plist in "$app/Info.plist" "$app/PlugIns/TachyonTopShelf.appex/Info.plist"; do
+              plutil -extract TachyonSharedKeychainGroup raw "$plist" | grep -q '^8PC26TP9ZH\.com\.mojolayers\.tachyon\.shared$' || { echo "::error::$plist has no team-prefixed Keychain group"; exit 1; }
+            done
           fi
 
       - name: Upload to App Store Connect

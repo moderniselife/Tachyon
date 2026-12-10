@@ -429,7 +429,11 @@ struct TitleView: View {
                 }
                 .padding(.trailing, Metrics.gutter)
                 .padding(.vertical, 20)
+                // Room inside the scroll view's edge for a focused button's lift and ring: the
+                // view clips there, which cut the left of Play and the season label in half.
+                .padding(.leading, 36)
             }
+            .padding(.leading, -36)
         }
         .padding(.leading, Metrics.gutter)
         .padding(.top, 40)

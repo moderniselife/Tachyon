@@ -220,14 +220,24 @@ struct FocusRingStyle: ButtonStyle {
         let scale: CGFloat
         @Environment(\.isFocused) private var isFocused
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        static let gap: CGFloat = Metrics.isTV ? 12 : 6
 
         var body: some View {
             configuration.label
                 .overlay {
                     if isFocused {
-                        // Focused cards lift and catch a light edge.
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.7), lineWidth: 2.5)
+                        // Focused cards lift and catch a light edge, held off the art and the text
+                        // under it so the ring never touches (or clips) what it frames.
+                        RoundedRectangle(cornerRadius: radius + Self.gap, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.75), lineWidth: 3)
+                            .padding(-Self.gap)
+                    }
+                }
+                .background {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: radius + Self.gap, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                            .padding(-Self.gap)
                     }
                 }
                 .scaleEffect(isFocused && !reduceMotion ? 1.08 * scale : (configuration.isPressed ? 0.97 : 1))

@@ -191,7 +191,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val vm: RequestsVm = viewModel(key = "requests-$q", factory = VmFactory { RequestsVm(app, q) })
                 shell(Routes.REQUESTS) { _ -> RequestsScreen(vm) { nav.navigate(Routes.title(it)) } }
             }
-            composable(Routes.MORE) { shell(Routes.MORE) { header -> MoreScreen(features, header) { nav.navigate(it) } } }
+            composable(Routes.MORE) { shell(Routes.MORE) { header -> MoreScreen(features, header, app.isTv) { nav.navigate(it) } } }
             composable(Routes.SETTINGS) {
                 val vm: SettingsVm = viewModel(factory = VmFactory { SettingsVm(app) })
                 val profiles: ProfileAdminVm = viewModel(factory = VmFactory {
@@ -349,19 +349,23 @@ data class Features(val libraries: List<Library>, val liveEnabled: Boolean, val 
 
 private data class NavItem(val label: String, val route: String, val match: (String) -> Boolean)
 
+/** How many video libraries the TV bar shows by name; the rest are under Libraries. */
+private const val TV_PINNED_LIBRARIES = 2
+
+/** The TV bar: Home, the first libraries, Live TV, a Libraries entry for everything else, Search,
+ *  Settings. A fixed few, so it fits the screen whatever the server has (as on the web's TV layout). */
 private fun tvItems(f: Features): List<NavItem> = buildList {
     add(NavItem("Home", Routes.HOME) { it == Routes.HOME })
-    f.video.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
-    add(NavItem("Watchlist", Routes.WATCHLIST) { it == Routes.WATCHLIST })
-    add(NavItem("Downloads", Routes.DOWNLOADS) { it == Routes.DOWNLOADS })
-    add(NavItem("Collections", Routes.COLLECTIONS) { it == Routes.COLLECTIONS })
-    add(NavItem("Playlists", Routes.PLAYLISTS) { it == Routes.PLAYLISTS })
-    if (f.liveEnabled) { add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE }); add(NavItem("Recordings", Routes.RECORDINGS) { it == Routes.RECORDINGS }) }
-    f.music.forEach { l -> add(NavItem(l.name, Routes.music(l.id)) { r -> r == Routes.music(l.id) }) }
-    f.photos.forEach { l -> add(NavItem(l.name, Routes.photos(l.id)) { r -> r == Routes.photos(l.id) }) }
-    f.books.forEach { l -> add(NavItem(l.name, Routes.books(l.id)) { r -> r == Routes.books(l.id) }) }
+    val pinned = f.video.take(TV_PINNED_LIBRARIES)
+    pinned.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
+    if (f.liveEnabled) add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE })
+    val own = buildSet {
+        add(Routes.HOME); add(Routes.SEARCH); add(Routes.SETTINGS); if (f.liveEnabled) add(Routes.LIVE)
+        pinned.forEach { add(Routes.library(it.id)) }
+    }
+    // Lit for every page that lives under it: other libraries, Watchlist, Collections, Playlists, ...
+    add(NavItem("Libraries", Routes.MORE) { r -> r !in own && !r.startsWith("title/") && !r.startsWith("player") && r != Routes.PROFILES })
     add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
-    if (f.requestsEnabled) add(NavItem("Requests", Routes.REQUESTS) { it == Routes.REQUESTS })
     add(NavItem("Settings", Routes.SETTINGS) { it == Routes.SETTINGS })
 }
 
@@ -454,11 +458,22 @@ internal fun FloatingTabBar(bar: List<Triple<String, String, Boolean>>, accent: 
             }
 }
 
-/** Phone destinations that do not fit in the bottom bar. */
+/** Destinations that are not in the bar: the phone's More tab, the TV's Libraries page. */
 @Composable
-private fun MoreScreen(f: Features, header: @Composable () -> Unit, go: (String) -> Unit) {
+private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean, go: (String) -> Unit) {
     val pad = screenPad()
     val rows = buildList {
+        if (tv) {
+            f.video.drop(TV_PINNED_LIBRARIES).forEach { add(it.name to Routes.library(it.id)) }
+            f.music.forEach { add(it.name to Routes.music(it.id)) }
+            add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
+            if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)
+            f.photos.forEach { add(it.name to Routes.photos(it.id)) }
+            f.books.forEach { add(it.name to Routes.books(it.id)) }
+            if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
+            add("Downloads" to Routes.DOWNLOADS)
+            return@buildList
+        }
         add("Downloads" to Routes.DOWNLOADS); add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
         f.video.drop(1).forEach { add(it.name to Routes.library(it.id)) }
         if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)

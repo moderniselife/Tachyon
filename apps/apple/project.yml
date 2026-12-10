@@ -87,7 +87,7 @@ targets:
         NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
         ITSAppUsesNonExemptEncryption: false
         # The top shelf extension reads the session from this Keychain group (TopShelfStore).
-        TachyonSharedKeychainGroup: $(AppIdentifierPrefix)com.mojolayers.tachyon.shared
+        TachyonSharedKeychainGroup: 8PC26TP9ZH.com.mojolayers.tachyon.shared  # written out: CI builds unsigned, where $(AppIdentifierPrefix) is empty
         # Top shelf items open tachyon://title/{id} and tachyon://play/{id}.
         CFBundleURLTypes:
           - CFBundleURLName: com.mojolayers.tachyon
@@ -116,7 +116,7 @@ targets:
         CFBundleDisplayName: Tachyon
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
-        TachyonSharedKeychainGroup: $(AppIdentifierPrefix)com.mojolayers.tachyon.shared
+        TachyonSharedKeychainGroup: 8PC26TP9ZH.com.mojolayers.tachyon.shared  # written out: CI builds unsigned, where $(AppIdentifierPrefix) is empty
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSExtension:

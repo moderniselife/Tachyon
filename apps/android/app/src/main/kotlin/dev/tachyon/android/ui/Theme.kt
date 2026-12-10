@@ -124,10 +124,17 @@ fun Modifier.focusRing(cornerDp: Float = 12f, tv: Boolean): Modifier = composed 
         .drawWithContent {
             drawContent()
             if (edge > 0f) {
+                // Held off the content (art, the text under a card) so the ring never touches it.
                 val w = (if (tv) 2.5f else 1.5f).dp.toPx()
+                val gap = (if (tv) 6f else 3f).dp.toPx()
+                val o = gap + w / 2
                 drawRoundRect(
-                    TColors.Text.copy(alpha = 0.92f * edge), Offset(-w / 2, -w / 2), Size(size.width + w, size.height + w),
-                    CornerRadius(cornerDp.dp.toPx() + w / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                    TColors.Text.copy(alpha = 0.06f * edge), Offset(-gap, -gap), Size(size.width + 2 * gap, size.height + 2 * gap),
+                    CornerRadius(cornerDp.dp.toPx() + gap),
+                )
+                drawRoundRect(
+                    TColors.Text.copy(alpha = 0.92f * edge), Offset(-o, -o), Size(size.width + 2 * o, size.height + 2 * o),
+                    CornerRadius(cornerDp.dp.toPx() + o), style = androidx.compose.ui.graphics.drawscope.Stroke(w),
                 )
             }
         }

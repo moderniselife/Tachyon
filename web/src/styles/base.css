@@ -1,4 +1,7 @@
 :root {
+  /* Safe-area insets, as variables so screenshots can stand in for a real device's notch and home bar. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   /* "Glass over film": see docs/design.md */
   --night: #05060a;
   --bg: var(--night);

@@ -73,8 +73,8 @@
 .nextcard-actions .btn { height: 36px; padding: 0 14px; font-size: 14px; border-radius: 10px; }
 
 /* mobile player (MobilePlayer layout) */
-.player.is-mobile { position: static; min-height: 100dvh; overflow: visible; display: flex; flex-direction: column; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
-.pm-head { padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px; display: flex; align-items: center; gap: 8px; }
+.player.is-mobile { position: static; min-height: 100dvh; overflow: visible; display: flex; flex-direction: column; padding-bottom: calc(24px + var(--safe-bottom)); }
+.pm-head { padding: calc(var(--safe-top) + 12px) 16px 12px; display: flex; align-items: center; gap: 8px; }
 .pm-titles { display: flex; flex-direction: column; min-width: 0; }
 .pm-t1 { font-size: 15px; font-weight: 600; }
 .pm-t2 { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -100,7 +100,7 @@
 .pm-next-thumb { width: 112px; height: 64px; flex: none; border-radius: 10px; }
 .pm-next-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 14px; font-weight: 600; }
 .pm-next-text .is-hl { font-size: 12px; font-weight: 400; color: var(--accent); }
-.pm-countdown { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); padding: 14px 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line-2); display: flex; justify-content: space-between; align-items: center; font-size: 14px; z-index: 20; }
+.pm-countdown { position: fixed; left: 16px; right: 16px; bottom: calc(16px + var(--safe-bottom)); padding: 14px 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line-2); display: flex; justify-content: space-between; align-items: center; font-size: 14px; z-index: 20; }
 .pm-countdown button { background: transparent; border: 0; color: var(--accent); font-weight: 600; padding: 6px 8px; border-radius: 8px; }
 
 @media (max-width: 900px) { .pl-btn-l { display: none; } .facts-float { width: 240px; } }

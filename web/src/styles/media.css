@@ -12,7 +12,7 @@
 }
 .shell-tv .miniplayer { left: 0; right: 0; bottom: 0; border-radius: 0; }
 .shell-mobile .miniplayer { left: 10px; right: 10px; border-radius: 22px; }
-.shell-mobile .miniplayer { bottom: calc(env(safe-area-inset-bottom, 0px) + 88px); height: 64px; grid-template-columns: minmax(0, 1fr) auto; padding: 0 14px; }
+.shell-mobile .miniplayer { bottom: calc(var(--safe-bottom) + 88px); height: 64px; grid-template-columns: minmax(0, 1fr) auto; padding: 0 14px; }
 .shell-mobile .mp-center .mp-seek, .shell-mobile .mp-side { display: none; }
 .shell-mobile .mp-controls { gap: 0; }
 .has-miniplayer main { padding-bottom: calc(var(--mp-h) + 72px) !important; }

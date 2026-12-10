@@ -23,8 +23,8 @@ for (let i = 0; i < 80; i++) {
 
 const devices = [
   // iPhone 6.9" (1320x2868), iPad 13" (2064x2752), Apple TV (3840x2160), README (2880x1800)
-  { name: 'phone', viewport: { width: 440, height: 956 }, scale: 3, mobile: true, pages: [['home', '/'], ['title', '/title/sintel'], ['live', '/live'], ['search', '/search?q=s']] },
-  { name: 'pad', viewport: { width: 1032, height: 1376 }, scale: 2, mobile: true, pages: [['home', '/'], ['title', '/title/spring']] },
+  { name: 'phone', viewport: { width: 440, height: 956 }, scale: 3, mobile: true, safe: [59, 34], pages: [['home', '/'], ['title', '/title/sintel'], ['live', '/live'], ['search', '/search?q=s']] },
+  { name: 'pad', viewport: { width: 1032, height: 1376 }, scale: 2, mobile: true, safe: [24, 20], pages: [['home', '/'], ['title', '/title/spring']] },
   { name: 'tv', viewport: { width: 1920, height: 1080 }, scale: 2, query: 'tv=1', pages: [['home', '/'], ['title', '/title/cosmos-laundromat']] },
   { name: 'desktop', viewport: { width: 1440, height: 900 }, scale: 2, pages: [['home', '/'], ['title', '/title/tears-of-steel'], ['live', '/live']] },
 ];
@@ -37,6 +37,10 @@ for (const d of devices) {
     localStorage.setItem('tachyon.user', JSON.stringify({ id: 'u1', name: 'demo' }));
     localStorage.setItem('tachyon.profiles', JSON.stringify([{ id: 'p1', name: 'Joe', color: '#7C9CFF' }]));
   });
+  // Stand in for the status bar and home indicator, so the header and tab bar sit where they do on a device.
+  if (d.safe) await ctx.addInitScript((css) => {
+    document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = css; document.head.append(s); });
+  }, `:root { --safe-top: ${d.safe[0]}px; --safe-bottom: ${d.safe[1]}px; }`);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('pageerror', d.name, e.message));
   for (const [name, route] of d.pages) {

@@ -25,7 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings, onSwitchProfile: () -> Unit) {
+fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings, onEditTaste: () -> Unit = {}, onSwitchProfile: () -> Unit) {
     profiles.target?.let { p ->
         PinEntry(
             title = profiles.title, name = p.name, color = p.color, digits = profiles.digits, error = profiles.error,
@@ -39,6 +39,12 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
     profiles.ratingTarget?.let { p -> RatingDialog(p, profiles) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { Text("Settings", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
+        item {
+            Group("Your taste") {
+                Text("The genres, shows and movies this profile loves. Discover on the Search page is built from them, on every device.", color = TColors.Muted, fontSize = 13.sp)
+                TButton("Change your picks", onEditTaste)
+            }
+        }
         item {
             Group("Accent colour") {
                 Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

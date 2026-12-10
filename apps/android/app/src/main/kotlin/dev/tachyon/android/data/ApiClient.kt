@@ -170,6 +170,17 @@ class ApiClient(
 
     // ---- watchlist, favourites, collections, playlists, queues ----
     suspend fun marks() = get("/marks", Marks.serializer())
+    suspend fun setRating(id: String, rating: Int?) =
+        if (rating != null) putUnit("/titles/$id/rating", "{\"rating\":$rating}") else call("DELETE", "/titles/$id/rating") { }
+
+    // ---- taste and Discover ----
+    suspend fun taste() = get("/taste", Taste.serializer())
+    suspend fun saveTaste(u: TasteUpdate) = call("PUT", "/taste", emptyMap(), json.encodeToString(TasteUpdate.serializer(), u)) { json.decodeFromString(Taste.serializer(), it) }
+    suspend fun tasteGenres() = get("/taste/genres", ListSerializer(GenreOption.serializer()))
+    suspend fun tasteCandidates(kind: String, q: String) = get("/taste/titles", SearchResult.serializer(), mapOf("kind" to kind, "q" to q.trim().ifEmpty { null })).items
+    suspend fun discover(pick: Int, genre: String?) = get("/discover", DiscoverPage.serializer(), mapOf("pick" to pick.takeIf { it > 0 }?.toString(), "genre" to genre))
+    suspend fun notInterested(id: String) = postUnit("/titles/$id/not-interested")
+    suspend fun recordDiscoverOpen(id: String) = runCatching { postUnit("/taste/events", "{\"titleId\":\"$id\",\"kind\":\"open\",\"source\":\"discover\"}") }
     suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
     suspend fun setWatchlist(id: String, on: Boolean) = if (on) putUnit("/titles/$id/watchlist") else call("DELETE", "/titles/$id/watchlist") { }
     /** The title page opened: the server prepares the file Play would start (one round trip to a slow source). */

@@ -41,6 +41,12 @@ data class TitleCard(
     val watched: Boolean = false,
     val ready: Boolean = false,
     val overview: String? = null,
+    /** TMDB's score for an episode, out of 10. */
+    val rating: Double? = null,
+    /** Directors, writers and guest stars of an episode. */
+    val credits: EpisodeCredits? = null,
+    /** On Discover: why it's there ("Because you liked Severance"). */
+    val reason: String? = null,
 ) {
     val isEpisode: Boolean get() = kind == "episode"
 }
@@ -111,6 +117,8 @@ data class TitleDetail(
     val favorite: Boolean = false,
     val userRating: Int? = null,
     val rating: Double? = null,
+    /** TMDB, IMDb, Rotten Tomatoes and Metacritic, as far as the server has them. */
+    val ratings: ExternalRatings? = null,
     /** Every available copy of a movie or episode, best first. */
     val versions: List<Version> = emptyList(),
 )

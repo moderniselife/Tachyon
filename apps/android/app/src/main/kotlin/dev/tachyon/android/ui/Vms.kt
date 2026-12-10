@@ -1,6 +1,8 @@
 package dev.tachyon.android.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -161,10 +163,42 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
     var selectedSeason by mutableStateOf<TitleCard?>(null)
     var episodes by mutableStateOf<Load<List<TitleCard>>>(Load.Loading)
     var watchedBusy by mutableStateOf(false)
+    /** This profile's hearts and 1-10 ratings, for the episode rows. */
+    val loved = mutableStateListOf<String>()
+    val ratings = mutableStateMapOf<String, Int>()
+
+    private fun loadMarks() {
+        viewModelScope.launch {
+            runCatching { app.api.marks() }.onSuccess { m ->
+                loved.clear(); loved.addAll(m.favorites)
+                ratings.clear(); ratings.putAll(m.ratings)
+            }
+        }
+    }
+
+    /** The heart on an episode. */
+    fun toggleLove(target: String) {
+        val on = target !in loved
+        if (on) loved.add(target) else loved.remove(target)
+        viewModelScope.launch {
+            runCatching { app.api.setFavorite(target, on) }.onFailure { if (on) loved.remove(target) else loved.add(target) }
+        }
+    }
+
+    /** 1-5 stars (stored as 1-10), or null to clear. */
+    fun rate(target: String, stars: Int?) {
+        val before = ratings[target]
+        if (stars == null) ratings.remove(target) else ratings[target] = dev.tachyon.android.data.Stars.toRating(stars)
+        viewModelScope.launch {
+            runCatching { app.api.setRating(target, stars?.let { dev.tachyon.android.data.Stars.toRating(it) }) }
+                .onFailure { if (before == null) ratings.remove(target) else ratings[target] = before }
+        }
+    }
 
     init { refresh(first = true) }
 
     fun refresh(first: Boolean = false) {
+        loadMarks()
         viewModelScope.launch {
             val d = loading { app.api.title(id) }
             detail = d
@@ -210,6 +244,33 @@ class SearchVm(private val app: AppContainer) : ViewModel() {
     var results by mutableStateOf<Load<List<TitleCard>>?>(null)
         private set
     private var job: Job? = null
+
+    // Discover: what Search shows before anything is typed.
+    var discover by mutableStateOf<Load<dev.tachyon.android.data.DiscoverPage>>(Load.Loading)
+        private set
+    var genre by mutableStateOf<String?>(null)
+        private set
+    private var pick = 0
+    private var discoverJob: Job? = null
+
+    fun loadDiscover() {
+        discoverJob?.cancel()
+        discoverJob = viewModelScope.launch {
+            val r = loading { app.api.discover(pick, genre) }
+            // Keep the page on screen while the next one loads; only a first failure shows.
+            if (r is Load.Ok || discover !is Load.Ok) discover = r
+        }
+    }
+    fun chooseGenre(g: String?) { genre = g; pick = 0; loadDiscover() }
+    fun nextPick() { pick += 1; loadDiscover() }
+    fun surprise() {
+        val gs = (discover as? Load.Ok)?.value?.genres.orEmpty()
+        genre = gs.randomOrNull()?.id
+        pick = (0 until 12).random()
+        loadDiscover()
+    }
+    fun notInterested(id: String) { viewModelScope.launch { runCatching { app.api.notInterested(id) }; nextPick() } }
+    fun recordOpen(id: String) { viewModelScope.launch { app.api.recordDiscoverOpen(id) } }
 
     fun onQuery(q: String) {
         query = q

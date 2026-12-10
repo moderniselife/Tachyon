@@ -72,6 +72,8 @@ private object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val TASTE = "taste?edit={edit}"
+    fun taste(edit: Boolean) = "taste?edit=$edit"
     const val REQUESTS = "requests"
     const val REQUESTS_ROUTE = "requests?q={q}"
     const val PROFILES = "profiles"
@@ -164,6 +166,14 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         val shell: @Composable (String, @Composable (@Composable () -> Unit) -> Unit) -> Unit = { route, content ->
             Shell(route, nav, features, settings, app.audio, content)
         }
+        // A profile that hasn't told us its taste (or skipped) is asked once, on whichever device it opens.
+        val gate: TasteGateVm = viewModel(key = "taste-gate-${settings.profileId}", factory = VmFactory { TasteGateVm(app) })
+        LaunchedEffect(gate.needsOnboarding) {
+            if (gate.needsOnboarding) {
+                gate.handled()
+                runCatching { nav.navigate(Routes.taste(edit = false)) }
+            }
+        }
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
         NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
@@ -184,7 +194,22 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             }
             composable(Routes.SEARCH) {
                 val vm: SearchVm = viewModel(factory = VmFactory { SearchVm(app) })
-                shell(Routes.SEARCH) { _ -> SearchScreen(vm, open, if (features.requestsEnabled) ({ q -> nav.navigate("${Routes.REQUESTS}?q=" + android.net.Uri.encode(q)) }) else null) }
+                shell(Routes.SEARCH) { _ ->
+                    SearchScreen(
+                        vm, open, if (features.requestsEnabled) ({ q -> nav.navigate("${Routes.REQUESTS}?q=" + android.net.Uri.encode(q)) }) else null,
+                        onPlay = { nav.navigate(Routes.player(it)) }, onTellTaste = { nav.navigate(Routes.taste(edit = true)) },
+                    )
+                }
+            }
+            composable(Routes.TASTE, listOf(navArgument("edit") { type = NavType.BoolType; defaultValue = false })) { e ->
+                val editing = e.arguments?.getBoolean("edit") ?: false
+                val vm: TasteVm = viewModel(key = "taste-${settings.profileId}-$editing", factory = VmFactory { TasteVm(app) })
+                val name = settings.profiles.firstOrNull { it.id == settings.profileId }?.name ?: settings.profiles.firstOrNull()?.name ?: "you"
+                TasteScreen(
+                    vm, name, editing,
+                    onClose = { nav.popBackStack() },
+                    onOpenDiscover = { nav.navigate(Routes.SEARCH) { popUpTo(Routes.HOME) } },
+                )
             }
             composable(Routes.REQUESTS_ROUTE, listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 val q = e.arguments?.getString("q").orEmpty()
@@ -201,7 +226,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         refresh = { app.store.refreshAccount(app.api.me()) },
                     )
                 })
-                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings) { nav.navigate(Routes.PROFILES) } }
+                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
             }
             composable(Routes.PROFILES) {
                 ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })

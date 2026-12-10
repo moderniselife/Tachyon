@@ -71,7 +71,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
 }
 
 @Composable
-fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null) {
+fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -82,7 +82,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             keyboardActions = KeyboardActions(onSearch = { vm.onQuery(vm.query) }),
         )
         when (val r = vm.results) {
-            null -> Text("Search your whole library.", color = TColors.Muted, modifier = Modifier.padding(horizontal = pad))
+            null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste)
             is Load.Loading -> Spinner()
             is Load.Err -> ErrorView(r.message, { vm.onQuery(vm.query) })
             is Load.Ok -> if (r.value.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {

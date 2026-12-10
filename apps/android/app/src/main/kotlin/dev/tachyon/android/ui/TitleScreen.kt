@@ -44,9 +44,18 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             playlistPicker = { dismiss -> PlaylistPicker(actions, onDismiss = dismiss) },
             download = { id, dur, pos, bytes, fileId, compact -> DownloadAction(app, id, dur, pos, bytes, fileId, compact, onOpenDownloads = onDownloads) },
             onWrongLanguage = actions::markWrongLanguage,
+            episodeMarks = EpisodeMarks(vm.loved, vm.ratings, vm::toggleLove, vm::rate),
         )
     }
 }
+
+/** The profile's hearts and stars on episodes, and how to change them. */
+class EpisodeMarks(
+    val loved: List<String> = emptyList(),
+    val ratings: Map<String, Int> = emptyMap(),
+    val onLove: (String) -> Unit = {},
+    val onRate: (String, Int?) -> Unit = { _, _ -> },
+)
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -68,8 +77,22 @@ internal fun TitleBody(
     playlistPicker: @Composable (onDismiss: () -> Unit) -> Unit,
     download: @Composable (id: String, durationMs: Long?, positionMs: Long?, originalBytes: Long?, fileId: String?, compact: Boolean) -> Unit,
     onWrongLanguage: (targetId: String, label: String) -> Unit = { _, _ -> },
+    episodeMarks: EpisodeMarks = EpisodeMarks(),
 ) {
     var picker by remember { mutableStateOf(false) }
+    var rating by remember { mutableStateOf<TitleCard?>(null) }
+    rating?.let { ep ->
+        val current = dev.tachyon.android.data.Stars.of(episodeMarks.ratings[ep.id])
+        TDialog("Rate ${ep.code ?: ep.title}", { rating = null }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                (5 downTo 1).forEach { n ->
+                    TButton("★".repeat(n) + "☆".repeat(5 - n), { episodeMarks.onRate(ep.id, n); rating = null }, selected = current == n)
+                }
+                if (current > 0) TButton("Clear rating", { episodeMarks.onRate(ep.id, null); rating = null })
+                TButton("Cancel", { rating = null })
+            }
+        }
+    }
     var versionPicker by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var picked by remember(d.id) { mutableStateOf<String?>(null) }
@@ -121,6 +144,7 @@ internal fun TitleBody(
                                 d.genres.take(3).joinToString(", ").takeIf { it.isNotBlank() },
                             ).joinToString(" · ")
                             if (meta.isNotBlank()) Text(meta, color = TColors.Ink2, fontSize = 14.sp)
+                            d.ratings?.line?.takeIf { it.isNotBlank() }?.let { Text("★ $it", color = TColors.Muted2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 if (d.tags.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -142,7 +166,7 @@ internal fun TitleBody(
                         else TButton("Mark all watched", { onToggleWatched(d.id, true) })
                         val onList = inWatchlist == true
                         TIconButton(if (onList) TIcon.Check else TIcon.Plus, if (onList) "Remove from watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
-                        TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Remove from favourites" else "Favourite", { onToggleFavorite() }, selected = favorite == true)
+                        TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Loved. Remove the heart" else "Love this", { onToggleFavorite() }, selected = favorite == true)
                         if (isMovie && d.playable) {
                             download(d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, false)
                         } else if (d.kind == "show" && d.next != null) {
@@ -186,7 +210,11 @@ internal fun TitleBody(
                         is Load.Err -> Text(eps.message, color = TColors.Ink2)
                         is Load.Ok -> eps.value.forEach { ep ->
                             key(ep.id) {
-                                EpisodeRow(ep, onPlay = { onPlay(ep.id, null) }, onToggle = { onToggleWatched(ep.id, !ep.watched) }, onDownload = { download(ep.id, ep.durationMs, ep.positionMs, null, null, true) })
+                                EpisodeRow(
+                                    ep, onPlay = { onPlay(ep.id, null) }, onToggle = { onToggleWatched(ep.id, !ep.watched) }, onDownload = { download(ep.id, ep.durationMs, ep.positionMs, null, null, true) },
+                                    loved = ep.id in episodeMarks.loved, stars = dev.tachyon.android.data.Stars.of(episodeMarks.ratings[ep.id]),
+                                    onLove = { episodeMarks.onLove(ep.id) }, onRate = { rating = ep },
+                                )
                             }
                         }
                     }
@@ -201,7 +229,10 @@ internal fun TitleBody(
 }
 
 @Composable
-fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier: Modifier = Modifier, onDownload: (@Composable () -> Unit)? = null) {
+fun EpisodeRow(
+    ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier: Modifier = Modifier, onDownload: (@Composable () -> Unit)? = null,
+    loved: Boolean = false, stars: Int = 0, onLove: (() -> Unit)? = null, onRate: (() -> Unit)? = null,
+) {
     val tv = LocalIsTv.current
     // One glass card: the still, the words, and the episode's own actions under them.
     Row(
@@ -213,12 +244,15 @@ fun EpisodeRow(ep: TitleCard, onPlay: () -> Unit, onToggle: () -> Unit, modifier
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val sub = listOfNotNull(Format.runtime(ep.durationMs), if (ep.ready) "Ready" else null, if (ep.watched) null else Format.left(ep.durationMs, ep.positionMs)).joinToString(" · ")
+            val sub = listOfNotNull(Format.runtime(ep.durationMs), ep.rating?.let { "★ %.1f".format(it) }, if (ep.ready) "Ready" else null, if (ep.watched) null else Format.left(ep.durationMs, ep.positionMs)).joinToString(" · ")
             if (sub.isNotBlank()) Text(sub, color = TColors.Muted, fontSize = 12.sp, lineHeight = 16.sp)
             ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            ep.credits?.line?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onDownload != null) onDownload()
                 SmallPill(if (ep.watched) "Watched" else "Mark watched", ep.watched, onToggle)
+                if (onLove != null) SmallPill(if (loved) "♥ Loved" else "♡ Love", loved, onLove)
+                if (onRate != null) SmallPill(if (stars > 0) "★".repeat(stars) else "☆ Rate", stars > 0, onRate)
             }
         }
     }

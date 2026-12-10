@@ -623,6 +623,7 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("index_workers", json!(cfg.index_workers), "Config-file value; the Settings page overrides it once saved."),
         e("reconcile_hours", json!(cfg.reconcile_hours), "Config-file value; the Settings page overrides it once saved."),
         e("trickplay_per_hour", json!(cfg.trickplay_per_hour), "Files that get scrub-preview thumbnails per hour (0 = off)."),
+        e("posters_per_hour", json!(cfg.posters_per_hour), "Titles without a poster that get one made from the video, per hour (0 = off)."),
         e("markers_per_hour", json!(cfg.markers_per_hour), "Episodes analysed per hour for intro and credits markers (0 = off)."),
         e("public_url", cfg.public_url.clone().map(Value::from).unwrap_or(Value::Null), "Where people reach this server from outside. The Remote access page can override it."),
         e("trusted_proxies", cfg.trusted_proxies.clone().map(|v| json!(v)).unwrap_or(json!(["127.0.0.0/8", "::1/128"])), "Reverse proxies whose X-Forwarded-For is believed (default: this machine only)."),

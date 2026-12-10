@@ -37,6 +37,8 @@ tachyon-metadata = { path = "../metadata" }
 tachyon-media = { path = "../media" }
 tachyon-playback = { path = "../playback" }
 tachyon-analysis = { path = "../analysis" }
+tachyon-poster = { path = "../poster" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 tachyon-livetv = { path = "../livetv" }
 tachyon-plexfriends = { path = "../plexfriends" }
 tachyon-channels = { path = "../channels" }

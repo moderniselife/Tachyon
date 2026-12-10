@@ -10,6 +10,7 @@ mod admin_hooks;
 mod ai_match;
 mod ai_tasks;
 mod analysis;
+mod posters;
 mod api;
 mod canary;
 mod catalog_cli;
@@ -139,6 +140,9 @@ struct Config {
     /// Scrub-preview thumbnail sheets generated per hour (0 = off); stored in `trickplay_dir`.
     #[serde(default = "default_trickplay_per_hour")]
     trickplay_per_hour: u32,
+    /// Posters made from the video, per hour, for titles without one (0 = off).
+    #[serde(default = "default_posters_per_hour")]
+    posters_per_hour: u32,
     /// Episodes analysed per hour for intro and credits markers (0 = off).
     #[serde(default = "default_markers_per_hour")]
     markers_per_hour: u32,
@@ -193,6 +197,10 @@ fn default_index_workers() -> usize {
 }
 
 fn default_trickplay_per_hour() -> u32 {
+    12
+}
+
+fn default_posters_per_hour() -> u32 {
     12
 }
 
@@ -1217,6 +1225,7 @@ impl Config {
         set!(self.auto_index, b("auto_index"));
         set!(self.playback.probe_per_minute, u("probe_per_minute").map(|v| v as u32));
         set!(self.trickplay_per_hour, u("trickplay_per_hour").map(|v| v as u32));
+        set!(self.posters_per_hour, u("posters_per_hour").map(|v| v as u32));
         set!(self.markers_per_hour, u("markers_per_hour").map(|v| v as u32));
         set!(self.loudness_per_hour, u("loudness_per_hour").map(|v| v as u32));
         set!(self.livetv.guide_refresh_hours, f("guide_refresh_hours"));
@@ -1567,6 +1576,7 @@ async fn main() -> anyhow::Result<()> {
                 extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
                 base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
                 let art = tachyon_metadata::ArtStore::new(cfg.art_dir())?;
+                posters::spawn(app.clone(), catalog.clone(), art.clone(), port, posters::Settings { ffmpeg: cfg.playback.ffmpeg_path.clone(), per_hour: cfg.posters_per_hour }, admin.tasks.clone());
                 let mut api_enricher = None;
                 if let Some(enricher) = cfg.metadata().enricher(catalog.pool().clone(), art.clone())? {
                     let progress = hooks.metadata_progress();

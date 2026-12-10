@@ -1,0 +1,14 @@
+[package]
+name = "tachyon-poster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Posters for titles without one: the best frames of the video, graded and set with real typography"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ab_glyph = "0.2"
+rustface = { version = "0.1.7", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

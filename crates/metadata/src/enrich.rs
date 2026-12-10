@@ -143,7 +143,7 @@ pub fn valid_image_path(p: &str) -> bool {
 const MATCH_KEYS: &[&str] = &[
     "tmdbMatched", "tmdbDepth", "enrichedAt", "status", "cast", "genres", "networks", "studios", "contentRating", "certifications", "keywords", "videos",
     "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate",
-    "tagline", "poster", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
+    "tagline", "poster", "posterGenerated", "posterStyle", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
     "fanartAt", "clearlogo", "clearart", "banner", "anilistAt", "anime",
 ];
 
@@ -797,7 +797,9 @@ impl Enricher {
 
         // Artwork: only the slots that are still empty.
         let locked = &t.locked_fields;
-        let has = |k: &str| t.metadata.get(k).and_then(Value::as_str).is_some() || locks::is_locked(locked, k);
+        // A poster Tachyon made from the video (tachyon-poster) gives way to a real one.
+        let generated = t.metadata.get("posterGenerated").and_then(Value::as_bool) == Some(true);
+        let has = |k: &str| (t.metadata.get(k).and_then(Value::as_str).is_some() && !(k == "poster" && generated)) || locks::is_locked(locked, k);
         let images = d.images.clone().unwrap_or_default();
         let poster = tmdb::best_image(&images.posters).map(|i| i.file_path.clone()).or(d.poster_path.clone());
         let backdrop = tmdb::best_image(&images.backdrops).map(|i| i.file_path.clone()).or(d.backdrop_path.clone());
@@ -808,7 +810,12 @@ impl Enricher {
             async { if has("logo") { None } else { match &logo { Some(p) => self.fetch_art("w500", p).await, None => None } } },
         );
         if let Some(k) = &poster_key {
-            fill.insert("poster".into(), json!(art::url_for(k)));
+            if generated {
+                set.insert("poster".into(), json!(art::url_for(k)));
+                set.insert("posterGenerated".into(), json!(false));
+            } else {
+                fill.insert("poster".into(), json!(art::url_for(k)));
+            }
         }
         if let Some(k) = backdrop_key {
             fill.insert("backdrop".into(), json!(art::url_for(&k)));

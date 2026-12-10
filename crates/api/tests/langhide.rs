@@ -269,8 +269,10 @@ async fn off_by_default_then_hides_foreign_titles_everywhere() {
     let c = t.counts().await;
     assert_eq!((c["episodes"].clone(), c["films"].clone(), c["shows"].clone(), c["unknown"].clone()), (json!(2), json!(1), json!(0), json!(1)));
     let list = t.get("/admin/language-hiding/titles").await;
-    assert_eq!(list["hidden"].as_array().unwrap().len(), 1);
+    // The movie, and the show that has hidden episodes (it is still shown: one episode is English).
+    assert_eq!(list["hidden"].as_array().unwrap().len(), 2);
     assert_eq!(list["hidden"][0]["title"], "Hallo Movie");
+    assert_eq!((list["hidden"][1]["title"].clone(), list["hidden"][1]["hiddenEpisodes"].clone(), list["hidden"][1]["source"].clone()), (json!("Lost Show"), json!(2), json!("audio")));
     assert_eq!(list["hidden"][0]["summary"], "Only in German");
     assert_eq!(list["unknown"][0]["title"], "Mystery Film");
 
@@ -400,5 +402,343 @@ async fn request_english_files_a_native_request() {
     assert_eq!(t.counts().await["films"], 1);
     // Re-check now answers with the counts.
     assert!(t.post_ok("/admin/language-hiding/recheck", json!({})).await["counts"].is_object());
+    t.finish().await;
+}
+
+// ---- the signals, inference, automatic requests and request-all ---------------------------------
+
+impl T {
+    async fn meta(&self, id: TitleId, v: Value) {
+        sqlx::query("UPDATE titles SET metadata = metadata || $2 WHERE id = $1").bind(id.0).bind(v).execute(self.cat.pool()).await.unwrap();
+    }
+
+    /// A movie whose only copy is at `path`, probed with `langs` (none: no audio rows at all).
+    async fn movie_at(&self, lib: LibraryId, name: &str, path: &str, langs: &[&str]) -> TitleId {
+        let src = self.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+        let m = self.cat.upsert_movie(&NewTitle { library_id: Some(lib), year: Some(2020), ..NewTitle::new(name) }).await.unwrap();
+        self.file(src, path, m, langs, json!({})).await;
+        m
+    }
+
+    /// (hidden, unknown, source, reason, found) of a title.
+    async fn verdict(&self, id: TitleId) -> (bool, bool, Option<String>, Option<String>, Vec<String>) {
+        sqlx::query_as("SELECT lang_hidden, lang_unknown, lang_source, lang_reason, lang_found FROM titles WHERE id = $1").bind(id.0).fetch_one(self.cat.pool()).await.unwrap()
+    }
+
+    async fn native_requests(&self) {
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('requests', '{\"mode\": \"native\"}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value").execute(self.cat.pool()).await.unwrap();
+    }
+
+    async fn auto(&self) -> usize {
+        let cfg = tachyon_api::langhide::config(self.cat.pool()).await.unwrap();
+        tachyon_api::langhide::auto_request(self.cat.pool(), &cfg).await.unwrap()
+    }
+
+    async fn request_count(&self, tmdb: i64) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM media_requests WHERE tmdb_id = $1").bind(tmdb).fetch_one(self.cat.pool()).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn every_cheap_signal_decides_in_its_order_and_says_so() {
+    let t = t!();
+    let lib = t.library("Movies", LibraryKind::Movies).await;
+    // 1. Probed audio.
+    let audio = t.movie_at(lib, "Audio Film", "/m/Audio Film.mkv", &["ger"]).await;
+    // 2. A tag in the name, never probed; MULTi counts as English.
+    let tag = t.movie_at(lib, "Tag Film", "/m/Tag.Film.2020.iTALiAN.1080p.BluRay.x264-GRP.mkv", &[]).await;
+    let multi = t.movie_at(lib, "Multi Film", "/m/Multi.Film.2020.MULTi.1080p.WEB.x264-GRP.mkv", &[]).await;
+    let subbed = t.movie_at(lib, "Subbed Film", "/m/Subbed.Film.2020.VOSTFR.1080p.WEB.x264-GRP.mkv", &[]).await;
+    t.meta(subbed, json!({"originalLanguage": "en"})).await;
+    // 3. A folder hint.
+    let folder = t.movie_at(lib, "Folder Film", "/kdrama/Folder Film/Folder Film.mkv", &[]).await;
+    // 4. TMDB's original language: untagged and never probed.
+    let en = t.movie_at(lib, "Original English", "/m/Original English.mkv", &[]).await;
+    t.meta(en, json!({"originalLanguage": "en"})).await;
+    let ko = t.movie_at(lib, "Original Korean", "/m/Original Korean.mkv", &[]).await;
+    t.meta(ko, json!({"originalLanguage": "ko"})).await;
+    let mixed = t.movie_at(lib, "Mixed Film", "/m/Mixed Film.mkv", &[]).await;
+    t.meta(mixed, json!({"originalLanguage": "ko", "spokenLanguages": ["ko", "en"]})).await;
+    // 5. Origin country.
+    let country = t.movie_at(lib, "Country Film", "/m/Country Film.mkv", &[]).await;
+    t.meta(country, json!({"originCountry": ["JP"]})).await;
+    // Nothing at all, and unlabelled tracks.
+    let none = t.movie_at(lib, "Mystery Film", "/m/Mystery Film.mkv", &[]).await;
+    let unlabelled = t.movie_at(lib, "Unlabelled Film", "/m/Unlabelled Film.mkv", &["und"]).await;
+    // Tracks beat a contradicting tag.
+    let beats = t.movie_at(lib, "Tracks Win", "/m/Tracks.Win.2020.GERMAN.mkv", &["eng"]).await;
+    t.put_ok("/admin/language-hiding", json!({"enabled": true})).await;
+    t.judge().await;
+    let src = |s: &str| Some(s.to_string());
+    let v = |h, u, s: Option<String>, r: Option<&str>, f: &[&str]| (h, u, s, r.map(str::to_string), f.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+    assert_eq!(t.verdict(audio).await, v(true, false, src("audio"), None, &["de"]));
+    assert_eq!(t.verdict(tag).await, v(true, false, src("release"), None, &["it"]));
+    assert_eq!(t.verdict(multi).await, v(false, false, src("release"), None, &[]));
+    assert_eq!(t.verdict(subbed).await, v(false, false, src("release"), None, &[]), "VOSTFR of an English original is English audio");
+    assert_eq!(t.verdict(folder).await, v(true, false, src("folder"), None, &["ko"]));
+    assert_eq!(t.verdict(en).await, v(false, false, src("tmdb"), None, &[]));
+    assert_eq!(t.verdict(ko).await, v(true, false, src("tmdb"), None, &["ko"]));
+    assert_eq!(t.verdict(mixed).await, v(false, true, None, Some("mixedLanguages"), &[]));
+    assert_eq!(t.verdict(country).await, v(true, false, src("country"), None, &["ja"]));
+    assert_eq!(t.verdict(none).await, v(false, true, None, Some("noSignal"), &[]));
+    assert_eq!(t.verdict(unlabelled).await, v(false, true, None, Some("unlabelledTracks"), &[]));
+    assert_eq!(t.verdict(beats).await, v(false, false, src("audio"), None, &[]));
+    // The counts say why the rest can't be told, and how the others were decided.
+    let c = t.counts().await;
+    assert_eq!(c["unknown"], 3);
+    assert_eq!((c["unknownReasons"]["noSignal"].clone(), c["unknownReasons"]["unlabelledTracks"].clone(), c["unknownReasons"]["mixedLanguages"].clone()), (json!(1), json!(1), json!(1)));
+    assert_eq!(c["sources"]["audio"], 2);
+    assert_eq!(c["sources"]["tmdb"], 2);
+    // The list says which signal hid each title and why the others are undecided.
+    let list = t.get("/admin/language-hiding/titles").await;
+    let hidden: HashMap<String, String> = list["hidden"].as_array().unwrap().iter().map(|h| (h["title"].as_str().unwrap().to_string(), h["source"].as_str().unwrap().to_string())).collect();
+    assert_eq!(hidden["Folder Film"], "folder");
+    assert_eq!(hidden["Country Film"], "country");
+    let why: HashMap<String, String> = list["unknown"].as_array().unwrap().iter().map(|h| (h["title"].as_str().unwrap().to_string(), h["reason"].as_str().unwrap().to_string())).collect();
+    assert_eq!(why["Mystery Film"], "noSignal");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn episodes_without_a_signal_take_their_season_then_their_show() {
+    let t = t!();
+    let shows = t.library("Shows", LibraryKind::Shows).await;
+    let src = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+    let mk = |name: &'static str, tmdb: i64| {
+        let cat = t.cat.clone();
+        async move { cat.upsert_show(&NewTitle { library_id: Some(shows), year: Some(2000), tmdb_id: Some(tmdb), ..NewTitle::new(name) }).await.unwrap() }
+    };
+    // German show: S1 has two German-tagged episodes and one bare one; S2 has only bare ones.
+    let german = mk("German Show", 801).await;
+    let mut eps = Vec::new();
+    for (s, e, path) in [
+        (1, 1, "/g/German.Show.S01E01.GERMAN.1080p.WEB.mkv"),
+        (1, 2, "/g/German.Show.S01E02.GERMAN.1080p.WEB.mkv"),
+        (1, 3, "/g/German.Show.S01E03.1080p.WEB.mkv"),
+        (2, 1, "/g/German.Show.S02E01.1080p.WEB.mkv"),
+    ] {
+        let season = t.cat.upsert_season(german, s, &NewTitle::new("")).await.unwrap();
+        let ep = t.cat.upsert_episode(season, e, &NewTitle::new(format!("E{e}"))).await.unwrap();
+        t.file(src, path, ep, &[], json!({})).await;
+        eps.push(ep);
+    }
+    // English show: two ENGLISH-tagged, one bare.
+    let english = mk("English Show", 802).await;
+    let mut en_eps = Vec::new();
+    for (e, path) in [(1, "/e/English.Show.S01E01.ENGLISH.1080p.mkv"), (2, "/e/English.Show.S01E02.ENGLISH.1080p.mkv"), (3, "/e/English.Show.S01E03.1080p.mkv")] {
+        let season = t.cat.upsert_season(english, 1, &NewTitle::new("")).await.unwrap();
+        let ep = t.cat.upsert_episode(season, e, &NewTitle::new(format!("E{e}"))).await.unwrap();
+        t.file(src, path, ep, &[], json!({})).await;
+        en_eps.push(ep);
+    }
+    // A show with no signal anywhere.
+    let blank = mk("Blank Show", 803).await;
+    let season = t.cat.upsert_season(blank, 1, &NewTitle::new("")).await.unwrap();
+    let blank_ep = t.cat.upsert_episode(season, 1, &NewTitle::new("E1")).await.unwrap();
+    t.file(src, "/b/e1.mkv", blank_ep, &[], json!({})).await;
+    t.put_ok("/admin/language-hiding", json!({"enabled": true})).await;
+    t.judge().await;
+    let src_of = |s: &str| Some(s.to_string());
+    assert_eq!(t.verdict(eps[0]).await.2, src_of("release"));
+    assert_eq!(t.verdict(eps[2]).await, (true, false, src_of("season"), None, vec!["de".to_string()]), "S1E3 takes its season's German");
+    assert_eq!(t.verdict(eps[3]).await, (true, false, src_of("show"), None, vec!["de".to_string()]), "S2E1 has no evidence in its season: the show's");
+    assert_eq!(t.verdict(en_eps[2]).await, (false, false, src_of("season"), None, vec![]), "the bare episode of the English show is fine");
+    assert_eq!(t.verdict(blank_ep).await, (false, true, None, Some("noSignal".to_string()), vec![]));
+    // The whole German show is hidden (everything below it is), the English one is not.
+    let (g, e): (bool, bool) = (
+        sqlx::query_scalar("SELECT lang_hidden FROM titles WHERE id = $1").bind(german.0).fetch_one(t.cat.pool()).await.unwrap(),
+        sqlx::query_scalar("SELECT lang_hidden FROM titles WHERE id = $1").bind(english.0).fetch_one(t.cat.pool()).await.unwrap(),
+    );
+    assert!(g && !e);
+    assert_eq!(t.counts().await["unknown"], 1);
+    // The bare episode's file is flagged foreign too (not the default version).
+    let foreign: bool = sqlx::query_scalar("SELECT lang_foreign FROM files WHERE path = '/g/German.Show.S02E01.1080p.WEB.mkv'").fetch_one(t.cat.pool()).await.unwrap();
+    assert!(foreign);
+
+    // A new English tag in season 2's evidence changes the inferred verdict on the next pass.
+    let s2 = t.cat.upsert_season(german, 2, &NewTitle::new("")).await.unwrap();
+    for e in [2, 3] {
+        let ep = t.cat.upsert_episode(s2, e, &NewTitle::new(format!("E{e}"))).await.unwrap();
+        t.file(src, &format!("/g/German.Show.S02E0{e}.ENGLISH.1080p.WEB.mkv"), ep, &[], json!({})).await;
+    }
+    t.judge().await;
+    assert_eq!(t.verdict(eps[3]).await, (false, false, src_of("season"), None, vec![]), "season 2 is now mostly English");
+    t.finish().await;
+}
+
+/// The seed with TMDB ids and English originals: "Hallo Movie" (German copy) and show 900 (German S1E1 and S2E1).
+async fn english_seed(t: &T) -> (TitleId, TitleId) {
+    let (_m, _s, hallo, show) = seed(t).await;
+    sqlx::query("UPDATE titles SET tmdb_id = 4242 WHERE id = $1").bind(hallo.0).execute(t.cat.pool()).await.unwrap();
+    t.meta(hallo, json!({"originalLanguage": "en"})).await;
+    t.meta(show, json!({"originalLanguage": "en"})).await;
+    (hallo, show)
+}
+
+#[tokio::test]
+async fn english_titles_hidden_for_their_file_are_requested_once_within_the_rate_cap() {
+    let t = t!();
+    let (hallo, show) = english_seed(&t).await;
+    t.native_requests().await;
+    // Off by default: nothing is requested.
+    t.put_ok("/admin/language-hiding", json!({"enabled": true})).await;
+    t.judge().await;
+    assert!(t.verdict(hallo).await.0);
+    assert_eq!(t.auto().await, 0);
+    assert_eq!(t.request_count(4242).await, 0);
+
+    // On: the English movie and the English show's German episodes are requested, wanting English audio.
+    let cfg = t.put_ok("/admin/language-hiding", json!({"autoRequestEnglish": true})).await;
+    assert_eq!((cfg["autoRequestEnglish"].clone(), cfg["autoRequestsPerHour"].clone()), (json!(true), json!(20)));
+    assert_eq!(t.auto().await, 2);
+    let r: (String, String, Option<String>) = sqlx::query_as("SELECT status, backend, want_audio FROM media_requests WHERE tmdb_id = 4242").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(r, ("approved".to_string(), "native".to_string(), Some("en".to_string())), "the admin's request follows the approval rules");
+    let eps: Value = sqlx::query_scalar("SELECT episodes FROM media_requests WHERE tmdb_id = 900").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(eps, json!([{"season": 1, "episode": 1}, {"season": 2, "episode": 1}]));
+    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM lang_auto_requests").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(logged, 2);
+    // No duplicates, however often it runs.
+    assert_eq!(t.auto().await, 0);
+    assert_eq!(t.request_count(4242).await, 1);
+    // The title lists show it as requested.
+    let list = t.get("/admin/language-hiding/titles").await;
+    assert!(list["hidden"].as_array().unwrap().iter().all(|h| h["requested"] == true), "{list}");
+
+    // A foreign original is never auto-requested, nor is a title someone already asked for or an admin declined.
+    let lib = t.library("More", LibraryKind::Movies).await;
+    let korean = t.movie_at(lib, "Korean Original", "/m/Korean.Original.2020.GERMAN.1080p.WEB.mkv", &[]).await;
+    t.meta(korean, json!({"originalLanguage": "ko"})).await;
+    sqlx::query("UPDATE titles SET tmdb_id = 5001 WHERE id = $1").bind(korean.0).execute(t.cat.pool()).await.unwrap();
+    let mut en_films = Vec::new();
+    for (i, name) in ["Dub One", "Dub Two", "Dub Three", "Dub Four", "Dub Five"].iter().enumerate() {
+        let m = t.movie_at(lib, name, &format!("/m/{}.2020.GERMAN.1080p.WEB.mkv", name.replace(' ', ".")), &[]).await;
+        t.meta(m, json!({"originalLanguage": "en"})).await;
+        sqlx::query("UPDATE titles SET tmdb_id = $2 WHERE id = $1").bind(m.0).bind(6001 + i as i64).execute(t.cat.pool()).await.unwrap();
+        en_films.push(m);
+    }
+    let admin: i64 = sqlx::query_scalar("SELECT id FROM users WHERE permissions->>'admin' = 'true' ORDER BY id LIMIT 1").fetch_one(t.cat.pool()).await.unwrap();
+    for (tmdb, status) in [(6004, "sent"), (6005, "declined")] {
+        sqlx::query("INSERT INTO media_requests (user_id, media_type, tmdb_id, title, status, backend) VALUES ($1, 'movie', $2, 'x', $3, 'native')").bind(admin).bind(tmdb).bind(status).execute(t.cat.pool()).await.unwrap();
+    }
+    t.judge().await;
+    assert!(t.verdict(korean).await.0 && t.verdict(en_films[0]).await.0);
+    // The cap: two an hour. Of the three open candidates, two are requested now.
+    sqlx::query("UPDATE lang_auto_requests SET created_at = now() - interval '2 hours'").execute(t.cat.pool()).await.unwrap();
+    t.put_ok("/admin/language-hiding", json!({"autoRequestsPerHour": 2})).await;
+    assert_eq!(t.auto().await, 2);
+    assert_eq!(t.auto().await, 0, "the hourly cap is reached");
+    assert_eq!(t.request_count(5001).await, 0, "a Korean original is foreign by origin");
+    assert_eq!((t.request_count(6004).await, t.request_count(6005).await), (1, 1), "already requested or declined: left alone");
+    let cfg = t.get("/admin/language-hiding").await;
+    assert_eq!(cfg["autoRequestsLastHour"], 2);
+    // An hour later the cap has room again: the third one goes.
+    sqlx::query("UPDATE lang_auto_requests SET created_at = now() - interval '2 hours'").execute(t.cat.pool()).await.unwrap();
+    assert_eq!(t.auto().await, 1);
+    assert_eq!(t.auto().await, 0, "everything eligible has been asked for");
+    let _ = show;
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn automatic_requests_wait_for_approval_when_the_admin_needs_it() {
+    let t = t!();
+    let (_hallo, _show) = english_seed(&t).await;
+    t.native_requests().await;
+    sqlx::query("UPDATE settings SET value = '{\"mode\": \"native\", \"autoApproveAdmins\": false}' WHERE key = 'requests'").execute(t.cat.pool()).await.unwrap();
+    t.put_ok("/admin/language-hiding", json!({"enabled": true, "autoRequestEnglish": true})).await;
+    t.judge().await;
+    assert_eq!(t.auto().await, 2);
+    let status: String = sqlx::query_scalar("SELECT status FROM media_requests WHERE tmdb_id = 4242").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(status, "pending");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn nothing_is_requested_automatically_without_native_requests() {
+    let t = t!();
+    let (_hallo, _show) = english_seed(&t).await;
+    t.put_ok("/admin/language-hiding", json!({"enabled": true, "autoRequestEnglish": true})).await;
+    t.judge().await;
+    assert_eq!(t.auto().await, 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn request_all_in_a_language_skips_what_is_already_requested() {
+    let t = t!();
+    let lib = t.library("Movies", LibraryKind::Movies).await;
+    let mut ids = Vec::new();
+    for (i, (name, lang)) in [("De One", "GERMAN"), ("De Two", "GERMAN"), ("De Three", "GERMAN"), ("Fr One", "FRENCH")].iter().enumerate() {
+        let m = t.movie_at(lib, name, &format!("/m/{}.2020.{lang}.1080p.WEB.mkv", name.replace(' ', ".")), &[]).await;
+        sqlx::query("UPDATE titles SET tmdb_id = $2 WHERE id = $1").bind(m.0).bind(7001 + i as i64).execute(t.cat.pool()).await.unwrap();
+        ids.push(m);
+    }
+    // A German one without a TMDB match, and one already requested.
+    let no_tmdb = t.movie_at(lib, "De Nameless", "/m/De.Nameless.2020.GERMAN.1080p.WEB.mkv", &[]).await;
+    let admin: i64 = {
+        t.put_ok("/admin/language-hiding", json!({"enabled": true})).await;
+        sqlx::query_scalar("SELECT id FROM users WHERE permissions->>'admin' = 'true' ORDER BY id LIMIT 1").fetch_one(t.cat.pool()).await.unwrap()
+    };
+    sqlx::query("INSERT INTO media_requests (user_id, media_type, tmdb_id, title, status, backend) VALUES ($1, 'movie', 7002, 'De Two', 'approved', 'native')").bind(admin).execute(t.cat.pool()).await.unwrap();
+    t.judge().await;
+    let _ = no_tmdb;
+    let by = t.get("/admin/language-hiding/by-language").await;
+    let g: HashMap<String, Value> = by["languages"].as_array().unwrap().iter().map(|l| (l["code"].as_str().unwrap().to_string(), l.clone())).collect();
+    assert_eq!((g["de"]["titles"].clone(), g["de"]["requestable"].clone(), g["de"]["requested"].clone(), g["de"]["noTmdb"].clone()), (json!(4), json!(2), json!(1), json!(1)));
+    assert_eq!((g["fr"]["titles"].clone(), g["fr"]["requestable"].clone()), (json!(1), json!(1)));
+    assert_eq!(g["de"]["name"], "German");
+    // Request all German: two new requests, approved, wanting English.
+    let r = t.post_ok("/admin/language-hiding/request-all", json!({"language": "de"})).await;
+    assert_eq!(r["requested"], 2);
+    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as("SELECT tmdb_id, status, want_audio FROM media_requests WHERE tmdb_id IN (7001, 7003) ORDER BY tmdb_id").fetch_all(t.cat.pool()).await.unwrap();
+    assert_eq!(rows, [(7001, "approved".to_string(), Some("en".to_string())), (7003, "approved".to_string(), Some("en".to_string()))]);
+    assert_eq!(t.request_count(7004).await, 0, "French wasn't asked for");
+    assert_eq!(t.request_count(7002).await, 1, "no duplicate of the one already requested");
+    // Again: nothing left to request.
+    assert_eq!(t.post_ok("/admin/language-hiding/request-all", json!({"language": "de"})).await["requested"], 0);
+    let by = t.get("/admin/language-hiding/by-language").await;
+    let de = by["languages"].as_array().unwrap().iter().find(|l| l["code"] == "de").unwrap().clone();
+    assert_eq!((de["requestable"].clone(), de["requested"].clone()), (json!(0), json!(3)));
+    assert_eq!(t.call("POST", "/admin/language-hiding/request-all", Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+    // Per-title request still works for the French one.
+    t.post_ok(&format!("/admin/language-hiding/title/{}/request", ids[3].0), json!({})).await;
+    assert_eq!(t.request_count(7004).await, 1);
+    t.finish().await;
+}
+
+/// How the pass copes with a big catalog: 40,000 episodes of 400 shows, most of them never
+/// probed. Run it with `cargo test -p tachyon-api --test langhide -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn a_big_catalog_is_judged_in_batches() {
+    let t = t!();
+    let lib = t.library("Shows", LibraryKind::Shows).await;
+    let src = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+    let pool = t.cat.pool();
+    sqlx::query("INSERT INTO titles (kind, library_id, name, sort_name, year, tmdb_id, metadata) SELECT 'show', $1, 'Show ' || g, 'show ' || g, 2000, g, CASE WHEN g % 3 = 0 THEN '{\"originalLanguage\": \"en\"}'::jsonb ELSE '{}'::jsonb END FROM generate_series(1, 400) g")
+        .bind(lib.0)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO titles (kind, parent_id, name, sort_name, season_number) SELECT 'season', sh.id, 'S' || s, 's' || s, s FROM titles sh, generate_series(1, 4) s WHERE sh.kind = 'show'").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO titles (kind, parent_id, name, sort_name, episode_number) SELECT 'episode', se.id, 'E' || e, 'e' || e, e FROM titles se, generate_series(1, 25) e WHERE se.kind = 'season'").execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO files (source_id, title_id, path, size)
+         SELECT $1, e.id, '/s/' || sh.id || '/S' || se.season_number || '/Show.S0' || se.season_number || 'E' || e.episode_number || CASE WHEN e.id % 10 < 3 THEN '.GERMAN' WHEN e.id % 20 = 5 THEN '.ENGLISH' ELSE '' END || '.1080p.WEB.mkv', 1000
+         FROM titles e JOIN titles se ON se.id = e.parent_id JOIN titles sh ON sh.id = se.parent_id WHERE e.kind = 'episode'",
+    )
+    .bind(src.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    // Turning it on starts the pass in the background; a second one waits for it and finds nothing left.
+    let started = std::time::Instant::now();
+    t.put_ok("/admin/language-hiding", json!({"enabled": true})).await;
+    tachyon_api::langhide::apply(pool).await.unwrap();
+    let took = started.elapsed();
+    let c = t.counts().await;
+    eprintln!("40,000 episodes judged in {took:?}; counts {c}");
+    assert_eq!(c["pending"], 0);
+    assert!(c["unknown"].as_i64().unwrap() < 40_000, "inference decided episodes of shows with some evidence");
     t.finish().await;
 }

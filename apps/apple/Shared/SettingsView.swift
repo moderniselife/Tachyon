@@ -108,7 +108,7 @@ struct SettingsView: View {
                         .buttonStyle(SecondaryButtonStyle())
                 }
 
-                Text("Tachyon for Apple \u{00B7} \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")")
+                Text("Tachyon for Apple \u{00B7} \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0") (build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
                     .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
                     .foregroundStyle(Palette.muted)
             }

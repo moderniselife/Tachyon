@@ -142,6 +142,9 @@ pub struct Job<'a> {
 /// Safety margin on cut times: ffmpeg cuts at the first keyframe at or after the time, and
 /// the first packet of a run may sit a frame past its segment start.
 const CUT_MARGIN: f64 = 0.1;
+/// How far past a keyframe boundary a copied-video run aims its seek: more than ffmpeg's 3/23 s
+/// B-frame allowance, far less than the gap to the next keyframe.
+const COPY_SEEK_PAD: f64 = 0.2;
 
 const SW_TONEMAP: &str = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv";
 
@@ -216,7 +219,14 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
     // ---- input ----
     push(&["-analyzeduration", "3000000", "-probesize", "5000000"]);
     if start > 0.0 {
-        push(&["-ss", &format!("{start:.3}")]);
+        // Copied video starts on the keyframe at `start` (a plan boundary). For video with
+        // B-frames ffmpeg aims its seek 3/23 s early (its dts heuristic), which lands on the
+        // keyframe *before* `start`: the run then began seconds early, every cut fell on the
+        // wrong keyframe, and the segments overlapped and left holes (South Park S28E02: the
+        // picture repeated, jumped back, then froze under the sound). Aiming just past the
+        // boundary lands on it; the timestamps start from the first packet kept either way.
+        let seek = if matches!(d.video, VideoPlan::Copy) { start + COPY_SEEK_PAD } else { start };
+        push(&["-ss", &format!("{seek:.3}")]);
     }
     push(&["-protocol_whitelist", INPUT_PROTOCOLS, "-i", job.input_url]);
 
@@ -491,8 +501,12 @@ mod tests {
     fn seeking_restarts_at_the_segment_start() {
         let d = decision(VideoPlan::Copy, AudioPlan::Copy);
         let a = run(&FfmpegConfig::software("ffmpeg"), &d, 5);
-        assert_eq!(val(&a, "-ss"), "20.000");
-        assert!(has(&a, &["-ss", "20.000", "-protocol_whitelist", INPUT_PROTOCOLS, "-i", "http://127.0.0.1:8790/stream/s/a.mkv"]), "-ss goes before -i");
+        // aimed just past the keyframe at 20 s, so ffmpeg's B-frame seek heuristic doesn't land
+        // on the keyframe before it
+        assert_eq!(val(&a, "-ss"), "20.200");
+        assert!(has(&a, &["-ss", "20.200", "-protocol_whitelist", INPUT_PROTOCOLS, "-i", "http://127.0.0.1:8790/stream/s/a.mkv"]), "-ss goes before -i");
+        let enc = run(&FfmpegConfig::software("ffmpeg"), &decision(VideoPlan::Encode { codec: VideoCodecOut::H264, max_height: None, bitrate_kbps: 6000 }, AudioPlan::Copy), 5);
+        assert_eq!(val(&enc, "-ss"), "20.000", "a re-encode seeks exactly: its decoder trims to the frame");
         assert_eq!(val(&a, "-segment_start_number"), "5");
         // the next cut is segment 6 at 24 s, 4 s after the seek point
         assert!(val(&a, "-segment_times").starts_with("3.900,7.900"));

@@ -37,6 +37,7 @@ pub mod trakt;
 pub mod plexfriends;
 mod opensubs;
 mod people;
+pub mod discover;
 mod queries;
 mod missing;
 pub mod languages;
@@ -278,6 +279,7 @@ where
         .merge(opensubs::router())
         .merge(downloads::router())
         .merge(people::router())
+        .merge(discover::router())
         .merge(missing::router())
         .merge(accounts::router())
         .merge(langhide::user_router())
@@ -631,6 +633,8 @@ async fn art_image(State(state): State<ApiState>, _a: Authed, Path(key): Path<St
 /// (header and end fetched together, one request pair) so pressing Play is instant.
 async fn warm(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
     let id = parse_id(&id)?;
+    // Opening a title page is a signal for Discover too.
+    let _ = discover::record(state.catalog.pool(), a.profile, id.0, "view", Some("title")).await;
     if let Some(target) = state.qa(&a).await?.playable_target(id, a.profile).await? {
         state.hooks.warm_title(target.0);
     }

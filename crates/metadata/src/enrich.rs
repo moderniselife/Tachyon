@@ -142,7 +142,7 @@ pub fn valid_image_path(p: &str) -> bool {
 /// whose field is not locked.
 const MATCH_KEYS: &[&str] = &[
     "tmdbMatched", "tmdbDepth", "enrichedAt", "status", "cast", "genres", "networks", "studios", "contentRating", "certifications", "keywords", "videos",
-    "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate", "tmdbEpisodes", "nextAirDate",
+    "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate", "tmdbEpisodes", "nextAirDate", "episodeExtras",
     "tagline", "poster", "posterGenerated", "posterStyle", "posterDirected", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
     "fanartAt", "clearlogo", "clearart", "banner", "anilistAt", "anime",
 ];
@@ -336,6 +336,7 @@ impl Enricher {
                     OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2)
                     -- matched shows from before the episode count and next air date were kept
                     OR (kind = 'show' AND metadata->>'tmdbMatched' = 'true' AND NOT (metadata ? 'nextAirDate'))
+                    OR (kind = 'show' AND metadata->>'tmdbMatched' = 'true' AND NOT (metadata ? 'episodeExtras'))
                     OR (metadata->>'tmdbMatched' = 'false' AND coalesce((metadata->>'matcherVersion')::int, 0) < $3
                         AND metadata->>'matchSource' IS DISTINCT FROM 'manual' AND NOT (metadata ? 'matchReviewed')))
              ORDER BY (metadata ? 'poster'), (metadata ? 'plexKey'), added_at DESC, id DESC LIMIT $1",
@@ -513,7 +514,8 @@ impl Enricher {
         // A title refreshed only for the deeper metadata keeps its seasons as they are.
         // (A title that was enriched but never matched has no seasons yet.)
         let refresh = t.metadata.get("enrichedAt").is_some() && t.metadata.get("tmdbMatched").and_then(Value::as_bool) == Some(true);
-        if is_show && !refresh {
+        // ... unless its episodes predate their ratings and credits (`episodeExtras`).
+        if is_show && (!refresh || t.metadata.get("episodeExtras").is_none()) {
             self.apply_seasons(&t, &details).await?;
         }
         Ok(Outcome::Matched { tmdb_id })
@@ -926,6 +928,7 @@ impl Enricher {
         .fetch_all(&self.pool)
         .await?;
         if children.is_empty() {
+            self.mark_episode_extras(t.id).await?;
             return Ok(());
         }
         let layout = AbsoluteMap::new(&d.seasons);
@@ -1032,7 +1035,7 @@ impl Enricher {
                 overview: info.overview.clone(),
                 air_date: info.air_date.clone().filter(|s| !s.is_empty()),
                 absolute_number: abs,
-                set: json!({}),
+                set: episode_extras(info),
                 fill: Value::Object(fill),
             });
         }
@@ -1049,6 +1052,14 @@ impl Enricher {
         for chunk in erows.chunks(500) {
             self.write(chunk).await?;
         }
+        self.mark_episode_extras(t.id).await?;
+        Ok(())
+    }
+
+    /// Episodes now carry TMDB's rating and credits; a show enriched before that gets them on its
+    /// next pass (see `pending`).
+    async fn mark_episode_extras(&self, show: i64) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE titles SET metadata = metadata || '{\"episodeExtras\": true}'::jsonb WHERE id = $1").bind(show).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -1109,3 +1120,65 @@ mod tests {
         assert_eq!(pick_match(&[h], "One Piece", Some(1999)).map(|h| h.id), Some(5));
     }
 }
+
+/// An episode's TMDB rating (when enough people voted), directors, writers and guest stars.
+fn episode_extras(info: &crate::tmdb::EpisodeInfo) -> Value {
+    let mut set = Map::new();
+    if let (Some(r), Some(n)) = (info.vote_average, info.vote_count) {
+        if r > 0.0 && n >= 3 {
+            set.insert("rating".into(), json!((r * 10.0).round() / 10.0));
+            set.insert("ratingVotes".into(), json!(n));
+        }
+    }
+    let jobs = |want: &[&str]| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for c in info.crew.iter().filter(|c| c.job.as_deref().is_some_and(|j| want.contains(&j))) {
+            if !c.name.is_empty() && !out.contains(&c.name) {
+                out.push(c.name.clone());
+            }
+        }
+        out
+    };
+    let directors = jobs(&["Director"]);
+    let writers = jobs(&["Writer", "Teleplay", "Story", "Screenplay"]);
+    if !directors.is_empty() {
+        set.insert("directors".into(), json!(directors));
+    }
+    if !writers.is_empty() {
+        set.insert("writers".into(), json!(writers));
+    }
+    let guests: Vec<Value> = info
+        .guest_stars
+        .iter()
+        .filter(|g| !g.name.is_empty())
+        .take(12)
+        .map(|g| json!({"name": g.name, "character": g.character.as_deref().unwrap_or("")}))
+        .collect();
+    if !guests.is_empty() {
+        set.insert("guestStars".into(), json!(guests));
+    }
+    Value::Object(set)
+}
+
+#[cfg(test)]
+mod episode_extras_tests {
+    use super::*;
+
+    #[test]
+    fn episodes_keep_their_rating_crew_and_guests() {
+        let info: crate::tmdb::EpisodeInfo = serde_json::from_value(json!({
+            "episode_number": 4, "vote_average": 8.36, "vote_count": 41,
+            "crew": [{"name": "Ben Stiller", "job": "Director"}, {"name": "Dan Erickson", "job": "Writer"}, {"name": "Someone", "job": "Editor"}],
+            "guest_stars": [{"name": "Christopher Walken", "character": "Burt"}]
+        }))
+        .unwrap();
+        let v = episode_extras(&info);
+        assert_eq!(v["rating"], 8.4);
+        assert_eq!(v["directors"], json!(["Ben Stiller"]));
+        assert_eq!(v["writers"], json!(["Dan Erickson"]));
+        assert_eq!(v["guestStars"][0]["character"], "Burt");
+        let few: crate::tmdb::EpisodeInfo = serde_json::from_value(json!({"episode_number": 1, "vote_average": 10.0, "vote_count": 1})).unwrap();
+        assert_eq!(episode_extras(&few), json!({}), "one vote isn't a rating");
+    }
+}
+

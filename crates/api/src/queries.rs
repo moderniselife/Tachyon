@@ -413,6 +413,12 @@ impl Q<'_> {
             watched: r.played == Some(true),
             ready,
             overview: r.overview.clone(),
+            rating: r.metadata.get("rating").and_then(Value::as_f64).filter(|v| *v > 0.0),
+            credits: {
+                let names = |k: &str| -> Vec<String> { r.metadata.get(k).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default() };
+                let c = crate::dto::EpisodeCredits { directors: names("directors"), writers: names("writers"), guest_stars: r.metadata.get("guestStars").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default() };
+                (!c.directors.is_empty() || !c.writers.is_empty() || !c.guest_stars.is_empty()).then_some(c)
+            },
         }
     }
 

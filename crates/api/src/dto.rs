@@ -48,6 +48,25 @@ pub struct TitleCard {
     pub number: Option<i32>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeCredits {
+    #[serde(default)]
+    pub directors: Vec<String>,
+    #[serde(default)]
+    pub writers: Vec<String>,
+    #[serde(default)]
+    pub guest_stars: Vec<GuestStar>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestStar {
+    pub name: String,
+    #[serde(default)]
+    pub character: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EpisodeCard {
@@ -64,6 +83,12 @@ pub struct EpisodeCard {
     pub watched: bool,
     pub ready: bool,
     pub overview: Option<String>,
+    /// TMDB's audience score for the episode, out of 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    /// Directors, writers and guest stars, from TMDB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<EpisodeCredits>,
 }
 
 /// A row item: a plain card or an episode card (they serialise flat either way).

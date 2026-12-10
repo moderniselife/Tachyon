@@ -557,6 +557,14 @@ pub struct EpisodeInfo {
     pub runtime: Option<i64>,
     #[serde(default)]
     pub still_path: Option<String>,
+    #[serde(default)]
+    pub vote_average: Option<f64>,
+    #[serde(default)]
+    pub vote_count: Option<i64>,
+    #[serde(default)]
+    pub crew: Vec<CrewMember>,
+    #[serde(default)]
+    pub guest_stars: Vec<CastMember>,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]

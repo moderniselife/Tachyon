@@ -49,6 +49,9 @@ pub struct TrailerDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RatingsDto {
+    /// TMDB's audience score out of 10.
+    #[serde(default)]
+    pub tmdb: Option<f64>,
     pub imdb: Option<f64>,
     pub imdb_votes: Option<i64>,
     pub rotten_tomatoes: Option<i64>,
@@ -114,12 +117,16 @@ impl Q<'_> {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|v| Some(TrailerDto { key: v.get("key")?.as_str()?.to_owned(), name: v.get("name").and_then(Value::as_str).unwrap_or("Trailer").to_owned(), kind: v.get("type").and_then(Value::as_str).unwrap_or("Trailer").to_owned() })).collect())
             .unwrap_or_default();
-        if let Some(r) = meta.get("ratings").filter(|r| r.is_object()) {
+        let tmdb = meta.get("rating").and_then(|r| r.as_f64().or_else(|| r.as_str().and_then(|s| s.parse().ok()))).filter(|r| *r > 0.0).map(|r| (r * 10.0).round() / 10.0);
+        let r = meta.get("ratings").filter(|r| r.is_object());
+        if tmdb.is_some() || r.is_some() {
+            let get = |k: &str| r.and_then(|r| r.get(k));
             x.ratings = Some(RatingsDto {
-                imdb: r.get("imdb").and_then(Value::as_f64),
-                imdb_votes: r.get("imdbVotes").and_then(Value::as_i64),
-                rotten_tomatoes: r.get("rottenTomatoes").and_then(Value::as_i64),
-                metacritic: r.get("metacritic").and_then(Value::as_i64),
+                tmdb,
+                imdb: get("imdb").and_then(Value::as_f64),
+                imdb_votes: get("imdbVotes").and_then(Value::as_i64),
+                rotten_tomatoes: get("rottenTomatoes").and_then(Value::as_i64),
+                metacritic: get("metacritic").and_then(Value::as_i64),
             });
         }
 

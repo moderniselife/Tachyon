@@ -54,6 +54,10 @@ struct Queue {
     running: HashSet<i64>,
     /// Files that failed recently: not retried for a day.
     failed: HashMap<i64, Instant>,
+    /// Sources that are down (503s, the circuit open): their jobs wait here, not failed, until
+    /// the time given, then go back in the queue.
+    resting: HashMap<String, Instant>,
+    parked: Vec<Job>,
 }
 
 pub struct Indexer {
@@ -82,6 +86,9 @@ pub struct IndexerStats {
     pub built: u64,
     pub failed: u64,
     pub per_minute: f64,
+    /// Jobs waiting for a source that is down, and those sources.
+    pub waiting: usize,
+    pub sources_down: Vec<String>,
 }
 
 impl Indexer {
@@ -147,6 +154,8 @@ impl Indexer {
             built: self.built.load(Relaxed),
             failed: self.failures.load(Relaxed),
             per_minute: self.built.load(Relaxed) as f64 / mins.max(1.0 / 60.0),
+            waiting: q.parked.len(),
+            sources_down: q.resting.keys().cloned().collect(),
         }
     }
 
@@ -168,9 +177,28 @@ impl Indexer {
 
     fn pop(&self) -> Option<Job> {
         let mut q = self.q.lock().unwrap();
+        // A source back from its rest gets its parked jobs back.
+        let now = Instant::now();
+        let back: Vec<String> = q.resting.iter().filter(|(_, until)| **until <= now).map(|(k, _)| k.clone()).collect();
+        if !back.is_empty() {
+            for k in &back {
+                q.resting.remove(k);
+            }
+            let parked = std::mem::take(&mut q.parked);
+            let (wake, keep): (Vec<Job>, Vec<Job>) = parked.into_iter().partition(|j| back.contains(&j.source));
+            q.parked = keep;
+            for j in wake {
+                q.queued.insert(j.file, j.prio);
+                q.heap.push(j);
+            }
+        }
         while let Some(job) = q.heap.pop() {
             // stale entry (re-queued at a higher priority, or already done)
             if q.queued.get(&job.file) != Some(&job.prio) {
+                continue;
+            }
+            if q.resting.contains_key(&job.source) {
+                q.parked.push(job);
                 continue;
             }
             q.queued.remove(&job.file);
@@ -276,6 +304,13 @@ impl Indexer {
             }
             Ok(Err(e)) => {
                 let why = e.to_string();
+                // The source is down (its circuit is open, or it answered 5xx): nothing wrong
+                // with the file. Park every job for that source until it has had a rest, instead
+                // of failing each one in turn (which marked 2,000 files failed for a day).
+                if source_down(&why) {
+                    self.rest(&job.source, Duration::from_secs(300));
+                    return true;
+                }
                 if why.contains("429") || why.contains("Too Many Requests") {
                     self.throttled.fetch_add(1, Relaxed);
                     tracing::debug!(source = %job.source, path = %job.path, "index throttled; will retry");
@@ -288,6 +323,16 @@ impl Indexer {
             Err(_) => self.fail(job, "timed out"),
         }
         false
+    }
+
+    fn rest(&self, source: &str, for_: Duration) {
+        let mut q = self.q.lock().unwrap();
+        let until = Instant::now() + for_;
+        let e = q.resting.entry(source.to_owned()).or_insert(until);
+        if *e < until {
+            *e = until;
+        }
+        tracing::info!(source, secs = for_.as_secs(), "indexer: source is down, its jobs wait");
     }
 
     fn fail(&self, job: &Job, why: &str) {
@@ -451,6 +496,14 @@ impl Indexer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_source_that_is_down_is_not_the_files_fault() {
+        assert!(super::source_down("rd is failing; not trying it for a while"));
+        assert!(super::source_down("http://127.0.0.1:9116/x answered 503"));
+        assert!(!super::source_down("http://127.0.0.1:9116/x answered 404"));
+        assert!(!super::source_down("not found: movies/x.mkv"));
+    }
+
     use super::*;
 
     #[test]
@@ -464,4 +517,10 @@ mod tests {
         let order: Vec<i64> = std::iter::from_fn(|| h.pop().map(|j| j.file)).collect();
         assert_eq!(order, [4, 3, 2, 1], "priority first, then first in");
     }
+}
+
+/// Whether an index build failed because the source itself is down rather than the file: its
+/// circuit is open, or it answered 500, 502, 503 or 504.
+fn source_down(why: &str) -> bool {
+    why.contains("is failing; not trying it for a while") || ["answered 500", "answered 502", "answered 503", "answered 504"].iter().any(|s| why.contains(s))
 }

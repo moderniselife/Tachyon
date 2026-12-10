@@ -80,6 +80,9 @@ function Indexer({ d }: { d: DashboardData }) {
       </div>
       <ul className="ad-lines">
         {rows.map(([k, n]) => <li key={k}><span>{names[k]}</span><strong>{fmtCount(n)}</strong></li>)}
+        {!!ix.waiting && (
+          <li><span>Waiting for {ix.sourcesDown?.length ? ix.sourcesDown.join(', ') : 'a source'} to come back</span><strong>{fmtCount(ix.waiting)}</strong></li>
+        )}
       </ul>
     </Card>
   );

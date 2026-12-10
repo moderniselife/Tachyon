@@ -343,7 +343,7 @@ impl AdminHooks for ServerAdmin {
 
     fn indexer_stats(&self) -> Option<Value> {
         let s = self.indexer.stats();
-        Some(json!({ "queued": s.queued, "queuedByPriority": s.queued_by_priority, "running": s.running, "built": s.built, "failed": s.failed, "perMinute": s.per_minute }))
+        Some(json!({ "queued": s.queued, "queuedByPriority": s.queued_by_priority, "running": s.running, "built": s.built, "failed": s.failed, "perMinute": s.per_minute, "waiting": s.waiting, "sourcesDown": s.sources_down }))
     }
 
     fn source_info(&self, name: &str) -> Option<SourceInfo> {

@@ -41,6 +41,9 @@ export interface IndexerStats {
   built: number;
   failed: number;
   perMinute: number;
+  /** Jobs waiting for a source that is down (not failed), and those sources. */
+  waiting?: number;
+  sourcesDown?: string[];
 }
 
 export interface SourceConnections {

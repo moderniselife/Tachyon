@@ -70,6 +70,8 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      # Archived unsigned: a development-signed archive needs registered devices, and the team
+      # has none. The export signs it for App Store distribution (cloud-managed certificate).
       - name: Archive
         run: |
           set -o pipefail
@@ -78,10 +80,7 @@ jobs:
             -scheme "${{ matrix.scheme }}" \
             -destination "generic/platform=${{ matrix.platform }}" \
             -archivePath "$RUNNER_TEMP/app.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
 
       - name: Upload to App Store Connect

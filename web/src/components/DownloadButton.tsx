@@ -10,7 +10,8 @@ import { Menu } from './Menu';
  * "Download" for a movie or an episode: pick a quality (with the size it will roughly be),
  * and the server makes the file. Once it is ready the same button saves it.
  */
-export function DownloadButton({ titleId, durationMs, fileId, originalBytes }: { titleId: string; durationMs?: number | null; fileId?: string | null; originalBytes?: number | null }) {
+export function DownloadButton({ titleId, durationMs, fileId, originalBytes, iconOnly = false }: { titleId: string; durationMs?: number | null; fileId?: string | null; originalBytes?: number | null; iconOnly?: boolean }) {
+  const cls = iconOnly ? 'btn btn-icon focusable' : 'btn focusable';
   const { data: jobs } = useDownloads();
   const create = useCreateDownload();
   const [error, setError] = useState<string | null>(null);
@@ -22,17 +23,17 @@ export function DownloadButton({ titleId, durationMs, fileId, originalBytes }: {
   if (target) {
     return (
       <>
-        <a className="btn focusable" href={target.href} download={target.filename} aria-label={`Save to this device (${QUALITIES[ready!.quality].label})`}>
-          <IconCheck size={20} />Save file
+        <a className={cls} href={target.href} download={target.filename} aria-label={`Save to this device (${QUALITIES[ready!.quality].label})`} title={iconOnly ? 'Save file' : undefined}>
+          <IconCheck size={20} />{!iconOnly && 'Save file'}
         </a>
-        <Link className="btn focusable" to="/downloads">Downloads</Link>
+        {!iconOnly && <Link className="btn focusable" to="/downloads">Downloads</Link>}
       </>
     );
   }
   if (active) {
     return (
-      <Link className="btn focusable" to="/downloads" aria-live="polite">
-        <IconDownload size={20} />{active.state === 'queued' ? 'Download queued' : `Preparing ${Math.round(active.progress * 100)}%`}
+      <Link className={cls} to="/downloads" aria-live="polite" aria-label={iconOnly ? (active.state === 'queued' ? 'Download queued' : `Preparing download, ${Math.round(active.progress * 100)}%`) : undefined}>
+        <IconDownload size={20} />{iconOnly ? (active.state === 'queued' ? null : <span className="btn-icon-badge">{Math.round(active.progress * 100)}%</span>) : active.state === 'queued' ? 'Download queued' : `Preparing ${Math.round(active.progress * 100)}%`}
       </Link>
     );
   }
@@ -51,8 +52,8 @@ export function DownloadButton({ titleId, durationMs, fileId, originalBytes }: {
           return { key: q, label: `${QUALITIES[q].label} · ${QUALITIES[q].hint}`, hint: size ? `~${fmtBytes(size, 1)}` : undefined, onSelect: () => ask(q) };
         })}
         button={({ props }) => (
-          <button type="button" className="btn focusable" disabled={create.isPending} {...props}>
-            <IconDownload size={20} />{create.isPending ? 'Starting…' : 'Download'}
+          <button type="button" className={cls} disabled={create.isPending} aria-label={iconOnly ? 'Download' : undefined} title={iconOnly ? 'Download' : undefined} {...props}>
+            <IconDownload size={20} />{!iconOnly && (create.isPending ? 'Starting…' : 'Download')}
           </button>
         )}
       />

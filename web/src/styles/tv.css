@@ -19,7 +19,10 @@
 [data-mode='tv'] .page-error { font-size: 2.4rem; gap: 2.4rem; }
 
 /* title page (TvDetail) */
-[data-mode='tv'] .title-page { grid-template-columns: 66rem minmax(0, 1fr); gap: 0; padding-top: 0; margin: 0 calc(-1 * var(--gutter)); padding-right: var(--gutter); }
+[data-mode='tv'] .title-page { grid-template-columns: 66rem minmax(0, 1fr); gap: 0; padding-top: 0; margin: 7rem calc(-1 * var(--gutter)) 0; padding-right: var(--gutter); }
+/* On a TV the title sits on its own artwork, lightly frosted: no dark sheet, the backdrop shows through. */
+[data-mode='tv'] .tp-sheet.glass-thick { background: rgba(8, 10, 16, 0.24); -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%); border-color: transparent; box-shadow: none; border-radius: 0; }
+[data-mode='tv'] .tp-sheet .tp-h1, [data-mode='tv'] .tp-sheet .tp-overview { text-shadow: 0 2px 24px rgba(0, 0, 0, 0.55); }
 [data-mode='tv'] .tp-side { padding-left: var(--gutter); gap: 2.2rem; }
 [data-mode='tv'] .back-link { font-size: 2rem; gap: 1rem; padding: 0.8rem 1.4rem 0.8rem 0.6rem; border-radius: 1.2rem; margin-left: -0.6rem; }
 [data-mode='tv'] .back-link svg { width: 2rem; height: 2rem; }

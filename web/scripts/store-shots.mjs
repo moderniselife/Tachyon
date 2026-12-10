@@ -42,7 +42,16 @@ for (const d of devices) {
   for (const [name, route] of d.pages) {
     const q = ['mockset=marketing', d.query].filter(Boolean).join('&');
     await page.goto(`${base}${route}${route.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'networkidle' });
-    await wait(1500);
+    await wait(800);
+    // Lazy artwork: scroll the page through once, then wait for every picture.
+    await page.evaluate(async () => {
+      for (const el of document.querySelectorAll('img')) el.loading = 'eager';
+      const h = document.documentElement.scrollHeight;
+      for (let y = 0; y < h; y += 600) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); }
+      window.scrollTo(0, 0);
+      await Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
+    });
+    await wait(1200);
     await page.screenshot({ path: path.join(out, `${d.name}-${name}.png`) });
     console.log('shot', d.name, name);
   }

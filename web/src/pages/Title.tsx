@@ -12,6 +12,7 @@ import { Badge } from '../components/Badge';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { MoreWays } from '../components/MoreWays';
+import { MoreActions } from '../components/MoreActions';
 import { WrongLanguage, type WrongLanguageTarget } from '../components/WrongLanguage';
 import { ReportIssue } from '../components/ReportIssue';
 import { LibraryRequestStrip } from '../components/RequestStrip';
@@ -298,21 +299,19 @@ export default function Title() {
           {t.playable && (
             <PlayLink id={playId} fileId={t.kind === 'show' ? null : fileId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
           )}
-          {(t.trailers?.length ?? 0) > 0 && (
-            <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
-          )}
-          {t.playable && <ReportIssue titleId={t.id} />}
-          {t.playable && <WrongLanguage targets={wrongLanguageTargets} />}
-          {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
-          {t.playable && (isMovie || t.kind === 'episode') && <MoreWays titleId={t.id} versions={versions} more={t.moreVersions ?? []} />}
-          {isAdmin && isMovie && multi && fileId && (
-            <Suspense fallback={null}>
-              <SplitVersion fileId={fileId} />
-            </Suspense>
-          )}
-          {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
+          <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
+            {isWatched && <IconCheck size={20} />}
+            {isWatched ? 'Watched' : 'Mark watched'}
+          </button>
+          <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
+            {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
+          </button>
+          <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.favorite} aria-label={t.favorite ? 'Favourited' : 'Favourite'} title={t.favorite ? 'Favourited' : 'Favourite'} onClick={() => favoriteMut.mutate({ id, on: !t.favorite })}>
+            <IconHeart size={20} />
+          </button>
           {t.playable && (isMovie || t.kind === 'episode' || next) && (
             <DownloadButton
+              iconOnly
               key={isMovie || t.kind === 'episode' ? t.id : next!.id}
               titleId={isMovie || t.kind === 'episode' ? t.id : next!.id}
               durationMs={isMovie || t.kind === 'episode' ? t.runtimeMs : next!.durationMs}
@@ -320,32 +319,33 @@ export default function Title() {
               originalBytes={isMovie ? (versions.find((v) => v.fileId === fileId) ?? defaultVersion(versions))?.size ?? null : null}
             />
           )}
-          <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
-            {isWatched && <IconCheck size={20} />}
-            {isWatched ? 'Watched' : 'Mark watched'}
-          </button>
-        </div>
-
-        <div className="tp-actions" aria-label="Your list">
-          <button type="button" className="btn focusable" aria-pressed={!!t.inWatchlist} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
-            {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
-            {t.inWatchlist ? 'On watchlist' : 'Watchlist'}
-          </button>
-          <button type="button" className="btn focusable" aria-pressed={!!t.favorite} onClick={() => favoriteMut.mutate({ id, on: !t.favorite })}>
-            <IconHeart size={20} />{t.favorite ? 'Favourited' : 'Favourite'}
-          </button>
-          <PlaylistMenu titleId={id} />
-          {isAdmin && t.playable && (
-            <Suspense fallback={null}>
-              <CopyToLocal titleId={id} kind={t.kind} title={t.title} season={t.kind === 'show' ? seasons.find((s) => s.id === activeSeason) : undefined} versionId={isMovie || t.kind === 'episode' ? fileId : null} />
-            </Suspense>
-          )}
-          <Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} />
-          {isAdmin && (
-            <Suspense fallback={null}>
-              <TitleTools id={id} kind={t.kind} />
-            </Suspense>
-          )}
+          <MoreActions>
+            {(t.trailers?.length ?? 0) > 0 && (
+              <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
+            )}
+            {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
+            {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
+            {t.playable && (isMovie || t.kind === 'episode') && <MoreWays titleId={t.id} versions={versions} more={t.moreVersions ?? []} />}
+            <PlaylistMenu titleId={id} />
+            <div className="more-rate"><span>Your rating</span><Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} /></div>
+            {t.playable && <WrongLanguage targets={wrongLanguageTargets} />}
+            {t.playable && <ReportIssue titleId={t.id} />}
+            {isAdmin && isMovie && multi && fileId && (
+              <Suspense fallback={null}>
+                <SplitVersion fileId={fileId} />
+              </Suspense>
+            )}
+            {isAdmin && t.playable && (
+              <Suspense fallback={null}>
+                <CopyToLocal titleId={id} kind={t.kind} title={t.title} season={t.kind === 'show' ? seasons.find((s) => s.id === activeSeason) : undefined} versionId={isMovie || t.kind === 'episode' ? fileId : null} />
+              </Suspense>
+            )}
+            {isAdmin && (
+              <Suspense fallback={null}>
+                <TitleTools id={id} kind={t.kind} />
+              </Suspense>
+            )}
+          </MoreActions>
         </div>
 
         {isAdmin && (t.kind === 'movie' || t.kind === 'show') && (

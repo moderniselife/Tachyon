@@ -662,7 +662,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/taste/genres", get(genres))
         .route("/taste/titles", get(candidates))
         .route("/discover", get(discover))
-        .route("/events", post(event))
+        .route("/taste/events", post(event))
         .route("/titles/:id/not-interested", post(not_interested))
 }
 

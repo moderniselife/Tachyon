@@ -139,6 +139,8 @@ struct Session {
     duration_ms: Option<i64>,
     last_seen: Instant,
     meta: admin::LiveMeta,
+    /// The furthest position any report of this session gave.
+    furthest_ms: i64,
 }
 
 #[derive(Clone)]
@@ -668,7 +670,7 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
     sessions.insert(
         session_id,
-        Session { profile: a.profile, title: target, duration_ms: play.duration_ms, last_seen: Instant::now(), meta },
+        Session { profile: a.profile, title: target, duration_ms: play.duration_ms, last_seen: Instant::now(), meta, furthest_ms: 0 },
     );
     Ok(Json(play))
 }
@@ -691,16 +693,29 @@ fn finished(position_ms: i64, duration_ms: Option<i64>) -> bool {
     }
 }
 
+/// A session that never got past its first seconds (closed while loading, failed, or stopped
+/// straight away) says nothing about where the viewer is: writing its 0 would wipe a resume
+/// point, and would make an episode just opened the show's latest activity, which drops the
+/// show from Continue watching.
+const BARELY_STARTED_MS: i64 = 15_000;
+
+fn barely_started(position_ms: i64, furthest_ms: i64) -> bool {
+    position_ms.max(furthest_ms) < BARELY_STARTED_MS
+}
+
 async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
     let s = session_for(&state, &a, &id)?;
     if let Some(f) = &state.friends {
         f.touch(&id);
     }
     let done = finished(p.position_ms, s.duration_ms);
-    state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    if !barely_started(p.position_ms, s.furthest_ms) {
+        state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    }
     if let Some(live) = state.sessions.lock().expect("sessions lock").get_mut(&id) {
         live.meta.position_ms = p.position_ms.max(0);
         live.meta.paused = p.paused;
+        live.furthest_ms = live.furthest_ms.max(p.position_ms);
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
     let phase = if p.paused { trakt::Phase::Pause } else { trakt::Phase::Start };
@@ -710,8 +725,12 @@ async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<Strin
 
 async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
     let s = session_for(&state, &a, &id)?;
+    // A player torn down mid-load can say 0 on its way out: the last report is the better word.
+    let p = Progress { position_ms: if p.position_ms <= 0 { s.meta.position_ms } else { p.position_ms }, ..p };
     let done = finished(p.position_ms, s.duration_ms);
-    state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    if !barely_started(p.position_ms, s.furthest_ms) {
+        state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+    }
     state.sessions.lock().expect("sessions lock").remove(&id);
     if let Some(pb) = state.hooks.playback() {
         pb.stop(&id).await;
@@ -736,7 +755,16 @@ async fn unmark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path
 
 #[cfg(test)]
 mod tests {
-    use super::finished;
+    use super::{barely_started, finished};
+
+    #[test]
+    fn a_session_that_never_started_does_not_overwrite_progress() {
+        assert!(barely_started(0, 0), "closed while loading");
+        assert!(barely_started(3_000, 2_000), "stopped after a few seconds");
+        assert!(!barely_started(20_000, 0));
+        // watched on, then went back to the start: that is a real position
+        assert!(!barely_started(2_000, 600_000));
+    }
 
     #[test]
     fn watched_threshold() {

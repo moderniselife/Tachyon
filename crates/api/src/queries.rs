@@ -690,13 +690,14 @@ impl Q<'_> {
         .bind(profile.0)
         .fetch_all(self.pool)
         .await?;
-        // Up next: shows whose most recent activity was a finished episode.
+        // Up next: shows whose most recent activity was a finished episode. An episode opened and
+        // left at 0 is not activity: the show stays up next.
         let finished: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
             "SELECT show_id, last_played FROM (
                  SELECT DISTINCT ON (sh.id) sh.id AS show_id, w.last_played, w.played
                  FROM watch_state w JOIN titles e ON e.id = w.title_id AND e.kind = 'episode'
                  JOIN titles se ON se.id = e.parent_id JOIN titles sh ON sh.id = se.parent_id
-                 WHERE w.profile_id = $1 AND w.last_played IS NOT NULL
+                 WHERE w.profile_id = $1 AND w.last_played IS NOT NULL AND (w.played OR w.position_ms > 0)
                  ORDER BY sh.id, w.last_played DESC) x
              WHERE played ORDER BY last_played DESC LIMIT 20",
         )

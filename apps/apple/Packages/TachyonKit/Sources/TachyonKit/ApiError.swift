@@ -13,6 +13,8 @@ public struct ApiError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? { message }
     public var isUnauthorized: Bool { status == 401 }
+    /// The account has two-step sign-in: ask for the code from the authenticator app.
+    public var needsTwoFactorCode: Bool { code == "two_factor_required" }
 
     public static func transport(_ error: Error) -> ApiError {
         ApiError(status: 0, code: "transport", message: error.localizedDescription)

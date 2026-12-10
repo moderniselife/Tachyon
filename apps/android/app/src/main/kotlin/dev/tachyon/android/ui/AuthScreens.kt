@@ -95,6 +95,7 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
 fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(vm.needsSetup) { runCatching { focus.requestFocus() } }
     val setup = vm.needsSetup == true
@@ -106,14 +107,20 @@ fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
             if (setup) "First run: this becomes the admin account for $server." else server.removePrefix("http://"),
             color = TColors.Muted, fontSize = 14.sp,
         )
-        TTextField(user, { user = it }, "Username", Modifier.focusRequester(focus),
+        TTextField(user, { user = it; vm.needsCode = false; code = "" }, "Username", Modifier.focusRequester(focus),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
         TTextField(pass, { pass = it }, "Password", password = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { vm.submit(user, pass) }))
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (vm.needsCode) ImeAction.Next else ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { vm.submit(user, pass, code) }))
+        if (vm.needsCode && !setup) {
+            Text("Enter the code from your authenticator app, or one of your recovery codes.", color = TColors.Muted, fontSize = 14.sp)
+            TTextField(code, { code = it }, "Code",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { vm.submit(user, pass, code) }))
+        }
         vm.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TButton(if (vm.busy) "Please wait..." else if (setup) "Create account" else "Sign in", { vm.submit(user, pass) }, primary = true, enabled = !vm.busy && vm.needsSetup != null)
+            TButton(if (vm.busy) "Please wait..." else if (setup) "Create account" else "Sign in", { vm.submit(user, pass, code) }, primary = true, enabled = !vm.busy && vm.needsSetup != null)
             TButton("Change server", onChangeServer)
         }
     }

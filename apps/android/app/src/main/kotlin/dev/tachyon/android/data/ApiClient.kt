@@ -26,6 +26,8 @@ val TachyonJson = Json {
 
 class ApiException(val status: Int, val code: String, override val message: String) : IOException(message) {
     val isUnauthorized get() = status == 401
+    /** The account has two-step sign-in: ask for the code from the authenticator app. */
+    val needsTwoFactorCode get() = code == "two_factor_required"
 }
 
 /** What the HTTP layer needs to know about the signed-in session. */
@@ -90,8 +92,9 @@ class ApiClient(
 
     // ---- auth ----
     suspend fun setupNeeded(baseUrl: String? = null): Boolean = get("/auth/setup", SetupNeeded.serializer(), base = baseUrl).needed
-    suspend fun login(username: String, password: String) =
-        post("/auth/login", LoginResponse.serializer(), json.encodeToString(Credentials.serializer(), Credentials(username, password)))
+    /** [code]: the authenticator or recovery code, for accounts with two-step sign-in. */
+    suspend fun login(username: String, password: String, code: String? = null) =
+        post("/auth/login", LoginResponse.serializer(), json.encodeToString(Credentials.serializer(), Credentials(username, password, code?.trim()?.takeIf { it.isNotEmpty() })))
     suspend fun setup(username: String, password: String) =
         post("/auth/setup", LoginResponse.serializer(), json.encodeToString(Credentials.serializer(), Credentials(username, password)))
     suspend fun me() = get("/auth/me", LoginResponse.serializer())

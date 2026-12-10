@@ -130,14 +130,18 @@ public final class TachyonClient: @unchecked Sendable {
     public struct Credentials: Encodable, Sendable {
         public let username: String
         public let password: String
+        /// The authenticator (or recovery) code, for accounts with two-step sign-in.
+        public var code: String? = nil
     }
 
     public func setup(username: String, password: String) async throws -> LoginResponse {
         try await post("/auth/setup", body: Credentials(username: username, password: password))
     }
 
-    public func login(username: String, password: String) async throws -> LoginResponse {
-        try await post("/auth/login", body: Credentials(username: username, password: password))
+    /// `code`: for accounts with two-step sign-in. Without it such an account is refused with an
+    /// `ApiError` whose `needsTwoFactorCode` is true.
+    public func login(username: String, password: String, code: String? = nil) async throws -> LoginResponse {
+        try await post("/auth/login", body: Credentials(username: username, password: password, code: code))
     }
 
     public func me() async throws -> LoginResponse {

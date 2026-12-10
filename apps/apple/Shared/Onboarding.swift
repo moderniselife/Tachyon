@@ -112,16 +112,26 @@ struct LoginView: View {
     @Environment(AppModel.self) private var app
     @State private var username = ""
     @State private var password = ""
+    @State private var code = ""
 
     var body: some View {
         OnboardingFrame(
             heading: app.setupNeeded ? "Create your account" : "Sign in",
             subheading: app.setupNeeded
-                ? "This server is new. Choose an admin username and a password of at least 8 characters."
-                : "Sign in to \(app.serverDisplay)."
+                ? "This server is new. Choose an admin username and a password of at least 10 characters."
+                : app.needsTwoFactorCode
+                    ? "Enter the code from your authenticator app, or one of your recovery codes."
+                    : "Sign in to \(app.serverDisplay)."
         ) {
             Field(title: "Username", text: $username)
+                .onChange(of: username) { _, _ in app.needsTwoFactorCode = false; code = "" }
             Field(title: "Password", text: $password, secure: true)
+            if app.needsTwoFactorCode && !app.setupNeeded {
+                Field(title: "Code", text: $code)
+                    #if os(iOS)
+                    .textContentType(.oneTimeCode)
+                    #endif
+            }
             if let e = app.errorMessage {
                 Text(e).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Color(hex: "#F87171"))
                     .accessibilityLabel("Error: \(e)")
@@ -131,7 +141,7 @@ struct LoginView: View {
                     if app.setupNeeded {
                         await app.createAdmin(username: username, password: password)
                     } else {
-                        await app.signIn(username: username, password: password)
+                        await app.signIn(username: username, password: password, code: code)
                     }
                 }
             } label: {
@@ -141,7 +151,7 @@ struct LoginView: View {
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(app.busy || username.isEmpty || password.isEmpty)
+            .disabled(app.busy || username.isEmpty || password.isEmpty || (app.needsTwoFactorCode && code.isEmpty))
             Button("Use a different server") { app.changeServer() }
                 .buttonStyle(SecondaryButtonStyle())
         }

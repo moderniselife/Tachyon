@@ -923,8 +923,9 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// How long opening a file may take before it counts as failing.
-const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long opening a file may take before it counts as failing (long enough for a start that
+/// waits its turn in the source's request budget when several people press play at once).
+const OPEN_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long a failed read is remembered (HLS sessions ask when ffmpeg dies).
 const READ_ERROR_MEMORY: Duration = Duration::from_secs(60);
 

@@ -170,8 +170,14 @@ final class AppModel {
 
     // MARK: Auth
 
-    func signIn(username: String, password: String) async {
-        await authenticate { try await self.api.login(username: username, password: password) }
+    /// True after a sign-in was refused for want of a two-step code: the sign-in screen shows the
+    /// code field, and the next `signIn` sends what's typed there.
+    var needsTwoFactorCode = false
+
+    func signIn(username: String, password: String, code: String? = nil) async {
+        let code = code?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sent = needsTwoFactorCode && !(code ?? "").isEmpty
+        await authenticate { try await self.api.login(username: username, password: password, code: sent ? code : nil) }
     }
 
     func createAdmin(username: String, password: String) async {
@@ -184,7 +190,14 @@ final class AppModel {
         defer { busy = false }
         do {
             let resp = try await call()
+            needsTwoFactorCode = false
             apply(resp, keepToken: false)
+        } catch let e as ApiError where e.needsTwoFactorCode {
+            // First time: just show the code field. After a code was sent: it was wrong.
+            errorMessage = needsTwoFactorCode ? "That code is not right. Codes change every 30 seconds; try the current one." : nil
+            needsTwoFactorCode = true
+        } catch let e as ApiError where e.status == 429 {
+            errorMessage = "Too many attempts. Wait a few minutes and try again."
         } catch {
             errorMessage = error.localizedDescription
         }

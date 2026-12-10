@@ -246,7 +246,7 @@ data class LoginResponse(val token: String, val user: User, val profiles: List<P
 data class SetupNeeded(val needed: Boolean = false)
 
 @Serializable
-data class Credentials(val username: String, val password: String)
+data class Credentials(val username: String, val password: String, val code: String? = null)
 
 @Serializable
 data class ProgressBody(val positionMs: Long, val paused: Boolean = false)

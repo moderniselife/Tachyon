@@ -86,6 +86,30 @@ final class ClientTests: XCTestCase {
         }
     }
 
+    func testTwoStepSignInSendsTheCodeAndSaysWhenItIsNeeded() async throws {
+        MockURLProtocol.handler = { req in
+            let body = req.httpBodyStream.map { s -> Data in
+                s.open(); defer { s.close() }
+                var d = Data(); var buf = [UInt8](repeating: 0, count: 4096)
+                while s.hasBytesAvailable { let n = s.read(&buf, maxLength: buf.count); if n <= 0 { break }; d.append(buf, count: n) }
+                return d
+            } ?? req.httpBody ?? Data()
+            let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+            if json["code"] as? String == "123456" {
+                return (200, #"{"token":"t","user":{"id":"1","name":"joe","isAdmin":true},"profiles":[]}"#)
+            }
+            return (401, #"{"error":{"code":"two_factor_required","message":"enter the code from your authenticator app"}}"#)
+        }
+        do {
+            _ = try await client.login(username: "joe", password: "pw for tests 7")
+            XCTFail("expected the code to be asked for")
+        } catch let e as ApiError {
+            XCTAssertTrue(e.needsTwoFactorCode)
+        }
+        let ok = try? await client.login(username: "joe", password: "pw for tests 7", code: "123456")
+        XCTAssertEqual(ok?.token, "t")
+    }
+
     func testNextNullAndNoContent() async throws {
         MockURLProtocol.handler = { _ in (200, "null") }
         let n = try await client.next(id: "t1")

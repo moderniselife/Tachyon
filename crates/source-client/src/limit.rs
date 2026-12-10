@@ -27,6 +27,9 @@ pub fn is_background() -> bool {
 const BACKGROUND_SHARE: f64 = 0.5;
 /// Seconds of requests that may be spent at once (the bucket size).
 const BURST_SECS: f64 = 10.0;
+/// The part of the shared bucket background work never spends: kept for someone pressing play,
+/// so a library scan running at the same time can't make a start wait for the budget.
+const VIEWER_RESERVE: f64 = 0.5;
 
 #[derive(Debug)]
 struct Bucket {
@@ -58,10 +61,16 @@ impl Bucket {
 
     /// Time until one token is there.
     fn wait(&self) -> Duration {
-        if self.tokens >= 1.0 {
+        self.wait_above(0.0)
+    }
+
+    /// Time until one token is there on top of `keep`.
+    fn wait_above(&self, keep: f64) -> Duration {
+        let need = 1.0 + keep;
+        if self.tokens >= need {
             Duration::ZERO
         } else {
-            Duration::from_secs_f64((1.0 - self.tokens) / self.per_sec)
+            Duration::from_secs_f64((need - self.tokens) / self.per_sec)
         }
     }
 }
@@ -133,7 +142,8 @@ impl Limiter {
         if bg {
             let mut b = self.background.lock().unwrap();
             b.refill(now);
-            let w = all.wait().max(b.wait());
+            let keep = (all.capacity * VIEWER_RESERVE).floor();
+            let w = all.wait_above(keep).max(b.wait());
             if w.is_zero() {
                 all.tokens -= 1.0;
                 b.tokens -= 1.0;
@@ -167,6 +177,20 @@ mod tests {
         assert!(l.try_take(false, t2).is_zero());
         assert!(l.try_take(false, t2).is_zero());
         assert!(!l.try_take(false, t2).is_zero());
+    }
+
+    #[test]
+    fn a_scan_running_flat_out_leaves_viewers_their_burst() {
+        // A scan has been taking everything it can for a minute.
+        let l = Limiter::new(60);
+        let t0 = Instant::now();
+        for s in 0..60 {
+            let t = t0 + Duration::from_secs(s);
+            while l.try_take(true, t).is_zero() {}
+        }
+        // Someone presses play: half the burst is still there for them.
+        let t = t0 + Duration::from_secs(60);
+        assert!((0..20).filter(|_| l.try_take(false, t).is_zero()).count() >= 5);
     }
 
     #[test]

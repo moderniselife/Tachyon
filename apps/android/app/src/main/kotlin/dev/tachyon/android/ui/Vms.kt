@@ -69,13 +69,29 @@ class AuthVm(private val app: AppContainer) : ViewModel() {
         viewModelScope.launch { needsSetup = runCatching { app.api.setupNeeded() }.getOrDefault(false) }
     }
 
-    fun submit(username: String, password: String) {
+    /** True once the server asked for a two-step code: the sign-in screen shows the code field. */
+    var needsCode by mutableStateOf(false)
+
+    fun submit(username: String, password: String, code: String = "") {
         if (username.isBlank() || password.isEmpty()) { error = "Enter a username and password"; return }
+        if (needsCode && code.isBlank()) { error = "Enter the code from your authenticator app"; return }
         viewModelScope.launch {
             busy = true; error = null
             try {
-                val res = if (needsSetup == true) app.api.setup(username.trim(), password) else app.api.login(username.trim(), password)
+                val res = if (needsSetup == true) app.api.setup(username.trim(), password)
+                    else app.api.login(username.trim(), password, if (needsCode) code else null)
+                needsCode = false
                 app.store.setLogin(res)
+            } catch (e: ApiException) {
+                when {
+                    e.needsTwoFactorCode -> {
+                        // First time: just show the code field. After a code was sent: it was wrong.
+                        error = if (needsCode) "That code is not right. Codes change every 30 seconds; try the current one." else null
+                        needsCode = true
+                    }
+                    e.status == 429 -> error = "Too many attempts. Wait a few minutes and try again."
+                    else -> error = friendly(e)
+                }
             } catch (e: Exception) { error = friendly(e) } finally { busy = false }
         }
     }

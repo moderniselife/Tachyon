@@ -255,6 +255,13 @@ function PlayerInner({ id }: { id: string }) {
   const [fs, setFs] = useState(false);
   const [restartKey, setRestartKey] = useState(0);
   const [findOpen, setFindOpen] = useState(false);
+  // Opening a file on a slow remote source (WebDAV) can take most of a minute before the first frame.
+  const [slowStart, setSlowStart] = useState(false);
+  useEffect(() => {
+    if (session) { setSlowStart(false); return; }
+    const t = window.setTimeout(() => setSlowStart(true), 6000);
+    return () => window.clearTimeout(t);
+  }, [session, restartKey]);
 
   const videoRef = useRef<VideoEx>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1056,6 +1063,12 @@ function PlayerInner({ id }: { id: string }) {
       )}
       {castError && <div className="pl-nomedia" role="alert"><strong>Couldn't cast</strong><span>{castError}</span></div>}
       {!session && <Skel className="pl-skel" />}
+      {!session && !mediaError && (
+        <div className="pl-opening" role="status" aria-live="polite">
+          <div className="pl-spinner" aria-hidden="true" />
+          <span className="pl-opening-text">{slowStart ? 'Still opening the file. From a remote drive this can take up to a minute.' : 'Opening…'}</span>
+        </div>
+      )}
       {noMedia && (
         <div className="pl-nomedia" role="status">
           <strong>No media in mock mode</strong>

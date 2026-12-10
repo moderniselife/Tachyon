@@ -163,6 +163,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
 /** Replace window.fetch so /api/v1 requests are answered locally. */
 export function installMockApi(): void {
   const real = window.fetch.bind(window);
+  // ?slowplay=<ms>: starting playback takes that long, like a slow remote source opening a file.
+  const slowPlay = Number(new URLSearchParams(window.location.search).get('slowplay')) || 0;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : null;
     const raw = req ? req.url : String(input);
@@ -179,7 +181,8 @@ export function installMockApi(): void {
       }
     }
     const hdr = new Headers(init?.headers);
-    const delay = /^\/progress|\/stop/.test(url.pathname) || url.pathname.includes('/sessions/') ? 10 : 120 + Math.random() * 140;
+    const delay = slowPlay && method === 'POST' && url.pathname.endsWith('/play') ? slowPlay
+      : /^\/progress|\/stop/.test(url.pathname) || url.pathname.includes('/sessions/') ? 10 : 120 + Math.random() * 140;
     await wait(delay, init?.signal ?? undefined);
     if (!url.pathname.startsWith(`${API_BASE}/auth/`) && url.pathname !== `${API_BASE}/health` && !hdr.get('Authorization')) {
       return json({ error: { code: 'unauthorized', message: 'Sign in required' } }, 401);

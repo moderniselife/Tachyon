@@ -132,6 +132,10 @@
 .set-check { flex-direction: row; align-items: center; gap: 10px; }
 .mp-casting { font-size: 12px; color: var(--accent); }
 
+.pl-opening { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; pointer-events: none; }
+.pl-opening .pl-spinner { position: absolute; }
+.pl-opening-text { position: absolute; top: calc(50% + 44px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(420px, calc(100% - 48px)); text-align: center; color: var(--muted); font-size: 14px; line-height: 1.4; }
+[data-mode='tv'] .pl-opening-text { font-size: 2.2rem; max-width: 60rem; top: calc(50% + 6rem); }
 .pl-notice { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); z-index: 30; max-width: min(640px, calc(100% - 32px)); padding: 10px 16px; border-radius: 12px; background: rgba(12, 15, 24, 0.88); border: 1px solid var(--line-2, rgba(255, 255, 255, 0.14)); color: var(--text); font-size: 14px; line-height: 1.4; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
 
 .scrub-chapter { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(0, 0, 0, 0.55); pointer-events: none; }

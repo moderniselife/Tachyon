@@ -180,3 +180,6 @@
 [data-mode='tv'] .taste-steps i { width: 4.4rem; height: 0.6rem; }
 [data-mode='tv'] .taste-done h1 { font-size: 9rem; }
 [data-mode='tv'] .taste-done { max-width: 120rem; }
+/* The search field stays at the top while Discover or the results scroll under it. */
+.searchbox-page { position: sticky; top: calc(var(--safe-top, 0px) + 10px); z-index: 20; background: linear-gradient(180deg, rgba(20, 22, 30, 0.82), rgba(10, 11, 16, 0.86)); }
+[data-mode='tv'] .searchbox-page { top: 1.6rem; }

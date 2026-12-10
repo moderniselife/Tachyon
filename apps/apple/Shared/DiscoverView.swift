@@ -135,8 +135,15 @@ private struct PickCard: View {
                         Button { app.play(pick.card.id) } label: { Label("Play", systemImage: "play.fill") }
                             .buttonStyle(PrimaryButtonStyle())
                     }
-                    Button(action: onNext) { Label("Something else", systemImage: "shuffle") }
-                        .buttonStyle(SecondaryButtonStyle())
+                    // On a phone the row has room for Play and three round buttons, not a long label.
+                    if Metrics.isTV || Metrics.isPad {
+                        Button(action: onNext) { Label("Something else", systemImage: "shuffle") }
+                            .buttonStyle(SecondaryButtonStyle())
+                    } else {
+                        Button(action: onNext) { Image(systemName: "shuffle") }
+                            .buttonStyle(IconButtonStyle())
+                            .accessibilityLabel("Something else")
+                    }
                     NavigationLink(value: Route.title(pick.card.id)) { Image(systemName: "info.circle") }
                         .buttonStyle(IconButtonStyle())
                         .accessibilityLabel("More about \(pick.card.title)")

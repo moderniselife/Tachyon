@@ -16,30 +16,6 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
-                HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(Palette.muted)
-                        .accessibilityHidden(true)
-                    TextField("Search titles", text: $query)
-                        .bodyText(Metrics.pick(17, tv: 28))
-                        .foregroundStyle(Palette.text)
-                        .focused($fieldFocused)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        #endif
-                        .accessibilityLabel("Search")
-                    if searching { ProgressView().tint(Palette.muted) }
-                }
-                .padding(.horizontal, Metrics.pick(14, tv: 24))
-                .padding(.vertical, Metrics.pick(12, tv: 18))
-                .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
-                .frame(maxWidth: Metrics.isTV ? 1400 : .infinity, alignment: .leading)
-                .padding(.horizontal, Metrics.gutter)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, Metrics.pick(8, tv: 12))
-
                 if let error {
                     ErrorBanner(message: error)
                 } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -73,11 +49,42 @@ struct SearchView: View {
             }
             .padding(.bottom, 40)
         }
+        // The search field stays pinned at the top while Discover or the results scroll under it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            searchField
+        }
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
         #endif
         .ambientPage()
         .task(id: query) { await search() }
+    }
+
+    private var searchField: some View {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+                TextField("Search titles", text: $query)
+                    .bodyText(Metrics.pick(17, tv: 28))
+                    .foregroundStyle(Palette.text)
+                    .focused($fieldFocused)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    #endif
+                    .accessibilityLabel("Search")
+                if searching { ProgressView().tint(Palette.muted) }
+            }
+            .padding(.horizontal, Metrics.pick(14, tv: 24))
+            .padding(.vertical, Metrics.pick(12, tv: 18))
+            .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .regular)
+            .frame(maxWidth: Metrics.isTV ? 1400 : .infinity, alignment: .leading)
+            .padding(.horizontal, Metrics.gutter)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Metrics.pick(8, tv: 12))
+            .padding(.bottom, Metrics.pick(8, tv: 12))
     }
 
     private func search() async {

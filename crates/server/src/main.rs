@@ -1247,6 +1247,11 @@ impl Config {
         set!(self.metadata_language, t("metadata_language").map(Some));
         set!(self.metadata_country, t("metadata_country").map(Some));
         set!(self.anilist, b("anilist"));
+        // API keys saved in the admin panel win over the config file's.
+        let key = |k: &str| t(k).filter(|v| !v.trim().is_empty());
+        set!(self.tmdb_api_key, key("tmdb_api_key").map(Some));
+        set!(self.omdb_api_key, key("omdb_api_key").map(Some));
+        set!(self.fanart_api_key, key("fanart_api_key").map(Some));
         set!(self.token_days, u("token_days").map(|v| v as i64));
         set!(self.jellyfin_discovery, b("jellyfin_discovery"));
         if let Some(u) = t("jellyfin_public_url") {

@@ -258,8 +258,8 @@ export type SettingValue = string | number | boolean;
 export interface SettingItem {
   key: string;
   label: string;
-  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health';
-  type: 'string' | 'bool' | 'int' | 'number' | 'select';
+  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health' | 'keys';
+  type: 'string' | 'bool' | 'int' | 'number' | 'select' | 'secret';
   description: string;
   value: SettingValue;
   default: SettingValue;
@@ -271,6 +271,10 @@ export interface SettingItem {
   min: number | null;
   max: number | null;
   options: string[];
+  /** Secrets only: whether a key is in use (saved here or in the config file). The key itself never comes back. */
+  isSet?: boolean;
+  /** Secrets only: the saved key's last characters, to tell keys apart. */
+  hint?: string | null;
 }
 
 export interface ConfigEntry {

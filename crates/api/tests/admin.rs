@@ -575,6 +575,38 @@ async fn settings_round_trip() {
 }
 
 #[tokio::test]
+async fn metadata_keys_are_written_never_read_back() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let find = |v: &Value, k: &str| v["settings"].as_array().unwrap().iter().find(|s| s["key"] == k).cloned().unwrap();
+    let v = t.get("/admin/settings").await;
+    let f = find(&v, "fanart_api_key");
+    assert_eq!(f["type"], "secret");
+    assert_eq!(f["group"], "keys");
+    assert_eq!(f["isSet"], false);
+    // fanart.tv isn't checked online, so the test needs no network.
+    let (s, r) = t.call("PUT", "/admin/settings", Some(json!({"fanart_api_key": "  abcdef0123456789secret  "}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let stored: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'fanart_api_key'").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(stored, json!("abcdef0123456789secret"));
+    let v = t.get("/admin/settings").await;
+    assert!(!v.to_string().contains("abcdef0123456789secret"), "the key never comes back: {v}");
+    let f = find(&v, "fanart_api_key");
+    assert_eq!(f["isSet"], true);
+    assert_eq!(f["value"], "");
+    assert_eq!(f["hint"], "\u{2026}cret");
+    for bad in [json!({"fanart_api_key": "has a space"}), json!({"fanart_api_key": 5})] {
+        let (s, _) = t.call("PUT", "/admin/settings", Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+    // Empty clears it.
+    let (s, _) = t.call("PUT", "/admin/settings", Some(json!({"fanart_api_key": ""}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(find(&t.get("/admin/settings").await, "fanart_api_key")["isSet"], false);
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn sources_never_expose_secrets() {
     let mut t = t!();
     t.setup_admin().await;

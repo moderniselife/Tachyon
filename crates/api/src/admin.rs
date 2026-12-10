@@ -507,6 +507,8 @@ enum Ty {
     Int,
     Number,
     Select,
+    /// An API key: written, never read back (the panel only learns whether one is set).
+    Secret,
 }
 
 struct Def {
@@ -572,7 +574,43 @@ fn defs() -> Vec<Def> {
         d("canary_enabled", "Health checks", "health", Ty::Bool, json!(true), false, "Every few minutes play a movie and an episode, tune each live TV tuner and time the main pages, so you find problems before your viewers do. See the Health page."),
         Def { min: Some(1.0), max: Some(1440.0), ..d("canary_interval_minutes", "Health check every (minutes)", "health", Ty::Int, json!(15), false, "Minutes between health checks. Each one reads a few hundred kilobytes from your sources, so keep it modest.") },
         d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
+        d("tmdb_api_key", "TMDB API key", "keys", Ty::Secret, json!(""), true, "Posters, summaries, cast, seasons and episodes, and the TMDB score. A v3 key or a v4 read token from themoviedb.org › Settings › API. Checked with TMDB when saved."),
+        d("omdb_api_key", "OMDb API key", "keys", Ty::Secret, json!(""), true, "Rotten Tomatoes, IMDb and Metacritic scores. A free key from omdbapi.com (1,000 lookups a day). Checked with OMDb when saved."),
+        d("fanart_api_key", "fanart.tv API key", "keys", Ty::Secret, json!(""), true, "Clear logos, clear art and banners. A personal key from fanart.tv."),
     ]
+}
+
+/// The keys of the settings that are secrets (never sent back to the panel).
+pub fn secret_settings() -> Vec<&'static str> {
+    defs().into_iter().filter(|d| d.ty == Ty::Secret).map(|d| d.key).collect()
+}
+
+/// "…3f9a": enough to tell two keys apart, nothing to use.
+fn key_hint(v: &Value) -> Option<String> {
+    let s = v.as_str()?.trim();
+    (s.chars().count() >= 8).then(|| format!("\u{2026}{}", s.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>()))
+}
+
+/// Ask the service whether a key works: Err when it says no, Ok(false) when it couldn't be asked.
+async fn check_key(key: &str, value: &str) -> Result<bool, String> {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
+    match key {
+        "tmdb_api_key" => {
+            let req = client.get("https://api.themoviedb.org/3/configuration");
+            let req = if value.len() > 60 { req.bearer_auth(value) } else { req.query(&[("api_key", value)]) };
+            match req.send().await {
+                Ok(r) if r.status().as_u16() == 401 => Err("was rejected by TMDB".into()),
+                Ok(r) => Ok(r.status().is_success()),
+                Err(_) => Ok(false),
+            }
+        }
+        "omdb_api_key" => match client.get("https://www.omdbapi.com/").query(&[("apikey", value), ("i", "tt0111161")]).send().await {
+            Ok(r) if r.status().as_u16() == 401 => Err("was rejected by OMDb (check the key, and that you clicked the link in OMDb's email)".into()),
+            Ok(r) => Ok(r.status().is_success()),
+            Err(_) => Ok(false),
+        },
+        _ => Ok(false),
+    }
 }
 
 fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
@@ -613,6 +651,13 @@ fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
         Ty::Select => {
             let s = v.as_str().ok_or("must be text")?;
             if d.options.contains(&s) { Ok(json!(s)) } else { Err(format!("must be one of {}", d.options.join(", "))) }
+        }
+        Ty::Secret => {
+            let s = v.as_str().ok_or("must be text")?.trim();
+            if s.len() > 400 || s.chars().any(char::is_whitespace) {
+                return Err("does not look like an API key".into());
+            }
+            Ok(json!(s))
         }
     }
 }
@@ -1409,6 +1454,17 @@ async fn get_settings(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Jso
     let items: Vec<Value> = defs()
         .iter()
         .map(|d| {
+            if d.ty == Ty::Secret {
+                // Never the key itself: whether one is saved here or in the config file, and its last characters.
+                let in_file = config.get(d.key).and_then(Value::as_str) == Some("set");
+                return json!({
+                    "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
+                    "value": "", "default": if in_file { "set in the config file" } else { "" },
+                    "fileValue": if in_file { json!("set") } else { Value::Null }, "saved": saved.contains_key(d.key), "restart": d.restart,
+                    "min": d.min, "max": d.max, "options": d.options,
+                    "isSet": saved.contains_key(d.key) || in_file, "hint": saved.get(d.key).and_then(key_hint),
+                });
+            }
             json!({
                 "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
                 "value": saved.get(d.key).or_else(|| config.get(d.key)).unwrap_or(&d.default), "default": config.get(d.key).unwrap_or(&d.default),
@@ -1445,12 +1501,28 @@ async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json
         let msg: Vec<String> = problems.iter().map(|(k, v)| format!("{k} {}", v.as_str().unwrap_or("is invalid"))).collect();
         return Err(ApiError::bad_request(&msg.join("; ")));
     }
+    let mut unchecked = Vec::new();
     for (k, v) in &ok {
+        if defs.iter().any(|d| d.key == *k && d.ty == Ty::Secret) {
+            let key = v.as_str().unwrap_or("");
+            // An empty key clears the saved one (the config file's, if any, applies again).
+            if key.is_empty() {
+                sqlx::query("DELETE FROM settings WHERE key = $1").bind(*k).execute(st.catalog.pool()).await?;
+                continue;
+            }
+            match check_key(k, key).await {
+                Err(e) => return Err(ApiError::bad_request(&format!("That key {e}."))),
+                Ok(false) if matches!(*k, "tmdb_api_key" | "omdb_api_key") => unchecked.push(*k),
+                Ok(_) => {}
+            }
+            aq::set_setting(st.catalog.pool(), k, v).await?;
+            continue;
+        }
         aq::set_setting(st.catalog.pool(), k, v).await?;
         st.admin.hooks.setting_changed(k, v);
     }
     let restart: Vec<&str> = ok.iter().filter(|(k, _)| defs.iter().any(|d| d.key == *k && d.restart)).map(|(k, _)| *k).collect();
-    Ok(Json(json!({ "saved": ok.iter().map(|(k, _)| *k).collect::<Vec<_>>(), "restartRequired": restart })))
+    Ok(Json(json!({ "saved": ok.iter().map(|(k, _)| *k).collect::<Vec<_>>(), "restartRequired": restart, "unchecked": unchecked })))
 }
 
 /// `DELETE /admin/settings/:key`: forget the saved value, so the config file's (or the built-in) applies again.
@@ -1460,7 +1532,9 @@ async fn reset_setting(State(st): State<ApiState>, _a: AdminAuthed, Path(key): P
     };
     sqlx::query("DELETE FROM settings WHERE key = $1").bind(d.key).execute(st.catalog.pool()).await?;
     let file = st.admin.hooks.config_info().into_iter().find(|c| c.key == d.key).map(|c| c.value).filter(|v| !v.is_null()).unwrap_or(d.default);
-    st.admin.hooks.setting_changed(d.key, &file);
+    if d.ty != Ty::Secret {
+        st.admin.hooks.setting_changed(d.key, &file);
+    }
     Ok(Json(json!({ "reset": d.key, "value": file, "restartRequired": d.restart })))
 }
 

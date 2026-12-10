@@ -16,6 +16,7 @@ export function settingError(s: SettingItem, v: string | boolean): string | null
   if (s.type === 'int' || s.type === 'number') return validateNumber(String(v), { min: s.min, max: s.max, int: s.type === 'int' });
   if (s.key === 'public_url') return validatePublicUrl(String(v));
   if (s.type === 'string' && s.key === 'server_name' && !String(v).trim()) return 'Enter a name.';
+  if (s.type === 'secret' && /\s/.test(String(v).trim())) return 'An API key has no spaces in it.';
   return null;
 }
 
@@ -60,10 +61,49 @@ function Default({ s }: { s: SettingItem }) {
   );
 }
 
+/** Where a secret stands, without the secret. */
+export function secretStatus(s: SettingItem): string {
+  if (s.saved) return s.hint ? `Saved, ends ${s.hint}` : 'Saved';
+  if (s.isSet) return 'Set in the config file';
+  return 'Not set';
+}
+
+/** An API key: paste a new one to replace it; the saved one is never shown. */
+function SecretInput({ s, draft, setDraft, show, badge }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean; badge: React.ReactNode }) {
+  const save = useSaveSettings();
+  const v = String(draft[s.key] ?? '');
+  const err = show ? settingError(s, v) : null;
+  return (
+    <div className="ad-setting">
+      <Field label={s.label} hint={s.description} error={err}>
+        <input
+          className="field ad-input ad-mono"
+          type="password"
+          value={v}
+          onChange={(e) => setDraft((d) => ({ ...d, [s.key]: e.target.value }))}
+          placeholder={s.isSet ? 'Paste a new key to replace it' : 'Paste the key'}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </Field>
+      {badge}
+      <p className="ad-hint cf-default">
+        {secretStatus(s)}
+        {s.saved && (
+          <button type="button" className="btn btn-sm focusable cf-reset" disabled={save.isPending} onClick={() => save.mutate({ [s.key]: '' })} aria-label={`Remove the saved ${s.label}`}>
+            Remove
+          </button>
+        )}
+      </p>
+    </div>
+  );
+}
+
 function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean }) {
   const v = shown(s, draft);
   const set = (x: string | boolean) => setDraft((d) => ({ ...d, [s.key]: x }));
   const badge = s.restart ? <Pill tone="warn" title="Takes effect the next time the server starts">Restart required</Pill> : null;
+  if (s.type === 'secret') return <SecretInput s={s} draft={draft} setDraft={setDraft} show={show} badge={badge} />;
   if (s.type === 'bool') {
     return (
       <div className="ad-setting">
@@ -143,6 +183,7 @@ export default function Settings() {
           <div className="ad-stack">
             <SettingsForm data={d} groups={['general']} title="General" />
             <SettingsForm data={d} groups={['library']} title="Library and metadata" />
+            <SettingsForm data={d} groups={['keys']} title="Metadata keys" />
             <Card title="Remote access" actions={<Link to="/admin/remote" className="btn btn-sm focusable">Open</Link>}>
               <p className="ad-note">Public address: <span className="ad-mono">{d.remote.publicUrl || 'not set'}</span>. Reachability test, reverse proxy snippets, trusted proxies and the remote bitrate cap are on the Remote access page.</p>
             </Card>

@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { changedValues, settingError, toValue } from './pages/Settings';
+import { changedValues, secretStatus, settingError, toValue } from './pages/Settings';
 import { hasErrors, validateLibrary, validateNumber, validatePassword, validatePublicUrl, validateUsername } from './validate';
 import type { SettingItem } from './types';
 
 const rule = { sources: ['a'], pathPrefixes: [], excludePrefixes: [], all: false };
 const item = (over: Partial<SettingItem>): SettingItem => ({ key: 'k', label: 'K', group: 'general', type: 'int', description: '', value: 4, default: 4, restart: false, min: 1, max: 8, options: [], ...over });
+
+describe('API keys', () => {
+  const key = (over: Partial<SettingItem>) => item({ key: 'omdb_api_key', group: 'keys', type: 'secret', value: '', default: '', min: null, max: null, ...over });
+  it('says where a key stands without showing it', () => {
+    expect(secretStatus(key({}))).toBe('Not set');
+    expect(secretStatus(key({ isSet: true }))).toBe('Set in the config file');
+    expect(secretStatus(key({ isSet: true, saved: true, hint: '\u2026ab12' }))).toBe('Saved, ends \u2026ab12');
+  });
+  it('sends a pasted key, trimmed, and nothing when the box is empty', () => {
+    expect(changedValues([key({})], { omdb_api_key: '  abc123  ' })).toEqual({ omdb_api_key: 'abc123' });
+    expect(changedValues([key({ isSet: true, saved: true })], { omdb_api_key: '' })).toEqual({});
+    expect(settingError(key({}), 'has space')).toBeTruthy();
+    expect(settingError(key({}), 'abc123')).toBeNull();
+  });
+});
 
 describe('validation', () => {
   it('validates a library', () => {

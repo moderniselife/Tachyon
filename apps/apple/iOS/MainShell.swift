@@ -62,24 +62,40 @@ private struct PhoneTabs: View {
         return all.count <= 5 ? all : Array(all.prefix(4)) + [.more]
     }
 
+    private func stack(_ section: AppSection) -> some View {
+        NavigationStack(path: path(section)) {
+            SectionContent(section: section)
+                .tachyonDestinations()
+                .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
     var body: some View {
         // The sidebar can have a section selected that the tab bar hides; show Home then.
         let current = Binding<AppSection>(
-            get: { tabs.contains(selection) ? selection : .home },
+            get: { tabs.contains(selection) || selection == .search ? selection : .home },
             set: { selection = $0 }
         )
-        TabView(selection: current) {
-            ForEach(tabs) { section in
-                NavigationStack(path: path(section)) {
-                    SectionContent(section: section)
-                        .tachyonDestinations()
-                        .toolbar(.hidden, for: .navigationBar)
+        if #available(iOS 18, *) {
+            // Search is its own tab with the search role: on iOS 26 it floats as a separate glass
+            // bubble beside the bar, as in Apple's own apps.
+            TabView(selection: current) {
+                ForEach(tabs) { section in
+                    Tab(section.title, systemImage: section.symbol, value: section) { stack(section) }
                 }
-                .tabItem { Label(section.title, systemImage: section.symbol) }
-                .tag(section)
+                Tab(value: AppSection.search, role: .search) { stack(.search) }
             }
+            .modifier(TabBarStyle())
+        } else {
+            TabView(selection: current) {
+                ForEach(tabs + [.search]) { section in
+                    stack(section)
+                        .tabItem { Label(section.title, systemImage: section.symbol) }
+                        .tag(section)
+                }
+            }
+            .modifier(TabBarStyle())
         }
-        .modifier(TabBarStyle())
     }
 }
 
@@ -133,7 +149,8 @@ struct MoreView: View {
 
     static func phoneSections(_ app: AppModel) -> [AppSection] {
         let visible = Set(app.visibleSections)
-        return AppSection.phoneOrder.filter { visible.contains($0) }
+        // Search has its own tab (the floating bubble), never a place in the bar or under More.
+        return AppSection.phoneOrder.filter { visible.contains($0) && $0 != .search }
     }
 
     var body: some View {
@@ -147,12 +164,9 @@ struct MoreView: View {
                     .padding(.top, 8)
                 VStack(spacing: 0) {
                     ForEach(Array(rest.enumerated()), id: \.element) { i, section in
-                        NavigationLink {
-                            SectionContent(section: section)
-                                .navigationTitle(section.title)
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbarBackground(.hidden, for: .navigationBar)
-                        } label: {
+                        // By value, like every other push: a view-built link inside a stack driven by a
+                        // path is popped the moment something pushes a value (a title from Search, say).
+                        NavigationLink(value: Route.section(section)) {
                             HStack(spacing: 14) {
                                 Image(systemName: section.symbol)
                                     .font(.system(size: 18, weight: .semibold))

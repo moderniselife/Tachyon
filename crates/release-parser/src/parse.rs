@@ -72,6 +72,30 @@ struct Info {
 /// Parse a path relative to its source into a [`Release`].
 ///
 /// Never panics; unrecognisable input yields a mostly empty `Release`.
+/// Whether a file's title is a tool's name for it rather than the work's: a hash, a bare
+/// number, or the folder's title squashed into one lower-case slug with the group's name.
+fn obscure_name(file: &str, folder: &str) -> bool {
+    let t = file.trim();
+    let lower = t.to_lowercase();
+    if t.is_empty() || t.contains(' ') || ["sample", "trailer", "extra", "featurette"].iter().any(|w| lower.contains(w)) {
+        return false;
+    }
+    let alnum: String = t.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let digits = alnum.chars().filter(char::is_ascii_digit).count();
+    // a hash: long, hex, with digits and letters mixed
+    if alnum.len() >= 16 && digits > 0 && digits < alnum.len() && alnum.chars().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    // a bare number ("00000", "1") when the folder has words
+    if !alnum.is_empty() && digits == alnum.len() && folder.chars().any(char::is_alphabetic) {
+        return true;
+    }
+    // a slug holding the folder's title with its spaces taken out: "playdead" in "watchable-playdead2025-1080"
+    let squash = |x: &str| x.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (f, d) = (squash(t), squash(folder));
+    d.len() >= 4 && f.len() > d.len() && f.contains(&d) && (t.contains('-') || t.contains('_'))
+}
+
 pub fn parse(path: &str) -> Release {
     let norm = path.replace('\\', "/");
     // Some debrid services keep a torrent's name percent-encoded ("Scrubs%20S01E02%20My%20Mentor"):
@@ -116,7 +140,11 @@ pub fn parse(path: &str) -> Release {
         && !f.has_episode_marker
         && !f.title.is_empty()
         && folder_title.is_some();
+    // A file named by a tool rather than a person ("1dd5bd8e33944e4ba2c273aafd4cb12b.mkv",
+    // "00000.m2ts", "watchable-playdead2025-1080.mkv") in a properly named folder: the folder.
+    let obscure_file = !f.has_episode_marker && folder_title.as_deref().is_some_and(|ft| obscure_name(&f.title, ft));
     let use_folder_title = f.title.is_empty()
+        || obscure_file
         || same_title
         || bare_episode_name
         || (f.marker_after_tech && folder_title.is_some());
@@ -1326,6 +1354,7 @@ fn clean_title(raw: &str) -> String {
         }
     }
     let packless = RE_CONTAINER_TAIL.replace(&RE_PACK_TAIL.replace(&res, ""), "").trim().to_string();
+    let packless = RE_SITE_PREFIX.replace(&packless, "").trim().to_string();
     if !packless.is_empty() {
         res = packless;
     }

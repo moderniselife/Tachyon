@@ -15,6 +15,8 @@ enum Route: Hashable {
     case book(String)
     /// Requests (Seerr) with a search already typed, from "Request it" on an empty library search.
     case requests(String)
+    /// A whole section pushed from the phone's More page (Watchlist, Collections, ...).
+    case section(AppSection)
 }
 
 struct PlayTarget: Identifiable, Hashable {

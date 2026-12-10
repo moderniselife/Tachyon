@@ -64,12 +64,20 @@ struct ArtView: View {
     }
 
     var body: some View {
-        Color(hex: art.bg)
+        // Until art arrives (or for a title with none yet): a dark card lit by the title's own
+        // colour, the name in white. A flat pastel slab with tinted text looked unfinished.
+        ZStack {
+            Palette.night
+            LinearGradient(colors: [Color(hex: art.bg).opacity(0.55), Color(hex: art.bg).opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [Color(hex: art.bg).opacity(0.45), .clear], center: UnitPoint(x: 0.2, y: 0.1), startRadius: 0, endRadius: 260)
+            LinearGradient(colors: [.clear, Palette.night.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+        }
             .overlay(alignment: .bottomLeading) {
                 if !loaded {
                     Text(title)
                         .display(titleSize, weight: 700)
-                        .foregroundStyle(Color(hex: art.ink))
+                        .foregroundStyle(Palette.text)
+                        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
                         .lineLimit(4)
                         .minimumScaleFactor(0.6)
                         .multilineTextAlignment(.leading)

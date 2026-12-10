@@ -238,7 +238,11 @@ async fn browse_play_and_resume() {
     let (s, _) = t.call("POST", &format!("/sessions/{sid}/progress"), Some(json!({"positionMs": 1}))).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "stopped sessions are gone");
 
-    // Home: continue watching shows S01E01 at 610s, hero is the show.
+    // Titles still waiting for art stay off home's recently-added rows.
+    let bare = t.get("/home").await;
+    assert_eq!(bare["rows"].as_array().unwrap().len(), 1, "only continue watching: {bare}");
+    // Home: continue watching shows S01E01 at 610s, hero is the show. (Home lists titles with art.)
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"poster\": \"/art/p\"}'::jsonb WHERE kind IN ('movie', 'show')").execute(t.cat.pool()).await.unwrap();
     let home = t.get("/home").await;
     assert_eq!(home["hero"]["title"], "The Office");
     assert_eq!(home["hero"]["next"]["code"], "S01 E01");

@@ -491,7 +491,8 @@ async fn library_access_hides_titles_from_the_client_api() {
     assert_eq!(q(&only, "The").await, ["The Office"]);
     assert!(q(&none, "The").await.is_empty());
 
-    // home: recently-added rows and continue-watching
+    // home: recently-added rows and continue-watching (home lists titles that have art)
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"poster\": \"/art/p\"}'::jsonb WHERE kind IN ('movie', 'show')").execute(t.cat.pool()).await.unwrap();
     let rows = |v: &Value| -> Vec<String> { v["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_owned()).collect() };
     let (_, home_all) = get(&all, "/home".into()).await;
     assert_eq!(rows(&home_all).len(), 2);

@@ -509,3 +509,16 @@ fn pack_labels_are_not_part_of_the_show_name() {
         assert_eq!(parse(p).title, t, "{p}");
     }
 }
+
+#[test]
+fn files_named_by_tools_take_the_folder_title() {
+    let r = tachyon_release_parser::parse("movies/Play.Dead.2025.1080P.BLURAY.X264-WATCHABLE/watchable-playdead2025-1080.mkv");
+    assert_eq!((r.title.as_str(), r.year), ("Play Dead", Some(2025)));
+    let r = tachyon_release_parser::parse("movies/Slither (2006)/00000.m2ts");
+    assert_eq!((r.title.as_str(), r.year), ("Slither", Some(2006)));
+    let r = tachyon_release_parser::parse("movies/www UIndex org - Money Heist The Phenomenon 2020 1080p MultiAudio NF WEB-DL DDP5 1 H 264-maez/1dd5bd8e33944e4ba2c273aafd4cb12b.mkv");
+    assert_eq!((r.title.as_str(), r.year), ("Money Heist The Phenomenon", Some(2020)));
+    // a real one-word title stays
+    let r = tachyon_release_parser::parse("movies/Films 2020/Tenet (2020).mkv");
+    assert_eq!(r.title, "Tenet");
+}

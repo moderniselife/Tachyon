@@ -154,6 +154,7 @@ struct SectionContent: View {
 extension View {
     func tachyonDestinations() -> some View {
         navigationDestination(for: Route.self) { route in
+            Group {
             switch route {
             case .title(let id): TitleView(id: id)
             case .library(let lib): LibraryView(library: lib)
@@ -163,7 +164,47 @@ extension View {
             case .artist(let id): ArtistView(id: id)
             case .book(let id): BookView(id: id)
             case .requests(let q): RequestsView(initialQuery: q)
+            case .section(let section):
+                #if os(iOS)
+                SectionContent(section: section)
+                    .navigationTitle(section.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarBackground(.hidden, for: .navigationBar)
+                #else
+                SectionContent(section: section)
+                #endif
             }
+            }
+            .tvBarInset()
+        }
+    }
+
+    /// Apple TV: keeps the floating top bar's height clear at the top of a page. Nothing elsewhere.
+    func tvBarInset() -> some View {
+        modifier(TVBarInset())
+    }
+}
+
+private struct TVBarHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// The Apple TV top bar's height; 0 where there is none.
+    var tvBarHeight: CGFloat {
+        get { self[TVBarHeightKey.self] }
+        set { self[TVBarHeightKey.self] = newValue }
+    }
+}
+
+private struct TVBarInset: ViewModifier {
+    @Environment(\.tvBarHeight) private var height
+
+    func body(content: Content) -> some View {
+        if height > 0 {
+            content.safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: height) }
+        } else {
+            content
         }
     }
 }

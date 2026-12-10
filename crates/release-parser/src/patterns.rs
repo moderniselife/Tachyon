@@ -89,6 +89,8 @@ re!(
 );
 re!(RE_ACRONYM_TAIL, r"\b[A-Za-z](?:\.[A-Za-z])+$");
 // "Vikings Complete Series Mp4 1080p", "Bones The Complete Collection": a pack's label, not the show's name.
+// "www UIndex org - ", "www.Torrenting.com - ", "[ www.site.to ] -": a site's tag in front of the name.
+re!(RE_SITE_PREFIX, r"(?i)^\s*\[?\s*(?:www\s+)?[a-z0-9-]+\s+(?:org|com|net|to|me|cc|io|tv|ws|se|info|lol|xyz)\s*\]?\s*-\s+");
 re!(RE_PACK_TAIL, r"(?i)\s+(?:the\s+)?complete\s+(?:series|collection|seasons?|box\s*set|show)\b.*$");
 re!(RE_CONTAINER_TAIL, r"(?i)\s+(?:mp4|mkv|avi|m4v)$");
 

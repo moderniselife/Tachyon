@@ -128,10 +128,15 @@ input { font: inherit; color: inherit; }
 .badge-ended { --b: var(--b-ended); }
 
 /* ---- art (poster stand-ins that fade the image in over the bg colour) --------------------- */
-.art { position: relative; overflow: hidden; background: var(--art-bg, var(--surface-2)); color: var(--art-ink, var(--text)); isolation: isolate; }
+/* The stand-in until art loads (or for a title with none yet): a dark card lit by the title's own
+   colour, the name in white. A flat pastel slab with tinted text looked unfinished. */
+.art { position: relative; overflow: hidden; isolation: isolate; color: var(--text);
+  background:
+    radial-gradient(120% 80% at 18% 8%, color-mix(in srgb, var(--art-bg, #2a3350) 50%, transparent), transparent 70%),
+    linear-gradient(160deg, color-mix(in srgb, var(--art-bg, #2a3350) 45%, #07080d) 0%, #07080d 100%); }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.4s var(--ease); }
 .art img.is-loaded { opacity: 1; }
-.art-title { font-family: var(--font-head); font-weight: 700; line-height: 1.05; letter-spacing: -0.3px; color: var(--art-ink); overflow-wrap: anywhere; }
+.art-title { font-family: var(--font-head); font-weight: 700; line-height: 1.05; letter-spacing: -0.3px; color: var(--text); text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); overflow-wrap: anywhere; }
 .art-title.is-hidden { display: none; }
 .art-rings { position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: 0.55; }
 .art-rings::before { content: ''; position: absolute; right: -18%; top: -22%; width: 70%; aspect-ratio: 1; border-radius: 50%; border: 1px solid currentColor; opacity: 0.4; }

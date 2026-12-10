@@ -47,7 +47,9 @@ struct RequestsView: View {
             }
             .padding(.horizontal, Metrics.gutter)
             .padding(.vertical, Metrics.pick(12, tv: 24))
-            .frame(maxWidth: Metrics.isTV ? 1400 : .infinity, alignment: .leading)
+            .frame(maxWidth: Metrics.isTV ? 1500 : .infinity, alignment: .leading)
+            // Left-aligned like the other pages, with the backdrop behind the whole screen.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .ambientPage()
         .task {
@@ -74,7 +76,7 @@ struct RequestsView: View {
         .padding(.horizontal, Metrics.pick(14, tv: 24))
         .padding(.vertical, Metrics.pick(12, tv: 18))
         .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
-        .frame(maxWidth: Metrics.isTV ? 900 : .infinity)
+        .frame(maxWidth: Metrics.isTV ? 1100 : .infinity, alignment: .leading)
     }
 
     @ViewBuilder

@@ -45,6 +45,27 @@ public enum TopShelfStore {
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 
+    /// The extension's last word on what it showed (or why it showed nothing), for Settings.
+    @discardableResult
+    public static func saveReport(_ text: String, accessGroup: String? = sharedGroup) -> Bool {
+        var q = query(accessGroup)
+        q[kSecAttrAccount as String] = "report"
+        SecItemDelete(q as CFDictionary)
+        q[kSecValueData as String] = Data("\(ISO8601DateFormatter().string(from: Date())) \(text)".utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    public static func loadReport(accessGroup: String? = sharedGroup) -> String? {
+        var q = query(accessGroup)
+        q[kSecAttrAccount as String] = "report"
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     public static func load(accessGroup: String? = sharedGroup) -> TopShelfSession? {
         var q = query(accessGroup)
         q[kSecReturnData as String] = true

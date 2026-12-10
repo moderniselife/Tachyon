@@ -35,8 +35,9 @@ struct SearchView: View {
                 .padding(.horizontal, Metrics.pick(14, tv: 24))
                 .padding(.vertical, Metrics.pick(12, tv: 18))
                 .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
-                .frame(maxWidth: Metrics.isTV ? 900 : .infinity)
+                .frame(maxWidth: Metrics.isTV ? 1400 : .infinity, alignment: .leading)
                 .padding(.horizontal, Metrics.gutter)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, Metrics.pick(8, tv: 12))
 
                 if let error {

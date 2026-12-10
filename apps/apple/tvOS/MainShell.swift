@@ -6,25 +6,35 @@ struct MainShell: View {
     @Environment(AppModel.self) private var app
     @State private var selection: AppSection = .home
     @State private var path = NavigationPath()
+    @State private var barHeight: CGFloat = 126
     @Namespace private var heroNamespace
 
     var body: some View {
-        // The bar sits above the navigation stack, so it stays on every page (a title, a
-        // collection), not only on the section roots; choosing a section goes back to its root.
-        NavigationStack(path: $path) {
-            SectionContent(section: selection)
-                .id(selection)
-                .background(Palette.night.ignoresSafeArea())
-                .focusScope(heroNamespace)
-                .environment(\.heroNamespace, heroNamespace)
-                .tachyonDestinations()
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // The bar floats over every page (a title, a collection), not only the section roots;
+        // choosing a section goes back to its root. Each page keeps the bar's height clear at its
+        // top (art that runs under the bar ignores that, as on Home and title pages).
+        ZStack(alignment: .top) {
+            NavigationStack(path: $path) {
+                SectionContent(section: selection)
+                    .id(selection)
+                    .tvBarInset()
+                    .background(Palette.night.ignoresSafeArea())
+                    .focusScope(heroNamespace)
+                    .environment(\.heroNamespace, heroNamespace)
+                    .tachyonDestinations()
+            }
+            // Both halves are focus sections: down from any item of the bar lands on the page even
+            // when nothing sits straight below it (the gear, the magnifying glass), and up from the
+            // page always reaches the bar.
+            .focusSection()
             TopBar(selection: Binding(get: { selection }, set: { s in
                 path = NavigationPath()
                 selection = s
             }))
+            .focusSection()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
+        .environment(\.tvBarHeight, barHeight)
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
     }

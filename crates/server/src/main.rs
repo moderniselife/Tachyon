@@ -201,7 +201,8 @@ fn default_trickplay_per_hour() -> u32 {
 }
 
 fn default_posters_per_hour() -> u32 {
-    12
+    // Twelve frames each, while nobody is watching: about eight source reads a minute.
+    40
 }
 
 fn default_markers_per_hour() -> u32 {

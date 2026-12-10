@@ -761,8 +761,11 @@ impl Q<'_> {
         let mut recent_hero: Option<i64> = None;
         let playable = self.playable();
         for (lib, name) in libs.into_iter().filter(|(id, _)| self.lib_ok(*id)) {
+            // Home is the first thing anyone sees: only titles with a poster (a real one or a
+            // generated one) go on it. Titles still waiting for art stay in their library.
             let ids: Vec<i64> = sqlx::query_scalar(&format!(
                 "SELECT t.id FROM titles t WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND {playable}{}
+                   AND coalesce(t.metadata->>'poster', '') <> ''
                  ORDER BY t.added_at DESC, t.id DESC LIMIT 24",
                 self.rating_sql()
             ))
@@ -772,7 +775,16 @@ impl Q<'_> {
             if ids.is_empty() {
                 continue;
             }
-            recent_hero.get_or_insert(ids[0]);
+            // The billboard needs a real backdrop and a real poster; the newest such title.
+            if recent_hero.is_none() {
+                recent_hero = sqlx::query_scalar(
+                    "SELECT id FROM titles WHERE id = ANY($1) AND coalesce(metadata->>'backdrop', '') <> ''
+                       AND coalesce(metadata->>'posterGenerated', 'false') <> 'true' ORDER BY added_at DESC, id DESC LIMIT 1",
+                )
+                .bind(&ids)
+                .fetch_optional(self.pool)
+                .await?;
+            }
             let items = self.cards(&ids, profile).await?;
             rows.push(Row { id: format!("recently-added:{lib}"), title: format!("Recently added in {name}"), style: "poster".into(), items });
         }

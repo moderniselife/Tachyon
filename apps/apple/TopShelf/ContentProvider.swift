@@ -7,17 +7,22 @@ import TachyonKit
 final class ContentProvider: TVTopShelfContentProvider {
     override func loadTopShelfContent(completionHandler: @escaping (TVTopShelfContent?) -> Void) {
         guard let session = TopShelfStore.load(), let base = URL(string: session.server) else {
+            TopShelfStore.saveReport("no session in the shared Keychain (group \(TopShelfStore.sharedGroup ?? "none"))")
             completionHandler(nil)
             return
         }
         let client = TachyonClient(baseURL: base, token: session.token, profileId: session.profileId)
         Task {
-            guard let home = try? await client.home() else {
+            do {
+                let home = try await client.home()
+                let sections = TopShelfBuilder.sections(from: home, client: client)
+                let n = sections.reduce(0) { $0 + $1.entries.count }
+                TopShelfStore.saveReport(sections.isEmpty ? "home has no rows to show (rows: \(home.rows.map(\.id).joined(separator: ", ")))" : "showing \(n) items in \(sections.count) rows")
+                completionHandler(sections.isEmpty ? nil : TVTopShelfSectionedContent(sections: sections.map(Self.collection)))
+            } catch {
+                TopShelfStore.saveReport("could not load home from \(base.host ?? "the server"): \(error)")
                 completionHandler(nil)
-                return
             }
-            let sections = TopShelfBuilder.sections(from: home, client: client).map(Self.collection)
-            completionHandler(sections.isEmpty ? nil : TVTopShelfSectionedContent(sections: sections))
         }
     }
 

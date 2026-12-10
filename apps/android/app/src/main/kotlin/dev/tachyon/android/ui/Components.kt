@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -59,9 +60,12 @@ fun ArtBox(
     val width = when (kind) { ArtKind.Poster -> 400; ArtKind.Backdrop -> 1280; ArtKind.Thumb -> 640 }
     val full = Urls.media(media.base, url, media.token, width)
     val bg = Format.parseColor(art.bg, TColors.Fill)
-    val ink = Format.parseColor(art.ink, TColors.Text)
     var loaded by remember(full) { mutableStateOf(false) }
-    Box(modifier.clip(RoundedCornerShape(corner)).background(bg)) {
+    // Until art arrives (or for a title with none yet): a dark card lit by the title's own colour,
+    // the name in white. A flat pastel slab with tinted text looked unfinished.
+    val night = Color(0xFF07080D)
+    val card = Brush.linearGradient(listOf(lerp(night, bg, 0.5f), lerp(night, bg, 0.12f), night))
+    Box(modifier.clip(RoundedCornerShape(corner)).background(card)) {
         if (full != null) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(full).build(),
@@ -75,7 +79,7 @@ fun ArtBox(
         if (showTitleWhenEmpty && !loaded) {
             Box(Modifier.matchParentSize().padding(10.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
-                    title, color = ink, fontFamily = Display, fontWeight = FontWeight.Bold,
+                    title, color = TColors.Text, fontFamily = Display, fontWeight = FontWeight.Bold,
                     fontSize = titleSize.sp, lineHeight = (titleSize * 1.05f).sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 )
             }

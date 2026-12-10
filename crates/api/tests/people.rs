@@ -274,7 +274,8 @@ async fn keyword_chips_search_by_keyword_and_hero_shows_the_logo() {
     let (_, r) = t.call("GET", "/search?q=cyberpunk", None).await;
     assert_eq!(r["items"].as_array().unwrap().len(), 2);
 
-    sqlx::query("UPDATE titles SET metadata = metadata || '{\"clearlogo\": \"/api/v1/art/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}'").execute(t.cat.pool()).await.unwrap();
+    // The billboard takes a title with a real poster and backdrop.
+    sqlx::query("UPDATE titles SET metadata = metadata || '{\"clearlogo\": \"/api/v1/art/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"poster\": \"/art/p\", \"backdrop\": \"/art/b\"}'").execute(t.cat.pool()).await.unwrap();
     let (st, h) = t.call("GET", "/home", None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(h["hero"]["logo"], "/api/v1/art/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");

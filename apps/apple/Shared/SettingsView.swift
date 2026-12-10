@@ -44,7 +44,7 @@ struct SettingsView: View {
                             Text("Turn loud titles down to a common level.").foregroundStyle(Palette.muted)
                         }
                     }
-                    .bodyText(Metrics.pick(14, tv: 22), style: .subheadline)
+                    .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
                     #if os(iOS)
                     Toggle(isOn: Binding(get: { app.showCastButton }, set: { app.setShowCastButton($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -82,11 +82,24 @@ struct SettingsView: View {
                             row(src.name, value: src.online ? "Online" + (src.latencyMs.map { " \u{00B7} \($0) ms" } ?? "") : "Offline")
                         }
                     } else if let e = status.error {
-                        Text(e).bodyText(Metrics.pick(13, tv: 18)).foregroundStyle(Palette.muted)
+                        Text(e).bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
                     }
                     Button("Change server") { app.changeServer() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
+
+                #if os(tvOS)
+                group("Top shelf") {
+                    Button {} label: {
+                        Text(TopShelfStore.loadReport() ?? "Not run yet: go to the Home screen with Tachyon in the top row.")
+                            .bodyText(22).foregroundStyle(Palette.soft).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6).padding(.horizontal, 4)
+                    }
+                    .buttonStyle(FocusRingStyle(radius: 14, scale: 0.94))
+                    Button("Refresh the top shelf") { app.syncTopShelf() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+                #endif
 
                 group("Account") {
                     Button("Clear image cache") { ImageCache.shared.clear() }
@@ -101,7 +114,9 @@ struct SettingsView: View {
             }
             .padding(.horizontal, Metrics.gutter)
             .padding(.vertical, Metrics.pick(12, tv: 24))
-            .frame(maxWidth: Metrics.isTV ? 1100 : .infinity, alignment: .leading)
+            // Left-aligned like every other page; on a TV a readable measure, not a thin centred strip.
+            .frame(maxWidth: Metrics.isTV ? 1500 : .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .ambientPage()
         .task { await status.run(app: app) { try await $0.status() } }
@@ -111,7 +126,7 @@ struct SettingsView: View {
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
             Text(title)
-                .bodyText(Metrics.pick(14, tv: 20), weight: 600, style: .subheadline)
+                .bodyText(Metrics.pick(14, tv: 24), weight: 600, style: .subheadline)
                 .foregroundStyle(Palette.muted)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 16)) {
@@ -123,13 +138,22 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder
     private func row(_ key: String, value: String) -> some View {
-        HStack {
+        let line = HStack {
             Text(key).foregroundStyle(Palette.muted)
             Spacer(minLength: 12)
             Text(value).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
         }
-        .bodyText(Metrics.pick(14, tv: 22), style: .subheadline)
+        .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
         .accessibilityElement(children: .combine)
+        #if os(tvOS)
+        // The remote only moves between things that take focus, and the page scrolls only to
+        // them: information rows take focus too, so all of Settings can be reached and read.
+        Button {} label: { line.padding(.vertical, 6).padding(.horizontal, 4) }
+            .buttonStyle(FocusRingStyle(radius: 14, scale: 0.94))
+        #else
+        line
+        #endif
     }
 }

@@ -1243,6 +1243,8 @@ impl Config {
             self.jellyfin_public_url = Some(u).filter(|u| !u.is_empty());
         }
         set!(self.index_workers, u("index_workers").map(|v| v as usize));
+        // Where Settings > Storage moved the data folder.
+        set!(self.cache_dir, t(tachyon_api::datamove::DATA_DIR).filter(|d| !d.is_empty()).map(PathBuf::from));
         set!(self.reconcile_hours, f("reconcile_hours"));
     }
 }
@@ -1494,6 +1496,25 @@ async fn main() -> anyhow::Result<()> {
                 });
                 admin.install();
                 admin.spawn_health_loop();
+                {
+                    // Someone is watching: a file read for playback lately, or a live channel running.
+                    let (watch_app, live_dir) = (app.clone(), cfg.livetv.live_dir.clone().unwrap_or_else(|| cfg.cache_dir.join("live")));
+                    let watched_within = move |d: Duration| {
+                        watch_app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < d)
+                            || std::fs::read_dir(&live_dir).is_ok_and(|mut r| r.any(|e| e.is_ok_and(|e| e.file_name() != "playout")))
+                    };
+                    let restart = || {
+                        if !admin_hooks::supervised() {
+                            return Err("not supervised".to_string());
+                        }
+                        tokio::spawn(async {
+                            tokio::time::sleep(Duration::from_millis(800)).await;
+                            std::process::exit(0);
+                        });
+                        Ok(())
+                    };
+                    admin.set_data_move(tachyon_api::datamove::DataMove::new(cfg.cache_dir.clone(), catalog.pool().clone(), watched_within, restart));
+                }
                 let canary = canary::Canary::new(catalog.clone(), tokens.clone(), port, app.sources.clone(), cfg.cache_dir.clone(), admin.tasks.clone());
                 canary.spawn();
                 admin.set_canary(canary);

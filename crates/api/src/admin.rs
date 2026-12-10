@@ -163,6 +163,10 @@ pub trait AdminHooks: Send + Sync + 'static {
     async fn probe_config(&self, _cfg: &tachyon_source::SourceConfig) -> Option<ProbeResult> {
         None
     }
+    /// Moving the data folder to another disk (`/admin/storage`).
+    fn data_move(&self) -> Option<std::sync::Arc<crate::datamove::DataMove>> {
+        None
+    }
     /// Whether `restart` works here (the server runs under something that starts it again).
     fn can_restart(&self) -> bool {
         false

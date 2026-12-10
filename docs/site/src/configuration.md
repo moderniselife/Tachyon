@@ -22,7 +22,7 @@ sources = []                            # add them in the web app, or [[sources]
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen` | `"0.0.0.0:8790"` | Address and port. Inside a container it must be `0.0.0.0`. Use `127.0.0.1:8790` when a reverse proxy on the same machine fronts it. |
-| `cache_dir` | required | Where open indexes (about 1 MB per file) are cached. Put it on fast local disk. Created if missing. |
+| `cache_dir` | required | The data folder: open indexes (about 0.65 MB per file), start chunks, artwork, scrub previews and downloads. Created if missing. Settings > Storage can move it to another disk later (see below). |
 | `web_dir` | none | The built web app, served at `/` with a single-page fallback. The Docker image sets `/app/web`. |
 | `server_name` | `"tachyon"` | Name shown to Jellyfin apps and in discovery. Settings overrides it for the admin panel. |
 | `database_url` | none | Postgres URL of the catalog. Setting it turns on the client API, the web app, the Jellyfin API and token-gated streams. Without it only the stream server runs. |
@@ -142,6 +142,16 @@ See [Live TV and DVR](live-tv.html).
 | `dvr_pad_before_secs` | `60` | Seconds recorded before a programme starts. |
 | `dvr_pad_after_secs` | `180` | Seconds recorded after it ends. |
 | `live_dir` | `<cache_dir>/live` | Live HLS segments. |
+
+## Moving the data folder
+
+The data folder grows with the library (indexing 500,000 files takes about 340 GB). To move it to a bigger disk, open **Settings > Storage**, type the new folder and choose **Move data folder**. Tachyon then:
+
+1. copies everything across in the background, pausing whenever someone is watching;
+2. waits until nobody has watched anything for three minutes;
+3. copies what changed meanwhile, saves the new folder (it goes over `cache_dir` from then on) and restarts, which takes a few seconds.
+
+The old folder stays where it was, so the move can be undone, until you choose **Delete old folder** on the same page. Under Docker the new folder must be mounted into the container first (for example `-v /mnt/big/tachyon:/mnt/big/tachyon`); Tachyon refuses a folder that would only live inside the container. A restart needs Tachyon to run under systemd or Docker; otherwise the page says to restart it yourself.
 
 ## Settings in the admin panel
 

@@ -35,6 +35,9 @@ pub fn admin_router() -> Router<ApiState> {
         .route("/setup", get(setup_status))
         .route("/setup/tmdb", post(set_tmdb))
         .route("/restart", post(restart))
+        .route("/storage", get(storage))
+        .route("/storage/move", post(storage_move).delete(storage_cancel))
+        .route("/storage/previous", delete(storage_delete_previous))
         .route("/sources/test", post(test_new_source))
         .route("/sources", post(add_source))
         .route("/sources/:name", delete(remove_source))
@@ -446,6 +449,37 @@ async fn set_tmdb(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<Tmd
 async fn restart(State(st): State<ApiState>, _a: AdminAuthed) -> Result<StatusCode, ApiError> {
     st.admin.hooks.restart().map_err(|e| ApiError::conflict(&e))?;
     Ok(StatusCode::ACCEPTED)
+}
+
+// ---- data folder ----------------------------------------------------------------------------
+
+fn data_move(st: &ApiState) -> Result<std::sync::Arc<crate::datamove::DataMove>, ApiError> {
+    st.admin.hooks.data_move().ok_or_else(|| ApiError::conflict("Moving the data folder is not available on this server."))
+}
+
+async fn storage(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(data_move(&st)?.overview().await))
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    to: String,
+}
+
+async fn storage_move(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<MoveBody>) -> Result<Json<crate::datamove::Status>, ApiError> {
+    let m = data_move(&st)?;
+    let to = b.to;
+    let started = tokio::task::spawn_blocking(move || m.start(&to)).await.map_err(|e| ApiError::conflict(&e.to_string()))?;
+    started.map(Json).map_err(|e| ApiError::bad_request(&e))
+}
+
+async fn storage_cancel(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<crate::datamove::Status>, ApiError> {
+    Ok(Json(data_move(&st)?.cancel()))
+}
+
+async fn storage_delete_previous(State(st): State<ApiState>, _a: AdminAuthed) -> Result<StatusCode, ApiError> {
+    data_move(&st)?.delete_previous().await.map_err(|e| ApiError::conflict(&e))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---- remote access ------------------------------------------------------------------------

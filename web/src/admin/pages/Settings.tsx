@@ -5,6 +5,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { useResetSetting, useSaveSettings, useSettings } from '../api';
 import { validateNumber, validatePublicUrl } from '../validate';
 import { Async, Card, DataTable, Field, PageHeader, Pill, Toggle, type Column } from '../ui';
+import { StorageCard } from '../StorageCard';
 import type { ConfigEntry, SettingItem, SettingsResponse, SettingValue } from '../types';
 
 type Draft = Record<string, string | boolean>;
@@ -145,8 +146,9 @@ export default function Settings() {
             <Card title="Remote access" actions={<Link to="/admin/remote" className="btn btn-sm focusable">Open</Link>}>
               <p className="ad-note">Public address: <span className="ad-mono">{d.remote.publicUrl || 'not set'}</span>. Reachability test, reverse proxy snippets, trusted proxies and the remote bitrate cap are on the Remote access page.</p>
             </Card>
+            <StorageCard />
             <Card title="Config file" pad={false} actions={<Pill tone="warn">Restart required</Pill>}>
-              <p className="ad-note ad-note-in">These can only be changed in the server&apos;s config file (the address it listens on, where it keeps its data, the database and secrets) and are read when it starts. Secrets are hidden. Everything else is editable on the pages above, with the config file&apos;s value as the default.</p>
+              <p className="ad-note ad-note-in">These can only be changed in the server&apos;s config file (the address it listens on, the database and secrets) and are read when it starts. Secrets are hidden. Everything else is editable on the pages above, with the config file&apos;s value as the default.</p>
               <DataTable columns={configCols} rows={d.config.filter((c) => !editable.has(c.key))} rowKey={(c) => c.key} caption="Config file settings" />
             </Card>
           </div>

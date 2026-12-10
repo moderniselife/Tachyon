@@ -407,6 +407,14 @@ function setupHandlers(method: string, p: string, b: Record<string, any>): Reply
   return null;
 }
 
+let storage = {
+  dir: '/var/cache/tachyon',
+  disk: { total: 914e9, free: 367e9 },
+  move: { phase: 'idle', from: '/var/cache/tachyon', to: null as string | null, copiedBytes: 0, totalBytes: 0, files: 0, message: null as string | null },
+  previous: null as string | null,
+  inContainer: true,
+};
+
 export function handleAdmin(method: string, path: string, q: URLSearchParams, body: unknown): Reply | null {
   const b = (body ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   let m: RegExpExecArray | null;
@@ -533,6 +541,23 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     return ok();
   }
 
+  if (p.startsWith('/storage')) {
+    if (method === 'GET' && p === '/storage') return ok(storage);
+    if (method === 'POST' && p === '/storage/move') {
+      const to = String((body as { to?: string })?.to ?? '').trim();
+      if (!to.startsWith('/')) return { status: 400, body: { error: { code: 'bad_request', message: 'Give the full path of the new folder, starting with /.' } } };
+      storage = { ...storage, move: { ...storage.move, phase: 'copying', to, copiedBytes: 41e9, totalBytes: 198e9, files: 4100, message: null } };
+      return ok(storage.move);
+    }
+    if (method === 'DELETE' && p === '/storage/move') {
+      storage = { ...storage, move: { ...storage.move, phase: 'cancelled', message: 'Stopped. What was copied so far is still in the new folder; the data stays where it was.' } };
+      return ok(storage.move);
+    }
+    if (method === 'DELETE' && p === '/storage/previous') {
+      storage = { ...storage, previous: null };
+      return ok();
+    }
+  }
   if (method === 'GET' && p === '/settings') {
     return ok({
       settings: settingDefs,

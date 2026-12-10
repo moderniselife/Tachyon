@@ -115,6 +115,7 @@ pub struct ServerAdmin {
     probe_now: Arc<Notify>,
     me: std::sync::OnceLock<std::sync::Weak<ServerAdmin>>,
     canary: std::sync::OnceLock<Arc<crate::canary::Canary>>,
+    data_move: std::sync::OnceLock<Arc<tachyon_api::datamove::DataMove>>,
 }
 
 pub struct Init {
@@ -152,7 +153,13 @@ impl ServerAdmin {
             probe_now: Arc::new(Notify::new()),
             me: std::sync::OnceLock::new(),
             canary: std::sync::OnceLock::new(),
+            data_move: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Moving the data folder (Settings > Storage).
+    pub fn set_data_move(&self, m: Arc<tachyon_api::datamove::DataMove>) {
+        let _ = self.data_move.set(m);
     }
 
     /// Probe every source each minute (or when asked to) and store health and latency.
@@ -241,7 +248,7 @@ fn stats_json(s: &IngestStats) -> Value {
 
 /// Whether something will start the server again when it exits: a systemd service
 /// (`INVOCATION_ID`) or a container (Docker's restart policy, which Compose sets).
-fn supervised() -> bool {
+pub(crate) fn supervised() -> bool {
     std::env::var_os("INVOCATION_ID").is_some() || std::path::Path::new("/.dockerenv").exists()
 }
 
@@ -378,6 +385,10 @@ impl AdminHooks for ServerAdmin {
 
     async fn probe_config(&self, cfg: &SourceConfig) -> Option<ProbeResult> {
         Some(probe(cfg).await)
+    }
+
+    fn data_move(&self) -> Option<Arc<tachyon_api::datamove::DataMove>> {
+        self.data_move.get().cloned()
     }
 
     fn can_restart(&self) -> bool {

@@ -16,6 +16,7 @@ pub mod badges;
 pub mod canary;
 pub mod collections;
 pub mod copy;
+pub mod datamove;
 pub mod downloads;
 pub mod dto;
 mod edit;

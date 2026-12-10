@@ -43,16 +43,22 @@ A player opening a video reads several scattered parts of the file before the fi
 header, the seek index (often at the end), then the first media. On a source that takes 2-9 s
 per request, those reads are most of the wait. Tachyon keeps each file's **open index** (just
 the parts a player reads to open it, usually 30 KB to 8 MB) on local disk, plus a **start
-chunk** of media for titles likely to be played next, and streams the rest from the source
-with parallel read-ahead.
+chunk** of media, and streams the rest from the source with parallel read-ahead. Both are made
+ahead of time for the next episode of anything you're watching, and the moment a title page
+opens, so the file is usually ready by the time you press Play. A file nobody has opened before
+still needs a round trip or two to the source first.
 
-Measured on a 3,434-file anime library on a WebDAV server answering in about 5 s per request:
+On a WebDAV server answering in about 5 s per request:
 
 | How the file was read | First frame |
 | --- | --- |
 | rclone/FUSE mount (how Plex reads it today) | 0.2-60 s, typically about 20 s |
+| Tachyon, file opened for the first time | 5-20 s, typically about 8 s |
 | Tachyon, open index cached | 4.1-7.9 s |
-| Tachyon, open index + start chunk cached | **0.11-0.16 s** |
+| Tachyon, open index + start chunk cached (made ready) | **0.11-0.16 s** |
+
+First-time opens were measured in December 2026 on the 517,000-file library; the cached rows on
+a 3,434-file anime library.
 
 ## What it does
 

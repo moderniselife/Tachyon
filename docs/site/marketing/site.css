@@ -47,6 +47,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outlin
 .track i { display: block; height: 100%; border-radius: 8px; }
 .track .slow { width: 100%; background: rgba(240, 243, 255, 0.35); }
 .track .fast { width: 1.4%; min-width: 8px; background: var(--accent); box-shadow: 0 0 18px var(--accent); }
+.track .mid { width: 40%; background: rgba(240, 243, 255, 0.55); }
 .chart .small { font-size: 13px; }
 
 /* Interface, apps */

@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tachyon — your whole library, a tap away</title>
-<meta name="description" content="Tachyon is an open source, self-hosted media server for very large libraries on remote storage. Titles start in a fraction of a second on web, phone and TV, with Live TV, requests and your own AI.">
+<meta name="description" content="Tachyon is an open source, self-hosted media server for very large libraries on remote storage. Your next episode starts in a fraction of a second on web, phone and TV, with Live TV, requests and your own AI.">
 <meta name="theme-color" content="#05060a">
 <link rel="canonical" href="https://tachyon.mojolayers.com/">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tachyon">
 <meta property="og:title" content="Tachyon — your whole library, a tap away">
-<meta property="og:description" content="An open source, self-hosted media server for very large libraries on remote storage. Titles start in a fraction of a second, on every screen you own.">
+<meta property="og:description" content="An open source, self-hosted media server for very large libraries on remote storage. The next episode starts in a fraction of a second, on every screen you own.">
 <meta property="og:url" content="https://tachyon.mojolayers.com/">
 <meta property="og:image" content="https://tachyon.mojolayers.com/img/web-home.webp">
 <meta property="og:image:width" content="1440">
@@ -45,7 +45,7 @@
 <div class="hero-copy" id="main" tabindex="-1">
 <p class="badge glass-thin"><i></i>Pre-release · open source · self-hosted</p>
 <h1>Your whole library, a tap away.</h1>
-<p class="lede">Tachyon is a media server for very large libraries that live on remote storage. Titles start in a fraction of a second, on every screen you own.</p>
+<p class="lede">Tachyon is a media server for very large libraries that live on remote storage. It gets each title ready before you press Play, so your next episode starts in a fraction of a second, on every screen you own.</p>
 <div class="cta">
 <a class="btn btn-primary btn-lg" href="docs/install.html">Get started</a>
 <a class="btn btn-lg" href="https://github.com/moderniselife/tachyon/releases">Download the apps</a>
@@ -64,14 +64,15 @@
 <div class="wrap split split-420 center">
 <div class="stack g20">
 <h2 class="h2">Built for petabytes. Started in a blink.</h2>
-<p class="lede">Your files stay where they are: debrid services, WebDAV, rclone mounts or local disks. Tachyon keeps the small part a player reads to open each file, and streams the rest with read-ahead, so a title on remote storage opens like it's on the next shelf.</p>
+<p class="lede">Your files stay where they are: debrid services, WebDAV, rclone mounts or local disks. Tachyon keeps the small part a player reads to open each file, and streams the rest with read-ahead, Next episodes are made ready ahead of time, and any other title starts getting ready the moment you open its page. A file nobody has opened before still costs a round trip or two to the source, so on a slow server that first play takes several seconds.</p>
 <p class="dim note">Running every day on a 1.5 PB home library of 517,000 files, and designed for 10 PB.</p>
 </div>
 <figure class="glass-thin chart">
 <figcaption>Time to first frame, same file on WebDAV</figcaption>
 <div class="row"><div><span class="muted">An rclone or FUSE mount, typical</span><b>about 20 s</b></div><div class="track"><i class="slow"></i></div></div>
-<div class="row"><div><span class="muted">Tachyon</span><b style="color: var(--accent)">0.11–0.16 s</b></div><div class="track"><i class="fast"></i></div></div>
-<p class="dim note small">Measured on a 3,434-file library over WebDAV answering in about 5 s per request, with Tachyon's open index and start chunk cached. Details in the docs.</p>
+<div class="row"><div><span class="muted">Tachyon, file opened for the first time</span><b>5–20 s, typically 8 s</b></div><div class="track"><i class="mid"></i></div></div>
+<div class="row"><div><span class="muted">Tachyon, file made ready (next episode, or a title page you opened)</span><b style="color: var(--accent)">0.11–0.16 s</b></div><div class="track"><i class="fast"></i></div></div>
+<p class="dim note small">WebDAV server answering in about 5 s per request. First-time opens measured in December 2026 on a 517,000-file library; ready files measured on a 3,434-file library with Tachyon's open index and start chunk on local disk. Details in the docs.</p>
 </figure>
 </div>
 </section>

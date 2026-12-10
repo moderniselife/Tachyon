@@ -194,6 +194,8 @@ async fn browse_play_and_resume() {
     assert_eq!(page["items"][0]["meta"], "1999 · 2h 16m");
     assert!(page["nextCursor"].is_null());
 
+    // Binge ready needs every episode TMDB lists to be here.
+    sqlx::query("UPDATE titles t SET metadata = metadata || jsonb_build_object('tmdbEpisodes', (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id AND s.season_number > 0 AND e.playable)) WHERE kind = 'show'").execute(t.cat.pool()).await.unwrap();
     let page = t.get(&format!("/libraries/{}/titles?limit=1", shows.0)).await;
     assert_eq!(page["items"][0]["title"], "The Office");
     assert_eq!(page["items"][0]["meta"], "6 eps");

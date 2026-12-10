@@ -283,6 +283,12 @@ pub struct ContentRatings {
     pub results: Vec<ContentRating>,
 }
 
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct NextEpisode {
+    #[serde(default)]
+    pub air_date: Option<String>,
+}
+
 /// A movie or show (fields are a union; the ones that do not apply are empty).
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct Details {
@@ -303,6 +309,12 @@ pub struct Details {
     pub first_air_date: Option<String>,
     #[serde(default)]
     pub last_air_date: Option<String>,
+    /// Shows: regular episodes TMDB lists (specials aside).
+    #[serde(default)]
+    pub number_of_episodes: Option<i64>,
+    /// Shows: the next episode announced, if any.
+    #[serde(default)]
+    pub next_episode_to_air: Option<NextEpisode>,
     /// Minutes (movies).
     #[serde(default)]
     pub runtime: Option<i64>,

@@ -365,6 +365,9 @@ async fn badge_rules_are_configurable() {
     let w = world(&t).await;
     t.admin().await;
     let find = |page: &Value, name: &str| page["items"].as_array().unwrap().iter().find(|i| i["title"] == name).unwrap()["badge"].clone();
+    // Binge ready needs every episode here; Returning needs a show still on the air.
+    sqlx::query("UPDATE titles t SET metadata = metadata || jsonb_build_object('tmdbEpisodes', (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id AND s.season_number > 0 AND e.playable)) WHERE kind = 'show'").execute(t.cat.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('nextAirDate', (current_date + 90)::text) WHERE name = 'Severance' AND kind = 'show'").execute(t.cat.pool()).await.unwrap();
     let page = t.get(&format!("/libraries/{}/titles", w.shows.0)).await;
     assert_eq!(find(&page, "Breaking Bad"), "binge-ready");
     assert_eq!(find(&page, "Severance"), "returning", "added a day ago, but it premiered in 2022: not new");

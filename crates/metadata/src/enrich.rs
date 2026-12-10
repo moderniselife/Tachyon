@@ -142,7 +142,7 @@ pub fn valid_image_path(p: &str) -> bool {
 /// whose field is not locked.
 const MATCH_KEYS: &[&str] = &[
     "tmdbMatched", "tmdbDepth", "enrichedAt", "status", "cast", "genres", "networks", "studios", "contentRating", "certifications", "keywords", "videos",
-    "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate",
+    "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate", "tmdbEpisodes", "nextAirDate",
     "tagline", "poster", "posterGenerated", "posterStyle", "posterDirected", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
     "fanartAt", "clearlogo", "clearart", "banner", "anilistAt", "anime",
 ];
@@ -334,6 +334,8 @@ impl Enricher {
              WHERE kind IN ('movie', 'show') AND id <> ALL($2)
                AND (NOT (metadata ? 'enrichedAt')
                     OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2)
+                    -- matched shows from before the episode count and next air date were kept
+                    OR (kind = 'show' AND metadata->>'tmdbMatched' = 'true' AND NOT (metadata ? 'nextAirDate'))
                     OR (metadata->>'tmdbMatched' = 'false' AND coalesce((metadata->>'matcherVersion')::int, 0) < $3
                         AND metadata->>'matchSource' IS DISTINCT FROM 'manual' AND NOT (metadata ? 'matchReviewed')))
              ORDER BY (metadata ? 'poster'), (metadata ? 'plexKey'), added_at DESC, id DESC LIMIT $1",
@@ -790,6 +792,14 @@ impl Enricher {
         }
         if let Some(date) = d.last_air_date.as_deref().filter(|s| !s.is_empty()) {
             set.insert("lastAirDate".into(), json!(date));
+        }
+        if is_show {
+            // What the Binge ready and Returning badges check besides the status
+            if let Some(n) = d.number_of_episodes.filter(|&n| n > 0) {
+                set.insert("tmdbEpisodes".into(), json!(n));
+            }
+            let next = d.next_episode_to_air.as_ref().and_then(|n| n.air_date.clone()).filter(|s| !s.is_empty());
+            set.insert("nextAirDate".into(), json!(next));
         }
         if let Some(tag) = local.tagline.as_deref().filter(|s| !s.is_empty()) {
             fill.insert("tagline".into(), json!(tag));

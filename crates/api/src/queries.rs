@@ -75,8 +75,18 @@ impl Filter {
                       LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = e.id
                       WHERE s.parent_id = t.id AND (w.played IS NULL OR NOT w.played)))",
             ]),
-            Self::BingeReady => "AND t.metadata->>'status' IN ('Ended', 'Canceled')",
-            Self::Returning => "AND t.metadata->>'status' IN ('Returning Series', 'Continuing')",
+            // The same rules as the badges (badges::ShowFacts): every episode here; still on the air.
+            Self::BingeReady => {
+                "AND t.metadata->>'status' IN ('Ended', 'Canceled') AND (t.metadata->>'tmdbEpisodes')::int > 0
+                 AND (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id
+                      WHERE s.parent_id = t.id AND s.season_number > 0 AND e.playable) >= (t.metadata->>'tmdbEpisodes')::int"
+            }
+            Self::Returning => {
+                "AND t.metadata->>'status' IN ('Returning Series', 'Continuing')
+                 AND (coalesce(t.metadata->>'nextAirDate', '') <> ''
+                      OR CASE WHEN t.metadata->>'lastAirDate' ~ '^\\d{4}-\\d{2}-\\d{2}$'
+                              THEN (t.metadata->>'lastAirDate')::date > current_date - 548 ELSE false END)"
+            }
         }
     }
 }
@@ -138,6 +148,8 @@ struct CardRow {
     overview: Option<String>,
     air_date: Option<NaiveDate>,
     episode_count: Option<i64>,
+    /// Playable regular episodes (specials aside): Binge ready needs all of TMDB's.
+    ready_episodes: Option<i64>,
     season_count: Option<i64>,
     latest_added: Option<DateTime<Utc>>,
     first_aired: Option<NaiveDate>,
@@ -251,11 +263,12 @@ impl CardRow {
             title: self.name.clone(),
             year: self.year,
             // Air dates, not when files arrived: "new" means new to the world, not to this server.
-            badge: cfg.badge(
+            badge: cfg.badge_with(
                 kind,
                 self.first_aired.and_then(|d| d.and_hms_opt(0, 0, 0)).map(|d| d.and_utc()).unwrap_or(DateTime::<Utc>::MIN_UTC),
                 self.latest_added,
                 self.metadata.get("status").and_then(Value::as_str),
+                crate::badges::ShowFacts::of(&self.metadata, self.ready_episodes.unwrap_or(0), now),
                 now,
             ),
             art: art_for(art_name, &self.metadata),
@@ -344,6 +357,7 @@ impl Q<'_> {
                     t.absolute_number, t.overview, t.air_date,
                     CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)
                          WHEN t.kind = 'season' THEN (SELECT count(*) FROM titles e WHERE e.parent_id = t.id) END AS episode_count,
+                    CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id AND s.season_number > 0 AND e.playable) END AS ready_episodes,
                     CASE WHEN t.kind = 'show' THEN (SELECT count(*) FROM titles s WHERE s.parent_id = t.id AND s.season_number > 0) END AS season_count,
                     CASE WHEN t.kind = 'show' THEN (SELECT max(e.air_date)::timestamptz FROM titles s JOIN titles e ON e.parent_id = s.id
                          WHERE s.parent_id = t.id AND s.season_number > 0 AND e.air_date <= current_date

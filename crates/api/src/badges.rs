@@ -102,6 +102,30 @@ impl Default for BadgeConfig {
     }
 }
 
+/// What the library holds of a show, beyond TMDB's status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShowFacts {
+    /// Every episode TMDB lists (specials aside) is here and playable.
+    pub complete: bool,
+    /// A next episode is announced, or one aired in the last 18 months.
+    pub airing: bool,
+}
+
+impl ShowFacts {
+    /// Status alone decides (the badge rules as they were before these facts).
+    pub const ANY: ShowFacts = ShowFacts { complete: true, airing: true };
+
+    /// From a show's metadata and the playable regular episodes the library has.
+    pub fn of(meta: &serde_json::Value, ready_episodes: i64, now: DateTime<Utc>) -> Self {
+        let total = meta.get("tmdbEpisodes").and_then(serde_json::Value::as_i64);
+        let date = |k: &str| meta.get(k).and_then(serde_json::Value::as_str).and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        let next = date("nextAirDate");
+        let last = date("lastAirDate");
+        let airing = next.is_some() || last.is_some_and(|l| (now.date_naive() - l).num_days() <= 548);
+        ShowFacts { complete: total.is_some_and(|t| t > 0 && ready_episodes >= t), airing }
+    }
+}
+
 impl BadgeConfig {
     /// Parse the saved setting; anything unusable falls back to the defaults.
     pub fn from_value(v: Option<&serde_json::Value>) -> Self {
@@ -128,6 +152,13 @@ impl BadgeConfig {
     /// The badge for a card. `premiered` is the show's first air date, `latest` the air date of
     /// its newest aired episode in the library, `status` the TMDB status.
     pub fn badge(&self, kind: Kind, added: DateTime<Utc>, latest: Option<DateTime<Utc>>, status: Option<&str>, now: DateTime<Utc>) -> Option<Badge> {
+        self.badge_with(kind, added, latest, status, ShowFacts::ANY, now)
+    }
+
+    /// [`BadgeConfig::badge`] with what the library holds of the show: Binge ready needs every
+    /// episode here, Returning needs a show still on the air (a next episode announced, or one
+    /// aired in the last 18 months), whatever TMDB's status says.
+    pub fn badge_with(&self, kind: Kind, added: DateTime<Utc>, latest: Option<DateTime<Utc>>, status: Option<&str>, facts: ShowFacts, now: DateTime<Utc>) -> Option<Badge> {
         if kind != Kind::Show {
             return None;
         }
@@ -137,7 +168,9 @@ impl BadgeConfig {
                     now - l < Duration::days(r.within_days.unwrap_or(7)) && l - added > Duration::days(r.min_gap_days.unwrap_or(1))
                 }),
                 Badge::NewSeries => now - added < Duration::days(r.within_days.unwrap_or(60)) && added <= now,
-                Badge::BingeReady | Badge::Returning | Badge::Ended => status.is_some_and(|s| r.statuses.iter().any(|x| x == s)),
+                Badge::BingeReady => facts.complete && status.is_some_and(|s| r.statuses.iter().any(|x| x == s)),
+                Badge::Returning => facts.airing && status.is_some_and(|s| r.statuses.iter().any(|x| x == s)),
+                Badge::Ended => status.is_some_and(|s| r.statuses.iter().any(|x| x == s)),
             };
             if hit {
                 return Some(r.badge);
@@ -219,6 +252,27 @@ mod tests {
             }
         }
         assert!(checked > 1000);
+    }
+
+    #[test]
+    fn binge_ready_needs_every_episode_and_returning_needs_a_show_on_the_air() {
+        let cfg = BadgeConfig::default();
+        let now = Utc::now();
+        let old = now - Duration::days(400);
+        let meta = serde_json::json!({ "tmdbEpisodes": 50, "lastAirDate": "2024-03-01" });
+        let have_all = ShowFacts::of(&meta, 50, now);
+        let have_some = ShowFacts::of(&meta, 14, now);
+        assert_eq!(cfg.badge_with(Kind::Show, old, Some(old), Some("Ended"), have_all, now), Some(Badge::BingeReady));
+        assert_eq!(cfg.badge_with(Kind::Show, old, Some(old), Some("Ended"), have_some, now), None, "14 of 50 episodes is not binge ready");
+        assert!(!ShowFacts::of(&serde_json::json!({}), 50, now).complete, "no episode count from TMDB: not claimed");
+        // TMDB still says "Returning Series" for a show last aired in 2024 with nothing announced
+        let stale = ShowFacts::of(&serde_json::json!({ "lastAirDate": "2024-03-01" }), 0, now);
+        assert!(!stale.airing);
+        assert_eq!(cfg.badge_with(Kind::Show, old, Some(old), Some("Returning Series"), stale, now), None);
+        let announced = ShowFacts::of(&serde_json::json!({ "lastAirDate": "2024-03-01", "nextAirDate": "2027-02-01" }), 0, now);
+        assert_eq!(cfg.badge_with(Kind::Show, old, Some(old), Some("Returning Series"), announced, now), Some(Badge::Returning));
+        let recent = (now - Duration::days(60)).date_naive().format("%Y-%m-%d").to_string();
+        assert!(ShowFacts::of(&serde_json::json!({ "lastAirDate": recent }), 0, now).airing);
     }
 
     #[test]

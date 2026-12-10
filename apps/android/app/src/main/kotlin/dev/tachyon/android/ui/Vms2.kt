@@ -85,6 +85,12 @@ class TitleActionsVm(private val app: AppContainer, private val id: String) : Vi
         viewModelScope.launch { runCatching { app.api.setFavorite(id, on) }.onFailure { favorite = !on } }
     }
 
+    fun markWrongLanguage(targetId: String, label: String) {
+        viewModelScope.launch {
+            message = runCatching { app.api.markWrongLanguage(targetId) }.fold({ it.summary(label) }, { friendly(it) })
+        }
+    }
+
     fun loadPlaylists() { viewModelScope.launch { playlists = runCatching { app.api.playlists() }.getOrDefault(emptyList()) } }
 
     fun addToPlaylist(playlistId: String) {

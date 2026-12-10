@@ -17,6 +17,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -203,6 +206,58 @@ fun TButton(
     ) {
         leading?.invoke()
         Text(label, color = fg.copy(alpha = if (enabled) 1f else 0.5f), fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp, maxLines = 1)
+    }
+}
+
+/** The small set of icons the title page's round buttons use, drawn as strokes. */
+enum class TIcon { Plus, Check, Heart, HeartFilled, Download, More }
+
+@Composable
+private fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * w, y * w)
+        when (icon) {
+            TIcon.Plus -> { drawLine(color, p(0.5f, 0.2f), p(0.5f, 0.8f), stroke.width, stroke.cap); drawLine(color, p(0.2f, 0.5f), p(0.8f, 0.5f), stroke.width, stroke.cap) }
+            TIcon.Check -> drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0.2f * w, 0.52f * w); lineTo(0.42f * w, 0.72f * w); lineTo(0.8f * w, 0.3f * w) }, color, style = stroke)
+            TIcon.Heart, TIcon.HeartFilled -> {
+                val heart = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0.5f * w, 0.82f * w)
+                    cubicTo(0.12f * w, 0.56f * w, 0.1f * w, 0.32f * w, 0.28f * w, 0.24f * w)
+                    cubicTo(0.4f * w, 0.18f * w, 0.48f * w, 0.26f * w, 0.5f * w, 0.32f * w)
+                    cubicTo(0.52f * w, 0.26f * w, 0.6f * w, 0.18f * w, 0.72f * w, 0.24f * w)
+                    cubicTo(0.9f * w, 0.32f * w, 0.88f * w, 0.56f * w, 0.5f * w, 0.82f * w)
+                    close()
+                }
+                if (icon == TIcon.HeartFilled) drawPath(heart, color) else drawPath(heart, color, style = stroke)
+            }
+            TIcon.Download -> {
+                drawLine(color, p(0.5f, 0.18f), p(0.5f, 0.62f), stroke.width, stroke.cap)
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0.3f * w, 0.44f * w); lineTo(0.5f * w, 0.64f * w); lineTo(0.7f * w, 0.44f * w) }, color, style = stroke)
+                drawLine(color, p(0.22f, 0.82f), p(0.78f, 0.82f), stroke.width, stroke.cap)
+            }
+            TIcon.More -> listOf(0.24f, 0.5f, 0.76f).forEach { x -> drawCircle(color, radius = w * 0.075f, center = p(x, 0.5f)) }
+        }
+    }
+}
+
+/** A round glass button holding just an icon (watchlist, favourite, download, more). */
+@Composable
+fun TIconButton(icon: TIcon, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
+    val tv = LocalIsTv.current
+    val accent = LocalAccent.current
+    val size = if (tv) 52.dp else 46.dp
+    Box(
+        modifier
+            .size(size)
+            .semantics { contentDescription = description; role = androidx.compose.ui.semantics.Role.Button }
+            .tvClickable(999f, tv) { onClick() }
+            .glass(CircleShape, if (selected) GlassWeight.Thin else GlassWeight.Regular)
+            .then(if (selected) Modifier.background(accent.copy(alpha = 0.22f), CircleShape) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        TIconGlyph(icon, TColors.Text, if (tv) 24.dp else 22.dp)
     }
 }
 

@@ -146,7 +146,12 @@ fun DownloadAction(app: AppContainer, titleId: String, durationMs: Long?, positi
     if (compact) {
         SmallPill(label, item?.done == true) { if (item == null) ask = true else onOpenDownloads() }
     } else {
-        TButton(label, { if (item == null) ask = true else onOpenDownloads() }, selected = item != null)
+        TIconButton(
+            if (item?.done == true) TIcon.Check else TIcon.Download,
+            if (item == null) "Download" else label,
+            { if (item == null) ask = true else onOpenDownloads() },
+            selected = item != null,
+        )
     }
     if (ask) DownloadDialog(durationMs, originalBytes, settings?.downloadWifiOnly != false, onPick = { q -> scope.launch { app.offline.request(titleId, q, fileId, durationMs, positionMs) } }, onDismiss = { ask = false })
 }

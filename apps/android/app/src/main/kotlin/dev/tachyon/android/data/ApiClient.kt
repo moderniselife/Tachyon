@@ -173,6 +173,8 @@ class ApiClient(
     suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
     suspend fun setWatchlist(id: String, on: Boolean) = if (on) putUnit("/titles/$id/watchlist") else call("DELETE", "/titles/$id/watchlist") { }
     suspend fun setFavorite(id: String, on: Boolean) = if (on) putUnit("/titles/$id/favorite") else call("DELETE", "/titles/$id/favorite") { }
+    /** Marks the copies of a movie, episode, season or show as the wrong language and asks for the English version. */
+    suspend fun markWrongLanguage(id: String) = post("/titles/$id/wrong-language", WrongLanguageResult.serializer(), "{\"request\":true}")
     suspend fun collections() = get("/collections", ListSerializer(CollectionSummary.serializer()))
     suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())
     suspend fun collectionTitles(id: String, cursor: String?) =

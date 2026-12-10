@@ -268,6 +268,34 @@ struct PrimaryButtonStyle: ButtonStyle {
 }
 
 /// Secondary: a glass capsule.
+/// A round glass button holding just an icon (watchlist, favourite, download, more).
+struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Inner(configuration: configuration)
+    }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: Metrics.pick(18, tv: 28), weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: Metrics.pick(46, tv: 72), height: Metrics.pick(46, tv: 72))
+                .glassSurface(shape: Circle())
+                .overlay {
+                    if isFocused { Circle().stroke(Color.white.opacity(0.7), lineWidth: 3) }
+                }
+                .contentShape(Circle())
+                .scaleEffect(isFocused && !reduceMotion ? 1.1 : (configuration.isPressed ? 0.95 : 1))
+                .animation(Motion.quick, value: isFocused)
+                .animation(Motion.quick, value: configuration.isPressed)
+        }
+    }
+}
+
 struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Inner(configuration: configuration)

@@ -290,3 +290,19 @@ object LibraryFilters {
     val all = listOf("all" to "All", "unwatched" to "Unwatched", "in-progress" to "In progress", "binge-ready" to "Binge ready", "returning" to "Returning")
     val sorts = listOf("added" to "Recently added", "title" to "Title", "year" to "Year", "released" to "Released")
 }
+
+@Serializable
+data class WrongLanguageRequest(val made: Boolean = false, val status: String? = null, val why: String? = null)
+
+/** What marking the wrong language did. */
+@Serializable
+data class WrongLanguageResult(val marked: Int = 0, val hidden: Boolean = false, val request: WrongLanguageRequest? = null) {
+    fun summary(label: String): String {
+        var s = if (marked == 0) "Nothing in $label was available to mark." else "Marked $label as the wrong language${if (hidden) " and hid it" else ""}."
+        request?.let { r ->
+            s += if (r.made) (if (r.status == "pending") " The English version was requested and is waiting for approval." else " The English version was requested.")
+            else " " + (r.why ?: "It could not be requested.")
+        }
+        return s
+    }
+}

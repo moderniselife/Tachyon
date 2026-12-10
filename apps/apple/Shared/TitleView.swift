@@ -12,6 +12,9 @@ final class TitleModel {
     var loadingEpisodes = false
     var watchedOverride: Bool?
     var watchlistOverride: Bool?
+    var favoriteOverride: Bool?
+    /// A one-line result to show (after marking the wrong language).
+    var notice: String?
     /// The version picked on the title page; nil plays the server's default.
     var pickedFile: String?
 
@@ -75,6 +78,30 @@ final class TitleModel {
             watchlistOverride = !target
             self.error = error.localizedDescription
             app.handle(error)
+        }
+    }
+
+    func toggleFavorite(id: String, app: AppModel) async {
+        guard let client = app.client, let d = detail else { return }
+        let target = !(favoriteOverride ?? d.favorite)
+        favoriteOverride = target
+        do {
+            try await client.setFavorite(id: id, on: target)
+        } catch {
+            favoriteOverride = !target
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    func markWrongLanguage(id: String, label: String, app: AppModel) async {
+        guard let client = app.client else { return }
+        do {
+            let r = try await client.markWrongLanguage(id: id)
+            notice = r.summary(label)
+            app.refreshToken += 1
+        } catch {
+            notice = error.localizedDescription
         }
     }
 
@@ -194,6 +221,7 @@ struct TitleView: View {
         .padding(.horizontal, -8)
     }
 
+    /// Play and Mark watched; Watchlist, Favourite and Download as icons; the rest under More.
     private func buttonRow(_ d: TitleDetail) -> some View {
         HStack(spacing: Metrics.pick(10, tv: 18)) {
             Button { app.play(playId(d), fileId: playFileId(d)) } label: {
@@ -202,7 +230,31 @@ struct TitleView: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(!d.card.playable && d.next == nil)
 
-            versionMenu(d)
+            Button {
+                Task { await model.toggleWatched(id: d.id, app: app) }
+            } label: {
+                Label(isWatched(d) ? "Watched" : "Mark watched", systemImage: isWatched(d) ? "checkmark.circle.fill" : "checkmark")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .accessibilityLabel(isWatched(d) ? "Watched. Mark as unwatched" : "Mark as watched")
+
+            let inList = model.watchlistOverride ?? d.inWatchlist
+            Button {
+                Task { await model.toggleWatchlist(id: d.id, app: app) }
+            } label: {
+                Image(systemName: inList ? "bookmark.fill" : "bookmark")
+            }
+            .buttonStyle(IconButtonStyle())
+            .accessibilityLabel(inList ? "Remove from watchlist" : "Add to watchlist")
+
+            let fav = model.favoriteOverride ?? d.favorite
+            Button {
+                Task { await model.toggleFavorite(id: d.id, app: app) }
+            } label: {
+                Image(systemName: fav ? "heart.fill" : "heart")
+            }
+            .buttonStyle(IconButtonStyle())
+            .accessibilityLabel(fav ? "Remove from favourites" : "Favourite")
 
             #if os(iOS)
             if d.kind == .movie || d.kind == .episode {
@@ -210,36 +262,71 @@ struct TitleView: View {
                     titleId: d.id,
                     durationMs: d.runtimeMs,
                     sourceBytes: (d.versions.first { $0.fileId == playFileId(d) } ?? VersionPicker.defaultVersion(d.versions))?.size,
-                    fileId: playFileId(d)
+                    fileId: playFileId(d),
+                    compact: true
                 )
             }
             #endif
 
+            moreMenu(d)
+        }
+        .alert("Wrong language", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+            Button("OK", role: .cancel) { model.notice = nil }
+        } message: {
+            Text(model.notice ?? "")
+        }
+    }
+
+    /// Everything that isn't used every day: versions, shuffle, wrong language.
+    private func moreMenu(_ d: TitleDetail) -> some View {
+        Menu {
+            if let chosen = chosenVersion(d) {
+                let groups = VersionPicker.groups(d.versions)
+                Menu("Version: \(chosen.label)") {
+                    ForEach(groups) { g in
+                        if groups.count > 1 {
+                            Section(g.name) { versionRows(g, chosen: chosen) }
+                        } else {
+                            versionRows(g, chosen: chosen)
+                        }
+                    }
+                }
+            }
             if d.kind != .movie, model.episodes.contains(where: { $0.playable }) {
                 Button {
                     if let pick = model.episodes.filter({ $0.playable }).randomElement() { app.play(pick.id) }
                 } label: {
                     Label("Shuffle", systemImage: "shuffle")
                 }
-                .buttonStyle(SecondaryButtonStyle())
             }
+            if d.card.playable || d.next != nil {
+                Menu("Wrong language") {
+                    ForEach(wrongLanguageTargets(d)) { t in
+                        Button(t.label.prefix(1).uppercased() + t.label.dropFirst()) {
+                            Task { await model.markWrongLanguage(id: t.id, label: t.label, app: app) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .buttonStyle(IconButtonStyle())
+        .accessibilityLabel("More")
+    }
 
-            Button {
-                Task { await model.toggleWatched(id: d.id, app: app) }
-            } label: {
-                Label(isWatched(d) ? "Unwatch" : "Watched", systemImage: isWatched(d) ? "eye.slash" : "checkmark")
+    /// What "Wrong language" can mark from this page.
+    private func wrongLanguageTargets(_ d: TitleDetail) -> [WrongLanguageTarget] {
+        switch d.kind {
+        case .movie: return [WrongLanguageTarget(id: d.id, label: "this film")]
+        case .episode: return [WrongLanguageTarget(id: d.id, label: "this episode")]
+        default:
+            var out: [WrongLanguageTarget] = []
+            if let sid = model.seasonId, let s = d.seasons.first(where: { $0.id == sid }) {
+                out.append(WrongLanguageTarget(id: sid, label: s.number.map { "season \($0)" } ?? "this season"))
             }
-            .buttonStyle(SecondaryButtonStyle())
-            .accessibilityLabel(isWatched(d) ? "Mark as unwatched" : "Mark as watched")
-
-            Button {
-                Task { await model.toggleWatchlist(id: d.id, app: app) }
-            } label: {
-                let on = model.watchlistOverride ?? d.inWatchlist
-                Label(on ? "In watchlist" : "Watchlist", systemImage: on ? "bookmark.fill" : "bookmark")
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .accessibilityLabel((model.watchlistOverride ?? d.inWatchlist) ? "Remove from watchlist" : "Add to watchlist")
+            out.append(WrongLanguageTarget(id: d.id, label: "the whole show"))
+            return out
         }
     }
 
@@ -326,8 +413,10 @@ struct TitleView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Text(d.title).display(80, weight: 700).foregroundStyle(Palette.text).lineLimit(2).minimumScaleFactor(0.5)
+                        .shadow(color: .black.opacity(0.45), radius: 18, y: 2)
                     if let o = d.overview {
                         Text(o).bodyText(24).foregroundStyle(Palette.soft).lineLimit(4).frame(maxWidth: 900, alignment: .leading)
+                            .shadow(color: .black.opacity(0.45), radius: 14, y: 1)
                     }
                     buttons(d).padding(.vertical, 6)
                     seasonPicker(d)
@@ -339,13 +428,16 @@ struct TitleView: View {
         }
         .padding(.leading, Metrics.gutter)
         .padding(.top, 40)
-        .background(alignment: .topTrailing) {
-            ArtView(art: d.art, title: "", shape: .backdrop, pixelWidth: 1600)
-                .frame(width: 1300, height: 730)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.5)], startPoint: .leading, endPoint: .trailing))
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                .opacity(0.6)
-                .ignoresSafeArea()
+        .background {
+            // The artwork fills the screen, lightly blurred all over, with no dark shading.
+            GeometryReader { geo in
+                ArtView(art: d.art, title: "", shape: .backdrop, pixelWidth: 1600)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .scaleEffect(1.06)
+                    .blur(radius: 14)
+            }
+            .ignoresSafeArea()
         }
         #else
         if sizeClass == .regular, d.kind != .movie {
@@ -525,4 +617,10 @@ struct EpisodeRow: View {
         }
         #endif
     }
+}
+
+/// A part of a title that "Wrong language" can mark.
+struct WrongLanguageTarget: Identifiable {
+    let id: String
+    let label: String
 }

@@ -137,6 +137,17 @@ public extension TachyonClient {
         try await send(on ? "PUT" : "DELETE", "/titles/\(Self.segment(id))/watchlist", body: on ? Data("{}".utf8) : nil)
     }
 
+    func setFavorite(id: String, on: Bool) async throws {
+        try await send(on ? "PUT" : "DELETE", "/titles/\(Self.segment(id))/favorite", body: on ? Data("{}".utf8) : nil)
+    }
+
+    /// Marks the copies of a movie, episode, season or show as the wrong language (hidden until a
+    /// copy in the right language arrives) and asks for the English version. Returns the server's
+    /// one-line summary.
+    func markWrongLanguage(id: String, request: Bool = true) async throws -> WrongLanguageResult {
+        try await post("/titles/\(Self.segment(id))/wrong-language", body: ["request": request])
+    }
+
     func marks() async throws -> Marks { try await get("/marks") }
 
     func playlists() async throws -> [PlaylistSummary] { try await get("/playlists") }
@@ -151,5 +162,26 @@ public extension TachyonClient {
 
     func queuePrevious(id: String) async throws -> QueueStep {
         try decode(try await send("POST", "/queues/\(Self.segment(id))/previous", body: Data("{}".utf8)))
+    }
+}
+
+public struct WrongLanguageResult: Decodable, Sendable {
+    public struct Request: Decodable, Sendable {
+        public let made: Bool
+        public let status: String?
+        public let why: String?
+    }
+    public let marked: Int
+    public let hidden: Bool
+    public let request: Request?
+
+    /// What happened, in a sentence.
+    public func summary(_ label: String) -> String {
+        var s = marked == 0 ? "Nothing in \(label) was available to mark." : "Marked \(label) as the wrong language\(hidden ? " and hid it" : "")."
+        if let r = request {
+            if r.made { s += r.status == "pending" ? " The English version was requested and is waiting for approval." : " The English version was requested." }
+            else { s += " " + (r.why ?? "It could not be requested.") }
+        }
+        return s
     }
 }

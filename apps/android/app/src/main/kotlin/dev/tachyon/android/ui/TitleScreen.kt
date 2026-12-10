@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -42,6 +43,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             onAddToPlaylist = { actions.loadPlaylists(); actions.message = null },
             playlistPicker = { dismiss -> PlaylistPicker(actions, onDismiss = dismiss) },
             download = { id, dur, pos, bytes, fileId, compact -> DownloadAction(app, id, dur, pos, bytes, fileId, compact, onOpenDownloads = onDownloads) },
+            onWrongLanguage = actions::markWrongLanguage,
         )
     }
 }
@@ -65,9 +67,11 @@ internal fun TitleBody(
     onAddToPlaylist: () -> Unit,
     playlistPicker: @Composable (onDismiss: () -> Unit) -> Unit,
     download: @Composable (id: String, durationMs: Long?, positionMs: Long?, originalBytes: Long?, fileId: String?, compact: Boolean) -> Unit,
+    onWrongLanguage: (targetId: String, label: String) -> Unit = { _, _ -> },
 ) {
     var picker by remember { mutableStateOf(false) }
     var versionPicker by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     var picked by remember(d.id) { mutableStateOf<String?>(null) }
     val multi = d.versions.size > 1
     val chosen = if (multi) Versions.resolve(d.versions, picked) else null
@@ -83,19 +87,24 @@ internal fun TitleBody(
 
     val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
     val inset = LocalTopInset.current
-    val sheetTop = screenH * (if (tv) 0.45f else 0.55f)
+    val sheetTop = if (tv) 96.dp else screenH * 0.55f
     val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     AmbientArt(d.art)
     Box(Modifier.fillMaxSize()) {
         // Backdrop full-bleed at the top, under the status bar.
-        ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.fillMaxWidth().offset(y = -inset).height(sheetTop + 48.dp + inset), corner = 0.dp, showTitleWhenEmpty = false) {
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to TColors.Ground.copy(alpha = 0.7f))))
+        if (tv) {
+            // On a TV the artwork fills the screen, lightly blurred all over, with no dark sheet.
+            ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.fillMaxSize().blur(14.dp), corner = 0.dp, showTitleWhenEmpty = false) {}
+        } else {
+            ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.fillMaxWidth().offset(y = -inset).height(sheetTop + 48.dp + inset), corner = 0.dp, showTitleWhenEmpty = false) {
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to TColors.Ground.copy(alpha = 0.7f))))
+            }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(sheetTop))
             Box(Modifier.fillMaxWidth()) {
                 Column(
-                    Modifier.fillMaxWidth().heightIn(min = screenH - sheetTop).glass(sheetShape, GlassWeight.Thick).padding(horizontal = pad).padding(top = 24.dp, bottom = 120.dp),
+                    Modifier.fillMaxWidth().heightIn(min = screenH - sheetTop).then(if (tv) Modifier else Modifier.glass(sheetShape, GlassWeight.Thick)).padding(horizontal = pad).padding(top = 24.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val posterW = if (tv) 120.dp else 104.dp
@@ -128,19 +137,45 @@ internal fun TitleBody(
                         if (playTarget != null && d.playable) {
                             TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
                         }
-                        if (chosen != null) TButton("Version: ${chosen.label}", { versionPicker = true })
+                        // Play and Mark watched; Watchlist, Favourite and Download as icons; the rest under More.
+                        if (isMovie) TButton(if (watched) "Watched" else "Mark watched", { onToggleWatched(d.id, !watched) }, selected = watched)
+                        else TButton("Mark all watched", { onToggleWatched(d.id, true) })
+                        val onList = inWatchlist == true
+                        TIconButton(if (onList) TIcon.Check else TIcon.Plus, if (onList) "Remove from watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
+                        TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Remove from favourites" else "Favourite", { onToggleFavorite() }, selected = favorite == true)
                         if (isMovie && d.playable) {
                             download(d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, false)
                         } else if (d.kind == "show" && d.next != null) {
                             download(d.next.id, d.next.durationMs, d.next.positionMs, null, null, false)
                         }
-                        if (isMovie) TButton(if (watched) "Mark unwatched" else "Mark watched", { onToggleWatched(d.id, !watched) })
-                        else TButton("Mark all watched", { onToggleWatched(d.id, true) })
-                        val onList = inWatchlist == true
-                        TButton(if (onList) "On watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
-                        TButton(if (favorite == true) "Favourited" else "Favourite", { onToggleFavorite() }, selected = favorite == true)
-                        if (d.kind == "show") TButton("Shuffle", { onShuffle(d.id) })
-                        TButton("Add to playlist", { onAddToPlaylist(); picker = true })
+                        TIconButton(TIcon.More, "More", { more = true })
+                    }
+                    if (more) {
+                        val targets = buildList {
+                            when (d.kind) {
+                                "movie" -> add(d.id to "this film")
+                                "episode" -> add(d.id to "this episode")
+                                else -> {
+                                    val s = d.seasons.firstOrNull { it.id == selectedSeasonId }
+                                    if (s != null) add(s.id to (s.number?.let { "season $it" } ?: "this season"))
+                                    add(d.id to "the whole show")
+                                }
+                            }
+                        }
+                        TDialog("More", { more = false }) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (chosen != null) TButton("Version: ${chosen.label}", { more = false; versionPicker = true })
+                                if (d.kind == "show") TButton("Shuffle", { more = false; onShuffle(d.id) })
+                                TButton("Add to playlist", { more = false; onAddToPlaylist(); picker = true })
+                                if (d.playable || d.next != null) {
+                                    Text("Wrong language", color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+                                    targets.forEach { (tid, label) ->
+                                        TButton(label.replaceFirstChar { it.uppercase() }, { more = false; onWrongLanguage(tid, label) })
+                                    }
+                                }
+                                TButton("Close", { more = false })
+                            }
+                        }
                     }
 
                     if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {

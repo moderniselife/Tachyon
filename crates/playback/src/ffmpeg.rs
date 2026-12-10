@@ -300,7 +300,10 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
     // first packet: ffmpeg 8 refuses ("Cannot write moov atom before AC3 packets") and the session
     // fails on its first segment. delay_moov writes the same moov, at the start of the file, once
     // every stream has a packet in; it costs nothing for the other codecs, so it is always on.
-    let movflags = "movflags=+frag_keyframe+empty_moov+default_base_moof+delay_moov";
+    // A delayed moov also gets edit lists (each track's start offset), which an empty one never
+    // had: the player keeps the first run's init segment, so a later run (a seek, a resume) with
+    // other offsets played its audio and video far apart. use_editlist=0 keeps them out.
+    let movflags = "movflags=+frag_keyframe+empty_moov+default_base_moof+delay_moov:use_editlist=0";
     push(&["-segment_format", "mp4", "-segment_format_options", movflags, "-reset_timestamps", "0"]);
     let pattern = job.out_dir.join("raw_%05d.mp4");
     push(&[&pattern.to_string_lossy()]);
@@ -441,7 +444,8 @@ mod tests {
     #[test]
     fn ac3_audio_delays_the_moov_until_it_has_a_packet() {
         let ac3 = run(&FfmpegConfig::software("ffmpeg"), &decision(VideoPlan::Copy, AudioPlan::Ac3 { channels: 6, bitrate_kbps: 640 }), 0);
-        assert!(val(&ac3, "-segment_format_options").ends_with("+delay_moov"));
+        assert!(val(&ac3, "-segment_format_options").contains("+delay_moov"));
+        assert!(val(&ac3, "-segment_format_options").ends_with(":use_editlist=0"), "no edit lists: they put a resumed run out of sync");
         // A copied AC-3 track needs it just the same (Focker In Law, South Park S28E02).
         let aac = run(&FfmpegConfig::software("ffmpeg"), &decision(VideoPlan::Copy, AudioPlan::Aac { channels: 2, bitrate_kbps: 192 }), 0);
         assert!(val(&aac, "-segment_format_options").contains("delay_moov"), "on for every codec");

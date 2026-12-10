@@ -623,6 +623,12 @@ impl App {
     }
 
     /// Whether a file has its index, asked where its reads really go (see `route`).
+    /// The start chunk stored with a file's index: None when the file has no index yet.
+    async fn indexed_start_chunk(&self, source: &str, path: &str) -> Option<u64> {
+        let (source, path) = self.route(source, path.trim_start_matches('/'));
+        self.cache.get(source, path).await.ok().flatten().map(|e| e.meta.start_chunk)
+    }
+
     async fn has_index(&self, source: &str, path: &str) -> bool {
         let (source, path) = self.route(source, path.trim_start_matches('/'));
         self.cache.contains(source, path).await

@@ -2,7 +2,9 @@
 //!
 //! 1. Next up: the next episodes of every show someone is watching, and what follows a play.
 //! 2. New arrivals: files ingested in the last two weeks.
-//! 3. Everything else, newest first, only while nobody is streaming.
+//! 3. Everything else, most likely first (shows people watch or listed, then films and first
+//!    episodes), only while nobody is streaming; with the whole request budget once nobody has
+//!    for ten minutes.
 //!
 //! Every built index is recorded in `index_entries`, so "what is left" is one query.
 
@@ -153,6 +155,12 @@ impl Indexer {
         self.app.open.lock().unwrap().iter().any(|((s, _), f)| s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60))
     }
 
+    /// Nobody has streamed anything for ten minutes: background work may use the source's
+    /// whole request budget (less the viewer reserve) instead of half of it.
+    fn idle(&self) -> bool {
+        !self.app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(600))
+    }
+
     /// Whether anyone streamed in the last two minutes.
     fn busy(&self) -> bool {
         self.app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
@@ -196,8 +204,13 @@ impl Indexer {
                 let _ = tokio::time::timeout(Duration::from_secs(30), self.notify.notified()).await;
                 continue;
             };
-            // Indexing is background work: it gets half of a source's request budget at most.
-            let retry = tachyon_source::background(self.run(&job)).await;
+            // Indexing is background work: it gets half of a source's request budget at most,
+            // or all of it but the viewer reserve once nobody has watched anything for a while.
+            let retry = if self.idle() {
+                tachyon_source::background_while_idle(self.run(&job)).await
+            } else {
+                tachyon_source::background(self.run(&job)).await
+            };
             self.q.lock().unwrap().running.remove(&job.file);
             if retry {
                 // The source said "too many requests": not this file's fault. Try it again later.
@@ -235,15 +248,25 @@ impl Indexer {
             return true;
         }
         let key = IndexCache::key(&job.source, &job.path);
-        if self.app.has_index(&job.source, &job.path).await {
+        // Next up and title pages also want the start chunk, which background builds leave out:
+        // an indexed file without one is built again with it (one round trip).
+        let wants_chunk = job.prio >= Priority::NextUp;
+        if let Some(chunk) = self.app.indexed_start_chunk(&job.source, &job.path).await {
             let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;
-            return false;
+            if chunk > 0 {
+                let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::StartChunk, chunk as i64, &key).await;
+            }
+            if !wants_chunk || chunk > 0 {
+                return false;
+            }
         }
-        match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, (job.prio >= Priority::NextUp).then(|| self.app.warm_chunk(&job.source)))).await {
+        match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, wants_chunk.then(|| self.app.warm_chunk(&job.source)))).await {
             Ok(Ok(r)) => {
                 self.built.fetch_add(1, Relaxed);
                 let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, r.index_bytes as i64, &key).await;
-                if r.start_chunk_bytes > 0 {
+                // Recorded even when empty (a file shorter than the chunk): it was tried, so the
+                // next-up feed doesn't queue the file again every five minutes.
+                if r.start_chunk_bytes > 0 || wants_chunk {
                     let _ = self
                         .catalog
                         .record_index_entry(FileId(job.file), IndexKind::StartChunk, r.start_chunk_bytes as i64, &key)
@@ -341,7 +364,7 @@ impl Indexer {
              FROM upcoming u JOIN files f ON f.title_id = u.id AND f.state = 'available'
              JOIN sources s ON s.id = f.source_id
              WHERE u.rn <= 4
-               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'start_chunk')
              ORDER BY f.title_id, f.size DESC",
         )
         .fetch_all(self.catalog.pool())
@@ -365,16 +388,34 @@ impl Indexer {
         for (id, s, p) in &new {
             self.push(Priority::New, *id, s, p);
         }
-        // 3. Keep the background queue topped up: newest titles first, one file per title.
+        // 3. Keep the background queue topped up, most likely to be played first, one file per
+        //    title: every episode of a show anyone has watched or put on a list, and titles on
+        //    a watchlist or favourited; then films and first episodes (where people start);
+        //    then the rest. Newest first within each. Titles hidden for language wait.
         let backlog = self.q.lock().unwrap().queued.len();
         if backlog < self.workers * 50 {
             let rest: Vec<(i64, String, String)> = sqlx::query_as(
-                "SELECT DISTINCT ON (t.added_at, t.id) f.id, s.name, f.path
-                 FROM titles t JOIN files f ON f.title_id = t.id AND f.state = 'available'
-                 JOIN sources s ON s.id = f.source_id
-                 WHERE t.kind IN ('movie', 'episode')
-                   AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
-                 ORDER BY t.added_at DESC, t.id DESC, f.size DESC LIMIT 1000",
+                "WITH liked AS (
+                     SELECT title_id AS id FROM user_watchlist
+                     UNION SELECT title_id FROM user_favorites
+                     UNION SELECT title_id FROM watch_state
+                 ), liked_shows AS (
+                     SELECT id FROM liked
+                     UNION SELECT se.parent_id FROM liked l JOIN titles e ON e.id = l.id AND e.kind = 'episode' JOIN titles se ON se.id = e.parent_id
+                 ), picked AS (
+                     SELECT DISTINCT ON (t.id) f.id, s.name, f.path, t.added_at, t.id AS tid,
+                            CASE WHEN t.id IN (SELECT id FROM liked) OR sh.id IN (SELECT id FROM liked_shows) THEN 0
+                                 WHEN t.kind = 'movie' OR (se.season_number = 1 AND t.episode_number = 1) THEN 1
+                                 ELSE 2 END AS rank
+                     FROM titles t JOIN files f ON f.title_id = t.id AND f.state = 'available'
+                     JOIN sources s ON s.id = f.source_id
+                     LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+                     LEFT JOIN titles sh ON sh.id = se.parent_id
+                     WHERE t.kind IN ('movie', 'episode') AND NOT t.lang_hidden AND NOT coalesce(sh.lang_hidden, false)
+                       AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+                     ORDER BY t.id, f.size DESC
+                 )
+                 SELECT id, name, path FROM picked ORDER BY rank, added_at DESC, tid DESC LIMIT 1000",
             )
             .fetch_all(self.catalog.pool())
             .await?;
@@ -388,13 +429,16 @@ impl Indexer {
 
     /// Queue the files of titles someone is about to watch.
     pub async fn want_titles(&self, titles: &[i64], prio: Priority) {
+        // Urgent work also wants the start chunk, so a file indexed in the background still qualifies.
+        let kind = if prio >= Priority::NextUp { "start_chunk" } else { "open_index" };
         let rows: Result<Vec<(i64, String, String)>, _> = sqlx::query_as(
             "SELECT DISTINCT ON (f.title_id) f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
              WHERE f.title_id = ANY($1) AND f.state = 'available'
-               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = $2)
              ORDER BY f.title_id, f.size DESC",
         )
         .bind(titles)
+        .bind(kind)
         .fetch_all(self.catalog.pool())
         .await;
         if let Ok(rows) = rows {

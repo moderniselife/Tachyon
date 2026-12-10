@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 tokio::task_local! {
     static BACKGROUND: bool;
+    static IDLE: bool;
 }
 
 /// Runs `f` as background work: its requests come out of the background share of each source's
@@ -18,9 +19,20 @@ pub async fn background<F: Future>(f: F) -> F::Output {
     BACKGROUND.scope(true, f).await
 }
 
+/// Runs `f` as background work while nobody is watching: it may use the whole rate rather
+/// than the background share, but still never the viewer reserve, so someone pressing Play
+/// finds half a burst waiting for them.
+pub async fn background_while_idle<F: Future>(f: F) -> F::Output {
+    BACKGROUND.scope(true, IDLE.scope(true, f)).await
+}
+
 /// Whether the current task runs as background work.
 pub fn is_background() -> bool {
     BACKGROUND.try_with(|b| *b).unwrap_or(false)
+}
+
+fn is_idle_work() -> bool {
+    IDLE.try_with(|b| *b).unwrap_or(false)
 }
 
 /// The share of the rate that background work may use.
@@ -120,16 +132,32 @@ impl Limiter {
     /// Waits for room for one request.
     pub async fn acquire(&self) {
         let bg = is_background();
+        let idle = bg && is_idle_work();
         loop {
             if self.unlimited.load(Ordering::Relaxed) {
                 return;
             }
-            let wait = self.try_take(bg, Instant::now());
+            let wait = if idle { self.try_take_idle(Instant::now()) } else { self.try_take(bg, Instant::now()) };
             if wait.is_zero() {
                 return;
             }
             tokio::time::sleep(wait.min(Duration::from_secs(5))).await;
         }
+    }
+
+    /// Background work while nobody watches: the whole rate, less the viewer reserve.
+    fn try_take_idle(&self, now: Instant) -> Duration {
+        if self.unlimited.load(Ordering::Relaxed) {
+            return Duration::ZERO;
+        }
+        let mut all = self.all.lock().unwrap();
+        all.refill(now);
+        let keep = (all.capacity * VIEWER_RESERVE).floor();
+        let w = all.wait_above(keep);
+        if w.is_zero() {
+            all.tokens -= 1.0;
+        }
+        w
     }
 
     /// Takes a token (both buckets for background work) and returns zero, or how long to wait.
@@ -189,6 +217,24 @@ mod tests {
             while l.try_take(true, t).is_zero() {}
         }
         // Someone presses play: half the burst is still there for them.
+        let t = t0 + Duration::from_secs(60);
+        assert!((0..20).filter(|_| l.try_take(false, t).is_zero()).count() >= 5);
+    }
+
+    #[test]
+    fn idle_background_work_gets_the_whole_rate_but_not_the_reserve() {
+        let l = Limiter::new(60);
+        let t0 = Instant::now();
+        // A minute flat out: about 60 requests, against 30 for ordinary background work.
+        let mut n = 0;
+        for ms in (0..60_000).step_by(100) {
+            let t = t0 + Duration::from_millis(ms);
+            while l.try_take_idle(t).is_zero() {
+                n += 1;
+            }
+        }
+        assert!((55..=66).contains(&n), "{n} requests in a minute");
+        // Someone presses play: the reserve is still there.
         let t = t0 + Duration::from_secs(60);
         assert!((0..20).filter(|_| l.try_take(false, t).is_zero()).count() >= 5);
     }

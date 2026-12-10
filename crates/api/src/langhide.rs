@@ -356,7 +356,9 @@ pub struct Ctx {
 pub fn is_anime(c: &Ctx) -> bool {
     c.library_kind.as_deref() == Some("anime")
         || c.anime_folder
-        || (c.original.as_deref().and_then(norm).as_deref() == Some("ja") && c.genres.iter().any(|g| g.eq_ignore_ascii_case("animation") || g.eq_ignore_ascii_case("anime")))
+        // TMDB's "anime" keyword (genres here include the keywords); stored genres can lack Animation
+        || c.genres.iter().any(|g| g.eq_ignore_ascii_case("anime"))
+        || (c.original.as_deref().and_then(norm).as_deref() == Some("ja") && c.genres.iter().any(|g| g.eq_ignore_ascii_case("animation")))
 }
 
 /// The languages a title needs audio in, or `None` when it is never hidden (exempt title, exempt
@@ -557,7 +559,7 @@ fn str_list(v: Option<&Value>) -> Vec<String> {
 async fn judge_clean(pool: &PgPool, cfg: &HideConfig, preferred: &[String], ids: &[i64]) -> Result<Pass, ApiError> {
     let leaves: Vec<LeafRow> = sqlx::query_as(
         "SELECT t.id, t.lang_hidden AS was_hidden, root.lang_exempt AS root_exempt, root.library_id, lib.kind AS library_kind,
-                root.metadata->>'originalLanguage' AS original, root.metadata->'genres' AS genres,
+                root.metadata->>'originalLanguage' AS original, COALESCE(root.metadata->'genres', '[]'::jsonb) || COALESCE(root.metadata->'keywords', '[]'::jsonb) AS genres,
                 root.metadata->'spokenLanguages' AS spoken, root.metadata->'originCountry' AS countries
          FROM titles t
          LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
@@ -731,7 +733,7 @@ async fn mark_root(pool: &PgPool, root: i64) -> Result<(), ApiError> {
 }
 
 /// Bumped when the way verdicts are reached changes: every title is then judged again once.
-const LOGIC_VERSION: i64 = 2;
+const LOGIC_VERSION: i64 = 3;
 
 async fn logic_is_current(pool: &PgPool) -> Result<bool, ApiError> {
     let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'languageHidingLogic'").fetch_optional(pool).await?;
@@ -1357,7 +1359,8 @@ mod tests {
         let tagged = Ctx { original: Some("ja".into()), genres: s(&["Animation", "Drama"]), ..Ctx::default() };
         let plain = Ctx { original: Some("ja".into()), genres: s(&["Drama"]), ..Ctx::default() };
         let folder = Ctx { anime_folder: true, ..Ctx::default() };
-        assert!(is_anime(&anime) && is_anime(&tagged) && is_anime(&folder) && !is_anime(&plain));
+        let keyword = Ctx { original: Some("ja".into()), genres: s(&["Romance", "Comedy", "based on manga", "anime"]), ..Ctx::default() };
+        assert!(is_anime(&anime) && is_anime(&tagged) && is_anime(&folder) && is_anime(&keyword) && !is_anime(&plain));
         // Allowed in any language by default.
         assert_eq!(wanted_for(&cfg, &en(), &anime), None);
         assert_eq!(wanted_for(&cfg, &en(), &tagged), None);

@@ -2,7 +2,9 @@
 //! session they belong to. The signature proves the token was issued here; the session (see
 //! [`crate::accounts::SessionStore`]) says it has not been signed out since.
 
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{
+    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+};
 use argon2::Argon2;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -21,7 +23,11 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
 
 pub fn verify_password(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash)
-        .map(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
+        .map(|h| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &h)
+                .is_ok()
+        })
         .unwrap_or(false)
 }
 
@@ -46,10 +52,17 @@ pub struct Tokens {
 
 impl Tokens {
     pub fn new(key: impl Into<Vec<u8>>, ttl_secs: i64) -> Self {
-        Self { key: key.into(), ttl_secs, sessions: None }
+        Self {
+            key: key.into(),
+            ttl_secs,
+            sessions: None,
+        }
     }
 
-    pub fn with_sessions(mut self, sessions: std::sync::Arc<crate::accounts::SessionStore>) -> Self {
+    pub fn with_sessions(
+        mut self,
+        sessions: std::sync::Arc<crate::accounts::SessionStore>,
+    ) -> Self {
         self.sessions = Some(sessions);
         self
     }
@@ -102,7 +115,10 @@ impl Tokens {
     /// has it). It opens that file and nothing else, until the caller's session ends or is signed
     /// out; so a direct-play link can't be turned into a way to read the rest of the sources.
     pub fn issue_file_for(&self, caller: &str, source: &str, path: &str, now: i64) -> String {
-        let (expires, sid) = self.verify(caller, now).map(|c| (c.expires, c.sid.unwrap_or_default())).unwrap_or((now + 3600, String::new()));
+        let (expires, sid) = self
+            .verify(caller, now)
+            .map(|c| (c.expires, c.sid.unwrap_or_default()))
+            .unwrap_or((now + 3600, String::new()));
         let body = format!("-2.-1.{expires}.{}~{sid}", file_scope(source, path));
         let sig = URL_SAFE_NO_PAD.encode(self.sign(&body));
         format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body))
@@ -111,11 +127,15 @@ impl Tokens {
     /// Whether `token` opens `/stream/{source}/{path}`: a worker's stream token (any file), or a
     /// file token for exactly this file whose session is still live. Account tokens don't.
     pub async fn opens_file(&self, token: &str, source: &str, path: &str, now: i64) -> bool {
-        let Some(c) = self.verify(token, now) else { return false };
+        let Some(c) = self.verify(token, now) else {
+            return false;
+        };
         match c.user {
             -1 => true,
             -2 => {
-                let Some((scope, sid)) = c.sid.as_deref().and_then(|s| s.split_once('~')) else { return false };
+                let Some((scope, sid)) = c.sid.as_deref().and_then(|s| s.split_once('~')) else {
+                    return false;
+                };
                 if scope != file_scope(source, path) {
                     return false;
                 }
@@ -170,7 +190,10 @@ pub fn file_scope(source: &str, path: &str) -> String {
     h.update(source.as_bytes());
     h.update([0]);
     h.update(path.trim_start_matches('/').as_bytes());
-    h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
+    h.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -182,15 +205,43 @@ mod tests {
         let t = Tokens::new(b"k".to_vec(), 3600);
         let user = t.issue_session(7, 9, "sid1", 5000);
         let f = t.issue_file_for(&user, "webdav", "Films/A (2020)/a.mkv", 1000);
-        assert!(t.opens_file(&f, "webdav", "Films/A (2020)/a.mkv", 1000).await);
-        assert!(t.opens_file(&f, "webdav", "/Films/A (2020)/a.mkv", 1000).await);
-        assert!(!t.opens_file(&f, "webdav", "Films/B/b.mkv", 1000).await, "another file");
-        assert!(!t.opens_file(&f, "local", "Films/A (2020)/a.mkv", 1000).await, "another source");
-        assert!(!t.opens_file(&f, "webdav", "Films/A (2020)/a.mkv", 5000).await, "ends with the session");
-        assert!(!t.opens_file(&user, "webdav", "Films/A (2020)/a.mkv", 1000).await, "an account token is not a file token");
-        assert!(t.opens_file(&t.issue_stream(1000, 60), "webdav", "x.mkv", 1000).await, "workers read any file");
+        assert!(
+            t.opens_file(&f, "webdav", "Films/A (2020)/a.mkv", 1000)
+                .await
+        );
+        assert!(
+            t.opens_file(&f, "webdav", "/Films/A (2020)/a.mkv", 1000)
+                .await
+        );
+        assert!(
+            !t.opens_file(&f, "webdav", "Films/B/b.mkv", 1000).await,
+            "another file"
+        );
+        assert!(
+            !t.opens_file(&f, "local", "Films/A (2020)/a.mkv", 1000)
+                .await,
+            "another source"
+        );
+        assert!(
+            !t.opens_file(&f, "webdav", "Films/A (2020)/a.mkv", 5000)
+                .await,
+            "ends with the session"
+        );
+        assert!(
+            !t.opens_file(&user, "webdav", "Films/A (2020)/a.mkv", 1000)
+                .await,
+            "an account token is not a file token"
+        );
+        assert!(
+            t.opens_file(&t.issue_stream(1000, 60), "webdav", "x.mkv", 1000)
+                .await,
+            "workers read any file"
+        );
         let c = t.verify(&f, 1000).unwrap();
-        assert!(c.user < 0, "file tokens belong to no account, so the API refuses them");
+        assert!(
+            c.user < 0,
+            "file tokens belong to no account, so the API refuses them"
+        );
     }
 
     #[test]
@@ -205,7 +256,15 @@ mod tests {
     fn stream_tokens_verify_but_belong_to_no_account() {
         let t = Tokens::new(b"k".to_vec(), 100);
         let tok = t.issue_stream(1000, 7200);
-        assert_eq!(t.verify(&tok, 5000), Some(Claims { user: -1, profile: -1, expires: 8200, sid: None }));
+        assert_eq!(
+            t.verify(&tok, 5000),
+            Some(Claims {
+                user: -1,
+                profile: -1,
+                expires: 8200,
+                sid: None
+            })
+        );
         assert_eq!(t.verify(&tok, 8200), None);
     }
 
@@ -213,7 +272,15 @@ mod tests {
     fn token_round_trip_and_tamper() {
         let t = Tokens::new(b"k".to_vec(), 100);
         let tok = t.issue(7, 9, 1000);
-        assert_eq!(t.verify(&tok, 1050), Some(Claims { user: 7, profile: 9, expires: 1100, sid: None }));
+        assert_eq!(
+            t.verify(&tok, 1050),
+            Some(Claims {
+                user: 7,
+                profile: 9,
+                expires: 1100,
+                sid: None
+            })
+        );
         assert_eq!(t.verify(&tok, 1100), None, "expired");
         let other = Tokens::new(b"other".to_vec(), 100);
         assert_eq!(other.verify(&tok, 1050), None, "wrong key");
@@ -228,7 +295,15 @@ mod tests {
     fn session_tokens_carry_their_session_and_cannot_be_rebound() {
         let t = Tokens::new(b"k".to_vec(), 100);
         let tok = t.issue_session(7, 9, "abc123", 5000);
-        assert_eq!(t.verify(&tok, 1000), Some(Claims { user: 7, profile: 9, expires: 5000, sid: Some("abc123".into()) }));
+        assert_eq!(
+            t.verify(&tok, 1000),
+            Some(Claims {
+                user: 7,
+                profile: 9,
+                expires: 5000,
+                sid: Some("abc123".into())
+            })
+        );
         // the session id is under the signature: swapping it breaks the token
         let (_, sig) = tok.split_once('.').unwrap();
         let swapped = URL_SAFE_NO_PAD.encode("7.9.5000.other");
@@ -236,6 +311,9 @@ mod tests {
         // extra fields are refused rather than ignored
         let body = "7.9.5000.abc.extra";
         let sig = URL_SAFE_NO_PAD.encode(t.sign(body));
-        assert_eq!(t.verify(&format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body)), 1000), None);
+        assert_eq!(
+            t.verify(&format!("{}.{sig}", URL_SAFE_NO_PAD.encode(body)), 1000),
+            None
+        );
     }
 }

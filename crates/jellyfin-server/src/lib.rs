@@ -58,7 +58,13 @@ pub struct JfState {
 }
 
 impl JfState {
-    pub fn new(catalog: Catalog, tokens: Tokens, hooks: Arc<dyn MediaHooks>, server_id: String, server_name: String) -> Self {
+    pub fn new(
+        catalog: Catalog,
+        tokens: Tokens,
+        hooks: Arc<dyn MediaHooks>,
+        server_id: String,
+        server_name: String,
+    ) -> Self {
         Self {
             catalog,
             tokens,
@@ -86,7 +92,11 @@ impl JfState {
     }
 
     /// Use the same remote settings and sign-in limiter as the Tachyon API (one lock-out for both doors).
-    pub fn with_remote(mut self, remote: tachyon_api::remote::RemoteConfig, limiter: Arc<tachyon_api::remote::LoginLimiter>) -> Self {
+    pub fn with_remote(
+        mut self,
+        remote: tachyon_api::remote::RemoteConfig,
+        limiter: Arc<tachyon_api::remote::LoginLimiter>,
+    ) -> Self {
         self.remote = Arc::new(remote);
         self.login_limiter = limiter;
         self
@@ -128,9 +138,11 @@ pub fn is_jellyfin_path(path: &str) -> bool {
         "library" => matches!(second, "mediafolders" | "virtualfolders" | "refresh"),
         "search" => second == "hints",
         "web" => second == "configurationpages",
-        "system" | "users" | "quickconnect" | "branding" | "displaypreferences" | "userviews" | "useritems" | "userplayeditems" | "userfavoriteitems"
-        | "items" | "shows" | "videos" | "audio" | "sessions" | "playback" | "socket" | "mediasegments" | "localization" | "environment" | "plugins"
-        | "devices" | "persons" | "genres" | "studios" | "artists" | "musicgenres" | "userimage" | "playlists" | "collections" | "livetv" => true,
+        "system" | "users" | "quickconnect" | "branding" | "displaypreferences" | "userviews"
+        | "useritems" | "userplayeditems" | "userfavoriteitems" | "items" | "shows" | "videos"
+        | "audio" | "sessions" | "playback" | "socket" | "mediasegments" | "localization"
+        | "environment" | "plugins" | "devices" | "persons" | "genres" | "studios" | "artists"
+        | "musicgenres" | "userimage" | "playlists" | "collections" | "livetv" => true,
         _ => false,
     }
 }
@@ -159,7 +171,8 @@ pub type CaseInsensitive = MapRequest<Router, fn(Request<Body>) -> Request<Body>
 /// Wraps the final router so Jellyfin paths match case-insensitively. Serve the result with
 /// `axum::ServiceExt::into_make_service_with_connect_info`.
 pub fn case_insensitive(router: Router) -> CaseInsensitive {
-    MapRequestLayer::new(lowercase_jellyfin_path as fn(Request<Body>) -> Request<Body>).layer(router)
+    MapRequestLayer::new(lowercase_jellyfin_path as fn(Request<Body>) -> Request<Body>)
+        .layer(router)
 }
 
 #[cfg(test)]
@@ -168,19 +181,52 @@ mod tests {
 
     #[test]
     fn path_classification() {
-        for p in ["/System/Info/Public", "/Users/AuthenticateByName", "/Items/ABC/Images/Primary", "/UserViews", "/Library/MediaFolders", "/Search/Hints", "/web/ConfigurationPages", "/Videos/x/stream.mkv", "/socket"] {
+        for p in [
+            "/System/Info/Public",
+            "/Users/AuthenticateByName",
+            "/Items/ABC/Images/Primary",
+            "/UserViews",
+            "/Library/MediaFolders",
+            "/Search/Hints",
+            "/web/ConfigurationPages",
+            "/Videos/x/stream.mkv",
+            "/socket",
+        ] {
             assert!(is_jellyfin_path(p), "{p}");
         }
-        for p in ["/", "/api/v1/home", "/stream/a/b", "/library/3", "/search", "/web/index.html", "/health", "/login", "/title/5"] {
+        for p in [
+            "/",
+            "/api/v1/home",
+            "/stream/a/b",
+            "/library/3",
+            "/search",
+            "/web/index.html",
+            "/health",
+            "/login",
+            "/title/5",
+        ] {
             assert!(!is_jellyfin_path(p), "{p}");
         }
     }
 
     #[test]
     fn rewrites_only_the_path() {
-        let r = lowercase_jellyfin_path(Request::builder().uri("/Items/ABC/Images/Primary?MaxWidth=300&Tag=XyZ").body(Body::empty()).unwrap());
-        assert_eq!(r.uri().to_string(), "/items/abc/images/primary?MaxWidth=300&Tag=XyZ");
-        let r = lowercase_jellyfin_path(Request::builder().uri("/Stream/A/B.mkv").body(Body::empty()).unwrap());
+        let r = lowercase_jellyfin_path(
+            Request::builder()
+                .uri("/Items/ABC/Images/Primary?MaxWidth=300&Tag=XyZ")
+                .body(Body::empty())
+                .unwrap(),
+        );
+        assert_eq!(
+            r.uri().to_string(),
+            "/items/abc/images/primary?MaxWidth=300&Tag=XyZ"
+        );
+        let r = lowercase_jellyfin_path(
+            Request::builder()
+                .uri("/Stream/A/B.mkv")
+                .body(Body::empty())
+                .unwrap(),
+        );
         assert_eq!(r.uri().path(), "/Stream/A/B.mkv");
     }
 }

@@ -55,22 +55,37 @@ impl Default for UpdateChecker {
 
 impl UpdateChecker {
     pub fn new(url: &str) -> Self {
-        Self { url: url.to_owned(), last: Mutex::new(None) }
+        Self {
+            url: url.to_owned(),
+            last: Mutex::new(None),
+        }
     }
 
     /// The latest release, from the cache unless it is older than 12 hours (1 hour after a failure).
     /// Concurrent callers share one request.
     pub async fn status(&self) -> (Option<Latest>, Option<DateTime<Utc>>, Option<String>) {
         let mut last = self.last.lock().await;
-        let fresh = last.as_ref().is_some_and(|c| c.when.elapsed() < if c.error.is_some() { RETRY } else { EVERY });
+        let fresh = last
+            .as_ref()
+            .is_some_and(|c| c.when.elapsed() < if c.error.is_some() { RETRY } else { EVERY });
         if !fresh {
             let (at, when) = (Utc::now(), Instant::now());
             *last = Some(match self.fetch().await {
-                Ok(latest) => Checked { at, when, latest: Some(latest), error: None },
+                Ok(latest) => Checked {
+                    at,
+                    when,
+                    latest: Some(latest),
+                    error: None,
+                },
                 Err(e) => {
                     tracing::debug!("update check failed: {e}");
                     // keep what we knew, and say why it is stale
-                    Checked { at, when, latest: last.as_ref().and_then(|c| c.latest.clone()), error: Some(e) }
+                    Checked {
+                        at,
+                        when,
+                        latest: last.as_ref().and_then(|c| c.latest.clone()),
+                        error: Some(e),
+                    }
                 }
             });
         }
@@ -84,17 +99,27 @@ impl UpdateChecker {
             .user_agent(concat!("tachyon/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| e.to_string())?;
-        let res = client.get(&self.url).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.without_url().to_string())?;
+        let res = client
+            .get(&self.url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
         if !res.status().is_success() {
             return Err(format!("GitHub answered {}", res.status().as_u16()));
         }
         let bytes = res.bytes().await.map_err(|e| e.without_url().to_string())?;
-        let r: Release = serde_json::from_slice(&bytes).map_err(|e| format!("unexpected answer: {e}"))?;
+        let r: Release =
+            serde_json::from_slice(&bytes).map_err(|e| format!("unexpected answer: {e}"))?;
         if r.draft || r.prerelease {
             return Err("the newest release is a draft or pre-release".into());
         }
         let notes: String = r.body.unwrap_or_default().chars().take(4000).collect();
-        Ok(Latest { version: r.tag_name.trim_start_matches('v').to_owned(), url: r.html_url, notes })
+        Ok(Latest {
+            version: r.tag_name.trim_start_matches('v').to_owned(),
+            url: r.html_url,
+            notes,
+        })
     }
 }
 
@@ -132,9 +157,15 @@ pub fn upgrade_command(method: &str) -> Value {
     let script = "curl -fsSL https://raw.githubusercontent.com/moderniselife/Tachyon/main/deploy/install.sh | sudo sh";
     let docker = "docker compose pull && docker compose up -d";
     match method {
-        "docker" => json!({ "method": "docker", "command": docker, "note": "Run it in the folder with your docker-compose.yml." }),
-        "script" => json!({ "method": "script", "command": script, "note": "Your data and configuration are kept." }),
-        _ => json!({ "method": "unknown", "command": docker, "alternative": script, "note": "Use the first with Docker Compose, the second for a systemd install." }),
+        "docker" => {
+            json!({ "method": "docker", "command": docker, "note": "Run it in the folder with your docker-compose.yml." })
+        }
+        "script" => {
+            json!({ "method": "script", "command": script, "note": "Your data and configuration are kept." })
+        }
+        _ => {
+            json!({ "method": "unknown", "command": docker, "alternative": script, "note": "Use the first with Docker Compose, the second for a systemd install." })
+        }
     }
 }
 
@@ -158,13 +189,22 @@ mod tests {
 
     #[test]
     fn upgrade_commands_fit_the_install() {
-        assert!(upgrade_command("docker")["command"].as_str().unwrap().starts_with("docker compose pull"));
-        assert!(upgrade_command("script")["command"].as_str().unwrap().contains("install.sh"));
+        assert!(upgrade_command("docker")["command"]
+            .as_str()
+            .unwrap()
+            .starts_with("docker compose pull"));
+        assert!(upgrade_command("script")["command"]
+            .as_str()
+            .unwrap()
+            .contains("install.sh"));
         assert!(upgrade_command("unknown")["alternative"].is_string());
     }
 
     /// One tiny HTTP server answering canned bodies, counting requests.
-    async fn serve(status: u16, body: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    async fn serve(
+        status: u16,
+        body: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let hits = std::sync::Arc::new(AtomicUsize::new(0));
@@ -173,7 +213,9 @@ mod tests {
         let h = hits.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((mut s, _)) = listener.accept().await else { return };
+                let Ok((mut s, _)) = listener.accept().await else {
+                    return;
+                };
                 h.fetch_add(1, Ordering::SeqCst);
                 let mut buf = [0u8; 2048];
                 let _ = s.read(&mut buf).await;
@@ -190,12 +232,23 @@ mod tests {
         let c = UpdateChecker::new(&url);
         let (latest, at, err) = c.status().await;
         let latest = latest.unwrap();
-        assert_eq!((latest.version.as_str(), latest.url.as_str(), latest.notes.as_str()), ("9.9.9", "https://example.test/r", "- faster"));
+        assert_eq!(
+            (
+                latest.version.as_str(),
+                latest.url.as_str(),
+                latest.notes.as_str()
+            ),
+            ("9.9.9", "https://example.test/r", "- faster")
+        );
         assert!(at.is_some() && err.is_none());
         for _ in 0..3 {
             c.status().await;
         }
-        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "at most one request per 12 hours");
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "at most one request per 12 hours"
+        );
     }
 
     #[tokio::test]
@@ -211,7 +264,11 @@ mod tests {
 
     #[tokio::test]
     async fn prereleases_are_ignored() {
-        let (url, _) = serve(200, r#"{"tag_name":"v9.0.0-rc1","html_url":"x","draft":false,"prerelease":true}"#).await;
+        let (url, _) = serve(
+            200,
+            r#"{"tag_name":"v9.0.0-rc1","html_url":"x","draft":false,"prerelease":true}"#,
+        )
+        .await;
         let (latest, _, err) = UpdateChecker::new(&url).status().await;
         assert!(latest.is_none() && err.is_some());
     }

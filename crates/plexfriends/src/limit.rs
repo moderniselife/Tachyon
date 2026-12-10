@@ -67,27 +67,59 @@ fn remove(inner: &Mutex<State>, machine: &str, session: &str) {
 }
 
 impl Streams {
-    fn take(&self, machine: &str, server: &str, session: &str, max: usize, guarded: bool) -> Result<(), Busy> {
+    fn take(
+        &self,
+        machine: &str,
+        server: &str,
+        session: &str,
+        max: usize,
+        guarded: bool,
+    ) -> Result<(), Busy> {
         let mut st = self.inner.lock().unwrap();
         let m = st.by_machine.entry(machine.to_owned()).or_default();
         if !m.contains_key(session) && m.len() >= max.max(1) {
-            return Err(Busy { server: server.to_owned(), max: max.max(1) });
+            return Err(Busy {
+                server: server.to_owned(),
+                max: max.max(1),
+            });
         }
         let now = Instant::now();
-        m.entry(session.to_owned()).and_modify(|e| e.touched = now).or_insert(Entry { started: now, touched: now, guarded });
+        m.entry(session.to_owned())
+            .and_modify(|e| e.touched = now)
+            .or_insert(Entry {
+                started: now,
+                touched: now,
+                guarded,
+            });
         Ok(())
     }
 
     /// Takes a slot for a player session; it stays until [`Streams::release`] or until it has been
     /// idle for the sweep time (players report progress, which touches it).
-    pub fn reserve(&self, machine: &str, server: &str, session: &str, max: usize) -> Result<(), Busy> {
+    pub fn reserve(
+        &self,
+        machine: &str,
+        server: &str,
+        session: &str,
+        max: usize,
+    ) -> Result<(), Busy> {
         self.take(machine, server, session, max, false)
     }
 
     /// Takes a slot that is given back when the lease is dropped.
-    pub fn lease(&self, machine: &str, server: &str, session: &str, max: usize) -> Result<Lease, Busy> {
+    pub fn lease(
+        &self,
+        machine: &str,
+        server: &str,
+        session: &str,
+        max: usize,
+    ) -> Result<Lease, Busy> {
         self.take(machine, server, session, max, true)?;
-        Ok(Lease { inner: self.inner.clone(), machine: machine.to_owned(), session: session.to_owned() })
+        Ok(Lease {
+            inner: self.inner.clone(),
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+        })
     }
 
     pub fn touch(&self, session: &str) {
@@ -128,16 +160,37 @@ impl Streams {
     }
 
     pub fn count(&self, machine: &str) -> usize {
-        self.inner.lock().unwrap().by_machine.get(machine).map_or(0, |m| m.len())
+        self.inner
+            .lock()
+            .unwrap()
+            .by_machine
+            .get(machine)
+            .map_or(0, |m| m.len())
     }
 
     pub fn holds(&self, session: &str) -> Option<String> {
-        self.inner.lock().unwrap().by_machine.iter().find(|(_, m)| m.contains_key(session)).map(|(k, _)| k.clone())
+        self.inner
+            .lock()
+            .unwrap()
+            .by_machine
+            .iter()
+            .find(|(_, m)| m.contains_key(session))
+            .map(|(k, _)| k.clone())
     }
 
     pub fn active(&self) -> Vec<Active> {
         let st = self.inner.lock().unwrap();
-        let mut v: Vec<Active> = st.by_machine.iter().flat_map(|(mach, m)| m.iter().map(move |(s, e)| Active { machine_id: mach.clone(), session: s.clone(), started: e.started })).collect();
+        let mut v: Vec<Active> = st
+            .by_machine
+            .iter()
+            .flat_map(|(mach, m)| {
+                m.iter().map(move |(s, e)| Active {
+                    machine_id: mach.clone(),
+                    session: s.clone(),
+                    started: e.started,
+                })
+            })
+            .collect();
         v.sort_by_key(|a| a.started);
         v
     }
@@ -153,7 +206,13 @@ mod tests {
         s.reserve("m1", "Sam", "a", 2).unwrap();
         s.reserve("m1", "Sam", "b", 2).unwrap();
         let e = s.reserve("m1", "Sam", "c", 2).unwrap_err();
-        assert_eq!(e, Busy { server: "Sam".into(), max: 2 });
+        assert_eq!(
+            e,
+            Busy {
+                server: "Sam".into(),
+                max: 2
+            }
+        );
         assert!(e.to_string().contains("Sam"));
         // the same session asking again is not a new stream
         s.reserve("m1", "Sam", "a", 2).unwrap();

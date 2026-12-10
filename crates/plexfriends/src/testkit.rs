@@ -108,7 +108,14 @@ impl MockPlex {
     }
 
     pub fn requests_to(&self, prefix: &str) -> Vec<Logged> {
-        self.state.log.lock().unwrap().iter().filter(|l| l.path.starts_with(prefix)).cloned().collect()
+        self.state
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.path.starts_with(prefix))
+            .cloned()
+            .collect()
     }
 
     pub fn set_online(&self, on: bool) {
@@ -121,7 +128,18 @@ impl MockPlex {
 }
 
 pub fn movie(n: u32, title: &str, year: i32, tmdb: i64) -> MockItem {
-    MockItem { rating_key: n.to_string(), title: title.into(), year, guids: vec![format!("tmdb://{tmdb}"), format!("imdb://tt{:07}", tmdb)], part_key: format!("/library/parts/{n}/1700000000/{}.mkv", title.replace(' ', "%20")), duration_ms: 7_200_000, updated_at: 1_700_000_000 + n as i64 }
+    MockItem {
+        rating_key: n.to_string(),
+        title: title.into(),
+        year,
+        guids: vec![format!("tmdb://{tmdb}"), format!("imdb://tt{:07}", tmdb)],
+        part_key: format!(
+            "/library/parts/{n}/1700000000/{}.mkv",
+            title.replace(' ', "%20")
+        ),
+        duration_ms: 7_200_000,
+        updated_at: 1_700_000_000 + n as i64,
+    }
 }
 
 fn media_json(it: &MockItem) -> Value {
@@ -138,7 +156,11 @@ fn item_json(it: &MockItem, kind: &str) -> Value {
 }
 
 fn query_of(q: &str, key: &str) -> Option<String> {
-    q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.to_owned()))
+    q.split('&').find_map(|kv| {
+        kv.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_owned())
+    })
 }
 
 fn json_ok(v: Value) -> Response {
@@ -155,12 +177,22 @@ async fn handle(State(st): State<Arc<MockState>>, req: Request) -> Response {
     let h: &HeaderMap = req.headers();
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let token = get("x-plex-token").or_else(|| query_of(&query, "X-Plex-Token"));
-    st.log.lock().unwrap().push(Logged { path: path.clone(), query: query.clone(), token: token.clone(), product: get("x-plex-product"), client_id: get("x-plex-client-identifier"), device: get("x-plex-device-name"), range: get("range") });
+    st.log.lock().unwrap().push(Logged {
+        path: path.clone(),
+        query: query.clone(),
+        token: token.clone(),
+        product: get("x-plex-product"),
+        client_id: get("x-plex-client-identifier"),
+        device: get("x-plex-device-name"),
+        range: get("range"),
+    });
 
     if let Some(rest) = path.strip_prefix("/tv") {
         return tv(&st, req.method().as_str(), rest, token.as_deref());
     }
-    let Some(rest) = path.strip_prefix("/friend") else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(rest) = path.strip_prefix("/friend") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     if !st.online.load(Ordering::SeqCst) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
@@ -173,13 +205,31 @@ async fn handle(State(st): State<Arc<MockState>>, req: Request) -> Response {
         "/library/sections" => json_ok(json!({ "MediaContainer": { "Directory": [
             { "key": "1", "type": "movie", "title": "Movies" }, { "key": "2", "type": "show", "title": "TV" }, { "key": "3", "type": "artist", "title": "Music" }] } })),
         r if r.starts_with("/library/sections/") && r.ends_with("/all") => {
-            let kind: u8 = query_of(&query, "type").and_then(|t| t.parse().ok()).unwrap_or(1);
-            let start: usize = query_of(&query, "X-Plex-Container-Start").and_then(|t| t.parse().ok()).unwrap_or(0);
-            let size: usize = query_of(&query, "X-Plex-Container-Size").and_then(|t| t.parse().ok()).unwrap_or(50);
-            let since: i64 = query_of(&query, "updatedAt%3E%3E%3D").and_then(|t| t.parse().ok()).unwrap_or(0);
+            let kind: u8 = query_of(&query, "type")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(1);
+            let start: usize = query_of(&query, "X-Plex-Container-Start")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0);
+            let size: usize = query_of(&query, "X-Plex-Container-Size")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(50);
+            let since: i64 = query_of(&query, "updatedAt%3E%3E%3D")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0);
             let all: Vec<Value> = match kind {
-                1 => lib.movies.iter().filter(|m| m.updated_at >= since).map(|m| item_json(m, "movie")).collect(),
-                2 => lib.shows.iter().filter(|m| m.updated_at >= since).map(|m| item_json(m, "show")).collect(),
+                1 => lib
+                    .movies
+                    .iter()
+                    .filter(|m| m.updated_at >= since)
+                    .map(|m| item_json(m, "movie"))
+                    .collect(),
+                2 => lib
+                    .shows
+                    .iter()
+                    .filter(|m| m.updated_at >= since)
+                    .map(|m| item_json(m, "show"))
+                    .collect(),
                 _ => lib
                     .episodes
                     .iter()
@@ -195,13 +245,23 @@ async fn handle(State(st): State<Arc<MockState>>, req: Request) -> Response {
             };
             let total = all.len();
             let page: Vec<Value> = all.into_iter().skip(start).take(size).collect();
-            json_ok(json!({ "MediaContainer": { "size": page.len(), "totalSize": total, "Metadata": page } }))
+            json_ok(
+                json!({ "MediaContainer": { "size": page.len(), "totalSize": total, "Metadata": page } }),
+            )
         }
         r if r.starts_with("/library/metadata/") => {
             let rk = r.trim_start_matches("/library/metadata/");
-            let found = lib.movies.iter().chain(lib.shows.iter()).map(|m| (m, "movie")).chain(lib.episodes.iter().map(|e| (&e.item, "episode"))).find(|(m, _)| m.rating_key == rk);
+            let found = lib
+                .movies
+                .iter()
+                .chain(lib.shows.iter())
+                .map(|m| (m, "movie"))
+                .chain(lib.episodes.iter().map(|e| (&e.item, "episode")))
+                .find(|(m, _)| m.rating_key == rk);
             match found {
-                Some((m, k)) => json_ok(json!({ "MediaContainer": { "size": 1, "Metadata": [item_json(m, k)] } })),
+                Some((m, k)) => json_ok(
+                    json!({ "MediaContainer": { "size": 1, "Metadata": [item_json(m, k)] } }),
+                ),
                 None => StatusCode::NOT_FOUND.into_response(),
             }
         }
@@ -210,30 +270,58 @@ async fn handle(State(st): State<Arc<MockState>>, req: Request) -> Response {
             match range.and_then(|r| r.split_once('-').map(|(a, b)| (a.to_owned(), b.to_owned()))) {
                 Some((a, b)) => {
                     let from: usize = a.parse().unwrap_or(0).min(FILE_BYTES);
-                    let to: usize = b.parse::<usize>().map(|x| x + 1).unwrap_or(FILE_BYTES).min(FILE_BYTES);
+                    let to: usize = b
+                        .parse::<usize>()
+                        .map(|x| x + 1)
+                        .unwrap_or(FILE_BYTES)
+                        .min(FILE_BYTES);
                     Response::builder()
                         .status(StatusCode::PARTIAL_CONTENT)
-                        .header(header::CONTENT_RANGE, format!("bytes {from}-{}/{FILE_BYTES}", to.saturating_sub(1)))
+                        .header(
+                            header::CONTENT_RANGE,
+                            format!("bytes {from}-{}/{FILE_BYTES}", to.saturating_sub(1)),
+                        )
                         .header(header::ACCEPT_RANGES, "bytes")
                         .body(Body::from(file_bytes(from, to)))
                         .unwrap()
                 }
-                None => Response::builder().header(header::ACCEPT_RANGES, "bytes").body(Body::from(file_bytes(0, FILE_BYTES))).unwrap(),
+                None => Response::builder()
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .body(Body::from(file_bytes(0, FILE_BYTES)))
+                    .unwrap(),
             }
         }
         "/video/:/transcode/universal/start.m3u8" => {
             let session = query_of(&query, "session").unwrap_or_default();
-            st.transcodes.lock().unwrap().push(format!("{}?{}", path, query));
+            st.transcodes
+                .lock()
+                .unwrap()
+                .push(format!("{}?{}", path, query));
             let body = format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nsession/{session}/base/index.m3u8?X-Plex-Token={SERVER_TOKEN}\n");
-            ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")], body).into_response()
+            (
+                [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                body,
+            )
+                .into_response()
         }
-        r if r.starts_with("/video/:/transcode/universal/session/") && r.ends_with("/index.m3u8") => {
+        r if r.starts_with("/video/:/transcode/universal/session/")
+            && r.ends_with("/index.m3u8") =>
+        {
             let body = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\n00000.ts\n#EXTINF:4.0,\n00001.ts\n#EXT-X-ENDLIST\n";
-            ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")], body).into_response()
+            (
+                [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                body,
+            )
+                .into_response()
         }
-        r if r.starts_with("/video/:/transcode/universal/session/") && r.ends_with(".ts") => ([(header::CONTENT_TYPE, "video/mp2t")], file_bytes(0, 1880)).into_response(),
+        r if r.starts_with("/video/:/transcode/universal/session/") && r.ends_with(".ts") => {
+            ([(header::CONTENT_TYPE, "video/mp2t")], file_bytes(0, 1880)).into_response()
+        }
         "/video/:/transcode/universal/stop" => {
-            st.stopped.lock().unwrap().push(query_of(&query, "session").unwrap_or_default());
+            st.stopped
+                .lock()
+                .unwrap()
+                .push(query_of(&query, "session").unwrap_or_default());
             StatusCode::OK.into_response()
         }
         _ => StatusCode::NOT_FOUND.into_response(),

@@ -18,8 +18,8 @@ use tachyon_catalog::ProfileId;
 
 use crate::admin::AdminAuthed;
 use crate::badges::{BadgeConfig, SETTING_KEY};
-use crate::dto::{Art, Page, Row, Card, TitleCard};
-use crate::queries::{Filter, Q, PLAYABLE};
+use crate::dto::{Art, Card, Page, Row, TitleCard};
+use crate::queries::{Filter, PLAYABLE, Q};
 use crate::{ApiError, ApiState, Authed};
 
 /// Most titles a collection shows.
@@ -36,7 +36,10 @@ fn lenient_i64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error>
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Rules {
-    #[serde(deserialize_with = "lenient_i64", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        deserialize_with = "lenient_i64",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub library: Option<i64>,
     /// `movie` or `show`; both when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,10 +75,16 @@ pub const SORTS: [&str; 6] = ["added", "title", "year", "year-asc", "rating", "r
 
 impl Rules {
     pub fn validate(&self) -> Result<(), String> {
-        if !matches!(self.kind.as_deref(), None | Some("movie") | Some("show") | Some("")) {
+        if !matches!(
+            self.kind.as_deref(),
+            None | Some("movie") | Some("show") | Some("")
+        ) {
             return Err("kind must be movie or show".into());
         }
-        if !matches!(self.watched.as_deref(), None | Some("") | Some("watched") | Some("unwatched") | Some("in-progress")) {
+        if !matches!(
+            self.watched.as_deref(),
+            None | Some("") | Some("watched") | Some("unwatched") | Some("in-progress")
+        ) {
             return Err("watched must be watched, unwatched or in-progress".into());
         }
         if let Some(s) = self.sort.as_deref().filter(|s| !s.is_empty()) {
@@ -86,7 +95,10 @@ impl Rules {
         if self.limit.is_some_and(|l| !(1..=MAX_ITEMS).contains(&l)) {
             return Err(format!("limit must be between 1 and {MAX_ITEMS}"));
         }
-        if self.added_within_days.is_some_and(|d| !(0..=36_500).contains(&d)) {
+        if self
+            .added_within_days
+            .is_some_and(|d| !(0..=36_500).contains(&d))
+        {
             return Err("addedWithinDays must be between 0 and 36500".into());
         }
         if let (Some(a), Some(b)) = (self.year_min, self.year_max) {
@@ -103,7 +115,11 @@ impl Rules {
             return Err("titleRegex is too long (200 characters at most)".into());
         }
         let list_ok = |l: &[String]| l.len() <= 50 && l.iter().all(|s| s.len() <= 100);
-        if !(list_ok(&self.genres) && list_ok(&self.networks) && list_ok(&self.keywords) && list_ok(&self.status)) {
+        if !(list_ok(&self.genres)
+            && list_ok(&self.networks)
+            && list_ok(&self.keywords)
+            && list_ok(&self.status))
+        {
             return Err("lists hold at most 50 entries of 100 characters".into());
         }
         Ok(())
@@ -143,7 +159,10 @@ fn json_array(key: &str) -> String {
 const RATING: &str = "(CASE WHEN jsonb_typeof(t.metadata->'rating') = 'number' THEN (t.metadata->>'rating')::float8 END)";
 
 fn lower_all(v: &[String]) -> Vec<String> {
-    v.iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()
+    v.iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 fn order_sql(sort: &str) -> String {
@@ -159,7 +178,10 @@ fn order_sql(sort: &str) -> String {
 
 /// The SQL of a rule set and its bound arguments.
 fn build(rules: &Rules, default_sort: &str) -> (String, Vec<Arg>) {
-    let mut w = Where { conds: String::new(), args: Vec::new() };
+    let mut w = Where {
+        conds: String::new(),
+        args: Vec::new(),
+    };
     if let Some(l) = rules.library {
         let p = w.arg(Arg::Int(l));
         w.and(&format!("t.library_id = {p}"));
@@ -167,7 +189,10 @@ fn build(rules: &Rules, default_sort: &str) -> (String, Vec<Arg>) {
     let genres = lower_all(&rules.genres);
     if !genres.is_empty() {
         let p = w.arg(Arg::Texts(genres));
-        w.and(&format!("EXISTS (SELECT 1 FROM jsonb_array_elements_text({}) g WHERE lower(g) = ANY({p}))", json_array("genres")));
+        w.and(&format!(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements_text({}) g WHERE lower(g) = ANY({p}))",
+            json_array("genres")
+        ));
     }
     if let Some(y) = rules.year_min {
         let p = w.arg(Arg::Int(y as i64));
@@ -187,7 +212,9 @@ fn build(rules: &Rules, default_sort: &str) -> (String, Vec<Arg>) {
     }
     if let Some(d) = rules.added_within_days {
         let p = w.arg(Arg::Int(d));
-        w.and(&format!("t.added_at > now() - make_interval(days => {p}::int)"));
+        w.and(&format!(
+            "t.added_at > now() - make_interval(days => {p}::int)"
+        ));
     }
     let networks = lower_all(&rules.networks);
     if !networks.is_empty() {
@@ -237,7 +264,11 @@ fn build(rules: &Rules, default_sort: &str) -> (String, Vec<Arg>) {
         Some("show") => "'show'",
         _ => "'movie', 'show'",
     };
-    let sort = rules.sort.as_deref().filter(|s| !s.is_empty()).unwrap_or(default_sort);
+    let sort = rules
+        .sort
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_sort);
     let limit = rules.limit.unwrap_or(MAX_ITEMS).clamp(1, MAX_ITEMS);
     let sql = format!(
         "SELECT t.id FROM titles t
@@ -294,7 +325,11 @@ pub struct CollectionDto {
 
 impl Q<'_> {
     /// Ids of the titles in a collection, in its order, as this caller may see them.
-    pub(crate) async fn collection_ids(&self, c: &CollectionRow, profile: ProfileId) -> Result<Vec<i64>, ApiError> {
+    pub(crate) async fn collection_ids(
+        &self,
+        c: &CollectionRow,
+        profile: ProfileId,
+    ) -> Result<Vec<i64>, ApiError> {
         if c.kind == "manual" {
             let ids: Vec<i64> = sqlx::query_scalar(&format!(
                 "SELECT t.id FROM collection_items ci JOIN titles t ON t.id = ci.title_id
@@ -310,13 +345,29 @@ impl Q<'_> {
             return Ok(ids);
         }
         let rules: Rules = serde_json::from_value(c.rules.clone()).unwrap_or_default();
-        self.evaluate(&rules, if c.kind == "tmdb" { "year-asc" } else { "added" }, profile).await
+        self.evaluate(
+            &rules,
+            if c.kind == "tmdb" {
+                "year-asc"
+            } else {
+                "added"
+            },
+            profile,
+        )
+        .await
     }
 
     /// Evaluate a rule set (also the admin preview).
-    pub(crate) async fn evaluate(&self, rules: &Rules, default_sort: &str, profile: ProfileId) -> Result<Vec<i64>, ApiError> {
+    pub(crate) async fn evaluate(
+        &self,
+        rules: &Rules,
+        default_sort: &str,
+        profile: ProfileId,
+    ) -> Result<Vec<i64>, ApiError> {
         let (sql, args) = build(rules, default_sort);
-        let mut q = sqlx::query_scalar::<_, i64>(&sql).bind(self.allowed.as_deref()).bind(profile.0);
+        let mut q = sqlx::query_scalar::<_, i64>(&sql)
+            .bind(self.allowed.as_deref())
+            .bind(profile.0);
         for a in args {
             q = match a {
                 Arg::Texts(v) => q.bind(v),
@@ -336,35 +387,74 @@ impl Q<'_> {
             .ok_or_else(|| ApiError::not_found("no such collection"))
     }
 
-    async fn collection_dto(&self, c: &CollectionRow, profile: ProfileId) -> Result<CollectionDto, ApiError> {
+    async fn collection_dto(
+        &self,
+        c: &CollectionRow,
+        profile: ProfileId,
+    ) -> Result<CollectionDto, ApiError> {
         let ids = self.collection_ids(c, profile).await?;
         let first: Vec<i64> = ids.iter().copied().take(3).collect();
-        let art = self.title_cards(&first, profile).await?.into_iter().map(|t| t.art).collect();
-        Ok(CollectionDto { id: c.id.to_string(), name: c.name.clone(), description: c.description.clone(), kind: c.kind.clone(), pinned: c.pinned, count: ids.len() as i64, art, missing: Vec::new() })
+        let art = self
+            .title_cards(&first, profile)
+            .await?
+            .into_iter()
+            .map(|t| t.art)
+            .collect();
+        Ok(CollectionDto {
+            id: c.id.to_string(),
+            name: c.name.clone(),
+            description: c.description.clone(),
+            kind: c.kind.clone(),
+            pinned: c.pinned,
+            count: ids.len() as i64,
+            art,
+            missing: Vec::new(),
+        })
     }
 
     /// Non-empty collections, pinned ones first.
-    pub(crate) async fn collections(&self, profile: ProfileId) -> Result<Vec<CollectionDto>, ApiError> {
-        let rows: Vec<CollectionRow> = sqlx::query_as(&format!("SELECT {COLS} FROM collections ORDER BY pinned DESC, home_position, lower(name), id"))
-            .fetch_all(self.pool)
-            .await?;
+    pub(crate) async fn collections(
+        &self,
+        profile: ProfileId,
+    ) -> Result<Vec<CollectionDto>, ApiError> {
+        let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
+            "SELECT {COLS} FROM collections ORDER BY pinned DESC, home_position, lower(name), id"
+        ))
+        .fetch_all(self.pool)
+        .await?;
         // Every collection's rules, a dozen at a time (one by one, a few hundred TMDB collections
         // took 25 s), then the artwork for all of them in one go.
         use futures::StreamExt;
         let rows_ref = &rows;
         let evaluated: Vec<(usize, Result<Vec<i64>, ApiError>)> =
-            futures::stream::iter(0..rows.len()).map(|i| async move { (i, self.collection_ids(&rows_ref[i], profile).await) }).buffered(12).collect().await;
+            futures::stream::iter(0..rows.len())
+                .map(|i| async move { (i, self.collection_ids(&rows_ref[i], profile).await) })
+                .buffered(12)
+                .collect()
+                .await;
         let mut kept: Vec<(&CollectionRow, Vec<i64>)> = Vec::new();
         for (i, r) in evaluated {
             let c = &rows[i];
             match r {
                 Ok(ids) if !ids.is_empty() => kept.push((c, ids)),
                 Ok(_) => {}
-                Err(e) => tracing::warn!(collection = c.id, "collection rules failed: {}", e.message),
+                Err(e) => {
+                    tracing::warn!(collection = c.id, "collection rules failed: {}", e.message)
+                }
             }
         }
-        let firsts: Vec<i64> = kept.iter().flat_map(|(_, ids)| ids.iter().copied().take(3)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        let arts: std::collections::HashMap<String, _> = self.title_cards(&firsts, profile).await?.into_iter().map(|t| (t.id.clone(), t.art)).collect();
+        let firsts: Vec<i64> = kept
+            .iter()
+            .flat_map(|(_, ids)| ids.iter().copied().take(3))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let arts: std::collections::HashMap<String, _> = self
+            .title_cards(&firsts, profile)
+            .await?
+            .into_iter()
+            .map(|t| (t.id.clone(), t.art))
+            .collect();
         Ok(kept
             .into_iter()
             .map(|(c, ids)| CollectionDto {
@@ -374,7 +464,11 @@ impl Q<'_> {
                 kind: c.kind.clone(),
                 pinned: c.pinned,
                 count: ids.len() as i64,
-                art: ids.iter().take(3).filter_map(|i| arts.get(&i.to_string()).cloned()).collect(),
+                art: ids
+                    .iter()
+                    .take(3)
+                    .filter_map(|i| arts.get(&i.to_string()).cloned())
+                    .collect(),
                 missing: Vec::new(),
             })
             .collect())
@@ -382,9 +476,11 @@ impl Q<'_> {
 
     /// Pinned collections as home rows, in the admin's order. Empty ones are skipped.
     pub(crate) async fn collection_rows(&self, profile: ProfileId) -> Result<Vec<Row>, ApiError> {
-        let rows: Vec<CollectionRow> = sqlx::query_as(&format!("SELECT {COLS} FROM collections WHERE pinned ORDER BY home_position, id"))
-            .fetch_all(self.pool)
-            .await?;
+        let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
+            "SELECT {COLS} FROM collections WHERE pinned ORDER BY home_position, id"
+        ))
+        .fetch_all(self.pool)
+        .await?;
         let mut out = Vec::new();
         for c in &rows {
             let ids = match self.collection_ids(c, profile).await {
@@ -398,7 +494,12 @@ impl Q<'_> {
             if ids.is_empty() {
                 continue;
             }
-            out.push(Row { id: format!("collection:{}", c.id), title: c.name.clone(), style: "poster".into(), items: self.cards(&ids, profile).await? });
+            out.push(Row {
+                id: format!("collection:{}", c.id),
+                title: c.name.clone(),
+                style: "poster".into(),
+                items: self.cards(&ids, profile).await?,
+            });
         }
         Ok(out)
     }
@@ -407,14 +508,22 @@ impl Q<'_> {
 // ---- user routes --------------------------------------------------------------------------
 
 fn parse_cid(s: &str) -> Result<i64, ApiError> {
-    s.parse().map_err(|_| ApiError::not_found("no such collection"))
+    s.parse()
+        .map_err(|_| ApiError::not_found("no such collection"))
 }
 
-async fn list(State(state): State<ApiState>, a: Authed) -> Result<Json<Vec<CollectionDto>>, ApiError> {
+async fn list(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<Json<Vec<CollectionDto>>, ApiError> {
     Ok(Json(state.qa(&a).await?.collections(a.profile).await?))
 }
 
-async fn detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<CollectionDto>, ApiError> {
+async fn detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<CollectionDto>, ApiError> {
     let q = state.qa(&a).await?;
     let c = q.collection(parse_cid(&id)?).await?;
     let mut dto = q.collection_dto(&c, a.profile).await?;
@@ -428,7 +537,12 @@ struct PageQuery {
     cursor: Option<String>,
 }
 
-async fn titles(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Query(pq): Query<PageQuery>) -> Result<Json<Page<TitleCard>>, ApiError> {
+async fn titles(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Query(pq): Query<PageQuery>,
+) -> Result<Json<Page<TitleCard>>, ApiError> {
     let q = state.qa(&a).await?;
     let c = q.collection(parse_cid(&id)?).await?;
     let limit = pq.limit.unwrap_or(60).clamp(1, 200) as usize;
@@ -439,11 +553,17 @@ async fn titles(State(state): State<ApiState>, a: Authed, Path(id): Path<String>
     let ids = q.collection_ids(&c, a.profile).await?;
     let page: Vec<i64> = ids.iter().copied().skip(offset).take(limit).collect();
     let more = ids.len() > offset + limit;
-    Ok(Json(Page { items: q.title_cards(&page, a.profile).await?, next_cursor: more.then(|| (offset + limit).to_string()) }))
+    Ok(Json(Page {
+        items: q.title_cards(&page, a.profile).await?,
+        next_cursor: more.then(|| (offset + limit).to_string()),
+    }))
 }
 
 pub(crate) fn router() -> Router<ApiState> {
-    Router::new().route("/collections", get(list)).route("/collections/:id", get(detail)).route("/collections/:id/titles", get(titles))
+    Router::new()
+        .route("/collections", get(list))
+        .route("/collections/:id", get(detail))
+        .route("/collections/:id/titles", get(titles))
 }
 
 // ---- admin routes -------------------------------------------------------------------------
@@ -477,30 +597,42 @@ struct Checked {
 
 fn ids_of(v: &[Value]) -> Result<Vec<i64>, ApiError> {
     v.iter()
-        .map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).ok_or_else(|| ApiError::bad_request("titleIds must be ids")))
+        .map(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                .ok_or_else(|| ApiError::bad_request("titleIds must be ids"))
+        })
         .collect()
 }
 
 fn check(b: CollectionInput) -> Result<Checked, ApiError> {
     let name = b.name.trim().to_owned();
     if name.is_empty() || name.len() > 120 {
-        return Err(ApiError::bad_request("name is required (120 characters at most)"));
+        return Err(ApiError::bad_request(
+            "name is required (120 characters at most)",
+        ));
     }
     let kind = b.kind.unwrap_or_else(|| "smart".into());
     if !matches!(kind.as_str(), "smart" | "manual" | "tmdb") {
         return Err(ApiError::bad_request("kind must be smart, manual or tmdb"));
     }
     let rules: Rules = match b.rules {
-        Some(v) if !v.is_null() => serde_json::from_value(v).map_err(|e| ApiError::bad_request(&format!("bad rules: {e}")))?,
+        Some(v) if !v.is_null() => serde_json::from_value(v)
+            .map_err(|e| ApiError::bad_request(&format!("bad rules: {e}")))?,
         _ => Rules::default(),
     };
     rules.validate().map_err(|e| ApiError::bad_request(&e))?;
     if kind == "tmdb" && rules.tmdb_collection.as_deref().is_none_or(str::is_empty) {
-        return Err(ApiError::bad_request("a TMDB collection needs rules.tmdbCollection"));
+        return Err(ApiError::bad_request(
+            "a TMDB collection needs rules.tmdbCollection",
+        ));
     }
     Ok(Checked {
         name,
-        description: b.description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
+        description: b
+            .description
+            .map(|d| d.trim().to_owned())
+            .filter(|d| !d.is_empty()),
         kind,
         rules: serde_json::to_value(&rules).unwrap_or_else(|_| json!({})),
         title_ids: ids_of(&b.title_ids)?,
@@ -510,7 +642,10 @@ fn check(b: CollectionInput) -> Result<Checked, ApiError> {
 
 async fn set_items(pool: &PgPool, id: i64, ids: &[i64]) -> Result<(), ApiError> {
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM collection_items WHERE collection_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM collection_items WHERE collection_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "INSERT INTO collection_items (collection_id, title_id, position)
          SELECT $1, u.id, u.ord::int FROM unnest($2::bigint[]) WITH ORDINALITY AS u(id, ord)
@@ -539,9 +674,16 @@ async fn admin_dto(q: &Q<'_>, c: &CollectionRow, profile: ProfileId) -> Result<V
     }))
 }
 
-async fn admin_list(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn admin_list(
+    State(state): State<ApiState>,
+    AdminAuthed(a): AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     let q = state.qa(&a).await?;
-    let rows: Vec<CollectionRow> = sqlx::query_as(&format!("SELECT {COLS} FROM collections ORDER BY pinned DESC, home_position, lower(name), id")).fetch_all(q.pool).await?;
+    let rows: Vec<CollectionRow> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM collections ORDER BY pinned DESC, home_position, lower(name), id"
+    ))
+    .fetch_all(q.pool)
+    .await?;
     let mut out = Vec::new();
     for c in &rows {
         out.push(admin_dto(&q, c, a.profile).await?);
@@ -549,7 +691,11 @@ async fn admin_list(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed) 
     Ok(Json(json!({ "collections": out, "sorts": SORTS })))
 }
 
-async fn admin_create(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed, Json(b): Json<CollectionInput>) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn admin_create(
+    State(state): State<ApiState>,
+    AdminAuthed(a): AdminAuthed,
+    Json(b): Json<CollectionInput>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let c = check(b)?;
     let q = state.qa(&a).await?;
     let id: i64 = sqlx::query_scalar(
@@ -567,10 +713,18 @@ async fn admin_create(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed
         set_items(q.pool, id, &c.title_ids).await?;
     }
     let row = q.collection(id).await?;
-    Ok((StatusCode::CREATED, Json(admin_dto(&q, &row, a.profile).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(admin_dto(&q, &row, a.profile).await?),
+    ))
 }
 
-async fn admin_update(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed, Path(id): Path<String>, Json(b): Json<CollectionInput>) -> Result<Json<Value>, ApiError> {
+async fn admin_update(
+    State(state): State<ApiState>,
+    AdminAuthed(a): AdminAuthed,
+    Path(id): Path<String>,
+    Json(b): Json<CollectionInput>,
+) -> Result<Json<Value>, ApiError> {
     let id = parse_cid(&id)?;
     let c = check(b)?;
     let q = state.qa(&a).await?;
@@ -594,8 +748,16 @@ async fn admin_update(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed
     Ok(Json(admin_dto(&q, &row, a.profile).await?))
 }
 
-async fn admin_delete(State(state): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    let n = sqlx::query("DELETE FROM collections WHERE id = $1").bind(parse_cid(&id)?).execute(state.catalog.pool()).await?.rows_affected();
+async fn admin_delete(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let n = sqlx::query("DELETE FROM collections WHERE id = $1")
+        .bind(parse_cid(&id)?)
+        .execute(state.catalog.pool())
+        .await?
+        .rows_affected();
     if n == 0 {
         return Err(ApiError::not_found("no such collection"));
     }
@@ -608,7 +770,11 @@ struct OrderInput {
 }
 
 /// The order of the pinned home rows (and of the list): `ids` first, in that order.
-async fn admin_order(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<OrderInput>) -> Result<StatusCode, ApiError> {
+async fn admin_order(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<OrderInput>,
+) -> Result<StatusCode, ApiError> {
     let ids = ids_of(&b.ids)?;
     sqlx::query("UPDATE collections c SET home_position = u.ord::int FROM unnest($1::bigint[]) WITH ORDINALITY AS u(id, ord) WHERE c.id = u.id")
         .bind(&ids)
@@ -629,7 +795,11 @@ struct PreviewInput {
 }
 
 /// Evaluate rules without saving: the count and the first titles, for the editor's live preview.
-async fn admin_preview(State(state): State<ApiState>, AdminAuthed(a): AdminAuthed, Json(b): Json<PreviewInput>) -> Result<Json<Value>, ApiError> {
+async fn admin_preview(
+    State(state): State<ApiState>,
+    AdminAuthed(a): AdminAuthed,
+    Json(b): Json<PreviewInput>,
+) -> Result<Json<Value>, ApiError> {
     let kind = b.kind.unwrap_or_else(|| "smart".into());
     let q = state.qa(&a).await?;
     let ids = if kind == "manual" {
@@ -637,11 +807,17 @@ async fn admin_preview(State(state): State<ApiState>, AdminAuthed(a): AdminAuthe
         q.visible(ids).await?
     } else {
         let rules: Rules = match b.rules {
-            Some(v) if !v.is_null() => serde_json::from_value(v).map_err(|e| ApiError::bad_request(&format!("bad rules: {e}")))?,
+            Some(v) if !v.is_null() => serde_json::from_value(v)
+                .map_err(|e| ApiError::bad_request(&format!("bad rules: {e}")))?,
             _ => Rules::default(),
         };
         rules.validate().map_err(|e| ApiError::bad_request(&e))?;
-        q.evaluate(&rules, if kind == "tmdb" { "year-asc" } else { "added" }, a.profile).await?
+        q.evaluate(
+            &rules,
+            if kind == "tmdb" { "year-asc" } else { "added" },
+            a.profile,
+        )
+        .await?
     };
     let first: Vec<i64> = ids.iter().copied().take(24).collect();
     let items: Vec<Card> = q.cards(&first, a.profile).await?;
@@ -679,18 +855,35 @@ pub async fn sync_tmdb_collections(pool: &PgPool) -> Result<(u64, u64), ApiError
     Ok((created, kept))
 }
 
-async fn admin_sync_tmdb(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn admin_sync_tmdb(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     let (created, existing) = sync_tmdb_collections(state.catalog.pool()).await?;
     Ok(Json(json!({ "created": created, "existing": existing })))
 }
 
-async fn badges_get(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "config": state.badge_config().await, "defaults": BadgeConfig::default() })))
+async fn badges_get(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        json!({ "config": state.badge_config().await, "defaults": BadgeConfig::default() }),
+    ))
 }
 
-async fn badges_put(State(state): State<ApiState>, _a: AdminAuthed, Json(cfg): Json<BadgeConfig>) -> Result<Json<BadgeConfig>, ApiError> {
+async fn badges_put(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(cfg): Json<BadgeConfig>,
+) -> Result<Json<BadgeConfig>, ApiError> {
     cfg.validate().map_err(|e| ApiError::bad_request(&e))?;
-    crate::admin_queries::set_setting(state.catalog.pool(), SETTING_KEY, &serde_json::to_value(&cfg).unwrap_or_default()).await?;
+    crate::admin_queries::set_setting(
+        state.catalog.pool(),
+        SETTING_KEY,
+        &serde_json::to_value(&cfg).unwrap_or_default(),
+    )
+    .await?;
     state.set_badge_config(cfg.clone());
     Ok(Json(cfg))
 }
@@ -711,7 +904,10 @@ mod tests {
 
     #[test]
     fn rules_parse_leniently_and_validate() {
-        let r: Rules = serde_json::from_value(json!({"library": "3", "genres": ["Comedy"], "yearMin": 1990, "unknown": 1})).unwrap();
+        let r: Rules = serde_json::from_value(
+            json!({"library": "3", "genres": ["Comedy"], "yearMin": 1990, "unknown": 1}),
+        )
+        .unwrap();
         assert_eq!(r.library, Some(3));
         assert!(r.validate().is_ok());
         let bad: Rules = serde_json::from_value(json!({"sort": "sideways"})).unwrap();

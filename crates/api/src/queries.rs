@@ -13,8 +13,25 @@ use crate::dto::*;
 use crate::error::ApiError;
 use crate::MediaHooks;
 
-type TagRow = (String, Option<String>, Option<i32>, Option<i32>, Option<String>);
-pub(crate) type TrackRow = (i32, String, Option<String>, Option<String>, Option<i64>, Option<i32>, Option<i32>, bool, Option<i32>, Option<String>);
+type TagRow = (
+    String,
+    Option<String>,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+);
+pub(crate) type TrackRow = (
+    i32,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i32>,
+    Option<i32>,
+    bool,
+    Option<i32>,
+    Option<String>,
+);
 
 pub(crate) struct Q<'a> {
     pub pool: &'a PgPool,
@@ -96,7 +113,10 @@ fn const_format(parts: &[&str]) -> &'static str {
     use std::sync::OnceLock;
     static CACHE: OnceLock<std::sync::Mutex<HashMap<String, &'static str>>> = OnceLock::new();
     let joined = parts.concat();
-    let mut cache = CACHE.get_or_init(Default::default).lock().expect("sql cache");
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .expect("sql cache");
     if let Some(s) = cache.get(&joined) {
         return s;
     }
@@ -190,7 +210,11 @@ fn thousands(n: i64) -> String {
         }
         out.push(c);
     }
-    if n < 0 { format!("-{out}") } else { out }
+    if n < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
 }
 
 pub(crate) fn compact(n: i64) -> String {
@@ -203,10 +227,18 @@ pub(crate) fn compact(n: i64) -> String {
 
 fn runtime(ms: i64) -> String {
     let m = (ms + 30_000) / 60_000;
-    if m >= 60 { format!("{}h {}m", m / 60, m % 60) } else { format!("{m} min") }
+    if m >= 60 {
+        format!("{}h {}m", m / 60, m % 60)
+    } else {
+        format!("{m} min")
+    }
 }
 
-pub(crate) fn episode_code(season: Option<i32>, episode: Option<i32>, absolute: Option<i32>) -> String {
+pub(crate) fn episode_code(
+    season: Option<i32>,
+    episode: Option<i32>,
+    absolute: Option<i32>,
+) -> String {
     match (season, episode, absolute) {
         (Some(s), Some(e), _) if s > 0 || absolute.is_none() => format!("S{s:02} E{e:02}"),
         (_, _, Some(a)) => format!("E{a}"),
@@ -217,13 +249,24 @@ pub(crate) fn episode_code(season: Option<i32>, episode: Option<i32>, absolute: 
 
 /// The default badge rules (what `BadgeConfig::default()` does); kept for the tests.
 #[cfg(test)]
-pub(crate) fn badge_for(kind: Kind, added: DateTime<Utc>, latest: Option<DateTime<Utc>>, status: Option<&str>, now: DateTime<Utc>) -> Option<Badge> {
+pub(crate) fn badge_for(
+    kind: Kind,
+    added: DateTime<Utc>,
+    latest: Option<DateTime<Utc>>,
+    status: Option<&str>,
+    now: DateTime<Utc>,
+) -> Option<Badge> {
     crate::badges::BadgeConfig::default().badge(kind, added, latest, status, now)
 }
 
 fn art_for(name: &str, meta: &Value) -> Art {
     // Colours picked from the artwork win over the stand-in hashed from the title.
-    let picked = |k: &str| meta.get(k).and_then(Value::as_str).filter(|c| tachyon_metadata::palette::parse_hex(c).is_some()).map(str::to_owned);
+    let picked = |k: &str| {
+        meta.get(k)
+            .and_then(Value::as_str)
+            .filter(|c| tachyon_metadata::palette::parse_hex(c).is_some())
+            .map(str::to_owned)
+    };
     let (bg, ink) = match (picked("bg"), picked("ink")) {
         (Some(bg), Some(ink)) => (bg, ink),
         _ => {
@@ -232,7 +275,13 @@ fn art_for(name: &str, meta: &Value) -> Art {
         }
     };
     let s = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_owned);
-    Art { poster: s("poster"), backdrop: s("backdrop"), thumb: s("thumb"), bg, ink }
+    Art {
+        poster: s("poster"),
+        backdrop: s("backdrop"),
+        thumb: s("thumb"),
+        bg,
+        ink,
+    }
 }
 
 impl CardRow {
@@ -251,10 +300,14 @@ impl CardRow {
                 format!("{} ep{}", thousands(n), if n == 1 { "" } else { "s" })
             }
             Kind::Season => format!("{} episodes", thousands(self.episode_count.unwrap_or(0))),
-            Kind::Episode => episode_code(self.ep_season, self.episode_number, self.absolute_number),
+            Kind::Episode => {
+                episode_code(self.ep_season, self.episode_number, self.absolute_number)
+            }
         };
         let progress = match (self.position_ms, self.played, self.duration_ms) {
-            (Some(p), Some(false), Some(d)) if p > 0 && d > 0 => Some((p as f64 / d as f64).min(1.0)),
+            (Some(p), Some(false), Some(d)) if p > 0 && d > 0 => {
+                Some((p as f64 / d as f64).min(1.0))
+            }
             _ => None,
         };
         TitleCard {
@@ -265,7 +318,10 @@ impl CardRow {
             // Air dates, not when files arrived: "new" means new to the world, not to this server.
             badge: cfg.badge_with(
                 kind,
-                self.first_aired.and_then(|d| d.and_hms_opt(0, 0, 0)).map(|d| d.and_utc()).unwrap_or(DateTime::<Utc>::MIN_UTC),
+                self.first_aired
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+                    .map(|d| d.and_utc())
+                    .unwrap_or(DateTime::<Utc>::MIN_UTC),
                 self.latest_added,
                 self.metadata.get("status").and_then(Value::as_str),
                 crate::badges::ShowFacts::of(&self.metadata, self.ready_episodes.unwrap_or(0), now),
@@ -275,7 +331,11 @@ impl CardRow {
             meta,
             progress,
             playable: self.playable,
-            number: if kind == Kind::Season { self.season_number } else { None },
+            number: if kind == Kind::Season {
+                self.season_number
+            } else {
+                None
+            },
         }
     }
 }
@@ -308,22 +368,35 @@ impl Q<'_> {
     /// SQL for top-level titles (`t`) allowed by the parental limit ("" without one).
     pub(crate) fn rating_sql(&self) -> String {
         match self.max_age {
-            Some(age) => format!(" AND coalesce(tachyon_rating_age(t.metadata->>'contentRating'), 99) <= {age}"),
+            Some(age) => format!(
+                " AND coalesce(tachyon_rating_age(t.metadata->>'contentRating'), 99) <= {age}"
+            ),
             None => String::new(),
         }
     }
 
     /// 404 unless the title belongs to a library the caller may see and fits their rating limit.
     pub async fn check_title(&self, id: TitleId) -> Result<(), ApiError> {
-        if !self.show_hidden && sqlx::query_scalar::<_, bool>("SELECT lang_hidden FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?.unwrap_or(false) {
+        if !self.show_hidden
+            && sqlx::query_scalar::<_, bool>("SELECT lang_hidden FROM titles WHERE id = $1")
+                .bind(id.0)
+                .fetch_optional(self.pool)
+                .await?
+                .unwrap_or(false)
+        {
             return Err(ApiError::not_found("no such title"));
         }
         if let Some(age) = self.max_age {
-            if crate::parental::filter_ids(self.pool, &[id.0], age).await?.is_empty() {
+            if crate::parental::filter_ids(self.pool, &[id.0], age)
+                .await?
+                .is_empty()
+            {
                 return Err(ApiError::not_found("no such title"));
             }
         }
-        let Some(allowed) = &self.allowed else { return Ok(()) };
+        let Some(allowed) = &self.allowed else {
+            return Ok(());
+        };
         match crate::admin_queries::title_library(self.pool, id.0).await? {
             Some(Some(lib)) if allowed.contains(&lib) => Ok(()),
             _ => Err(ApiError::not_found("no such title")),
@@ -335,7 +408,13 @@ impl Q<'_> {
         let ids = if self.show_hidden || ids.is_empty() {
             ids
         } else {
-            let hidden: std::collections::HashSet<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE id = ANY($1) AND lang_hidden").bind(&ids).fetch_all(self.pool).await?.into_iter().collect();
+            let hidden: std::collections::HashSet<i64> =
+                sqlx::query_scalar("SELECT id FROM titles WHERE id = ANY($1) AND lang_hidden")
+                    .bind(&ids)
+                    .fetch_all(self.pool)
+                    .await?
+                    .into_iter()
+                    .collect();
             ids.into_iter().filter(|i| !hidden.contains(i)).collect()
         };
         let ids = match &self.allowed {
@@ -348,7 +427,11 @@ impl Q<'_> {
         }
     }
 
-    async fn rows(&self, ids: &[i64], profile: ProfileId) -> Result<HashMap<i64, CardRow>, ApiError> {
+    async fn rows(
+        &self,
+        ids: &[i64],
+        profile: ProfileId,
+    ) -> Result<HashMap<i64, CardRow>, ApiError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -376,7 +459,11 @@ impl Q<'_> {
              LEFT JOIN titles sh ON t.kind = 'episode' AND sh.id = se.parent_id
              WHERE t.id = ANY($1)"
         );
-        let rows: Vec<CardRow> = sqlx::query_as(&sql).bind(ids).bind(profile.0).fetch_all(self.pool).await?;
+        let rows: Vec<CardRow> = sqlx::query_as(&sql)
+            .bind(ids)
+            .bind(profile.0)
+            .fetch_all(self.pool)
+            .await?;
         Ok(rows.into_iter().map(|r| (r.id, r)).collect())
     }
 
@@ -398,7 +485,12 @@ impl Q<'_> {
         Ok(rows.into_iter().map(|r| (r.title_id, r)).collect())
     }
 
-    fn episode_from(&self, r: &CardRow, best: Option<&BestFile>, now: DateTime<Utc>) -> EpisodeCard {
+    fn episode_from(
+        &self,
+        r: &CardRow,
+        best: Option<&BestFile>,
+        now: DateTime<Utc>,
+    ) -> EpisodeCard {
         let ready = best.is_some_and(|b| self.hooks.is_ready(&b.source, &b.path));
         EpisodeCard {
             card: r.card(now, &self.badges),
@@ -413,11 +505,29 @@ impl Q<'_> {
             watched: r.played == Some(true),
             ready,
             overview: r.overview.clone(),
-            rating: r.metadata.get("rating").and_then(Value::as_f64).filter(|v| *v > 0.0),
+            rating: r
+                .metadata
+                .get("rating")
+                .and_then(Value::as_f64)
+                .filter(|v| *v > 0.0),
             credits: {
-                let names = |k: &str| -> Vec<String> { r.metadata.get(k).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default() };
-                let c = crate::dto::EpisodeCredits { directors: names("directors"), writers: names("writers"), guest_stars: r.metadata.get("guestStars").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default() };
-                (!c.directors.is_empty() || !c.writers.is_empty() || !c.guest_stars.is_empty()).then_some(c)
+                let names = |k: &str| -> Vec<String> {
+                    r.metadata
+                        .get(k)
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default()
+                };
+                let c = crate::dto::EpisodeCredits {
+                    directors: names("directors"),
+                    writers: names("writers"),
+                    guest_stars: r
+                        .metadata
+                        .get("guestStars")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                };
+                (!c.directors.is_empty() || !c.writers.is_empty() || !c.guest_stars.is_empty())
+                    .then_some(c)
             },
         }
     }
@@ -425,7 +535,11 @@ impl Q<'_> {
     /// Cards for ids, in the given order (episodes as episode cards).
     pub async fn cards(&self, ids: &[i64], profile: ProfileId) -> Result<Vec<Card>, ApiError> {
         let rows = self.rows(ids, profile).await?;
-        let eps: Vec<i64> = rows.values().filter(|r| r.kind == "episode").map(|r| r.id).collect();
+        let eps: Vec<i64> = rows
+            .values()
+            .filter(|r| r.kind == "episode")
+            .map(|r| r.id)
+            .collect();
         let best = self.best_files(&eps).await?;
         let now = Utc::now();
         Ok(ids
@@ -441,55 +555,93 @@ impl Q<'_> {
             .collect())
     }
 
-    pub(crate) async fn title_cards(&self, ids: &[i64], profile: ProfileId) -> Result<Vec<TitleCard>, ApiError> {
+    pub(crate) async fn title_cards(
+        &self,
+        ids: &[i64],
+        profile: ProfileId,
+    ) -> Result<Vec<TitleCard>, ApiError> {
         let rows = self.rows(ids, profile).await?;
         let now = Utc::now();
-        Ok(ids.iter().filter_map(|id| rows.get(id)).map(|r| r.card(now, &self.badges)).collect())
+        Ok(ids
+            .iter()
+            .filter_map(|id| rows.get(id))
+            .map(|r| r.card(now, &self.badges))
+            .collect())
     }
 
-    pub async fn episode_card(&self, id: TitleId, profile: ProfileId) -> Result<Option<EpisodeCard>, ApiError> {
-        Ok(self.cards(&[id.0], profile).await?.into_iter().find_map(|c| match c {
-            Card::Episode(e) => Some(*e),
-            Card::Title(_) => None,
-        }))
+    pub async fn episode_card(
+        &self,
+        id: TitleId,
+        profile: ProfileId,
+    ) -> Result<Option<EpisodeCard>, ApiError> {
+        Ok(self
+            .cards(&[id.0], profile)
+            .await?
+            .into_iter()
+            .find_map(|c| match c {
+                Card::Episode(e) => Some(*e),
+                Card::Title(_) => None,
+            }))
     }
 
     // ---- users ------------------------------------------------------------------------
 
     pub async fn user_count(&self) -> Result<i64, ApiError> {
-        Ok(sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(self.pool).await?)
-    }
-
-    pub async fn user_by_name(&self, name: &str) -> Result<Option<(i64, String)>, ApiError> {
-        Ok(sqlx::query_as("SELECT id, password_hash FROM users WHERE lower(name) = lower($1)")
-            .bind(name.trim())
-            .fetch_optional(self.pool)
+        Ok(sqlx::query_scalar("SELECT count(*) FROM users")
+            .fetch_one(self.pool)
             .await?)
     }
 
-    pub async fn user_with_profiles(&self, user: i64) -> Result<(UserDto, Vec<ProfileDto>), ApiError> {
-        let (name, perms): (String, Value) = sqlx::query_as("SELECT name, permissions FROM users WHERE id = $1")
-            .bind(user)
-            .fetch_optional(self.pool)
-            .await?
-            .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
+    pub async fn user_by_name(&self, name: &str) -> Result<Option<(i64, String)>, ApiError> {
+        Ok(
+            sqlx::query_as("SELECT id, password_hash FROM users WHERE lower(name) = lower($1)")
+                .bind(name.trim())
+                .fetch_optional(self.pool)
+                .await?,
+        )
+    }
+
+    pub async fn user_with_profiles(
+        &self,
+        user: i64,
+    ) -> Result<(UserDto, Vec<ProfileDto>), ApiError> {
+        let (name, perms): (String, Value) =
+            sqlx::query_as("SELECT name, permissions FROM users WHERE id = $1")
+                .bind(user)
+                .fetch_optional(self.pool)
+                .await?
+                .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
         let profiles: Vec<(i64, String, bool, Option<String>)> =
             sqlx::query_as("SELECT id, name, pin_hash IS NOT NULL, max_rating FROM profiles WHERE user_id = $1 ORDER BY id")
                 .bind(user)
                 .fetch_all(self.pool)
                 .await?;
         Ok((
-            UserDto { id: user.to_string(), name, admin: perms.get("admin").and_then(Value::as_bool).unwrap_or(false) },
-            profiles.into_iter().map(|(id, name, has_pin, max_rating)| ProfileDto { id: id.to_string(), name, has_pin, max_rating }).collect(),
+            UserDto {
+                id: user.to_string(),
+                name,
+                admin: perms.get("admin").and_then(Value::as_bool).unwrap_or(false),
+            },
+            profiles
+                .into_iter()
+                .map(|(id, name, has_pin, max_rating)| ProfileDto {
+                    id: id.to_string(),
+                    name,
+                    has_pin,
+                    max_rating,
+                })
+                .collect(),
         ))
     }
 
     pub async fn profile_belongs(&self, profile: i64, user: i64) -> Result<bool, ApiError> {
-        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE id = $1 AND user_id = $2)")
-            .bind(profile)
-            .bind(user)
-            .fetch_one(self.pool)
-            .await?)
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM profiles WHERE id = $1 AND user_id = $2)",
+        )
+        .bind(profile)
+        .bind(user)
+        .fetch_one(self.pool)
+        .await?)
     }
 
     // ---- browsing ---------------------------------------------------------------------
@@ -510,7 +662,13 @@ impl Q<'_> {
         Ok(rows
             .into_iter()
             .filter(|r| self.lib_ok(r.0))
-            .map(|(id, name, kind, n)| Library { id: id.to_string(), name, kind, count: n, count_label: compact(n) })
+            .map(|(id, name, kind, n)| Library {
+                id: id.to_string(),
+                name,
+                kind,
+                count: n,
+                count_label: compact(n),
+            })
             .collect())
     }
 
@@ -564,13 +722,25 @@ impl Q<'_> {
     }
 
     async fn exists(&self, id: TitleId) -> Result<bool, ApiError> {
-        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM titles WHERE id = $1)").bind(id.0).fetch_one(self.pool).await?)
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM titles WHERE id = $1)")
+                .bind(id.0)
+                .fetch_one(self.pool)
+                .await?,
+        )
     }
 
     /// The episode Play/Resume should start for a show or season: the most recent one in
     /// progress, else the first unwatched one after the last watched one, else the first.
-    pub async fn next_episode(&self, id: TitleId, profile: ProfileId) -> Result<Option<TitleId>, ApiError> {
-        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?;
+    pub async fn next_episode(
+        &self,
+        id: TitleId,
+        profile: ProfileId,
+    ) -> Result<Option<TitleId>, ApiError> {
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
+            .bind(id.0)
+            .fetch_optional(self.pool)
+            .await?;
         let scope = match kind.as_deref() {
             None => return Err(ApiError::not_found("no such title")),
             Some("show") => "se.parent_id = $1",
@@ -600,12 +770,21 @@ impl Q<'_> {
     pub async fn detail(&self, id: TitleId, profile: ProfileId) -> Result<TitleDetail, ApiError> {
         self.check_title(id).await?;
         let rows = self.rows(&[id.0], profile).await?;
-        let r = rows.get(&id.0).ok_or_else(|| ApiError::not_found("no such title"))?;
+        let r = rows
+            .get(&id.0)
+            .ok_or_else(|| ApiError::not_found("no such title"))?;
         let now = Utc::now();
         let card = r.card(now, &self.badges);
         let meta = &r.metadata;
         let strings = |k: &str| -> Vec<String> {
-            meta.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+            meta.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
         };
         let (seasons, next, ready_count, tags, first, last) = match card.kind {
             Kind::Show | Kind::Season => {
@@ -621,7 +800,11 @@ impl Q<'_> {
                     Some(e) => self.episode_card(e, profile).await?,
                     None => None,
                 };
-                let scope = if card.kind == Kind::Show { "se.parent_id = $1" } else { "se.id = $1" };
+                let scope = if card.kind == Kind::Show {
+                    "se.parent_id = $1"
+                } else {
+                    "se.id = $1"
+                };
                 let files: Vec<(String, String, Option<NaiveDate>)> = sqlx::query_as(&format!(
                     "SELECT DISTINCT ON (e.id) s.name, f.path, e.air_date
                      FROM titles se JOIN titles e ON e.parent_id = se.id
@@ -632,11 +815,21 @@ impl Q<'_> {
                 .bind(id.0)
                 .fetch_all(self.pool)
                 .await?;
-                let ready = files.iter().filter(|(s, p, _)| self.hooks.is_ready(s, p)).count() as i64;
+                let ready = files
+                    .iter()
+                    .filter(|(s, p, _)| self.hooks.is_ready(s, p))
+                    .count() as i64;
                 let dates: Vec<NaiveDate> = files.iter().filter_map(|f| f.2).collect();
                 let first = dates.iter().min().map(|d| d.to_string());
                 let last = dates.iter().max().map(|d| d.to_string());
-                (self.title_cards(&season_ids, profile).await?, next, Some(ready), Vec::new(), first, last)
+                (
+                    self.title_cards(&season_ids, profile).await?,
+                    next,
+                    Some(ready),
+                    Vec::new(),
+                    first,
+                    last,
+                )
             }
             Kind::Movie | Kind::Episode => {
                 let best = self.best_files(&[id.0]).await?;
@@ -652,16 +845,30 @@ impl Q<'_> {
                     .await?;
                     tags = self.badges.stream_tags(&streams);
                 }
-                (Vec::new(), None, ready, tags, r.air_date.map(|d| d.to_string()), None)
+                (
+                    Vec::new(),
+                    None,
+                    ready,
+                    tags,
+                    r.air_date.map(|d| d.to_string()),
+                    None,
+                )
             }
         };
         let (in_watchlist, favorite, user_rating) = self.user_state(id, profile).await?;
         let (versions, more_versions) = if matches!(card.kind, Kind::Movie | Kind::Episode) {
-            VersionDto::split(&tachyon_catalog::versions_with_hidden(self.pool, &[id.0]).await?.remove(&id.0).unwrap_or_default())
+            VersionDto::split(
+                &tachyon_catalog::versions_with_hidden(self.pool, &[id.0])
+                    .await?
+                    .remove(&id.0)
+                    .unwrap_or_default(),
+            )
         } else {
             (Vec::new(), Vec::new())
         };
-        let x = self.detail_extras(id.0, r.kind.as_str(), meta, profile).await?;
+        let x = self
+            .detail_extras(id.0, r.kind.as_str(), meta, profile)
+            .await?;
         Ok(TitleDetail {
             cast: x.cast,
             crew: x.crew,
@@ -726,12 +933,26 @@ impl Q<'_> {
         .await?;
 
         let in_progress = {
-            let ok: std::collections::HashSet<i64> = self.visible(in_progress.iter().map(|r| r.0).collect()).await?.into_iter().collect();
-            in_progress.into_iter().filter(|r| ok.contains(&r.0)).collect::<Vec<_>>()
+            let ok: std::collections::HashSet<i64> = self
+                .visible(in_progress.iter().map(|r| r.0).collect())
+                .await?
+                .into_iter()
+                .collect();
+            in_progress
+                .into_iter()
+                .filter(|r| ok.contains(&r.0))
+                .collect::<Vec<_>>()
         };
         let finished = {
-            let ok: std::collections::HashSet<i64> = self.visible(finished.iter().map(|r| r.0).collect()).await?.into_iter().collect();
-            finished.into_iter().filter(|r| ok.contains(&r.0)).collect::<Vec<_>>()
+            let ok: std::collections::HashSet<i64> = self
+                .visible(finished.iter().map(|r| r.0).collect())
+                .await?
+                .into_iter()
+                .collect();
+            finished
+                .into_iter()
+                .filter(|r| ok.contains(&r.0))
+                .collect::<Vec<_>>()
         };
         let mut entries: Vec<(i64, DateTime<Utc>)> = Vec::new();
         let mut shows_seen = std::collections::HashSet::new();
@@ -754,30 +975,51 @@ impl Q<'_> {
 
         let hero = match continue_items.first() {
             Some(Card::Episode(e)) => {
-                let show = self.title_cards(&[e.show_id.parse().unwrap_or(0)], profile).await?.into_iter().next();
+                let show = self
+                    .title_cards(&[e.show_id.parse().unwrap_or(0)], profile)
+                    .await?
+                    .into_iter()
+                    .next();
                 let logo = match &show {
                     Some(c) => self.logo_of(&c.id).await,
                     None => None,
                 };
                 show.map(|card| Hero {
                     logo,
-                    label: if card.badge == Some(Badge::NewEpisode) { "New episode".into() } else { "Continue watching".into() },
+                    label: if card.badge == Some(Badge::NewEpisode) {
+                        "New episode".into()
+                    } else {
+                        "Continue watching".into()
+                    },
                     overview: None,
                     next: Some((**e).clone()),
                     card,
                 })
             }
-            Some(Card::Title(t)) => Some(Hero { logo: self.logo_of(&t.id).await, card: t.clone(), overview: None, label: "Continue watching".into(), next: None }),
+            Some(Card::Title(t)) => Some(Hero {
+                logo: self.logo_of(&t.id).await,
+                card: t.clone(),
+                overview: None,
+                label: "Continue watching".into(),
+                next: None,
+            }),
             None => None,
         };
 
         let mut rows = Vec::new();
         if !continue_items.is_empty() {
-            rows.push(Row { id: "continue".into(), title: "Continue watching".into(), style: "landscape".into(), items: continue_items });
+            rows.push(Row {
+                id: "continue".into(),
+                title: "Continue watching".into(),
+                style: "landscape".into(),
+                items: continue_items,
+            });
         }
         rows.extend(self.watchlist_row(profile).await?);
         rows.extend(self.collection_rows(profile).await?);
-        let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id").fetch_all(self.pool).await?;
+        let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id")
+            .fetch_all(self.pool)
+            .await?;
         let mut recent_hero: Option<i64> = None;
         let playable = self.playable();
         for (lib, name) in libs.into_iter().filter(|(id, _)| self.lib_ok(*id)) {
@@ -806,13 +1048,24 @@ impl Q<'_> {
                 .await?;
             }
             let items = self.cards(&ids, profile).await?;
-            rows.push(Row { id: format!("recently-added:{lib}"), title: format!("Recently added in {name}"), style: "poster".into(), items });
+            rows.push(Row {
+                id: format!("recently-added:{lib}"),
+                title: format!("Recently added in {name}"),
+                style: "poster".into(),
+                items,
+            });
         }
         let hero = match (hero, recent_hero) {
             (Some(h), _) => Some(h),
             (None, Some(id)) => {
                 let d = self.detail(TitleId(id), profile).await?;
-                Some(Hero { label: "Recently added".into(), overview: d.overview, next: d.next, logo: d.logo, card: d.card })
+                Some(Hero {
+                    label: "Recently added".into(),
+                    overview: d.overview,
+                    next: d.next,
+                    logo: d.logo,
+                    card: d.card,
+                })
             }
             (None, None) => None,
         };
@@ -831,12 +1084,15 @@ impl Q<'_> {
     }
 
     pub async fn status(&self) -> Result<ServerStatus, ApiError> {
-        let (files, bytes): (i64, i64) = sqlx::query_as("SELECT count(*), coalesce(sum(size), 0)::bigint FROM files WHERE state = 'available'")
-            .fetch_one(self.pool)
-            .await?;
-        let sources: Vec<(String, String, Option<i32>)> = sqlx::query_as("SELECT name, health, latency_p50_ms FROM sources ORDER BY id")
-            .fetch_all(self.pool)
-            .await?;
+        let (files, bytes): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), coalesce(sum(size), 0)::bigint FROM files WHERE state = 'available'",
+        )
+        .fetch_one(self.pool)
+        .await?;
+        let sources: Vec<(String, String, Option<i32>)> =
+            sqlx::query_as("SELECT name, health, latency_p50_ms FROM sources ORDER BY id")
+                .fetch_all(self.pool)
+                .await?;
         let indexed = self.hooks.indexed();
         Ok(ServerStatus {
             version: env!("CARGO_PKG_VERSION").into(),
@@ -846,7 +1102,11 @@ impl Q<'_> {
             total_bytes: bytes,
             sources: sources
                 .into_iter()
-                .map(|(name, health, latency)| SourceStatus { name, online: health != "down", latency_ms: latency })
+                .map(|(name, health, latency)| SourceStatus {
+                    name,
+                    online: health != "down",
+                    latency_ms: latency,
+                })
                 .collect(),
             median_start_ms: self.hooks.median_start_ms(),
             metadata_done: self.hooks.metadata_progress().map(|p| p.0),
@@ -857,9 +1117,16 @@ impl Q<'_> {
     // ---- playback ---------------------------------------------------------------------
 
     /// A movie or episode to play for any title id.
-    pub async fn playable_target(&self, id: TitleId, profile: ProfileId) -> Result<Option<TitleId>, ApiError> {
+    pub async fn playable_target(
+        &self,
+        id: TitleId,
+        profile: ProfileId,
+    ) -> Result<Option<TitleId>, ApiError> {
         self.check_title(id).await?;
-        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(self.pool).await?;
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
+            .bind(id.0)
+            .fetch_optional(self.pool)
+            .await?;
         match kind.as_deref() {
             None => Err(ApiError::not_found("no such title")),
             Some("movie") | Some("episode") => Ok(Some(id)),
@@ -909,10 +1176,21 @@ impl Q<'_> {
         req: Option<tachyon_playback::PlayRequest>,
     ) -> Result<PlaySession, ApiError> {
         use tachyon_playback::Method;
-        let mut versions = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).unwrap_or_default();
+        let mut versions = tachyon_catalog::versions(self.pool, &[target.0])
+            .await?
+            .remove(&target.0)
+            .unwrap_or_default();
         // "More ways to watch": a remote copy hidden behind a local one can still be asked for by id.
-        if let Some(id) = req.as_ref().and_then(|r| r.file_id).filter(|id| !versions.iter().any(|v| v.file_id == *id)) {
-            if let Some(h) = tachyon_catalog::versions_with_hidden(self.pool, &[target.0]).await?.remove(&target.0).and_then(|l| l.into_iter().find(|v| v.file_id == id)) {
+        if let Some(id) = req
+            .as_ref()
+            .and_then(|r| r.file_id)
+            .filter(|id| !versions.iter().any(|v| v.file_id == *id))
+        {
+            if let Some(h) = tachyon_catalog::versions_with_hidden(self.pool, &[target.0])
+                .await?
+                .remove(&target.0)
+                .and_then(|l| l.into_iter().find(|v| v.file_id == id))
+            {
                 versions.push(h);
             }
         }
@@ -921,7 +1199,10 @@ impl Q<'_> {
         // does not, the next version is played (unless that exact one was asked for).
         let mut friend_server: Option<String> = None;
         let chosen = loop {
-            let c = self.choose_version(&versions, req.as_ref(), profile, target).await?.clone();
+            let c = self
+                .choose_version(&versions, req.as_ref(), profile, target)
+                .await?
+                .clone();
             if !c.on_friend {
                 break c;
             }
@@ -932,7 +1213,11 @@ impl Q<'_> {
                 }
                 Err(e) => {
                     let asked = req.as_ref().and_then(|r| r.file_id) == Some(c.file_id);
-                    tracing::info!(file = c.file_id, "not playing from a friend's server: {}", e.message);
+                    tracing::info!(
+                        file = c.file_id,
+                        "not playing from a friend's server: {}",
+                        e.message
+                    );
                     versions.retain(|v| v.file_id != c.file_id);
                     if asked || versions.is_empty() {
                         return Err(e);
@@ -941,9 +1226,18 @@ impl Q<'_> {
             }
         };
         let chosen = &chosen;
-        let file = &BestFile { title_id: target.0, file_id: chosen.file_id, path: chosen.path.clone(), source: chosen.source.clone(), duration_ms: chosen.duration_ms, container: chosen.container.clone() };
+        let file = &BestFile {
+            title_id: target.0,
+            file_id: chosen.file_id,
+            path: chosen.path.clone(),
+            source: chosen.source.clone(),
+            duration_ms: chosen.duration_ms,
+            container: chosen.container.clone(),
+        };
         let mut cards = self.cards(&[target.0], profile).await?;
-        let title = cards.pop().ok_or_else(|| ApiError::not_found("no such title"))?;
+        let title = cards
+            .pop()
+            .ok_or_else(|| ApiError::not_found("no such title"))?;
         let (position, played) = match &title {
             Card::Episode(e) => (e.position_ms.unwrap_or(0), e.watched),
             Card::Title(_) => {
@@ -957,7 +1251,11 @@ impl Q<'_> {
         };
         let mut duration = file.duration_ms;
         let mut container_name = file.container.clone();
-        let mut start_ms = if played || duration.is_some_and(|d| position > d - 30_000) { 0 } else { position.max(0) };
+        let mut start_ms = if played || duration.is_some_and(|d| position > d - 30_000) {
+            0
+        } else {
+            position.max(0)
+        };
         if let Some(s) = req.as_ref().and_then(|r| r.start_ms) {
             start_ms = s.max(0);
         }
@@ -973,16 +1271,32 @@ impl Q<'_> {
                 }
                 match pb.probe(&file.source, &file.path).await {
                     Ok(p) => {
-                        let infos: Vec<tachyon_catalog::StreamInfo> = p.streams.iter().map(probed_to_info).collect();
+                        let infos: Vec<tachyon_catalog::StreamInfo> =
+                            p.streams.iter().map(probed_to_info).collect();
                         let dur = p.duration_ms.unwrap_or(duration.unwrap_or(0));
-                        match tachyon_catalog::Catalog::from_pool(self.pool.clone()).record_probe(tachyon_catalog::FileId(file.file_id), dur, &p.container, &infos).await {
+                        match tachyon_catalog::Catalog::from_pool(self.pool.clone())
+                            .record_probe(
+                                tachyon_catalog::FileId(file.file_id),
+                                dur,
+                                &p.container,
+                                &infos,
+                            )
+                            .await
+                        {
                             Ok(()) => {
-                                let _ = tachyon_catalog::Catalog::from_pool(self.pool.clone()).record_chapters(tachyon_catalog::FileId(file.file_id), &crate::chapter_rows(&p)).await;
+                                let _ = tachyon_catalog::Catalog::from_pool(self.pool.clone())
+                                    .record_chapters(
+                                        tachyon_catalog::FileId(file.file_id),
+                                        &crate::chapter_rows(&p),
+                                    )
+                                    .await;
                                 duration = Some(dur).filter(|d| *d > 0).or(duration);
                                 container_name = Some(p.container.clone());
                                 streams = self.track_rows(file.file_id).await?;
                             }
-                            Err(e) => tracing::warn!(file = file.file_id, "storing probe failed: {e}"),
+                            Err(e) => {
+                                tracing::warn!(file = file.file_id, "storing probe failed: {e}")
+                            }
                         }
                     }
                     Err(e) => {
@@ -991,14 +1305,26 @@ impl Q<'_> {
                         // moved): stop offering it, and play another copy if there is one.
                         let msg = e.to_string();
                         if msg.contains("404") || msg.contains("not found") {
-                            sqlx::query("UPDATE files SET state = 'missing' WHERE id = $1").bind(file.file_id).execute(self.pool).await?;
+                            sqlx::query("UPDATE files SET state = 'missing' WHERE id = $1")
+                                .bind(file.file_id)
+                                .execute(self.pool)
+                                .await?;
                             tracing::warn!(source = %file.source, path = %file.path, "file is gone from its source; marked missing");
                             // Another copy (a remote one that a missing local copy was hiding, too)?
-                            let others = tachyon_catalog::versions(self.pool, &[target.0]).await?.remove(&target.0).map_or(0, |l| l.len());
+                            let others = tachyon_catalog::versions(self.pool, &[target.0])
+                                .await?
+                                .remove(&target.0)
+                                .map_or(0, |l| l.len());
                             if others > 0 {
                                 // a request for the file that is gone must not stick
-                                let req = req.map(|mut r| { r.file_id = None; r });
-                                return Box::pin(self.play_session(target, profile, token, session_id, req)).await;
+                                let req = req.map(|mut r| {
+                                    r.file_id = None;
+                                    r
+                                });
+                                return Box::pin(
+                                    self.play_session(target, profile, token, session_id, req),
+                                )
+                                .await;
                             }
                             return Err(ApiError::not_found(&format!(
                                 "This file is no longer on {}. The next scan of that source will pick up where it went.",
@@ -1017,11 +1343,30 @@ impl Q<'_> {
         });
         let tracks: Vec<Track> = streams
             .iter()
-            .map(|s| Track { index: s.0, kind: s.1.clone(), codec: s.2.clone().unwrap_or_default(), language: s.3.clone(), title: None, default: s.7 })
+            .map(|s| Track {
+                index: s.0,
+                kind: s.1.clone(),
+                codec: s.2.clone().unwrap_or_default(),
+                language: s.3.clone(),
+                title: None,
+                default: s.7,
+            })
             .collect();
-        let ext = file.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        let ext = file
+            .path
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let (container, mime) = match container_name.as_deref().unwrap_or(&ext) {
-            "mkv" | "matroska" | "webm" => ("mkv", if ext == "webm" { "video/webm" } else { "video/x-matroska" }),
+            "mkv" | "matroska" | "webm" => (
+                "mkv",
+                if ext == "webm" {
+                    "video/webm"
+                } else {
+                    "video/x-matroska"
+                },
+            ),
             "mp4" | "m4v" | "mov" => ("mp4", "video/mp4"),
             _ => ("other", "application/octet-stream"),
         };
@@ -1030,7 +1375,16 @@ impl Q<'_> {
             Some(n) => self.episode_card(TitleId(n), profile).await?,
             None => None,
         };
-        let direct_url = self.hooks.stream_url(&file.source, &file.path, &self.tokens.issue_file_for(token, &file.source, &file.path, chrono::Utc::now().timestamp()));
+        let direct_url = self.hooks.stream_url(
+            &file.source,
+            &file.path,
+            &self.tokens.issue_file_for(
+                token,
+                &file.source,
+                &file.path,
+                chrono::Utc::now().timestamp(),
+            ),
+        );
         let mut out = PlaySession {
             id: session_id.to_owned(),
             title,
@@ -1044,10 +1398,18 @@ impl Q<'_> {
             video,
             source_label: match &friend_server {
                 Some(name) => format!("Playing from {name}"),
-                None => format!("{} · {}", file.source, if ready { "indexed" } else { "cold" }),
+                None => format!(
+                    "{} · {}",
+                    file.source,
+                    if ready { "indexed" } else { "cold" }
+                ),
             },
             file_id: file.file_id.to_string(),
-            versions: if every_version.len() > 1 { VersionDto::list(&every_version) } else { Vec::new() },
+            versions: if every_version.len() > 1 {
+                VersionDto::list(&every_version)
+            } else {
+                Vec::new()
+            },
             next,
             method: "direct".into(),
             hls_url: None,
@@ -1058,33 +1420,63 @@ impl Q<'_> {
             chapters: Vec::new(),
             loudness: None,
         };
-        let loud: Option<(Option<f32>, Option<f32>)> = sqlx::query_as("SELECT integrated_lufs, true_peak_db FROM file_loudness WHERE file_id = $1")
-            .bind(file.file_id)
-            .fetch_optional(self.pool)
-            .await?;
+        let loud: Option<(Option<f32>, Option<f32>)> = sqlx::query_as(
+            "SELECT integrated_lufs, true_peak_db FROM file_loudness WHERE file_id = $1",
+        )
+        .bind(file.file_id)
+        .fetch_optional(self.pool)
+        .await?;
         if let Some((Some(i), Some(p))) = loud {
-            let l = tachyon_analysis::loudness::Loudness { integrated_lufs: i as f64, true_peak_db: p as f64 };
-            out.loudness = Some(LoudnessDto { integrated_lufs: (i as f64 * 10.0).round() / 10.0, true_peak_db: (p as f64 * 10.0).round() / 10.0, gain_db: tachyon_analysis::loudness::gain_db(l, -20.0) });
+            let l = tachyon_analysis::loudness::Loudness {
+                integrated_lufs: i as f64,
+                true_peak_db: p as f64,
+            };
+            out.loudness = Some(LoudnessDto {
+                integrated_lufs: (i as f64 * 10.0).round() / 10.0,
+                true_peak_db: (p as f64 * 10.0).round() / 10.0,
+                gain_db: tachyon_analysis::loudness::gain_db(l, -20.0),
+            });
         }
-        out.chapters = sqlx::query_as::<_, (i64, i64, Option<String>)>("SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx")
-            .bind(file.file_id)
-            .fetch_all(self.pool)
-            .await?
-            .into_iter()
-            .map(|(start_ms, end_ms, title)| ChapterDto { start_ms, end_ms, title })
-            .collect();
+        out.chapters = sqlx::query_as::<_, (i64, i64, Option<String>)>(
+            "SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx",
+        )
+        .bind(file.file_id)
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(|(start_ms, end_ms, title)| ChapterDto {
+            start_ms,
+            end_ms,
+            title,
+        })
+        .collect();
         if out.markers.is_none() {
             out.markers = crate::dto::markers_from_chapters(&out.chapters);
         }
         // Files probed before chapters were recorded: read them once, in the background.
         if out.chapters.is_empty() {
             if let Some(pb) = playback.clone() {
-                let checked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chapter_checks WHERE file_id = $1)").bind(file.file_id).fetch_one(self.pool).await?;
+                let checked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM chapter_checks WHERE file_id = $1)",
+                )
+                .bind(file.file_id)
+                .fetch_one(self.pool)
+                .await?;
                 if !checked {
-                    let (pool, fid, source, path) = (self.pool.clone(), file.file_id, file.source.clone(), file.path.clone());
+                    let (pool, fid, source, path) = (
+                        self.pool.clone(),
+                        file.file_id,
+                        file.source.clone(),
+                        file.path.clone(),
+                    );
                     tokio::spawn(async move {
                         if let Ok(p) = pb.probe(&source, &path).await {
-                            let _ = tachyon_catalog::Catalog::from_pool(pool).record_chapters(tachyon_catalog::FileId(fid), &crate::chapter_rows(&p)).await;
+                            let _ = tachyon_catalog::Catalog::from_pool(pool)
+                                .record_chapters(
+                                    tachyon_catalog::FileId(fid),
+                                    &crate::chapter_rows(&p),
+                                )
+                                .await;
                         }
                     });
                 }
@@ -1092,21 +1484,46 @@ impl Q<'_> {
         }
         let Some(pb) = playback else {
             if req.as_ref().is_some_and(|r| r.profile.is_some()) {
-                out.reasons.push("transcoding is not set up on this server, so the file is sent as it is".into());
+                out.reasons.push(
+                    "transcoding is not set up on this server, so the file is sent as it is".into(),
+                );
             }
             return Ok(out);
         };
         // Describe the file to the decision engine
-        let info = media_info(container_name.as_deref().unwrap_or(&ext), duration, &streams);
+        let info = media_info(
+            container_name.as_deref().unwrap_or(&ext),
+            duration,
+            &streams,
+        );
         let request = req.unwrap_or_default();
-        let client_containers: Option<Vec<String>> = request.profile.as_ref().map(|p| p.containers.clone());
+        let client_containers: Option<Vec<String>> =
+            request.profile.as_ref().map(|p| p.containers.clone());
         // A friend's file the device can't play as it is: let the friend's server convert it (less of
         // your bandwidth than reading the whole file), and fall back to converting here if it can't.
-        if let (Some(name), Some(f), Some(profile)) = (&friend_server, &self.friends, request.profile.as_ref()) {
-            let wanted = f.options().await.is_ok_and(|o| o.transcode == tachyon_plexfriends::Transcode::Auto);
-            if wanted && tachyon_playback::decide(&info, profile, &tachyon_playback::Selection::default()).method != Method::Direct {
-                let params = tachyon_plexfriends::TranscodeParams { offset_ms: start_ms, max_kbps: profile.max_bitrate_kbps, max_height: profile.max_height.map(i64::from), direct_play: false, direct_stream: true };
-                match self.friend_transcode(f, file.file_id, session_id, &params).await {
+        if let (Some(name), Some(f), Some(profile)) =
+            (&friend_server, &self.friends, request.profile.as_ref())
+        {
+            let wanted = f
+                .options()
+                .await
+                .is_ok_and(|o| o.transcode == tachyon_plexfriends::Transcode::Auto);
+            if wanted
+                && tachyon_playback::decide(&info, profile, &tachyon_playback::Selection::default())
+                    .method
+                    != Method::Direct
+            {
+                let params = tachyon_plexfriends::TranscodeParams {
+                    offset_ms: start_ms,
+                    max_kbps: profile.max_bitrate_kbps,
+                    max_height: profile.max_height.map(i64::from),
+                    direct_play: false,
+                    direct_stream: true,
+                };
+                match self
+                    .friend_transcode(f, file.file_id, session_id, &params)
+                    .await
+                {
                     Ok(url) => {
                         out.url = url.clone();
                         out.hls_url = Some(url);
@@ -1118,17 +1535,30 @@ impl Q<'_> {
                     }
                     Err(e) => {
                         tracing::info!(server = %name, "friend transcode: {e}");
-                        out.reasons.push(format!("{name} could not convert this ({e}), so Tachyon does"));
+                        out.reasons.push(format!(
+                            "{name} could not convert this ({e}), so Tachyon does"
+                        ));
                     }
                 }
             }
         }
         let started = pb
-            .start(tachyon_playback::StartRequest { id: session_id.to_owned(), source: file.source.clone(), path: file.path.clone(), media: info, request, start_ms })
+            .start(tachyon_playback::StartRequest {
+                id: session_id.to_owned(),
+                source: file.source.clone(),
+                path: file.path.clone(),
+                media: info,
+                request,
+                start_ms,
+            })
             .await;
         let started = match started {
             Ok(s) => s,
-            Err(tachyon_playback::StartError::Busy(n)) => return Err(ApiError::unavailable(&format!("{n} transcodes are already running; try again shortly"))),
+            Err(tachyon_playback::StartError::Busy(n)) => {
+                return Err(ApiError::unavailable(&format!(
+                    "{n} transcodes are already running; try again shortly"
+                )))
+            }
             Err(e) => {
                 tracing::warn!("playback session: {e}");
                 // Sending the file as it is only helps a client that can open it.
@@ -1137,7 +1567,9 @@ impl Q<'_> {
                         return Err(ApiError::unavailable(&format!("This file can't be played here: the server couldn't prepare a stream ({e}) and this device can't open {container} files directly.")));
                     }
                 }
-                out.reasons.push(format!("could not prepare a stream ({e}), so the file is sent as it is"));
+                out.reasons.push(format!(
+                    "could not prepare a stream ({e}), so the file is sent as it is"
+                ));
                 return Ok(out);
             }
         };
@@ -1176,17 +1608,43 @@ impl Q<'_> {
 
     /// Takes a stream slot on the friend's server a version lives on, after checking it answers.
     /// Returns the server's name.
-    async fn friend_slot(&self, v: &tachyon_catalog::Version, session_id: &str) -> Result<String, ApiError> {
-        let f = self.friends.as_ref().ok_or_else(|| ApiError::unavailable("streaming from friends' Plex servers is not set up"))?;
-        let server = f.server_of_source(&v.source).await.map_err(crate::plexfriends::friend_err)?.ok_or_else(|| ApiError::not_found("that friend's server is no longer known"))?;
-        f.reachable(&server.machine_id).await.map_err(crate::plexfriends::friend_err)?;
-        f.reserve(&server.machine_id, session_id).await.map_err(crate::plexfriends::friend_err)?;
+    async fn friend_slot(
+        &self,
+        v: &tachyon_catalog::Version,
+        session_id: &str,
+    ) -> Result<String, ApiError> {
+        let f = self.friends.as_ref().ok_or_else(|| {
+            ApiError::unavailable("streaming from friends' Plex servers is not set up")
+        })?;
+        let server = f
+            .server_of_source(&v.source)
+            .await
+            .map_err(crate::plexfriends::friend_err)?
+            .ok_or_else(|| ApiError::not_found("that friend's server is no longer known"))?;
+        f.reachable(&server.machine_id)
+            .await
+            .map_err(crate::plexfriends::friend_err)?;
+        f.reserve(&server.machine_id, session_id)
+            .await
+            .map_err(crate::plexfriends::friend_err)?;
         Ok(server.name)
     }
 
-    async fn friend_transcode(&self, f: &tachyon_plexfriends::PlexFriends, file_id: i64, session_id: &str, params: &tachyon_plexfriends::TranscodeParams) -> Result<String, String> {
-        let (machine, rating_key) = f.item_of_file(file_id).await.map_err(|e| e.to_string())?.ok_or("this file is not one of its imported items")?;
-        f.start_hls(&machine, &rating_key, session_id, params).await.map_err(|e| e.to_string())
+    async fn friend_transcode(
+        &self,
+        f: &tachyon_plexfriends::PlexFriends,
+        file_id: i64,
+        session_id: &str,
+        params: &tachyon_plexfriends::TranscodeParams,
+    ) -> Result<String, String> {
+        let (machine, rating_key) = f
+            .item_of_file(file_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("this file is not one of its imported items")?;
+        f.start_hls(&machine, &rating_key, session_id, params)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// The version to play: the one asked for (`fileId`), else healthy source, then one the
@@ -1204,7 +1662,10 @@ impl Q<'_> {
         let edition_of = |v: &tachyon_catalog::Version| v.edition.clone().unwrap_or_default();
         let several_editions = all.iter().any(|v| edition_of(v) != edition_of(&all[0]));
         if let Some(id) = req.and_then(|r| r.file_id) {
-            let v = all.iter().find(|v| v.file_id == id).ok_or_else(|| ApiError::not_found("no such version of this title"))?;
+            let v = all
+                .iter()
+                .find(|v| v.file_id == id)
+                .ok_or_else(|| ApiError::not_found("no such version of this title"))?;
             // Remember the edition for next time (only meaningful when there is a choice).
             if several_editions {
                 sqlx::query(
@@ -1222,13 +1683,16 @@ impl Q<'_> {
         // The profile's remembered edition, when this title still has it.
         let mut pool_of: Vec<&tachyon_catalog::Version> = all.iter().collect();
         if several_editions {
-            let pref: Option<String> = sqlx::query_scalar("SELECT edition FROM profile_editions WHERE profile_id = $1 AND title_id = $2")
-                .bind(who.0)
-                .bind(title.0)
-                .fetch_optional(self.pool)
-                .await?;
+            let pref: Option<String> = sqlx::query_scalar(
+                "SELECT edition FROM profile_editions WHERE profile_id = $1 AND title_id = $2",
+            )
+            .bind(who.0)
+            .bind(title.0)
+            .fetch_optional(self.pool)
+            .await?;
             if let Some(e) = pref {
-                let same: Vec<&tachyon_catalog::Version> = all.iter().filter(|v| edition_of(v) == e).collect();
+                let same: Vec<&tachyon_catalog::Version> =
+                    all.iter().filter(|v| edition_of(v) == e).collect();
                 // ...unless every copy of it is on a source that is down.
                 if same.iter().any(|v| !v.source_down) {
                     pool_of = same;
@@ -1245,14 +1709,30 @@ impl Q<'_> {
                 // not probed yet: nothing known against it
                 let ok = streams.is_empty() || {
                     let ext = v.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-                    let info = media_info(v.container.as_deref().unwrap_or(&ext), v.duration_ms, &streams);
-                    tachyon_playback::decide(&info, profile, &tachyon_playback::Selection::default()).method == tachyon_playback::Method::Direct
+                    let info = media_info(
+                        v.container.as_deref().unwrap_or(&ext),
+                        v.duration_ms,
+                        &streams,
+                    );
+                    tachyon_playback::decide(
+                        &info,
+                        profile,
+                        &tachyon_playback::Selection::default(),
+                    )
+                    .method
+                        == tachyon_playback::Method::Direct
                 };
                 direct.insert(v.file_id, ok);
             }
         }
-        let picked = tachyon_catalog::pick(versions, |v| direct.get(&v.file_id).copied().unwrap_or(true)).expect("not empty");
-        Ok(all.iter().find(|v| v.file_id == picked.file_id).expect("picked from these"))
+        let picked = tachyon_catalog::pick(versions, |v| {
+            direct.get(&v.file_id).copied().unwrap_or(true)
+        })
+        .expect("not empty");
+        Ok(all
+            .iter()
+            .find(|v| v.file_id == picked.file_id)
+            .expect("picked from these"))
     }
 
     pub(crate) async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {
@@ -1264,7 +1744,12 @@ impl Q<'_> {
         .await?)
     }
 
-    pub async fn set_watched_tree(&self, id: TitleId, profile: ProfileId, watched: bool) -> Result<(), ApiError> {
+    pub async fn set_watched_tree(
+        &self,
+        id: TitleId,
+        profile: ProfileId,
+        watched: bool,
+    ) -> Result<(), ApiError> {
         self.check_title(id).await?;
         if !self.exists(id).await? {
             return Err(ApiError::not_found("no such title"));
@@ -1284,10 +1769,10 @@ impl Q<'_> {
             format!("{TREE} DELETE FROM watch_state WHERE profile_id = $2 AND title_id IN (SELECT id FROM d)")
         };
         sqlx::query(&sql)
-        .bind(id.0)
-        .bind(profile.0)
-        .execute(self.pool)
-        .await?;
+            .bind(id.0)
+            .bind(profile.0)
+            .execute(self.pool)
+            .await?;
         Ok(())
     }
 }
@@ -1314,18 +1799,36 @@ pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
             return Some(e.0);
         }
     }
-    eps.iter().find(|e| e.2 != Some(true)).or(eps.first()).map(|e| e.0)
+    eps.iter()
+        .find(|e| e.2 != Some(true))
+        .or(eps.first())
+        .map(|e| e.0)
 }
 
 /// Describes a probed file to the decision engine.
-pub(crate) fn media_info(container: &str, duration_ms: Option<i64>, streams: &[TrackRow]) -> tachyon_playback::media::MediaInfo {
+pub(crate) fn media_info(
+    container: &str,
+    duration_ms: Option<i64>,
+    streams: &[TrackRow],
+) -> tachyon_playback::media::MediaInfo {
     use tachyon_playback::media;
-    let mut info = media::MediaInfo { container: tachyon_playback::profile::norm_container(container), duration_ms, ..Default::default() };
+    let mut info = media::MediaInfo {
+        container: tachyon_playback::profile::norm_container(container),
+        duration_ms,
+        ..Default::default()
+    };
     for s in streams {
         let codec = s.2.clone().unwrap_or_default();
         match s.1.as_str() {
             "video" if info.video.is_none() => {
-                info.video = Some(media::VideoStream { index: s.0, codec, width: s.5, height: s.6, bitrate_kbps: s.4.map(|b| b / 1000), hdr: s.9.clone() })
+                info.video = Some(media::VideoStream {
+                    index: s.0,
+                    codec,
+                    width: s.5,
+                    height: s.6,
+                    bitrate_kbps: s.4.map(|b| b / 1000),
+                    hdr: s.9.clone(),
+                })
             }
             "audio" => info.audio.push(media::AudioStream {
                 index: s.0,
@@ -1336,7 +1839,14 @@ pub(crate) fn media_info(container: &str, duration_ms: Option<i64>, streams: &[T
                 bitrate_kbps: s.4.map(|b| b / 1000),
                 default: s.7,
             }),
-            "subtitle" => info.subs.push(media::SubStream { index: s.0, codec, language: s.3.clone(), title: None, default: s.7, forced: false }),
+            "subtitle" => info.subs.push(media::SubStream {
+                index: s.0,
+                codec,
+                language: s.3.clone(),
+                title: None,
+                default: s.7,
+                forced: false,
+            }),
             _ => {}
         }
     }
@@ -1391,10 +1901,28 @@ mod tests {
     fn badges() {
         let now = Utc::now();
         let old = now - Duration::days(200);
-        assert_eq!(badge_for(Kind::Show, old, Some(now - Duration::days(2)), None, now), Some(Badge::NewEpisode));
-        assert_eq!(badge_for(Kind::Show, now - Duration::days(3), Some(now - Duration::days(3)), None, now), Some(Badge::NewSeries));
-        assert_eq!(badge_for(Kind::Show, old, Some(old), Some("Ended"), now), Some(Badge::BingeReady));
-        assert_eq!(badge_for(Kind::Show, old, Some(old), Some("Returning Series"), now), Some(Badge::Returning));
+        assert_eq!(
+            badge_for(Kind::Show, old, Some(now - Duration::days(2)), None, now),
+            Some(Badge::NewEpisode)
+        );
+        assert_eq!(
+            badge_for(
+                Kind::Show,
+                now - Duration::days(3),
+                Some(now - Duration::days(3)),
+                None,
+                now
+            ),
+            Some(Badge::NewSeries)
+        );
+        assert_eq!(
+            badge_for(Kind::Show, old, Some(old), Some("Ended"), now),
+            Some(Badge::BingeReady)
+        );
+        assert_eq!(
+            badge_for(Kind::Show, old, Some(old), Some("Returning Series"), now),
+            Some(Badge::Returning)
+        );
         assert_eq!(badge_for(Kind::Movie, now, None, None, now), None);
     }
 
@@ -1402,15 +1930,45 @@ mod tests {
     fn next_episode_rules() {
         let t = |m: i64| Some(Utc::now() - Duration::minutes(m));
         // Nothing watched: the first.
-        assert_eq!(pick_next(&[(1, None, None, None), (2, None, None, None)]), Some(1));
+        assert_eq!(
+            pick_next(&[(1, None, None, None), (2, None, None, None)]),
+            Some(1)
+        );
         // 1 and 2 watched: 3.
-        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(30)), (2, Some(0), Some(true), t(5)), (3, None, None, None)]), Some(3));
+        assert_eq!(
+            pick_next(&[
+                (1, Some(0), Some(true), t(30)),
+                (2, Some(0), Some(true), t(5)),
+                (3, None, None, None)
+            ]),
+            Some(3)
+        );
         // In progress wins over next.
-        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(30)), (2, Some(600), Some(false), t(60)), (3, None, None, None)]), Some(2));
+        assert_eq!(
+            pick_next(&[
+                (1, Some(0), Some(true), t(30)),
+                (2, Some(600), Some(false), t(60)),
+                (3, None, None, None)
+            ]),
+            Some(2)
+        );
         // Rewatched an old one: continue after the most recent.
-        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(1)), (2, Some(0), Some(true), t(100)), (3, None, None, None)]), Some(3));
+        assert_eq!(
+            pick_next(&[
+                (1, Some(0), Some(true), t(1)),
+                (2, Some(0), Some(true), t(100)),
+                (3, None, None, None)
+            ]),
+            Some(3)
+        );
         // Everything watched: start over.
-        assert_eq!(pick_next(&[(1, Some(0), Some(true), t(3)), (2, Some(0), Some(true), t(2))]), Some(1));
+        assert_eq!(
+            pick_next(&[
+                (1, Some(0), Some(true), t(3)),
+                (2, Some(0), Some(true), t(2))
+            ]),
+            Some(1)
+        );
         assert_eq!(pick_next(&[]), None);
     }
 }

@@ -28,7 +28,11 @@ struct Mock {
     script: Arc<Vec<(u16, Value)>>,
 }
 
-async fn handle(State(m): State<Mock>, headers: HeaderMap, body: axum::body::Bytes) -> (StatusCode, HeaderMap, Json<Value>) {
+async fn handle(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> (StatusCode, HeaderMap, Json<Value>) {
     let n = m.calls.fetch_add(1, Ordering::SeqCst);
     {
         let mut s = m.seen.lock().unwrap();
@@ -44,7 +48,11 @@ async fn handle(State(m): State<Mock>, headers: HeaderMap, body: axum::body::Byt
 }
 
 async fn serve(script: Vec<(u16, Value)>) -> (String, Mock) {
-    let m = Mock { seen: Default::default(), calls: Default::default(), script: Arc::new(script) };
+    let m = Mock {
+        seen: Default::default(),
+        calls: Default::default(),
+        script: Arc::new(script),
+    };
     let app = Router::new()
         .route("/v1/messages", post(handle))
         .route("/v1/chat/completions", post(handle))
@@ -60,7 +68,10 @@ async fn serve(script: Vec<(u16, Value)>) -> (String, Mock) {
 fn settings(body: Value) -> Settings {
     let mut b = body;
     b["retries"] = json!(2);
-    Settings::build(&FileConfig::default(), Some(&apply_update(None, &b).unwrap()))
+    Settings::build(
+        &FileConfig::default(),
+        Some(&apply_update(None, &b).unwrap()),
+    )
 }
 
 fn llm(s: &Settings) -> LlmClient {
@@ -72,21 +83,35 @@ fn fast(mut s: Settings) -> Settings {
     s
 }
 
-const REQ: LlmRequest<'static> = LlmRequest { system: "be brief", user: "say ok", max_tokens: 50, json: false, images: &[] };
+const REQ: LlmRequest<'static> = LlmRequest {
+    system: "be brief",
+    user: "say ok",
+    max_tokens: 50,
+    json: false,
+    images: &[],
+};
 
 #[tokio::test]
 async fn anthropic_round_trip() {
     let (base, m) = serve(vec![(200, json!({"content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 9, "output_tokens": 2}}))]).await;
-    let s = fast(settings(json!({"llm": {"provider": "anthropic-compatible", "baseUrl": base, "model": "claude-sonnet-4-5", "apiKey": "sk-ant-abc"}})));
+    let s = fast(settings(
+        json!({"llm": {"provider": "anthropic-compatible", "baseUrl": base, "model": "claude-sonnet-4-5", "apiKey": "sk-ant-abc"}}),
+    ));
     let c = llm(&s).complete(&REQ).await.unwrap();
-    assert_eq!((c.text.as_str(), c.input_tokens, c.output_tokens), ("ok", 9, 2));
+    assert_eq!(
+        (c.text.as_str(), c.input_tokens, c.output_tokens),
+        ("ok", 9, 2)
+    );
     let seen = m.seen.lock().unwrap();
     assert_eq!(seen.headers[0]["x-api-key"], "sk-ant-abc");
     assert_eq!(seen.headers[0]["anthropic-version"], "2023-06-01");
     let body: Value = serde_json::from_slice(&seen.bodies[0]).unwrap();
     assert_eq!(body["model"], "claude-sonnet-4-5");
     assert_eq!(body["system"], "be brief");
-    assert_eq!(body["messages"][0], json!({"role": "user", "content": "say ok"}));
+    assert_eq!(
+        body["messages"][0],
+        json!({"role": "user", "content": "say ok"})
+    );
     assert_eq!(body["max_tokens"], 50);
 }
 
@@ -94,8 +119,13 @@ async fn anthropic_round_trip() {
 async fn openai_round_trip_and_keyless_compatible() {
     let ok = json!({"choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 4, "completion_tokens": 1}});
     let (base, m) = serve(vec![(200, ok.clone())]).await;
-    let s = fast(settings(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "qwen2.5", "apiKey": "lm-key"}})));
-    let c = llm(&s).complete(&LlmRequest { json: true, ..REQ }).await.unwrap();
+    let s = fast(settings(
+        json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "qwen2.5", "apiKey": "lm-key"}}),
+    ));
+    let c = llm(&s)
+        .complete(&LlmRequest { json: true, ..REQ })
+        .await
+        .unwrap();
     assert_eq!((c.input_tokens, c.output_tokens), (4, 1));
     {
         let seen = m.seen.lock().unwrap();
@@ -103,20 +133,34 @@ async fn openai_round_trip_and_keyless_compatible() {
         let body: Value = serde_json::from_slice(&seen.bodies[0]).unwrap();
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["max_tokens"], 50);
-        assert!(body.get("response_format").is_none(), "compatible endpoints get no JSON mode");
+        assert!(
+            body.get("response_format").is_none(),
+            "compatible endpoints get no JSON mode"
+        );
     }
     // Ollama / LM Studio need no key, and a bare host gets /v1
     let (base, m) = serve(vec![(200, ok)]).await;
-    let s = fast(settings(json!({"llm": {"provider": "openai-compatible", "baseUrl": base, "model": "llama3"}})));
+    let s = fast(settings(
+        json!({"llm": {"provider": "openai-compatible", "baseUrl": base, "model": "llama3"}}),
+    ));
     llm(&s).complete(&REQ).await.unwrap();
-    assert!(m.seen.lock().unwrap().headers[0].get("authorization").is_none());
+    assert!(m.seen.lock().unwrap().headers[0]
+        .get("authorization")
+        .is_none());
 }
 
 #[tokio::test]
 async fn retries_429_and_server_errors_then_succeeds() {
     let ok = json!({"content": [{"type": "text", "text": "fine"}], "usage": {}});
-    let (base, m) = serve(vec![(429, json!({"error": {"message": "slow down"}})), (529, json!({"error": {"message": "overloaded"}})), (200, ok)]).await;
-    let s = fast(settings(json!({"llm": {"provider": "anthropic-compatible", "baseUrl": base, "model": "m", "apiKey": "k"}})));
+    let (base, m) = serve(vec![
+        (429, json!({"error": {"message": "slow down"}})),
+        (529, json!({"error": {"message": "overloaded"}})),
+        (200, ok),
+    ])
+    .await;
+    let s = fast(settings(
+        json!({"llm": {"provider": "anthropic-compatible", "baseUrl": base, "model": "m", "apiKey": "k"}}),
+    ));
     let c = llm(&s).complete(&REQ).await.unwrap();
     assert_eq!(c.text, "fine");
     assert_eq!(m.calls.load(Ordering::SeqCst), 3);
@@ -124,10 +168,18 @@ async fn retries_429_and_server_errors_then_succeeds() {
 
 #[tokio::test]
 async fn gives_up_after_the_retries_and_reports_the_provider_message() {
-    let (base, m) = serve(vec![(429, json!({"error": {"message": "rate limit reached"}}))]).await;
-    let s = fast(settings(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "k"}})));
+    let (base, m) = serve(vec![(
+        429,
+        json!({"error": {"message": "rate limit reached"}}),
+    )])
+    .await;
+    let s = fast(settings(
+        json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "k"}}),
+    ));
     match llm(&s).complete(&REQ).await.unwrap_err() {
-        AiError::Http { status, message } => assert_eq!((status, message.as_str()), (429, "rate limit reached")),
+        AiError::Http { status, message } => {
+            assert_eq!((status, message.as_str()), (429, "rate limit reached"))
+        }
         e => panic!("{e:?}"),
     }
     assert_eq!(m.calls.load(Ordering::SeqCst), 3, "one try and two retries");
@@ -135,22 +187,38 @@ async fn gives_up_after_the_retries_and_reports_the_provider_message() {
 
 #[tokio::test]
 async fn client_errors_are_not_retried() {
-    let (base, m) = serve(vec![(401, json!({"error": {"message": "invalid x-api-key"}}))]).await;
-    let s = fast(settings(json!({"llm": {"provider": "anthropic-compatible", "baseUrl": base, "model": "m", "apiKey": "k"}})));
-    assert!(matches!(llm(&s).complete(&REQ).await.unwrap_err(), AiError::Http { status: 401, .. }));
+    let (base, m) = serve(vec![(
+        401,
+        json!({"error": {"message": "invalid x-api-key"}}),
+    )])
+    .await;
+    let s = fast(settings(
+        json!({"llm": {"provider": "anthropic-compatible", "baseUrl": base, "model": "m", "apiKey": "k"}}),
+    ));
+    assert!(matches!(
+        llm(&s).complete(&REQ).await.unwrap_err(),
+        AiError::Http { status: 401, .. }
+    ));
     assert_eq!(m.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn unreachable_server_is_a_transport_error() {
-    let s = fast(settings(json!({"llm": {"provider": "openai-compatible", "baseUrl": "http://127.0.0.1:1/v1", "model": "m"}})));
-    assert!(matches!(llm(&s).complete(&REQ).await.unwrap_err(), AiError::Transport(_)));
+    let s = fast(settings(
+        json!({"llm": {"provider": "openai-compatible", "baseUrl": "http://127.0.0.1:1/v1", "model": "m"}}),
+    ));
+    assert!(matches!(
+        llm(&s).complete(&REQ).await.unwrap_err(),
+        AiError::Transport(_)
+    ));
 }
 
 #[tokio::test]
 async fn bad_answers_are_invalid() {
     let (base, _) = serve(vec![(200, json!({"choices": []}))]).await;
-    let s = fast(settings(json!({"llm": {"provider": "openai-compatible", "baseUrl": base, "model": "m"}})));
+    let s = fast(settings(
+        json!({"llm": {"provider": "openai-compatible", "baseUrl": base, "model": "m"}}),
+    ));
     assert!(llm(&s).complete(&REQ).await.unwrap_err().is_invalid());
 }
 
@@ -158,8 +226,14 @@ async fn bad_answers_are_invalid() {
 async fn keys_are_redacted_from_errors_and_logs() {
     // a provider that echoes the key back in its error text
     let secret = "sk-live-SUPERSECRET123";
-    let (base, _) = serve(vec![(500, json!({"error": {"message": format!("bad key {secret} for this account")}}))]).await;
-    let s = fast(settings(json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": secret}})));
+    let (base, _) = serve(vec![(
+        500,
+        json!({"error": {"message": format!("bad key {secret} for this account")}}),
+    )])
+    .await;
+    let s = fast(settings(
+        json!({"llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": secret}}),
+    ));
 
     let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
     #[derive(Clone)]
@@ -179,7 +253,10 @@ async fn keys_are_redacted_from_errors_and_logs() {
             self.clone()
         }
     }
-    let sub = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_writer(W(buf.clone())).finish();
+    let sub = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(W(buf.clone()))
+        .finish();
     let _g = tracing::subscriber::set_default(sub);
     let err = llm(&s).complete(&REQ).await.unwrap_err();
     tracing::info!("settings: {:?}", s);
@@ -195,30 +272,64 @@ async fn keys_are_redacted_from_errors_and_logs() {
 async fn speech_to_text_openai_and_whisper_cpp() {
     let answer = json!({"language": "english", "segments": [{"start": 0.5, "end": 2.0, "text": " Hi there. "}]});
     let (base, m) = serve(vec![(200, answer.clone())]).await;
-    let s = fast(settings(json!({"stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "whisper-1", "apiKey": "stt-key", "language": "en"}})));
-    let t = SttClient::new(reqwest::Client::new(), &s).unwrap().transcribe(b"RIFFdata", "c.wav", "audio/wav", None, 60.0).await.unwrap();
+    let s = fast(settings(
+        json!({"stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "whisper-1", "apiKey": "stt-key", "language": "en"}}),
+    ));
+    let t = SttClient::new(reqwest::Client::new(), &s)
+        .unwrap()
+        .transcribe(b"RIFFdata", "c.wav", "audio/wav", None, 60.0)
+        .await
+        .unwrap();
     assert_eq!(t.segments[0].text, "Hi there.");
     {
         let seen = m.seen.lock().unwrap();
         assert_eq!(seen.headers[0]["authorization"], "Bearer stt-key");
-        assert!(seen.headers[0]["content-type"].to_str().unwrap().starts_with("multipart/form-data; boundary="));
+        assert!(seen.headers[0]["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("multipart/form-data; boundary="));
         let body = String::from_utf8_lossy(&seen.bodies[0]).into_owned();
-        for needle in ["name=\"model\"\r\n\r\nwhisper-1", "name=\"response_format\"\r\n\r\nverbose_json", "name=\"language\"\r\n\r\nen", "filename=\"c.wav\"", "RIFFdata"] {
+        for needle in [
+            "name=\"model\"\r\n\r\nwhisper-1",
+            "name=\"response_format\"\r\n\r\nverbose_json",
+            "name=\"language\"\r\n\r\nen",
+            "filename=\"c.wav\"",
+            "RIFFdata",
+        ] {
             assert!(body.contains(needle), "missing {needle} in {body}");
         }
     }
     let (base, m) = serve(vec![(200, answer)]).await;
-    let s = fast(settings(json!({"stt": {"provider": "whisper-cpp", "baseUrl": base}})));
-    SttClient::new(reqwest::Client::new(), &s).unwrap().transcribe(b"x", "c.wav", "audio/wav", Some("de"), 5.0).await.unwrap();
+    let s = fast(settings(
+        json!({"stt": {"provider": "whisper-cpp", "baseUrl": base}}),
+    ));
+    SttClient::new(reqwest::Client::new(), &s)
+        .unwrap()
+        .transcribe(b"x", "c.wav", "audio/wav", Some("de"), 5.0)
+        .await
+        .unwrap();
     let body = String::from_utf8_lossy(&m.seen.lock().unwrap().bodies[0]).into_owned();
-    assert!(body.contains("name=\"language\"\r\n\r\nde") && !body.contains("name=\"model\""), "{body}");
+    assert!(
+        body.contains("name=\"language\"\r\n\r\nde") && !body.contains("name=\"model\""),
+        "{body}"
+    );
 }
 
 #[tokio::test]
 async fn speech_to_text_retries() {
-    let (base, m) = serve(vec![(503, json!({"error": "busy"})), (200, json!({"text": "hello"}))]).await;
-    let s = fast(settings(json!({"stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "apiKey": "k"}})));
-    let t = SttClient::new(reqwest::Client::new(), &s).unwrap().transcribe(b"x", "c.wav", "audio/wav", None, 9.0).await.unwrap();
+    let (base, m) = serve(vec![
+        (503, json!({"error": "busy"})),
+        (200, json!({"text": "hello"})),
+    ])
+    .await;
+    let s = fast(settings(
+        json!({"stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "apiKey": "k"}}),
+    ));
+    let t = SttClient::new(reqwest::Client::new(), &s)
+        .unwrap()
+        .transcribe(b"x", "c.wav", "audio/wav", None, 9.0)
+        .await
+        .unwrap();
     assert_eq!(t.segments[0].text, "hello");
     assert_eq!(m.calls.load(Ordering::SeqCst), 2);
 }

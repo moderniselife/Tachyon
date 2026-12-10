@@ -18,7 +18,12 @@ pub struct IndexEntry {
 
 fn resolve(base: &str, href: &str) -> Option<String> {
     let href = href.trim();
-    if href.is_empty() || href.starts_with('#') || href.starts_with('?') || href.starts_with("mailto:") || href.starts_with("javascript:") {
+    if href.is_empty()
+        || href.starts_with('#')
+        || href.starts_with('?')
+        || href.starts_with("mailto:")
+        || href.starts_with("javascript:")
+    {
         return None;
     }
     if href.starts_with("http://") || href.starts_with("https://") {
@@ -26,12 +31,26 @@ fn resolve(base: &str, href: &str) -> Option<String> {
     }
     let base = base.split(['?', '#']).next().unwrap_or(base);
     let scheme_end = base.find("://")? + 3;
-    let origin_end = base[scheme_end..].find('/').map_or(base.len(), |i| i + scheme_end);
+    let origin_end = base[scheme_end..]
+        .find('/')
+        .map_or(base.len(), |i| i + scheme_end);
     if href.starts_with('/') {
         return Some(format!("{}{href}", &base[..origin_end]));
     }
-    let dir = if base.ends_with('/') { base.to_string() } else { base[..base.rfind('/').filter(|i| *i >= origin_end).map_or(base.len(), |i| i + 1)].to_string() };
-    let dir = if dir.ends_with('/') { dir } else { format!("{dir}/") };
+    let dir = if base.ends_with('/') {
+        base.to_string()
+    } else {
+        base[..base
+            .rfind('/')
+            .filter(|i| *i >= origin_end)
+            .map_or(base.len(), |i| i + 1)]
+            .to_string()
+    };
+    let dir = if dir.ends_with('/') {
+        dir
+    } else {
+        format!("{dir}/")
+    };
     Some(format!("{dir}{href}"))
 }
 
@@ -55,23 +74,36 @@ fn unescape(s: &str) -> String {
 
 /// The files and folders an autoindex page links to, below `base` (parent and sort links dropped).
 pub fn parse_autoindex(html: &str, base: &str) -> Vec<IndexEntry> {
-    let base_dir = if base.ends_with('/') { base.to_string() } else { format!("{base}/") };
+    let base_dir = if base.ends_with('/') {
+        base.to_string()
+    } else {
+        format!("{base}/")
+    };
     let mut out: Vec<IndexEntry> = vec![];
     let lower = html.to_ascii_lowercase();
     let mut pos = 0;
     while let Some(i) = lower[pos..].find("<a ") {
         let start = pos + i;
-        let Some(end) = lower[start..].find('>') else { break };
+        let Some(end) = lower[start..].find('>') else {
+            break;
+        };
         let tag = &html[start..start + end];
         pos = start + end + 1;
         let tag_l = &lower[start..start + end];
-        let Some(h) = tag_l.find("href=") else { continue };
+        let Some(h) = tag_l.find("href=") else {
+            continue;
+        };
         let rest = &tag[h + 5..];
         let href = match rest.chars().next() {
             Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or(""),
-            _ => rest.split(|c: char| c.is_whitespace() || c == '>').next().unwrap_or(""),
+            _ => rest
+                .split(|c: char| c.is_whitespace() || c == '>')
+                .next()
+                .unwrap_or(""),
         };
-        let Some(url) = resolve(&base_dir, href) else { continue };
+        let Some(url) = resolve(&base_dir, href) else {
+            continue;
+        };
         let url = url.replace("&amp;", "&");
         if url.contains('?') || !url.starts_with(&base_dir) || url.len() == base_dir.len() {
             continue; // sort links, the parent, other hosts
@@ -122,7 +154,10 @@ pub fn pick_playlist(files: &[IndexEntry], radio: bool) -> Option<&IndexEntry> {
         }
         s
     };
-    cands.into_iter().filter(|f| score(f) > 0).max_by_key(|f| score(f))
+    cands
+        .into_iter()
+        .filter(|f| score(f) > 0)
+        .max_by_key(|f| score(f))
 }
 
 /// The guide file: `epg.xml.gz` over `epg.xml` over any other XMLTV-looking file.
@@ -137,7 +172,12 @@ pub fn pick_guide(files: &[IndexEntry]) -> Option<&IndexEntry> {
             _ => None,
         }
     };
-    files.iter().filter(|f| !f.is_dir).filter_map(|f| rank(&f.name).map(|r| (r, f))).max_by_key(|(r, _)| *r).map(|(_, f)| f)
+    files
+        .iter()
+        .filter(|f| !f.is_dir)
+        .filter_map(|f| rank(&f.name).map(|r| (r, f)))
+        .max_by_key(|(r, _)| *r)
+        .map(|(_, f)| f)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -172,18 +212,35 @@ pub struct AddResult {
 }
 
 fn looks_like_playlist_url(url: &str) -> bool {
-    let u = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    let u = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
     u.ends_with(".m3u") || u.ends_with(".m3u8")
 }
 
 impl LiveTv {
     async fn index_of(&self, url: &str) -> Result<(String, Vec<IndexEntry>)> {
-        let res = self.core.http.get(url).timeout(Duration::from_secs(15)).send().await.map_err(|e| LiveTvError::Failed(format!("fetching {url}: {e}")))?;
+        let res = self
+            .core
+            .http
+            .get(url)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| LiveTvError::Failed(format!("fetching {url}: {e}")))?;
         if !res.status().is_success() {
-            return Err(LiveTvError::Failed(format!("{url} answered {}", res.status().as_u16())));
+            return Err(LiveTvError::Failed(format!(
+                "{url} answered {}",
+                res.status().as_u16()
+            )));
         }
         let final_url = res.url().to_string();
-        let body = res.text().await.map_err(|e| LiveTvError::Failed(e.to_string()))?;
+        let body = res
+            .text()
+            .await
+            .map_err(|e| LiveTvError::Failed(e.to_string()))?;
         Ok((body.clone(), parse_autoindex(&body, &final_url)))
     }
 
@@ -191,16 +248,41 @@ impl LiveTv {
     pub async fn list_directory(&self, url: &str) -> Result<Listing> {
         let url = url.trim();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(LiveTvError::Invalid("url must start with http:// or https://".into()));
+            return Err(LiveTvError::Invalid(
+                "url must start with http:// or https://".into(),
+            ));
         }
         if looks_like_playlist_url(url) {
-            return Ok(Listing { kind: "playlist", url: url.to_string(), folders: vec![], playlist: Some(url.to_string()), radio_playlist: None, guide: None });
+            return Ok(Listing {
+                kind: "playlist",
+                url: url.to_string(),
+                folders: vec![],
+                playlist: Some(url.to_string()),
+                radio_playlist: None,
+                guide: None,
+            });
         }
         let (body, entries) = self.index_of(url).await?;
         if body.trim_start().starts_with("#EXTM3U") {
-            return Ok(Listing { kind: "playlist", url: url.to_string(), folders: vec![], playlist: Some(url.to_string()), radio_playlist: None, guide: None });
+            return Ok(Listing {
+                kind: "playlist",
+                url: url.to_string(),
+                folders: vec![],
+                playlist: Some(url.to_string()),
+                radio_playlist: None,
+                guide: None,
+            });
         }
-        let folders = entries.iter().filter(|e| e.is_dir).map(|e| Folder { name: e.name.clone(), url: e.url.clone(), playlist: None, guide: None }).collect();
+        let folders = entries
+            .iter()
+            .filter(|e| e.is_dir)
+            .map(|e| Folder {
+                name: e.name.clone(),
+                url: e.url.clone(),
+                playlist: None,
+                guide: None,
+            })
+            .collect();
         Ok(Listing {
             kind: "directory",
             url: url.to_string(),
@@ -211,13 +293,26 @@ impl LiveTv {
         })
     }
 
-    async fn add_from_folder(&self, folder_url: &str, name: &str, radio: bool) -> std::result::Result<(i64, String), String> {
+    async fn add_from_folder(
+        &self,
+        folder_url: &str,
+        name: &str,
+        radio: bool,
+    ) -> std::result::Result<(i64, String), String> {
         let (_, files) = self.index_of(folder_url).await.map_err(|e| e.to_string())?;
         let mk = |radio: bool, display: String| -> Option<TunerConfig> {
             let playlist = pick_playlist(&files, radio)?;
-            Some(TunerConfig { name: display, kind: TunerKind::M3u, url: playlist.url.clone(), xmltv_url: pick_guide(&files).map(|g| g.url.clone()), tuner_count: None, device_transcode: None })
+            Some(TunerConfig {
+                name: display,
+                kind: TunerKind::M3u,
+                url: playlist.url.clone(),
+                xmltv_url: pick_guide(&files).map(|g| g.url.clone()),
+                tuner_count: None,
+                device_transcode: None,
+            })
         };
-        let tv = mk(false, name.to_string()).ok_or_else(|| "no TV playlist (.m3u8) in this folder".to_string());
+        let tv = mk(false, name.to_string())
+            .ok_or_else(|| "no TV playlist (.m3u8) in this folder".to_string());
         let mut last = None;
         match tv {
             Ok(cfg) => last = Some(self.add_dir_tuner(cfg, folder_url).await?),
@@ -234,37 +329,78 @@ impl LiveTv {
         last.ok_or_else(|| "nothing to add".to_string())
     }
 
-    async fn add_dir_tuner(&self, cfg: TunerConfig, dir: &str) -> std::result::Result<(i64, String), String> {
+    async fn add_dir_tuner(
+        &self,
+        cfg: TunerConfig,
+        dir: &str,
+    ) -> std::result::Result<(i64, String), String> {
         let t = self.create_tuner(cfg).await.map_err(|e| e.to_string())?;
         let id = t.id;
-        self.core.store.set_tuner_source_dir(id, Some(dir)).await.map_err(|e| e.to_string())?;
+        self.core
+            .store
+            .set_tuner_source_dir(id, Some(dir))
+            .await
+            .map_err(|e| e.to_string())?;
         Ok((id, t.name))
     }
 
     /// Creates an M3U tuner per chosen folder (named after it; with `radio`, also a "<name> radio"
     /// one), or one tuner for a direct playlist link.
-    pub async fn add_from_directory(&self, url: &str, folders: &[String], radio: bool, name: Option<&str>) -> Result<Vec<AddResult>> {
+    pub async fn add_from_directory(
+        &self,
+        url: &str,
+        folders: &[String],
+        radio: bool,
+        name: Option<&str>,
+    ) -> Result<Vec<AddResult>> {
         let url = url.trim();
         let mut out = vec![];
         if folders.is_empty() {
             let listing = self.list_directory(url).await?;
             if listing.kind == "playlist" {
-                let n = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| name_from_url(url));
-                let cfg = TunerConfig { name: n.clone(), kind: TunerKind::M3u, url: url.to_string(), xmltv_url: None, tuner_count: None, device_transcode: None };
+                let n = name
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name_from_url(url));
+                let cfg = TunerConfig {
+                    name: n.clone(),
+                    kind: TunerKind::M3u,
+                    url: url.to_string(),
+                    xmltv_url: None,
+                    tuner_count: None,
+                    device_transcode: None,
+                };
                 let r = self.create_tuner(cfg).await;
-                out.push(AddResult { name: n, tuner_id: r.as_ref().ok().map(|t| t.id.to_string()), error: r.err().map(|e| e.to_string()) });
+                out.push(AddResult {
+                    name: n,
+                    tuner_id: r.as_ref().ok().map(|t| t.id.to_string()),
+                    error: r.err().map(|e| e.to_string()),
+                });
             } else {
                 // the URL is itself the folder
-                let n = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| name_from_url(url));
+                let n = name
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name_from_url(url));
                 let r = self.add_from_folder(url, &n, radio).await;
-                out.push(AddResult { name: n, tuner_id: r.as_ref().ok().map(|(i, _)| i.to_string()), error: r.err() });
+                out.push(AddResult {
+                    name: n,
+                    tuner_id: r.as_ref().ok().map(|(i, _)| i.to_string()),
+                    error: r.err(),
+                });
             }
             return Ok(out);
         }
         for f in folders {
             let n = name_from_url(f);
             let r = self.add_from_folder(f, &n, radio).await;
-            out.push(AddResult { name: n, tuner_id: r.as_ref().ok().map(|(i, _)| i.to_string()), error: r.err() });
+            out.push(AddResult {
+                name: n,
+                tuner_id: r.as_ref().ok().map(|(i, _)| i.to_string()),
+                error: r.err(),
+            });
         }
         Ok(out)
     }
@@ -272,18 +408,37 @@ impl LiveTv {
     /// Looks the tuner's source folder up again and points it at the best playlist and guide now there.
     /// Returns whether anything changed.
     pub async fn recheck_directory(&self, id: i64) -> Result<bool> {
-        let t = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
-        let dir = t.source_dir.clone().ok_or_else(|| LiveTvError::Invalid("this tuner wasn't added from a folder".into()))?;
+        let t = self
+            .core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
+        let dir = t
+            .source_dir
+            .clone()
+            .ok_or_else(|| LiveTvError::Invalid("this tuner wasn't added from a folder".into()))?;
         if t.origin == "config" {
-            return Err(LiveTvError::Conflict("this tuner is defined in the config file".into()));
+            return Err(LiveTvError::Conflict(
+                "this tuner is defined in the config file".into(),
+            ));
         }
         let (_, files) = self.index_of(&dir).await?;
         let radio = t.name.ends_with(" radio");
-        let playlist = pick_playlist(&files, radio).ok_or_else(|| LiveTvError::Failed("the folder no longer has a playlist".into()))?;
+        let playlist = pick_playlist(&files, radio)
+            .ok_or_else(|| LiveTvError::Failed("the folder no longer has a playlist".into()))?;
         let guide = pick_guide(&files).map(|g| g.url.clone());
         let changed = playlist.url != t.url || guide != t.xmltv_url;
         if changed {
-            self.update_tuner(id, crate::TunerPatch { url: Some(playlist.url.clone()), xmltv_url: Some(guide.unwrap_or_default()), ..Default::default() }).await?;
+            self.update_tuner(
+                id,
+                crate::TunerPatch {
+                    url: Some(playlist.url.clone()),
+                    xmltv_url: Some(guide.unwrap_or_default()),
+                    ..Default::default()
+                },
+            )
+            .await?;
             self.refresh_in_background(Some(id));
         }
         Ok(changed)
@@ -292,11 +447,19 @@ impl LiveTv {
 
 /// `http://i.mjh.nz/au/Sydney/` to `Sydney`; a playlist file to its name without extension.
 pub fn name_from_url(url: &str) -> String {
-    let path = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .trim_end_matches('/');
     let last = path.rsplit('/').next().unwrap_or(path);
     let last = unescape(last);
     let last = last.trim_end_matches(".m3u8").trim_end_matches(".m3u");
-    if last.is_empty() || last.contains("://") { "IPTV".into() } else { last.to_string() }
+    if last.is_empty() || last.contains("://") {
+        "IPTV".into()
+    } else {
+        last.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -327,9 +490,16 @@ mod tests {
     #[test]
     fn lists_subfolders_only() {
         let e = parse_autoindex(ROOT, "http://i.mjh.nz/au/");
-        let dirs: Vec<&str> = e.iter().filter(|e| e.is_dir).map(|e| e.name.as_str()).collect();
+        let dirs: Vec<&str> = e
+            .iter()
+            .filter(|e| e.is_dir)
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(dirs, ["Adelaide", "Brisbane", "Sydney", "all"]);
-        assert_eq!(e.iter().find(|e| e.name == "Sydney").unwrap().url, "http://i.mjh.nz/au/Sydney/");
+        assert_eq!(
+            e.iter().find(|e| e.name == "Sydney").unwrap().url,
+            "http://i.mjh.nz/au/Sydney/"
+        );
         assert!(e.iter().any(|e| e.name == "README.md" && !e.is_dir));
         assert!(!e.iter().any(|e| e.name.contains("..")));
     }
@@ -341,9 +511,17 @@ mod tests {
         assert_eq!(pick_playlist(&e, false).unwrap().name, "raw-tv.m3u8");
         assert_eq!(pick_playlist(&e, true).unwrap().name, "raw-radio.m3u8");
         assert_eq!(pick_guide(&e).unwrap().name, "epg.xml.gz");
-        let no_gz: Vec<IndexEntry> = e.iter().filter(|f| f.name != "epg.xml.gz").cloned().collect();
+        let no_gz: Vec<IndexEntry> = e
+            .iter()
+            .filter(|f| f.name != "epg.xml.gz")
+            .cloned()
+            .collect();
         assert_eq!(pick_guide(&no_gz).unwrap().name, "epg.xml");
-        let only_kodi: Vec<IndexEntry> = e.iter().filter(|f| f.name == "kodi-tv.m3u8" || f.name == "tvh-tv.m3u8").cloned().collect();
+        let only_kodi: Vec<IndexEntry> = e
+            .iter()
+            .filter(|f| f.name == "kodi-tv.m3u8" || f.name == "tvh-tv.m3u8")
+            .cloned()
+            .collect();
         assert!(pick_playlist(&only_kodi, false).is_none());
     }
 
@@ -351,13 +529,19 @@ mod tests {
     fn resolves_relative_and_absolute_links() {
         let html = r#"<a href='/au/Perth/'>Perth</a><a href="http://i.mjh.nz/au/Hobart/">h</a><a href="Dark%20Side/">d</a><a href="http://elsewhere/x/">x</a>"#;
         let e = parse_autoindex(html, "http://i.mjh.nz/au");
-        assert_eq!(e.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Perth", "Hobart", "Dark Side"]);
+        assert_eq!(
+            e.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Perth", "Hobart", "Dark Side"]
+        );
     }
 
     #[test]
     fn names_from_urls() {
         assert_eq!(name_from_url("http://i.mjh.nz/au/Sydney/"), "Sydney");
-        assert_eq!(name_from_url("https://i.mjh.nz/au/Sydney/raw-tv.m3u8?x=1"), "raw-tv");
+        assert_eq!(
+            name_from_url("https://i.mjh.nz/au/Sydney/raw-tv.m3u8?x=1"),
+            "raw-tv"
+        );
         assert_eq!(name_from_url("http://h/Dark%20Side"), "Dark Side");
     }
 }

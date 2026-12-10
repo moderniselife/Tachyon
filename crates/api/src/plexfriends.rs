@@ -29,8 +29,14 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/admin/plex/refresh", post(refresh))
         .route("/admin/plex/options", put(set_options))
         .route("/admin/plex/servers/:machine", put(set_server))
-        .route("/admin/plex/servers/:machine/libraries", post(refresh_libraries))
-        .route("/admin/plex/servers/:machine/libraries/:key", put(set_library))
+        .route(
+            "/admin/plex/servers/:machine/libraries",
+            post(refresh_libraries),
+        )
+        .route(
+            "/admin/plex/servers/:machine/libraries/:key",
+            put(set_library),
+        )
         .route("/admin/plex/servers/:machine/import", post(start_import))
         .route("/plex-remote/hls/:session/:file", get(hls_file))
 }
@@ -38,13 +44,17 @@ pub(crate) fn router() -> Router<ApiState> {
 /// Path ids come from the client: no NUL or control characters (the database refuses them).
 fn clean(parts: &[&str]) -> Result<(), ApiError> {
     if parts.iter().any(|p| p.chars().any(char::is_control)) {
-        return Err(ApiError::bad_request("the id can't contain control characters"));
+        return Err(ApiError::bad_request(
+            "the id can't contain control characters",
+        ));
     }
     Ok(())
 }
 
 fn svc(st: &ApiState) -> Result<Arc<PlexFriends>, ApiError> {
-    st.friends.clone().ok_or_else(|| ApiError::not_found("streaming from friends' Plex servers is not set up on this server"))
+    st.friends.clone().ok_or_else(|| {
+        ApiError::not_found("streaming from friends' Plex servers is not set up on this server")
+    })
 }
 
 pub(crate) fn friend_err(e: FriendError) -> ApiError {
@@ -101,7 +111,11 @@ struct TokenIn {
 }
 
 /// `PUT /admin/plex/token`: link with a token the admin already has.
-async fn link_token(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<TokenIn>) -> Result<Json<Value>, ApiError> {
+async fn link_token(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<TokenIn>,
+) -> Result<Json<Value>, ApiError> {
     let f = svc(&st)?;
     let username = f.link_token(&b.token).await.map_err(|e| match e {
         FriendError::Plex(_) => ApiError::bad_request("plex.tv did not accept that token"),
@@ -114,11 +128,17 @@ async fn link_token(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<T
 async fn start_pin(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
     let f = svc(&st)?;
     let (pin, url) = f.start_pin().await.map_err(friend_err)?;
-    Ok(Json(json!({ "id": pin.id, "code": pin.code, "authUrl": url, "expiresInSeconds": 1800 })))
+    Ok(Json(
+        json!({ "id": pin.id, "code": pin.code, "authUrl": url, "expiresInSeconds": 1800 }),
+    ))
 }
 
 /// `GET /admin/plex/pin/{id}`: `pending`, `linked` (with the user name) or `expired`.
-async fn poll_pin(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+async fn poll_pin(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
     let f = svc(&st)?;
     Ok(Json(match f.poll_pin(id).await.map_err(friend_err)? {
         PinState::Pending => json!({ "state": "pending" }),
@@ -146,7 +166,11 @@ struct OptionsIn {
     transcode: Option<Transcode>,
 }
 
-async fn set_options(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<OptionsIn>) -> Result<Json<Value>, ApiError> {
+async fn set_options(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<OptionsIn>,
+) -> Result<Json<Value>, ApiError> {
     let f = svc(&st)?;
     let mut o = f.options().await.map_err(friend_err)?;
     if let Some(v) = b.friend_titles {
@@ -161,8 +185,12 @@ async fn set_options(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<
     if let Some(v) = b.transcode {
         o.transcode = v;
     }
-    tachyon_plexfriends::settings::save_options(&st.catalog.pool().clone(), &o).await.map_err(|e| ApiError::internal(&e.to_string()))?;
-    Ok(Json(json!({ "friendTitles": o.friend_titles, "maxStreams": o.max_streams, "transcode": o.transcode })))
+    tachyon_plexfriends::settings::save_options(&st.catalog.pool().clone(), &o)
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))?;
+    Ok(Json(
+        json!({ "friendTitles": o.friend_titles, "maxStreams": o.max_streams, "transcode": o.transcode }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -170,26 +198,55 @@ struct EnabledIn {
     enabled: bool,
 }
 
-async fn set_server(State(st): State<ApiState>, _a: AdminAuthed, Path(machine): Path<String>, Json(b): Json<EnabledIn>) -> Result<Json<Value>, ApiError> {
+async fn set_server(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(machine): Path<String>,
+    Json(b): Json<EnabledIn>,
+) -> Result<Json<Value>, ApiError> {
     clean(&[&machine])?;
-    let s = svc(&st)?.set_enabled(&machine, b.enabled).await.map_err(friend_err)?;
-    Ok(Json(json!({ "machineId": s.machine_id, "enabled": s.enabled, "online": s.online, "error": s.error })))
+    let s = svc(&st)?
+        .set_enabled(&machine, b.enabled)
+        .await
+        .map_err(friend_err)?;
+    Ok(Json(
+        json!({ "machineId": s.machine_id, "enabled": s.enabled, "online": s.online, "error": s.error }),
+    ))
 }
 
-async fn refresh_libraries(State(st): State<ApiState>, _a: AdminAuthed, Path(machine): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn refresh_libraries(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(machine): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     clean(&[&machine])?;
-    let n = svc(&st)?.sync_libraries(&machine).await.map_err(friend_err)?;
+    let n = svc(&st)?
+        .sync_libraries(&machine)
+        .await
+        .map_err(friend_err)?;
     Ok(Json(json!({ "libraries": n })))
 }
 
-async fn set_library(State(st): State<ApiState>, _a: AdminAuthed, Path((machine, key)): Path<(String, String)>, Json(b): Json<EnabledIn>) -> Result<StatusCode, ApiError> {
+async fn set_library(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path((machine, key)): Path<(String, String)>,
+    Json(b): Json<EnabledIn>,
+) -> Result<StatusCode, ApiError> {
     clean(&[&machine, &key])?;
-    svc(&st)?.set_library_enabled(&machine, &key, b.enabled).await.map_err(friend_err)?;
+    svc(&st)?
+        .set_library_enabled(&machine, &key, b.enabled)
+        .await
+        .map_err(friend_err)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /admin/plex/servers/{id}/import`: imports the picked libraries in the background.
-async fn start_import(State(st): State<ApiState>, _a: AdminAuthed, Path(machine): Path<String>) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn start_import(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(machine): Path<String>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     clean(&[&machine])?;
     let f = svc(&st)?;
     let s = f.server(&machine).await.map_err(friend_err)?;
@@ -197,7 +254,9 @@ async fn start_import(State(st): State<ApiState>, _a: AdminAuthed, Path(machine)
         return Err(friend_err(FriendError::NotEnabled(s.name)));
     }
     if f.importing(&machine) {
-        return Err(ApiError::conflict("an import from this server is already running"));
+        return Err(ApiError::conflict(
+            "an import from this server is already running",
+        ));
     }
     tokio::spawn(async move {
         match f.import_server(&machine).await {
@@ -208,19 +267,42 @@ async fn start_import(State(st): State<ApiState>, _a: AdminAuthed, Path(machine)
     Ok((StatusCode::ACCEPTED, Json(json!({ "started": true }))))
 }
 
-async fn hls_file(State(st): State<ApiState>, Path((session, file)): Path<(String, String)>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn hls_file(
+    State(st): State<ApiState>,
+    Path((session, file)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let f = svc(&st)?;
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    match f.hls_file(&session, &file, range).await.map_err(friend_err)? {
-        HlsReply::Playlist(body) => Ok(([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], body).into_response()),
+    match f
+        .hls_file(&session, &file, range)
+        .await
+        .map_err(friend_err)?
+    {
+        HlsReply::Playlist(body) => Ok((
+            [
+                (header::CONTENT_TYPE, "application/vnd.apple.mpegurl"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            body,
+        )
+            .into_response()),
         HlsReply::Passthrough(res) => {
-            let mut out = Response::builder().status(StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::OK));
-            for name in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES] {
+            let mut out = Response::builder()
+                .status(StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::OK));
+            for name in [
+                header::CONTENT_TYPE,
+                header::CONTENT_LENGTH,
+                header::CONTENT_RANGE,
+                header::ACCEPT_RANGES,
+            ] {
                 if let Some(v) = res.headers().get(&name) {
                     out = out.header(&name, v);
                 }
             }
-            out.header(header::CACHE_CONTROL, "private, max-age=3600").body(Body::from_stream(res.bytes_stream())).map_err(|e| ApiError::internal(&e.to_string()))
+            out.header(header::CACHE_CONTROL, "private, max-age=3600")
+                .body(Body::from_stream(res.bytes_stream()))
+                .map_err(|e| ApiError::internal(&e.to_string()))
         }
     }
 }

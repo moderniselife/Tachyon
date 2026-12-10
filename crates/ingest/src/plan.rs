@@ -49,22 +49,42 @@ pub fn plan(r: &Release) -> Plan {
         return Plan::Unmatched;
     }
     let year = r.year.map(i32::from);
-    let top = TopRef { name: r.title.trim().to_string(), key, year };
+    let top = TopRef {
+        name: r.title.trim().to_string(),
+        key,
+        year,
+    };
 
-    let is_episode =
-        !r.episodes.is_empty() || r.absolute_episode.is_some() || r.air_date.is_some() || r.kind == Kind::Episode;
+    let is_episode = !r.episodes.is_empty()
+        || r.absolute_episode.is_some()
+        || r.air_date.is_some()
+        || r.kind == Kind::Episode;
     if is_episode {
         let default_season = if r.special { 0 } else { 1 };
         let (season, number, absolute) = if let Some(&n) = r.episodes.first() {
-            (r.season.map_or(default_season, |s| s as i32), n as i32, r.absolute_episode.map(|a| a as i32))
+            (
+                r.season.map_or(default_season, |s| s as i32),
+                n as i32,
+                r.absolute_episode.map(|a| a as i32),
+            )
         } else if let Some(a) = r.absolute_episode {
-            (r.season.map_or(default_season, |s| s as i32), a as i32, Some(a as i32))
+            (
+                r.season.map_or(default_season, |s| s as i32),
+                a as i32,
+                Some(a as i32),
+            )
         } else if let Some((y, m, d)) = r.air_date {
-            (r.season.map_or(i32::from(y), |s| s as i32), i32::from(m) * 100 + i32::from(d), None)
+            (
+                r.season.map_or(i32::from(y), |s| s as i32),
+                i32::from(m) * 100 + i32::from(d),
+                None,
+            )
         } else {
             return Plan::Unmatched;
         };
-        let air_date = r.air_date.and_then(|(y, m, d)| NaiveDate::from_ymd_opt(i32::from(y), u32::from(m), u32::from(d)));
+        let air_date = r.air_date.and_then(|(y, m, d)| {
+            NaiveDate::from_ymd_opt(i32::from(y), u32::from(m), u32::from(d))
+        });
         return Plan::Episode(EpisodeRef {
             show: top,
             season,
@@ -88,8 +108,30 @@ pub fn plan(r: &Release) -> Plan {
 /// Names release tools and scene groups give to stray files, never titles of their own.
 pub fn is_junk_title(key: &str) -> bool {
     const JUNK: &[&str] = &[
-        "info", "unpack", "unpacked", "sample", "proof", "trailer", "teaser", "extras", "extra", "featurette", "bonus", "rarbg",
-        "eztv", "nfo", "readme", "temp", "tmp", "video", "movie", "file", "test", "intro", "outro", "credits",
+        "info",
+        "unpack",
+        "unpacked",
+        "sample",
+        "proof",
+        "trailer",
+        "teaser",
+        "extras",
+        "extra",
+        "featurette",
+        "bonus",
+        "rarbg",
+        "eztv",
+        "nfo",
+        "readme",
+        "temp",
+        "tmp",
+        "video",
+        "movie",
+        "file",
+        "test",
+        "intro",
+        "outro",
+        "credits",
     ];
     let k = key.trim().trim_matches(|c: char| !c.is_alphanumeric());
     JUNK.contains(&k)
@@ -109,16 +151,29 @@ mod tests {
 
     #[test]
     fn stray_helper_files_are_not_titles() {
-        for p in ["tvs/The News Puppets/info.mkv", "tvs/I'm a Celebrity... Unpacked/_unpack.mkv", "tvs/The News Puppets/info[EZTVx.to].mkv"] {
-            assert!(matches!(plan(&parse(p)), Plan::Unmatched | Plan::Extra), "{p}: {:?}", plan(&parse(p)));
+        for p in [
+            "tvs/The News Puppets/info.mkv",
+            "tvs/I'm a Celebrity... Unpacked/_unpack.mkv",
+            "tvs/The News Puppets/info[EZTVx.to].mkv",
+        ] {
+            assert!(
+                matches!(plan(&parse(p)), Plan::Unmatched | Plan::Extra),
+                "{p}: {:?}",
+                plan(&parse(p))
+            );
         }
         // a real film with such a word and a year still counts
-        assert!(matches!(plan(&parse("Movies/Proof (2005)/Proof.2005.1080p.mkv")), Plan::Movie(_)));
+        assert!(matches!(
+            plan(&parse("Movies/Proof (2005)/Proof.2005.1080p.mkv")),
+            Plan::Movie(_)
+        ));
     }
 
     #[test]
     fn movie_by_title_and_year() {
-        match plan(&parse("Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv")) {
+        match plan(&parse(
+            "Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv",
+        )) {
             Plan::Movie(t) => {
                 assert_eq!(t.key, "matrix");
                 assert_eq!(t.year, Some(1999));
@@ -130,7 +185,10 @@ mod tests {
     #[test]
     fn show_season_episode() {
         let e = ep("Shows/Breaking Bad/Season 02/Breaking.Bad.S02E05.720p.BluRay.x264-GRP.mkv");
-        assert_eq!((e.show.key.as_str(), e.season, e.number), ("breaking bad", 2, 5));
+        assert_eq!(
+            (e.show.key.as_str(), e.season, e.number),
+            ("breaking bad", 2, 5)
+        );
     }
 
     #[test]
@@ -148,7 +206,10 @@ mod tests {
 
     #[test]
     fn extras_and_junk() {
-        assert_eq!(plan(&parse("Movies/Foo (2020)/Featurettes/making-of-sample.mkv")), Plan::Extra);
+        assert_eq!(
+            plan(&parse("Movies/Foo (2020)/Featurettes/making-of-sample.mkv")),
+            Plan::Extra
+        );
         assert_eq!(plan(&Release::default()), Plan::Unmatched);
     }
 }

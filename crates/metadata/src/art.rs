@@ -65,7 +65,11 @@ impl std::fmt::Debug for ArtStore {
 
 /// Snap a requested width up to one of [`WIDTHS`] (the largest for anything bigger).
 pub fn snap_width(w: u32) -> u32 {
-    WIDTHS.iter().copied().find(|&s| s >= w).unwrap_or(WIDTHS[WIDTHS.len() - 1])
+    WIDTHS
+        .iter()
+        .copied()
+        .find(|&s| s >= w)
+        .unwrap_or(WIDTHS[WIDTHS.len() - 1])
 }
 
 /// The API URL a stored key is served from.
@@ -79,7 +83,10 @@ pub fn key_from_url(url: &str) -> Option<&str> {
 }
 
 pub fn valid_key(key: &str) -> bool {
-    key.len() == KEY_LEN && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    key.len() == KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn key_of(bytes: &[u8]) -> String {
@@ -104,7 +111,11 @@ impl ArtStore {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| ArtError::Download(e.to_string()))?;
-        Ok(Self { dir: Arc::new(dir), http, resize_slots: Arc::new(Semaphore::new(2)) })
+        Ok(Self {
+            dir: Arc::new(dir),
+            http,
+            resize_slots: Arc::new(Semaphore::new(2)),
+        })
     }
 
     pub fn dir(&self) -> &Path {
@@ -116,7 +127,11 @@ impl ArtStore {
     }
 
     fn variant_path(&self, key: &str, w: u32, ext: &str) -> PathBuf {
-        self.dir.join("var").join(w.to_string()).join(&key[..2]).join(format!("{key}.{ext}"))
+        self.dir
+            .join("var")
+            .join(w.to_string())
+            .join(&key[..2])
+            .join(format!("{key}.{ext}"))
     }
 
     fn url_index_path(&self, cache_id: &str) -> PathBuf {
@@ -143,7 +158,12 @@ impl ArtStore {
     }
 
     /// Download `url` once. `cache_id` identifies the source independent of tokens in the URL.
-    pub async fn fetch(&self, cache_id: &str, url: &str, headers: &[(&str, &str)]) -> Result<String> {
+    pub async fn fetch(
+        &self,
+        cache_id: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<String> {
         let idx = self.url_index_path(cache_id);
         if let Ok(k) = tokio::fs::read_to_string(&idx).await {
             if self.has(k.trim()) {
@@ -154,11 +174,21 @@ impl ArtStore {
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
-        let res = req.send().await.map_err(|e| ArtError::Download(e.to_string()))?;
+        let res = req
+            .send()
+            .await
+            .map_err(|e| ArtError::Download(e.to_string()))?;
         if !res.status().is_success() {
-            return Err(ArtError::Download(format!("{} for {}", res.status(), strip_query(url))));
+            return Err(ArtError::Download(format!(
+                "{} for {}",
+                res.status(),
+                strip_query(url)
+            )));
         }
-        let bytes = res.bytes().await.map_err(|e| ArtError::Download(e.to_string()))?;
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| ArtError::Download(e.to_string()))?;
         let key = self.put(&bytes).await?;
         write_atomic(&idx, key.as_bytes()).await?;
         Ok(key)
@@ -169,9 +199,15 @@ impl ArtStore {
         if !valid_key(key) {
             return Err(ArtError::NotFound);
         }
-        let bytes = tokio::fs::read(self.orig_path(key)).await.map_err(|_| ArtError::NotFound)?;
+        let bytes = tokio::fs::read(self.orig_path(key))
+            .await
+            .map_err(|_| ArtError::NotFound)?;
         let fmt = image::guess_format(&bytes).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
-        Ok(Variant { etag: format!("\"{key}\""), content_type: content_type(fmt), bytes })
+        Ok(Variant {
+            etag: format!("\"{key}\""),
+            content_type: content_type(fmt),
+            bytes,
+        })
     }
 
     /// The image at (at most) the snapped width. No width, or an original already narrower than
@@ -187,7 +223,11 @@ impl ArtStore {
         let w = snap_width(want);
         for (ext, ct) in [("jpg", "image/jpeg"), ("png", "image/png")] {
             if let Ok(bytes) = tokio::fs::read(self.variant_path(key, w, ext)).await {
-                return Ok(Variant { bytes, content_type: ct, etag: format!("\"{key}-{w}\"") });
+                return Ok(Variant {
+                    bytes,
+                    content_type: ct,
+                    etag: format!("\"{key}-{w}\""),
+                });
             }
         }
         let orig = self.original(key).await?;
@@ -204,45 +244,76 @@ impl ArtStore {
             });
         };
         write_atomic(&self.variant_path(key, w, ext), &out).await?;
-        Ok(Variant { bytes: out, content_type: ct, etag: format!("\"{key}-{w}\"") })
+        Ok(Variant {
+            bytes: out,
+            content_type: ct,
+            etag: format!("\"{key}-{w}\""),
+        })
     }
 
     fn photo_path(&self, hash: &str, w: u32) -> PathBuf {
-        self.dir.join("photos").join(w.to_string()).join(&hash[..2]).join(format!("{hash}.jpg"))
+        self.dir
+            .join("photos")
+            .join(w.to_string())
+            .join(&hash[..2])
+            .join(format!("{hash}.jpg"))
     }
 
     /// A resized, upright JPEG of a photo that lives on a source (not in the store). `id` names
     /// the exact file version (`<file id>-<size>-<mtime>`), so a changed file gets new variants.
     /// `load` reads the original; it only runs on a cache miss, after a resize slot is free.
     /// The EXIF `orientation` (1..=8) is applied, so the result needs no rotation by the client.
-    pub async fn photo_variant<F>(&self, id: &str, width: u32, orientation: u8, load: F) -> Result<Variant>
+    pub async fn photo_variant<F>(
+        &self,
+        id: &str,
+        width: u32,
+        orientation: u8,
+        load: F,
+    ) -> Result<Variant>
     where
         F: std::future::Future<Output = Result<Vec<u8>>>,
     {
-        let w = PHOTO_WIDTHS.iter().copied().find(|&s| s >= width).unwrap_or(PHOTO_WIDTHS[PHOTO_WIDTHS.len() - 1]);
+        let w = PHOTO_WIDTHS
+            .iter()
+            .copied()
+            .find(|&s| s >= width)
+            .unwrap_or(PHOTO_WIDTHS[PHOTO_WIDTHS.len() - 1]);
         let hash = hex::encode(&Sha256::digest(id.as_bytes())[..KEY_LEN / 2]);
         let path = self.photo_path(&hash, w);
         let etag = format!("\"p{hash}-{w}\"");
         if let Ok(bytes) = tokio::fs::read(&path).await {
-            return Ok(Variant { bytes, content_type: "image/jpeg", etag });
+            return Ok(Variant {
+                bytes,
+                content_type: "image/jpeg",
+                etag,
+            });
         }
         let _slot = self.resize_slots.acquire().await.expect("semaphore open");
         if let Ok(bytes) = tokio::fs::read(&path).await {
-            return Ok(Variant { bytes, content_type: "image/jpeg", etag });
+            return Ok(Variant {
+                bytes,
+                content_type: "image/jpeg",
+                etag,
+            });
         }
         let original = load.await?;
         let out = tokio::task::spawn_blocking(move || render_photo(&original, w, orientation))
             .await
             .map_err(|e| ArtError::NotAnImage(e.to_string()))??;
         write_atomic(&path, &out).await?;
-        Ok(Variant { bytes: out, content_type: "image/jpeg", etag })
+        Ok(Variant {
+            bytes: out,
+            content_type: "image/jpeg",
+            etag,
+        })
     }
 
     /// Dominant colours of a stored image, as `(bg, ink)` hex.
     pub async fn palette(&self, key: &str) -> Result<(String, String)> {
         let orig = self.original(key).await?;
         tokio::task::spawn_blocking(move || {
-            let img = image::load_from_memory(&orig.bytes).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
+            let img = image::load_from_memory(&orig.bytes)
+                .map_err(|e| ArtError::NotAnImage(e.to_string()))?;
             Ok(palette::from_image(&img))
         })
         .await
@@ -261,7 +332,9 @@ fn render(bytes: &[u8], w: u32) -> Result<Option<(Vec<u8>, &'static str, &'stati
     if img.width() <= w {
         return Ok(None);
     }
-    let h = ((img.height() as f64) * (w as f64) / (img.width() as f64)).round().max(1.0) as u32;
+    let h = ((img.height() as f64) * (w as f64) / (img.width() as f64))
+        .round()
+        .max(1.0) as u32;
     let small = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
     let mut out = Vec::new();
     if small.color().has_alpha() {
@@ -280,17 +353,22 @@ fn render(bytes: &[u8], w: u32) -> Result<Option<(Vec<u8>, &'static str, &'stati
 
 /// Decode, rotate upright, shrink to at most `w` wide (never up) and encode as JPEG q82.
 fn render_photo(bytes: &[u8], w: u32, orientation: u8) -> Result<Vec<u8>> {
-    let mut img = image::load_from_memory(bytes).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
+    let mut img =
+        image::load_from_memory(bytes).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
     if let Some(o) = image::metadata::Orientation::from_exif(orientation) {
         img.apply_orientation(o);
     }
     if img.width() > w {
-        let h = ((img.height() as f64) * (w as f64) / (img.width() as f64)).round().max(1.0) as u32;
+        let h = ((img.height() as f64) * (w as f64) / (img.width() as f64))
+            .round()
+            .max(1.0) as u32;
         img = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
     }
     let rgb = img.to_rgb8();
     let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).encode_image(&rgb).map_err(|e| ArtError::NotAnImage(e.to_string()))?;
+    JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
+        .encode_image(&rgb)
+        .map_err(|e| ArtError::NotAnImage(e.to_string()))?;
     Ok(out)
 }
 
@@ -320,7 +398,9 @@ mod tests {
             *p = Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 90]);
         }
         let mut out = Vec::new();
-        DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).unwrap();
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .unwrap();
         out
     }
 
@@ -352,11 +432,17 @@ mod tests {
         let a = store.put(&png).await.unwrap();
         assert_eq!(a, store.put(&png).await.unwrap());
         assert!(store.has(&a));
-        assert!(matches!(store.put(b"<html>nope</html>").await, Err(ArtError::NotAnImage(_))));
+        assert!(matches!(
+            store.put(b"<html>nope</html>").await,
+            Err(ArtError::NotAnImage(_))
+        ));
         let v = store.variant(&a, None).await.unwrap();
         assert_eq!(v.content_type, "image/png");
         assert_eq!(v.bytes, png);
-        assert!(matches!(store.variant("zz", None).await, Err(ArtError::NotFound)));
+        assert!(matches!(
+            store.variant("zz", None).await,
+            Err(ArtError::NotFound)
+        ));
     }
 
     #[tokio::test]
@@ -368,7 +454,10 @@ mod tests {
         assert_eq!(v.content_type, "image/jpeg");
         let img = image::load_from_memory(&v.bytes).unwrap();
         assert_eq!((img.width(), img.height()), (320, 480));
-        assert!(store.variant_path(&key, 320, "jpg").is_file(), "cached on disk");
+        assert!(
+            store.variant_path(&key, 320, "jpg").is_file(),
+            "cached on disk"
+        );
         let again = store.variant(&key, Some(250)).await.unwrap();
         assert_eq!(again.bytes, v.bytes, "same snapped width, same bytes");
         assert_eq!(again.etag, v.etag);
@@ -394,7 +483,9 @@ mod tests {
         let mut img = image::RgbaImage::from_pixel(900, 300, image::Rgba([255, 0, 0, 128]));
         img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
         let mut png = Vec::new();
-        DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
         let key = store.put(&png).await.unwrap();
         let v = store.variant(&key, Some(480)).await.unwrap();
         assert_eq!(v.content_type, "image/png");
@@ -406,7 +497,10 @@ mod tests {
         let store = ArtStore::new(dir.path()).unwrap();
         let key = store.put(&test_png(100, 150)).await.unwrap();
         let (bg, ink) = store.palette(&key).await.unwrap();
-        let c = palette::contrast(palette::parse_hex(&bg).unwrap(), palette::parse_hex(&ink).unwrap());
+        let c = palette::contrast(
+            palette::parse_hex(&bg).unwrap(),
+            palette::parse_hex(&ink).unwrap(),
+        );
         assert!(c >= 4.5);
     }
 }

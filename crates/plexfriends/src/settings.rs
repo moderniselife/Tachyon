@@ -54,12 +54,21 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { client_id: String::new(), friend_titles: FriendTitles::Separate, max_streams: 2, transcode: Transcode::Auto, full_rescan_hours: 24 }
+        Self {
+            client_id: String::new(),
+            friend_titles: FriendTitles::Separate,
+            max_streams: 2,
+            transcode: Transcode::Auto,
+            full_rescan_hours: 24,
+        }
     }
 }
 
 pub async fn get_value(pool: &PgPool, key: &str) -> sqlx::Result<Option<Value>> {
-    sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(key).fetch_optional(pool).await
+    sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
 }
 
 pub async fn set_value(pool: &PgPool, key: &str, v: &Value) -> sqlx::Result<()> {
@@ -68,16 +77,27 @@ pub async fn set_value(pool: &PgPool, key: &str, v: &Value) -> sqlx::Result<()> 
 }
 
 pub async fn account(pool: &PgPool) -> sqlx::Result<Option<Account>> {
-    Ok(get_value(pool, ACCOUNT_KEY).await?.and_then(|v| serde_json::from_value::<Account>(v).ok()).filter(|a| !a.token.is_empty()))
+    Ok(get_value(pool, ACCOUNT_KEY)
+        .await?
+        .and_then(|v| serde_json::from_value::<Account>(v).ok())
+        .filter(|a| !a.token.is_empty()))
 }
 
 pub async fn options(pool: &PgPool) -> sqlx::Result<Options> {
-    let mut o: Options = get_value(pool, OPTIONS_KEY).await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let mut o: Options = get_value(pool, OPTIONS_KEY)
+        .await?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
     o.max_streams = o.max_streams.clamp(1, 20);
     o.full_rescan_hours = o.full_rescan_hours.max(24);
     Ok(o)
 }
 
 pub async fn save_options(pool: &PgPool, o: &Options) -> sqlx::Result<()> {
-    set_value(pool, OPTIONS_KEY, &serde_json::to_value(o).expect("options serialize")).await
+    set_value(
+        pool,
+        OPTIONS_KEY,
+        &serde_json::to_value(o).expect("options serialize"),
+    )
+    .await
 }

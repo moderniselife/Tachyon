@@ -102,7 +102,9 @@ fn info_and_tracks(top: &[(u32, u64, u64)], bytes: &[u8]) -> (Option<u64>, Vec<T
         if !matches!(id, INFO | TRACKS) {
             continue;
         }
-        let Some(body) = body_of(off, total) else { continue };
+        let Some(body) = body_of(off, total) else {
+            continue;
+        };
         match id {
             INFO => {
                 let mut scale = 1_000_000u64;
@@ -133,11 +135,18 @@ fn info_and_tracks(top: &[(u32, u64, u64)], bytes: &[u8]) -> (Option<u64>, Vec<T
                                     _ => "other",
                                 }
                             }
-                            CODEC_ID => codec = String::from_utf8_lossy(tb).trim_end_matches('\0').to_string(),
+                            CODEC_ID => {
+                                codec = String::from_utf8_lossy(tb)
+                                    .trim_end_matches('\0')
+                                    .to_string()
+                            }
                             _ => {}
                         }
                     }
-                    tracks.push(Track { kind: kind.into(), codec });
+                    tracks.push(Track {
+                        kind: kind.into(),
+                        codec,
+                    });
                 }
             }
             _ => {}
@@ -170,7 +179,9 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
             break;
         }
         let hdr = rd.read(pos, 12).await?;
-        let Some((id, hl, body)) = header(&hdr) else { break };
+        let Some((id, hl, body)) = header(&hdr) else {
+            break;
+        };
         if id == CLUSTER {
             media_start = Some(pos);
             break;
@@ -188,10 +199,15 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
     // fetch header + start chunk as one request
     let (early_duration, _) = info_and_tracks(&top, &rd.head);
     let header_len = header_end.min(MAX_ELEMENT);
-    let chunk_len = if header_len == header_end { chunk.bytes(size - header_end, early_duration) } else { 0 };
+    let chunk_len = if header_len == header_end {
+        chunk.bytes(size - header_end, early_duration)
+    } else {
+        0
+    };
     let all = rd.read(0, (header_len + chunk_len) as usize).await?;
     let header_bytes = all.slice(0..(header_len as usize).min(all.len()));
-    let start_chunk = (chunk_len > 0 && all.len() as u64 > header_len).then(|| all.slice(header_len as usize..));
+    let start_chunk =
+        (chunk_len > 0 && all.len() as u64 > header_len).then(|| all.slice(header_len as usize..));
     let mut ranges: Vec<(u64, Bytes)> = vec![(0, header_bytes.clone())];
 
     let (duration_ms, tracks) = info_and_tracks(&top, &header_bytes);
@@ -201,7 +217,10 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
             continue;
         }
         if let Some((_, hl, _)) = header(&header_bytes[off as usize..]) {
-            seek_targets.extend(seek_entries(&header_bytes[(off as usize + hl)..(off + total) as usize], seg_data));
+            seek_targets.extend(seek_entries(
+                &header_bytes[(off as usize + hl)..(off + total) as usize],
+                seg_data,
+            ));
         }
     }
 
@@ -223,7 +242,9 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
         let mut more = vec![];
         for ((id, at), data) in todo.into_iter().zip(got) {
             done.push(at);
-            let Some((found, hl, body)) = header(&data) else { continue };
+            let Some((found, hl, body)) = header(&data) else {
+                continue;
+            };
             if found != id || body == UNKNOWN {
                 continue;
             }
@@ -231,7 +252,9 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
             let data = if total as usize <= data.len() {
                 data.slice(..total as usize)
             } else {
-                let rest = rd.read(at + data.len() as u64, total as usize - data.len()).await?;
+                let rest = rd
+                    .read(at + data.len() as u64, total as usize - data.len())
+                    .await?;
                 Bytes::from([&data[..], &rest[..]].concat())
             };
             if id == SEEKHEAD && data.len() as u64 == hl as u64 + body {
@@ -262,7 +285,11 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
         Some(c) => Some(c),
         None if header_len < header_end => {
             let n = chunk.bytes(size - header_end, duration_ms);
-            if n > 0 { Some(rd.read(header_end, n as usize).await?) } else { None }
+            if n > 0 {
+                Some(rd.read(header_end, n as usize).await?)
+            } else {
+                None
+            }
         }
         None => None,
     };
@@ -296,7 +323,9 @@ pub fn keyframe_times(ranges: &[(u64, Bytes)]) -> Option<Vec<f64>> {
     let mut scale = 1_000_000u64;
     let mut video_track: Option<u64> = None;
     while pos < head.len() {
-        let Some((id, hl, size)) = header(&head[pos..]) else { break };
+        let Some((id, hl, size)) = header(&head[pos..]) else {
+            break;
+        };
         if id == CLUSTER || size == UNKNOWN {
             break;
         }
@@ -336,7 +365,9 @@ pub fn keyframe_times(ranges: &[(u64, Bytes)]) -> Option<Vec<f64>> {
         pos = end;
     }
     let video_track = video_track?;
-    let (_, cues) = ranges.iter().find(|(_, b)| matches!(header(b), Some((CUES, _, s)) if s != UNKNOWN))?;
+    let (_, cues) = ranges
+        .iter()
+        .find(|(_, b)| matches!(header(b), Some((CUES, _, s)) if s != UNKNOWN))?;
     let (_, chl, _) = header(cues)?;
     let mut times: Vec<f64> = vec![];
     for (cid, point) in children(&cues[chl..]) {
@@ -348,7 +379,11 @@ pub fn keyframe_times(ranges: &[(u64, Bytes)]) -> Option<Vec<f64>> {
         for (pid, pb) in children(point) {
             match pid {
                 0xB3 => time = Some(uint(pb)),
-                0xB7 => on_video |= children(pb).iter().any(|(t, b)| *t == 0xF7 && uint(b) == video_track),
+                0xB7 => {
+                    on_video |= children(pb)
+                        .iter()
+                        .any(|(t, b)| *t == 0xF7 && uint(b) == video_track)
+                }
                 _ => {}
             }
         }
@@ -412,19 +447,44 @@ pub(crate) mod tests {
 
     /// A small Matroska file: header, one cluster of `media` bytes, Cues at the end.
     pub fn sample(media: usize) -> (Vec<u8>, u64, u64) {
-        let info = el(INFO, &[el(TIMESCALE, &1_000_000u64.to_be_bytes()), el(DURATION, &1_442_000f64.to_be_bytes())].concat());
-        let video = el(TRACK_ENTRY, &[el(TRACK_TYPE, &[1]), el(CODEC_ID, b"V_MPEG4/ISO/AVC")].concat());
-        let audio = el(TRACK_ENTRY, &[el(TRACK_TYPE, &[2]), el(CODEC_ID, b"A_EAC3")].concat());
+        let info = el(
+            INFO,
+            &[
+                el(TIMESCALE, &1_000_000u64.to_be_bytes()),
+                el(DURATION, &1_442_000f64.to_be_bytes()),
+            ]
+            .concat(),
+        );
+        let video = el(
+            TRACK_ENTRY,
+            &[el(TRACK_TYPE, &[1]), el(CODEC_ID, b"V_MPEG4/ISO/AVC")].concat(),
+        );
+        let audio = el(
+            TRACK_ENTRY,
+            &[el(TRACK_TYPE, &[2]), el(CODEC_ID, b"A_EAC3")].concat(),
+        );
         let tracks = el(TRACKS, &[video, audio].concat());
         let cluster = el(CLUSTER, &vec![0xAB; media]);
         let cues = el(CUES, &[0x42; 300]);
         // SeekHead size is fixed (three seeks), so positions can be computed first
-        let seekhead_len = el(SEEKHEAD, &[seek(INFO, 0), seek(TRACKS, 0), seek(CUES, 0)].concat()).len() as u64;
+        let seekhead_len = el(
+            SEEKHEAD,
+            &[seek(INFO, 0), seek(TRACKS, 0), seek(CUES, 0)].concat(),
+        )
+        .len() as u64;
         let info_pos = seekhead_len;
         let tracks_pos = info_pos + info.len() as u64;
         let cluster_pos = tracks_pos + tracks.len() as u64;
         let cues_pos = cluster_pos + cluster.len() as u64;
-        let seekhead = el(SEEKHEAD, &[seek(INFO, info_pos), seek(TRACKS, tracks_pos), seek(CUES, cues_pos)].concat());
+        let seekhead = el(
+            SEEKHEAD,
+            &[
+                seek(INFO, info_pos),
+                seek(TRACKS, tracks_pos),
+                seek(CUES, cues_pos),
+            ]
+            .concat(),
+        );
         let segment = el(SEGMENT, &[seekhead, info, tracks, cluster, cues].concat());
         let ebml = el(EBML, &el(0x4282, b"matroska"));
         let seg_data = ebml.len() as u64 + 12;
@@ -438,7 +498,12 @@ pub(crate) mod tests {
         assert_eq!(read_size(&[0x81]), Some((1, 1)));
         assert_eq!(read_size(&[0x40, 0x02]), Some((2, 2)));
         assert_eq!(read_size(&[0xFF]).unwrap().0, UNKNOWN);
-        assert_eq!(read_size(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]).unwrap().0, UNKNOWN);
+        assert_eq!(
+            read_size(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
+                .unwrap()
+                .0,
+            UNKNOWN
+        );
     }
 
     #[tokio::test]
@@ -450,10 +515,19 @@ pub(crate) mod tests {
         assert_eq!(idx.format, Format::Matroska);
         assert_eq!(idx.media_start, cluster_at);
         assert_eq!(idx.duration_ms, Some(1_442_000));
-        assert_eq!(idx.tracks, vec![
-            Track { kind: "video".into(), codec: "V_MPEG4/ISO/AVC".into() },
-            Track { kind: "audio".into(), codec: "A_EAC3".into() },
-        ]);
+        assert_eq!(
+            idx.tracks,
+            vec![
+                Track {
+                    kind: "video".into(),
+                    codec: "V_MPEG4/ISO/AVC".into()
+                },
+                Track {
+                    kind: "audio".into(),
+                    codec: "A_EAC3".into()
+                },
+            ]
+        );
         assert_eq!(idx.ranges.len(), 2);
         assert_eq!(idx.ranges[0].0, 0);
         assert_eq!(idx.ranges[0].1.len() as u64, cluster_at);
@@ -467,8 +541,13 @@ pub(crate) mod tests {
     async fn finds_cues_without_a_seekhead_entry() {
         let (mut file, _, cues_at) = sample(1024 * 1024);
         // Break the Cues Seek: point it at the cluster instead
-        let needle = [0x53, 0xAB, 0x01, 0, 0, 0, 0, 0, 0, 0x04, 0x1C, 0x53, 0xBB, 0x6B];
-        let p = file.windows(needle.len()).position(|w| w == needle).unwrap();
+        let needle = [
+            0x53, 0xAB, 0x01, 0, 0, 0, 0, 0, 0, 0x04, 0x1C, 0x53, 0xBB, 0x6B,
+        ];
+        let p = file
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap();
         file[p + 10..p + 14].copy_from_slice(&[0x1F, 0x43, 0xB6, 0x75]);
         let size = file.len() as u64;
         let idx = open_index(&Mem::new(file), size).await.unwrap();
@@ -487,10 +566,15 @@ mod chunk_tests {
         let (file, cluster_at, cues_at) = sample(6 * 1024 * 1024);
         let size = file.len() as u64;
         let mem = Mem::new(file.clone());
-        let idx = open_index_with(&mem, Some(size), StartChunk::Bytes(2 << 20)).await.unwrap();
+        let idx = open_index_with(&mem, Some(size), StartChunk::Bytes(2 << 20))
+            .await
+            .unwrap();
         let chunk = idx.start_chunk.clone().unwrap();
         assert_eq!(chunk.len(), 2 << 20);
-        assert_eq!(&chunk[..], &file[cluster_at as usize..cluster_at as usize + (2 << 20)]);
+        assert_eq!(
+            &chunk[..],
+            &file[cluster_at as usize..cluster_at as usize + (2 << 20)]
+        );
         assert!(idx.ranges.iter().any(|(o, _)| *o == cues_at));
         // head, header+chunk (only the part past the head), cues
         assert_eq!(mem.reads.load(Ordering::SeqCst), 3, "reads");
@@ -499,7 +583,10 @@ mod chunk_tests {
     #[tokio::test]
     async fn seconds_follow_the_bitrate() {
         // 1442 s of 6 MB media is about 4.4 KB/s: 15 s is under the 2 MB floor
-        assert_eq!(StartChunk::Seconds(15.0).bytes(6 << 20, Some(1_442_000)), 2 << 20);
+        assert_eq!(
+            StartChunk::Seconds(15.0).bytes(6 << 20, Some(1_442_000)),
+            2 << 20
+        );
         // 1 GB over 1442 s: 15 s is about 10.6 MB
         let b = StartChunk::Seconds(15.0).bytes(1 << 30, Some(1_442_000));
         assert!((10 << 20..12 << 20).contains(&b), "{b}");

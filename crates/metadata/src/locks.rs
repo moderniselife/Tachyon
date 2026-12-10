@@ -5,8 +5,21 @@ use serde_json::{Map, Value};
 
 /// Every field name that can be edited and locked.
 pub const FIELDS: &[&str] = &[
-    "title", "sortTitle", "originalTitle", "year", "overview", "tagline", "genres", "contentRating", "studios", "poster", "backdrop",
-    "logo", "tmdbId", "imdbId", "tvdbId",
+    "title",
+    "sortTitle",
+    "originalTitle",
+    "year",
+    "overview",
+    "tagline",
+    "genres",
+    "contentRating",
+    "studios",
+    "poster",
+    "backdrop",
+    "logo",
+    "tmdbId",
+    "imdbId",
+    "tvdbId",
 ];
 
 /// Whether `field` is a lockable field name.
@@ -59,7 +72,11 @@ mod tests {
 
     #[test]
     fn strips_only_locked_keys() {
-        let mut m = json!({"tagline": "x", "genres": ["a"], "poster": "/p", "bg": "#000", "rating": 7.0}).as_object().unwrap().clone();
+        let mut m =
+            json!({"tagline": "x", "genres": ["a"], "poster": "/p", "bg": "#000", "rating": 7.0})
+                .as_object()
+                .unwrap()
+                .clone();
         strip_locked(&mut m, &locked(&["tagline", "poster"]));
         assert!(!m.contains_key("tagline") && !m.contains_key("poster") && !m.contains_key("bg"));
         assert!(m.contains_key("genres") && m.contains_key("rating"));

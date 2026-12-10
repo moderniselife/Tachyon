@@ -11,11 +11,11 @@ mod merge;
 mod model;
 mod quality;
 
-pub use merge::merge_titles;
 pub use catalog::{sort_name_of, Catalog};
 pub use error::{is_contention, Error, Result};
 pub use ingest::TopLevelRow;
 pub use media::*;
+pub use merge::merge_titles;
 pub use model::*;
 pub use quality::*;
 

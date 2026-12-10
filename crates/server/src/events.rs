@@ -46,9 +46,19 @@ enum Body {
 /// Map an absolute local path to (source, relative path) by the longest matching prefix.
 pub fn map_path(map: &[PathMap], path: &str) -> Option<(String, String)> {
     map.iter()
-        .filter(|m| path.starts_with(m.prefix.trim_end_matches('/')) && path[m.prefix.trim_end_matches('/').len()..].starts_with('/'))
+        .filter(|m| {
+            path.starts_with(m.prefix.trim_end_matches('/'))
+                && path[m.prefix.trim_end_matches('/').len()..].starts_with('/')
+        })
         .max_by_key(|m| m.prefix.len())
-        .map(|m| (m.source.clone(), path[m.prefix.trim_end_matches('/').len()..].trim_start_matches('/').to_string()))
+        .map(|m| {
+            (
+                m.source.clone(),
+                path[m.prefix.trim_end_matches('/').len()..]
+                    .trim_start_matches('/')
+                    .to_string(),
+            )
+        })
 }
 
 async fn post_events(
@@ -58,20 +68,30 @@ async fn post_events(
     Json(body): Json<Body>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let trusted = crate::api::direct_local(&peer, &headers)
-        || ev.key.as_deref().is_some_and(|k| headers.get("x-tachyon-key").and_then(|v| v.to_str().ok()) == Some(k));
+        || ev
+            .key
+            .as_deref()
+            .is_some_and(|k| headers.get("x-tachyon-key").and_then(|v| v.to_str().ok()) == Some(k));
     if !trusted {
         return Err((StatusCode::UNAUTHORIZED, "X-Tachyon-Key required".into()));
     }
     let raw = match body {
         Body::Wrapped { events } | Body::List(events) => events,
     };
-    let (stats, unmapped) = apply(&ev, raw).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(serde_json::json!({ "stats": format!("{stats:?}"), "unmapped": unmapped })))
+    let (stats, unmapped) = apply(&ev, raw)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(
+        serde_json::json!({ "stats": format!("{stats:?}"), "unmapped": unmapped }),
+    ))
 }
 
 /// Maps, ingests and queues indexing for a batch of events (from the webhook or NATS). Returns
 /// the ingest stats and how many events matched no `path_map` entry.
-pub async fn apply(ev: &Events, raw: Vec<FileEvent>) -> Result<(tachyon_ingest::IngestStats, usize), tachyon_ingest::IngestError> {
+pub async fn apply(
+    ev: &Events,
+    raw: Vec<FileEvent>,
+) -> Result<(tachyon_ingest::IngestStats, usize), tachyon_ingest::IngestError> {
     let mut events = Vec::with_capacity(raw.len());
     let mut unmapped = 0;
     for mut e in raw {
@@ -91,8 +111,11 @@ pub async fn apply(ev: &Events, raw: Vec<FileEvent>) -> Result<(tachyon_ingest::
         }
         events.push(e);
     }
-    let added: Vec<(String, String)> =
-        events.iter().filter(|e| e.kind != FileEventKind::Removed).map(|e| (e.source.clone(), e.path.clone())).collect();
+    let added: Vec<(String, String)> = events
+        .iter()
+        .filter(|e| e.kind != FileEventKind::Removed)
+        .map(|e| (e.source.clone(), e.path.clone()))
+        .collect();
     let stats = ev.ingester.ingest_events(events).await?;
     for (source, path) in added {
         let id: Option<i64> = sqlx::query_scalar(
@@ -112,7 +135,9 @@ pub async fn apply(ev: &Events, raw: Vec<FileEvent>) -> Result<(tachyon_ingest::
 }
 
 pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
-    Router::new().route("/api/v1/events", post(post_events)).with_state(ev)
+    Router::new()
+        .route("/api/v1/events", post(post_events))
+        .with_state(ev)
 }
 
 /// Walk every source on a schedule to catch anything no event told us about.
@@ -125,22 +150,27 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ev: Events) -> Router<S> {
 pub fn stream_pace(src: Option<Arc<tachyon_source::Source>>) -> Option<tachyon_ingest::Pace> {
     let src = src?;
     let told = src.clone();
-    Some(tachyon_ingest::Pace(Arc::new(move || {
-        let src = src.clone();
-        Box::pin(async move {
-            let want = src.config().max_connections.div_ceil(2);
-            let started = std::time::Instant::now();
-            // Also while the source is telling someone to slow down (429): its rate limit is
-            // shared with playback, which matters more than a walk.
-            while (src.free_connections() < want || src.health().backing_off_ms > 0) && started.elapsed() < Duration::from_secs(120) {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            // Each folder listing is a request like any other: it comes out of the background
-            // share of the source's request budget.
-            tachyon_source::background(src.pace()).await;
-            src.note_request();
-        })
-    }), Some(Arc::new(move || told.report_busy()))))
+    Some(tachyon_ingest::Pace(
+        Arc::new(move || {
+            let src = src.clone();
+            Box::pin(async move {
+                let want = src.config().max_connections.div_ceil(2);
+                let started = std::time::Instant::now();
+                // Also while the source is telling someone to slow down (429): its rate limit is
+                // shared with playback, which matters more than a walk.
+                while (src.free_connections() < want || src.health().backing_off_ms > 0)
+                    && started.elapsed() < Duration::from_secs(120)
+                {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                // Each folder listing is a request like any other: it comes out of the background
+                // share of the source's request budget.
+                tachyon_source::background(src.pace()).await;
+                src.note_request();
+            })
+        }),
+        Some(Arc::new(move || told.report_busy())),
+    ))
 }
 
 pub fn spawn_reconcile(
@@ -155,7 +185,10 @@ pub fn spawn_reconcile(
         // let the server settle before the first walk
         let settle = Duration::from_secs(600);
         if !every.is_zero() {
-            tasks.schedule_at("reconcile", chrono::Utc::now() + chrono::Duration::seconds(settle.as_secs() as i64));
+            tasks.schedule_at(
+                "reconcile",
+                chrono::Utc::now() + chrono::Duration::seconds(settle.as_secs() as i64),
+            );
         }
         let mut wait = if every.is_zero() { None } else { Some(settle) };
         loop {
@@ -169,7 +202,10 @@ pub fn spawn_reconcile(
             let (mut ok, mut failed) = (0, 0);
             for s in &sources {
                 let t = std::time::Instant::now();
-                match ingester.sync_source_paced(s, stream_pace(live.get(&s.name).cloned())).await {
+                match ingester
+                    .sync_source_paced(s, stream_pace(live.get(&s.name).cloned()))
+                    .await
+                {
                     Ok(st) => {
                         ok += 1;
                         tracing::info!(source = %s.name, secs = t.elapsed().as_secs(), "reconciled: {st:?}")
@@ -193,12 +229,31 @@ mod tests {
     #[test]
     fn maps_longest_prefix() {
         let map = vec![
-            PathMap { prefix: "/home/joseph/schrodrive".into(), source: "mounts".into() },
-            PathMap { prefix: "/home/joseph/schrodrive/realdebrid/".into(), source: "rd".into() },
+            PathMap {
+                prefix: "/home/joseph/schrodrive".into(),
+                source: "mounts".into(),
+            },
+            PathMap {
+                prefix: "/home/joseph/schrodrive/realdebrid/".into(),
+                source: "rd".into(),
+            },
         ];
-        assert_eq!(map_path(&map, "/home/joseph/schrodrive/realdebrid/movies/A (2020)/a.mkv"), Some(("rd".into(), "movies/A (2020)/a.mkv".into())));
-        assert_eq!(map_path(&map, "/home/joseph/schrodrive/torbox/x.mkv"), Some(("mounts".into(), "torbox/x.mkv".into())));
-        assert_eq!(map_path(&map, "/home/joseph/schrodrivex/a.mkv"), None, "whole segments only");
+        assert_eq!(
+            map_path(
+                &map,
+                "/home/joseph/schrodrive/realdebrid/movies/A (2020)/a.mkv"
+            ),
+            Some(("rd".into(), "movies/A (2020)/a.mkv".into()))
+        );
+        assert_eq!(
+            map_path(&map, "/home/joseph/schrodrive/torbox/x.mkv"),
+            Some(("mounts".into(), "torbox/x.mkv".into()))
+        );
+        assert_eq!(
+            map_path(&map, "/home/joseph/schrodrivex/a.mkv"),
+            None,
+            "whole segments only"
+        );
         assert_eq!(map_path(&map, "/elsewhere/a.mkv"), None);
     }
 }

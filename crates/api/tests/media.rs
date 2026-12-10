@@ -38,20 +38,46 @@ impl MediaHooks for Hooks {
 }
 
 fn ffmpeg_ok() -> bool {
-    Command::new("ffmpeg").arg("-version").output().map(|o| o.status.success()).unwrap_or(false)
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 fn ff(dir: &Path, args: &[&str]) {
-    let ok = Command::new("ffmpeg").current_dir(dir).args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).status().unwrap().success();
+    let ok = Command::new("ffmpeg")
+        .current_dir(dir)
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(args)
+        .status()
+        .unwrap()
+        .success();
     assert!(ok, "ffmpeg {args:?}");
 }
 
 fn mp3(dir: &Path, out: &str, tags: &[(&str, &str)], with_cover: bool) {
     let path = dir.join(out);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut args: Vec<String> = ["-f", "lavfi", "-i", "sine=frequency=440:duration=1"].map(String::from).to_vec();
+    let mut args: Vec<String> = ["-f", "lavfi", "-i", "sine=frequency=440:duration=1"]
+        .map(String::from)
+        .to_vec();
     if with_cover {
-        args.extend(["-i", "/tmp/tachyon-media-test-cover.jpg", "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic"].map(String::from));
+        args.extend(
+            [
+                "-i",
+                "/tmp/tachyon-media-test-cover.jpg",
+                "-map",
+                "0:a",
+                "-map",
+                "1:v",
+                "-c:v",
+                "mjpeg",
+                "-disposition:v",
+                "attached_pic",
+            ]
+            .map(String::from),
+        );
     }
     args.extend(["-c:a", "libmp3lame", "-id3v2_version", "3"].map(String::from));
     for (k, v) in tags {
@@ -66,7 +92,9 @@ fn mp3(dir: &Path, out: &str, tags: &[(&str, &str)], with_cover: bool) {
 fn png(w: u32, h: u32, shade: u8) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([shade, 100, 100]));
     let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
     out
 }
 
@@ -74,7 +102,9 @@ fn png(w: u32, h: u32, shade: u8) -> Vec<u8> {
 fn jpeg_exif(w: u32, h: u32, orientation: u16, date: &str) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([200, 50, 50]));
     let mut plain = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new(&mut plain).encode_image(&img).unwrap();
+    image::codecs::jpeg::JpegEncoder::new(&mut plain)
+        .encode_image(&img)
+        .unwrap();
     let mut tiff = b"MM\0\x2a\0\0\0\x08".to_vec();
     // IFD0 at 8: Orientation, ExifIFD pointer (-> 38)
     tiff.extend([0, 2]);
@@ -124,29 +154,54 @@ struct Raw {
 }
 
 impl T {
-    async fn call_raw(&self, method: &str, path: &str, body: Option<Value>, token: &str, extra: &[(&str, &str)]) -> Raw {
-        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}")).header("authorization", format!("Bearer {token}"));
+    async fn call_raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        token: &str,
+        extra: &[(&str, &str)],
+    ) -> Raw {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"))
+            .header("authorization", format!("Bearer {token}"));
         for (k, v) in extra {
             req = req.header(*k, *v);
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
         let (status, headers) = (res.status(), res.headers().clone());
-        Raw { status, headers, body: res.into_body().collect().await.unwrap().to_bytes().to_vec() }
+        Raw {
+            status,
+            headers,
+            body: res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        }
     }
 
     async fn get(&self, path: &str) -> Value {
         let r = self.call_raw("GET", path, None, &self.token, &[]).await;
-        assert_eq!(r.status, StatusCode::OK, "GET {path}: {}", String::from_utf8_lossy(&r.body));
+        assert_eq!(
+            r.status,
+            StatusCode::OK,
+            "GET {path}: {}",
+            String::from_utf8_lossy(&r.body)
+        );
         serde_json::from_slice(&r.body).unwrap()
     }
 
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
         let r = self.call_raw(method, path, body, &self.token, &[]).await;
-        (r.status, serde_json::from_slice(&r.body).unwrap_or(Value::Null))
+        (
+            r.status,
+            serde_json::from_slice(&r.body).unwrap_or(Value::Null),
+        )
     }
 
     async fn status(&self, path: &str, token: &str) -> StatusCode {
@@ -155,7 +210,12 @@ impl T {
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 }
 
@@ -168,16 +228,31 @@ async fn setup(root: &Path) -> Option<(T, SourceConfig)> {
         }
     };
     let opts = PgConnectOptions::from_str(&url).unwrap();
-    let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+    let admin = match PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(opts.clone())
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             eprintln!("SKIP: {e}");
             return None;
         }
     };
-    let name = format!("tachyon_media_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-    let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+    let name = format!(
+        "tachyon_media_{}_{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    );
+    sqlx::query(&format!("CREATE DATABASE {name}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with(opts.database(&name))
+        .await
+        .unwrap();
     let cat = Catalog::from_pool(pool);
     cat.migrate().await.unwrap();
     let cfg = SourceConfig {
@@ -189,21 +264,44 @@ async fn setup(root: &Path) -> Option<(T, SourceConfig)> {
         password: None,
         max_connections: 4,
         start_chunk_seconds: None,
-        slow_ms: None, link_cache_secs: None, requests_per_minute: None,
+        slow_ms: None,
+        link_cache_secs: None,
+        requests_per_minute: None,
     };
-    cat.upsert_source("disk", SourceKind::Local, &json!({"root": root})).await.unwrap();
+    cat.upsert_source("disk", SourceKind::Local, &json!({"root": root}))
+        .await
+        .unwrap();
     let art_dir = tempfile::tempdir().unwrap();
     let art = ArtStore::new(art_dir.path()).unwrap();
     let mut sources = HashMap::new();
-    sources.insert("disk".to_string(), Arc::new(Source::new(cfg.clone()).unwrap()));
-    let state = ApiState::new(cat.clone(), Tokens::new(b"k".to_vec(), 3600), Arc::new(Hooks(sources.clone()))).with_art(art.clone());
+    sources.insert(
+        "disk".to_string(),
+        Arc::new(Source::new(cfg.clone()).unwrap()),
+    );
+    let state = ApiState::new(
+        cat.clone(),
+        Tokens::new(b"k".to_vec(), 3600),
+        Arc::new(Hooks(sources.clone())),
+    )
+    .with_art(art.clone());
     let app = Router::new().nest("/api/v1", router(state));
     let hash = tachyon_api::auth::hash_password("correct horse").unwrap();
-    let uid = cat.create_user("joe", &hash, &json!({"admin": true})).await.unwrap();
+    let uid = cat
+        .create_user("joe", &hash, &json!({"admin": true}))
+        .await
+        .unwrap();
     let pid = cat.upsert_profile(uid, "joe").await.unwrap();
-    let token = Tokens::new(b"k".to_vec(), 3600).issue(uid.0, pid.0, chrono::Utc::now().timestamp());
+    let token =
+        Tokens::new(b"k".to_vec(), 3600).issue(uid.0, pid.0, chrono::Utc::now().timestamp());
     // library access for a restricted user is tested with a second token
-    let t = T { app, cat: cat.clone(), admin, name, token, _art: art_dir };
+    let t = T {
+        app,
+        cat: cat.clone(),
+        admin,
+        name,
+        token,
+        _art: art_dir,
+    };
     // run the tagger on everything queued, later by the caller
     let _ = (art, sources);
     Some((t, cfg))
@@ -215,17 +313,79 @@ async fn music_photos_and_books_end_to_end() {
     let have_ffmpeg = ffmpeg_ok();
     if have_ffmpeg {
         let ok = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64", "-frames:v", "1", "/tmp/tachyon-media-test-cover.jpg"])
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x64",
+                "-frames:v",
+                "1",
+                "/tmp/tachyon-media-test-cover.jpg",
+            ])
             .status()
             .unwrap()
             .success();
         assert!(ok);
         let r = root.path();
-        mp3(r, "music/Artist One/Album One/01 First.mp3", &[("title", "First"), ("artist", "Artist One"), ("album", "Album One"), ("track", "1/2"), ("date", "2001")], true);
-        mp3(r, "music/Artist One/Album One/02 Second.mp3", &[("title", "Second"), ("artist", "Artist One"), ("album", "Album One"), ("track", "2/2")], false);
-        mp3(r, "music/Other/Single/Loose.mp3", &[("title", "Loose Track"), ("artist", "Other"), ("album", "Single")], false);
-        mp3(r, "books/Audio/My Book/ch2.mp3", &[("title", "Second chapter"), ("artist", "Some Author"), ("album", "My Book"), ("track", "2/2")], false);
-        mp3(r, "books/Audio/My Book/ch1.mp3", &[("title", "First chapter"), ("artist", "Some Author"), ("album", "My Book"), ("track", "1/2")], false);
+        mp3(
+            r,
+            "music/Artist One/Album One/01 First.mp3",
+            &[
+                ("title", "First"),
+                ("artist", "Artist One"),
+                ("album", "Album One"),
+                ("track", "1/2"),
+                ("date", "2001"),
+            ],
+            true,
+        );
+        mp3(
+            r,
+            "music/Artist One/Album One/02 Second.mp3",
+            &[
+                ("title", "Second"),
+                ("artist", "Artist One"),
+                ("album", "Album One"),
+                ("track", "2/2"),
+            ],
+            false,
+        );
+        mp3(
+            r,
+            "music/Other/Single/Loose.mp3",
+            &[
+                ("title", "Loose Track"),
+                ("artist", "Other"),
+                ("album", "Single"),
+            ],
+            false,
+        );
+        mp3(
+            r,
+            "books/Audio/My Book/ch2.mp3",
+            &[
+                ("title", "Second chapter"),
+                ("artist", "Some Author"),
+                ("album", "My Book"),
+                ("track", "2/2"),
+            ],
+            false,
+        );
+        mp3(
+            r,
+            "books/Audio/My Book/ch1.mp3",
+            &[
+                ("title", "First chapter"),
+                ("artist", "Some Author"),
+                ("album", "My Book"),
+                ("track", "1/2"),
+            ],
+            false,
+        );
     }
     let write = |rel: &str, data: Vec<u8>| {
         let p = root.path().join(rel);
@@ -233,21 +393,58 @@ async fn music_photos_and_books_end_to_end() {
         std::fs::write(p, data).unwrap();
     };
     write("photos/p1.jpg", jpeg_exif(40, 20, 6, "2021:07:04 18:30:00"));
-    write("photos/trip/p2.jpg", jpeg_exif(30, 30, 1, "2021:08:01 09:00:00"));
+    write(
+        "photos/trip/p2.jpg",
+        jpeg_exif(30, 30, 1, "2021:08:01 09:00:00"),
+    );
     write("photos/trip/p3.png", png(16, 16, 10));
     let container = br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="x"/></rootfiles></container>"#.to_vec();
     let opf = br#"<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>A Tale</dc:title><dc:creator>Ada</dc:creator></metadata><manifest/></package>"#.to_vec();
-    write("books/Fiction/Ada - Tale.epub", zip_of(&[("META-INF/container.xml", container), ("c.opf", opf)]));
+    write(
+        "books/Fiction/Ada - Tale.epub",
+        zip_of(&[("META-INF/container.xml", container), ("c.opf", opf)]),
+    );
     write(
         "books/Comics/Saga/Saga 001.cbz",
-        zip_of(&[("p10.png", png(8, 12, 30)), ("p2.png", png(8, 12, 20)), ("p1.png", png(8, 12, 10)), ("ComicInfo.xml", b"<ComicInfo><Series>Saga</Series><Number>1</Number></ComicInfo>".to_vec())]),
+        zip_of(&[
+            ("p10.png", png(8, 12, 30)),
+            ("p2.png", png(8, 12, 20)),
+            ("p1.png", png(8, 12, 10)),
+            (
+                "ComicInfo.xml",
+                b"<ComicInfo><Series>Saga</Series><Number>1</Number></ComicInfo>".to_vec(),
+            ),
+        ]),
     );
 
-    let Some((t, cfg)) = setup(root.path()).await else { return };
+    let Some((t, cfg)) = setup(root.path()).await else {
+        return;
+    };
     let cat = &t.cat;
-    let music = cat.upsert_library("Music", LibraryKind::Music, &json!({"path_prefixes": ["music"]})).await.unwrap();
-    let photos = cat.upsert_library("Photos", LibraryKind::Photos, &json!({"path_prefixes": ["photos"]})).await.unwrap();
-    let books = cat.upsert_library("Books", LibraryKind::Books, &json!({"path_prefixes": ["books"]})).await.unwrap();
+    let music = cat
+        .upsert_library(
+            "Music",
+            LibraryKind::Music,
+            &json!({"path_prefixes": ["music"]}),
+        )
+        .await
+        .unwrap();
+    let photos = cat
+        .upsert_library(
+            "Photos",
+            LibraryKind::Photos,
+            &json!({"path_prefixes": ["photos"]}),
+        )
+        .await
+        .unwrap();
+    let books = cat
+        .upsert_library(
+            "Books",
+            LibraryKind::Books,
+            &json!({"path_prefixes": ["books"]}),
+        )
+        .await
+        .unwrap();
 
     let ing = Ingester::new(cat.clone());
     let stats = ing.sync_source(&cfg).await.unwrap();
@@ -264,15 +461,33 @@ async fn music_photos_and_books_end_to_end() {
     let state_art = t._art.path().to_path_buf();
     let _ = (art, art_dir);
     let mut sources = HashMap::new();
-    sources.insert("disk".to_string(), Arc::new(Source::new(cfg.clone()).unwrap()));
-    let tagger = MediaTagger::new(cat.clone(), sources, ArtStore::new(state_art).unwrap(), TaggerConfig::default());
+    sources.insert(
+        "disk".to_string(),
+        Arc::new(Source::new(cfg.clone()).unwrap()),
+    );
+    let tagger = MediaTagger::new(
+        cat.clone(),
+        sources,
+        ArtStore::new(state_art).unwrap(),
+        TaggerConfig::default(),
+    );
     while tagger.run_once(50).await.unwrap() > 0 {}
     let p = cat.media_progress().await.unwrap();
     assert_eq!((p.pending, p.failed), (0, 0), "{p:?}");
 
     // ---- libraries
     let libs = t.get("/libraries").await;
-    let by_kind: HashMap<String, i64> = libs.as_array().unwrap().iter().map(|l| (l["kind"].as_str().unwrap().to_string(), l["count"].as_i64().unwrap())).collect();
+    let by_kind: HashMap<String, i64> = libs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["kind"].as_str().unwrap().to_string(),
+                l["count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(by_kind["photos"], 3);
     assert_eq!(by_kind["books"], if have_ffmpeg { 3 } else { 2 });
     if have_ffmpeg {
@@ -282,26 +497,58 @@ async fn music_photos_and_books_end_to_end() {
     // ---- music
     if have_ffmpeg {
         let albums = t.get(&format!("/music/albums?library={}", music.0)).await;
-        let titles: Vec<&str> = albums["items"].as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap()).collect();
+        let titles: Vec<&str> = albums["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["title"].as_str().unwrap())
+            .collect();
         assert_eq!(titles, ["Album One", "Single"]);
         let a1 = albums["items"][0].clone();
-        assert_eq!((a1["trackCount"].as_i64(), a1["year"].as_i64()), (Some(2), Some(2001)));
-        let cover = a1["art"]["poster"].as_str().expect("embedded cover became album art").to_string();
-        let img = t.call_raw("GET", cover.trim_start_matches("/api/v1"), None, &t.token, &[]).await;
+        assert_eq!(
+            (a1["trackCount"].as_i64(), a1["year"].as_i64()),
+            (Some(2), Some(2001))
+        );
+        let cover = a1["art"]["poster"]
+            .as_str()
+            .expect("embedded cover became album art")
+            .to_string();
+        let img = t
+            .call_raw(
+                "GET",
+                cover.trim_start_matches("/api/v1"),
+                None,
+                &t.token,
+                &[],
+            )
+            .await;
         assert_eq!(img.status, StatusCode::OK);
         assert!(img.body.starts_with(&[0xFF, 0xD8]));
         assert!(albums["items"][1]["art"]["poster"].is_null());
 
-        let detail = t.get(&format!("/music/albums/{}", a1["id"].as_str().unwrap())).await;
-        let tr: Vec<&str> = detail["tracks"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect();
+        let detail = t
+            .get(&format!("/music/albums/{}", a1["id"].as_str().unwrap()))
+            .await;
+        let tr: Vec<&str> = detail["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["title"].as_str().unwrap())
+            .collect();
         assert_eq!(tr, ["First", "Second"]);
         let first_id = detail["tracks"][0]["id"].as_str().unwrap().to_string();
         assert!(detail["tracks"][0]["durationMs"].as_i64().unwrap() > 800);
         let td = t.get(&format!("/music/tracks/{first_id}")).await;
-        assert!(td["gapless"]["encoderDelay"].as_i64().is_some(), "LAME delay is exposed: {td}");
+        assert!(
+            td["gapless"]["encoderDelay"].as_i64().is_some(),
+            "LAME delay is exposed: {td}"
+        );
 
         // ---- lyrics: sidecar .lrc, LRCLIB (mocked), cached misses
-        write("music/Artist One/Album One/01 First.lrc", b"[ar:Artist One]\n[00:00.50]Hello\n[00:01.00]World\n".to_vec());
+        write(
+            "music/Artist One/Album One/01 First.lrc",
+            b"[ar:Artist One]\n[00:00.50]Hello\n[00:01.00]World\n".to_vec(),
+        );
         let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let h2 = hits.clone();
         let mock = axum::Router::new().route(
@@ -321,73 +568,214 @@ async fn music_photos_and_books_end_to_end() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-        sqlx::query("INSERT INTO settings (key, value) VALUES ('lyrics', $1)").bind(json!({"lrclibUrl": format!("http://{addr}")})).execute(cat.pool()).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('lyrics', $1)")
+            .bind(json!({"lrclibUrl": format!("http://{addr}")}))
+            .execute(cat.pool())
+            .await
+            .unwrap();
         let l1 = t.get(&format!("/music/tracks/{first_id}/lyrics")).await;
         assert_eq!(l1["source"], "sidecar", "{l1}");
-        assert_eq!(l1["synced"], json!([{"ms": 500, "text": "Hello"}, {"ms": 1000, "text": "World"}]));
+        assert_eq!(
+            l1["synced"],
+            json!([{"ms": 500, "text": "Hello"}, {"ms": 1000, "text": "World"}])
+        );
         assert_eq!(l1["plain"], "Hello\nWorld");
         let second_id = detail["tracks"][1]["id"].as_str().unwrap().to_string();
         let l2 = t.get(&format!("/music/tracks/{second_id}/lyrics")).await;
-        assert_eq!((l2["source"].as_str(), l2["synced"][0]["text"].as_str()), (Some("lrclib"), Some("Online")), "{l2}");
-        let loose = t.get("/music/search?q=Loose").await["tracks"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            (l2["source"].as_str(), l2["synced"][0]["text"].as_str()),
+            (Some("lrclib"), Some("Online")),
+            "{l2}"
+        );
+        let loose = t.get("/music/search?q=Loose").await["tracks"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let l3 = t.get(&format!("/music/tracks/{loose}/lyrics")).await;
-        assert!(l3["source"].is_null() && l3["synced"].is_null() && l3["plain"].is_null(), "{l3}");
+        assert!(
+            l3["source"].is_null() && l3["synced"].is_null() && l3["plain"].is_null(),
+            "{l3}"
+        );
         let before = hits.load(std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(before, 2, "sidecar answered the first track without a lookup");
+        assert_eq!(
+            before, 2,
+            "sidecar answered the first track without a lookup"
+        );
         let _ = t.get(&format!("/music/tracks/{loose}/lyrics")).await;
         let _ = t.get(&format!("/music/tracks/{second_id}/lyrics")).await;
-        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), before, "hits and misses are cached");
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            before,
+            "hits and misses are cached"
+        );
 
         // ---- music playlists
-        let (s, pl) = t.call("POST", "/music/playlists", Some(json!({"name": "  Road trip ", "trackIds": [second_id, first_id]}))).await;
+        let (s, pl) = t
+            .call(
+                "POST",
+                "/music/playlists",
+                Some(json!({"name": "  Road trip ", "trackIds": [second_id, first_id]})),
+            )
+            .await;
         assert_eq!(s, StatusCode::OK, "{pl}");
         let pl_id = pl["id"].as_str().unwrap().to_string();
-        assert_eq!((pl["name"].as_str(), pl["trackCount"].as_i64()), (Some("Road trip"), Some(2)));
+        assert_eq!(
+            (pl["name"].as_str(), pl["trackCount"].as_i64()),
+            (Some("Road trip"), Some(2))
+        );
         assert_eq!(pl["covers"].as_array().unwrap().len(), 1, "one album cover");
-        let (s, pl) = t.call("POST", &format!("/music/playlists/{pl_id}/tracks"), Some(json!({"trackIds": [loose], "position": 1}))).await;
+        let (s, pl) = t
+            .call(
+                "POST",
+                &format!("/music/playlists/{pl_id}/tracks"),
+                Some(json!({"trackIds": [loose], "position": 1})),
+            )
+            .await;
         assert_eq!(s, StatusCode::OK, "{pl}");
-        let titles = |v: &Value| v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let titles = |v: &Value| {
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["title"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(titles(&pl), ["Second", "Loose Track", "First"]);
-        let items: Vec<String> = pl["items"].as_array().unwrap().iter().map(|i| i["itemId"].as_str().unwrap().to_string()).collect();
-        let (s, pl) = t.call("PUT", &format!("/music/playlists/{pl_id}/order"), Some(json!({"itemIds": [items[2], items[0], items[1]]}))).await;
+        let items: Vec<String> = pl["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["itemId"].as_str().unwrap().to_string())
+            .collect();
+        let (s, pl) = t
+            .call(
+                "PUT",
+                &format!("/music/playlists/{pl_id}/order"),
+                Some(json!({"itemIds": [items[2], items[0], items[1]]})),
+            )
+            .await;
         assert_eq!(s, StatusCode::OK, "{pl}");
         assert_eq!(titles(&pl), ["First", "Second", "Loose Track"]);
-        let (s, _) = t.call("PUT", &format!("/music/playlists/{pl_id}/order"), Some(json!({"itemIds": [items[0]]}))).await;
+        let (s, _) = t
+            .call(
+                "PUT",
+                &format!("/music/playlists/{pl_id}/order"),
+                Some(json!({"itemIds": [items[0]]})),
+            )
+            .await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "must list every entry");
-        let (s, q) = t.call("POST", "/music/queue", Some(json!({"playlistId": pl_id}))).await;
+        let (s, q) = t
+            .call("POST", "/music/queue", Some(json!({"playlistId": pl_id})))
+            .await;
         assert_eq!(s, StatusCode::OK, "{q}");
-        assert_eq!(q["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect::<Vec<_>>(), ["First", "Second", "Loose Track"]);
-        let r = t.call_raw("DELETE", &format!("/music/playlists/{pl_id}/tracks/{}", items[1]), None, &t.token, &[]).await;
+        assert_eq!(
+            q["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["title"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["First", "Second", "Loose Track"]
+        );
+        let r = t
+            .call_raw(
+                "DELETE",
+                &format!("/music/playlists/{pl_id}/tracks/{}", items[1]),
+                None,
+                &t.token,
+                &[],
+            )
+            .await;
         assert_eq!(r.status, StatusCode::NO_CONTENT);
         assert_eq!(t.get("/music/playlists").await["items"][0]["trackCount"], 2);
-        let r = t.call_raw("PATCH", &format!("/music/playlists/{pl_id}"), Some(json!({"name": ""})), &t.token, &[]).await;
+        let r = t
+            .call_raw(
+                "PATCH",
+                &format!("/music/playlists/{pl_id}"),
+                Some(json!({"name": ""})),
+                &t.token,
+                &[],
+            )
+            .await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST);
-        let r = t.call_raw("DELETE", &format!("/music/playlists/{pl_id}"), None, &t.token, &[]).await;
+        let r = t
+            .call_raw(
+                "DELETE",
+                &format!("/music/playlists/{pl_id}"),
+                None,
+                &t.token,
+                &[],
+            )
+            .await;
         assert_eq!(r.status, StatusCode::NO_CONTENT);
-        assert_eq!(t.status(&format!("/music/playlists/{pl_id}"), &t.token).await, StatusCode::NOT_FOUND);
+        assert_eq!(
+            t.status(&format!("/music/playlists/{pl_id}"), &t.token)
+                .await,
+            StatusCode::NOT_FOUND
+        );
 
         let artists = t.get("/music/artists").await;
-        let names: Vec<&str> = artists["items"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = artists["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, ["Artist One", "Other"]);
-        let ad = t.get(&format!("/music/artists/{}", artists["items"][0]["id"].as_str().unwrap())).await;
+        let ad = t
+            .get(&format!(
+                "/music/artists/{}",
+                artists["items"][0]["id"].as_str().unwrap()
+            ))
+            .await;
         assert_eq!(ad["albums"].as_array().unwrap().len(), 1);
         let s = t.get("/music/search?q=loose").await;
         assert_eq!(s["tracks"][0]["title"], "Loose Track");
-        assert_eq!(t.get("/music/search?q=album").await["albums"][0]["title"], "Album One");
+        assert_eq!(
+            t.get("/music/search?q=album").await["albums"][0]["title"],
+            "Album One"
+        );
 
         // streaming: direct, Range-capable
-        let r = t.call_raw("GET", &format!("/music/tracks/{first_id}/stream"), None, &t.token, &[("range", "bytes=0-9")]).await;
+        let r = t
+            .call_raw(
+                "GET",
+                &format!("/music/tracks/{first_id}/stream"),
+                None,
+                &t.token,
+                &[("range", "bytes=0-9")],
+            )
+            .await;
         assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
         assert_eq!(r.body.len(), 10);
         assert_eq!(r.headers["content-type"], "audio/mpeg");
-        assert!(r.headers["content-range"].to_str().unwrap().starts_with("bytes 0-9/"));
+        assert!(r.headers["content-range"]
+            .to_str()
+            .unwrap()
+            .starts_with("bytes 0-9/"));
         // no ffmpeg service in this harness: asking for a transcode is a clean 503
-        let r = t.call_raw("GET", &format!("/music/tracks/{first_id}/stream?codec=aac"), None, &t.token, &[]).await;
+        let r = t
+            .call_raw(
+                "GET",
+                &format!("/music/tracks/{first_id}/stream?codec=aac"),
+                None,
+                &t.token,
+                &[],
+            )
+            .await;
         assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
 
         // play queue
         let (_, q) = {
-            let r = t.call_raw("POST", "/music/queue", Some(json!({"albumId": a1["id"], "startTrackId": detail["tracks"][1]["id"]})), &t.token, &[]).await;
+            let r = t
+                .call_raw(
+                    "POST",
+                    "/music/queue",
+                    Some(json!({"albumId": a1["id"], "startTrackId": detail["tracks"][1]["id"]})),
+                    &t.token,
+                    &[],
+                )
+                .await;
             (r.status, serde_json::from_slice::<Value>(&r.body).unwrap())
         };
         assert_eq!(q["index"], 1);
@@ -395,115 +783,321 @@ async fn music_photos_and_books_end_to_end() {
         assert_eq!(q["items"][0]["continuesToNext"], true);
         assert_eq!(q["items"][1]["continuesToNext"], false);
         assert_eq!(q["items"][0]["method"], "direct");
-        let r = t.call_raw("POST", "/music/queue", Some(json!({"libraryId": music.0.to_string(), "shuffle": true})), &t.token, &[]).await;
-        assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap()["items"].as_array().unwrap().len(), 3);
-        assert_eq!(t.call_raw("POST", "/music/queue", Some(json!({})), &t.token, &[]).await.status, StatusCode::BAD_REQUEST);
+        let r = t
+            .call_raw(
+                "POST",
+                "/music/queue",
+                Some(json!({"libraryId": music.0.to_string(), "shuffle": true})),
+                &t.token,
+                &[],
+            )
+            .await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&r.body).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            t.call_raw("POST", "/music/queue", Some(json!({})), &t.token, &[])
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     // ---- photos
     let months = t.get(&format!("/photos/months?library={}", photos.0)).await;
-    assert!(months.as_array().unwrap().iter().any(|m| m["key"] == "2021-08" && m["count"] == 1));
-    assert!(months.as_array().unwrap().iter().any(|m| m["key"] == "2021-07" && m["count"] == 1));
+    assert!(months
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["key"] == "2021-08" && m["count"] == 1));
+    assert!(months
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["key"] == "2021-07" && m["count"] == 1));
     let july = t.get("/photos?month=2021-07").await;
     assert_eq!(july["items"].as_array().unwrap().len(), 1);
     let p1 = july["items"][0].clone();
     assert_eq!(p1["takenAt"], "2021-07-04T18:30:00Z");
-    assert_eq!((p1["width"].as_i64(), p1["height"].as_i64()), (Some(20), Some(40)), "orientation 6 swaps the displayed size");
+    assert_eq!(
+        (p1["width"].as_i64(), p1["height"].as_i64()),
+        (Some(20), Some(40)),
+        "orientation 6 swaps the displayed size"
+    );
     let day = t.get("/photos/days?month=2021-08").await;
     assert_eq!(day[0]["key"], "2021-08-01");
     let all = t.get("/photos").await;
     assert_eq!(all["items"].as_array().unwrap().len(), 3);
-    assert_eq!(all["items"][0]["takenExif"], false, "the PNG has no EXIF date so it is the newest by mtime");
+    assert_eq!(
+        all["items"][0]["takenExif"], false,
+        "the PNG has no EXIF date so it is the newest by mtime"
+    );
     let folders = t.get("/photos/folders").await;
-    let paths: Vec<&str> = folders.as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    let paths: Vec<&str> = folders
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
     assert_eq!(paths, ["photos", "photos/trip"]);
-    assert_eq!(t.get("/photos?folder=photos%2Ftrip").await["items"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        t.get("/photos?folder=photos%2Ftrip").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let id = p1["id"].as_str().unwrap();
     let d = t.get(&format!("/photos/{id}")).await;
     assert_eq!(d["orientation"], 6);
     assert!(d["original"].as_str().unwrap().ends_with("/image"));
-    let th = t.call_raw("GET", &format!("/photos/{id}/thumb?w=160"), None, &t.token, &[]).await;
+    let th = t
+        .call_raw(
+            "GET",
+            &format!("/photos/{id}/thumb?w=160"),
+            None,
+            &t.token,
+            &[],
+        )
+        .await;
     assert_eq!(th.status, StatusCode::OK);
     assert_eq!(th.headers["content-type"], "image/jpeg");
     let im = image::load_from_memory(&th.body).unwrap();
     assert_eq!((im.width(), im.height()), (20, 40), "rotated upright");
     let etag = th.headers["etag"].to_str().unwrap().to_string();
-    let again = t.call_raw("GET", &format!("/photos/{id}/thumb?w=160"), None, &t.token, &[("if-none-match", &etag)]).await;
+    let again = t
+        .call_raw(
+            "GET",
+            &format!("/photos/{id}/thumb?w=160"),
+            None,
+            &t.token,
+            &[("if-none-match", &etag)],
+        )
+        .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
-    let full = t.call_raw("GET", &format!("/photos/{id}/image"), None, &t.token, &[]).await;
+    let full = t
+        .call_raw("GET", &format!("/photos/{id}/image"), None, &t.token, &[])
+        .await;
     assert_eq!(full.status, StatusCode::OK);
     assert!(full.body.starts_with(&[0xFF, 0xD8]));
 
     // ---- books
     let list = t.get("/books?sort=title").await;
-    let kinds: Vec<(&str, &str)> = list["items"].as_array().unwrap().iter().map(|b| (b["kind"].as_str().unwrap(), b["title"].as_str().unwrap())).collect();
+    let kinds: Vec<(&str, &str)> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (b["kind"].as_str().unwrap(), b["title"].as_str().unwrap()))
+        .collect();
     assert!(kinds.contains(&("ebook", "A Tale")), "{kinds:?}");
     assert!(kinds.contains(&("comic", "Saga 001")), "{kinds:?}");
-    let epub = list["items"].as_array().unwrap().iter().find(|b| b["kind"] == "ebook").unwrap().clone();
+    let epub = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["kind"] == "ebook")
+        .unwrap()
+        .clone();
     assert_eq!(epub["author"], "Ada");
-    let ed = t.get(&format!("/books/{}", epub["id"].as_str().unwrap())).await;
+    let ed = t
+        .get(&format!("/books/{}", epub["id"].as_str().unwrap()))
+        .await;
     assert_eq!(ed["mime"], "application/epub+zip");
-    let f = t.call_raw("GET", &format!("/books/{}/file", epub["id"].as_str().unwrap()), None, &t.token, &[("range", "bytes=0-3")]).await;
+    let f = t
+        .call_raw(
+            "GET",
+            &format!("/books/{}/file", epub["id"].as_str().unwrap()),
+            None,
+            &t.token,
+            &[("range", "bytes=0-3")],
+        )
+        .await;
     assert_eq!(f.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(&f.body, b"PK\x03\x04");
 
-    let comic = list["items"].as_array().unwrap().iter().find(|b| b["kind"] == "comic").unwrap().clone();
-    assert_eq!((comic["pages"].as_i64(), comic["series"].as_str(), comic["seriesIndex"].as_f64()), (Some(3), Some("Saga"), Some(1.0)));
+    let comic = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["kind"] == "comic")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (
+            comic["pages"].as_i64(),
+            comic["series"].as_str(),
+            comic["seriesIndex"].as_f64()
+        ),
+        (Some(3), Some("Saga"), Some(1.0))
+    );
     let cid = comic["id"].as_str().unwrap();
-    let pg = t.call_raw("GET", &format!("/books/{cid}/pages/2"), None, &t.token, &[]).await;
+    let pg = t
+        .call_raw("GET", &format!("/books/{cid}/pages/2"), None, &t.token, &[])
+        .await;
     assert_eq!(pg.status, StatusCode::OK);
     assert_eq!(pg.headers["content-type"], "image/png");
     assert_eq!(image::load_from_memory(&pg.body).unwrap().width(), 8);
-    let small = t.call_raw("GET", &format!("/books/{cid}/pages/0?w=160"), None, &t.token, &[]).await;
+    let small = t
+        .call_raw(
+            "GET",
+            &format!("/books/{cid}/pages/0?w=160"),
+            None,
+            &t.token,
+            &[],
+        )
+        .await;
     assert_eq!(small.headers["content-type"], "image/jpeg");
-    assert_eq!(t.status(&format!("/books/{cid}/pages/3"), &t.token).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.status(&format!("/books/{cid}/pages/3"), &t.token).await,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(t.get("/books/series").await[0]["name"], "Saga");
 
     // progress per profile
-    let r = t.call_raw("PUT", &format!("/books/{cid}/progress"), Some(json!({"position": "1", "percent": 0.5})), &t.token, &[]).await;
+    let r = t
+        .call_raw(
+            "PUT",
+            &format!("/books/{cid}/progress"),
+            Some(json!({"position": "1", "percent": 0.5})),
+            &t.token,
+            &[],
+        )
+        .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     let cd = t.get(&format!("/books/{cid}")).await;
-    assert_eq!((cd["resume"]["position"].as_str(), cd["resume"]["percent"].as_f64()), (Some("1"), Some(0.5)));
+    assert_eq!(
+        (
+            cd["resume"]["position"].as_str(),
+            cd["resume"]["percent"].as_f64()
+        ),
+        (Some("1"), Some(0.5))
+    );
     assert_eq!(cd["resume"]["finished"], false);
     assert_eq!(t.get("/books/continue").await[0]["id"], cid);
-    assert_eq!(t.get("/books?filter=reading").await["items"].as_array().unwrap().len(), 1);
-    let r = t.call_raw("PUT", &format!("/books/{cid}/progress"), Some(json!({"position": "2", "percent": 1.0})), &t.token, &[]).await;
+    assert_eq!(
+        t.get("/books?filter=reading").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let r = t
+        .call_raw(
+            "PUT",
+            &format!("/books/{cid}/progress"),
+            Some(json!({"position": "2", "percent": 1.0})),
+            &t.token,
+            &[],
+        )
+        .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
-    assert_eq!(t.get(&format!("/books/{cid}")).await["resume"]["finished"], true);
+    assert_eq!(
+        t.get(&format!("/books/{cid}")).await["resume"]["finished"],
+        true
+    );
     assert_eq!(t.get("/books/continue").await.as_array().unwrap().len(), 0);
 
     if have_ffmpeg {
-        let ab = list["items"].as_array().unwrap().iter().find(|b| b["kind"] == "audiobook").expect("folder audiobook").clone();
-        assert_eq!((ab["title"].as_str(), ab["author"].as_str()), (Some("My Book"), Some("Some Author")));
-        let abd = t.get(&format!("/books/{}", ab["id"].as_str().unwrap())).await;
+        let ab = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["kind"] == "audiobook")
+            .expect("folder audiobook")
+            .clone();
+        assert_eq!(
+            (ab["title"].as_str(), ab["author"].as_str()),
+            (Some("My Book"), Some("Some Author"))
+        );
+        let abd = t
+            .get(&format!("/books/{}", ab["id"].as_str().unwrap()))
+            .await;
         let parts = abd["parts"].as_array().unwrap();
         assert_eq!(parts.len(), 2);
         assert!(abd["fileUrl"].is_null());
-        assert_eq!(abd["chapters"][0]["title"], "First chapter", "ordered by track number, not file name");
+        assert_eq!(
+            abd["chapters"][0]["title"], "First chapter",
+            "ordered by track number, not file name"
+        );
         assert_eq!(abd["chapters"][1]["title"], "Second chapter");
-        assert!(parts[1]["startMs"].as_i64().unwrap() > 800, "second part starts after the first");
+        assert!(
+            parts[1]["startMs"].as_i64().unwrap() > 800,
+            "second part starts after the first"
+        );
         let total = abd["durationMs"].as_i64().unwrap();
         assert!(total > 1800 && total < 2600, "{total}");
-        let r = t.call_raw("GET", parts[0]["url"].as_str().unwrap().trim_start_matches("/api/v1"), None, &t.token, &[("range", "bytes=0-1")]).await;
+        let r = t
+            .call_raw(
+                "GET",
+                parts[0]["url"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("/api/v1"),
+                None,
+                &t.token,
+                &[("range", "bytes=0-1")],
+            )
+            .await;
         assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
     }
 
     // ---- library access: a user limited to the music library cannot see photos or books
     let hash = tachyon_api::auth::hash_password("another one").unwrap();
-    let uid = cat.create_user("kid", &hash, &json!({"admin": false, "libraries": [music.0]})).await.unwrap();
+    let uid = cat
+        .create_user(
+            "kid",
+            &hash,
+            &json!({"admin": false, "libraries": [music.0]}),
+        )
+        .await
+        .unwrap();
     let pid = cat.upsert_profile(uid, "kid").await.unwrap();
     let kid = Tokens::new(b"k".to_vec(), 3600).issue(uid.0, pid.0, chrono::Utc::now().timestamp());
     let r = t.call_raw("GET", "/photos", None, &kid, &[]).await;
-    assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap()["items"].as_array().unwrap().len(), 0);
-    assert_eq!(t.status(&format!("/photos/{id}"), &kid).await, StatusCode::NOT_FOUND);
-    assert_eq!(t.status(&format!("/photos/{id}/thumb"), &kid).await, StatusCode::NOT_FOUND);
-    assert_eq!(t.status(&format!("/books/{cid}"), &kid).await, StatusCode::NOT_FOUND);
-    assert_eq!(t.status(&format!("/books/{cid}/pages/0"), &kid).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&r.body).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        t.status(&format!("/photos/{id}"), &kid).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.status(&format!("/photos/{id}/thumb"), &kid).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.status(&format!("/books/{cid}"), &kid).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.status(&format!("/books/{cid}/pages/0"), &kid).await,
+        StatusCode::NOT_FOUND
+    );
     let r = t.call_raw("GET", "/books", None, &kid, &[]).await;
-    assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap()["items"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&r.body).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
     if have_ffmpeg {
         let r = t.call_raw("GET", "/music/albums", None, &kid, &[]).await;
-        assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap()["items"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&r.body).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
     let _ = (photos, books);
     t.finish().await;

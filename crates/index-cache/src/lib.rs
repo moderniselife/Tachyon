@@ -38,7 +38,12 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn from_index(source: &str, path: &str, idx: &OpenIndex, start_chunk: Option<Bytes>) -> Self {
+    pub fn from_index(
+        source: &str,
+        path: &str,
+        idx: &OpenIndex,
+        start_chunk: Option<Bytes>,
+    ) -> Self {
         let mut ranges = idx.ranges.clone();
         let chunk_len = start_chunk.as_ref().map(|c| c.len() as u64).unwrap_or(0);
         if let Some(c) = start_chunk {
@@ -55,7 +60,10 @@ impl Entry {
             tracks: idx.tracks.clone(),
             ranges: ranges.iter().map(|(o, b)| (*o, b.len() as u64)).collect(),
             start_chunk: chunk_len,
-            written_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            written_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
         };
         Self { meta, ranges }
     }
@@ -66,7 +74,10 @@ impl Entry {
 
     /// The cached bytes covering `offset`, up to `max` of them.
     pub fn slice_at(&self, offset: u64, max: u64) -> Option<Bytes> {
-        let i = self.ranges.partition_point(|(o, _)| *o <= offset).checked_sub(1)?;
+        let i = self
+            .ranges
+            .partition_point(|(o, _)| *o <= offset)
+            .checked_sub(1)?;
         let (o, data) = &self.ranges[i];
         let rel = offset - o;
         if rel >= data.len() as u64 {
@@ -78,7 +89,13 @@ impl Entry {
 
     /// Where the cached run holding `offset` ends (`offset` itself when it isn't cached).
     pub fn cached_run_end(&self, offset: u64) -> u64 {
-        let Some(i) = self.ranges.partition_point(|(o, _)| *o <= offset).checked_sub(1) else { return offset };
+        let Some(i) = self
+            .ranges
+            .partition_point(|(o, _)| *o <= offset)
+            .checked_sub(1)
+        else {
+            return offset;
+        };
         let (o, data) = &self.ranges[i];
         (o + data.len() as u64).max(offset)
     }
@@ -111,7 +128,10 @@ impl IndexCache {
 
     fn file(&self, key: &str) -> PathBuf {
         // Two levels of folders so no directory holds millions of entries
-        self.dir.join(&key[0..2]).join(&key[2..4]).join(format!("{key}.idx"))
+        self.dir
+            .join(&key[0..2])
+            .join(&key[2..4])
+            .join(format!("{key}.idx"))
     }
 
     pub async fn get(&self, source: &str, path: &str) -> anyhow::Result<Option<Entry>> {
@@ -141,7 +161,9 @@ impl IndexCache {
 
     /// Whether an entry exists, without reading it.
     pub async fn contains(&self, source: &str, path: &str) -> bool {
-        tokio::fs::metadata(self.file(&Self::key(source, path))).await.is_ok()
+        tokio::fs::metadata(self.file(&Self::key(source, path)))
+            .await
+            .is_ok()
     }
 
     pub async fn remove(&self, source: &str, path: &str) -> anyhow::Result<bool> {
@@ -193,21 +215,32 @@ mod tests {
         let idx = OpenIndex {
             format: Format::Matroska,
             size: 10_000,
-            ranges: vec![(0, Bytes::from_static(b"header")), (9_000, Bytes::from_static(b"cues!"))],
+            ranges: vec![
+                (0, Bytes::from_static(b"header")),
+                (9_000, Bytes::from_static(b"cues!")),
+            ],
             media_start: 6,
             duration_ms: Some(1_000),
             tracks: vec![],
             start_chunk: None,
             reads: 2,
         };
-        Entry::from_index("webdav", "/shows/a.mkv", &idx, Some(Bytes::from_static(b"FRAMES")))
+        Entry::from_index(
+            "webdav",
+            "/shows/a.mkv",
+            &idx,
+            Some(Bytes::from_static(b"FRAMES")),
+        )
     }
 
     #[test]
     fn start_chunk_joins_the_header_range() {
         let e = sample();
         assert_eq!(e.meta.ranges, vec![(0, 12), (9_000, 5)]);
-        assert_eq!(e.slice_at(3, 100).unwrap(), Bytes::from_static(b"derFRAMES"));
+        assert_eq!(
+            e.slice_at(3, 100).unwrap(),
+            Bytes::from_static(b"derFRAMES")
+        );
         assert_eq!(e.slice_at(9_002, 2).unwrap(), Bytes::from_static(b"es"));
         assert!(e.slice_at(12, 10).is_none());
         assert_eq!(e.next_cached_after(12), Some(9_000));

@@ -87,9 +87,18 @@ pub struct Eviction {
 
 /// Makes room for `incoming` bytes under `budget`, counting `reserved` bytes (jobs being
 /// made) as used. Only entries not fetched for [`IDLE_DAYS`] days may go, oldest first.
-pub fn plan_eviction(entries: &[CacheEntry], reserved: i64, budget: i64, incoming: i64, now: DateTime<Utc>) -> Eviction {
+pub fn plan_eviction(
+    entries: &[CacheEntry],
+    reserved: i64,
+    budget: i64,
+    incoming: i64,
+    now: DateTime<Utc>,
+) -> Eviction {
     let mut used = reserved + entries.iter().map(|e| e.bytes).sum::<i64>();
-    let mut idle: Vec<&CacheEntry> = entries.iter().filter(|e| now - e.last_used >= chrono::Duration::days(IDLE_DAYS)).collect();
+    let mut idle: Vec<&CacheEntry> = entries
+        .iter()
+        .filter(|e| now - e.last_used >= chrono::Duration::days(IDLE_DAYS))
+        .collect();
     idle.sort_by_key(|e| (e.last_used, e.id));
     let mut evict = vec![];
     for e in idle {
@@ -99,7 +108,10 @@ pub fn plan_eviction(entries: &[CacheEntry], reserved: i64, budget: i64, incomin
         used -= e.bytes;
         evict.push(e.id);
     }
-    Eviction { evict, fits: used + incoming <= budget }
+    Eviction {
+        evict,
+        fits: used + incoming <= budget,
+    }
 }
 
 /// The `at` of an offline progress report: RFC 3339 text or epoch milliseconds.
@@ -113,7 +125,9 @@ pub enum At {
 pub fn parse_at(at: &At) -> Option<DateTime<Utc>> {
     match at {
         At::Ms(ms) => DateTime::from_timestamp_millis(*ms),
-        At::Text(s) => DateTime::parse_from_rfc3339(s.trim()).ok().map(|d| d.with_timezone(&Utc)),
+        At::Text(s) => DateTime::parse_from_rfc3339(s.trim())
+            .ok()
+            .map(|d| d.with_timezone(&Utc)),
     }
 }
 
@@ -293,61 +307,119 @@ impl Row {
     }
 
     fn last_used(&self) -> DateTime<Utc> {
-        self.last_fetched_at.or(self.ready_at).unwrap_or(self.created_at)
+        self.last_fetched_at
+            .or(self.ready_at)
+            .unwrap_or(self.created_at)
     }
 }
 
 // ---- settings -----------------------------------------------------------------------------
 
 async fn int_setting(state: &ApiState, key: &str, default: i64) -> i64 {
-    crate::admin::setting(&state.catalog, key).await.as_f64().map(|v| v as i64).unwrap_or(default)
+    crate::admin::setting(&state.catalog, key)
+        .await
+        .as_f64()
+        .map(|v| v as i64)
+        .unwrap_or(default)
 }
 
 async fn limit(state: &ApiState) -> usize {
-    int_setting(state, "download_transcodes", DEFAULT_TRANSCODES).await.clamp(0, 16) as usize
+    int_setting(state, "download_transcodes", DEFAULT_TRANSCODES)
+        .await
+        .clamp(0, 16) as usize
 }
 
 async fn budget_bytes(state: &ApiState) -> i64 {
-    int_setting(state, "download_cache_gb", DEFAULT_CACHE_GB).await.clamp(1, 1_000_000) * 1_000_000_000
+    int_setting(state, "download_cache_gb", DEFAULT_CACHE_GB)
+        .await
+        .clamp(1, 1_000_000)
+        * 1_000_000_000
 }
 
 // ---- API: create --------------------------------------------------------------------------
 
-async fn create(State(state): State<ApiState>, a: Authed, axum::extract::Path(id): axum::extract::Path<String>, Json(req): Json<NewDownload>) -> Result<(StatusCode, Json<DownloadDto>), ApiError> {
-    let requested: Quality = req.quality.parse().map_err(|e: String| ApiError::bad_request(&e))?;
+async fn create(
+    State(state): State<ApiState>,
+    a: Authed,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(req): Json<NewDownload>,
+) -> Result<(StatusCode, Json<DownloadDto>), ApiError> {
+    let requested: Quality = req
+        .quality
+        .parse()
+        .map_err(|e: String| ApiError::bad_request(&e))?;
     let file_id: Option<i64> = match &req.file_id {
         None | Some(Value::Null) => None,
         Some(Value::Number(n)) => n.as_i64(),
-        Some(Value::String(s)) => Some(s.trim().parse().map_err(|_| ApiError::bad_request("fileId must be a number"))?),
+        Some(Value::String(s)) => Some(
+            s.trim()
+                .parse()
+                .map_err(|_| ApiError::bad_request("fileId must be a number"))?,
+        ),
         Some(_) => return Err(ApiError::bad_request("fileId must be a number")),
     };
     let id = crate::parse_id(&id)?;
     let q = state.qa(&a).await?;
     q.check_title(id).await?;
-    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(state.catalog.pool()).await?;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
+        .bind(id.0)
+        .fetch_optional(state.catalog.pool())
+        .await?;
     match kind.as_deref() {
         None => return Err(ApiError::not_found("no such title")),
         Some("movie") | Some("episode") => {}
         Some(_) => return Err(ApiError::bad_request("download a movie or an episode")),
     }
-    let versions = tachyon_catalog::versions(state.catalog.pool(), &[id.0]).await?.remove(&id.0).unwrap_or_default();
+    let versions = tachyon_catalog::versions(state.catalog.pool(), &[id.0])
+        .await?
+        .remove(&id.0)
+        .unwrap_or_default();
     let profile = req.profile.clone().unwrap_or_default();
-    let pr = tachyon_playback::PlayRequest { profile: req.profile.clone(), file_id, ..Default::default() };
-    let mut v = q.choose_version(&versions, Some(&pr), a.profile, id).await?.clone();
+    let pr = tachyon_playback::PlayRequest {
+        profile: req.profile.clone(),
+        file_id,
+        ..Default::default()
+    };
+    let mut v = q
+        .choose_version(&versions, Some(&pr), a.profile, id)
+        .await?
+        .clone();
     let pb = state.hooks.playback();
     let mut streams = q.track_rows(v.file_id).await?;
     if streams.is_empty() {
         if let Some(pb) = &pb {
             // not probed yet: look at the file now and keep the result
             if let Ok(p) = pb.probe(&v.source, &v.path).await {
-                let infos: Vec<tachyon_catalog::StreamInfo> = p.streams.iter().map(crate::queries::probed_to_info).collect();
+                let infos: Vec<tachyon_catalog::StreamInfo> = p
+                    .streams
+                    .iter()
+                    .map(crate::queries::probed_to_info)
+                    .collect();
                 let cat = tachyon_catalog::Catalog::from_pool(state.catalog.pool().clone());
                 let dur = p.duration_ms.unwrap_or(v.duration_ms.unwrap_or(0));
-                if cat.record_probe(tachyon_catalog::FileId(v.file_id), dur, &p.container, &infos).await.is_ok() {
-                    let _ = cat.record_chapters(tachyon_catalog::FileId(v.file_id), &crate::chapter_rows(&p)).await;
+                if cat
+                    .record_probe(
+                        tachyon_catalog::FileId(v.file_id),
+                        dur,
+                        &p.container,
+                        &infos,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    let _ = cat
+                        .record_chapters(
+                            tachyon_catalog::FileId(v.file_id),
+                            &crate::chapter_rows(&p),
+                        )
+                        .await;
                     streams = q.track_rows(v.file_id).await?;
                     // the probe filled in the duration and container
-                    if let Some(fresh) = tachyon_catalog::versions(state.catalog.pool(), &[id.0]).await?.remove(&id.0).and_then(|l| l.into_iter().find(|x| x.file_id == v.file_id)) {
+                    if let Some(fresh) = tachyon_catalog::versions(state.catalog.pool(), &[id.0])
+                        .await?
+                        .remove(&id.0)
+                        .and_then(|l| l.into_iter().find(|x| x.file_id == v.file_id))
+                    {
                         v = fresh;
                     }
                 }
@@ -363,11 +435,19 @@ async fn create(State(state): State<ApiState>, a: Authed, axum::extract::Path(id
         if pb.is_none() {
             return Err(ApiError::unavailable("transcoding is not set up on this server, so only the original file can be downloaded"));
         }
-        if crate::admin::setting(&state.catalog, "transcode_enabled").await.as_bool() == Some(false) {
-            return Err(ApiError::forbidden("transcoding is turned off on this server"));
+        if crate::admin::setting(&state.catalog, "transcode_enabled")
+            .await
+            .as_bool()
+            == Some(false)
+        {
+            return Err(ApiError::forbidden(
+                "transcoding is turned off on this server",
+            ));
         }
         if state.hooks.downloads_dir().is_none() {
-            return Err(ApiError::unavailable("downloads are not set up on this server"));
+            return Err(ApiError::unavailable(
+                "downloads are not set up on this server",
+            ));
         }
     }
     // The same download asked for twice is one job.
@@ -387,11 +467,22 @@ async fn create(State(state): State<ApiState>, a: Authed, axum::extract::Path(id
     // Text subtitles the device can load as WebVTT; made when the download is, or on first request.
     let mut subs: Vec<Value> = vec![];
     if let Some(pb) = &pb {
-        for e in pb.subtitle_entries(&v.source, &v.path, &media).await.into_iter().take(24) {
+        for e in pb
+            .subtitle_entries(&v.source, &v.path, &media)
+            .await
+            .into_iter()
+            .take(24)
+        {
             subs.push(json!({"index": e.index, "language": e.language, "title": e.title, "forced": e.forced}));
         }
     }
-    let spec = Spec { source: v.source.clone(), path: v.path.clone(), container, duration_ms: duration, plan: plan.clone() };
+    let spec = Spec {
+        source: v.source.clone(),
+        path: v.path.clone(),
+        container,
+        duration_ms: duration,
+        plan: plan.clone(),
+    };
     let original = plan.is_original();
     let row: Row = sqlx::query_as(&format!(
         "INSERT INTO downloads (profile_id, title_id, file_id, requested_quality, quality, state, progress, size_bytes, est_bytes, duration_ms, spec, subtitles, ready_at)
@@ -421,45 +512,104 @@ async fn create(State(state): State<ApiState>, a: Authed, axum::extract::Path(id
 
 // ---- API: list, file, delete --------------------------------------------------------------
 
-async fn list(State(state): State<ApiState>, a: Authed) -> Result<Json<Vec<DownloadDto>>, ApiError> {
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM downloads WHERE profile_id = $1 ORDER BY created_at DESC, id DESC")).bind(a.profile.0).fetch_all(state.catalog.pool()).await?;
+async fn list(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<Json<Vec<DownloadDto>>, ApiError> {
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM downloads WHERE profile_id = $1 ORDER BY created_at DESC, id DESC"
+    ))
+    .bind(a.profile.0)
+    .fetch_all(state.catalog.pool())
+    .await?;
     Ok(Json(dtos(&state, &a.token, rows).await?))
 }
 
 async fn owned(state: &ApiState, a: &Authed, id: &str) -> Result<Row, ApiError> {
-    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such download"))?;
-    let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM downloads WHERE id = $1 AND profile_id = $2")).bind(id).bind(a.profile.0).fetch_optional(state.catalog.pool()).await?;
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such download"))?;
+    let row: Option<Row> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM downloads WHERE id = $1 AND profile_id = $2"
+    ))
+    .bind(id)
+    .bind(a.profile.0)
+    .fetch_optional(state.catalog.pool())
+    .await?;
     let row = row.ok_or_else(|| ApiError::not_found("no such download"))?;
     // The same library and age limits as playback.
-    state.qa(a).await?.check_title(TitleId(row.title_id)).await?;
+    state
+        .qa(a)
+        .await?
+        .check_title(TitleId(row.title_id))
+        .await?;
     Ok(row)
 }
 
-async fn file(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn file(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let row = owned(&state, &a, &id).await?;
     if row.state != "ready" {
         return Err(ApiError::conflict("this download is not ready yet"));
     }
-    sqlx::query("UPDATE downloads SET last_fetched_at = now() WHERE id = $1").bind(row.id).execute(state.catalog.pool()).await?;
+    sqlx::query("UPDATE downloads SET last_fetched_at = now() WHERE id = $1")
+        .bind(row.id)
+        .execute(state.catalog.pool())
+        .await?;
     let Some(rel) = &row.path else {
         // original quality: the source file through the normal stream path
-        let spec = row.spec().ok_or_else(|| ApiError::internal("bad download record"))?;
-        let gone: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM files WHERE id = $1 AND state = 'available')").bind(row.file_id).fetch_one(state.catalog.pool()).await?;
+        let spec = row
+            .spec()
+            .ok_or_else(|| ApiError::internal("bad download record"))?;
+        let gone: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM files WHERE id = $1 AND state = 'available')",
+        )
+        .bind(row.file_id)
+        .fetch_one(state.catalog.pool())
+        .await?;
         if gone {
-            return Err(ApiError::not_found("the source file is no longer in the library"));
+            return Err(ApiError::not_found(
+                "the source file is no longer in the library",
+            ));
         }
-        let file_token = state.tokens.issue_file_for(&a.token, &spec.source, &spec.path, chrono::Utc::now().timestamp());
-        return Ok(Redirect::temporary(&state.hooks.stream_url(&spec.source, &spec.path, &file_token)).into_response());
+        let file_token = state.tokens.issue_file_for(
+            &a.token,
+            &spec.source,
+            &spec.path,
+            chrono::Utc::now().timestamp(),
+        );
+        return Ok(Redirect::temporary(&state.hooks.stream_url(
+            &spec.source,
+            &spec.path,
+            &file_token,
+        ))
+        .into_response());
     };
-    let dir = state.hooks.downloads_dir().ok_or_else(|| ApiError::unavailable("downloads are not set up on this server"))?;
+    let dir = state
+        .hooks
+        .downloads_dir()
+        .ok_or_else(|| ApiError::unavailable("downloads are not set up on this server"))?;
     serve_file(&dir.join(rel), &headers).await
 }
 
 async fn serve_file(path: &FsPath, headers: &HeaderMap) -> Result<Response, ApiError> {
-    let mut f = tokio::fs::File::open(path).await.map_err(|_| ApiError::not_found("the file is gone from the server"))?;
-    let len = f.metadata().await.map_err(|e| ApiError::internal(&e.to_string()))?.len();
+    let mut f = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| ApiError::not_found("the file is gone from the server"))?;
+    let len = f
+        .metadata()
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))?
+        .len();
     let base = |mut r: axum::http::response::Builder| {
-        r = r.header(header::CONTENT_TYPE, "video/mp4").header(header::ACCEPT_RANGES, "bytes").header(header::CACHE_CONTROL, "private, no-store");
+        r = r
+            .header(header::CONTENT_TYPE, "video/mp4")
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CACHE_CONTROL, "private, no-store");
         r
     };
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
@@ -468,12 +618,19 @@ async fn serve_file(path: &FsPath, headers: &HeaderMap) -> Result<Response, ApiE
         Some(r) => match parse_range(r, len) {
             Some((s, e)) => (StatusCode::PARTIAL_CONTENT, s, e),
             None => {
-                return Ok(base(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE)).header(header::CONTENT_RANGE, format!("bytes */{len}")).body(Body::empty()).expect("response"));
+                return Ok(
+                    base(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE))
+                        .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                        .body(Body::empty())
+                        .expect("response"),
+                );
             }
         },
     };
     let n = if len == 0 { 0 } else { end - start + 1 };
-    f.seek(std::io::SeekFrom::Start(start)).await.map_err(|e| ApiError::internal(&e.to_string()))?;
+    f.seek(std::io::SeekFrom::Start(start))
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))?;
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(f.take(n)));
     let mut r = base(Response::builder().status(status)).header(header::CONTENT_LENGTH, n);
     if status == StatusCode::PARTIAL_CONTENT {
@@ -483,38 +640,81 @@ async fn serve_file(path: &FsPath, headers: &HeaderMap) -> Result<Response, ApiE
 }
 
 /// A subtitle of a download as WebVTT: the file made with the download, else extracted now.
-async fn subtitle(State(state): State<ApiState>, a: Authed, Path((id, file)): Path<(String, String)>) -> Result<Response, ApiError> {
+async fn subtitle(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
     let row = owned(&state, &a, &id).await?;
-    let index: i32 = file.strip_suffix(".vtt").and_then(|n| n.parse().ok()).ok_or_else(|| ApiError::not_found("no such subtitle"))?;
-    if !row.subtitles.as_array().is_some_and(|l| l.iter().any(|s| s["index"].as_i64() == Some(index as i64))) {
+    let index: i32 = file
+        .strip_suffix(".vtt")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| ApiError::not_found("no such subtitle"))?;
+    if !row
+        .subtitles
+        .as_array()
+        .is_some_and(|l| l.iter().any(|s| s["index"].as_i64() == Some(index as i64)))
+    {
         return Err(ApiError::not_found("no such subtitle"));
     }
-    let vtt_response = |t: String| ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8"), (header::CACHE_CONTROL, "private, max-age=3600")], t).into_response();
+    let vtt_response = |t: String| {
+        (
+            [
+                (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+            ],
+            t,
+        )
+            .into_response()
+    };
     let dir = state.hooks.downloads_dir();
-    let cached = dir.as_ref().map(|d| d.join(format!("{}.{index}.vtt", row.id)));
+    let cached = dir
+        .as_ref()
+        .map(|d| d.join(format!("{}.{index}.vtt", row.id)));
     if let Some(p) = &cached {
         if let Ok(t) = tokio::fs::read_to_string(p).await {
             return Ok(vtt_response(t));
         }
     }
-    let (Some(pb), Some(spec)) = (state.hooks.playback(), row.spec()) else { return Err(ApiError::not_found("no such subtitle")) };
-    let text = subtitle_text(&state, &pb, &spec, row.file_id, index).await.map_err(|e| ApiError::bad_gateway(&e))?;
+    let (Some(pb), Some(spec)) = (state.hooks.playback(), row.spec()) else {
+        return Err(ApiError::not_found("no such subtitle"));
+    };
+    let text = subtitle_text(&state, &pb, &spec, row.file_id, index)
+        .await
+        .map_err(|e| ApiError::bad_gateway(&e))?;
     if let Some(p) = &cached {
         let _ = tokio::fs::write(p, &text).await;
     }
     Ok(vtt_response(text))
 }
 
-async fn subtitle_text(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService>, spec: &Spec, file_id: i64, index: i32) -> Result<String, String> {
+async fn subtitle_text(
+    state: &ApiState,
+    pb: &Arc<tachyon_playback::PlaybackService>,
+    spec: &Spec,
+    file_id: i64,
+    index: i32,
+) -> Result<String, String> {
     let streams = state.q().track_rows(file_id).await.map_err(|e| e.message)?;
     let media = crate::queries::media_info(&spec.container, spec.duration_ms, &streams);
     let entries = pb.subtitle_entries(&spec.source, &spec.path, &media).await;
-    let e = entries.iter().find(|e| e.index == index).ok_or("no such subtitle")?;
-    pb.entry_vtt(&spec.source, &spec.path, e).await.map_err(|e| format!("{e:?}"))
+    let e = entries
+        .iter()
+        .find(|e| e.index == index)
+        .ok_or("no such subtitle")?;
+    pb.entry_vtt(&spec.source, &spec.path, e)
+        .await
+        .map_err(|e| format!("{e:?}"))
 }
 
-async fn remove(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such download"))?;
+async fn remove(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such download"))?;
     let n = delete_job(&state, id, Some(a.profile)).await?;
     if n == 0 {
         return Err(ApiError::not_found("no such download"));
@@ -522,8 +722,14 @@ async fn remove(State(state): State<ApiState>, a: Authed, Path(id): Path<String>
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn admin_remove(State(state): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such download"))?;
+async fn admin_remove(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such download"))?;
     if delete_job(&state, id, None).await? == 0 {
         return Err(ApiError::not_found("no such download"));
     }
@@ -532,7 +738,13 @@ async fn admin_remove(State(state): State<ApiState>, _a: AdminAuthed, Path(id): 
 
 /// Stops the job's ffmpeg, forgets the row and removes its files. Returns rows deleted.
 async fn delete_job(state: &ApiState, id: i64, only: Option<ProfileId>) -> Result<u64, ApiError> {
-    let r = sqlx::query("DELETE FROM downloads WHERE id = $1 AND ($2::bigint IS NULL OR profile_id = $2)").bind(id).bind(only.map(|p| p.0)).execute(state.catalog.pool()).await?;
+    let r = sqlx::query(
+        "DELETE FROM downloads WHERE id = $1 AND ($2::bigint IS NULL OR profile_id = $2)",
+    )
+    .bind(id)
+    .bind(only.map(|p| p.0))
+    .execute(state.catalog.pool())
+    .await?;
     if r.rows_affected() > 0 {
         state.downloads.cancel(id);
         if let Some(dir) = state.hooks.downloads_dir() {
@@ -553,14 +765,23 @@ async fn remove_files(dir: &FsPath, id: i64) {
     }
 }
 
-async fn admin_list(State(state): State<ApiState>, a: AdminAuthed) -> Result<Json<Value>, ApiError> {
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM downloads ORDER BY created_at DESC, id DESC LIMIT 500")).fetch_all(state.catalog.pool()).await?;
-    let names: HashMap<i64, (String, String)> = sqlx::query_as::<_, (i64, String, String)>("SELECT p.id, p.name, u.name FROM profiles p JOIN users u ON u.id = p.user_id")
-        .fetch_all(state.catalog.pool())
-        .await?
-        .into_iter()
-        .map(|(id, p, u)| (id, (p, u)))
-        .collect();
+async fn admin_list(
+    State(state): State<ApiState>,
+    a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM downloads ORDER BY created_at DESC, id DESC LIMIT 500"
+    ))
+    .fetch_all(state.catalog.pool())
+    .await?;
+    let names: HashMap<i64, (String, String)> = sqlx::query_as::<_, (i64, String, String)>(
+        "SELECT p.id, p.name, u.name FROM profiles p JOIN users u ON u.id = p.user_id",
+    )
+    .fetch_all(state.catalog.pool())
+    .await?
+    .into_iter()
+    .map(|(id, p, u)| (id, (p, u)))
+    .collect();
     let owners: Vec<i64> = rows.iter().map(|r| r.profile_id).collect();
     let jobs = dtos_for(&state, &a.0.token, rows, None).await?;
     let used: i64 = sqlx::query_scalar("SELECT coalesce(sum(coalesce(size_bytes, est_bytes, 0)), 0)::bigint FROM downloads WHERE path IS NOT NULL OR state = 'preparing'").fetch_one(state.catalog.pool()).await?;
@@ -569,7 +790,12 @@ async fn admin_list(State(state): State<ApiState>, a: AdminAuthed) -> Result<Jso
         .zip(owners)
         .map(|(job, pid)| {
             let (profile, user) = names.get(&pid).cloned().unwrap_or_default();
-            AdminDownloadDto { job, profile_id: pid.to_string(), profile, user }
+            AdminDownloadDto {
+                job,
+                profile_id: pid.to_string(),
+                profile,
+                user,
+            }
         })
         .collect();
     Ok(Json(json!({
@@ -584,7 +810,10 @@ async fn admin_list(State(state): State<ApiState>, a: AdminAuthed) -> Result<Jso
 
 async fn one(state: &ApiState, token: &str, row: Row) -> Result<DownloadDto, ApiError> {
     let pid = row.profile_id;
-    dtos_for(state, token, vec![row], Some(ProfileId(pid))).await?.pop().ok_or_else(|| ApiError::not_found("no such title"))
+    dtos_for(state, token, vec![row], Some(ProfileId(pid)))
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::not_found("no such title"))
 }
 
 async fn dtos(state: &ApiState, token: &str, rows: Vec<Row>) -> Result<Vec<DownloadDto>, ApiError> {
@@ -595,9 +824,17 @@ async fn dtos(state: &ApiState, token: &str, rows: Vec<Row>) -> Result<Vec<Downl
 
 /// Jobs as the API shows them. Jobs whose title is gone are dropped; `profile` decides whose
 /// watch state the cards carry (admin lists pass None).
-async fn dtos_for(state: &ApiState, token: &str, rows: Vec<Row>, profile: Option<ProfileId>) -> Result<Vec<DownloadDto>, ApiError> {
+async fn dtos_for(
+    state: &ApiState,
+    token: &str,
+    rows: Vec<Row>,
+    profile: Option<ProfileId>,
+) -> Result<Vec<DownloadDto>, ApiError> {
     let ids: Vec<i64> = rows.iter().map(|r| r.title_id).collect();
-    let cards = state.q().cards(&ids, profile.unwrap_or(ProfileId(0))).await?;
+    let cards = state
+        .q()
+        .cards(&ids, profile.unwrap_or(ProfileId(0)))
+        .await?;
     let mut by_id: HashMap<i64, Card> = HashMap::new();
     for c in cards {
         let id = match &c {
@@ -610,15 +847,32 @@ async fn dtos_for(state: &ApiState, token: &str, rows: Vec<Row>, profile: Option
     }
     let mut out = vec![];
     for r in rows {
-        let Some(card) = by_id.get(&r.title_id) else { continue };
+        let Some(card) = by_id.get(&r.title_id) else {
+            continue;
+        };
         let (kind, title, subtitle, art, year) = match card {
-            Card::Episode(e) => ("episode", e.show_title.clone(), Some(format!("{} \u{b7} {}", e.code, e.card.title)), Some(e.card.art.clone()), e.card.year),
+            Card::Episode(e) => (
+                "episode",
+                e.show_title.clone(),
+                Some(format!("{} \u{b7} {}", e.code, e.card.title)),
+                Some(e.card.art.clone()),
+                e.card.year,
+            ),
             Card::Title(t) => ("movie", t.title.clone(), None, Some(t.art.clone()), t.year),
         };
         let spec = r.spec();
         let ready = r.state == "ready";
         let file_url = ready.then(|| match (&r.path, &spec) {
-            (None, Some(s)) => state.hooks.stream_url(&s.source, &s.path, &state.tokens.issue_file_for(token, &s.source, &s.path, chrono::Utc::now().timestamp())),
+            (None, Some(s)) => state.hooks.stream_url(
+                &s.source,
+                &s.path,
+                &state.tokens.issue_file_for(
+                    token,
+                    &s.source,
+                    &s.path,
+                    chrono::Utc::now().timestamp(),
+                ),
+            ),
             _ => format!("/api/v1/downloads/{}/file?token={token}", r.id),
         });
         let subtitles = r
@@ -632,13 +886,17 @@ async fn dtos_for(state: &ApiState, token: &str, rows: Vec<Row>, profile: Option
                             index,
                             language: s["language"].as_str().map(str::to_owned),
                             title: s["title"].as_str().map(str::to_owned),
-                            url: format!("/api/v1/downloads/{}/subtitles/{index}.vtt?token={token}", r.id),
+                            url: format!(
+                                "/api/v1/downloads/{}/subtitles/{index}.vtt?token={token}",
+                                r.id
+                            ),
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let expires_at = (ready && r.path.is_some()).then(|| r.last_used() + chrono::Duration::days(IDLE_DAYS));
+        let expires_at =
+            (ready && r.path.is_some()).then(|| r.last_used() + chrono::Duration::days(IDLE_DAYS));
         out.push(DownloadDto {
             id: r.id.to_string(),
             title_id: r.title_id.to_string(),
@@ -679,22 +937,47 @@ struct OfflineProgress {
 
 /// `POST /titles/{id}/progress-offline`: what a device watched while offline. The newer of
 /// this report and the server's own record wins, so an old report never undoes a later watch.
-async fn progress_offline(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<OfflineProgress>) -> Result<Json<Value>, ApiError> {
+async fn progress_offline(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(p): Json<OfflineProgress>,
+) -> Result<Json<Value>, ApiError> {
     let id = crate::parse_id(&id)?;
     state.qa(&a).await?.check_title(id).await?;
-    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id.0).fetch_optional(state.catalog.pool()).await?;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
+        .bind(id.0)
+        .fetch_optional(state.catalog.pool())
+        .await?;
     if !matches!(kind.as_deref(), Some("movie") | Some("episode")) {
         return Err(ApiError::not_found("no such title"));
     }
-    let at = parse_at(&p.at).ok_or_else(|| ApiError::bad_request("at must be an RFC 3339 time or epoch milliseconds"))?;
+    let at = parse_at(&p.at).ok_or_else(|| {
+        ApiError::bad_request("at must be an RFC 3339 time or epoch milliseconds")
+    })?;
     // a device clock running ahead can't win forever
     let at = at.min(Utc::now());
-    let applied = merge_offline(state.catalog.pool(), a.profile, id, p.position_ms, p.played, at).await?;
+    let applied = merge_offline(
+        state.catalog.pool(),
+        a.profile,
+        id,
+        p.position_ms,
+        p.played,
+        at,
+    )
+    .await?;
     Ok(Json(json!({ "applied": applied })))
 }
 
 /// Writes the report when it is newer than the stored state. Returns whether it was applied.
-pub async fn merge_offline(pool: &sqlx::PgPool, profile: ProfileId, title: TitleId, position_ms: i64, played: bool, at: DateTime<Utc>) -> Result<bool, sqlx::Error> {
+pub async fn merge_offline(
+    pool: &sqlx::PgPool,
+    profile: ProfileId,
+    title: TitleId,
+    position_ms: i64,
+    played: bool,
+    at: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "INSERT INTO watch_state (profile_id, title_id, position_ms, played, play_count, last_played, updated_at)
          VALUES ($1, $2, $3, $4, CASE WHEN $4 THEN 1 ELSE 0 END, $5, $5)
@@ -723,7 +1006,11 @@ pub async fn merge_offline(pool: &sqlx::PgPool, profile: ProfileId, title: Title
 pub fn spawn_runner(state: ApiState) {
     tokio::spawn(async move {
         // jobs interrupted by a restart start again
-        let _ = sqlx::query("UPDATE downloads SET state = 'queued', progress = 0 WHERE state = 'preparing'").execute(state.catalog.pool()).await;
+        let _ = sqlx::query(
+            "UPDATE downloads SET state = 'queued', progress = 0 WHERE state = 'preparing'",
+        )
+        .execute(state.catalog.pool())
+        .await;
         let mut last_sweep = Instant::now();
         loop {
             tokio::select! {
@@ -742,7 +1029,9 @@ pub fn spawn_runner(state: ApiState) {
 }
 
 async fn tick(state: &ApiState) -> Result<(), sqlx::Error> {
-    let (Some(pb), Some(dir)) = (state.hooks.playback(), state.hooks.downloads_dir()) else { return Ok(()) };
+    let (Some(pb), Some(dir)) = (state.hooks.playback(), state.hooks.downloads_dir()) else {
+        return Ok(());
+    };
     let live = pb.transcodes_in_use();
     let max = pb.config().max_transcodes + pb.workers().map_or(0, |h| h.total_slots());
     let running = state.downloads.running.lock().expect("running").len();
@@ -761,7 +1050,11 @@ async fn tick(state: &ApiState) -> Result<(), sqlx::Error> {
 }
 
 /// Takes the oldest queued job and runs it. False when there is none.
-async fn start_next(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService>, dir: &FsPath) -> Result<bool, sqlx::Error> {
+async fn start_next(
+    state: &ApiState,
+    pb: &Arc<tachyon_playback::PlaybackService>,
+    dir: &FsPath,
+) -> Result<bool, sqlx::Error> {
     let row: Option<Row> = sqlx::query_as(&format!(
         "UPDATE downloads SET state = 'preparing', error = NULL, updated_at = now()
          WHERE id = (SELECT id FROM downloads WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
@@ -775,7 +1068,12 @@ async fn start_next(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService
         return Ok(true);
     };
     if let Err(e) = tokio::fs::create_dir_all(dir).await {
-        fail(state, row.id, &format!("cannot create the downloads folder: {e}")).await;
+        fail(
+            state,
+            row.id,
+            &format!("cannot create the downloads folder: {e}"),
+        )
+        .await;
         return Ok(true);
     }
     // the job's own estimate is already counted among the jobs being made
@@ -784,7 +1082,13 @@ async fn start_next(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService
         return Ok(true);
     }
     let cancelled = Arc::new(AtomicBool::new(false));
-    state.downloads.running.lock().expect("running").insert(row.id, Running { pid: None, cancelled: cancelled.clone() });
+    state.downloads.running.lock().expect("running").insert(
+        row.id,
+        Running {
+            pid: None,
+            cancelled: cancelled.clone(),
+        },
+    );
     let (st, pb, dir) = (state.clone(), pb.clone(), dir.to_path_buf());
     tokio::spawn(async move {
         let id = row.id;
@@ -805,12 +1109,29 @@ async fn start_next(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService
 }
 
 async fn fail(state: &ApiState, id: i64, why: &str) {
-    let _ = sqlx::query("UPDATE downloads SET state = 'failed', error = $2, updated_at = now() WHERE id = $1").bind(id).bind(why.chars().take(500).collect::<String>()).execute(state.catalog.pool()).await;
+    let _ = sqlx::query(
+        "UPDATE downloads SET state = 'failed', error = $2, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(why.chars().take(500).collect::<String>())
+    .execute(state.catalog.pool())
+    .await;
 }
 
-async fn run_job(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService>, dir: &FsPath, row: &Row, spec: &Spec, cancelled: &AtomicBool) -> Result<(), String> {
+async fn run_job(
+    state: &ApiState,
+    pb: &Arc<tachyon_playback::PlaybackService>,
+    dir: &FsPath,
+    row: &Row,
+    spec: &Spec,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
     use std::process::Stdio;
-    let streams = state.q().track_rows(row.file_id).await.map_err(|e| e.message)?;
+    let streams = state
+        .q()
+        .track_rows(row.file_id)
+        .await
+        .map_err(|e| e.message)?;
     let media = crate::queries::media_info(&spec.container, spec.duration_ms, &streams);
     let tracks = download::text_tracks(&media);
     let input = pb.loopback_url(&spec.source, &spec.path);
@@ -825,7 +1146,13 @@ async fn run_job(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService>, 
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
-    if let Some(r) = state.downloads.running.lock().expect("running").get_mut(&row.id) {
+    if let Some(r) = state
+        .downloads
+        .running
+        .lock()
+        .expect("running")
+        .get_mut(&row.id)
+    {
         r.pid = child.id();
         // started while live playback holds every slot? stay stopped until it frees one
         if state.downloads.paused.load(Ordering::SeqCst) {
@@ -856,13 +1183,27 @@ async fn run_job(state: &ApiState, pb: &Arc<tachyon_playback::PlaybackService>, 
         return Ok(());
     }
     if !status.success() {
-        let why = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("ffmpeg failed");
+        let why = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("ffmpeg failed");
         return Err(format!("ffmpeg: {why}"));
     }
-    tokio::fs::rename(&part, &out).await.map_err(|e| e.to_string())?;
-    let size = tokio::fs::metadata(&out).await.map_err(|e| e.to_string())?.len() as i64;
+    tokio::fs::rename(&part, &out)
+        .await
+        .map_err(|e| e.to_string())?;
+    let size = tokio::fs::metadata(&out)
+        .await
+        .map_err(|e| e.to_string())?
+        .len() as i64;
     // WebVTT sidecars next to the file (best effort: they can still be made on request)
-    for e in pb.subtitle_entries(&spec.source, &spec.path, &media).await.into_iter().take(24) {
+    for e in pb
+        .subtitle_entries(&spec.source, &spec.path, &media)
+        .await
+        .into_iter()
+        .take(24)
+    {
         if cancelled.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -892,12 +1233,31 @@ async fn make_room(state: &ApiState, incoming: i64) -> Result<bool, sqlx::Error>
     .fetch_all(state.catalog.pool())
     .await?;
     let reserved: i64 = sqlx::query_scalar("SELECT coalesce(sum(coalesce(est_bytes, 0)), 0)::bigint FROM downloads WHERE state = 'preparing'").fetch_one(state.catalog.pool()).await?;
-    let entries: Vec<CacheEntry> = rows.into_iter().map(|(id, bytes, last_used)| CacheEntry { id, bytes, last_used }).collect();
-    let plan = plan_eviction(&entries, reserved, budget_bytes(state).await, incoming, Utc::now());
+    let entries: Vec<CacheEntry> = rows
+        .into_iter()
+        .map(|(id, bytes, last_used)| CacheEntry {
+            id,
+            bytes,
+            last_used,
+        })
+        .collect();
+    let plan = plan_eviction(
+        &entries,
+        reserved,
+        budget_bytes(state).await,
+        incoming,
+        Utc::now(),
+    );
     if let Some(dir) = state.hooks.downloads_dir() {
         for id in &plan.evict {
-            tracing::info!(download = id, "evicting an idle download to stay under the cache budget");
-            let _ = sqlx::query("DELETE FROM downloads WHERE id = $1").bind(id).execute(state.catalog.pool()).await;
+            tracing::info!(
+                download = id,
+                "evicting an idle download to stay under the cache budget"
+            );
+            let _ = sqlx::query("DELETE FROM downloads WHERE id = $1")
+                .bind(id)
+                .execute(state.catalog.pool())
+                .await;
             remove_files(&dir, *id).await;
         }
     }
@@ -919,7 +1279,11 @@ mod tests {
         Utc::now() - chrono::Duration::days(days_ago)
     }
     fn e(id: i64, gb: i64, days_ago: i64) -> CacheEntry {
-        CacheEntry { id, bytes: gb * 1_000_000_000, last_used: at(days_ago) }
+        CacheEntry {
+            id,
+            bytes: gb * 1_000_000_000,
+            last_used: at(days_ago),
+        }
     }
     const GB: i64 = 1_000_000_000;
 
@@ -930,7 +1294,11 @@ mod tests {
         assert_eq!(slots(1, 2, 0, 2), Slots::Run(2));
         assert_eq!(slots(2, 2, 1, 1), Slots::Hold, "viewers have every slot");
         assert_eq!(slots(3, 2, 0, 1), Slots::Hold);
-        assert_eq!(slots(0, 2, 0, 0), Slots::Run(0), "download_transcodes = 0 never starts one");
+        assert_eq!(
+            slots(0, 2, 0, 0),
+            Slots::Run(0),
+            "download_transcodes = 0 never starts one"
+        );
     }
 
     #[test]
@@ -938,7 +1306,13 @@ mod tests {
         let entries = [e(1, 20, 30), e(2, 20, 10), e(3, 20, 1)];
         // 60 GB used of 50: the least recently used idle one goes, which is enough
         let ev = plan_eviction(&entries, 0, 50 * GB, 0, Utc::now());
-        assert_eq!(ev, Eviction { evict: vec![1], fits: true });
+        assert_eq!(
+            ev,
+            Eviction {
+                evict: vec![1],
+                fits: true
+            }
+        );
         // a new 25 GB job needs two out; the 1-day-old one is protected
         let ev = plan_eviction(&entries, 0, 50 * GB, 25 * GB, Utc::now());
         assert_eq!(ev.evict, vec![1, 2]);
@@ -948,25 +1322,48 @@ mod tests {
         assert_eq!(ev.evict, vec![1, 2]);
         assert!(!ev.fits, "20 + 35 > 50 with the fresh job kept");
         // plenty of room: nothing goes
-        assert_eq!(plan_eviction(&entries, 0, 100 * GB, 10 * GB, Utc::now()), Eviction { evict: vec![], fits: true });
+        assert_eq!(
+            plan_eviction(&entries, 0, 100 * GB, 10 * GB, Utc::now()),
+            Eviction {
+                evict: vec![],
+                fits: true
+            }
+        );
         // jobs being made count as used
         let ev = plan_eviction(&entries[..1], 40 * GB, 50 * GB, 5 * GB, Utc::now());
-        assert_eq!(ev, Eviction { evict: vec![1], fits: true });
+        assert_eq!(
+            ev,
+            Eviction {
+                evict: vec![1],
+                fits: true
+            }
+        );
     }
 
     #[test]
     fn nothing_idle_means_nothing_evicted() {
         let ev = plan_eviction(&[e(1, 30, 2), e(2, 30, 6)], 0, 50 * GB, 1, Utc::now());
-        assert_eq!(ev, Eviction { evict: vec![], fits: false });
+        assert_eq!(
+            ev,
+            Eviction {
+                evict: vec![],
+                fits: false
+            }
+        );
     }
 
     #[test]
     fn offline_times() {
         assert!(parse_at(&At::Text("2026-03-01T10:00:00Z".into())).is_some());
         assert!(parse_at(&At::Text("2026-03-01T12:00:00+02:00".into())).is_some());
-        assert_eq!(parse_at(&At::Ms(1_700_000_000_000)).unwrap().timestamp(), 1_700_000_000);
+        assert_eq!(
+            parse_at(&At::Ms(1_700_000_000_000)).unwrap().timestamp(),
+            1_700_000_000
+        );
         assert!(parse_at(&At::Text("yesterday".into())).is_none());
-        let j: OfflineProgress = serde_json::from_str(r#"{"positionMs": 5000, "played": false, "at": 1700000000000}"#).unwrap();
+        let j: OfflineProgress =
+            serde_json::from_str(r#"{"positionMs": 5000, "played": false, "at": 1700000000000}"#)
+                .unwrap();
         assert!(matches!(j.at, At::Ms(_)));
     }
 

@@ -41,12 +41,26 @@ impl Signal {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Signal::Audio, Signal::Release, Signal::Folder, Signal::Tmdb, Signal::Country, Signal::Season, Signal::Show, Signal::Manual].into_iter().find(|x| x.as_str() == s)
+        [
+            Signal::Audio,
+            Signal::Release,
+            Signal::Folder,
+            Signal::Tmdb,
+            Signal::Country,
+            Signal::Season,
+            Signal::Show,
+            Signal::Manual,
+        ]
+        .into_iter()
+        .find(|x| x.as_str() == s)
     }
 
     /// Whether this signal came from the file itself (what show-level inference is built on).
     pub fn is_evidence(self) -> bool {
-        matches!(self, Signal::Audio | Signal::Release | Signal::Folder | Signal::Manual)
+        matches!(
+            self,
+            Signal::Audio | Signal::Release | Signal::Folder | Signal::Manual
+        )
     }
 }
 
@@ -76,7 +90,13 @@ impl Why {
         }
     }
 
-    pub const ALL: [Why; 5] = [Why::NoSignal, Why::UnlabelledTracks, Why::MultiUnproven, Why::DubbedUnnamed, Why::MixedLanguages];
+    pub const ALL: [Why; 5] = [
+        Why::NoSignal,
+        Why::UnlabelledTracks,
+        Why::MultiUnproven,
+        Why::DubbedUnnamed,
+        Why::MixedLanguages,
+    ];
 }
 
 /// What one copy's name and folders say.
@@ -98,11 +118,20 @@ pub struct NameSignals {
 /// Reads the tags and folders of a path relative to its source.
 pub fn name_signals(path: &str) -> NameSignals {
     let r = tachyon_release_parser::parse(path);
-    let mut s = NameSignals { multi: r.dual_audio || r.languages.iter().any(|l| l == "multi"), dubbed: r.dubbed, subbed: r.subbed, ..NameSignals::default() };
+    let mut s = NameSignals {
+        multi: r.dual_audio || r.languages.iter().any(|l| l == "multi"),
+        dubbed: r.dubbed,
+        subbed: r.subbed,
+        ..NameSignals::default()
+    };
     s.langs = r.languages.into_iter().filter(|l| l != "multi").collect();
     let dirs: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     for d in dirs.iter().take(dirs.len().saturating_sub(1)) {
-        let compact: String = d.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let compact: String = d
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
         if matches!(compact.as_str(), "anime" | "animes") {
             s.anime_folder = true;
         } else if let Some(l) = folder_language(&compact) {
@@ -117,9 +146,12 @@ pub fn name_signals(path: &str) -> NameSignals {
 /// A folder name (letters and digits only, lower case) that names a language.
 fn folder_language(c: &str) -> Option<&'static str> {
     Some(match c {
-        "kdrama" | "kdramas" | "koreandrama" | "koreandramas" | "korean" | "koreanmovies" | "koreanshows" | "koreanfilms" => "ko",
-        "jdrama" | "jdramas" | "japanesedrama" | "japanesedramas" | "japanese" | "japanesemovies" | "japanesefilms" => "ja",
-        "cdrama" | "cdramas" | "tdrama" | "chinesedrama" | "chinesedramas" | "chinese" | "chinesemovies" | "chinesefilms" => "zh",
+        "kdrama" | "kdramas" | "koreandrama" | "koreandramas" | "korean" | "koreanmovies"
+        | "koreanshows" | "koreanfilms" => "ko",
+        "jdrama" | "jdramas" | "japanesedrama" | "japanesedramas" | "japanese"
+        | "japanesemovies" | "japanesefilms" => "ja",
+        "cdrama" | "cdramas" | "tdrama" | "chinesedrama" | "chinesedramas" | "chinese"
+        | "chinesemovies" | "chinesefilms" => "zh",
         "thaidrama" | "thaidramas" | "thai" => "th",
         "bollywood" | "hindi" | "hindimovies" => "hi",
         "asiandrama" | "asiandramas" | "asian" | "asianmovies" | "asiancinema" => "asian",
@@ -193,7 +225,9 @@ pub fn display_name(code: &str) -> String {
             let n = crate::languages::lang_name(c);
             if n == c {
                 let mut ch = c.chars();
-                ch.next().map(|f| f.to_uppercase().collect::<String>() + ch.as_str()).unwrap_or_default()
+                ch.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + ch.as_str())
+                    .unwrap_or_default()
             } else {
                 n
             }
@@ -234,8 +268,14 @@ mod tests {
         let s = name_signals("Shows/KDrama/My Show/Season 1/My.Show.S01E01.1080p.WEB.mkv");
         assert_eq!(strs(&s.folder_langs), ["ko"]);
         assert!(!s.anime_folder);
-        assert_eq!(strs(&name_signals("TV/C-Drama/Show/e1.mkv").folder_langs), ["zh"]);
-        assert_eq!(strs(&name_signals("TV/AsianDrama/Show/e1.mkv").folder_langs), ["asian"]);
+        assert_eq!(
+            strs(&name_signals("TV/C-Drama/Show/e1.mkv").folder_langs),
+            ["zh"]
+        );
+        assert_eq!(
+            strs(&name_signals("TV/AsianDrama/Show/e1.mkv").folder_langs),
+            ["asian"]
+        );
         assert!(name_signals("Media/Anime/Show/e1.mkv").anime_folder);
         // The file's own name is not a folder.
         assert!(name_signals("Shows/kdrama.mkv").folder_langs.is_empty());
@@ -245,19 +285,47 @@ mod tests {
     #[test]
     fn countries() {
         assert_eq!(countries_language(&["KR".into()]).as_deref(), Some("ko"));
-        assert_eq!(countries_language(&["US".into(), "GB".into()]).as_deref(), Some("en"));
-        assert_eq!(countries_language(&["US".into(), "FR".into()]), None, "a co-production could be either");
-        assert_eq!(countries_language(&["US".into(), "IN".into()]), None, "India has no single language");
+        assert_eq!(
+            countries_language(&["US".into(), "GB".into()]).as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            countries_language(&["US".into(), "FR".into()]),
+            None,
+            "a co-production could be either"
+        );
+        assert_eq!(
+            countries_language(&["US".into(), "IN".into()]),
+            None,
+            "India has no single language"
+        );
         assert_eq!(countries_language(&[]), None);
     }
 
     #[test]
     fn signal_names_round_trip() {
-        for s in [Signal::Audio, Signal::Release, Signal::Folder, Signal::Tmdb, Signal::Country, Signal::Season, Signal::Show] {
+        for s in [
+            Signal::Audio,
+            Signal::Release,
+            Signal::Folder,
+            Signal::Tmdb,
+            Signal::Country,
+            Signal::Season,
+            Signal::Show,
+        ] {
             assert_eq!(Signal::parse(s.as_str()), Some(s));
         }
-        assert!(Signal::Audio < Signal::Release && Signal::Release < Signal::Folder && Signal::Folder < Signal::Tmdb && Signal::Tmdb < Signal::Country);
-        assert!(Signal::Folder.is_evidence() && !Signal::Tmdb.is_evidence() && !Signal::Show.is_evidence());
+        assert!(
+            Signal::Audio < Signal::Release
+                && Signal::Release < Signal::Folder
+                && Signal::Folder < Signal::Tmdb
+                && Signal::Tmdb < Signal::Country
+        );
+        assert!(
+            Signal::Folder.is_evidence()
+                && !Signal::Tmdb.is_evidence()
+                && !Signal::Show.is_evidence()
+        );
         assert_eq!(display_name("de"), "German");
         assert_eq!(display_name("nordic"), "Nordic");
         assert_eq!(display_name("xx"), "Xx");

@@ -80,10 +80,19 @@ async fn run(cfg: &NatsConfig, events: &Events) -> anyhow::Result<()> {
         let c: jetstream::consumer::Consumer<pull::Config> = st
             .get_or_create_consumer(
                 &cfg.consumer,
-                pull::Config { durable_name: Some(cfg.consumer.clone()), ack_policy: jetstream::consumer::AckPolicy::Explicit, max_ack_pending: 5000, ..Default::default() },
+                pull::Config {
+                    durable_name: Some(cfg.consumer.clone()),
+                    ack_policy: jetstream::consumer::AckPolicy::Explicit,
+                    max_ack_pending: 5000,
+                    ..Default::default()
+                },
             )
             .await?;
-        c.stream().max_messages_per_batch(500).expires(Duration::from_secs(5)).messages().await?
+        c.stream()
+            .max_messages_per_batch(500)
+            .expires(Duration::from_secs(5))
+            .messages()
+            .await?
     };
     tracing::info!(url = %cfg.url, stream = %cfg.stream, consumer = %cfg.consumer, "NATS intake running");
     // Up to 500 events or 1 s per ingest batch.
@@ -95,7 +104,9 @@ async fn run(cfg: &NatsConfig, events: &Events) -> anyhow::Result<()> {
             let m = m?;
             match decode_nats_message(m.subject.as_str(), &m.payload) {
                 Ok(ev) => batch.push(ev),
-                Err(e) => tracing::warn!(subject = %m.subject, error = %e, "undecodable NATS event dropped"),
+                Err(e) => {
+                    tracing::warn!(subject = %m.subject, error = %e, "undecodable NATS event dropped")
+                }
             }
             msgs.push(m);
         }
@@ -107,7 +118,9 @@ async fn run(cfg: &NatsConfig, events: &Events) -> anyhow::Result<()> {
                 }
             }
             // Not acked: JetStream redelivers after the ack wait.
-            Err(e) => tracing::warn!(error = %e, "NATS events not ingested; they will be redelivered"),
+            Err(e) => {
+                tracing::warn!(error = %e, "NATS events not ingested; they will be redelivered")
+            }
         }
     }
     Ok(())
@@ -120,13 +133,19 @@ mod tests {
     #[test]
     fn config_defaults() {
         let c: NatsConfig = toml::from_str(r#"url = "nats://127.0.0.1:4222""#).unwrap();
-        assert_eq!((c.stream.as_str(), c.consumer.as_str(), c.max_age_days), ("TACHYON", "tachyon-ingest", 7));
+        assert_eq!(
+            (c.stream.as_str(), c.consumer.as_str(), c.max_age_days),
+            ("TACHYON", "tachyon-ingest", 7)
+        );
         assert!(c.creds.is_none());
     }
 
     #[test]
     fn subjects_cover_every_source() {
         assert_eq!(SUBJECTS, "tachyon.files.>");
-        assert_eq!(tachyon_ingest::source_from_subject("tachyon.files.webdav"), Some("webdav"));
+        assert_eq!(
+            tachyon_ingest::source_from_subject("tachyon.files.webdav"),
+            Some("webdav")
+        );
     }
 }

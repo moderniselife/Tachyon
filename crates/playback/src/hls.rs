@@ -65,7 +65,10 @@ mod tests {
         assert!(!media_playlist(&plan, 0).contains("EXT-X-START"));
         let p = media_playlist(&plan, 3);
         let at = plan.segments[3].start;
-        assert!(p.contains(&format!("#EXT-X-START:TIME-OFFSET={at:.3},PRECISE=YES\n")), "{p}");
+        assert!(
+            p.contains(&format!("#EXT-X-START:TIME-OFFSET={at:.3},PRECISE=YES\n")),
+            "{p}"
+        );
         assert!(p.find("EXT-X-START").unwrap() < p.find("EXT-X-MAP").unwrap());
     }
 
@@ -93,7 +96,14 @@ mod tests {
 
     #[test]
     fn master_playlist() {
-        let m = super::master_playlist(&Rendition { bandwidth_bps: 8_000_000, resolution: Some((1920, 1080)), codecs: Some("avc1.640028,mp4a.40.2".into()) }, "index.m3u8");
+        let m = super::master_playlist(
+            &Rendition {
+                bandwidth_bps: 8_000_000,
+                resolution: Some((1920, 1080)),
+                codecs: Some("avc1.640028,mp4a.40.2".into()),
+            },
+            "index.m3u8",
+        );
         assert!(m.contains("#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\nindex.m3u8\n"));
         let m = super::master_playlist(&Rendition::default(), "index.m3u8");
         assert!(m.contains("BANDWIDTH=100000\n"));

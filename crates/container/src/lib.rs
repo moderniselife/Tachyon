@@ -44,7 +44,9 @@ impl StartChunk {
             StartChunk::None => 0,
             StartChunk::Bytes(b) => b,
             StartChunk::Seconds(s) if s > 0.0 => match duration_ms {
-                Some(ms) if ms > 1000 => ((media_bytes as f64 * s * 1000.0 / ms as f64) as u64).clamp(2 << 20, 64 << 20),
+                Some(ms) if ms > 1000 => {
+                    ((media_bytes as f64 * s * 1000.0 / ms as f64) as u64).clamp(2 << 20, 64 << 20)
+                }
                 _ => 8 << 20,
             },
             StartChunk::Seconds(_) => 0,
@@ -129,7 +131,9 @@ impl<'a> Reader<'a> {
     pub async fn read_many(&mut self, ranges: &[(u64, usize)]) -> anyhow::Result<Vec<Bytes>> {
         let size = self.size;
         let r = self.r;
-        let futs = ranges.iter().map(|&(o, l)| async move { r.read_at(o, l.min(size.saturating_sub(o) as usize)).await });
+        let futs = ranges.iter().map(|&(o, l)| async move {
+            r.read_at(o, l.min(size.saturating_sub(o) as usize)).await
+        });
         self.reads += ranges.len() as u32;
         futures::future::try_join_all(futs).await
     }
@@ -142,16 +146,31 @@ pub async fn open_index(r: &dyn RangeRead, size: u64) -> anyhow::Result<OpenInde
 
 /// Builds the open index, learning the size from the first read when not given,
 /// and fetching a start chunk in the same request as the header where it can.
-pub async fn open_index_with(r: &dyn RangeRead, size: Option<u64>, chunk: StartChunk) -> anyhow::Result<OpenIndex> {
+pub async fn open_index_with(
+    r: &dyn RangeRead,
+    size: Option<u64>,
+    chunk: StartChunk,
+) -> anyhow::Result<OpenIndex> {
     let (head, total) = match size {
         Some(s) => (r.read_at(0, (s as usize).min(HEAD_BYTES)).await?, Some(s)),
         None => r.read_head(HEAD_BYTES).await?,
     };
-    let size = total.ok_or_else(|| anyhow::anyhow!("the source did not say how big the file is"))?;
-    let mut rd = Reader { r, head: head.clone(), size, reads: 1 };
+    let size =
+        total.ok_or_else(|| anyhow::anyhow!("the source did not say how big the file is"))?;
+    let mut rd = Reader {
+        r,
+        head: head.clone(),
+        size,
+        reads: 1,
+    };
     let mut idx = if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         mkv::index(&mut rd, chunk).await?
-    } else if head.len() >= 8 && matches!(&head[4..8], b"ftyp" | b"moov" | b"free" | b"skip" | b"wide" | b"mdat") {
+    } else if head.len() >= 8
+        && matches!(
+            &head[4..8],
+            b"ftyp" | b"moov" | b"free" | b"skip" | b"wide" | b"mdat"
+        )
+    {
         mp4::index(&mut rd, chunk).await?
     } else {
         OpenIndex {
@@ -206,7 +225,10 @@ pub(crate) mod testutil {
 
     impl Mem {
         pub fn new(data: Vec<u8>) -> Self {
-            Self { data, reads: AtomicU32::new(0) }
+            Self {
+                data,
+                reads: AtomicU32::new(0),
+            }
         }
     }
 

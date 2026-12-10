@@ -17,7 +17,10 @@ fn decode(s: &str) -> String {
         match b[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < b.len() => {
-                match std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                match std::str::from_utf8(&b[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+                {
                     Some(v) => {
                         out.push(v);
                         i += 2;
@@ -34,7 +37,9 @@ fn decode(s: &str) -> String {
 
 impl Params {
     pub fn parse(query: Option<&str>) -> Self {
-        let Some(q) = query else { return Self::default() };
+        let Some(q) = query else {
+            return Self::default();
+        };
         Params(
             q.split('&')
                 .filter(|kv| !kv.is_empty())
@@ -49,7 +54,10 @@ impl Params {
     /// First non-empty value of `key` (any case).
     pub fn get(&self, key: &str) -> Option<&str> {
         let key = key.to_ascii_lowercase();
-        self.0.iter().find(|(k, v)| *k == key && !v.is_empty()).map(|(_, v)| v.as_str())
+        self.0
+            .iter()
+            .find(|(k, v)| *k == key && !v.is_empty())
+            .map(|(_, v)| v.as_str())
     }
 
     /// Every value of `key`, each split on `,` and `|`, empty pieces dropped.
@@ -66,7 +74,10 @@ impl Params {
     }
 
     pub fn set(&self, key: &str) -> HashSet<String> {
-        self.list(key).into_iter().map(|s| s.to_ascii_lowercase()).collect()
+        self.list(key)
+            .into_iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect()
     }
 
     pub fn bool(&self, key: &str) -> Option<bool> {
@@ -86,7 +97,10 @@ impl Params {
     }
 
     pub fn guids(&self, key: &str) -> Vec<Guid> {
-        self.list(key).iter().filter_map(|s| s.parse().ok()).collect()
+        self.list(key)
+            .iter()
+            .filter_map(|s| s.parse().ok())
+            .collect()
     }
 
     /// Pairs as the shape `find_token` takes.
@@ -110,7 +124,9 @@ mod tests {
 
     #[test]
     fn names_are_case_insensitive_and_values_decoded() {
-        let p = Params::parse(Some("UserId=abc&includeItemTypes=Movie%2CSeries&SearchTerm=big+buck%20bunny&x"));
+        let p = Params::parse(Some(
+            "UserId=abc&includeItemTypes=Movie%2CSeries&SearchTerm=big+buck%20bunny&x",
+        ));
         assert_eq!(p.get("userid"), Some("abc"));
         assert_eq!(p.get("USERID"), Some("abc"));
         assert_eq!(p.list("IncludeItemTypes"), vec!["Movie", "Series"]);
@@ -121,7 +137,9 @@ mod tests {
 
     #[test]
     fn lists_repeat_comma_and_pipe() {
-        let p = Params::parse(Some("ids=a,b&ids=c&genres=Action|Comedy&fields=Overview,,MediaSources"));
+        let p = Params::parse(Some(
+            "ids=a,b&ids=c&genres=Action|Comedy&fields=Overview,,MediaSources",
+        ));
         assert_eq!(p.list("ids"), vec!["a", "b", "c"]);
         assert_eq!(p.list("genres"), vec!["Action", "Comedy"]);
         assert!(p.set("fields").contains("mediasources"));
@@ -130,11 +148,16 @@ mod tests {
 
     #[test]
     fn typed_getters() {
-        let p = Params::parse(Some("recursive=True&limit=25&startIndex=x&parentId=7463687900010000000000000000007b"));
+        let p = Params::parse(Some(
+            "recursive=True&limit=25&startIndex=x&parentId=7463687900010000000000000000007b",
+        ));
         assert_eq!(p.bool("recursive"), Some(true));
         assert_eq!(p.i64("limit"), Some(25));
         assert_eq!(p.i64("startindex"), None);
-        assert_eq!(p.guid("parentid").map(|g| g.to_string()).as_deref(), Some("7463687900010000000000000000007b"));
+        assert_eq!(
+            p.guid("parentid").map(|g| g.to_string()).as_deref(),
+            Some("7463687900010000000000000000007b")
+        );
         assert_eq!(Params::parse(None), Params::default());
     }
 

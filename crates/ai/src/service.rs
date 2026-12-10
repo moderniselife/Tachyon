@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
-use crate::config::{apply_update, FileConfig, Settings, Usage, UsageMap, FEATURES, SETTING_KEY};
 use crate::config::Feature;
+use crate::config::{apply_update, FileConfig, Settings, Usage, UsageMap, FEATURES, SETTING_KEY};
 use crate::error::{AiError, Result};
 use crate::provider::{Completion, LlmClient, LlmRequest};
 use crate::stt::SttClient;
@@ -48,7 +48,10 @@ impl AiService {
             cache_dir,
             file,
             settings: RwLock::new(Arc::new(settings)),
-            http: reqwest::Client::builder().user_agent("tachyon-ai").build().expect("http client"),
+            http: reqwest::Client::builder()
+                .user_agent("tachyon-ai")
+                .build()
+                .expect("http client"),
             jobs: Default::default(),
             stt_gate: Semaphore::new(1),
             translate_gate: Semaphore::new(2),
@@ -61,13 +64,19 @@ impl AiService {
     }
 
     async fn stored(&self) -> Option<Value> {
-        sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(SETTING_KEY).fetch_optional(&self.pool).await.ok().flatten()
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+            .bind(SETTING_KEY)
+            .fetch_optional(&self.pool)
+            .await
+            .ok()
+            .flatten()
     }
 
     /// Read the saved settings (and keep the config-file ones where nothing is saved).
     pub async fn load(&self) {
         let stored = self.stored().await;
-        *self.settings.write().expect("ai settings lock") = Arc::new(Settings::build(&self.file, stored.as_ref()));
+        *self.settings.write().expect("ai settings lock") =
+            Arc::new(Settings::build(&self.file, stored.as_ref()));
     }
 
     /// Validate and save an admin's update, and apply it.
@@ -88,7 +97,8 @@ impl AiService {
             .execute(&self.pool)
             .await
             .map_err(UpdateError::Db)?;
-        *self.settings.write().expect("ai settings lock") = Arc::new(Settings::build(&self.file, Some(&next)));
+        *self.settings.write().expect("ai settings lock") =
+            Arc::new(Settings::build(&self.file, Some(&next)));
         Ok(())
     }
 
@@ -111,11 +121,17 @@ impl AiService {
             return Err(AiError::FeatureOff(f.as_str()));
         }
         match f {
-            Feature::Subtitles if !s.stt_configured() => Err(AiError::NotConfigured("speech-to-text is not set up".into())),
+            Feature::Subtitles if !s.stt_configured() => Err(AiError::NotConfigured(
+                "speech-to-text is not set up".into(),
+            )),
             Feature::Subtitles => Ok(s),
-            Feature::Posters if s.poster_llm_effective().is_none() => Err(AiError::NotConfigured("no language model is set up for posters".into())),
+            Feature::Posters if s.poster_llm_effective().is_none() => Err(AiError::NotConfigured(
+                "no language model is set up for posters".into(),
+            )),
             Feature::Posters => Ok(s),
-            _ if !s.llm_configured() => Err(AiError::NotConfigured("no language model is set up".into())),
+            _ if !s.llm_configured() => {
+                Err(AiError::NotConfigured("no language model is set up".into()))
+            }
             _ => Ok(s),
         }
     }
@@ -129,12 +145,32 @@ impl AiService {
             .bind(month)
             .fetch_all(&self.pool)
             .await?;
-        Ok(rows.into_iter().map(|(f, i, o, a, r)| (f, Usage { input_tokens: i, output_tokens: o, audio_seconds: a, requests: r })).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(f, i, o, a, r)| {
+                (
+                    f,
+                    Usage {
+                        input_tokens: i,
+                        output_tokens: o,
+                        audio_seconds: a,
+                        requests: r,
+                    },
+                )
+            })
+            .collect())
     }
 
     pub(crate) async fn check_budget(&self, s: &Settings, f: Feature) -> Result<()> {
-        let Some(limit) = s.budget(f) else { return Ok(()) };
-        let used = self.usage_month(&month_key()).await?.get(f.as_str()).map(|u| u.counted(f)).unwrap_or(0);
+        let Some(limit) = s.budget(f) else {
+            return Ok(());
+        };
+        let used = self
+            .usage_month(&month_key())
+            .await?
+            .get(f.as_str())
+            .map(|u| u.counted(f))
+            .unwrap_or(0);
         if used >= limit {
             return Err(AiError::Budget(f.as_str()));
         }
@@ -184,7 +220,11 @@ impl AiService {
     pub async fn complete(&self, f: Feature, req: &LlmRequest<'_>) -> Result<Completion> {
         let s = self.gate(f)?;
         self.check_budget(&s, f).await?;
-        let client = if f == Feature::Posters { LlmClient::for_posters(self.http.clone(), &s)? } else { LlmClient::new(self.http.clone(), &s)? };
+        let client = if f == Feature::Posters {
+            LlmClient::for_posters(self.http.clone(), &s)?
+        } else {
+            LlmClient::new(self.http.clone(), &s)?
+        };
         let c = client.complete(req).await?;
         self.record(f, c.input_tokens, c.output_tokens, 0).await;
         Ok(c)
@@ -192,13 +232,31 @@ impl AiService {
 
     /// Ask for JSON and validate it; an unusable answer is asked for again (up to `tries`),
     /// with the validator's complaint appended to the request.
-    pub async fn complete_json<T>(&self, f: Feature, system: &str, user: &str, max_tokens: u32, tries: usize, validate: impl Fn(&Value) -> std::result::Result<T, String>) -> Result<T> {
-        self.complete_json_seeing(f, system, user, &[], max_tokens, tries, validate).await
+    pub async fn complete_json<T>(
+        &self,
+        f: Feature,
+        system: &str,
+        user: &str,
+        max_tokens: u32,
+        tries: usize,
+        validate: impl Fn(&Value) -> std::result::Result<T, String>,
+    ) -> Result<T> {
+        self.complete_json_seeing(f, system, user, &[], max_tokens, tries, validate)
+            .await
     }
 
     /// [`AiService::complete_json`] with JPEG pictures shown to the model.
     #[allow(clippy::too_many_arguments)]
-    pub async fn complete_json_seeing<T>(&self, f: Feature, system: &str, user: &str, images: &[Vec<u8>], max_tokens: u32, tries: usize, validate: impl Fn(&Value) -> std::result::Result<T, String>) -> Result<T> {
+    pub async fn complete_json_seeing<T>(
+        &self,
+        f: Feature,
+        system: &str,
+        user: &str,
+        images: &[Vec<u8>],
+        max_tokens: u32,
+        tries: usize,
+        validate: impl Fn(&Value) -> std::result::Result<T, String>,
+    ) -> Result<T> {
         let mut complaint: Option<String> = None;
         let mut last = String::new();
         for _ in 0..tries.max(1) {
@@ -206,8 +264,22 @@ impl AiService {
                 Some(c) => format!("{user}\n\nYour previous answer was rejected: {c}. Answer again with only the corrected JSON."),
                 None => user.to_owned(),
             };
-            let c = self.complete(f, &LlmRequest { system, user: &user_msg, max_tokens, json: true, images }).await?;
-            match crate::json::extract(&c.text).ok_or_else(|| "the answer is not JSON".to_owned()).and_then(|v| validate(&v)) {
+            let c = self
+                .complete(
+                    f,
+                    &LlmRequest {
+                        system,
+                        user: &user_msg,
+                        max_tokens,
+                        json: true,
+                        images,
+                    },
+                )
+                .await?;
+            match crate::json::extract(&c.text)
+                .ok_or_else(|| "the answer is not JSON".to_owned())
+                .and_then(|v| validate(&v))
+            {
                 Ok(v) => return Ok(v),
                 Err(e) => {
                     last = e.clone();
@@ -225,7 +297,16 @@ impl AiService {
         if target == "llm" || target == "all" {
             let t = Instant::now();
             let r = match LlmClient::new(self.http.clone(), s) {
-                Ok(c) => c.complete(&LlmRequest { system: "", user: "Reply with the single word: ok", max_tokens: 16, json: false, images: &[] }).await.map(|c| c.text),
+                Ok(c) => c
+                    .complete(&LlmRequest {
+                        system: "",
+                        user: "Reply with the single word: ok",
+                        max_tokens: 16,
+                        json: false,
+                        images: &[],
+                    })
+                    .await
+                    .map(|c| c.text),
                 Err(e) => Err(e),
             };
             out.insert("llm".into(), match r {
@@ -236,10 +317,22 @@ impl AiService {
         if target == "posters" {
             let t = Instant::now();
             let r = match LlmClient::for_posters(self.http.clone(), s) {
-                Ok(c) => c.complete(&LlmRequest { system: "", user: "Reply with the single word: ok", max_tokens: 16, json: false, images: &[] }).await.map(|c| (c.text, ())),
+                Ok(c) => c
+                    .complete(&LlmRequest {
+                        system: "",
+                        user: "Reply with the single word: ok",
+                        max_tokens: 16,
+                        json: false,
+                        images: &[],
+                    })
+                    .await
+                    .map(|c| (c.text, ())),
                 Err(e) => Err(e),
             };
-            let model = s.poster_llm_effective().map(|l| l.model.clone()).unwrap_or_default();
+            let model = s
+                .poster_llm_effective()
+                .map(|l| l.model.clone())
+                .unwrap_or_default();
             out.insert("posters".into(), match r {
                 Ok((text, _)) => json!({ "ok": true, "ms": t.elapsed().as_millis() as u64, "model": model, "reply": text.chars().take(40).collect::<String>() }),
                 Err(e) => json!({ "ok": false, "ms": t.elapsed().as_millis() as u64, "error": e.to_string() }),
@@ -251,7 +344,9 @@ impl AiService {
                 Ok(c) => {
                     let mut wav = crate::subtitles::wav_header(16_000);
                     wav.extend(std::iter::repeat_n(0u8, 32_000));
-                    c.transcribe(&wav, "test.wav", "audio/wav", None, 1.0).await.map(|_| ())
+                    c.transcribe(&wav, "test.wav", "audio/wav", None, 1.0)
+                        .await
+                        .map(|_| ())
                 }
                 Err(e) => Err(e),
             };

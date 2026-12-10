@@ -29,22 +29,32 @@ pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "av
 const MAX_PAGE: u64 = 40 << 20;
 
 fn is_page(name: &str) -> bool {
-    if name.ends_with('/') || name.starts_with("__MACOSX") || name.split('/').any(|s| s.starts_with('.')) {
+    if name.ends_with('/')
+        || name.starts_with("__MACOSX")
+        || name.split('/').any(|s| s.starts_with('.'))
+    {
         return false;
     }
-    name.rsplit_once('.').is_some_and(|(_, e)| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    name.rsplit_once('.')
+        .is_some_and(|(_, e)| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// The page entries of an archive in reading order.
 pub fn page_list<R: Read + Seek>(z: &mut zip::ZipArchive<R>) -> Vec<String> {
-    let mut pages: Vec<String> = z.file_names().filter(|n| is_page(n)).map(str::to_string).collect();
+    let mut pages: Vec<String> = z
+        .file_names()
+        .filter(|n| is_page(n))
+        .map(str::to_string)
+        .collect();
     pages.sort_by(|a, b| natural_cmp(a, b));
     pages
 }
 
 /// One entry of a zip (a comic page, an EPUB resource), refusing anything huge.
 pub fn read_zip_entry<R: Read + Seek>(z: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>> {
-    let mut f = z.by_name(name).map_err(|e| MediaError::Unreadable(format!("{name}: {e}")))?;
+    let mut f = z
+        .by_name(name)
+        .map_err(|e| MediaError::Unreadable(format!("{name}: {e}")))?;
     if f.size() > MAX_PAGE {
         return Err(MediaError::Unreadable(format!("{name} is too large")));
     }
@@ -97,11 +107,21 @@ fn parse_comic_info(xml: &str, m: &mut ComicMeta) {
 /// Reads a CBZ: page list, ComicInfo.xml and the first page as cover.
 pub fn read_comic<R: Read + Seek>(reader: R) -> Result<ComicMeta> {
     let mut z = zip::ZipArchive::new(reader).map_err(|e| MediaError::Unreadable(e.to_string()))?;
-    let mut m = ComicMeta { pages: page_list(&mut z), ..Default::default() };
+    let mut m = ComicMeta {
+        pages: page_list(&mut z),
+        ..Default::default()
+    };
     if m.pages.is_empty() {
         return Err(MediaError::Unreadable("no images in the archive".into()));
     }
-    let info = z.file_names().find(|n| n.rsplit('/').next().is_some_and(|f| f.eq_ignore_ascii_case("ComicInfo.xml"))).map(str::to_string);
+    let info = z
+        .file_names()
+        .find(|n| {
+            n.rsplit('/')
+                .next()
+                .is_some_and(|f| f.eq_ignore_ascii_case("ComicInfo.xml"))
+        })
+        .map(str::to_string);
     if let Some(name) = info {
         if let Ok(b) = read_zip_entry(&mut z, &name) {
             parse_comic_info(&String::from_utf8_lossy(&b), &mut m);
@@ -119,13 +139,33 @@ mod tests {
     #[test]
     fn pages_only_and_in_order() {
         assert!(is_page("001.jpg") && is_page("Chapter 1/p10.PNG"));
-        assert!(!is_page("ComicInfo.xml") && !is_page("__MACOSX/001.jpg") && !is_page("a/.hidden.jpg") && !is_page("dir/"));
+        assert!(
+            !is_page("ComicInfo.xml")
+                && !is_page("__MACOSX/001.jpg")
+                && !is_page("a/.hidden.jpg")
+                && !is_page("dir/")
+        );
     }
 
     #[test]
     fn comic_info_fields() {
         let mut m = ComicMeta::default();
         parse_comic_info("<ComicInfo><Title>Pilot</Title><Series>Saga</Series><Number>3</Number><Writer>BKV</Writer><Year>2012</Year></ComicInfo>", &mut m);
-        assert_eq!((m.title.as_deref(), m.series.as_deref(), m.number, m.writer.as_deref(), m.year), (Some("Pilot"), Some("Saga"), Some(3.0), Some("BKV"), Some(2012)));
+        assert_eq!(
+            (
+                m.title.as_deref(),
+                m.series.as_deref(),
+                m.number,
+                m.writer.as_deref(),
+                m.year
+            ),
+            (
+                Some("Pilot"),
+                Some("Saga"),
+                Some(3.0),
+                Some("BKV"),
+                Some(2012)
+            )
+        );
     }
 }

@@ -191,7 +191,14 @@ impl Catalog {
              SELECT * FROM UNNEST($1::bigint[], $2::bigint[], $3::bigint[], $4::text[], $5::text[])
              ON CONFLICT (file_id) DO NOTHING"
         };
-        let r = sqlx::query(sql).bind(&ids).bind(&sources).bind(&libs).bind(&kinds).bind(&paths).execute(self.pool()).await?;
+        let r = sqlx::query(sql)
+            .bind(&ids)
+            .bind(&sources)
+            .bind(&libs)
+            .bind(&kinds)
+            .bind(&paths)
+            .execute(self.pool())
+            .await?;
         Ok(r.rows_affected())
     }
 
@@ -235,7 +242,10 @@ impl Catalog {
     }
 
     pub async fn media_progress(&self) -> Result<MediaProgress> {
-        let rows: Vec<(String, i64)> = sqlx::query_as("SELECT state, count(*) FROM media_files GROUP BY 1").fetch_all(self.pool()).await?;
+        let rows: Vec<(String, i64)> =
+            sqlx::query_as("SELECT state, count(*) FROM media_files GROUP BY 1")
+                .fetch_all(self.pool())
+                .await?;
         let mut p = MediaProgress::default();
         for (s, n) in rows {
             match s.as_str() {
@@ -346,7 +356,12 @@ impl Catalog {
     }
 
     /// Record the outcome of an online art lookup (`art_key` None = nothing found; not tried again).
-    pub async fn set_album_art(&self, album: i64, art_key: Option<&str>, mbid: Option<&str>) -> Result<()> {
+    pub async fn set_album_art(
+        &self,
+        album: i64,
+        art_key: Option<&str>,
+        mbid: Option<&str>,
+    ) -> Result<()> {
         sqlx::query(
             "UPDATE music_albums SET art_key = COALESCE($2, art_key), mbid = COALESCE(mbid, $3), art_checked_at = now() WHERE id = $1",
         )
@@ -436,7 +451,12 @@ impl Catalog {
     }
 
     /// Store a single-file book (EPUB, PDF, comic, M4B) and link its file. Returns the book id.
-    pub async fn store_book(&self, b: &NewBook, file_id: i64, duration_ms: Option<i64>) -> Result<i64> {
+    pub async fn store_book(
+        &self,
+        b: &NewBook,
+        file_id: i64,
+        duration_ms: Option<i64>,
+    ) -> Result<i64> {
         let mut tx = self.pool().begin().await?;
         let id = self.upsert_book(&mut tx, b).await?;
         sqlx::query(
@@ -449,7 +469,10 @@ impl Catalog {
         .execute(&mut *tx)
         .await?;
         if !b.chapters.is_empty() {
-            sqlx::query("DELETE FROM book_chapters WHERE book_id = $1").bind(id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM book_chapters WHERE book_id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             for (i, c) in b.chapters.iter().enumerate() {
                 let end = b.chapters.get(i + 1).map(|n| n.start_ms).or(duration_ms);
                 sqlx::query("INSERT INTO book_chapters (book_id, idx, title, start_ms, end_ms) VALUES ($1, $2, $3, $4, $5)")
@@ -497,20 +520,34 @@ impl Catalog {
     }
 
     /// Fix the order and timeline of a folder audiobook's parts, with one chapter per part.
-    pub async fn apply_audiobook_layout(&self, book: i64, parts: &[PartLayout], chapters: &[NewChapter], duration_ms: i64) -> Result<()> {
+    pub async fn apply_audiobook_layout(
+        &self,
+        book: i64,
+        parts: &[PartLayout],
+        chapters: &[NewChapter],
+        duration_ms: i64,
+    ) -> Result<()> {
         let mut tx = self.pool().begin().await?;
         for p in parts {
-            sqlx::query("UPDATE book_files SET ord = $2, start_ms = $3 WHERE file_id = $1 AND book_id = $4")
-                .bind(p.file_id)
-                .bind(p.ord)
-                .bind(p.start_ms)
-                .bind(book)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE book_files SET ord = $2, start_ms = $3 WHERE file_id = $1 AND book_id = $4",
+            )
+            .bind(p.file_id)
+            .bind(p.ord)
+            .bind(p.start_ms)
+            .bind(book)
+            .execute(&mut *tx)
+            .await?;
         }
-        sqlx::query("DELETE FROM book_chapters WHERE book_id = $1").bind(book).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM book_chapters WHERE book_id = $1")
+            .bind(book)
+            .execute(&mut *tx)
+            .await?;
         for (i, c) in chapters.iter().enumerate() {
-            let end = chapters.get(i + 1).map(|n| n.start_ms).unwrap_or(duration_ms);
+            let end = chapters
+                .get(i + 1)
+                .map(|n| n.start_ms)
+                .unwrap_or(duration_ms);
             sqlx::query("INSERT INTO book_chapters (book_id, idx, title, start_ms, end_ms) VALUES ($1, $2, $3, $4, $5)")
                 .bind(book)
                 .bind(i as i32)
@@ -520,7 +557,11 @@ impl Catalog {
                 .execute(&mut *tx)
                 .await?;
         }
-        sqlx::query("UPDATE books SET duration_ms = $2, updated_at = now() WHERE id = $1").bind(book).bind(duration_ms).execute(&mut *tx).await?;
+        sqlx::query("UPDATE books SET duration_ms = $2, updated_at = now() WHERE id = $1")
+            .bind(book)
+            .bind(duration_ms)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -547,7 +588,11 @@ impl Catalog {
 
     /// Set the cover of a book (from an embedded picture found after the book row was made).
     pub async fn set_book_cover_if_missing(&self, book: i64, art_key: &str) -> Result<()> {
-        sqlx::query("UPDATE books SET art_key = COALESCE(art_key, $2) WHERE id = $1").bind(book).bind(art_key).execute(self.pool()).await?;
+        sqlx::query("UPDATE books SET art_key = COALESCE(art_key, $2) WHERE id = $1")
+            .bind(book)
+            .bind(art_key)
+            .execute(self.pool())
+            .await?;
         Ok(())
     }
 }

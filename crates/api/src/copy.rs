@@ -77,24 +77,42 @@ impl Default for CopySettings {
 
 impl CopySettings {
     pub fn concurrency_for(&self, source: &str) -> usize {
-        self.source_concurrency.get(source).copied().unwrap_or(self.concurrency).clamp(1, 16) as usize
+        self.source_concurrency
+            .get(source)
+            .copied()
+            .unwrap_or(self.concurrency)
+            .clamp(1, 16) as usize
     }
 
     /// Bytes per second, or 0 for unlimited.
     pub fn bytes_per_sec(&self) -> u64 {
-        self.bandwidth_mbps.filter(|m| *m > 0.0).map_or(0, |m| (m * 1_048_576.0) as u64)
+        self.bandwidth_mbps
+            .filter(|m| *m > 0.0)
+            .map_or(0, |m| (m * 1_048_576.0) as u64)
     }
 }
 
 pub async fn load_settings(pool: &PgPool) -> CopySettings {
-    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(SETTING).fetch_optional(pool).await.ok().flatten();
-    v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+        .bind(SETTING)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
 }
 
 fn clean_folder(f: &str) -> Result<String, ApiError> {
-    let parts: Vec<String> = f.split('/').map(sanitize).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<String> = f
+        .split('/')
+        .map(sanitize)
+        .filter(|p| !p.is_empty())
+        .collect();
     if parts.is_empty() || f.split('/').any(|p| p.trim() == "..") {
-        return Err(ApiError::bad_request("folders: use a plain folder name such as Movies (no .. and not empty)"));
+        return Err(ApiError::bad_request(
+            "folders: use a plain folder name such as Movies (no .. and not empty)",
+        ));
     }
     Ok(parts.join("/"))
 }
@@ -139,7 +157,13 @@ fn with_year(name: &str, year: Option<i32>) -> String {
 }
 
 fn extension(src_path: &str) -> String {
-    let e = src_path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let e = src_path
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     if !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()) {
         e
     } else {
@@ -166,11 +190,19 @@ pub fn dest_path(s: &CopySettings, t: &TitleInfo, edition: Option<&str>, src_pat
         let show = with_year(t.show.as_deref().unwrap_or(&t.name), t.show_year);
         let (sn, en) = (t.season.unwrap_or(0).max(0), t.episode.unwrap_or(0).max(0));
         let ep_name = sanitize(&t.name);
-        let tail = if ep_name.is_empty() || ep_name.to_ascii_lowercase().starts_with("episode ") { String::new() } else { format!(" - {ep_name}") };
+        let tail = if ep_name.is_empty() || ep_name.to_ascii_lowercase().starts_with("episode ") {
+            String::new()
+        } else {
+            format!(" - {ep_name}")
+        };
         format!("{folder}/{show}/Season {sn:02}/{show} - S{sn:02}E{en:02}{tail}.{ext}")
     } else {
         let base = with_year(&t.name, t.year);
-        let ed = edition.map(sanitize).filter(|e| !e.is_empty()).map(|e| format!(" {{edition-{e}}}")).unwrap_or_default();
+        let ed = edition
+            .map(sanitize)
+            .filter(|e| !e.is_empty())
+            .map(|e| format!(" {{edition-{e}}}"))
+            .unwrap_or_default();
         format!("{folder}/{base}/{base}{ed}.{ext}")
     }
 }
@@ -230,7 +262,13 @@ pub struct CopyJobDto {
 
 impl From<CopyJob> for CopyJobDto {
     fn from(j: CopyJob) -> Self {
-        let progress = if j.status == "done" { 1.0 } else if j.bytes_total > 0 { (j.bytes_done as f64 / j.bytes_total as f64).clamp(0.0, 1.0) } else { 0.0 };
+        let progress = if j.status == "done" {
+            1.0
+        } else if j.bytes_total > 0 {
+            (j.bytes_done as f64 / j.bytes_total as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         Self {
             id: j.id.to_string(),
             batch_id: j.batch_id.map(|b| b.to_string()),
@@ -256,11 +294,18 @@ impl From<CopyJob> for CopyJobDto {
 
 /// Jobs the worker may start, oldest first.
 pub async fn queued_jobs(pool: &PgPool) -> sqlx::Result<Vec<CopyJob>> {
-    sqlx::query_as(&format!("SELECT {JOB_COLS} FROM copy_jobs WHERE status = 'queued' ORDER BY id")).fetch_all(pool).await
+    sqlx::query_as(&format!(
+        "SELECT {JOB_COLS} FROM copy_jobs WHERE status = 'queued' ORDER BY id"
+    ))
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn job(pool: &PgPool, id: i64) -> sqlx::Result<Option<CopyJob>> {
-    sqlx::query_as(&format!("SELECT {JOB_COLS} FROM copy_jobs WHERE id = $1")).bind(id).fetch_optional(pool).await
+    sqlx::query_as(&format!("SELECT {JOB_COLS} FROM copy_jobs WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
 }
 
 /// Claims a queued job (false: it was paused or cancelled meanwhile).
@@ -276,7 +321,12 @@ pub async fn start_job(pool: &PgPool, id: i64) -> sqlx::Result<bool> {
 }
 
 /// Records progress and returns the job's status, so the worker notices a pause or cancel.
-pub async fn report_progress(pool: &PgPool, id: i64, done: u64, total: Option<u64>) -> sqlx::Result<Option<String>> {
+pub async fn report_progress(
+    pool: &PgPool,
+    id: i64,
+    done: u64,
+    total: Option<u64>,
+) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar(
         "UPDATE copy_jobs SET bytes_done = $2, bytes_total = coalesce($3, bytes_total), updated_at = now() WHERE id = $1 RETURNING status",
     )
@@ -314,9 +364,18 @@ pub async fn finish_copy(pool: &PgPool, job: &CopyJob, size: u64) -> Result<i64,
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| ApiError::not_found("the destination source is gone"))?;
-    type Src = (Value, Option<i64>, Option<String>, Option<chrono::DateTime<chrono::Utc>>);
-    let src: Option<Src> =
-        sqlx::query_as("SELECT release, duration_ms, container, probed_at FROM files WHERE id = $1").bind(job.src_file_id).fetch_optional(&mut *tx).await?;
+    type Src = (
+        Value,
+        Option<i64>,
+        Option<String>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let src: Option<Src> = sqlx::query_as(
+        "SELECT release, duration_ms, container, probed_at FROM files WHERE id = $1",
+    )
+    .bind(job.src_file_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let (release, duration, container, probed_at) = src.unwrap_or((json!({}), None, None, None));
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO files AS f (source_id, path, size, release, title_id, state, duration_ms, container, probed_at)
@@ -336,7 +395,10 @@ pub async fn finish_copy(pool: &PgPool, job: &CopyJob, size: u64) -> Result<i64,
     .fetch_one(&mut *tx)
     .await?;
     // The probe results carry over: same bytes, same tracks (so the version has a quality label at once).
-    sqlx::query("DELETE FROM streams WHERE file_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM streams WHERE file_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "INSERT INTO streams (file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default)
          SELECT $1, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default FROM streams WHERE file_id = $2",
@@ -394,14 +456,38 @@ pub struct Skipped {
     pub reason: String,
 }
 
-type LeafRow = (i64, String, String, Option<i32>, Option<i32>, Option<i32>, Option<String>, Option<i32>, Option<i64>, Option<String>);
+type LeafRow = (
+    i64,
+    String,
+    String,
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+    Option<i32>,
+    Option<i64>,
+    Option<String>,
+);
 
 /// Queues a copy of each of `titles` (expanded to movies and episodes) to the destination.
-pub async fn queue_titles(pool: &PgPool, settings: &CopySettings, titles: &[i64], pick_file: Option<i64>, by: Option<i64>) -> Result<Queued, ApiError> {
-    let dest = settings.destination.clone().ok_or_else(|| ApiError::bad_request("choose where copies go first (Admin > Copies > Local media)"))?;
-    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM sources WHERE name = $1").bind(&dest).fetch_optional(pool).await?;
+pub async fn queue_titles(
+    pool: &PgPool,
+    settings: &CopySettings,
+    titles: &[i64],
+    pick_file: Option<i64>,
+    by: Option<i64>,
+) -> Result<Queued, ApiError> {
+    let dest = settings.destination.clone().ok_or_else(|| {
+        ApiError::bad_request("choose where copies go first (Admin > Copies > Local media)")
+    })?;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM sources WHERE name = $1")
+        .bind(&dest)
+        .fetch_optional(pool)
+        .await?;
     if kind.as_deref() != Some("local") {
-        return Err(ApiError::bad_request("the copy destination must be a local source"));
+        return Err(ApiError::bad_request(
+            "the copy destination must be a local source",
+        ));
     }
     let leaves: Vec<LeafRow> = sqlx::query_as(
         "WITH RECURSIVE d AS (SELECT id FROM titles WHERE id = ANY($1) UNION SELECT t.id FROM titles t JOIN d ON t.parent_id = d.id)
@@ -418,24 +504,50 @@ pub async fn queue_titles(pool: &PgPool, settings: &CopySettings, titles: &[i64]
     .fetch_all(pool)
     .await?;
     if leaves.is_empty() {
-        return Err(ApiError::not_found("nothing to copy: no movie or episode there"));
+        return Err(ApiError::not_found(
+            "nothing to copy: no movie or episode there",
+        ));
     }
     if pick_file.is_some() && leaves.len() > 1 {
-        return Err(ApiError::bad_request("fileId picks one version, so it needs exactly one movie or episode"));
+        return Err(ApiError::bad_request(
+            "fileId picks one version, so it needs exactly one movie or episode",
+        ));
     }
     let ids: Vec<i64> = leaves.iter().map(|l| l.0).collect();
     let mut all = tachyon_catalog::versions_with_hidden(pool, &ids).await?;
-    let batch: i64 = sqlx::query_scalar("SELECT coalesce(max(batch_id), 0) + 1 FROM copy_jobs").fetch_one(pool).await?;
+    let batch: i64 = sqlx::query_scalar("SELECT coalesce(max(batch_id), 0) + 1 FROM copy_jobs")
+        .fetch_one(pool)
+        .await?;
     let mut out = Queued::default();
     let mut taken: HashSet<String> = HashSet::new();
-    for (id, kind, name, year, episode, season, show, show_year, library_id, library_kind) in leaves {
-        let info = TitleInfo { kind: kind.clone(), name: name.clone(), year, season, episode, show: show.clone(), show_year, library_id, library_kind };
+    for (id, kind, name, year, episode, season, show, show_year, library_id, library_kind) in leaves
+    {
+        let info = TitleInfo {
+            kind: kind.clone(),
+            name: name.clone(),
+            year,
+            season,
+            episode,
+            show: show.clone(),
+            show_year,
+            library_id,
+            library_kind,
+        };
         let label = if kind == "episode" {
-            format!("{} S{:02}E{:02}", show.as_deref().unwrap_or(&name), season.unwrap_or(0), episode.unwrap_or(0))
+            format!(
+                "{} S{:02}E{:02}",
+                show.as_deref().unwrap_or(&name),
+                season.unwrap_or(0),
+                episode.unwrap_or(0)
+            )
         } else {
             with_year(&name, year)
         };
-        let skip = |reason: &str| Skipped { title_id: id.to_string(), title: label.clone(), reason: reason.into() };
+        let skip = |reason: &str| Skipped {
+            title_id: id.to_string(),
+            title: label.clone(),
+            reason: reason.into(),
+        };
         let versions = all.remove(&id).unwrap_or_default();
         if versions.iter().any(|v| v.source == dest) {
             out.skipped.push(skip("already on local storage"));
@@ -445,7 +557,8 @@ pub async fn queue_titles(pool: &PgPool, settings: &CopySettings, titles: &[i64]
             Some(f) => match versions.iter().find(|v| v.file_id == f) {
                 Some(v) => v,
                 None => {
-                    out.skipped.push(skip("that version does not belong to this title"));
+                    out.skipped
+                        .push(skip("that version does not belong to this title"));
                     continue;
                 }
             },
@@ -459,7 +572,8 @@ pub async fn queue_titles(pool: &PgPool, settings: &CopySettings, titles: &[i64]
         };
         let path = dest_path(settings, &info, chosen.edition.as_deref(), &chosen.path);
         if !taken.insert(path.clone()) {
-            out.skipped.push(skip("another copy in this batch has the same name"));
+            out.skipped
+                .push(skip("another copy in this batch has the same name"));
             continue;
         }
         let r = sqlx::query(
@@ -499,9 +613,19 @@ async fn overview(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Va
     let pool = st.catalog.pool();
     let settings = load_settings(pool).await;
     let counts: Vec<(String, i64, i64, i64)> = sqlx::query_as("SELECT status, count(*), coalesce(sum(bytes_total), 0)::bigint, coalesce(sum(bytes_done), 0)::bigint FROM copy_jobs GROUP BY status").fetch_all(pool).await?;
-    let locals: Vec<(String, Option<String>)> = sqlx::query_as("SELECT name, config->>'root' FROM sources WHERE kind = 'local' ORDER BY name").fetch_all(pool).await?;
-    let live = settings.destination.as_deref().is_some_and(|d| st.hooks.source(d).is_some());
-    let libraries: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, name, kind FROM libraries ORDER BY name").fetch_all(pool).await?;
+    let locals: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT name, config->>'root' FROM sources WHERE kind = 'local' ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await?;
+    let live = settings
+        .destination
+        .as_deref()
+        .is_some_and(|d| st.hooks.source(d).is_some());
+    let libraries: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT id, name, kind FROM libraries ORDER BY name")
+            .fetch_all(pool)
+            .await?;
     Ok(Json(json!({
         "settings": settings,
         "destinationRunning": live,
@@ -533,12 +657,21 @@ fn some_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<f64
     Ok(Some(Option::<f64>::deserialize(d)?))
 }
 
-async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<SettingsIn>) -> Result<Json<Value>, ApiError> {
+async fn put_settings(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<SettingsIn>,
+) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
     let mut s = load_settings(pool).await;
     let mut restart = false;
     if let Some(root) = b.new_root.as_deref().filter(|r| !r.trim().is_empty()) {
-        let name = b.new_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("local-media");
+        let name = b
+            .new_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("local-media");
         crate::ops::add_local_root(&st, name, root).await?;
         s.destination = Some(name.to_owned());
         restart = true;
@@ -546,11 +679,19 @@ async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json
         if d.is_empty() {
             s.destination = None;
         } else {
-            let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM sources WHERE name = $1").bind(d).fetch_optional(pool).await?;
+            let kind: Option<String> =
+                sqlx::query_scalar("SELECT kind FROM sources WHERE name = $1")
+                    .bind(d)
+                    .fetch_optional(pool)
+                    .await?;
             match kind.as_deref() {
                 None => return Err(ApiError::not_found("no such source")),
                 Some("local") => s.destination = Some(d.to_owned()),
-                Some(_) => return Err(ApiError::bad_request("the destination must be a local source (a folder on this machine)")),
+                Some(_) => {
+                    return Err(ApiError::bad_request(
+                        "the destination must be a local source (a folder on this machine)",
+                    ))
+                }
             }
         }
     }
@@ -561,11 +702,17 @@ async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json
         s.shows_folder = clean_folder(f)?;
     }
     if let Some(m) = b.library_folders {
-        s.library_folders = m.into_iter().filter(|(_, f)| !f.trim().is_empty()).map(|(k, f)| clean_folder(&f).map(|f| (k, f))).collect::<Result<_, _>>()?;
+        s.library_folders = m
+            .into_iter()
+            .filter(|(_, f)| !f.trim().is_empty())
+            .map(|(k, f)| clean_folder(&f).map(|f| (k, f)))
+            .collect::<Result<_, _>>()?;
     }
     if let Some(c) = b.concurrency {
         if !(1..=16).contains(&c) {
-            return Err(ApiError::bad_request("concurrency: between 1 and 16 files at a time from one source"));
+            return Err(ApiError::bad_request(
+                "concurrency: between 1 and 16 files at a time from one source",
+            ));
         }
         s.concurrency = c;
     }
@@ -577,11 +724,18 @@ async fn put_settings(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json
     }
     if let Some(m) = b.bandwidth_mbps {
         if m.is_some_and(|v| !v.is_finite() || v < 0.0) {
-            return Err(ApiError::bad_request("bandwidthMbps: a number of MB/s, or empty for no limit"));
+            return Err(ApiError::bad_request(
+                "bandwidthMbps: a number of MB/s, or empty for no limit",
+            ));
         }
         s.bandwidth_mbps = m.filter(|v| *v > 0.0);
     }
-    aq::set_setting(pool, SETTING, &serde_json::to_value(&s).map_err(|e| ApiError::internal(&e.to_string()))?).await?;
+    aq::set_setting(
+        pool,
+        SETTING,
+        &serde_json::to_value(&s).map_err(|e| ApiError::internal(&e.to_string()))?,
+    )
+    .await?;
     Ok(Json(json!({ "settings": s, "restartRequired": restart })))
 }
 
@@ -593,9 +747,17 @@ struct JobsQuery {
     limit: Option<i64>,
 }
 
-async fn list_jobs(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<JobsQuery>) -> Result<Json<Value>, ApiError> {
+async fn list_jobs(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<JobsQuery>,
+) -> Result<Json<Value>, ApiError> {
     let title: Option<i64> = q.title_id.as_deref().and_then(|t| t.parse().ok());
-    let statuses: Vec<String> = q.status.as_deref().map(|s| s.split(',').map(str::to_owned).collect()).unwrap_or_default();
+    let statuses: Vec<String> = q
+        .status
+        .as_deref()
+        .map(|s| s.split(',').map(str::to_owned).collect())
+        .unwrap_or_default();
     let rows: Vec<CopyJob> = sqlx::query_as(&format!(
         "SELECT {JOB_COLS} FROM copy_jobs WHERE ($1::bigint IS NULL OR title_id = $1) AND (cardinality($2::text[]) = 0 OR status = ANY($2))
          ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, id DESC LIMIT $3"
@@ -605,22 +767,46 @@ async fn list_jobs(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<
     .bind(q.limit.unwrap_or(300).clamp(1, 1000))
     .fetch_all(st.catalog.pool())
     .await?;
-    Ok(Json(json!({ "jobs": rows.into_iter().map(CopyJobDto::from).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "jobs": rows.into_iter().map(CopyJobDto::from).collect::<Vec<_>>() }),
+    ))
 }
 
-async fn create_jobs(State(st): State<ApiState>, a: AdminAuthed, Json(b): Json<NewJobs>) -> Result<(StatusCode, Json<Queued>), ApiError> {
+async fn create_jobs(
+    State(st): State<ApiState>,
+    a: AdminAuthed,
+    Json(b): Json<NewJobs>,
+) -> Result<(StatusCode, Json<Queued>), ApiError> {
     let pool = st.catalog.pool();
-    let titles: Vec<i64> = b.title_ids.iter().map(|t| t.parse().map_err(|_| ApiError::bad_request("titleIds: ids as text"))).collect::<Result<_, _>>()?;
+    let titles: Vec<i64> = b
+        .title_ids
+        .iter()
+        .map(|t| {
+            t.parse()
+                .map_err(|_| ApiError::bad_request("titleIds: ids as text"))
+        })
+        .collect::<Result<_, _>>()?;
     if titles.is_empty() || titles.len() > 500 {
         return Err(ApiError::bad_request("titleIds: between 1 and 500 titles"));
     }
-    let file: Option<i64> = b.file_id.as_deref().map(|f| f.parse().map_err(|_| ApiError::bad_request("fileId: an id as text"))).transpose()?;
+    let file: Option<i64> = b
+        .file_id
+        .as_deref()
+        .map(|f| {
+            f.parse()
+                .map_err(|_| ApiError::bad_request("fileId: an id as text"))
+        })
+        .transpose()?;
     let settings = load_settings(pool).await;
     let q = queue_titles(pool, &settings, &titles, file, Some(a.0.user)).await?;
     Ok((StatusCode::CREATED, Json(q)))
 }
 
-async fn job_action(State(st): State<ApiState>, _a: AdminAuthed, Path((id, action)): Path<(i64, String)>) -> Result<Json<CopyJobDto>, ApiError> {
+async fn job_action(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path((id, action)): Path<(i64, String)>,
+) -> Result<Json<CopyJobDto>, ApiError> {
     let pool = st.catalog.pool();
     // (allowed from, to)
     let (from, to): (&[&str], &str) = match action.as_str() {
@@ -628,7 +814,11 @@ async fn job_action(State(st): State<ApiState>, _a: AdminAuthed, Path((id, actio
         "resume" => (&["paused"], "queued"),
         "cancel" => (&["queued", "running", "paused"], "cancelled"),
         "retry" => (&["failed", "cancelled"], "queued"),
-        _ => return Err(ApiError::not_found("no such action (pause, resume, cancel, retry)")),
+        _ => {
+            return Err(ApiError::not_found(
+                "no such action (pause, resume, cancel, retry)",
+            ))
+        }
     };
     let from: Vec<String> = from.iter().map(|s| (*s).to_owned()).collect();
     let r: Option<CopyJob> = sqlx::query_as(&format!(
@@ -648,13 +838,21 @@ async fn job_action(State(st): State<ApiState>, _a: AdminAuthed, Path((id, actio
         Some(j) => Ok(Json(j.into())),
         None => match job(pool, id).await? {
             None => Err(ApiError::not_found("no such copy")),
-            Some(j) => Err(ApiError::conflict(&format!("cannot {action} a copy that is {}", j.status))),
+            Some(j) => Err(ApiError::conflict(&format!(
+                "cannot {action} a copy that is {}",
+                j.status
+            ))),
         },
     }
 }
 
-async fn clear_finished(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
-    let r = sqlx::query("DELETE FROM copy_jobs WHERE status IN ('done', 'cancelled', 'failed')").execute(st.catalog.pool()).await?;
+async fn clear_finished(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let r = sqlx::query("DELETE FROM copy_jobs WHERE status IN ('done', 'cancelled', 'failed')")
+        .execute(st.catalog.pool())
+        .await?;
     Ok(Json(json!({ "removed": r.rows_affected() })))
 }
 
@@ -663,23 +861,45 @@ mod tests {
     use super::*;
 
     fn movie() -> TitleInfo {
-        TitleInfo { kind: "movie".into(), name: "Alien: Resurrection".into(), year: Some(1997), ..Default::default() }
+        TitleInfo {
+            kind: "movie".into(),
+            name: "Alien: Resurrection".into(),
+            year: Some(1997),
+            ..Default::default()
+        }
     }
 
     fn episode() -> TitleInfo {
-        TitleInfo { kind: "episode".into(), name: "Pilot".into(), season: Some(1), episode: Some(2), show: Some("Lost".into()), show_year: Some(2004), ..Default::default() }
+        TitleInfo {
+            kind: "episode".into(),
+            name: "Pilot".into(),
+            season: Some(1),
+            episode: Some(2),
+            show: Some("Lost".into()),
+            show_year: Some(2004),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn plex_naming() {
         let s = CopySettings::default();
-        assert_eq!(dest_path(&s, &movie(), None, "/a/b/x.MKV"), "Movies/Alien Resurrection (1997)/Alien Resurrection (1997).mkv");
+        assert_eq!(
+            dest_path(&s, &movie(), None, "/a/b/x.MKV"),
+            "Movies/Alien Resurrection (1997)/Alien Resurrection (1997).mkv"
+        );
         assert_eq!(dest_path(&s, &movie(), Some("Director's Cut"), "x.mp4"), "Movies/Alien Resurrection (1997)/Alien Resurrection (1997) {edition-Director's Cut}.mp4");
-        assert_eq!(dest_path(&s, &episode(), None, "x.mkv"), "TV/Lost (2004)/Season 01/Lost (2004) - S01E02 - Pilot.mkv");
+        assert_eq!(
+            dest_path(&s, &episode(), None, "x.mkv"),
+            "TV/Lost (2004)/Season 01/Lost (2004) - S01E02 - Pilot.mkv"
+        );
         let mut unnamed = episode();
         unnamed.name = "Episode 2".into();
         unnamed.show_year = None;
-        assert_eq!(dest_path(&s, &unnamed, None, "x"), "TV/Lost/Season 01/Lost - S01E02.mkv");
+        assert_eq!(
+            dest_path(&s, &unnamed, None, "x"),
+            "TV/Lost/Season 01/Lost - S01E02.mkv"
+        );
     }
 
     #[test]
@@ -703,7 +923,12 @@ mod tests {
         assert!(clean_folder("../etc").is_err());
         assert!(clean_folder("  ").is_err());
         assert_eq!(clean_folder("Shows/Kids").unwrap(), "Shows/Kids");
-        let t = TitleInfo { kind: "movie".into(), name: "../../etc/passwd".into(), year: None, ..Default::default() };
+        let t = TitleInfo {
+            kind: "movie".into(),
+            name: "../../etc/passwd".into(),
+            year: None,
+            ..Default::default()
+        };
         let p = dest_path(&CopySettings::default(), &t, None, "x.mkv");
         assert!(!p.contains(".."), "{p}");
     }

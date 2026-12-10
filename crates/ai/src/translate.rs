@@ -18,7 +18,11 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_cues: 40, max_chars: 6000, first_cues: 15 }
+        Self {
+            max_cues: 40,
+            max_chars: 6000,
+            first_cues: 15,
+        }
     }
 }
 
@@ -27,7 +31,11 @@ pub fn make_batches(cues: &[Cue], lim: Limits) -> Vec<Range<usize>> {
     let mut out = vec![];
     let (mut start, mut chars) = (0usize, 0usize);
     for (i, c) in cues.iter().enumerate() {
-        let cap = if out.is_empty() { lim.first_cues } else { lim.max_cues };
+        let cap = if out.is_empty() {
+            lim.first_cues
+        } else {
+            lim.max_cues
+        };
         let len = c.text.chars().count() + 24;
         if i > start && (i - start >= cap || chars + len > lim.max_chars) {
             out.push(start..i);
@@ -55,7 +63,9 @@ translate meaning and tone naturally, keep names; do not explain, do not add not
 
 /// The user message for `cues[range]`: numbering is the global cue number (1-based).
 pub fn user_prompt(cues: &[Cue], range: Range<usize>, extra: Option<&str>) -> String {
-    let items: Vec<Value> = range.map(|i| json!({ "n": i + 1, "t": cues[i].text })).collect();
+    let items: Vec<Value> = range
+        .map(|i| json!({ "n": i + 1, "t": cues[i].text }))
+        .collect();
     let mut s = Value::Array(items).to_string();
     if let Some(e) = extra {
         s.push_str("\n\n");
@@ -69,19 +79,36 @@ pub fn parse_answer(text: &str, expected: &[usize]) -> Result<Vec<String>, Strin
     let v = json::extract(text).ok_or("the answer is not JSON")?;
     let arr = match &v {
         Value::Array(a) => a,
-        Value::Object(o) => o.get("cues").or_else(|| o.get("subtitles")).and_then(Value::as_array).ok_or("the answer is not a JSON array")?,
+        Value::Object(o) => o
+            .get("cues")
+            .or_else(|| o.get("subtitles"))
+            .and_then(Value::as_array)
+            .ok_or("the answer is not a JSON array")?,
         _ => return Err("the answer is not a JSON array".into()),
     };
     if arr.len() != expected.len() {
-        return Err(format!("expected {} items but got {}", expected.len(), arr.len()));
+        return Err(format!(
+            "expected {} items but got {}",
+            expected.len(),
+            arr.len()
+        ));
     }
     let mut out = Vec::with_capacity(arr.len());
     for (item, want) in arr.iter().zip(expected) {
-        let n = item.get("n").and_then(|n| n.as_u64().or_else(|| n.as_str().and_then(|s| s.parse().ok()))).ok_or("an item has no number n")?;
+        let n = item
+            .get("n")
+            .and_then(|n| {
+                n.as_u64()
+                    .or_else(|| n.as_str().and_then(|s| s.parse().ok()))
+            })
+            .ok_or("an item has no number n")?;
         if n as usize != *want {
             return Err(format!("expected item {want} but got {n}"));
         }
-        let t = item.get("t").and_then(Value::as_str).ok_or_else(|| format!("item {n} has no text t"))?;
+        let t = item
+            .get("t")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("item {n} has no text t"))?;
         if t.trim().is_empty() {
             return Err(format!("item {n} is empty"));
         }
@@ -95,16 +122,39 @@ mod tests {
     use super::*;
 
     fn cues(n: usize, text: &str) -> Vec<Cue> {
-        (0..n).map(|i| Cue { start_ms: i as i64 * 1000, end_ms: i as i64 * 1000 + 900, text: text.into() }).collect()
+        (0..n)
+            .map(|i| Cue {
+                start_ms: i as i64 * 1000,
+                end_ms: i as i64 * 1000 + 900,
+                text: text.into(),
+            })
+            .collect()
     }
 
     #[test]
     fn batches_by_count_and_size() {
-        let b = make_batches(&cues(100, "hi"), Limits { max_cues: 40, max_chars: 100_000, first_cues: 10 });
+        let b = make_batches(
+            &cues(100, "hi"),
+            Limits {
+                max_cues: 40,
+                max_chars: 100_000,
+                first_cues: 10,
+            },
+        );
         assert_eq!(b, vec![0..10, 10..50, 50..90, 90..100]);
         let long = "x".repeat(1000);
-        let b = make_batches(&cues(10, &long), Limits { max_cues: 40, max_chars: 2500, first_cues: 40 });
-        assert!(b.iter().all(|r| r.len() <= 2) && b.last().unwrap().end == 10, "{b:?}");
+        let b = make_batches(
+            &cues(10, &long),
+            Limits {
+                max_cues: 40,
+                max_chars: 2500,
+                first_cues: 40,
+            },
+        );
+        assert!(
+            b.iter().all(|r| r.len() <= 2) && b.last().unwrap().end == 10,
+            "{b:?}"
+        );
         let covered: usize = b.iter().map(|r| r.len()).sum();
         assert_eq!(covered, 10);
         assert!(make_batches(&[], Limits::default()).is_empty());
@@ -122,13 +172,26 @@ mod tests {
 
     #[test]
     fn validates_answers() {
-        let ok = parse_answer("```json\n[{\"n\":4,\"t\":\"uno\"},{\"n\":5,\"t\":\"dos\"}]\n```", &[4, 5]).unwrap();
+        let ok = parse_answer(
+            "```json\n[{\"n\":4,\"t\":\"uno\"},{\"n\":5,\"t\":\"dos\"}]\n```",
+            &[4, 5],
+        )
+        .unwrap();
         assert_eq!(ok, vec!["uno", "dos"]);
-        assert!(parse_answer("[{\"n\":4,\"t\":\"uno\"}]", &[4, 5]).unwrap_err().contains("expected 2"));
-        assert!(parse_answer("[{\"n\":5,\"t\":\"x\"},{\"n\":4,\"t\":\"y\"}]", &[4, 5]).unwrap_err().contains("expected item 4"));
+        assert!(parse_answer("[{\"n\":4,\"t\":\"uno\"}]", &[4, 5])
+            .unwrap_err()
+            .contains("expected 2"));
+        assert!(
+            parse_answer("[{\"n\":5,\"t\":\"x\"},{\"n\":4,\"t\":\"y\"}]", &[4, 5])
+                .unwrap_err()
+                .contains("expected item 4")
+        );
         assert!(parse_answer("[{\"n\":4},{\"n\":5,\"t\":\"y\"}]", &[4, 5]).is_err());
         assert!(parse_answer("sorry, I can't", &[1]).is_err());
-        assert_eq!(parse_answer("{\"cues\":[{\"n\":\"1\",\"t\":\"x\"}]}", &[1]).unwrap(), vec!["x"]);
+        assert_eq!(
+            parse_answer("{\"cues\":[{\"n\":\"1\",\"t\":\"x\"}]}", &[1]).unwrap(),
+            vec!["x"]
+        );
         assert!(parse_answer("[{\"n\":1,\"t\":\"  \"}]", &[1]).is_err());
     }
 }

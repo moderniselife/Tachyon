@@ -10,18 +10,81 @@ const VIDEO_EXTS: &[&str] = &[
 ];
 
 const GENERIC_FOLDERS: &[&str] = &[
-    "tv", "tvs", "tv shows", "tvshows", "tv series", "shows", "show", "series", "movies", "movie",
-    "films", "film", "anime", "misc", "media", "video", "videos", "downloads", "download",
-    "complete", "completed", "incoming", "new", "library", "torrents", "sorted", "unsorted",
-    "cartoons", "documentaries", "documentary", "remux", "4k", "uhd", "hd", "sd", "1080p", "720p",
-    "480p", "2160p", "web", "webdl", "bluray", "data", "files", "stuff", "other", "kids",
-    "animation", "animated", "mnt", "storage", "debrid", "webdav", "disk", "disc",
+    "tv",
+    "tvs",
+    "tv shows",
+    "tvshows",
+    "tv series",
+    "shows",
+    "show",
+    "series",
+    "movies",
+    "movie",
+    "films",
+    "film",
+    "anime",
+    "misc",
+    "media",
+    "video",
+    "videos",
+    "downloads",
+    "download",
+    "complete",
+    "completed",
+    "incoming",
+    "new",
+    "library",
+    "torrents",
+    "sorted",
+    "unsorted",
+    "cartoons",
+    "documentaries",
+    "documentary",
+    "remux",
+    "4k",
+    "uhd",
+    "hd",
+    "sd",
+    "1080p",
+    "720p",
+    "480p",
+    "2160p",
+    "web",
+    "webdl",
+    "bluray",
+    "data",
+    "files",
+    "stuff",
+    "other",
+    "kids",
+    "animation",
+    "animated",
+    "mnt",
+    "storage",
+    "debrid",
+    "webdav",
+    "disk",
+    "disc",
 ];
 
 const EXTRA_FOLDERS: &[&str] = &[
-    "sample", "samples", "extras", "extra", "featurettes", "featurette", "trailers", "trailer",
-    "behind the scenes", "deleted scenes", "interviews", "bonus", "special features", "shorts",
-    "scenes", "bonus features", "making of",
+    "sample",
+    "samples",
+    "extras",
+    "extra",
+    "featurettes",
+    "featurette",
+    "trailers",
+    "trailer",
+    "behind the scenes",
+    "deleted scenes",
+    "interviews",
+    "bonus",
+    "special features",
+    "shorts",
+    "scenes",
+    "bonus features",
+    "making of",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,13 +140,22 @@ struct Info {
 fn obscure_name(file: &str, folder: &str) -> bool {
     let t = file.trim();
     let lower = t.to_lowercase();
-    if t.is_empty() || t.contains(' ') || ["sample", "trailer", "extra", "featurette"].iter().any(|w| lower.contains(w)) {
+    if t.is_empty()
+        || t.contains(' ')
+        || ["sample", "trailer", "extra", "featurette"]
+            .iter()
+            .any(|w| lower.contains(w))
+    {
         return false;
     }
     let alnum: String = t.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let digits = alnum.chars().filter(char::is_ascii_digit).count();
     // a hash: long, hex, with digits and letters mixed
-    if alnum.len() >= 16 && digits > 0 && digits < alnum.len() && alnum.chars().all(|c| c.is_ascii_hexdigit()) {
+    if alnum.len() >= 16
+        && digits > 0
+        && digits < alnum.len()
+        && alnum.chars().all(|c| c.is_ascii_hexdigit())
+    {
         return true;
     }
     // a bare number ("00000", "1") when the folder has words
@@ -91,7 +163,12 @@ fn obscure_name(file: &str, folder: &str) -> bool {
         return true;
     }
     // a slug holding the folder's title with its spaces taken out: "playdead" in "watchable-playdead2025-1080"
-    let squash = |x: &str| x.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let squash = |x: &str| {
+        x.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
     let (f, d) = (squash(t), squash(folder));
     d.len() >= 4 && f.len() > d.len() && f.contains(&d) && (t.contains('-') || t.contains('_'))
 }
@@ -114,7 +191,11 @@ pub fn parse(path: &str) -> Release {
     }
     let (stem, extension) = split_ext(file);
     let f = analyze(stem, Seg::File);
-    let ds: Vec<Info> = folders.iter().rev().map(|d| analyze(d, Seg::Folder)).collect();
+    let ds: Vec<Info> = folders
+        .iter()
+        .rev()
+        .map(|d| analyze(d, Seg::Folder))
+        .collect();
 
     let mut season = f.season;
     if season.is_none() && !f.multi_season {
@@ -130,19 +211,23 @@ pub fn parse(path: &str) -> Release {
     }
     let inherited_season = f.season.is_none() && season.is_some();
 
-    let folder_title = ds.iter().find(|d| !d.title.is_empty()).map(|d| d.title.clone());
+    let folder_title = ds
+        .iter()
+        .find(|d| !d.title.is_empty())
+        .map(|d| d.title.clone());
     // Same title in the folder and the file: prefer the (usually nicer) folder spelling.
     let same_title = folder_title
         .as_deref()
         .is_some_and(|ft| normalize_title(ft) == normalize_title(&f.title));
     // A bare file name inside "Show/Season N/" is an episode title.
-    let bare_episode_name = inherited_season
-        && !f.has_episode_marker
-        && !f.title.is_empty()
-        && folder_title.is_some();
+    let bare_episode_name =
+        inherited_season && !f.has_episode_marker && !f.title.is_empty() && folder_title.is_some();
     // A file named by a tool rather than a person ("1dd5bd8e33944e4ba2c273aafd4cb12b.mkv",
     // "00000.m2ts", "watchable-playdead2025-1080.mkv") in a properly named folder: the folder.
-    let obscure_file = !f.has_episode_marker && folder_title.as_deref().is_some_and(|ft| obscure_name(&f.title, ft));
+    let obscure_file = !f.has_episode_marker
+        && folder_title
+            .as_deref()
+            .is_some_and(|ft| obscure_name(&f.title, ft));
     let use_folder_title = f.title.is_empty()
         || obscure_file
         || same_title
@@ -178,7 +263,11 @@ pub fn parse(path: &str) -> Release {
     // is The Office (US), not a second "The Office". The outermost such folder is the show's own.
     if (f.has_episode_marker || season.is_some()) && !title.is_empty() {
         let key = normalize_title(&title);
-        if let Some(d) = ds.iter().rev().find(|d| !d.title.is_empty() && d.season.is_none() && normalize_title(&d.title).starts_with(&format!("{key} "))) {
+        if let Some(d) = ds.iter().rev().find(|d| {
+            !d.title.is_empty()
+                && d.season.is_none()
+                && normalize_title(&d.title).starts_with(&format!("{key} "))
+        }) {
             title = d.title.clone();
             if d.year.is_some() {
                 year = d.year;
@@ -190,7 +279,9 @@ pub fn parse(path: &str) -> Release {
     // for the same season: "pokemon S00/Movie 14 (White) - Victini And Zekrom S00E29" is Pokémon's
     // special 29 called "Movie 14 (White)…", not a show called "Movie 14".
     if f.has_episode_marker && f.season.is_some() {
-        if let Some(d) = ds.first().filter(|d| !d.title.is_empty() && d.season == f.season && d.episodes.is_empty() && !d.multi_season) {
+        if let Some(d) = ds.first().filter(|d| {
+            !d.title.is_empty() && d.season == f.season && d.episodes.is_empty() && !d.multi_season
+        }) {
             let (dn, fname) = (normalize_title(&d.title), normalize_title(&f.title));
             // Only when the file's leading words aren't the show at all (not the same name, nor a
             // longer or shorter spelling of it, which the rules above already settle).
@@ -209,10 +300,19 @@ pub fn parse(path: &str) -> Release {
     // A film in a Plex-style "Title (Year)" folder: the folder is the curated name, the file name
     // is whatever the release group called it ("090.Full.Metal.Jacket…", "00003.m2ts",
     // "A.vif.2015.Burnt…" for Burnt). Trust the folder unless the file is clearly an episode.
-    if season.is_none() && !f.has_episode_marker && f.absolute.is_none() && f.air_date.is_none() && !f.special {
+    if season.is_none()
+        && !f.has_episode_marker
+        && f.absolute.is_none()
+        && f.air_date.is_none()
+        && !f.special
+    {
         if let Some(c) = folders.last().and_then(|d| RE_PLEX_MOVIE_DIR.captures(d)) {
             let name = c[1].trim();
-            if !name.is_empty() && ds.first().is_some_and(|d| !d.multi_season && d.season.is_none()) {
+            if !name.is_empty()
+                && ds
+                    .first()
+                    .is_some_and(|d| !d.multi_season && d.season.is_none())
+            {
                 title = name.to_string();
                 year = c[2].parse().ok();
                 episode_title = None;
@@ -222,16 +322,24 @@ pub fn parse(path: &str) -> Release {
 
     macro_rules! pick {
         ($field:ident) => {
-            f.$field.clone().or_else(|| ds.iter().find_map(|d| d.$field.clone()))
+            f.$field
+                .clone()
+                .or_else(|| ds.iter().find_map(|d| d.$field.clone()))
         };
     }
     let hdr = if f.hdr.is_empty() {
-        ds.iter().find(|d| !d.hdr.is_empty()).map(|d| d.hdr.clone()).unwrap_or_default()
+        ds.iter()
+            .find(|d| !d.hdr.is_empty())
+            .map(|d| d.hdr.clone())
+            .unwrap_or_default()
     } else {
         f.hdr.clone()
     };
     let languages = if f.languages.is_empty() {
-        ds.iter().find(|d| !d.languages.is_empty()).map(|d| d.languages.clone()).unwrap_or_default()
+        ds.iter()
+            .find(|d| !d.languages.is_empty())
+            .map(|d| d.languages.clone())
+            .unwrap_or_default()
     } else {
         f.languages.clone()
     };
@@ -296,7 +404,13 @@ pub fn parse(path: &str) -> Release {
     // The same for a release folder named after one of its episodes ("Scrubs S01E02 My Mentor/…"
     // holding the whole season plus "Outtakes Reel.mkv").
     let in_tv_pack = ds.iter().any(|d| d.multi_season || !d.episodes.is_empty());
-    let bonus_in_pack = in_tv_pack && !f.has_episode_marker && f.season.is_none() && f.absolute.is_none() && f.air_date.is_none() && !f.special && f.episodes.is_empty();
+    let bonus_in_pack = in_tv_pack
+        && !f.has_episode_marker
+        && f.season.is_none()
+        && f.absolute.is_none()
+        && f.air_date.is_none()
+        && !f.special
+        && f.episodes.is_empty();
     let extra = f.extra_sample
         || (f.extra_tail && !f.has_episode_marker)
         || ds.iter().any(|d| d.extra_folder)
@@ -322,25 +436,38 @@ fn disc_structure(segs: &[&str]) -> Option<Release> {
         let low = f.to_ascii_lowercase();
         low.starts_with("vts_") && low.ends_with(".vob") || low == "video_ts.vob"
     };
-    let (at, is_dvd, main) = if let Some(at) = segs.iter().position(|s| s.eq_ignore_ascii_case("VIDEO_TS") || s.eq_ignore_ascii_case("BDMV") || s.eq_ignore_ascii_case("AUDIO_TS")) {
+    let (at, is_dvd, main) = if let Some(at) = segs.iter().position(|s| {
+        s.eq_ignore_ascii_case("VIDEO_TS")
+            || s.eq_ignore_ascii_case("BDMV")
+            || s.eq_ignore_ascii_case("AUDIO_TS")
+    }) {
         if at + 1 >= segs.len() {
             return None;
         }
         let is_dvd = !segs[at].eq_ignore_ascii_case("BDMV");
         let main = if is_dvd {
             let low = file.to_ascii_lowercase();
-            low.strip_prefix("vts_").and_then(|r| r.split_once('_')).is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."))
+            low.strip_prefix("vts_")
+                .and_then(|r| r.split_once('_'))
+                .is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."))
         } else {
-            segs.get(at + 1).is_some_and(|s| s.eq_ignore_ascii_case("STREAM"))
+            segs.get(at + 1)
+                .is_some_and(|s| s.eq_ignore_ascii_case("STREAM"))
         };
         (at, is_dvd, main)
-    } else if segs.len() >= 2 && segs[segs.len() - 2].eq_ignore_ascii_case("STREAM") && split_ext(file).1.is_some() {
+    } else if segs.len() >= 2
+        && segs[segs.len() - 2].eq_ignore_ascii_case("STREAM")
+        && split_ext(file).1.is_some()
+    {
         // A Blu-ray whose BDMV folder was dropped: "Film (2006)/STREAM/00000.m2ts".
         (segs.len() - 2, false, true)
     } else if segs.len() >= 2 && is_vts(file) {
         // A DVD whose VIDEO_TS folder was dropped: "Film (2006)/VTS_01_1.VOB".
         let low = file.to_ascii_lowercase();
-        let main = low.strip_prefix("vts_").and_then(|r| r.split_once('_')).is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."));
+        let main = low
+            .strip_prefix("vts_")
+            .and_then(|r| r.split_once('_'))
+            .is_some_and(|(n, rest)| n.len() == 2 && rest.starts_with("1."));
         (segs.len() - 1, true, main)
     } else {
         return None;
@@ -352,7 +479,11 @@ fn disc_structure(segs: &[&str]) -> Option<Release> {
         .rev()
         .skip_while(|s| {
             let l = s.to_ascii_lowercase();
-            l.starts_with("disc") || l.starts_with("disk") || l.starts_with("dvd") || l.starts_with("bluray") || l.starts_with("blu-ray")
+            l.starts_with("disc")
+                || l.starts_with("disk")
+                || l.starts_with("dvd")
+                || l.starts_with("bluray")
+                || l.starts_with("blu-ray")
         })
         .collect();
     let mut r = if above.is_empty() {
@@ -364,7 +495,11 @@ fn disc_structure(segs: &[&str]) -> Option<Release> {
         parse(&chain.join("/"))
     };
     r.extension = extension;
-    r.source = r.source.or(if is_dvd { Some(Source::Dvd) } else { Some(Source::BluRay) });
+    r.source = r.source.or(if is_dvd {
+        Some(Source::Dvd)
+    } else {
+        Some(Source::BluRay)
+    });
     r.kind = match r.kind {
         Kind::Movie | Kind::Unknown if main && !r.title.is_empty() => Kind::Movie,
         Kind::Episode if main => Kind::Episode,
@@ -437,7 +572,11 @@ fn analyze(seg: &str, kind: Seg) -> Info {
     // Air dates.
     let mut air_span: Option<(usize, usize)> = None;
     for c in tokens(&RE_AIR_YMD, s) {
-        let (y, m, d) = (num(&c, 1).unwrap_or(0), num(&c, 2).unwrap_or(0), num(&c, 3).unwrap_or(0));
+        let (y, m, d) = (
+            num(&c, 1).unwrap_or(0),
+            num(&c, 2).unwrap_or(0),
+            num(&c, 3).unwrap_or(0),
+        );
         if (1..=12).contains(&m) && (1..=31).contains(&d) {
             let w = c.get(0).expect("group 0");
             info.air_date = Some((y as u16, m as u8, d as u8));
@@ -447,8 +586,18 @@ fn analyze(seg: &str, kind: Seg) -> Info {
     }
     if info.air_date.is_none() {
         for c in tokens(&RE_AIR_DMY, s) {
-            let (a, b, y) = (num(&c, 1).unwrap_or(0), num(&c, 2).unwrap_or(0), num(&c, 3).unwrap_or(0));
-            let (d, m) = if a > 12 { (a, b) } else if b > 12 { (b, a) } else { (a, b) };
+            let (a, b, y) = (
+                num(&c, 1).unwrap_or(0),
+                num(&c, 2).unwrap_or(0),
+                num(&c, 3).unwrap_or(0),
+            );
+            let (d, m) = if a > 12 {
+                (a, b)
+            } else if b > 12 {
+                (b, a)
+            } else {
+                (a, b)
+            };
             if (1..=12).contains(&m) && (1..=31).contains(&d) {
                 let w = c.get(0).expect("group 0");
                 info.air_date = Some((y as u16, m as u8, d as u8));
@@ -465,10 +614,13 @@ fn analyze(seg: &str, kind: Seg) -> Info {
     if info.air_date.is_none() {
         for c in RE_SXE.captures_iter(s) {
             let m = c.get(0).expect("group 0");
-            if !start_ok(s, m.start()) || s.as_bytes().get(m.end()).is_some_and(u8::is_ascii_digit) {
+            if !start_ok(s, m.start()) || s.as_bytes().get(m.end()).is_some_and(u8::is_ascii_digit)
+            {
                 continue;
             }
-            let (Some(season), Some(ep)) = (num(&c, 1), num(&c, 2)) else { continue };
+            let (Some(season), Some(ep)) = (num(&c, 1), num(&c, 2)) else {
+                continue;
+            };
             let (eps, used) = continuation(&s[m.end()..], ep);
             info.season = Some(season);
             info.episodes = eps;
@@ -484,7 +636,9 @@ fn analyze(seg: &str, kind: Seg) -> Info {
             if !bounded(s, m.start(), m.end()) {
                 continue;
             }
-            let (Some(season), Some(ep)) = (num(&c, 1), num(&c, 2)) else { continue };
+            let (Some(season), Some(ep)) = (num(&c, 1), num(&c, 2)) else {
+                continue;
+            };
             if ep == 264 || ep == 265 {
                 continue;
             }
@@ -518,8 +672,9 @@ fn analyze(seg: &str, kind: Seg) -> Info {
             let end_good = match rest.as_bytes().first() {
                 None => true,
                 Some(b) if !b.is_ascii_alphanumeric() => true,
-                Some(b'v' | b'V') => rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
-                    && end_ok(rest, 2),
+                Some(b'v' | b'V') => {
+                    rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) && end_ok(rest, 2)
+                }
                 _ => false,
             };
             if !end_good {
@@ -721,7 +876,10 @@ fn analyze(seg: &str, kind: Seg) -> Info {
         (a, b) => a.or(b),
     };
     let mut year_start: Option<usize> = None;
-    let before = cands.iter().rev().find(|&&(p, _)| first_other.is_none_or(|f| p < f));
+    let before = cands
+        .iter()
+        .rev()
+        .find(|&&(p, _)| first_other.is_none_or(|f| p < f));
     if let Some(&(p, y)) = before {
         info.year = Some(y);
         year_start = Some(p);
@@ -742,10 +900,16 @@ fn analyze(seg: &str, kind: Seg) -> Info {
         .min();
 
     let mut title_end = s.len();
-    for p in [marker_start, strong_non_year, year_start, lang_boundary].into_iter().flatten() {
+    for p in [marker_start, strong_non_year, year_start, lang_boundary]
+        .into_iter()
+        .flatten()
+    {
         title_end = title_end.min(p);
     }
-    info.marker_after_tech = sxe_like && strong_non_year.zip(marker_start).is_some_and(|(t, m)| t < m);
+    info.marker_after_tech = sxe_like
+        && strong_non_year
+            .zip(marker_start)
+            .is_some_and(|(t, m)| t < m);
 
     if !generic {
         info.title = clean_title(&s[..title_end]);
@@ -826,7 +990,10 @@ fn analyze(seg: &str, kind: Seg) -> Info {
     }
     info.dual_audio = tokens(&RE_DUAL, region).next().is_some();
     let ms: Vec<(usize, usize)> = tokens(&RE_MULTISUB, region)
-        .filter_map(|c| c.get(0).map(|m| (m.start() + weak_from, m.end() + weak_from)))
+        .filter_map(|c| {
+            c.get(0)
+                .map(|m| (m.start() + weak_from, m.end() + weak_from))
+        })
         .collect();
     info.multi_sub = !ms.is_empty();
     for l in &langs {
@@ -869,10 +1036,12 @@ fn analyze(seg: &str, kind: Seg) -> Info {
                 "trailer" | "teaser" | "featurette" | "featurettes" | "interview" | "interviews"
                 | "bonus" | "behindthescenes",
             ) => true,
-            _ => ends_with_phrase(&tokens, &["behind", "the", "scenes"])
-                || ends_with_phrase(&tokens, &["deleted", "scene"])
-                || ends_with_phrase(&tokens, &["deleted", "scenes"])
-                || ends_with_phrase(&tokens, &["making", "of"]),
+            _ => {
+                ends_with_phrase(&tokens, &["behind", "the", "scenes"])
+                    || ends_with_phrase(&tokens, &["deleted", "scene"])
+                    || ends_with_phrase(&tokens, &["deleted", "scenes"])
+                    || ends_with_phrase(&tokens, &["making", "of"])
+            }
         };
     }
     info
@@ -880,7 +1049,10 @@ fn analyze(seg: &str, kind: Seg) -> Info {
 
 fn ends_with_phrase(tokens: &[String], phrase: &[&str]) -> bool {
     tokens.len() >= phrase.len()
-        && tokens[tokens.len() - phrase.len()..].iter().map(String::as_str).eq(phrase.iter().copied())
+        && tokens[tokens.len() - phrase.len()..]
+            .iter()
+            .map(String::as_str)
+            .eq(phrase.iter().copied())
 }
 
 // ---------------------------------------------------------------------------
@@ -931,7 +1103,9 @@ fn abs_marker(re: &regex::Regex, s: &str, need_title: bool) -> Option<(u32, usiz
         if re.as_str() == RE_ABS.as_str() && !end_ok(s, m.end()) {
             continue;
         }
-        if matches!(n, 480 | 576 | 720 | 1080 | 2160) || (digits.len() == 4 && (1900..=2035).contains(&n)) {
+        if matches!(n, 480 | 576 | 720 | 1080 | 2160)
+            || (digits.len() == 4 && (1900..=2035).contains(&n))
+        {
             continue;
         }
         // For the bracket variant the number must stand alone before the bracket.
@@ -970,7 +1144,11 @@ fn year_candidates(s: &str) -> Vec<(usize, u16)> {
 }
 
 fn classify_source(text: &str) -> Option<Source> {
-    let t: String = text.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let t: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
     Some(if t.contains("remux") {
         Source::Remux
     } else if t == "webrip" || t == "webhd" || t == "hdrip" {
@@ -1014,7 +1192,11 @@ fn source_priority(s: Source) -> u8 {
 }
 
 fn canonical_edition(text: &str) -> String {
-    let t: String = text.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let t: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
     let name = if t.starts_with("director") {
         "Director's Cut"
     } else if t.starts_with("final") {
@@ -1062,9 +1244,19 @@ fn find_audio(s: &str) -> (Option<Audio>, Option<(usize, usize)>) {
         if best.as_ref().is_some_and(|b| b.0 <= start) {
             return;
         }
-        let Some(codec) = audio_codec(codec) else { return };
+        let Some(codec) = audio_codec(codec) else {
+            return;
+        };
         let channels = ch.and_then(channel_layout);
-        *best = Some((start, end, Audio { codec, channels, atmos }));
+        *best = Some((
+            start,
+            end,
+            Audio {
+                codec,
+                channels,
+                atmos,
+            },
+        ));
     };
 
     for c in RE_ACODEC.captures_iter(s) {
@@ -1072,15 +1264,36 @@ fn find_audio(s: &str) -> (Option<Audio>, Option<(usize, usize)>) {
         let name = c.get(1).expect("codec group");
         let atmos = name.as_str().eq_ignore_ascii_case("ddpa");
         if bounded(s, whole.start(), whole.end()) {
-            consider(&mut best, whole.start(), whole.end(), name.as_str(), c.get(2).map(|m| m.as_str()), atmos);
+            consider(
+                &mut best,
+                whole.start(),
+                whole.end(),
+                name.as_str(),
+                c.get(2).map(|m| m.as_str()),
+                atmos,
+            );
         } else if start_ok(s, name.start()) && end_ok(s, name.end()) {
-            consider(&mut best, name.start(), name.end(), name.as_str(), None, atmos);
+            consider(
+                &mut best,
+                name.start(),
+                name.end(),
+                name.as_str(),
+                None,
+                atmos,
+            );
         } else if start_ok(s, name.start())
             && name.as_str().len() >= 3
             && name.as_str()[..3].eq_ignore_ascii_case("dts")
             && end_ok(s, name.start() + 3)
         {
-            consider(&mut best, name.start(), name.start() + 3, "dts", None, false);
+            consider(
+                &mut best,
+                name.start(),
+                name.start() + 3,
+                "dts",
+                None,
+                false,
+            );
         } else {
             continue;
         }
@@ -1095,7 +1308,14 @@ fn find_audio(s: &str) -> (Option<Audio>, Option<(usize, usize)>) {
     }
     for c in tokens(&RE_DD, s) {
         let whole = c.get(0).expect("group 0");
-        consider(&mut best, whole.start(), whole.end(), "dd", c.get(2).map(|m| m.as_str()), false);
+        consider(
+            &mut best,
+            whole.start(),
+            whole.end(),
+            "dd",
+            c.get(2).map(|m| m.as_str()),
+            false,
+        );
     }
     match best {
         Some((a, b, audio)) => (Some(audio), Some((a, b))),
@@ -1105,7 +1325,11 @@ fn find_audio(s: &str) -> (Option<Audio>, Option<(usize, usize)>) {
 
 fn audio_codec(text: &str) -> Option<AudioCodec> {
     let plus = text.contains('+');
-    let t: String = text.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let t: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
     Some(match t.as_str() {
         "truehd" => AudioCodec::TrueHd,
         "dtshdma" => AudioCodec::DtsHdMa,
@@ -1209,8 +1433,16 @@ fn lang_tokens(s: &str, dotted: bool) -> Vec<LangTok> {
         };
         if ok {
             // "ENGLISH SUBS", "Sub.French": the language is the subtitles', not the audio.
-            let code = if !multi && sub_context(s, m.start(), m.end()) { "subbed" } else { lang_code(text) };
-            out.push(LangTok { start: m.start(), code, caps: caps || (multi && text.starts_with("MULT")) });
+            let code = if !multi && sub_context(s, m.start(), m.end()) {
+                "subbed"
+            } else {
+                lang_code(text)
+            };
+            out.push(LangTok {
+                start: m.start(),
+                code,
+                caps: caps || (multi && text.starts_with("MULT")),
+            });
         }
     }
     out
@@ -1221,13 +1453,29 @@ fn lang_tokens(s: &str, dotted: bool) -> Vec<LangTok> {
 fn sub_context(s: &str, start: usize, end: usize) -> bool {
     let sep = |c: char| matches!(c, ' ' | '.' | '_' | '-' | '+' | '&');
     let after = s[end..].trim_start_matches(sep).to_ascii_lowercase();
-    let word: String = after.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
-    if matches!(word.as_str(), "sub" | "subs" | "subtitle" | "subtitles" | "subbed" | "st") {
+    let word: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    if matches!(
+        word.as_str(),
+        "sub" | "subs" | "subtitle" | "subtitles" | "subbed" | "st"
+    ) {
         return true;
     }
     let before = s[..start].trim_end_matches(sep).to_ascii_lowercase();
-    let word: String = before.chars().rev().take_while(|c| c.is_ascii_alphabetic()).collect::<Vec<_>>().into_iter().rev().collect();
-    matches!(word.as_str(), "sub" | "subs" | "subtitle" | "subtitles" | "softsub" | "hardsub")
+    let word: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    matches!(
+        word.as_str(),
+        "sub" | "subs" | "subtitle" | "subtitles" | "softsub" | "hardsub"
+    )
 }
 
 fn is_crc(inner: &str) -> bool {
@@ -1255,11 +1503,17 @@ fn is_site(inner: &str) -> bool {
         || l.ends_with(".org")
         || l.ends_with(".to")
         || l.ends_with(".re")
-        || matches!(l.as_str(), "rarbg" | "eztv" | "ettv" | "rartv" | "tgx" | "publichd" | "yts" | "yify")
+        || matches!(
+            l.as_str(),
+            "rarbg" | "eztv" | "ettv" | "rartv" | "tgx" | "publichd" | "yts" | "yify"
+        )
 }
 
 fn is_tech_only(inner: &str) -> bool {
-    let whole = |re: &regex::Regex| re.find(inner).is_some_and(|m| m.start() == 0 && m.end() == inner.len());
+    let whole = |re: &regex::Regex| {
+        re.find(inner)
+            .is_some_and(|m| m.start() == 0 && m.end() == inner.len())
+    };
     whole(&RE_RES) || whole(&RE_SOURCE) || whole(&RE_VCODEC) || whole(&RE_ACODEC)
 }
 
@@ -1284,7 +1538,9 @@ fn trailing_group(s: &str, spans: &[(usize, usize)]) -> Option<String> {
         let valid = (2..=24).contains(&cand.len())
             && cand.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             && !cand.bytes().all(|b| b.is_ascii_digit())
-            && !spans.iter().any(|&(a, b)| (a <= idx && idx < b) || a == idx + 1)
+            && !spans
+                .iter()
+                .any(|&(a, b)| (a <= idx && idx < b) || a == idx + 1)
             && spans.iter().any(|&(_, b)| b <= idx);
         if valid {
             return Some(cand.to_string());
@@ -1295,21 +1551,40 @@ fn trailing_group(s: &str, spans: &[(usize, usize)]) -> Option<String> {
     if tail.ends_with(')') {
         if let Some(open) = tail.rfind('(') {
             let inner = &tail[open + 1..tail.len() - 1];
-            let hits = spans.iter().filter(|&&(a, b)| a > open && b < tail.len()).count();
+            let hits = spans
+                .iter()
+                .filter(|&&(a, b)| a > open && b < tail.len())
+                .count();
             if hits >= 3 {
                 if let Some(word) = inner.split_whitespace().next_back() {
                     let word_start = open + 1 + inner.rfind(word).unwrap_or(0);
-                    let known = RE_LANG.find(word).is_some_and(|m| m.end() == word.len() && m.start() == 0)
+                    let known = RE_LANG
+                        .find(word)
+                        .is_some_and(|m| m.end() == word.len() && m.start() == 0)
                         || matches!(
                             word.to_ascii_lowercase().as_str(),
-                            "audio" | "sub" | "subs" | "subbed" | "dubbed" | "dual" | "multi" | "proper"
-                                | "repack" | "internal" | "complete" | "uncut" | "hdr" | "sdr"
+                            "audio"
+                                | "sub"
+                                | "subs"
+                                | "subbed"
+                                | "dubbed"
+                                | "dual"
+                                | "multi"
+                                | "proper"
+                                | "repack"
+                                | "internal"
+                                | "complete"
+                                | "uncut"
+                                | "hdr"
+                                | "sdr"
                         );
                     let ok = (3..=20).contains(&word.len())
                         && word.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
                         && word.bytes().all(|b| b.is_ascii_alphanumeric())
                         && !known
-                        && !spans.iter().any(|&(a, b)| a <= word_start && word_start < b);
+                        && !spans
+                            .iter()
+                            .any(|&(a, b)| a <= word_start && word_start < b);
                     if ok {
                         return Some(word.to_string());
                     }
@@ -1323,7 +1598,10 @@ fn trailing_group(s: &str, spans: &[(usize, usize)]) -> Option<String> {
 /// Turn a raw slice of the file name into a presentable title.
 fn clean_title(raw: &str) -> String {
     let t = RE_BRACKET_BLOCK.replace_all(raw, " ");
-    let acr: Vec<(usize, usize)> = RE_ACRONYM.find_iter(&t).map(|m| (m.start(), m.end())).collect();
+    let acr: Vec<(usize, usize)> = RE_ACRONYM
+        .find_iter(&t)
+        .map(|m| (m.start(), m.end()))
+        .collect();
     let chars: Vec<(usize, char)> = t.char_indices().collect();
     let mut out = String::with_capacity(t.len());
     for (k, &(i, c)) in chars.iter().enumerate() {
@@ -1332,7 +1610,9 @@ fn clean_title(raw: &str) -> String {
             '.' if !acr.iter().any(|&(a, b)| i >= a && i < b) => {
                 let prev = k.checked_sub(1).map(|p| chars[p].1);
                 let next = chars.get(k + 1).map(|x| x.1);
-                if prev.is_some_and(|p| !p.is_whitespace()) && next.is_some_and(|n| !n.is_whitespace()) {
+                if prev.is_some_and(|p| !p.is_whitespace())
+                    && next.is_some_and(|n| !n.is_whitespace())
+                {
                     out.push(' ');
                 } else {
                     out.push('.');
@@ -1353,7 +1633,10 @@ fn clean_title(raw: &str) -> String {
             break;
         }
     }
-    let packless = RE_CONTAINER_TAIL.replace(&RE_PACK_TAIL.replace(&res, ""), "").trim().to_string();
+    let packless = RE_CONTAINER_TAIL
+        .replace(&RE_PACK_TAIL.replace(&res, ""), "")
+        .trim()
+        .to_string();
     let packless = RE_SITE_PREFIX.replace(&packless, "").trim().to_string();
     if !packless.is_empty() {
         res = packless;
@@ -1368,15 +1651,23 @@ fn clean_title(raw: &str) -> String {
 /// anything else as it is. A name with real spaces, or a lone "%" (as in "100% Wolf"), is left alone.
 fn decode_percent_name(seg: &str) -> String {
     let b = seg.as_bytes();
-    let escapes = (0..b.len().saturating_sub(2)).filter(|&i| b[i] == b'%' && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()).count();
+    let escapes = (0..b.len().saturating_sub(2))
+        .filter(|&i| b[i] == b'%' && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit())
+        .count();
     if escapes == 0 || seg.contains(' ') || !seg.contains("%20") && escapes < 2 {
         return seg.to_string();
     }
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
-            let h = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|x| u8::from_str_radix(x, 16).ok());
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && b[i + 1].is_ascii_hexdigit()
+            && b[i + 2].is_ascii_hexdigit()
+        {
+            let h = std::str::from_utf8(&b[i + 1..i + 3])
+                .ok()
+                .and_then(|x| u8::from_str_radix(x, 16).ok());
             if let Some(v) = h {
                 out.push(v);
                 i += 3;

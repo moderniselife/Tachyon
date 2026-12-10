@@ -36,18 +36,46 @@ pub struct Settings {
 
 /// Register the tasks and start the loops.
 pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc<Tasks>) {
-    tasks.register("trickplay", "Trickplay thumbnails", "Scrub-preview thumbnail sheets for indexed files, next-up and newest first.", "continuous", None, false);
-    tasks.register("markers", "Intro and credits detection", "Finds the intro and credits of episodes by comparing the audio of a season.", "continuous", None, false);
+    tasks.register(
+        "trickplay",
+        "Trickplay thumbnails",
+        "Scrub-preview thumbnail sheets for indexed files, next-up and newest first.",
+        "continuous",
+        None,
+        false,
+    );
+    tasks.register(
+        "markers",
+        "Intro and credits detection",
+        "Finds the intro and credits of episodes by comparing the audio of a season.",
+        "continuous",
+        None,
+        false,
+    );
     tasks.register("loudness", "Volume levelling", "Measures the loudness of films and episodes (a few sampled minutes each) so players can even out the volume.", "continuous", None, false);
-    tasks.register("tmdb-collections", "TMDB collections", "Creates a collection for every TMDB collection two or more movies belong to.", "interval", Some(Duration::from_secs(3600)), false);
-    let backend = Arc::new(LoopbackBackend { app: app.clone(), port, tokens: None });
+    tasks.register(
+        "tmdb-collections",
+        "TMDB collections",
+        "Creates a collection for every TMDB collection two or more movies belong to.",
+        "interval",
+        Some(Duration::from_secs(3600)),
+        false,
+    );
+    let backend = Arc::new(LoopbackBackend {
+        app: app.clone(),
+        port,
+        tokens: None,
+    });
     {
         let (catalog, tasks) = (catalog.clone(), tasks.clone());
         tokio::spawn(async move {
             loop {
                 tasks.start("tmdb-collections");
-                let r = match tachyon_api::collections::sync_tmdb_collections(catalog.pool()).await {
-                    Ok((created, existing)) => format!("{created} created, {existing} already there"),
+                let r = match tachyon_api::collections::sync_tmdb_collections(catalog.pool()).await
+                {
+                    Ok((created, existing)) => {
+                        format!("{created} created, {existing} already there")
+                    }
                     Err(e) => format!("failed: {}", e.message),
                 };
                 tasks.finish("tmdb-collections", r);
@@ -58,17 +86,36 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
     let s = Arc::new(s);
     tokio::spawn(async move {
         if !tachyon_analysis::ffmpeg::available(&s.ffmpeg).await {
-            tracing::warn!("cannot run {}: trickplay and intro detection are off", s.ffmpeg);
+            tracing::warn!(
+                "cannot run {}: trickplay and intro detection are off",
+                s.ffmpeg
+            );
             return;
         }
         if s.trickplay_per_hour > 0 {
-            tokio::spawn(trickplay_loop(app.clone(), catalog.clone(), backend.clone(), s.clone(), tasks.clone()));
+            tokio::spawn(trickplay_loop(
+                app.clone(),
+                catalog.clone(),
+                backend.clone(),
+                s.clone(),
+                tasks.clone(),
+            ));
         }
         if s.loudness_per_hour > 0 {
-            tokio::spawn(loudness_loop(app.clone(), catalog.clone(), backend.clone(), s.clone(), tasks.clone()));
+            tokio::spawn(loudness_loop(
+                app.clone(),
+                catalog.clone(),
+                backend.clone(),
+                s.clone(),
+                tasks.clone(),
+            ));
         }
         if s.markers_per_hour > 0 {
-            let method = if tachyon_analysis::ffmpeg::has_chromaprint(&s.ffmpeg).await { Method::Chromaprint } else { Method::Spectral };
+            let method = if tachyon_analysis::ffmpeg::has_chromaprint(&s.ffmpeg).await {
+                Method::Chromaprint
+            } else {
+                Method::Spectral
+            };
             tracing::info!(?method, "intro detection enabled");
             tokio::spawn(markers_loop(app, catalog, backend, s, tasks, method));
         }
@@ -76,7 +123,11 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
 }
 
 fn busy(app: &App) -> bool {
-    app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+    app.open
+        .lock()
+        .unwrap()
+        .values()
+        .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
 }
 
 async fn wait_until_idle(app: &App) {
@@ -120,7 +171,13 @@ async fn next_trickplay(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Er
     .await
 }
 
-async fn trickplay_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBackend>, s: Arc<Settings>, tasks: Arc<Tasks>) {
+async fn trickplay_loop(
+    app: Arc<App>,
+    catalog: Catalog,
+    backend: Arc<LoopbackBackend>,
+    s: Arc<Settings>,
+    tasks: Arc<Tasks>,
+) {
     let pause = Duration::from_secs_f64(3600.0 / s.trickplay_per_hour as f64);
     tracing::info!(per_hour = s.trickplay_per_hour, dir = %s.dir.display(), "trickplay generation enabled");
     // let the indexer get ahead first
@@ -140,14 +197,23 @@ async fn trickplay_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBa
             }
         };
         let (file, title, source, path, duration_ms, w, h) = cand;
-        let Some(layout) = Layout::plan(duration_ms as u64, w.map(|w| w as u32), h.map(|h| h as u32)) else {
+        let Some(layout) =
+            Layout::plan(duration_ms as u64, w.map(|w| w as u32), h.map(|h| h as u32))
+        else {
             tokio::time::sleep(pause).await;
             continue;
         };
         tasks.start("trickplay");
         let url = backend.loopback_url(&source, &path);
         let started = Instant::now();
-        let result = trickplay::generate(&s.ffmpeg, &url, layout, &s.dir.join(file.to_string()), Duration::from_secs(1800)).await;
+        let result = trickplay::generate(
+            &s.ffmpeg,
+            &url,
+            layout,
+            &s.dir.join(file.to_string()),
+            Duration::from_secs(1800),
+        )
+        .await;
         let (status, made, error) = match &result {
             Ok(l) => ("ready", *l, None),
             Err(e) => ("failed", layout, Some(e.to_string())),
@@ -176,7 +242,14 @@ async fn trickplay_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBa
             tracing::warn!(file, "storing trickplay: {e}");
         }
         match &error {
-            None => tasks.finish("trickplay", format!("{path}: {} sheets in {}s", made.sheet_count, started.elapsed().as_secs())),
+            None => tasks.finish(
+                "trickplay",
+                format!(
+                    "{path}: {} sheets in {}s",
+                    made.sheet_count,
+                    started.elapsed().as_secs()
+                ),
+            ),
             Some(e) => {
                 tracing::warn!(%path, "trickplay failed: {e}");
                 tasks.finish("trickplay", format!("{path}: failed ({e})"));
@@ -218,7 +291,13 @@ async fn next_season(catalog: &Catalog, skip: &[i64]) -> Result<Option<i64>, sql
 
 /// Up to `limit` indexed episodes of a season in watch order, those still without markers
 /// first chosen, kept in order.
-async fn season_episodes(catalog: &Catalog, backend: &LoopbackBackend, season: i64, skip: &[i64], limit: usize) -> Result<Vec<Ep>, sqlx::Error> {
+async fn season_episodes(
+    catalog: &Catalog,
+    backend: &LoopbackBackend,
+    season: i64,
+    skip: &[i64],
+    limit: usize,
+) -> Result<Vec<Ep>, sqlx::Error> {
     let rows: Vec<(i64, String, String, i64, bool)> = sqlx::query_as(
         "SELECT DISTINCT ON (e.episode_number, e.id) e.id, s.name, f.path, f.duration_ms, m.title_id IS NULL
          FROM titles e JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
@@ -235,7 +314,16 @@ async fn season_episodes(catalog: &Catalog, backend: &LoopbackBackend, season: i
     // the first `limit` entries starting at the first one that still needs markers
     let first = rows.iter().position(|r| r.4).unwrap_or(0);
     let start = first.min(rows.len().saturating_sub(limit));
-    Ok(rows.into_iter().skip(start).take(limit).map(|(title, source, path, d, _)| Ep { title, url: backend.loopback_url(&source, &path), duration_ms: d }).collect())
+    Ok(rows
+        .into_iter()
+        .skip(start)
+        .take(limit)
+        .map(|(title, source, path, d, _)| Ep {
+            title,
+            url: backend.loopback_url(&source, &path),
+            duration_ms: d,
+        })
+        .collect())
 }
 
 struct Probed {
@@ -245,7 +333,14 @@ struct Probed {
     scan: TailScan,
 }
 
-async fn markers_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBackend>, s: Arc<Settings>, tasks: Arc<Tasks>, method: Method) {
+async fn markers_loop(
+    app: Arc<App>,
+    catalog: Catalog,
+    backend: Arc<LoopbackBackend>,
+    s: Arc<Settings>,
+    tasks: Arc<Tasks>,
+    method: Method,
+) {
     let pause = Duration::from_secs_f64(3600.0 / s.markers_per_hour as f64);
     let mut failed: HashMap<i64, Instant> = HashMap::new();
     tokio::time::sleep(Duration::from_secs(120)).await;
@@ -293,31 +388,68 @@ async fn markers_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBack
             continue;
         }
         let found = store(&catalog, &probed, method).await;
-        tasks.finish("markers", format!("season {season}: {} of {} episodes got markers", found, probed.len()));
+        tasks.finish(
+            "markers",
+            format!(
+                "season {season}: {} of {} episodes got markers",
+                found,
+                probed.len()
+            ),
+        );
     }
 }
 
 async fn probe_episode(ffmpeg: &str, ep: &Ep, method: Method) -> anyhow::Result<Probed> {
     let dur = ep.duration_ms as u64;
-    let intro = fingerprint::fingerprint(ffmpeg, &ep.url, 0, markers::INTRO_WINDOW_MS.min(dur / 2), method).await?;
+    let intro = fingerprint::fingerprint(
+        ffmpeg,
+        &ep.url,
+        0,
+        markers::INTRO_WINDOW_MS.min(dur / 2),
+        method,
+    )
+    .await?;
     let tail_start = dur.saturating_sub(markers::TAIL_WINDOW_MS);
-    let tail = fingerprint::fingerprint(ffmpeg, &ep.url, tail_start, dur - tail_start, method).await.ok();
-    let scan = markers::scan_tail(ffmpeg, &ep.url, dur, markers::TAIL_WINDOW_MS).await.unwrap_or_default();
-    Ok(Probed { ep: ep.clone(), intro, tail, scan })
+    let tail = fingerprint::fingerprint(ffmpeg, &ep.url, tail_start, dur - tail_start, method)
+        .await
+        .ok();
+    let scan = markers::scan_tail(ffmpeg, &ep.url, dur, markers::TAIL_WINDOW_MS)
+        .await
+        .unwrap_or_default();
+    Ok(Probed {
+        ep: ep.clone(),
+        intro,
+        tail,
+        scan,
+    })
 }
 
 /// Work out and save the markers; returns how many episodes got any.
 async fn store(catalog: &Catalog, probed: &[Probed], method: Method) -> usize {
     let params = MatchParams::for_method(method);
-    let intros = markers::consensus(&probed.iter().map(|p| (p.ep.title, p.intro.clone())).collect::<Vec<_>>(), params, markers::INTRO_LEN_MS);
-    let tails: Vec<(i64, Fingerprint)> = probed.iter().filter_map(|p| p.tail.clone().map(|t| (p.ep.title, t))).collect();
+    let intros = markers::consensus(
+        &probed
+            .iter()
+            .map(|p| (p.ep.title, p.intro.clone()))
+            .collect::<Vec<_>>(),
+        params,
+        markers::INTRO_LEN_MS,
+    );
+    let tails: Vec<(i64, Fingerprint)> = probed
+        .iter()
+        .filter_map(|p| p.tail.clone().map(|t| (p.ep.title, t)))
+        .collect();
     let shared = markers::consensus(&tails, params, markers::CREDITS_LEN_MS);
     let mut any = 0;
     for p in probed {
         let dur = p.ep.duration_ms;
         let tail_start = (dur - markers::TAIL_WINDOW_MS as i64).max(0);
-        let intro = intros.get(&p.ep.title).map(|(s, e)| ((*s as i64).max(0), (*e as i64).min(dur)));
-        let audio = shared.get(&p.ep.title).map(|(s, e)| (tail_start + *s as i64, tail_start + *e as i64));
+        let intro = intros
+            .get(&p.ep.title)
+            .map(|(s, e)| ((*s as i64).max(0), (*e as i64).min(dur)));
+        let audio = shared
+            .get(&p.ep.title)
+            .map(|(s, e)| (tail_start + *s as i64, tail_start + *e as i64));
         let credits = markers::pick_credits(dur, audio, &p.scan);
         let source = credits.map(|c| c.1).unwrap_or("audio");
         if intro.is_some() || credits.is_some() {
@@ -347,7 +479,9 @@ async fn store(catalog: &Catalog, probed: &[Probed], method: Method) -> usize {
 
 /// The next file to measure: next-up episodes first, then the newest titles; indexed files only
 /// (so the sampled reads are quick).
-async fn next_loudness(catalog: &Catalog) -> Result<Option<(i64, String, String, i64)>, sqlx::Error> {
+async fn next_loudness(
+    catalog: &Catalog,
+) -> Result<Option<(i64, String, String, i64)>, sqlx::Error> {
     sqlx::query_as(&format!(
         "WITH {UPCOMING}
          SELECT f.id, s.name, f.path, f.duration_ms
@@ -363,9 +497,18 @@ async fn next_loudness(catalog: &Catalog) -> Result<Option<(i64, String, String,
     .await
 }
 
-async fn loudness_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBackend>, s: Arc<Settings>, tasks: Arc<Tasks>) {
+async fn loudness_loop(
+    app: Arc<App>,
+    catalog: Catalog,
+    backend: Arc<LoopbackBackend>,
+    s: Arc<Settings>,
+    tasks: Arc<Tasks>,
+) {
     let pause = Duration::from_secs_f64(3600.0 / s.loudness_per_hour as f64);
-    tracing::info!(per_hour = s.loudness_per_hour, "volume levelling (loudness) enabled");
+    tracing::info!(
+        per_hour = s.loudness_per_hour,
+        "volume levelling (loudness) enabled"
+    );
     tokio::time::sleep(Duration::from_secs(180)).await;
     loop {
         wait_until_idle(&app).await;
@@ -385,7 +528,11 @@ async fn loudness_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBac
         let url = backend.loopback_url(&source, &path);
         let r = tachyon_analysis::loudness::measure(&s.ffmpeg, &url, duration_ms as u64).await;
         let (lufs, peak, err) = match &r {
-            Ok(l) => (Some(l.integrated_lufs as f32), Some(l.true_peak_db as f32), None),
+            Ok(l) => (
+                Some(l.integrated_lufs as f32),
+                Some(l.true_peak_db as f32),
+                None,
+            ),
             Err(e) => (None, None, Some(e.to_string())),
         };
         let _ = sqlx::query(
@@ -398,11 +545,17 @@ async fn loudness_loop(app: Arc<App>, catalog: Catalog, backend: Arc<LoopbackBac
         .bind(&err)
         .execute(catalog.pool())
         .await;
-        tasks.finish("loudness", match (&r, &err) {
-            (Ok(l), _) => format!("{path}: {:.1} LUFS, peak {:.1} dBTP", l.integrated_lufs, l.true_peak_db),
-            (_, Some(e)) => format!("{path}: {e}"),
-            _ => String::new(),
-        });
+        tasks.finish(
+            "loudness",
+            match (&r, &err) {
+                (Ok(l), _) => format!(
+                    "{path}: {:.1} LUFS, peak {:.1} dBTP",
+                    l.integrated_lufs, l.true_peak_db
+                ),
+                (_, Some(e)) => format!("{path}: {e}"),
+                _ => String::new(),
+            },
+        );
         tokio::time::sleep(pause).await;
     }
 }

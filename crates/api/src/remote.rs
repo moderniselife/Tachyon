@@ -24,8 +24,12 @@ impl Cidr {
     pub fn contains(&self, ip: &IpAddr) -> bool {
         let ip = ip.to_canonical();
         match (self.addr, ip) {
-            (IpAddr::V4(n), IpAddr::V4(i)) => mask_eq(u32::from(n) as u128, u32::from(i) as u128, self.prefix, 32),
-            (IpAddr::V6(n), IpAddr::V6(i)) => mask_eq(u128::from(n), u128::from(i), self.prefix, 128),
+            (IpAddr::V4(n), IpAddr::V4(i)) => {
+                mask_eq(u32::from(n) as u128, u32::from(i) as u128, self.prefix, 32)
+            }
+            (IpAddr::V6(n), IpAddr::V6(i)) => {
+                mask_eq(u128::from(n), u128::from(i), self.prefix, 128)
+            }
             _ => false,
         }
     }
@@ -48,11 +52,17 @@ impl FromStr for Cidr {
             Some((h, p)) => (h, Some(p)),
             None => (s, None),
         };
-        let addr: IpAddr = host.parse().map_err(|_| format!("{s:?} is not an IP address or range"))?;
+        let addr: IpAddr = host
+            .parse()
+            .map_err(|_| format!("{s:?} is not an IP address or range"))?;
         let addr = addr.to_canonical();
         let max = if addr.is_ipv4() { 32 } else { 128 };
         let prefix = match prefix {
-            Some(p) => p.parse::<u8>().ok().filter(|p| *p <= max).ok_or_else(|| format!("{s:?}: the prefix length must be 0 to {max}"))?,
+            Some(p) => p
+                .parse::<u8>()
+                .ok()
+                .filter(|p| *p <= max)
+                .ok_or_else(|| format!("{s:?}: the prefix length must be 0 to {max}"))?,
             None => max,
         };
         Ok(Self { addr, prefix })
@@ -69,7 +79,11 @@ impl std::fmt::Display for Cidr {
 pub fn is_lan(ip: &IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
-        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
     }
 }
 
@@ -88,12 +102,26 @@ pub struct RemoteConfig {
 
 impl Default for RemoteConfig {
     fn default() -> Self {
-        Self { public_url: None, trusted_proxies: loopback_only(), remote_max_bitrate_kbps: 0, update_check: true }
+        Self {
+            public_url: None,
+            trusted_proxies: loopback_only(),
+            remote_max_bitrate_kbps: 0,
+            update_check: true,
+        }
     }
 }
 
 pub fn loopback_only() -> Vec<Cidr> {
-    vec![Cidr { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), prefix: 8 }, Cidr { addr: IpAddr::V6(Ipv6Addr::LOCALHOST), prefix: 128 }]
+    vec![
+        Cidr {
+            addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            prefix: 8,
+        },
+        Cidr {
+            addr: IpAddr::V6(Ipv6Addr::LOCALHOST),
+            prefix: 128,
+        },
+    ]
 }
 
 /// Parses config `trusted_proxies`. `None` (not set) means loopback only; an empty list trusts no one.
@@ -108,15 +136,24 @@ pub fn parse_proxies(list: Option<&[String]>) -> Result<Vec<Cidr>, String> {
 /// the connection itself comes from a trusted proxy; then the chain is walked from the right,
 /// skipping trusted proxies, so a client cannot make up its own address by sending the header.
 /// No known peer (in-process calls and tests) counts as this machine.
-pub fn client_ip(peer: Option<IpAddr>, forwarded_for: Option<&str>, real_ip: Option<&str>, trusted: &[Cidr]) -> Option<IpAddr> {
-    let peer = peer.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)).to_canonical();
+pub fn client_ip(
+    peer: Option<IpAddr>,
+    forwarded_for: Option<&str>,
+    real_ip: Option<&str>,
+    trusted: &[Cidr],
+) -> Option<IpAddr> {
+    let peer = peer
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        .to_canonical();
     if !trusted.iter().any(|c| c.contains(&peer)) {
         return Some(peer);
     }
     if let Some(chain) = forwarded_for.map(str::trim).filter(|s| !s.is_empty()) {
         let mut last = None;
         for hop in chain.rsplit(',') {
-            let Ok(ip) = hop.trim().parse::<IpAddr>() else { return Some(peer) };
+            let Ok(ip) = hop.trim().parse::<IpAddr>() else {
+                return Some(peer);
+            };
             let ip = ip.to_canonical();
             if !trusted.iter().any(|c| c.contains(&ip)) {
                 return Some(ip);
@@ -144,7 +181,12 @@ pub fn cap_for_remote(req: Option<PlayRequest>, cap_kbps: u32) -> Option<PlayReq
     let cap = i64::from(cap_kbps);
     let mut req = req.unwrap_or_default();
     let profile = req.profile.get_or_insert_with(ClientProfile::default);
-    profile.max_bitrate_kbps = Some(profile.max_bitrate_kbps.map_or(cap, |m| if m > 0 { m.min(cap) } else { cap }));
+    profile.max_bitrate_kbps =
+        Some(
+            profile
+                .max_bitrate_kbps
+                .map_or(cap, |m| if m > 0 { m.min(cap) } else { cap }),
+        );
     Some(req)
 }
 
@@ -183,7 +225,11 @@ struct Buckets {
 
 fn lock_for(fails: u32, free: u32) -> Option<Duration> {
     let over = fails.checked_sub(free)?;
-    Some(BASE_LOCK.saturating_mul(1u32.checked_shl(over.min(16)).unwrap_or(u32::MAX)).min(MAX_LOCK))
+    Some(
+        BASE_LOCK
+            .saturating_mul(1u32.checked_shl(over.min(16)).unwrap_or(u32::MAX))
+            .min(MAX_LOCK),
+    )
 }
 
 fn norm_user(u: &str) -> String {
@@ -194,8 +240,17 @@ impl LoginLimiter {
     /// `Err(seconds to wait)` when this address or pair is locked out.
     pub fn check(&self, ip: &str, user: &str, now: Instant) -> Result<(), u64> {
         let b = self.inner.lock().expect("limiter lock");
-        let wait = |s: Option<&Strikes>| s.and_then(|s| s.locked_until).and_then(|u| u.checked_duration_since(now));
-        let left = [wait(b.pairs.get(&(ip.to_owned(), norm_user(user)))), wait(b.ips.get(ip))].into_iter().flatten().max();
+        let wait = |s: Option<&Strikes>| {
+            s.and_then(|s| s.locked_until)
+                .and_then(|u| u.checked_duration_since(now))
+        };
+        let left = [
+            wait(b.pairs.get(&(ip.to_owned(), norm_user(user)))),
+            wait(b.ips.get(ip)),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
         match left {
             Some(d) => Err(d.as_secs() + u64::from(d.subsec_nanos() > 0)),
             None => Ok(()),
@@ -205,8 +260,10 @@ impl LoginLimiter {
     pub fn failure(&self, ip: &str, user: &str, now: Instant) {
         let mut b = self.inner.lock().expect("limiter lock");
         if b.pairs.len() + b.ips.len() > 4096 {
-            b.pairs.retain(|_, s| now.duration_since(s.last) < FORGET_AFTER);
-            b.ips.retain(|_, s| now.duration_since(s.last) < FORGET_AFTER);
+            b.pairs
+                .retain(|_, s| now.duration_since(s.last) < FORGET_AFTER);
+            b.ips
+                .retain(|_, s| now.duration_since(s.last) < FORGET_AFTER);
         }
         let strike = |s: &mut Strikes, free: u32| {
             if now.duration_since(s.last) > FORGET_AFTER {
@@ -216,13 +273,29 @@ impl LoginLimiter {
             s.last = now;
             s.locked_until = lock_for(s.fails, free).map(|d| now + d);
         };
-        let fresh = || Strikes { fails: 0, locked_until: None, last: now };
-        strike(b.pairs.entry((ip.to_owned(), norm_user(user))).or_insert_with(fresh), FREE_PER_USER);
-        strike(b.ips.entry(ip.to_owned()).or_insert_with(fresh), FREE_PER_IP);
+        let fresh = || Strikes {
+            fails: 0,
+            locked_until: None,
+            last: now,
+        };
+        strike(
+            b.pairs
+                .entry((ip.to_owned(), norm_user(user)))
+                .or_insert_with(fresh),
+            FREE_PER_USER,
+        );
+        strike(
+            b.ips.entry(ip.to_owned()).or_insert_with(fresh),
+            FREE_PER_IP,
+        );
     }
 
     pub fn success(&self, ip: &str, user: &str) {
-        self.inner.lock().expect("limiter lock").pairs.remove(&(ip.to_owned(), norm_user(user)));
+        self.inner
+            .lock()
+            .expect("limiter lock")
+            .pairs
+            .remove(&(ip.to_owned(), norm_user(user)));
     }
 }
 
@@ -250,11 +323,21 @@ impl Nonces {
         let mut m = self.inner.lock().expect("nonce lock");
         m.retain(|_, n| now.duration_since(n.issued) < NONCE_TTL);
         if m.len() >= 16 {
-            if let Some(oldest) = m.iter().min_by_key(|(_, n)| n.issued).map(|(k, _)| k.clone()) {
+            if let Some(oldest) = m
+                .iter()
+                .min_by_key(|(_, n)| n.issued)
+                .map(|(k, _)| k.clone())
+            {
                 m.remove(&oldest);
             }
         }
-        m.insert(nonce.clone(), Nonce { issued: now, seen: None });
+        m.insert(
+            nonce.clone(),
+            Nonce {
+                issued: now,
+                seen: None,
+            },
+        );
         nonce
     }
 
@@ -274,7 +357,9 @@ impl Nonces {
     /// `(host, from)` of the request that carried this nonce, if one arrived.
     pub fn arrival(&self, nonce: &str, now: Instant) -> Option<(String, String)> {
         let m = self.inner.lock().expect("nonce lock");
-        let n = m.get(nonce).filter(|n| now.duration_since(n.issued) < NONCE_TTL)?;
+        let n = m
+            .get(nonce)
+            .filter(|n| now.duration_since(n.issued) < NONCE_TTL)?;
         n.seen.as_ref().map(|(_, h, f)| (h.clone(), f.clone()))
     }
 }
@@ -329,7 +414,10 @@ mod tests {
         assert!(host.contains(&ip("192.168.1.5")) && !host.contains(&ip("192.168.1.6")));
         let v6: Cidr = "fd00::/8".parse().unwrap();
         assert!(v6.contains(&ip("fd12::1")) && !v6.contains(&ip("fe80::1")));
-        assert!("0.0.0.0/0".parse::<Cidr>().unwrap().contains(&ip("8.8.8.8")));
+        assert!("0.0.0.0/0"
+            .parse::<Cidr>()
+            .unwrap()
+            .contains(&ip("8.8.8.8")));
         assert!("10.0.0.0/33".parse::<Cidr>().is_err());
         assert!("not-an-ip".parse::<Cidr>().is_err());
         // an IPv4 address in its IPv6-mapped form matches IPv4 ranges
@@ -339,10 +427,30 @@ mod tests {
 
     #[test]
     fn lan_ranges() {
-        for lan in ["10.0.0.1", "172.16.5.5", "172.31.255.255", "192.168.0.9", "127.0.0.1", "169.254.1.1", "::1", "fd00::1", "fc00::1", "fe80::1", "::ffff:192.168.1.1"] {
+        for lan in [
+            "10.0.0.1",
+            "172.16.5.5",
+            "172.31.255.255",
+            "192.168.0.9",
+            "127.0.0.1",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
             assert!(is_lan(&ip(lan)), "{lan} is LAN");
         }
-        for wan in ["8.8.8.8", "172.32.0.1", "172.15.0.1", "100.64.0.1", "203.0.113.5", "2001:db8::1", "2606:4700::1111"] {
+        for wan in [
+            "8.8.8.8",
+            "172.32.0.1",
+            "172.15.0.1",
+            "100.64.0.1",
+            "203.0.113.5",
+            "2001:db8::1",
+            "2606:4700::1111",
+        ] {
             assert!(!is_lan(&ip(wan)), "{wan} is not LAN");
         }
     }
@@ -351,33 +459,99 @@ mod tests {
     fn forwarded_for_is_only_believed_from_trusted_proxies() {
         let trusted = cidrs(&["127.0.0.1/32", "10.0.0.2/32"]);
         // a stranger cannot claim to be anyone
-        assert_eq!(client_ip(Some(ip("203.0.113.9")), Some("192.168.1.50"), None, &trusted), Some(ip("203.0.113.9")));
-        assert_eq!(client_ip(Some(ip("203.0.113.9")), None, Some("192.168.1.50"), &trusted), Some(ip("203.0.113.9")));
+        assert_eq!(
+            client_ip(
+                Some(ip("203.0.113.9")),
+                Some("192.168.1.50"),
+                None,
+                &trusted
+            ),
+            Some(ip("203.0.113.9"))
+        );
+        assert_eq!(
+            client_ip(
+                Some(ip("203.0.113.9")),
+                None,
+                Some("192.168.1.50"),
+                &trusted
+            ),
+            Some(ip("203.0.113.9"))
+        );
         // a trusted proxy is believed
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), Some("198.51.100.7"), None, &trusted), Some(ip("198.51.100.7")));
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), None, Some("198.51.100.7"), &trusted), Some(ip("198.51.100.7")));
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), Some("198.51.100.7"), None, &trusted),
+            Some(ip("198.51.100.7"))
+        );
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), None, Some("198.51.100.7"), &trusted),
+            Some(ip("198.51.100.7"))
+        );
         // a forged left-hand entry is ignored: the rightmost untrusted hop wins
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), Some("192.168.1.50, 198.51.100.7"), None, &trusted), Some(ip("198.51.100.7")));
+        assert_eq!(
+            client_ip(
+                Some(ip("127.0.0.1")),
+                Some("192.168.1.50, 198.51.100.7"),
+                None,
+                &trusted
+            ),
+            Some(ip("198.51.100.7"))
+        );
         // chained proxies are skipped
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), Some("198.51.100.7, 10.0.0.2"), None, &trusted), Some(ip("198.51.100.7")));
+        assert_eq!(
+            client_ip(
+                Some(ip("127.0.0.1")),
+                Some("198.51.100.7, 10.0.0.2"),
+                None,
+                &trusted
+            ),
+            Some(ip("198.51.100.7"))
+        );
         // garbage falls back to the peer
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), Some("nonsense"), None, &trusted), Some(ip("127.0.0.1")));
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), Some("nonsense"), None, &trusted),
+            Some(ip("127.0.0.1"))
+        );
         // no header: the proxy itself
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), None, None, &trusted), Some(ip("127.0.0.1")));
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), None, None, &trusted),
+            Some(ip("127.0.0.1"))
+        );
         // all hops trusted: the leftmost
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), Some("10.0.0.2"), None, &trusted), Some(ip("10.0.0.2")));
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), Some("10.0.0.2"), None, &trusted),
+            Some(ip("10.0.0.2"))
+        );
         // no trusted proxies at all: headers never count
-        assert_eq!(client_ip(Some(ip("127.0.0.1")), Some("198.51.100.7"), None, &[]), Some(ip("127.0.0.1")));
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), Some("198.51.100.7"), None, &[]),
+            Some(ip("127.0.0.1"))
+        );
         // unknown peer counts as this machine
-        assert_eq!(client_ip(None, Some("198.51.100.7"), None, &loopback_only()), Some(ip("198.51.100.7")));
-        assert_eq!(client_ip(Some(ip("::ffff:127.0.0.1")), Some("198.51.100.7"), None, &loopback_only()), Some(ip("198.51.100.7")));
+        assert_eq!(
+            client_ip(None, Some("198.51.100.7"), None, &loopback_only()),
+            Some(ip("198.51.100.7"))
+        );
+        assert_eq!(
+            client_ip(
+                Some(ip("::ffff:127.0.0.1")),
+                Some("198.51.100.7"),
+                None,
+                &loopback_only()
+            ),
+            Some(ip("198.51.100.7"))
+        );
     }
 
     #[test]
     fn proxies_parse_from_config() {
         assert_eq!(parse_proxies(None).unwrap().len(), 2);
         assert!(parse_proxies(Some(&[])).unwrap().is_empty());
-        assert_eq!(parse_proxies(Some(&["172.18.0.0/16".into()])).unwrap().len(), 1);
+        assert_eq!(
+            parse_proxies(Some(&["172.18.0.0/16".into()]))
+                .unwrap()
+                .len(),
+            1
+        );
         assert!(parse_proxies(Some(&["bogus".into()])).is_err());
     }
 
@@ -386,14 +560,48 @@ mod tests {
         assert_eq!(cap_for_remote(None, 0), None, "no cap, no change");
         let r = cap_for_remote(None, 4000).unwrap();
         assert_eq!(r.profile.unwrap().max_bitrate_kbps, Some(4000));
-        let own = PlayRequest { profile: Some(ClientProfile { max_bitrate_kbps: Some(2000), ..Default::default() }), audio_index: Some(2), ..Default::default() };
+        let own = PlayRequest {
+            profile: Some(ClientProfile {
+                max_bitrate_kbps: Some(2000),
+                ..Default::default()
+            }),
+            audio_index: Some(2),
+            ..Default::default()
+        };
         let r = cap_for_remote(Some(own), 4000).unwrap();
-        assert_eq!(r.profile.unwrap().max_bitrate_kbps, Some(2000), "the lower cap wins");
+        assert_eq!(
+            r.profile.unwrap().max_bitrate_kbps,
+            Some(2000),
+            "the lower cap wins"
+        );
         assert_eq!(r.audio_index, Some(2), "the rest of the request is kept");
-        let big = PlayRequest { profile: Some(ClientProfile { max_bitrate_kbps: Some(40_000), ..Default::default() }), ..Default::default() };
-        assert_eq!(cap_for_remote(Some(big), 4000).unwrap().profile.unwrap().max_bitrate_kbps, Some(4000));
-        let none = PlayRequest { profile: Some(ClientProfile::default()), ..Default::default() };
-        assert_eq!(cap_for_remote(Some(none), 4000).unwrap().profile.unwrap().max_bitrate_kbps, Some(4000));
+        let big = PlayRequest {
+            profile: Some(ClientProfile {
+                max_bitrate_kbps: Some(40_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            cap_for_remote(Some(big), 4000)
+                .unwrap()
+                .profile
+                .unwrap()
+                .max_bitrate_kbps,
+            Some(4000)
+        );
+        let none = PlayRequest {
+            profile: Some(ClientProfile::default()),
+            ..Default::default()
+        };
+        assert_eq!(
+            cap_for_remote(Some(none), 4000)
+                .unwrap()
+                .profile
+                .unwrap()
+                .max_bitrate_kbps,
+            Some(4000)
+        );
     }
 
     #[test]
@@ -413,18 +621,35 @@ mod tests {
             assert!(l.check("1.2.3.4", "joe", t0).is_ok());
             l.failure("1.2.3.4", "joe", t0 + Duration::from_millis(i));
         }
-        assert!(l.check("1.2.3.4", "joe", t0).is_ok(), "four failures are free");
+        assert!(
+            l.check("1.2.3.4", "joe", t0).is_ok(),
+            "four failures are free"
+        );
         l.failure("1.2.3.4", "joe", t0);
-        assert_eq!(l.check("1.2.3.4", "Joe ", t0), Err(5), "fifth failure locks, names are case-insensitive");
-        assert!(l.check("1.2.3.4", "joe", t0 + Duration::from_secs(6)).is_ok(), "unlocked after the wait");
+        assert_eq!(
+            l.check("1.2.3.4", "Joe ", t0),
+            Err(5),
+            "fifth failure locks, names are case-insensitive"
+        );
+        assert!(
+            l.check("1.2.3.4", "joe", t0 + Duration::from_secs(6))
+                .is_ok(),
+            "unlocked after the wait"
+        );
         l.failure("1.2.3.4", "joe", t0 + Duration::from_secs(6));
-        assert_eq!(l.check("1.2.3.4", "joe", t0 + Duration::from_secs(6)), Err(10), "the wait doubles");
+        assert_eq!(
+            l.check("1.2.3.4", "joe", t0 + Duration::from_secs(6)),
+            Err(10),
+            "the wait doubles"
+        );
         // other users and other addresses are unaffected
         assert!(l.check("1.2.3.4", "maya", t0).is_ok());
         assert!(l.check("5.6.7.8", "joe", t0).is_ok());
         // a good sign-in clears the pair
         l.success("1.2.3.4", "joe");
-        assert!(l.check("1.2.3.4", "joe", t0 + Duration::from_secs(6)).is_ok());
+        assert!(l
+            .check("1.2.3.4", "joe", t0 + Duration::from_secs(6))
+            .is_ok());
     }
 
     #[test]
@@ -435,7 +660,10 @@ mod tests {
             assert!(l.check("9.9.9.9", &format!("user{i}"), t0).is_ok());
             l.failure("9.9.9.9", &format!("user{i}"), t0);
         }
-        assert!(l.check("9.9.9.9", "someone-new", t0).is_err(), "the address is locked whatever the name");
+        assert!(
+            l.check("9.9.9.9", "someone-new", t0).is_err(),
+            "the address is locked whatever the name"
+        );
         assert!(l.check("8.8.8.8", "someone-new", t0).is_ok());
     }
 
@@ -448,8 +676,14 @@ mod tests {
         assert!(n.arrival(&a, t0).is_none());
         assert!(!n.seen("made-up", "h", "f", t0), "only issued nonces count");
         assert!(n.seen(&a, "tachyon.example.com", "203.0.113.1", t0));
-        assert_eq!(n.arrival(&a, t0), Some(("tachyon.example.com".into(), "203.0.113.1".into())));
-        assert!(!n.seen(&a, "h", "f", t0 + NONCE_TTL + Duration::from_secs(1)), "expired");
+        assert_eq!(
+            n.arrival(&a, t0),
+            Some(("tachyon.example.com".into(), "203.0.113.1".into()))
+        );
+        assert!(
+            !n.seen(&a, "h", "f", t0 + NONCE_TTL + Duration::from_secs(1)),
+            "expired"
+        );
         for _ in 0..40 {
             n.issue(t0);
         }
@@ -459,12 +693,28 @@ mod tests {
     #[test]
     fn snippets_carry_the_essentials() {
         let s = snippets("tachyon.example.com", "127.0.0.1:8790");
-        let (caddy, nginx, traefik, ts) = (s["caddy"].as_str().unwrap(), s["nginx"].as_str().unwrap(), s["traefik"].as_str().unwrap(), s["tailscale"].as_str().unwrap());
-        assert!(caddy.contains("tachyon.example.com") && caddy.contains("reverse_proxy 127.0.0.1:8790"));
-        for need in ["Upgrade $http_upgrade", "proxy_set_header Range $http_range", "X-Forwarded-For", "proxy_buffering off", "127.0.0.1:8790"] {
+        let (caddy, nginx, traefik, ts) = (
+            s["caddy"].as_str().unwrap(),
+            s["nginx"].as_str().unwrap(),
+            s["traefik"].as_str().unwrap(),
+            s["tailscale"].as_str().unwrap(),
+        );
+        assert!(
+            caddy.contains("tachyon.example.com") && caddy.contains("reverse_proxy 127.0.0.1:8790")
+        );
+        for need in [
+            "Upgrade $http_upgrade",
+            "proxy_set_header Range $http_range",
+            "X-Forwarded-For",
+            "proxy_buffering off",
+            "127.0.0.1:8790",
+        ] {
             assert!(nginx.contains(need), "nginx has {need}");
         }
-        assert!(traefik.contains("Host(`tachyon.example.com`)") && traefik.contains("http://127.0.0.1:8790"));
+        assert!(
+            traefik.contains("Host(`tachyon.example.com`)")
+                && traefik.contains("http://127.0.0.1:8790")
+        );
         assert!(ts.contains("tailscale serve --bg 8790"));
     }
 }

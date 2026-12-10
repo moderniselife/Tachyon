@@ -25,7 +25,11 @@ pub enum VideoCodecOut {
 #[derive(Debug, Clone, PartialEq)]
 pub enum VideoPlan {
     Copy,
-    Encode { codec: VideoCodecOut, max_height: Option<i32>, bitrate_kbps: i64 },
+    Encode {
+        codec: VideoCodecOut,
+        max_height: Option<i32>,
+        bitrate_kbps: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,7 +66,15 @@ pub struct Decision {
 
 impl Decision {
     fn direct(reasons: Vec<String>) -> Self {
-        Self { method: Method::Direct, reasons, video: VideoPlan::Copy, audio: AudioPlan::Copy, audio_index: None, burn_subtitle: None, tonemap: false }
+        Self {
+            method: Method::Direct,
+            reasons,
+            video: VideoPlan::Copy,
+            audio: AudioPlan::Copy,
+            audio_index: None,
+            burn_subtitle: None,
+            tonemap: false,
+        }
     }
 }
 
@@ -91,7 +103,9 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
 
     let container = &media.container;
     if !profile.supports_container(container) {
-        remux.push(format!("container {container} is not supported by the client"));
+        remux.push(format!(
+            "container {container} is not supported by the client"
+        ));
     }
 
     // Audio track
@@ -107,7 +121,10 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
     }
     if let Some(a) = chosen {
         if !profile.supports_audio(&a.codec) {
-            remux.push(format!("audio codec {} is not supported by the client", norm_codec(&a.codec)));
+            remux.push(format!(
+                "audio codec {} is not supported by the client",
+                norm_codec(&a.codec)
+            ));
         }
     }
 
@@ -119,7 +136,9 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
         vcodec = norm_codec(&v.codec);
         src_height = v.height;
         if !profile.supports_video(&v.codec) {
-            hard.push(format!("video codec {vcodec} is not supported by the client"));
+            hard.push(format!(
+                "video codec {vcodec} is not supported by the client"
+            ));
         }
         if let (Some(h), Some(max)) = (v.height, profile.max_height) {
             if h > max {
@@ -133,7 +152,9 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
         if let Some(max) = profile.max_bitrate_kbps {
             if let Some(b) = media.total_bitrate_kbps() {
                 if b > max {
-                    hard.push(format!("bitrate {b} kbps is above the client's {max} kbps limit"));
+                    hard.push(format!(
+                        "bitrate {b} kbps is above the client's {max} kbps limit"
+                    ));
                 }
             }
         }
@@ -144,7 +165,10 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
     if let Some(i) = sel.subtitle_index {
         if let Some(s) = media.subs.iter().find(|s| s.index == i) {
             if s.is_image() && !profile.renders_subtitle(&s.codec) {
-                hard.push(format!("{} subtitles must be burned in", norm_codec(&s.codec).to_ascii_uppercase()));
+                hard.push(format!(
+                    "{} subtitles must be burned in",
+                    norm_codec(&s.codec).to_ascii_uppercase()
+                ));
                 burn = Some(i);
             }
         }
@@ -178,14 +202,25 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
             if profile.supports_audio(&a.codec) && fmp4_audio(&codec) {
                 AudioPlan::Copy
             } else if ch > 2 && profile.lists_audio("ac3") {
-                AudioPlan::Ac3 { channels: ch.min(6) as u8, bitrate_kbps: if ch >= 6 { 640 } else { 384 } }
+                AudioPlan::Ac3 {
+                    channels: ch.min(6) as u8,
+                    bitrate_kbps: if ch >= 6 { 640 } else { 384 },
+                }
             } else {
-                AudioPlan::Aac { channels: 2, bitrate_kbps: 192 }
+                AudioPlan::Aac {
+                    channels: 2,
+                    bitrate_kbps: 192,
+                }
             }
         }
     };
-    if matches!(audio_plan, AudioPlan::Aac { .. } | AudioPlan::Ac3 { .. }) && chosen.is_some_and(|a| profile.supports_audio(&a.codec)) {
-        remux.push(format!("audio codec {} cannot be carried in HLS fMP4", chosen.map(|a| norm_codec(&a.codec)).unwrap_or_default()));
+    if matches!(audio_plan, AudioPlan::Aac { .. } | AudioPlan::Ac3 { .. })
+        && chosen.is_some_and(|a| profile.supports_audio(&a.codec))
+    {
+        remux.push(format!(
+            "audio codec {} cannot be carried in HLS fMP4",
+            chosen.map(|a| norm_codec(&a.codec)).unwrap_or_default()
+        ));
     }
 
     if hard.is_empty() {
@@ -211,13 +246,20 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
     reasons.extend(hard);
     reasons.extend(remux);
     let src_codec_hevc = vcodec == "hevc";
-    let codec = if src_codec_hevc && profile.lists_video("hevc") { VideoCodecOut::Hevc } else { VideoCodecOut::H264 };
+    let codec = if src_codec_hevc && profile.lists_video("hevc") {
+        VideoCodecOut::Hevc
+    } else {
+        VideoCodecOut::H264
+    };
     let max_height = match (src_height, profile.max_height) {
         (Some(h), Some(m)) if h > m => Some(m),
         _ => None,
     };
     let out_h = max_height.or(src_height).unwrap_or(1080);
-    let mut bitrate = profile.max_bitrate_kbps.map(|m| (m - 200).max(500)).unwrap_or_else(|| default_bitrate_kbps(out_h));
+    let mut bitrate = profile
+        .max_bitrate_kbps
+        .map(|m| (m - 200).max(500))
+        .unwrap_or_else(|| default_bitrate_kbps(out_h));
     if let Some(src) = media.video.as_ref().and_then(|v| v.bitrate_kbps) {
         // never ask for more than the source had
         bitrate = bitrate.min(src.max(800));
@@ -225,7 +267,11 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
     Decision {
         method: Method::Transcode,
         reasons,
-        video: VideoPlan::Encode { codec, max_height, bitrate_kbps: bitrate },
+        video: VideoPlan::Encode {
+            codec,
+            max_height,
+            bitrate_kbps: bitrate,
+        },
         audio: audio_plan,
         audio_index: chosen.map(|a| a.index),
         burn_subtitle: burn,
@@ -243,8 +289,23 @@ mod tests {
             container: container.into(),
             duration_ms: Some(3_600_000),
             bitrate_kbps: Some(8000),
-            video: Some(VideoStream { index: 0, codec: v.into(), width: Some(h * 16 / 9), height: Some(h), bitrate_kbps: Some(7500), hdr: None }),
-            audio: vec![AudioStream { index: 1, codec: a.into(), language: Some("eng".into()), title: None, channels: Some(ch), bitrate_kbps: Some(448), default: true }],
+            video: Some(VideoStream {
+                index: 0,
+                codec: v.into(),
+                width: Some(h * 16 / 9),
+                height: Some(h),
+                bitrate_kbps: Some(7500),
+                hdr: None,
+            }),
+            audio: vec![AudioStream {
+                index: 1,
+                codec: a.into(),
+                language: Some("eng".into()),
+                title: None,
+                channels: Some(ch),
+                bitrate_kbps: Some(448),
+                default: true,
+            }],
             subs: vec![],
         }
     }
@@ -264,7 +325,14 @@ mod tests {
         }
     }
     fn safari() -> ClientProfile {
-        ClientProfile { containers: s(&["mp4"]), video_codecs: s(&["h264", "hevc"]), audio_codecs: s(&["aac", "ac3", "eac3"]), hdr: true, hls: true, ..Default::default() }
+        ClientProfile {
+            containers: s(&["mp4"]),
+            video_codecs: s(&["h264", "hevc"]),
+            audio_codecs: s(&["aac", "ac3", "eac3"]),
+            hdr: true,
+            hls: true,
+            ..Default::default()
+        }
     }
     fn tv() -> ClientProfile {
         ClientProfile {
@@ -292,39 +360,172 @@ mod tests {
         hdr4k.bitrate_kbps = Some(60_000);
         hdr4k.video.as_mut().unwrap().bitrate_kbps = Some(58_000);
         let cases = vec![
-            Case { name: "mp4 h264 aac in a browser", media: file("mp4", "h264", 1080, "aac", 2), profile: browser(), want: Method::Direct, reason: "" },
-            Case { name: "mkv h264 aac needs a new container", media: file("mkv", "h264", 1080, "aac", 2), profile: browser(), want: Method::Remux, reason: "container mkv" },
-            Case { name: "mkv h264 ac3 in a browser: copy video, AAC audio", media: file("mkv", "h264", 1080, "ac3", 6), profile: browser(), want: Method::Remux, reason: "audio codec ac3" },
-            Case { name: "mkv hevc in a browser: re-encode", media: file("mkv", "hevc", 1080, "aac", 2), profile: browser(), want: Method::Transcode, reason: "video codec hevc" },
-            Case { name: "mp4 hevc ac3 in safari: direct", media: file("mp4", "hevc", 2160, "ac3", 6), profile: safari(), want: Method::Direct, reason: "" },
-            Case { name: "mkv hevc ac3 in safari: remux only", media: file("mkv", "hevc", 1080, "ac3", 6), profile: safari(), want: Method::Remux, reason: "container mkv" },
-            Case { name: "mkv hevc dts on a TV: dts is fine", media: file("mkv", "hevc", 1080, "dts", 6), profile: tv(), want: Method::Direct, reason: "" },
-            Case { name: "mkv hevc truehd on a TV: audio only", media: file("mkv", "hevc", 1080, "truehd", 8), profile: tv(), want: Method::Remux, reason: "audio codec truehd" },
-            Case { name: "4K HDR in an SDR browser", media: hdr4k.clone(), profile: browser(), want: Method::Transcode, reason: "HDR" },
-            Case { name: "4K tall for a 1080p client", media: file("mp4", "h264", 2160, "aac", 2), profile: browser(), want: Method::Transcode, reason: "2160p is taller" },
-            Case { name: "bitrate cap", media: file("mp4", "h264", 1080, "aac", 2), profile: ClientProfile { max_bitrate_kbps: Some(4000), ..browser() }, want: Method::Transcode, reason: "bitrate 8000 kbps" },
-            Case { name: "empty profile restricts nothing", media: file("mkv", "hevc", 2160, "truehd", 8), profile: ClientProfile { hls: true, ..Default::default() }, want: Method::Direct, reason: "" },
-            Case { name: "no HLS: direct anyway", media: file("mkv", "hevc", 1080, "aac", 2), profile: ClientProfile { hls: false, ..browser() }, want: Method::Direct, reason: "does not play HLS" },
-            Case { name: "mpeg2 in avi can't be remuxed", media: file("avi", "mpeg2video", 480, "ac3", 2), profile: browser(), want: Method::Transcode, reason: "video codec mpeg2video" },
-            Case { name: "matroska codec ids", media: file("mkv", "V_MPEGH/ISO/HEVC", 1080, "A_EAC3", 6), profile: safari(), want: Method::Remux, reason: "container mkv" },
+            Case {
+                name: "mp4 h264 aac in a browser",
+                media: file("mp4", "h264", 1080, "aac", 2),
+                profile: browser(),
+                want: Method::Direct,
+                reason: "",
+            },
+            Case {
+                name: "mkv h264 aac needs a new container",
+                media: file("mkv", "h264", 1080, "aac", 2),
+                profile: browser(),
+                want: Method::Remux,
+                reason: "container mkv",
+            },
+            Case {
+                name: "mkv h264 ac3 in a browser: copy video, AAC audio",
+                media: file("mkv", "h264", 1080, "ac3", 6),
+                profile: browser(),
+                want: Method::Remux,
+                reason: "audio codec ac3",
+            },
+            Case {
+                name: "mkv hevc in a browser: re-encode",
+                media: file("mkv", "hevc", 1080, "aac", 2),
+                profile: browser(),
+                want: Method::Transcode,
+                reason: "video codec hevc",
+            },
+            Case {
+                name: "mp4 hevc ac3 in safari: direct",
+                media: file("mp4", "hevc", 2160, "ac3", 6),
+                profile: safari(),
+                want: Method::Direct,
+                reason: "",
+            },
+            Case {
+                name: "mkv hevc ac3 in safari: remux only",
+                media: file("mkv", "hevc", 1080, "ac3", 6),
+                profile: safari(),
+                want: Method::Remux,
+                reason: "container mkv",
+            },
+            Case {
+                name: "mkv hevc dts on a TV: dts is fine",
+                media: file("mkv", "hevc", 1080, "dts", 6),
+                profile: tv(),
+                want: Method::Direct,
+                reason: "",
+            },
+            Case {
+                name: "mkv hevc truehd on a TV: audio only",
+                media: file("mkv", "hevc", 1080, "truehd", 8),
+                profile: tv(),
+                want: Method::Remux,
+                reason: "audio codec truehd",
+            },
+            Case {
+                name: "4K HDR in an SDR browser",
+                media: hdr4k.clone(),
+                profile: browser(),
+                want: Method::Transcode,
+                reason: "HDR",
+            },
+            Case {
+                name: "4K tall for a 1080p client",
+                media: file("mp4", "h264", 2160, "aac", 2),
+                profile: browser(),
+                want: Method::Transcode,
+                reason: "2160p is taller",
+            },
+            Case {
+                name: "bitrate cap",
+                media: file("mp4", "h264", 1080, "aac", 2),
+                profile: ClientProfile {
+                    max_bitrate_kbps: Some(4000),
+                    ..browser()
+                },
+                want: Method::Transcode,
+                reason: "bitrate 8000 kbps",
+            },
+            Case {
+                name: "empty profile restricts nothing",
+                media: file("mkv", "hevc", 2160, "truehd", 8),
+                profile: ClientProfile {
+                    hls: true,
+                    ..Default::default()
+                },
+                want: Method::Direct,
+                reason: "",
+            },
+            Case {
+                name: "no HLS: direct anyway",
+                media: file("mkv", "hevc", 1080, "aac", 2),
+                profile: ClientProfile {
+                    hls: false,
+                    ..browser()
+                },
+                want: Method::Direct,
+                reason: "does not play HLS",
+            },
+            Case {
+                name: "mpeg2 in avi can't be remuxed",
+                media: file("avi", "mpeg2video", 480, "ac3", 2),
+                profile: browser(),
+                want: Method::Transcode,
+                reason: "video codec mpeg2video",
+            },
+            Case {
+                name: "matroska codec ids",
+                media: file("mkv", "V_MPEGH/ISO/HEVC", 1080, "A_EAC3", 6),
+                profile: safari(),
+                want: Method::Remux,
+                reason: "container mkv",
+            },
         ];
         for c in cases {
             let d = decide(&c.media, &c.profile, &Selection::default());
             assert_eq!(d.method, c.want, "{}: {:?}", c.name, d.reasons);
-            assert!(c.reason.is_empty() || d.reasons.iter().any(|r| r.contains(c.reason)), "{}: wanted a reason containing {:?}, got {:?}", c.name, c.reason, d.reasons);
+            assert!(
+                c.reason.is_empty() || d.reasons.iter().any(|r| r.contains(c.reason)),
+                "{}: wanted a reason containing {:?}, got {:?}",
+                c.name,
+                c.reason,
+                d.reasons
+            );
         }
     }
 
     #[test]
     fn audio_plans() {
-        let d = decide(&file("mkv", "h264", 1080, "ac3", 6), &browser(), &Selection::default());
-        assert_eq!(d.audio, AudioPlan::Aac { channels: 2, bitrate_kbps: 192 });
+        let d = decide(
+            &file("mkv", "h264", 1080, "ac3", 6),
+            &browser(),
+            &Selection::default(),
+        );
+        assert_eq!(
+            d.audio,
+            AudioPlan::Aac {
+                channels: 2,
+                bitrate_kbps: 192
+            }
+        );
         assert_eq!(d.video, VideoPlan::Copy);
         // a client that lists AC3 keeps surround, re-encoded when the source codec isn't allowed
-        let p = ClientProfile { audio_codecs: s(&["aac", "ac3"]), containers: s(&["mp4"]), ..safari() };
-        let d = decide(&file("mkv", "h264", 1080, "dts", 6), &p, &Selection::default());
-        assert_eq!(d.audio, AudioPlan::Ac3 { channels: 6, bitrate_kbps: 640 });
-        let d = decide(&file("mkv", "h264", 1080, "ac3", 6), &safari(), &Selection::default());
+        let p = ClientProfile {
+            audio_codecs: s(&["aac", "ac3"]),
+            containers: s(&["mp4"]),
+            ..safari()
+        };
+        let d = decide(
+            &file("mkv", "h264", 1080, "dts", 6),
+            &p,
+            &Selection::default(),
+        );
+        assert_eq!(
+            d.audio,
+            AudioPlan::Ac3 {
+                channels: 6,
+                bitrate_kbps: 640
+            }
+        );
+        let d = decide(
+            &file("mkv", "h264", 1080, "ac3", 6),
+            &safari(),
+            &Selection::default(),
+        );
         assert_eq!(d.audio, AudioPlan::Copy);
     }
 
@@ -334,24 +535,67 @@ mod tests {
         m.video.as_mut().unwrap().bitrate_kbps = Some(40_000);
         m.bitrate_kbps = Some(40_500);
         let d = decide(&m, &browser(), &Selection::default());
-        assert_eq!(d.video, VideoPlan::Encode { codec: VideoCodecOut::H264, max_height: Some(1080), bitrate_kbps: 8000 });
+        assert_eq!(
+            d.video,
+            VideoPlan::Encode {
+                codec: VideoCodecOut::H264,
+                max_height: Some(1080),
+                bitrate_kbps: 8000
+            }
+        );
         // HEVC out when the client lists it and the source is HEVC
-        let p = ClientProfile { max_height: Some(1080), ..safari() };
+        let p = ClientProfile {
+            max_height: Some(1080),
+            ..safari()
+        };
         let d = decide(&m, &p, &Selection::default());
-        assert!(matches!(d.video, VideoPlan::Encode { codec: VideoCodecOut::Hevc, .. }), "{d:?}");
+        assert!(
+            matches!(
+                d.video,
+                VideoPlan::Encode {
+                    codec: VideoCodecOut::Hevc,
+                    ..
+                }
+            ),
+            "{d:?}"
+        );
         // a bitrate cap wins over the resolution default
-        let p = ClientProfile { max_bitrate_kbps: Some(3000), ..browser() };
+        let p = ClientProfile {
+            max_bitrate_kbps: Some(3000),
+            ..browser()
+        };
         let d = decide(&m, &p, &Selection::default());
-        assert_eq!(d.video, VideoPlan::Encode { codec: VideoCodecOut::H264, max_height: Some(1080), bitrate_kbps: 2800 });
+        assert_eq!(
+            d.video,
+            VideoPlan::Encode {
+                codec: VideoCodecOut::H264,
+                max_height: Some(1080),
+                bitrate_kbps: 2800
+            }
+        );
     }
 
     #[test]
     fn hdr_tonemap_only_for_sdr_clients() {
         let mut m = file("mp4", "hevc", 2160, "aac", 2);
         m.video.as_mut().unwrap().hdr = Some("dolby-vision".into());
-        let d = decide(&m, &ClientProfile { hdr: true, ..safari() }, &Selection::default());
+        let d = decide(
+            &m,
+            &ClientProfile {
+                hdr: true,
+                ..safari()
+            },
+            &Selection::default(),
+        );
         assert_eq!(d.method, Method::Direct);
-        let d = decide(&m, &ClientProfile { hdr: false, ..safari() }, &Selection::default());
+        let d = decide(
+            &m,
+            &ClientProfile {
+                hdr: false,
+                ..safari()
+            },
+            &Selection::default(),
+        );
         assert_eq!(d.method, Method::Transcode);
         assert!(d.tonemap);
     }
@@ -359,21 +603,55 @@ mod tests {
     #[test]
     fn remux_without_keyframes_becomes_a_transcode() {
         let m = file("mkv", "h264", 1080, "aac", 2);
-        let d = decide(&m, &browser(), &Selection { no_video_copy: Some("no keyframe index"), ..Default::default() });
+        let d = decide(
+            &m,
+            &browser(),
+            &Selection {
+                no_video_copy: Some("no keyframe index"),
+                ..Default::default()
+            },
+        );
         assert_eq!(d.method, Method::Transcode);
         assert!(d.reasons.iter().any(|r| r == "no keyframe index"));
         // direct play is untouched
-        let d = decide(&file("mp4", "h264", 1080, "aac", 2), &browser(), &Selection { no_video_copy: Some("x"), ..Default::default() });
+        let d = decide(
+            &file("mp4", "h264", 1080, "aac", 2),
+            &browser(),
+            &Selection {
+                no_video_copy: Some("x"),
+                ..Default::default()
+            },
+        );
         assert_eq!(d.method, Method::Direct);
     }
 
     #[test]
     fn audio_track_selection_forces_hls() {
         let mut m = file("mp4", "h264", 1080, "aac", 2);
-        m.audio.push(AudioStream { index: 2, codec: "aac".into(), language: Some("jpn".into()), channels: Some(2), ..Default::default() });
-        let d = decide(&m, &browser(), &Selection { audio_index: Some(1), ..Default::default() });
+        m.audio.push(AudioStream {
+            index: 2,
+            codec: "aac".into(),
+            language: Some("jpn".into()),
+            channels: Some(2),
+            ..Default::default()
+        });
+        let d = decide(
+            &m,
+            &browser(),
+            &Selection {
+                audio_index: Some(1),
+                ..Default::default()
+            },
+        );
         assert_eq!(d.method, Method::Direct);
-        let d = decide(&m, &browser(), &Selection { audio_index: Some(2), ..Default::default() });
+        let d = decide(
+            &m,
+            &browser(),
+            &Selection {
+                audio_index: Some(2),
+                ..Default::default()
+            },
+        );
         assert_eq!(d.method, Method::Remux);
         assert_eq!(d.audio_index, Some(2));
         assert_eq!(d.audio, AudioPlan::Copy);
@@ -383,13 +661,27 @@ mod tests {
     #[test]
     fn image_subtitles_burn_in_unless_rendered() {
         let mut m = file("mkv", "h264", 1080, "aac", 2);
-        m.subs.push(SubStream { index: 3, codec: "hdmv_pgs_subtitle".into(), ..Default::default() });
-        m.subs.push(SubStream { index: 4, codec: "subrip".into(), ..Default::default() });
-        let sel = |i| Selection { subtitle_index: Some(i), ..Default::default() };
+        m.subs.push(SubStream {
+            index: 3,
+            codec: "hdmv_pgs_subtitle".into(),
+            ..Default::default()
+        });
+        m.subs.push(SubStream {
+            index: 4,
+            codec: "subrip".into(),
+            ..Default::default()
+        });
+        let sel = |i| Selection {
+            subtitle_index: Some(i),
+            ..Default::default()
+        };
         let d = decide(&m, &browser(), &sel(3));
         assert_eq!(d.method, Method::Transcode);
         assert_eq!(d.burn_subtitle, Some(3));
-        assert!(d.reasons.iter().any(|r| r.contains("PGS subtitles must be burned in")));
+        assert!(d
+            .reasons
+            .iter()
+            .any(|r| r.contains("PGS subtitles must be burned in")));
         // a client that renders PGS only needs the container fixed
         let d = decide(&m, &tv_mp4(), &sel(3));
         assert_eq!(d.burn_subtitle, None);
@@ -401,6 +693,9 @@ mod tests {
     }
 
     fn tv_mp4() -> ClientProfile {
-        ClientProfile { containers: s(&["mp4"]), ..tv() }
+        ClientProfile {
+            containers: s(&["mp4"]),
+            ..tv()
+        }
     }
 }

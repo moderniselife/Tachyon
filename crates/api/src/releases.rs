@@ -21,10 +21,23 @@ pub struct Release {
 /// What a request wants from a release.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Want {
-    Movie { title: String, alt: Vec<String>, year: Option<i32> },
+    Movie {
+        title: String,
+        alt: Vec<String>,
+        year: Option<i32>,
+    },
     /// A whole season (pack).
-    Season { title: String, alt: Vec<String>, season: i32 },
-    Episode { title: String, alt: Vec<String>, season: i32, episode: i32 },
+    Season {
+        title: String,
+        alt: Vec<String>,
+        season: i32,
+    },
+    Episode {
+        title: String,
+        alt: Vec<String>,
+        season: i32,
+        episode: i32,
+    },
 }
 
 /// Quality preferences (admin settings).
@@ -43,7 +56,12 @@ pub struct Quality {
 
 impl Default for Quality {
     fn default() -> Self {
-        Self { resolution: 1080, max_movie_gb: 30.0, max_episode_gb: 6.0, exclude: Vec::new() }
+        Self {
+            resolution: 1080,
+            max_movie_gb: 30.0,
+            max_episode_gb: 6.0,
+            exclude: Vec::new(),
+        }
     }
 }
 
@@ -70,8 +88,28 @@ pub fn words(s: &str) -> Vec<String> {
 
 /// Words that mark a bad source: cams, telesyncs, screeners, and the like.
 const JUNK: &[&str] = &[
-    "cam", "camrip", "hdcam", "ts", "telesync", "hdts", "tsrip", "tc", "telecine", "hdtc", "scr", "screener", "dvdscr", "bdscr", "workprint", "wp",
-    "sample", "trailer", "hc", "korsub", "hardsub", "hardcoded",
+    "cam",
+    "camrip",
+    "hdcam",
+    "ts",
+    "telesync",
+    "hdts",
+    "tsrip",
+    "tc",
+    "telecine",
+    "hdtc",
+    "scr",
+    "screener",
+    "dvdscr",
+    "bdscr",
+    "workprint",
+    "wp",
+    "sample",
+    "trailer",
+    "hc",
+    "korsub",
+    "hardsub",
+    "hardcoded",
 ];
 
 /// The height a release name claims, if any.
@@ -88,7 +126,10 @@ pub fn resolution(w: &[String]) -> Option<u32> {
 /// `s01`, `s01e02`, `s01e02e03` → (season, first episode).
 fn season_episode(word: &str) -> Option<(i32, Option<i32>)> {
     let rest = word.strip_prefix('s')?;
-    let (s, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len()));
+    let (s, rest) = rest.split_at(
+        rest.find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len()),
+    );
     let season: i32 = s.parse().ok().filter(|_| !s.is_empty() && s.len() <= 3)?;
     if rest.is_empty() {
         return Some((season, None));
@@ -108,7 +149,11 @@ fn starts_with_title(w: &[String], title: &str) -> Option<usize> {
             return Some(t.len());
         }
         // "The Office" may be released as "Office"; leading articles are optional.
-        if t.len() > 1 && matches!(t[0].as_str(), "the" | "a" | "an") && w.len() >= t.len() - 1 && w[..t.len() - 1] == t[1..] {
+        if t.len() > 1
+            && matches!(t[0].as_str(), "the" | "a" | "an")
+            && w.len() >= t.len() - 1
+            && w[..t.len() - 1] == t[1..]
+        {
             return Some(t.len() - 1);
         }
     }
@@ -121,8 +166,16 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
     if w.iter().any(|x| JUNK.contains(&x.as_str())) {
         return Some("cam, screener or sample");
     }
-    let excluded: Vec<Vec<String>> = q.exclude.iter().map(|e| words(e)).filter(|e| !e.is_empty()).collect();
-    if excluded.iter().any(|e| w.windows(e.len()).any(|win| win == &e[..])) {
+    let excluded: Vec<Vec<String>> = q
+        .exclude
+        .iter()
+        .map(|e| words(e))
+        .filter(|e| !e.is_empty())
+        .collect();
+    if excluded
+        .iter()
+        .any(|e| w.windows(e.len()).any(|win| win == &e[..]))
+    {
         return Some("has an excluded word");
     }
     if r.magnet.is_none() && r.link.is_none() {
@@ -130,16 +183,26 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
     }
     let gb = r.size as f64 / 1e9;
     let (title, alt) = match want {
-        Want::Movie { title, alt, .. } | Want::Season { title, alt, .. } | Want::Episode { title, alt, .. } => (title, alt),
+        Want::Movie { title, alt, .. }
+        | Want::Season { title, alt, .. }
+        | Want::Episode { title, alt, .. } => (title, alt),
     };
-    let Some(n) = std::iter::once(title).chain(alt.iter()).find_map(|t| starts_with_title(&w, t)) else { return Some("a different title") };
+    let Some(n) = std::iter::once(title)
+        .chain(alt.iter())
+        .find_map(|t| starts_with_title(&w, t))
+    else {
+        return Some("a different title");
+    };
     let after = &w[n..];
     match want {
         Want::Movie { year, .. } => {
             // The year should come right after the title (allowing one year either way: TMDB and
             // release groups disagree about festival and regional dates).
             if let Some(y) = year {
-                let next: Option<i32> = after.first().and_then(|x| x.parse().ok()).filter(|n| (1880..2100).contains(n));
+                let next: Option<i32> = after
+                    .first()
+                    .and_then(|x| x.parse().ok())
+                    .filter(|n| (1880..2100).contains(n));
                 match next {
                     Some(n) if (n - y).abs() <= 1 => {}
                     Some(_) => return Some("a different year"),
@@ -158,10 +221,21 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
         }
         Want::Season { season, .. } => {
             // Allow a year between the title and S01 ("Doctor Who 2005 S01").
-            let rest: &[String] = if after.first().is_some_and(|x| x.len() == 4 && x.parse::<i32>().is_ok()) { &after[1..] } else { after };
+            let rest: &[String] = if after
+                .first()
+                .is_some_and(|x| x.len() == 4 && x.parse::<i32>().is_ok())
+            {
+                &after[1..]
+            } else {
+                after
+            };
             let pack = match rest.first().and_then(|x| season_episode(x)) {
                 Some((s, None)) => s == *season,
-                _ => rest.len() >= 2 && rest[0] == "season" && rest[1].parse::<i32>().ok() == Some(*season),
+                _ => {
+                    rest.len() >= 2
+                        && rest[0] == "season"
+                        && rest[1].parse::<i32>().ok() == Some(*season)
+                }
             };
             if !pack {
                 return Some("not that season's pack");
@@ -174,8 +248,17 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
                 return Some("too large");
             }
         }
-        Want::Episode { season, episode, .. } => {
-            let rest: &[String] = if after.first().is_some_and(|x| x.len() == 4 && x.parse::<i32>().is_ok()) { &after[1..] } else { after };
+        Want::Episode {
+            season, episode, ..
+        } => {
+            let rest: &[String] = if after
+                .first()
+                .is_some_and(|x| x.len() == 4 && x.parse::<i32>().is_ok())
+            {
+                &after[1..]
+            } else {
+                after
+            };
             if rest.first().and_then(|x| season_episode(x)) != Some((*season, Some(*episode))) {
                 return Some("not that episode");
             }
@@ -215,7 +298,12 @@ pub fn score(r: &Release, q: &Quality) -> i64 {
 }
 
 /// The best fitting release, with how many were ruled out and the most common reason.
-pub fn pick<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String]) -> (Option<&'a Release>, Option<String>) {
+pub fn pick<'a>(
+    rs: &'a [Release],
+    want: &Want,
+    q: &Quality,
+    skip: &[String],
+) -> (Option<&'a Release>, Option<String>) {
     pick_with(rs, want, q, skip, None)
 }
 
@@ -241,15 +329,40 @@ pub enum LangFit {
 
 /// Language tags in release names, as ISO 639-1.
 const LANG_TAGS: &[(&str, &str)] = &[
-    ("english", "en"), ("eng", "en"), ("en", "en"),
-    ("german", "de"), ("deutsch", "de"), ("ger", "de"),
-    ("french", "fr"), ("truefrench", "fr"), ("vff", "fr"), ("vfq", "fr"), ("vfi", "fr"), ("vf2", "fr"),
-    ("italian", "it"), ("ita", "it"),
-    ("spanish", "es"), ("castellano", "es"), ("latino", "es"), ("esp", "es"),
-    ("portuguese", "pt"), ("dublado", "pt"),
-    ("russian", "ru"), ("rus", "ru"),
-    ("hindi", "hi"), ("polish", "pl"), ("lektor", "pl"), ("dutch", "nl"), ("swedish", "sv"), ("turkish", "tr"),
-    ("japanese", "ja"), ("korean", "ko"), ("chinese", "zh"), ("thai", "th"), ("czech", "cs"), ("hungarian", "hu"),
+    ("english", "en"),
+    ("eng", "en"),
+    ("en", "en"),
+    ("german", "de"),
+    ("deutsch", "de"),
+    ("ger", "de"),
+    ("french", "fr"),
+    ("truefrench", "fr"),
+    ("vff", "fr"),
+    ("vfq", "fr"),
+    ("vfi", "fr"),
+    ("vf2", "fr"),
+    ("italian", "it"),
+    ("ita", "it"),
+    ("spanish", "es"),
+    ("castellano", "es"),
+    ("latino", "es"),
+    ("esp", "es"),
+    ("portuguese", "pt"),
+    ("dublado", "pt"),
+    ("russian", "ru"),
+    ("rus", "ru"),
+    ("hindi", "hi"),
+    ("polish", "pl"),
+    ("lektor", "pl"),
+    ("dutch", "nl"),
+    ("swedish", "sv"),
+    ("turkish", "tr"),
+    ("japanese", "ja"),
+    ("korean", "ko"),
+    ("chinese", "zh"),
+    ("thai", "th"),
+    ("czech", "cs"),
+    ("hungarian", "hu"),
 ];
 
 /// Judges the words after the title in a release name. A name tagged only with languages that
@@ -257,9 +370,14 @@ const LANG_TAGS: &[(&str, &str)] = &[
 /// untagged name is neutral. A bare DUBBED (no language named) is rejected unless an English tag
 /// comes with it.
 pub fn lang_fit(after: &[String], pref: &LangPref) -> LangFit {
-    let tags: Vec<&str> = after.iter().filter_map(|w| LANG_TAGS.iter().find(|(t, _)| t == w).map(|(_, c)| *c)).collect();
+    let tags: Vec<&str> = after
+        .iter()
+        .filter_map(|w| LANG_TAGS.iter().find(|(t, _)| t == w).map(|(_, c)| *c))
+        .collect();
     let wanted = tags.iter().any(|c| pref.preferred.iter().any(|p| p == c));
-    let multi = after.iter().any(|w| w == "multi" || w == "dual" || w == "multilang");
+    let multi = after
+        .iter()
+        .any(|w| w == "multi" || w == "dual" || w == "multilang");
     if wanted {
         return LangFit::Preferred;
     }
@@ -277,7 +395,9 @@ pub fn lang_fit(after: &[String], pref: &LangPref) -> LangFit {
             _ => "only another language's audio",
         });
     }
-    if after.iter().any(|w| w == "dubbed" || w == "dub") && pref.original.as_deref().is_none_or(|o| !tags.contains(&o)) {
+    if after.iter().any(|w| w == "dubbed" || w == "dub")
+        && pref.original.as_deref().is_none_or(|o| !tags.contains(&o))
+    {
         return LangFit::Reject("dubbed into an unknown language");
     }
     LangFit::Neutral
@@ -285,14 +405,25 @@ pub fn lang_fit(after: &[String], pref: &LangPref) -> LangFit {
 
 fn title_len(w: &[String], want: &Want) -> usize {
     let (title, alt) = match want {
-        Want::Movie { title, alt, .. } | Want::Season { title, alt, .. } | Want::Episode { title, alt, .. } => (title, alt),
+        Want::Movie { title, alt, .. }
+        | Want::Season { title, alt, .. }
+        | Want::Episode { title, alt, .. } => (title, alt),
     };
-    std::iter::once(title).chain(alt.iter()).find_map(|t| starts_with_title(w, t)).unwrap_or(0)
+    std::iter::once(title)
+        .chain(alt.iter())
+        .find_map(|t| starts_with_title(w, t))
+        .unwrap_or(0)
 }
 
 /// `pick`, and with `lang` set also rules out releases in the wrong language and prefers ones
 /// that say they have the right one.
-pub fn pick_with<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String], lang: Option<&LangPref>) -> (Option<&'a Release>, Option<String>) {
+pub fn pick_with<'a>(
+    rs: &'a [Release],
+    want: &Want,
+    q: &Quality,
+    skip: &[String],
+    lang: Option<&LangPref>,
+) -> (Option<&'a Release>, Option<String>) {
     let mut reasons: std::collections::HashMap<&'static str, usize> = Default::default();
     let mut best: Option<(&Release, i64)> = None;
     for r in rs {
@@ -327,7 +458,16 @@ pub fn pick_with<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String
         None => {
             let mut v: Vec<_> = reasons.into_iter().collect();
             v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-            let top = v.first().map(|(why, n)| format!("{} result{} found, none fit ({n} {why})", rs.len(), if rs.len() == 1 { "" } else { "s" })).unwrap_or_default();
+            let top = v
+                .first()
+                .map(|(why, n)| {
+                    format!(
+                        "{} result{} found, none fit ({n} {why})",
+                        rs.len(),
+                        if rs.len() == 1 { "" } else { "s" }
+                    )
+                })
+                .unwrap_or_default();
             (None, Some(top))
         }
     }
@@ -336,7 +476,9 @@ pub fn pick_with<'a>(rs: &'a [Release], want: &Want, q: &Quality, skip: &[String
 /// A magnet link from an info hash.
 pub fn magnet_from_hash(hash: &str, name: &str) -> Option<String> {
     let h = hash.trim();
-    if !(h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()) || h.len() == 32 && h.chars().all(|c| c.is_ascii_alphanumeric())) {
+    if !(h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit())
+        || h.len() == 32 && h.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
         return None;
     }
     let dn = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
@@ -352,7 +494,12 @@ pub fn query(want: &Want) -> String {
             None => clean(title),
         },
         Want::Season { title, season, .. } => format!("{} S{season:02}", clean(title)),
-        Want::Episode { title, season, episode, .. } => format!("{} S{season:02}E{episode:02}", clean(title)),
+        Want::Episode {
+            title,
+            season,
+            episode,
+            ..
+        } => format!("{} S{season:02}E{episode:02}", clean(title)),
     }
 }
 
@@ -361,15 +508,29 @@ mod tests {
     use super::*;
 
     fn r(title: &str, gb: f64, seeders: u32) -> Release {
-        Release { title: title.into(), size: (gb * 1e9) as u64, seeders, magnet: Some("magnet:?xt=urn:btih:x".into()), link: None, indexer: None }
+        Release {
+            title: title.into(),
+            size: (gb * 1e9) as u64,
+            seeders,
+            magnet: Some("magnet:?xt=urn:btih:x".into()),
+            link: None,
+            indexer: None,
+        }
     }
     fn movie(t: &str, y: i32) -> Want {
-        Want::Movie { title: t.into(), alt: vec![], year: Some(y) }
+        Want::Movie {
+            title: t.into(),
+            alt: vec![],
+            year: Some(y),
+        }
     }
 
     #[test]
     fn reads_names() {
-        assert_eq!(words("The.Matrix.1999.1080p.BluRay.x264-GRP"), ["the", "matrix", "1999", "1080p", "bluray", "x264", "grp"]);
+        assert_eq!(
+            words("The.Matrix.1999.1080p.BluRay.x264-GRP"),
+            ["the", "matrix", "1999", "1080p", "bluray", "x264", "grp"]
+        );
         assert_eq!(words("Grey's Anatomy S01"), ["greys", "anatomy", "s01"]);
         assert_eq!(resolution(&words("Dune 2021 2160p WEB-DL")), Some(2160));
         assert_eq!(season_episode("s01e02"), Some((1, Some(2))));
@@ -382,70 +543,231 @@ mod tests {
     fn movies_must_match_title_and_year() {
         let q = Quality::default();
         let w = movie("The Matrix", 1999);
-        assert_eq!(reject(&r("The.Matrix.1999.1080p.BluRay.x264-GRP", 10.0, 50), &w, &q), None);
-        assert_eq!(reject(&r("Matrix 1999 1080p", 10.0, 50), &w, &q), None, "leading article is optional");
-        assert_eq!(reject(&r("The Matrix Reloaded 2003 1080p", 10.0, 50), &w, &q), Some("no year after the title"));
-        assert_eq!(reject(&r("The Matrix 2021 1080p", 10.0, 50), &w, &q), Some("a different year"));
-        assert_eq!(reject(&r("The Matrix 2000 1080p", 10.0, 50), &w, &q), None, "a year either way is fine");
-        assert_eq!(reject(&r("The Matrix 1999 HDCAM", 1.0, 900), &w, &q), Some("cam, screener or sample"));
-        assert_eq!(reject(&r("The Matrix 1999 2160p REMUX", 80.0, 50), &w, &q), Some("too large"));
-        assert_eq!(reject(&r("The Matrix 1999 1080p", 0.1, 50), &w, &q), Some("too small"));
-        assert_eq!(reject(&r("Fast & Furious 2009 1080p", 8.0, 9), &movie("Fast & Furious", 2009), &q), None);
-        assert_eq!(reject(&r("Fast and Furious 2009 1080p", 8.0, 9), &movie("Fast & Furious", 2009), &q), None);
-        let ex = Quality { exclude: vec!["dubbed".into()], ..q.clone() };
-        assert_eq!(reject(&r("The Matrix 1999 1080p DUBBED", 8.0, 9), &w, &ex), Some("has an excluded word"));
-        let none = Release { magnet: None, ..r("The Matrix 1999 1080p", 8.0, 9) };
+        assert_eq!(
+            reject(
+                &r("The.Matrix.1999.1080p.BluRay.x264-GRP", 10.0, 50),
+                &w,
+                &q
+            ),
+            None
+        );
+        assert_eq!(
+            reject(&r("Matrix 1999 1080p", 10.0, 50), &w, &q),
+            None,
+            "leading article is optional"
+        );
+        assert_eq!(
+            reject(&r("The Matrix Reloaded 2003 1080p", 10.0, 50), &w, &q),
+            Some("no year after the title")
+        );
+        assert_eq!(
+            reject(&r("The Matrix 2021 1080p", 10.0, 50), &w, &q),
+            Some("a different year")
+        );
+        assert_eq!(
+            reject(&r("The Matrix 2000 1080p", 10.0, 50), &w, &q),
+            None,
+            "a year either way is fine"
+        );
+        assert_eq!(
+            reject(&r("The Matrix 1999 HDCAM", 1.0, 900), &w, &q),
+            Some("cam, screener or sample")
+        );
+        assert_eq!(
+            reject(&r("The Matrix 1999 2160p REMUX", 80.0, 50), &w, &q),
+            Some("too large")
+        );
+        assert_eq!(
+            reject(&r("The Matrix 1999 1080p", 0.1, 50), &w, &q),
+            Some("too small")
+        );
+        assert_eq!(
+            reject(
+                &r("Fast & Furious 2009 1080p", 8.0, 9),
+                &movie("Fast & Furious", 2009),
+                &q
+            ),
+            None
+        );
+        assert_eq!(
+            reject(
+                &r("Fast and Furious 2009 1080p", 8.0, 9),
+                &movie("Fast & Furious", 2009),
+                &q
+            ),
+            None
+        );
+        let ex = Quality {
+            exclude: vec!["dubbed".into()],
+            ..q.clone()
+        };
+        assert_eq!(
+            reject(&r("The Matrix 1999 1080p DUBBED", 8.0, 9), &w, &ex),
+            Some("has an excluded word")
+        );
+        let none = Release {
+            magnet: None,
+            ..r("The Matrix 1999 1080p", 8.0, 9)
+        };
         assert_eq!(reject(&none, &w, &q), Some("no magnet or link"));
     }
 
     #[test]
     fn seasons_and_episodes() {
         let q = Quality::default();
-        let s1 = Want::Season { title: "Severance".into(), alt: vec![], season: 1 };
-        assert_eq!(reject(&r("Severance.S01.1080p.ATVP.WEB-DL", 20.0, 40), &s1, &q), None);
-        assert_eq!(reject(&r("Severance S01 Season 1 1080p", 20.0, 40), &s1, &q), None);
-        assert_eq!(reject(&r("Severance Season 1 1080p", 20.0, 40), &s1, &q), None);
-        assert_eq!(reject(&r("Severance S02 1080p", 20.0, 40), &s1, &q), Some("not that season's pack"));
-        assert_eq!(reject(&r("Severance S01E03 1080p", 2.0, 40), &s1, &q), Some("not that season's pack"));
-        assert_eq!(reject(&r("Severance S01 S02 1080p", 40.0, 40), &s1, &q), Some("a multi-season pack"));
-        let dw = Want::Season { title: "Doctor Who".into(), alt: vec![], season: 1 };
-        assert_eq!(reject(&r("Doctor.Who.2005.S01.1080p", 30.0, 4), &dw, &q), None);
-        let e = Want::Episode { title: "Severance".into(), alt: vec![], season: 2, episode: 3 };
-        assert_eq!(reject(&r("Severance.S02E03.1080p.WEB", 3.0, 40), &e, &q), None);
-        assert_eq!(reject(&r("Severance.S02E04.1080p.WEB", 3.0, 40), &e, &q), Some("not that episode"));
-        assert_eq!(reject(&r("The Matrix 1999 1080p", 3.0, 40), &movie("Severance", 2022), &q), Some("a different title"));
-        assert_eq!(reject(&r("Severance S01E01 1080p", 3.0, 40), &movie("Severance", 2022), &q), Some("no year after the title"));
+        let s1 = Want::Season {
+            title: "Severance".into(),
+            alt: vec![],
+            season: 1,
+        };
+        assert_eq!(
+            reject(&r("Severance.S01.1080p.ATVP.WEB-DL", 20.0, 40), &s1, &q),
+            None
+        );
+        assert_eq!(
+            reject(&r("Severance S01 Season 1 1080p", 20.0, 40), &s1, &q),
+            None
+        );
+        assert_eq!(
+            reject(&r("Severance Season 1 1080p", 20.0, 40), &s1, &q),
+            None
+        );
+        assert_eq!(
+            reject(&r("Severance S02 1080p", 20.0, 40), &s1, &q),
+            Some("not that season's pack")
+        );
+        assert_eq!(
+            reject(&r("Severance S01E03 1080p", 2.0, 40), &s1, &q),
+            Some("not that season's pack")
+        );
+        assert_eq!(
+            reject(&r("Severance S01 S02 1080p", 40.0, 40), &s1, &q),
+            Some("a multi-season pack")
+        );
+        let dw = Want::Season {
+            title: "Doctor Who".into(),
+            alt: vec![],
+            season: 1,
+        };
+        assert_eq!(
+            reject(&r("Doctor.Who.2005.S01.1080p", 30.0, 4), &dw, &q),
+            None
+        );
+        let e = Want::Episode {
+            title: "Severance".into(),
+            alt: vec![],
+            season: 2,
+            episode: 3,
+        };
+        assert_eq!(
+            reject(&r("Severance.S02E03.1080p.WEB", 3.0, 40), &e, &q),
+            None
+        );
+        assert_eq!(
+            reject(&r("Severance.S02E04.1080p.WEB", 3.0, 40), &e, &q),
+            Some("not that episode")
+        );
+        assert_eq!(
+            reject(
+                &r("The Matrix 1999 1080p", 3.0, 40),
+                &movie("Severance", 2022),
+                &q
+            ),
+            Some("a different title")
+        );
+        assert_eq!(
+            reject(
+                &r("Severance S01E01 1080p", 3.0, 40),
+                &movie("Severance", 2022),
+                &q
+            ),
+            Some("no year after the title")
+        );
     }
 
     #[test]
     fn picks_preferred_resolution_then_seeders() {
         let q = Quality::default();
         let w = movie("Dune", 2021);
-        let rs = vec![r("Dune 2021 2160p WEB", 20.0, 500), r("Dune 2021 1080p WEB", 9.0, 80), r("Dune 2021 720p WEB", 4.0, 900), r("Dune 2021 1080p BluRay", 12.0, 5)];
-        assert_eq!(pick(&rs, &w, &q, &[]).0.unwrap().title, "Dune 2021 1080p WEB");
-        let uhd = Quality { resolution: 2160, ..q.clone() };
-        assert_eq!(pick(&rs, &w, &uhd, &[]).0.unwrap().title, "Dune 2021 2160p WEB");
-        assert_eq!(pick(&rs, &w, &q, &["Dune 2021 1080p WEB".into()]).0.unwrap().title, "Dune 2021 1080p BluRay", "skips releases already tried");
+        let rs = vec![
+            r("Dune 2021 2160p WEB", 20.0, 500),
+            r("Dune 2021 1080p WEB", 9.0, 80),
+            r("Dune 2021 720p WEB", 4.0, 900),
+            r("Dune 2021 1080p BluRay", 12.0, 5),
+        ];
+        assert_eq!(
+            pick(&rs, &w, &q, &[]).0.unwrap().title,
+            "Dune 2021 1080p WEB"
+        );
+        let uhd = Quality {
+            resolution: 2160,
+            ..q.clone()
+        };
+        assert_eq!(
+            pick(&rs, &w, &uhd, &[]).0.unwrap().title,
+            "Dune 2021 2160p WEB"
+        );
+        assert_eq!(
+            pick(&rs, &w, &q, &["Dune 2021 1080p WEB".into()])
+                .0
+                .unwrap()
+                .title,
+            "Dune 2021 1080p BluRay",
+            "skips releases already tried"
+        );
         let cam = [r("Dune 2021 HDCAM", 1.0, 9)];
         let (none, why) = pick(&cam, &w, &q, &[]);
         assert!(none.is_none());
-        assert_eq!(why.as_deref(), Some("1 result found, none fit (1 cam, screener or sample)"));
-        assert_eq!(pick(&[], &w, &q, &[]).1.as_deref(), Some("the indexer found nothing"));
+        assert_eq!(
+            why.as_deref(),
+            Some("1 result found, none fit (1 cam, screener or sample)")
+        );
+        assert_eq!(
+            pick(&[], &w, &q, &[]).1.as_deref(),
+            Some("the indexer found nothing")
+        );
     }
 
     #[test]
     fn magnets_and_queries() {
-        assert!(magnet_from_hash("0123456789abcdef0123456789abcdef01234567", "A B").unwrap().starts_with("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=A%20B"));
+        assert!(
+            magnet_from_hash("0123456789abcdef0123456789abcdef01234567", "A B")
+                .unwrap()
+                .starts_with(
+                    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=A%20B"
+                )
+        );
         assert_eq!(magnet_from_hash("nope", "x"), None);
-        assert_eq!(query(&movie("Spider-Man: No Way Home", 2021)), "spider man no way home 2021");
-        assert_eq!(query(&Want::Season { title: "Grey's Anatomy".into(), alt: vec![], season: 3 }), "greys anatomy S03");
-        assert_eq!(query(&Want::Episode { title: "Severance".into(), alt: vec![], season: 2, episode: 10 }), "severance S02E10");
+        assert_eq!(
+            query(&movie("Spider-Man: No Way Home", 2021)),
+            "spider man no way home 2021"
+        );
+        assert_eq!(
+            query(&Want::Season {
+                title: "Grey's Anatomy".into(),
+                alt: vec![],
+                season: 3
+            }),
+            "greys anatomy S03"
+        );
+        assert_eq!(
+            query(&Want::Episode {
+                title: "Severance".into(),
+                alt: vec![],
+                season: 2,
+                episode: 10
+            }),
+            "severance S02E10"
+        );
     }
 
     #[test]
     fn language_filter() {
         let q = Quality::default();
-        let pref = LangPref { preferred: vec!["en".into()], original: Some("en".into()) };
+        let pref = LangPref {
+            preferred: vec!["en".into()],
+            original: Some("en".into()),
+        };
         let w = movie("Dune", 2021);
         let fit = |n: &str| {
             let ws = words(n);
@@ -456,29 +778,76 @@ mod tests {
         assert_eq!(fit("Dune 2021 MULTi 1080p"), LangFit::Multi);
         assert_eq!(fit("Dune 2021 1080p Dual Audio"), LangFit::Multi);
         assert_eq!(fit("Dune 2021 1080p BluRay"), LangFit::Neutral);
-        assert_eq!(fit("Dune 2021 GERMAN 1080p"), LangFit::Reject("only German audio"));
-        assert_eq!(fit("Dune 2021 TRUEFRENCH 1080p"), LangFit::Reject("only French audio"));
-        assert_eq!(fit("Dune 2021 VFF 1080p"), LangFit::Reject("only French audio"));
-        assert_eq!(fit("Dune 2021 iTALiAN 1080p"), LangFit::Reject("only Italian audio"));
-        assert_eq!(fit("Dune 2021 SPANiSH 1080p"), LangFit::Reject("only Spanish audio"));
-        assert_eq!(fit("Dune 2021 LATiNO 1080p"), LangFit::Reject("only Spanish audio"));
-        assert_eq!(fit("Dune 2021 DUBBED 1080p"), LangFit::Reject("dubbed into an unknown language"));
-        assert_eq!(fit("Dune 2021 GERMAN ENGLISH 1080p"), LangFit::Preferred, "an English tag rescues it");
+        assert_eq!(
+            fit("Dune 2021 GERMAN 1080p"),
+            LangFit::Reject("only German audio")
+        );
+        assert_eq!(
+            fit("Dune 2021 TRUEFRENCH 1080p"),
+            LangFit::Reject("only French audio")
+        );
+        assert_eq!(
+            fit("Dune 2021 VFF 1080p"),
+            LangFit::Reject("only French audio")
+        );
+        assert_eq!(
+            fit("Dune 2021 iTALiAN 1080p"),
+            LangFit::Reject("only Italian audio")
+        );
+        assert_eq!(
+            fit("Dune 2021 SPANiSH 1080p"),
+            LangFit::Reject("only Spanish audio")
+        );
+        assert_eq!(
+            fit("Dune 2021 LATiNO 1080p"),
+            LangFit::Reject("only Spanish audio")
+        );
+        assert_eq!(
+            fit("Dune 2021 DUBBED 1080p"),
+            LangFit::Reject("dubbed into an unknown language")
+        );
+        assert_eq!(
+            fit("Dune 2021 GERMAN ENGLISH 1080p"),
+            LangFit::Preferred,
+            "an English tag rescues it"
+        );
         // The title's own words aren't tags: "The German Doctor" is a title.
         let gw = movie("The German Doctor", 2013);
         let ws = words("The German Doctor 2013 1080p");
-        assert_eq!(lang_fit(&ws[title_len(&ws, &gw)..], &pref), LangFit::Neutral);
+        assert_eq!(
+            lang_fit(&ws[title_len(&ws, &gw)..], &pref),
+            LangFit::Neutral
+        );
         // The original language is fine for a foreign-language title; a German dub of it is not.
-        let kr = LangPref { preferred: vec!["en".into()], original: Some("ko".into()) };
+        let kr = LangPref {
+            preferred: vec!["en".into()],
+            original: Some("ko".into()),
+        };
         assert_eq!(lang_fit(&words("KOREAN 1080p"), &kr), LangFit::Neutral);
-        assert_eq!(lang_fit(&words("GERMAN 1080p"), &kr), LangFit::Reject("only German audio"));
+        assert_eq!(
+            lang_fit(&words("GERMAN 1080p"), &kr),
+            LangFit::Reject("only German audio")
+        );
         // pick prefers the explicit English release and refuses the German one.
-        let rs = vec![r("Dune 2021 GERMAN 1080p WEB", 9.0, 900), r("Dune 2021 1080p WEB", 9.0, 100), r("Dune 2021 1080p WEB ENGLISH", 9.0, 20)];
-        assert_eq!(pick_with(&rs, &w, &q, &[], Some(&pref)).0.unwrap().title, "Dune 2021 1080p WEB ENGLISH");
+        let rs = vec![
+            r("Dune 2021 GERMAN 1080p WEB", 9.0, 900),
+            r("Dune 2021 1080p WEB", 9.0, 100),
+            r("Dune 2021 1080p WEB ENGLISH", 9.0, 20),
+        ];
+        assert_eq!(
+            pick_with(&rs, &w, &q, &[], Some(&pref)).0.unwrap().title,
+            "Dune 2021 1080p WEB ENGLISH"
+        );
         let only = [r("Dune 2021 GERMAN 1080p WEB", 9.0, 900)];
         let (none, why) = pick_with(&only, &w, &q, &[], Some(&pref));
         assert!(none.is_none());
-        assert_eq!(why.as_deref(), Some("1 result found, none fit (1 only German audio)"));
-        assert!(pick_with(&only, &w, &q, &[], None).0.is_some(), "without a language preference nothing changes");
+        assert_eq!(
+            why.as_deref(),
+            Some("1 result found, none fit (1 only German audio)")
+        );
+        assert!(
+            pick_with(&only, &w, &q, &[], None).0.is_some(),
+            "without a language preference nothing changes"
+        );
     }
 }

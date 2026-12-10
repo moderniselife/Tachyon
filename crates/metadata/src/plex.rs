@@ -189,7 +189,9 @@ impl Item {
     pub fn external_ids(&self) -> ExternalIds {
         let mut ids = ExternalIds::default();
         for g in &self.guids {
-            let Some((scheme, v)) = g.id.split_once("://") else { continue };
+            let Some((scheme, v)) = g.id.split_once("://") else {
+                continue;
+            };
             match scheme {
                 "tmdb" => ids.tmdb = v.parse().ok().filter(|&n: &i64| n > 0),
                 "tvdb" => ids.tvdb = v.parse().ok().filter(|&n: &i64| n > 0),
@@ -202,15 +204,25 @@ impl Item {
 
     /// File paths of every media part.
     pub fn files(&self) -> impl Iterator<Item = &str> {
-        self.media.iter().flat_map(|m| m.parts.iter()).map(|p| p.file.as_str()).filter(|f| !f.is_empty())
+        self.media
+            .iter()
+            .flat_map(|m| m.parts.iter())
+            .map(|p| p.file.as_str())
+            .filter(|f| !f.is_empty())
     }
 
     pub fn genre_names(&self) -> Vec<String> {
-        self.genres.iter().map(|g| g.tag.clone()).filter(|t| !t.is_empty()).collect()
+        self.genres
+            .iter()
+            .map(|g| g.tag.clone())
+            .filter(|t| !t.is_empty())
+            .collect()
     }
 
     pub fn aired(&self) -> Option<chrono::NaiveDate> {
-        self.originally_available_at.as_deref().and_then(|d| chrono::NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok())
+        self.originally_available_at
+            .as_deref()
+            .and_then(|d| chrono::NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok())
     }
 }
 
@@ -222,15 +234,20 @@ pub struct Page {
 }
 
 pub fn parse_sections(body: &[u8]) -> Result<Vec<Section>, PlexError> {
-    let e: Envelope<SectionsContainer> = serde_json::from_slice(body).map_err(|e| PlexError::Parse(e.to_string()))?;
+    let e: Envelope<SectionsContainer> =
+        serde_json::from_slice(body).map_err(|e| PlexError::Parse(e.to_string()))?;
     Ok(e.media_container.directory)
 }
 
 pub fn parse_page(body: &[u8]) -> Result<Page, PlexError> {
-    let e: Envelope<ItemsContainer> = serde_json::from_slice(body).map_err(|e| PlexError::Parse(e.to_string()))?;
+    let e: Envelope<ItemsContainer> =
+        serde_json::from_slice(body).map_err(|e| PlexError::Parse(e.to_string()))?;
     let c = e.media_container;
     let total = c.total_size.unwrap_or(c.size.max(c.metadata.len()));
-    Ok(Page { items: c.metadata, total })
+    Ok(Page {
+        items: c.metadata,
+        total,
+    })
 }
 
 /// Plex item types for `/library/sections/{key}/all?type=`.
@@ -253,12 +270,22 @@ impl PlexClient {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| PlexError::Http(e.to_string()))?;
-        Ok(Self { base: base.trim_end_matches('/').to_owned(), token: token.to_owned(), http })
+        Ok(Self {
+            base: base.trim_end_matches('/').to_owned(),
+            token: token.to_owned(),
+            http,
+        })
     }
 
     /// A URL on the server for an item's image path, carrying the token.
     pub fn image_url(&self, path: &str) -> String {
-        format!("{}{}{}X-Plex-Token={}", self.base, path, if path.contains('?') { "&" } else { "?" }, self.token)
+        format!(
+            "{}{}{}X-Plex-Token={}",
+            self.base,
+            path,
+            if path.contains('?') { "&" } else { "?" },
+            self.token
+        )
     }
 
     /// Identifies an image independent of the token, for the art store's download cache.
@@ -281,12 +308,21 @@ impl PlexClient {
                 .await;
             match res {
                 Ok(r) if r.status().is_success() => {
-                    return r.bytes().await.map(|b| b.to_vec()).map_err(|e| PlexError::Http(e.to_string()));
+                    return r
+                        .bytes()
+                        .await
+                        .map(|b| b.to_vec())
+                        .map_err(|e| PlexError::Http(e.to_string()));
                 }
                 Ok(r) if r.status().is_server_error() || r.status().as_u16() == 429 => {
                     last = PlexError::Status(r.status().as_u16(), path_and_query.to_owned());
                 }
-                Ok(r) => return Err(PlexError::Status(r.status().as_u16(), path_and_query.to_owned())),
+                Ok(r) => {
+                    return Err(PlexError::Status(
+                        r.status().as_u16(),
+                        path_and_query.to_owned(),
+                    ))
+                }
                 Err(e) => last = PlexError::Http(e.to_string()),
             }
             tokio::time::sleep(Duration::from_millis(300 * 2u64.pow(attempt))).await;
@@ -299,7 +335,13 @@ impl PlexClient {
     }
 
     /// One page of a section's items of a type.
-    pub async fn page(&self, section: &str, kind: u8, start: usize, size: usize) -> Result<Page, PlexError> {
+    pub async fn page(
+        &self,
+        section: &str,
+        kind: u8,
+        start: usize,
+        size: usize,
+    ) -> Result<Page, PlexError> {
         let q = format!(
             "/library/sections/{section}/all?type={kind}&includeGuids=1&X-Plex-Container-Start={start}&X-Plex-Container-Size={size}"
         );

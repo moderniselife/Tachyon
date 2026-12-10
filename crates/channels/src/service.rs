@@ -43,7 +43,9 @@ fn airing_of(r: &sqlx::postgres::PgRow, at: Option<DateTime<Utc>>) -> Airing {
         file_id: r.get("file_id"),
         starts_at: starts,
         ends_at: r.get("ends_at"),
-        offset_ms: at.map(|a| (a - starts).num_milliseconds().max(0)).unwrap_or(0),
+        offset_ms: at
+            .map(|a| (a - starts).num_milliseconds().max(0))
+            .unwrap_or(0),
         remote: remote.and_then(|v| serde_json::from_value(v).ok()),
     }
 }
@@ -61,7 +63,12 @@ pub async fn programme_at(pool: &PgPool, channel_id: i64, at: DateTime<Utc>) -> 
 }
 
 /// Programmes overlapping `[from, to)`, in order (for the guide). `offset_ms` is 0.
-pub async fn upcoming(pool: &PgPool, channel_id: i64, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Airing> {
+pub async fn upcoming(
+    pool: &PgPool,
+    channel_id: i64,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Vec<Airing> {
     sqlx::query("SELECT starts_at, ends_at, title_id, file_id, remote FROM vchannel_schedule WHERE channel_id = $1 AND kind = 'content' AND ends_at > $2 AND starts_at < $3 ORDER BY starts_at")
         .bind(channel_id)
         .bind(from)
@@ -88,23 +95,45 @@ pub struct GuideEntry {
 }
 
 /// Named schedule rows (gaps included) overlapping `[from, to)`.
-pub async fn guide(pool: &PgPool, channel_id: i64, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<GuideEntry>, sqlx::Error> {
+pub async fn guide(
+    pool: &PgPool,
+    channel_id: i64,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<GuideEntry>, sqlx::Error> {
     let q = format!(
         "SELECT s.kind, s.starts_at, s.ends_at, s.title_id, s.label, s.slot, s.provisional, s.remote, COALESCE(sh.name, e.name, '') AS title
          FROM vchannel_schedule s {SHOW_JOIN} WHERE s.channel_id = $1 AND s.ends_at > $2 AND s.starts_at < $3 ORDER BY s.starts_at"
     );
-    let rows = sqlx::query(&q).bind(channel_id).bind(from).bind(to).fetch_all(pool).await?;
+    let rows = sqlx::query(&q)
+        .bind(channel_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .iter()
         .map(|r| {
-            let remote: Option<RemoteRef> = r.get::<Option<Value>, _>("remote").and_then(|v| serde_json::from_value(v).ok());
+            let remote: Option<RemoteRef> = r
+                .get::<Option<Value>, _>("remote")
+                .and_then(|v| serde_json::from_value(v).ok());
             let mut title: String = r.get("title");
             if title.is_empty() {
                 if let Some(x) = &remote {
                     title = x.show.clone().unwrap_or_else(|| x.title.clone());
                 }
             }
-            GuideEntry { kind: r.get("kind"), starts_at: r.get("starts_at"), ends_at: r.get("ends_at"), title_id: r.get("title_id"), title, label: r.get::<Option<String>, _>("label").unwrap_or_default(), slot: r.get("slot"), provisional: r.get("provisional"), remote }
+            GuideEntry {
+                kind: r.get("kind"),
+                starts_at: r.get("starts_at"),
+                ends_at: r.get("ends_at"),
+                title_id: r.get("title_id"),
+                title,
+                label: r.get::<Option<String>, _>("label").unwrap_or_default(),
+                slot: r.get("slot"),
+                provisional: r.get("provisional"),
+                remote,
+            }
         })
         .collect())
 }
@@ -133,11 +162,22 @@ async fn library_busy(pool: &PgPool, cat: &Catalog, now: DateTime<Utc>, force: b
     let fp = cat.fingerprint();
     let saved = load_kv(pool, LIB_KEY).await;
     let (old_fp, changed) = match &saved {
-        Some(v) => (v["fingerprint"].as_str().unwrap_or("").to_owned(), v["changedAt"].as_str().and_then(|s| s.parse::<DateTime<Utc>>().ok()).unwrap_or(now)),
+        Some(v) => (
+            v["fingerprint"].as_str().unwrap_or("").to_owned(),
+            v["changedAt"]
+                .as_str()
+                .and_then(|s| s.parse::<DateTime<Utc>>().ok())
+                .unwrap_or(now),
+        ),
         None => (String::new(), now),
     };
     let changed = if old_fp != fp {
-        let _ = save_kv(pool, LIB_KEY, &json!({ "fingerprint": fp, "changedAt": now.to_rfc3339() })).await;
+        let _ = save_kv(
+            pool,
+            LIB_KEY,
+            &json!({ "fingerprint": fp, "changedAt": now.to_rfc3339() }),
+        )
+        .await;
         now
     } else {
         changed
@@ -151,7 +191,11 @@ async fn library_busy(pool: &PgPool, cat: &Catalog, now: DateTime<Utc>, force: b
 
 /// Plan every channel `days_ahead` days out. Today is final; while the library is changing the
 /// following days are provisional and rebuilt each run; once it settles they are finalised.
-pub async fn run_once(pool: &PgPool, now: DateTime<Utc>, opts: &RunOptions) -> Result<RunReport, ChannelError> {
+pub async fn run_once(
+    pool: &PgPool,
+    now: DateTime<Utc>,
+    opts: &RunOptions,
+) -> Result<RunReport, ChannelError> {
     let _g = RUN_LOCK.lock().await;
     let settings = load_settings(pool).await;
     let cat = catalog::load(pool, &settings).await?;
@@ -163,7 +207,9 @@ pub async fn run_once(pool: &PgPool, now: DateTime<Utc>, opts: &RunOptions) -> R
     report.provisional = busy;
     let zone = settings.zone();
     let today = zone.broadcast_day(now, settings.day_start_time());
-    let days: Vec<NaiveDate> = (0..settings.days_ahead.max(1)).map(|i| today + Duration::days(i)).collect();
+    let days: Vec<NaiveDate> = (0..settings.days_ahead.max(1))
+        .map(|i| today + Duration::days(i))
+        .collect();
 
     let mut state = load_state(pool).await?;
     let mut planner = Planner::new(&cat, settings.clone());
@@ -176,25 +222,41 @@ pub async fn run_once(pool: &PgPool, now: DateTime<Utc>, opts: &RunOptions) -> R
             }
         }
         let spec = c.spec(&settings);
-        let ok = if spec.kind == "manual" { c.enabled && lineup_of(&c.config).iter().any(|i| i.title_id.is_some() || (i.remote.is_some() && c.allow_friend_servers)) } else { planner.channel_ok(&spec) };
+        let ok = if spec.kind == "manual" {
+            c.enabled
+                && lineup_of(&c.config)
+                    .iter()
+                    .any(|i| i.title_id.is_some() || (i.remote.is_some() && c.allow_friend_servers))
+        } else {
+            planner.channel_ok(&spec)
+        };
         if c.active != ok {
             set_active(pool, c.id, ok).await?;
         }
         if ok {
             ready.push(spec);
         } else {
-            report.channels_skipped.push(format!("{} {}", c.number, c.name));
+            report
+                .channels_skipped
+                .push(format!("{} {}", c.number, c.name));
         }
     }
 
     // days already stored
     let mut plans: BTreeMap<(i64, NaiveDate), DayPlan> = BTreeMap::new();
     for ch in &ready {
-        let stored = stored_days(pool, ch.id, today - Duration::days(1), today + Duration::days(settings.days_ahead + 1)).await?;
+        let stored = stored_days(
+            pool,
+            ch.id,
+            today - Duration::days(1),
+            today + Duration::days(settings.days_ahead + 1),
+        )
+        .await?;
         for d in stored {
             // today's plan stays; a future day stays unless provisional or it no longer starts where the day before ends
             let prev_end = plans_prev_end(&plans, pool, ch, d.day).await;
-            let keep = d.day == today || (d.day > today && !d.provisional && prev_end == Some(d.start_ms));
+            let keep =
+                d.day == today || (d.day > today && !d.provisional && prev_end == Some(d.start_ms));
             if d.day == today - Duration::days(1) || keep {
                 let p = load_day(pool, ch, &d).await?;
                 if keep {
@@ -245,38 +307,81 @@ pub async fn run_once(pool: &PgPool, now: DateTime<Utc>, opts: &RunOptions) -> R
     Ok(report)
 }
 
-async fn plans_prev_end(plans: &BTreeMap<(i64, NaiveDate), DayPlan>, pool: &PgPool, ch: &ChannelSpec, day: NaiveDate) -> Option<i64> {
+async fn plans_prev_end(
+    plans: &BTreeMap<(i64, NaiveDate), DayPlan>,
+    pool: &PgPool,
+    ch: &ChannelSpec,
+    day: NaiveDate,
+) -> Option<i64> {
     let prev = day - Duration::days(1);
     if let Some(p) = plans.get(&(ch.id, prev)) {
         return Some(p.end_ms);
     }
-    stored_days(pool, ch.id, prev, prev).await.ok()?.first().map(|d| d.end_ms)
+    stored_days(pool, ch.id, prev, prev)
+        .await
+        .ok()?
+        .first()
+        .map(|d| d.end_ms)
 }
 
-fn plan_for(planner: &mut Planner, ch: &ChannelSpec, state: &mut State, date: NaiveDate, start: Option<i64>, settings: &Settings) -> Result<DayPlan, ChannelError> {
+fn plan_for(
+    planner: &mut Planner,
+    ch: &ChannelSpec,
+    state: &mut State,
+    date: NaiveDate,
+    start: Option<i64>,
+    settings: &Settings,
+) -> Result<DayPlan, ChannelError> {
     if ch.kind == "manual" {
         let p = plan_manual(ch, state, date, start, settings);
         return Ok(p);
     }
-    planner.plan_day(ch, state, date, start).map_err(|e| ChannelError::Invalid(format!("channel {}: {e}", ch.number)))
+    planner
+        .plan_day(ch, state, date, start)
+        .map_err(|e| ChannelError::Invalid(format!("channel {}: {e}", ch.number)))
 }
 
 /// Throw away the future days (keeping today's) and plan them again.
-pub async fn replan(pool: &PgPool, only: Option<Vec<i64>>, now: DateTime<Utc>) -> Result<RunReport, ChannelError> {
+pub async fn replan(
+    pool: &PgPool,
+    only: Option<Vec<i64>>,
+    now: DateTime<Utc>,
+) -> Result<RunReport, ChannelError> {
     let settings = load_settings(pool).await;
-    let today = settings.zone().broadcast_day(now, settings.day_start_time());
+    let today = settings
+        .zone()
+        .broadcast_day(now, settings.day_start_time());
     clear_future(pool, only.as_deref(), today).await?;
-    run_once(pool, now, &RunOptions { only, force_final: false }).await
+    run_once(
+        pool,
+        now,
+        &RunOptions {
+            only,
+            force_final: false,
+        },
+    )
+    .await
 }
 
 /// Plan one day of a channel without saving anything (admin preview and AI drafts). Uses a
 /// copy of the rotation state, so previews never disturb the real rotation.
-pub async fn preview_day(pool: &PgPool, ch: &Channel, date: NaiveDate) -> Result<DayPlan, ChannelError> {
+pub async fn preview_day(
+    pool: &PgPool,
+    ch: &Channel,
+    date: NaiveDate,
+) -> Result<DayPlan, ChannelError> {
     let settings = load_settings(pool).await;
     let cat = catalog::load(pool, &settings).await?;
     let mut state = load_state(pool).await?;
     let mut planner = Planner::new(&cat, settings.clone());
-    plan_for(&mut planner, &ch.spec(&settings), &mut state, date, None, &settings)
+    plan_for(
+        &mut planner,
+        &ch.spec(&settings),
+        &mut state,
+        date,
+        None,
+        &settings,
+    )
 }
 
 /// A planned item with its names, for the admin schedule view.
@@ -290,7 +395,12 @@ pub struct ScheduleDay {
 }
 
 /// Stored days from `from` for `days` days; days that are not stored are previewed.
-pub async fn schedule_view(pool: &PgPool, ch: &Channel, from: NaiveDate, days: i64) -> Result<Vec<ScheduleDay>, ChannelError> {
+pub async fn schedule_view(
+    pool: &PgPool,
+    ch: &Channel,
+    from: NaiveDate,
+    days: i64,
+) -> Result<Vec<ScheduleDay>, ChannelError> {
     let settings = load_settings(pool).await;
     let zone = settings.zone();
     let stored = stored_days(pool, ch.id, from, from + Duration::days(days)).await?;
@@ -306,38 +416,79 @@ pub async fn schedule_view(pool: &PgPool, ch: &Channel, from: NaiveDate, days: i
             let items = rows
                 .iter()
                 .map(|r| {
-                    let remote: Option<RemoteRef> = r.get::<Option<Value>, _>("remote").and_then(|v| serde_json::from_value(v).ok());
+                    let remote: Option<RemoteRef> = r
+                        .get::<Option<Value>, _>("remote")
+                        .and_then(|v| serde_json::from_value(v).ok());
                     let mut title: String = r.get("title");
                     if title.is_empty() {
                         if let Some(x) = &remote {
                             title = x.show.clone().unwrap_or_else(|| x.title.clone());
                         }
                     }
-                    GuideEntry { kind: r.get("kind"), starts_at: r.get("starts_at"), ends_at: r.get("ends_at"), title_id: r.get("title_id"), title, label: r.get::<Option<String>, _>("label").unwrap_or_default(), slot: r.get("slot"), provisional: r.get("provisional"), remote }
+                    GuideEntry {
+                        kind: r.get("kind"),
+                        starts_at: r.get("starts_at"),
+                        ends_at: r.get("ends_at"),
+                        title_id: r.get("title_id"),
+                        title,
+                        label: r.get::<Option<String>, _>("label").unwrap_or_default(),
+                        slot: r.get("slot"),
+                        provisional: r.get("provisional"),
+                        remote,
+                    }
                 })
                 .collect();
-            out.push(ScheduleDay { day: d, provisional: sd.provisional, preview: false, items });
+            out.push(ScheduleDay {
+                day: d,
+                provisional: sd.provisional,
+                preview: false,
+                items,
+            });
         } else {
             let plan = preview_day(pool, ch, d).await?;
-            out.push(ScheduleDay { day: d, provisional: true, preview: true, items: preview_entries(pool, &plan, zone).await? });
+            out.push(ScheduleDay {
+                day: d,
+                provisional: true,
+                preview: true,
+                items: preview_entries(pool, &plan, zone).await?,
+            });
         }
     }
     Ok(out)
 }
 
 /// Turn an unsaved plan into named entries.
-pub async fn preview_entries(pool: &PgPool, plan: &DayPlan, _zone: Zone) -> Result<Vec<GuideEntry>, sqlx::Error> {
+pub async fn preview_entries(
+    pool: &PgPool,
+    plan: &DayPlan,
+    _zone: Zone,
+) -> Result<Vec<GuideEntry>, sqlx::Error> {
     let _ = pool;
     Ok(plan
         .items
         .iter()
         .map(|i| GuideEntry {
-            kind: if i.kind == ItemKind::Gap { "gap".into() } else { "content".into() },
+            kind: if i.kind == ItemKind::Gap {
+                "gap".into()
+            } else {
+                "content".into()
+            },
             starts_at: DateTime::<Utc>::from_timestamp_millis(i.start_ms).unwrap_or_default(),
             ends_at: DateTime::<Utc>::from_timestamp_millis(i.end_ms()).unwrap_or_default(),
             title_id: (i.title_id > 0).then_some(i.title_id),
-            title: if i.title.is_empty() { i.remote.as_ref().map(|r| r.title.clone()).unwrap_or_default() } else { i.title.clone() },
-            label: if i.kind == ItemKind::Gap { i.why.clone() } else { i.label.clone() },
+            title: if i.title.is_empty() {
+                i.remote
+                    .as_ref()
+                    .map(|r| r.title.clone())
+                    .unwrap_or_default()
+            } else {
+                i.title.clone()
+            },
+            label: if i.kind == ItemKind::Gap {
+                i.why.clone()
+            } else {
+                i.label.clone()
+            },
             slot: Some(i.slot.clone()).filter(|s| !s.is_empty()),
             provisional: true,
             remote: i.remote.clone(),
@@ -356,16 +507,26 @@ pub async fn run_daily(pool: PgPool) {
         let settings = load_settings(&pool).await;
         let zone = settings.zone();
         let local = zone.from_ms(now.timestamp_millis());
-        let run_at = parse_hm(&settings.run_at).unwrap_or_else(|| chrono::NaiveTime::from_hms_opt(4, 30, 0).expect("valid"));
+        let run_at = parse_hm(&settings.run_at)
+            .unwrap_or_else(|| chrono::NaiveTime::from_hms_opt(4, 30, 0).expect("valid"));
         let due_daily = last_daily != Some(local.date()) && local.time() >= run_at;
-        let due_check = last_check.is_none_or(|t| now - t >= Duration::minutes(REBUILD_EVERY_MINUTES));
+        let due_check =
+            last_check.is_none_or(|t| now - t >= Duration::minutes(REBUILD_EVERY_MINUTES));
         if due_daily || due_check {
             match run_once(&pool, now, &RunOptions::default()).await {
-                Ok(r) => tracing::info!("channels: planned {} channels, {} days{}", r.channels_planned, r.days_planned, if r.provisional { " (provisional)" } else { "" }),
+                Ok(r) => tracing::info!(
+                    "channels: planned {} channels, {} days{}",
+                    r.channels_planned,
+                    r.days_planned,
+                    if r.provisional { " (provisional)" } else { "" }
+                ),
                 Err(e) => tracing::warn!("channels: planning failed: {e}"),
             }
             last_check = Some(now);
-            if due_daily || local.time().hour() * 60 + local.time().minute() >= run_at.hour() * 60 + run_at.minute() {
+            if due_daily
+                || local.time().hour() * 60 + local.time().minute()
+                    >= run_at.hour() * 60 + run_at.minute()
+            {
                 last_daily = Some(local.date());
             }
         }

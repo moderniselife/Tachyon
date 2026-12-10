@@ -56,7 +56,8 @@ pub fn normalize_title(title: &str) -> String {
     let mut single_run = String::new();
     for tok in out.split_whitespace() {
         let mut chars = tok.chars();
-        let is_single_letter = matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic());
+        let is_single_letter =
+            matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic());
         if is_single_letter {
             single_run.push_str(tok);
         } else {

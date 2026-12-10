@@ -21,7 +21,13 @@ pub struct DiscoveryConfig {
 /// The local address the OS would use to reach `peer`: on a multi-homed host that is the address
 /// on the interface that received the probe, which is the one the client can reach.
 pub fn local_ip_for(peer: IpAddr) -> Option<IpAddr> {
-    let bind: SocketAddr = if peer.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }.parse().ok()?;
+    let bind: SocketAddr = if peer.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    }
+    .parse()
+    .ok()?;
     let s = StdUdp::bind(bind).ok()?;
     s.connect(SocketAddr::new(peer, 9)).ok()?;
     s.local_addr().ok().map(|a| a.ip())
@@ -36,7 +42,13 @@ pub fn reply_for(cfg: &DiscoveryConfig, datagram: &[u8], peer: IpAddr) -> Option
         Some(a) => a.clone(),
         None => format!("http://{}:{}", local_ip_for(peer)?, cfg.http_port),
     };
-    serde_json::to_vec(&ServerDiscoveryInfo { address, id: cfg.id.clone(), name: cfg.name.clone(), endpoint_address: None }).ok()
+    serde_json::to_vec(&ServerDiscoveryInfo {
+        address,
+        id: cfg.id.clone(),
+        name: cfg.name.clone(),
+        endpoint_address: None,
+    })
+    .ok()
 }
 
 /// Answers probes on an already bound socket until it fails.
@@ -65,7 +77,12 @@ mod tests {
     use std::time::Duration;
 
     fn cfg() -> DiscoveryConfig {
-        DiscoveryConfig { id: "a".repeat(32), name: "tachyon".into(), http_port: 8790, address_override: None }
+        DiscoveryConfig {
+            id: "a".repeat(32),
+            name: "tachyon".into(),
+            http_port: 8790,
+            address_override: None,
+        }
     }
 
     #[test]
@@ -76,8 +93,13 @@ mod tests {
         assert_eq!(info.address, "http://127.0.0.1:8790");
         assert_eq!((info.id.len(), info.name.as_str()), (32, "tachyon"));
         assert!(reply_for(&cfg(), b"hello", peer).is_none());
-        let fixed = DiscoveryConfig { address_override: Some("https://tv.example.com".into()), ..cfg() };
-        let info: ServerDiscoveryInfo = serde_json::from_slice(&reply_for(&fixed, b"who is jellyfinserver?", peer).unwrap()).unwrap();
+        let fixed = DiscoveryConfig {
+            address_override: Some("https://tv.example.com".into()),
+            ..cfg()
+        };
+        let info: ServerDiscoveryInfo =
+            serde_json::from_slice(&reply_for(&fixed, b"who is jellyfinserver?", peer).unwrap())
+                .unwrap();
         assert_eq!(info.address, "https://tv.example.com");
     }
 
@@ -87,9 +109,15 @@ mod tests {
         let addr = server.local_addr().unwrap();
         tokio::spawn(serve_on(server, cfg()));
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        client.send_to(b"who is JellyfinServer?", addr).await.unwrap();
+        client
+            .send_to(b"who is JellyfinServer?", addr)
+            .await
+            .unwrap();
         let mut buf = [0u8; 1024];
-        let (n, _) = tokio::time::timeout(Duration::from_secs(3), client.recv_from(&mut buf)).await.expect("reply").unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(3), client.recv_from(&mut buf))
+            .await
+            .expect("reply")
+            .unwrap();
         let info: ServerDiscoveryInfo = serde_json::from_slice(&buf[..n]).unwrap();
         assert_eq!(info.name, "tachyon");
         assert!(info.address.starts_with("http://127.0.0.1:"));

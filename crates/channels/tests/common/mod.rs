@@ -25,23 +25,64 @@ impl Db {
             }
         };
         let opts = PgConnectOptions::from_str(&url).unwrap();
-        let admin = PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await.ok()?;
-        let name = format!("tachyon_ch_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
-        tachyon_catalog::Catalog::from_pool(pool.clone()).migrate().await.unwrap();
-        let source: i64 = sqlx::query_scalar("INSERT INTO sources (name, kind) VALUES ('test', 'local') RETURNING id").fetch_one(&pool).await.unwrap();
-        Some(Db { pool, admin, name, source })
+        let admin = PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+            .ok()?;
+        let name = format!(
+            "tachyon_ch_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
+        tachyon_catalog::Catalog::from_pool(pool.clone())
+            .migrate()
+            .await
+            .unwrap();
+        let source: i64 = sqlx::query_scalar(
+            "INSERT INTO sources (name, kind) VALUES ('test', 'local') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        Some(Db {
+            pool,
+            admin,
+            name,
+            source,
+        })
     }
 
     pub async fn finish(self) {
         self.pool.close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
     /// A show with `eps` episodes of `minutes` each, all with an available file. Returns the show id and episode ids.
-    pub async fn show(&self, name: &str, genres: &[&str], rating: &str, eps: i32, minutes: i64) -> (i64, Vec<i64>) {
-        let meta = json!({ "genres": genres, "contentRating": rating, "plexKey": format!("pk-{name}") });
+    pub async fn show(
+        &self,
+        name: &str,
+        genres: &[&str],
+        rating: &str,
+        eps: i32,
+        minutes: i64,
+    ) -> (i64, Vec<i64>) {
+        let meta =
+            json!({ "genres": genres, "contentRating": rating, "plexKey": format!("pk-{name}") });
         let show: i64 = sqlx::query_scalar("INSERT INTO titles (kind, name, sort_name, metadata) VALUES ('show', $1, $1, $2) RETURNING id").bind(name).bind(&meta).fetch_one(&self.pool).await.unwrap();
         let season: i64 = sqlx::query_scalar("INSERT INTO titles (kind, parent_id, name, sort_name, season_number) VALUES ('season', $1, 'Season 1', 'Season 1', 1) RETURNING id").bind(show).fetch_one(&self.pool).await.unwrap();
         let mut ids = vec![];

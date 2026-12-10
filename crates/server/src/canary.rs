@@ -86,13 +86,19 @@ const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/5
 
 /// The non-comment lines of an HLS playlist, in order.
 fn playlist_uris(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned).collect()
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// `uri` as an absolute URL, relative to the playlist it was read from.
 fn resolve(base: &str, uri: &str) -> Result<String, String> {
     let b = reqwest::Url::parse(base).map_err(|e| e.to_string())?;
-    b.join(uri).map(|u| u.to_string()).map_err(|e| e.to_string())
+    b.join(uri)
+        .map(|u| u.to_string())
+        .map_err(|e| e.to_string())
 }
 
 /// The total size from a `Content-Range: bytes 0-99/1234` value.
@@ -103,21 +109,54 @@ fn range_total(v: &str) -> Option<u64> {
 /// "avg60" of the `some` line of `/proc/pressure/io`.
 fn io_pressure_avg60(s: &str) -> Option<f64> {
     let line = s.lines().find(|l| l.starts_with("some"))?;
-    line.split_whitespace().find_map(|f| f.strip_prefix("avg60="))?.parse().ok()
+    line.split_whitespace()
+        .find_map(|f| f.strip_prefix("avg60="))?
+        .parse()
+        .ok()
 }
 
 fn snippet(b: &[u8]) -> String {
     let s = String::from_utf8_lossy(b);
     let v: Option<Value> = serde_json::from_str(&s).ok();
-    let msg = v.and_then(|v| v.get("error").and_then(|e| e.as_str().map(str::to_owned).or_else(|| e.get("message").and_then(Value::as_str).map(str::to_owned)))).unwrap_or_else(|| s.trim().to_owned());
+    let msg = v
+        .and_then(|v| {
+            v.get("error").and_then(|e| {
+                e.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_owned))
+            })
+        })
+        .unwrap_or_else(|| s.trim().to_owned());
     msg.chars().take(200).collect()
 }
 
 impl Canary {
-    pub fn new(catalog: Catalog, tokens: Tokens, port: u16, sources: HashMap<String, Arc<Source>>, data_dir: PathBuf, tasks: Arc<Tasks>) -> Arc<Self> {
+    pub fn new(
+        catalog: Catalog,
+        tokens: Tokens,
+        port: u16,
+        sources: HashMap<String, Arc<Source>>,
+        data_dir: PathBuf,
+        tasks: Arc<Tasks>,
+    ) -> Arc<Self> {
         tasks.register("canary", "Health canary", "Plays a movie and an episode, tunes every live TV tuner and times the main pages, so problems show up before your viewers see them. Results are on the Health page.", "interval", Some(Duration::from_secs(15 * 60)), true);
-        let http = reqwest::Client::builder().user_agent(CHROME_UA).timeout(REQUEST_TIMEOUT).build().expect("http client");
-        Arc::new(Self { catalog, tokens, port, sources, data_dir, tasks, http, running: AtomicBool::new(false), rotation: AtomicU64::new(rand::random::<u16>() as u64), session_tokens: Default::default() })
+        let http = reqwest::Client::builder()
+            .user_agent(CHROME_UA)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .expect("http client");
+        Arc::new(Self {
+            catalog,
+            tokens,
+            port,
+            sources,
+            data_dir,
+            tasks,
+            http,
+            running: AtomicBool::new(false),
+            rotation: AtomicU64::new(rand::random::<u16>() as u64),
+            session_tokens: Default::default(),
+        })
     }
 
     /// Checks every half minute whether a run is due (by the last stored run, so a restart does
@@ -127,11 +166,25 @@ impl Canary {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(90)).await;
             loop {
-                let enabled = setting(&me.catalog, canary::ENABLED).await.as_bool().unwrap_or(true);
-                let every = setting(&me.catalog, canary::INTERVAL_MINUTES).await.as_u64().unwrap_or(15).clamp(1, 1440);
+                let enabled = setting(&me.catalog, canary::ENABLED)
+                    .await
+                    .as_bool()
+                    .unwrap_or(true);
+                let every = setting(&me.catalog, canary::INTERVAL_MINUTES)
+                    .await
+                    .as_u64()
+                    .unwrap_or(15)
+                    .clamp(1, 1440);
                 if enabled {
-                    let last = canary::latest_run(me.catalog.pool()).await.ok().flatten().map(|r| r.at);
-                    let due = last.is_none_or(|at| chrono::Utc::now().signed_duration_since(at) >= chrono::Duration::minutes(every as i64));
+                    let last = canary::latest_run(me.catalog.pool())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|r| r.at);
+                    let due = last.is_none_or(|at| {
+                        chrono::Utc::now().signed_duration_since(at)
+                            >= chrono::Duration::minutes(every as i64)
+                    });
                     if due {
                         if let Err(e) = me.run_once().await {
                             if e != CanaryError::Busy {
@@ -151,7 +204,11 @@ impl Canary {
 
     /// One run, stored when it finishes.
     pub async fn run_once(&self) -> Result<(), CanaryError> {
-        if self.running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        if self
+            .running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             return Err(CanaryError::Busy);
         }
         self.tasks.start("canary");
@@ -168,32 +225,70 @@ impl Canary {
         let started = Instant::now();
         let pool = self.catalog.pool();
         let (user, profile) = self.canary_account().await.map_err(CanaryError::Failed)?;
-        let token = self.token_for(user, profile).await.map_err(CanaryError::Failed)?;
-        let mut run = Run { budget: BUDGET, titles: vec![], direct: None, skip_titles: canary::recent_titles(pool, 8).await };
+        let token = self
+            .token_for(user, profile)
+            .await
+            .map_err(CanaryError::Failed)?;
+        let mut run = Run {
+            budget: BUDGET,
+            titles: vec![],
+            direct: None,
+            skip_titles: canary::recent_titles(pool, 8).await,
+        };
         let step = self.rotation.fetch_add(1, Ordering::Relaxed) as usize;
         let mut probes: Vec<Probe> = Vec::new();
 
         probes.extend(self.play_probe("movie", "Movie", &token, &mut run).await);
-        probes.extend(self.play_probe("episode", "Episode", &token, &mut run).await);
+        probes.extend(
+            self.play_probe("episode", "Episode", &token, &mut run)
+                .await,
+        );
         probes.push(self.direct_pattern(&mut run).await);
         let admin = self.admin_token().await;
         probes.extend(self.live_probes(&token, admin.as_deref(), step).await);
-        probes.push(self.timed_get("search", "Search", "/api/v1/search?q=the", &token).await);
-        probes.push(self.timed_get("home", "Home page", "/api/v1/home", &token).await);
+        probes.push(
+            self.timed_get("search", "Search", "/api/v1/search?q=the", &token)
+                .await,
+        );
+        probes.push(
+            self.timed_get("home", "Home page", "/api/v1/home", &token)
+                .await,
+        );
         match admin {
-            Some(t) => probes.push(self.timed_get("admin", "Admin dashboard", "/api/v1/admin/dashboard", &t).await),
-            None => probes.push(Probe::skipped("admin", "Admin dashboard", "no admin account to sign in as")),
+            Some(t) => probes.push(
+                self.timed_get("admin", "Admin dashboard", "/api/v1/admin/dashboard", &t)
+                    .await,
+            ),
+            None => probes.push(Probe::skipped(
+                "admin",
+                "Admin dashboard",
+                "no admin account to sign in as",
+            )),
         }
 
         let ok = canary::run_ok(&probes);
         let failed = probes.iter().filter(|p| p.status == Status::Fail).count();
-        let skipped = probes.iter().filter(|p| p.status == Status::Skipped).count();
+        let skipped = probes
+            .iter()
+            .filter(|p| p.status == Status::Skipped)
+            .count();
         let results = json!({ "probes": probes, "sources": self.source_stats(), "host": self.host_stats(), "titles": run.titles });
-        canary::record(pool, started.elapsed().as_millis() as u64, ok, &results).await.map_err(|e| CanaryError::Failed(e.message))?;
+        canary::record(pool, started.elapsed().as_millis() as u64, ok, &results)
+            .await
+            .map_err(|e| CanaryError::Failed(e.message))?;
         // The canary's sessions are not viewing: keep them out of Activity.
-        let _ = sqlx::query("DELETE FROM play_history WHERE client = $1").bind(CANARY_CLIENT).execute(pool).await;
-        let _ = sqlx::query("DELETE FROM watch_state WHERE profile_id = $1").bind(profile).execute(pool).await;
-        Ok(format!("{} probes, {failed} failed, {skipped} skipped", probes.len()))
+        let _ = sqlx::query("DELETE FROM play_history WHERE client = $1")
+            .bind(CANARY_CLIENT)
+            .execute(pool)
+            .await;
+        let _ = sqlx::query("DELETE FROM watch_state WHERE profile_id = $1")
+            .bind(profile)
+            .execute(pool)
+            .await;
+        Ok(format!(
+            "{} probes, {failed} failed, {skipped} skipped",
+            probes.len()
+        ))
     }
 
     // ---- accounts -----------------------------------------------------------------------
@@ -236,16 +331,37 @@ impl Canary {
     /// A token of a health-check session of (user, profile), kept until a day before it ends.
     async fn token_for(&self, user: i64, profile: i64) -> Result<String, String> {
         let now = chrono::Utc::now().timestamp();
-        let cached = self.session_tokens.lock().unwrap().get(&(user, profile)).cloned();
+        let cached = self
+            .session_tokens
+            .lock()
+            .unwrap()
+            .get(&(user, profile))
+            .cloned();
         if let Some((t, exp)) = cached {
             // still live: not signed out (an admin's "sign out everywhere" ends it too)
             if exp > now + 86_400 && self.tokens.verify_live(&t, now).await.is_some() {
                 return Ok(t);
             }
         }
-        let t = tachyon_api::accounts::session_token(&self.tokens, user, profile, tachyon_api::accounts::SessionKind::Service, "Tachyon health check", None).await.map_err(|e| e.to_string())?;
-        let exp = self.tokens.verify(&t, now).map(|c| c.expires).unwrap_or(now);
-        self.session_tokens.lock().unwrap().insert((user, profile), (t.clone(), exp));
+        let t = tachyon_api::accounts::session_token(
+            &self.tokens,
+            user,
+            profile,
+            tachyon_api::accounts::SessionKind::Service,
+            "Tachyon health check",
+            None,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let exp = self
+            .tokens
+            .verify(&t, now)
+            .map(|c| c.expires)
+            .unwrap_or(now);
+        self.session_tokens
+            .lock()
+            .unwrap()
+            .insert((user, profile), (t.clone(), exp));
         Ok(t)
     }
 
@@ -261,24 +377,48 @@ impl Canary {
 
     /// Gets `path` (optionally one byte range). Reads the body up to `want` bytes (all of it when
     /// `None`); `keep` returns the body (playlists), otherwise it is only counted.
-    async fn fetch(&self, path: &str, token: &str, range: Option<(u64, u64)>, want: Option<u64>, keep: bool) -> Result<Fetched, String> {
+    async fn fetch(
+        &self,
+        path: &str,
+        token: &str,
+        range: Option<(u64, u64)>,
+        want: Option<u64>,
+        keep: bool,
+    ) -> Result<Fetched, String> {
         let t0 = Instant::now();
-        let mut req = self.http.get(self.url(path)).header("x-tachyon-client", CANARY_CLIENT);
+        let mut req = self
+            .http
+            .get(self.url(path))
+            .header("x-tachyon-client", CANARY_CLIENT);
         if !token.is_empty() {
             req = req.bearer_auth(token);
         }
         if let Some((a, b)) = range {
             req = req.header("range", format!("bytes={a}-{b}"));
         }
-        let mut res = req.send().await.map_err(|e| if e.is_timeout() { format!("no answer within {} s", REQUEST_TIMEOUT.as_secs()) } else { e.to_string() })?;
+        let mut res = req.send().await.map_err(|e| {
+            if e.is_timeout() {
+                format!("no answer within {} s", REQUEST_TIMEOUT.as_secs())
+            } else {
+                e.to_string()
+            }
+        })?;
         let status = res.status();
-        let total = res.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(range_total);
+        let total = res
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(range_total);
         if !status.is_success() {
             let body = res.bytes().await.unwrap_or_default();
             return Err(format!("HTTP {}: {}", status.as_u16(), snippet(&body)));
         }
         let (mut bytes, mut body) = (0u64, Vec::new());
-        while let Some(chunk) = res.chunk().await.map_err(|e| format!("read failed after {bytes} bytes: {e}"))? {
+        while let Some(chunk) = res
+            .chunk()
+            .await
+            .map_err(|e| format!("read failed after {bytes} bytes: {e}"))?
+        {
             bytes += chunk.len() as u64;
             if keep {
                 body.extend_from_slice(&chunk);
@@ -290,7 +430,12 @@ impl Canary {
         if bytes == 0 {
             return Err("answered with no data".into());
         }
-        Ok(Fetched { ms: t0.elapsed().as_millis() as u64, bytes, total, body })
+        Ok(Fetched {
+            ms: t0.elapsed().as_millis() as u64,
+            bytes,
+            total,
+            body,
+        })
     }
 
     async fn post(&self, path: &str, token: &str, body: Value) -> Result<Value, String> {
@@ -303,7 +448,13 @@ impl Canary {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| if e.is_timeout() { format!("no answer within {} s", REQUEST_TIMEOUT.as_secs()) } else { e.to_string() })?;
+            .map_err(|e| {
+                if e.is_timeout() {
+                    format!("no answer within {} s", REQUEST_TIMEOUT.as_secs())
+                } else {
+                    e.to_string()
+                }
+            })?;
         let status = res.status();
         let bytes = res.bytes().await.unwrap_or_default();
         if !status.is_success() {
@@ -332,8 +483,16 @@ impl Canary {
         let anywhere = format!("{COLS} AND t.id >= (random() * (SELECT coalesce(max(id), 1) FROM titles))::bigint AND $2 <> '' ORDER BY t.id LIMIT 60");
         let mut busy = None;
         for sql in [preferred, anywhere] {
-            let rows: Vec<(i64, String, String, i64, i64)> = sqlx::query_as(&sql).bind(kind).bind(CANARY_CLIENT).fetch_all(pool).await.map_err(|e| e.to_string())?;
-            let mut fresh: Vec<_> = rows.into_iter().filter(|r| !run.skip_titles.contains(&r.0)).collect();
+            let rows: Vec<(i64, String, String, i64, i64)> = sqlx::query_as(&sql)
+                .bind(kind)
+                .bind(CANARY_CLIENT)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut fresh: Vec<_> = rows
+                .into_iter()
+                .filter(|r| !run.skip_titles.contains(&r.0))
+                .collect();
             if fresh.is_empty() {
                 continue;
             }
@@ -361,40 +520,129 @@ impl Canary {
         let (sname, kname) = (format!("{label} start"), format!("{label} seek to 40%"));
         let (title, tname, source, _size, file) = match self.pick(kind, run).await {
             Ok(p) => p,
-            Err(why) => return vec![Probe::skipped(&sid, &sname, &why), Probe::skipped(&kid, &kname, &why)],
+            Err(why) => {
+                return vec![
+                    Probe::skipped(&sid, &sname, &why),
+                    Probe::skipped(&kid, &kname, &why),
+                ]
+            }
         };
         if run.budget < 2 {
             let why = "skipped: this run's source request budget is used";
-            return vec![Probe::skipped(&sid, &sname, why), Probe::skipped(&kid, &kname, why)];
+            return vec![
+                Probe::skipped(&sid, &sname, why),
+                Probe::skipped(&kid, &kname, why),
+            ];
         }
         run.titles.push(title);
         let t0 = Instant::now();
-        let play = match self.post(&format!("/api/v1/titles/{title}/play"), token, json!({ "profile": chrome_profile(), "fileId": file })).await {
+        let play = match self
+            .post(
+                &format!("/api/v1/titles/{title}/play"),
+                token,
+                json!({ "profile": chrome_profile(), "fileId": file }),
+            )
+            .await
+        {
             Ok(p) => p,
-            Err(e) => return vec![Probe::failed(&sid, &sname, Some(t0.elapsed().as_millis() as u64), format!("{tname}: could not start: {e}")), Probe::skipped(&kid, &kname, "start failed")],
+            Err(e) => {
+                return vec![
+                    Probe::failed(
+                        &sid,
+                        &sname,
+                        Some(t0.elapsed().as_millis() as u64),
+                        format!("{tname}: could not start: {e}"),
+                    ),
+                    Probe::skipped(&kid, &kname, "start failed"),
+                ]
+            }
         };
-        let session = play.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let method = play.get("method").and_then(Value::as_str).unwrap_or("direct").to_owned();
-        let url = play.get("hlsUrl").and_then(Value::as_str).filter(|_| method != "direct").or_else(|| play.get("url").and_then(Value::as_str)).unwrap_or_default().to_owned();
-        let out = if method == "direct" { self.direct_start_seek(&url, token, run, t0).await } else { self.hls_start_seek(&url, token, run, t0).await };
+        let session = play
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let method = play
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("direct")
+            .to_owned();
+        let url = play
+            .get("hlsUrl")
+            .and_then(Value::as_str)
+            .filter(|_| method != "direct")
+            .or_else(|| play.get("url").and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_owned();
+        let out = if method == "direct" {
+            self.direct_start_seek(&url, token, run, t0).await
+        } else {
+            self.hls_start_seek(&url, token, run, t0).await
+        };
         // A slow provider sets the floor for a cold start: say how slow, so a red row is read right.
-        let floor = self.sources.get(&source).and_then(|s| s.health().p50_ms).filter(|ms| *ms >= 5000).map(|ms| format!("; {source} takes about {:.0} s to start sending", ms as f64 / 1000.0)).unwrap_or_default();
+        let floor = self
+            .sources
+            .get(&source)
+            .and_then(|s| s.health().p50_ms)
+            .filter(|ms| *ms >= 5000)
+            .map(|ms| {
+                format!(
+                    "; {source} takes about {:.0} s to start sending",
+                    ms as f64 / 1000.0
+                )
+            })
+            .unwrap_or_default();
         let how = format!("{tname} on {source} ({method}){floor}");
         let probes = match out {
-            Ok((start_ms, seek_ms)) => vec![Probe::timed(&sid, &sname, start_ms, Some(how.clone())), Probe::timed(&kid, &kname, seek_ms, Some(how))],
+            Ok((start_ms, seek_ms)) => vec![
+                Probe::timed(&sid, &sname, start_ms, Some(how.clone())),
+                Probe::timed(&kid, &kname, seek_ms, Some(how)),
+            ],
             // The start worked (`Some`), the seek did not.
-            Err((Some(start_ms), e)) => vec![Probe::timed(&sid, &sname, start_ms, Some(how)), Probe::failed(&kid, &kname, None, format!("{tname}: {e}"))],
-            Err((None, e)) => vec![Probe::failed(&sid, &sname, Some(t0.elapsed().as_millis() as u64), format!("{tname}: {e}")), Probe::skipped(&kid, &kname, "start failed")],
+            Err((Some(start_ms), e)) => vec![
+                Probe::timed(&sid, &sname, start_ms, Some(how)),
+                Probe::failed(&kid, &kname, None, format!("{tname}: {e}")),
+            ],
+            Err((None, e)) => vec![
+                Probe::failed(
+                    &sid,
+                    &sname,
+                    Some(t0.elapsed().as_millis() as u64),
+                    format!("{tname}: {e}"),
+                ),
+                Probe::skipped(&kid, &kname, "start failed"),
+            ],
         };
-        let _ = self.post(&format!("/api/v1/sessions/{session}/stop"), token, json!({ "positionMs": 0 })).await;
+        let _ = self
+            .post(
+                &format!("/api/v1/sessions/{session}/stop"),
+                token,
+                json!({ "positionMs": 0 }),
+            )
+            .await;
         probes
     }
 
     /// Direct play: the first 256 KB, then 256 KB at 40 %. Returns (ms from `t0` to the first
     /// bytes, seek ms). The error carries the start time when the start worked.
-    async fn direct_start_seek(&self, url: &str, token: &str, run: &mut Run, t0: Instant) -> Result<(u64, u64), (Option<u64>, String)> {
+    async fn direct_start_seek(
+        &self,
+        url: &str,
+        token: &str,
+        run: &mut Run,
+        t0: Instant,
+    ) -> Result<(u64, u64), (Option<u64>, String)> {
         run.budget = run.budget.saturating_sub(1);
-        let head = self.fetch(url, token, Some((0, HEAD_BYTES - 1)), Some(HEAD_BYTES), false).await.map_err(|e| (None, e))?;
+        let head = self
+            .fetch(
+                url,
+                token,
+                Some((0, HEAD_BYTES - 1)),
+                Some(HEAD_BYTES),
+                false,
+            )
+            .await
+            .map_err(|e| (None, e))?;
         let start = t0.elapsed().as_millis() as u64;
         let size = head.total.unwrap_or(head.bytes);
         if size > HEAD_BYTES {
@@ -402,35 +650,67 @@ impl Canary {
         }
         run.budget = run.budget.saturating_sub(1);
         let at = (size as f64 * 0.4) as u64 / 4096 * 4096;
-        let seek = self.fetch(url, token, Some((at, at + HEAD_BYTES - 1)), Some(HEAD_BYTES), false).await.map_err(|e| (Some(start), format!("seek to 40% failed: {e}")))?;
+        let seek = self
+            .fetch(
+                url,
+                token,
+                Some((at, at + HEAD_BYTES - 1)),
+                Some(HEAD_BYTES),
+                false,
+            )
+            .await
+            .map_err(|e| (Some(start), format!("seek to 40% failed: {e}")))?;
         Ok((start, seek.ms))
     }
 
     /// HLS: master and media playlist plus the first segment, then the segment at 40 %.
-    async fn hls_start_seek(&self, url: &str, token: &str, run: &mut Run, t0: Instant) -> Result<(u64, u64), (Option<u64>, String)> {
+    async fn hls_start_seek(
+        &self,
+        url: &str,
+        token: &str,
+        run: &mut Run,
+        t0: Instant,
+    ) -> Result<(u64, u64), (Option<u64>, String)> {
         let (segments, _) = self.hls_segments(url, token).await.map_err(|e| (None, e))?;
         run.budget = run.budget.saturating_sub(1);
-        self.fetch(&segments[0], token, None, None, false).await.map_err(|e| (None, format!("first segment: {e}")))?;
+        self.fetch(&segments[0], token, None, None, false)
+            .await
+            .map_err(|e| (None, format!("first segment: {e}")))?;
         let start = t0.elapsed().as_millis() as u64;
         let at = ((segments.len() as f64 * 0.4) as usize).min(segments.len() - 1);
         run.budget = run.budget.saturating_sub(1);
-        let seek = self.fetch(&segments[at], token, None, None, false).await.map_err(|e| (Some(start), format!("segment at 40% failed: {e}")))?;
+        let seek = self
+            .fetch(&segments[at], token, None, None, false)
+            .await
+            .map_err(|e| (Some(start), format!("segment at 40% failed: {e}")))?;
         Ok((start, seek.ms))
     }
 
     /// The media playlist's segment URLs (following a master playlist), and the playlist URL.
     async fn hls_segments(&self, url: &str, token: &str) -> Result<(Vec<String>, String), String> {
-        let master = self.fetch(url, token, None, None, true).await.map_err(|e| format!("playlist: {e}"))?;
+        let master = self
+            .fetch(url, token, None, None, true)
+            .await
+            .map_err(|e| format!("playlist: {e}"))?;
         let text = String::from_utf8_lossy(&master.body).into_owned();
         let (media_url, media_text) = if text.contains("#EXT-X-STREAM-INF") {
-            let variant = playlist_uris(&text).into_iter().next().ok_or("master playlist lists no stream")?;
+            let variant = playlist_uris(&text)
+                .into_iter()
+                .next()
+                .ok_or("master playlist lists no stream")?;
             let u = resolve(&self.url(url), &variant)?;
-            let m = self.fetch(&u, token, None, None, true).await.map_err(|e| format!("media playlist: {e}"))?;
+            let m = self
+                .fetch(&u, token, None, None, true)
+                .await
+                .map_err(|e| format!("media playlist: {e}"))?;
             (u, String::from_utf8_lossy(&m.body).into_owned())
         } else {
             (self.url(url), text)
         };
-        let segments: Vec<String> = playlist_uris(&media_text).iter().map(|s| resolve(&media_url, s)).collect::<Result<_, _>>()?;
+        let segments: Vec<String> = playlist_uris(&media_text)
+            .iter()
+            .map(|s| resolve(&media_url, s))
+            .collect::<Result<_, _>>()?;
         if segments.is_empty() {
             return Err("playlist has no segments".into());
         }
@@ -447,82 +727,197 @@ impl Canary {
             return Probe::skipped(id, name, "no direct-playable file in this run");
         };
         if run.budget < 2 {
-            return Probe::skipped(id, name, "skipped: this run's source request budget is used");
+            return Probe::skipped(
+                id,
+                name,
+                "skipped: this run's source request budget is used",
+            );
         }
         // The stream URL carries its own token, so the session being stopped does not matter.
         let token = "";
         let tail_from = size.saturating_sub(TAIL_BYTES);
         run.budget -= 1;
-        let tail = match self.fetch(&url, token, Some((tail_from, size - 1)), Some(TAIL_BYTES), false).await {
+        let tail = match self
+            .fetch(
+                &url,
+                token,
+                Some((tail_from, size - 1)),
+                Some(TAIL_BYTES),
+                false,
+            )
+            .await
+        {
             Ok(f) => f,
             Err(e) => return Probe::failed(id, name, None, format!("last 3 MB: {e}")),
         };
         run.budget -= 1;
-        if let Err(e) = self.fetch(&url, token, Some((HEAD_BYTES, HEAD_BYTES + 1024 * 1024 - 1)), Some(1024 * 1024), false).await {
-            return Probe::failed(id, name, Some(tail.ms), format!("reading on after the tail: {e}"));
+        if let Err(e) = self
+            .fetch(
+                &url,
+                token,
+                Some((HEAD_BYTES, HEAD_BYTES + 1024 * 1024 - 1)),
+                Some(1024 * 1024),
+                false,
+            )
+            .await
+        {
+            return Probe::failed(
+                id,
+                name,
+                Some(tail.ms),
+                format!("reading on after the tail: {e}"),
+            );
         }
-        Probe::timed(id, name, tail.ms, Some(format!("last {:.1} MB in {} ms", tail.bytes as f64 / 1_048_576.0, tail.ms)))
+        Probe::timed(
+            id,
+            name,
+            tail.ms,
+            Some(format!(
+                "last {:.1} MB in {} ms",
+                tail.bytes as f64 / 1_048_576.0,
+                tail.ms
+            )),
+        )
     }
 
     // ---- live TV -----------------------------------------------------------------------
 
     /// `admin` (read only) tells built-in channel tuners apart and follows their runs.
     async fn live_probes(&self, token: &str, admin: Option<&str>, step: usize) -> Vec<Probe> {
-        let status = match self.fetch("/api/v1/livetv/status", token, None, None, true).await {
+        let status = match self
+            .fetch("/api/v1/livetv/status", token, None, None, true)
+            .await
+        {
             Ok(f) => serde_json::from_slice::<Value>(&f.body).unwrap_or(Value::Null),
             Err(_) => return vec![],
         };
-        let tuners = status.get("tuners").and_then(Value::as_array).cloned().unwrap_or_default();
-        if tuners.is_empty() || !status.get("canPlay").and_then(Value::as_bool).unwrap_or(false) {
+        let tuners = status
+            .get("tuners")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if tuners.is_empty()
+            || !status
+                .get("canPlay")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        {
             return vec![];
         }
-        let channels = match self.fetch("/api/v1/livetv/channels", token, None, None, true).await {
-            Ok(f) => serde_json::from_slice::<Value>(&f.body).ok().and_then(|v| v.get("items").and_then(Value::as_array).cloned()).unwrap_or_default(),
-            Err(e) => return vec![Probe::failed("live_channels", "Live TV: channel list", None, e)],
+        let channels = match self
+            .fetch("/api/v1/livetv/channels", token, None, None, true)
+            .await
+        {
+            Ok(f) => serde_json::from_slice::<Value>(&f.body)
+                .ok()
+                .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+                .unwrap_or_default(),
+            Err(e) => {
+                return vec![Probe::failed(
+                    "live_channels",
+                    "Live TV: channel list",
+                    None,
+                    e,
+                )]
+            }
         };
         // which tuners are built-in channels (the viewers' status leaves the kind out)
-        let virtual_ids: Vec<String> = match self.fetch("/api/v1/admin/livetv/tuners", admin.unwrap_or_default(), None, None, true).await {
+        let virtual_ids: Vec<String> = match self
+            .fetch(
+                "/api/v1/admin/livetv/tuners",
+                admin.unwrap_or_default(),
+                None,
+                None,
+                true,
+            )
+            .await
+        {
             Ok(f) => serde_json::from_slice::<Value>(&f.body)
                 .ok()
                 .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
                 .unwrap_or_default()
                 .iter()
                 .filter(|t| t.get("kind").and_then(Value::as_str) == Some("virtual"))
-                .filter_map(|t| t.get("id").map(|i| i.as_str().map(str::to_owned).unwrap_or_else(|| i.to_string())))
+                .filter_map(|t| {
+                    t.get("id").map(|i| {
+                        i.as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| i.to_string())
+                    })
+                })
                 .collect(),
             Err(_) => vec![],
         };
         let mut out = Vec::new();
-        for t in tuners.iter().filter(|t| t.get("enabled").and_then(Value::as_bool).unwrap_or(true)) {
+        for t in tuners
+            .iter()
+            .filter(|t| t.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+        {
             let tid = t.get("id").and_then(Value::as_str).unwrap_or_default();
             let tname = t.get("name").and_then(Value::as_str).unwrap_or("tuner");
-            let mine: Vec<&Value> = channels.iter().filter(|c| c.get("tunerId").and_then(Value::as_str) == Some(tid) && c.get("enabled").and_then(Value::as_bool).unwrap_or(true)).collect();
+            let mine: Vec<&Value> = channels
+                .iter()
+                .filter(|c| {
+                    c.get("tunerId").and_then(Value::as_str) == Some(tid)
+                        && c.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+                })
+                .collect();
             if mine.is_empty() {
                 continue;
             }
             let (id, name) = (format!("live_{tid}"), format!("Live TV: {tname}"));
             let slots = t.get("tunerCount").and_then(Value::as_i64).unwrap_or(1);
             if t.get("inUse").and_then(Value::as_i64).unwrap_or(0) >= slots {
-                out.push(Probe::skipped(&id, &name, "skipped: every tuner is in use by viewers"));
+                out.push(Probe::skipped(
+                    &id,
+                    &name,
+                    "skipped: every tuner is in use by viewers",
+                ));
                 continue;
             }
             let ch = mine[step % mine.len()];
             let built_in = virtual_ids.iter().any(|v| v == tid);
-            out.push(self.live_one(&id, &name, ch, token, admin.filter(|_| built_in)).await);
+            out.push(
+                self.live_one(&id, &name, ch, token, admin.filter(|_| built_in))
+                    .await,
+            );
         }
         out
     }
 
     /// Seconds until a built-in channel's run plays its programme rather than the slate that
     /// covers the start; None when it hasn't within `PROGRAMME_WAIT`.
-    async fn programme_after(&self, cid: &str, admin: &str, t0: Instant, url: &str, token: &str) -> Option<u64> {
+    async fn programme_after(
+        &self,
+        cid: &str,
+        admin: &str,
+        t0: Instant,
+        url: &str,
+        token: &str,
+    ) -> Option<u64> {
         while t0.elapsed() < PROGRAMME_WAIT {
             // keep watching, as a player would: a run nobody reads is stopped
             let _ = self.hls_segments(url, token).await;
-            if let Ok(f) = self.fetch("/api/v1/admin/livetv/sessions", admin, None, None, true).await {
+            if let Ok(f) = self
+                .fetch("/api/v1/admin/livetv/sessions", admin, None, None, true)
+                .await
+            {
                 let v = serde_json::from_slice::<Value>(&f.body).unwrap_or(Value::Null);
-                let method = v.get("items").and_then(Value::as_array).and_then(|a| a.iter().find(|r| r.get("channelId").and_then(Value::as_str) == Some(cid))).and_then(|r| r.get("method")).and_then(Value::as_str).unwrap_or("").to_owned();
-                if method.starts_with("playout (") && !method.contains("slate") && !method.contains("starting") {
+                let method = v
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .and_then(|a| {
+                        a.iter()
+                            .find(|r| r.get("channelId").and_then(Value::as_str) == Some(cid))
+                    })
+                    .and_then(|r| r.get("method"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                if method.starts_with("playout (")
+                    && !method.contains("slate")
+                    && !method.contains("starting")
+                {
                     return Some(t0.elapsed().as_millis() as u64);
                 }
             }
@@ -532,20 +927,59 @@ impl Canary {
     }
 
     /// `follow` (an admin token): a built-in channel whose programme is waited for after the slate.
-    async fn live_one(&self, id: &str, name: &str, ch: &Value, token: &str, follow: Option<&str>) -> Probe {
+    async fn live_one(
+        &self,
+        id: &str,
+        name: &str,
+        ch: &Value,
+        token: &str,
+        follow: Option<&str>,
+    ) -> Probe {
         let cid = ch.get("id").and_then(Value::as_str).unwrap_or_default();
-        let cname = format!("{} {}", ch.get("number").and_then(Value::as_str).unwrap_or(""), ch.get("name").and_then(Value::as_str).unwrap_or("")).trim().to_owned();
+        let cname = format!(
+            "{} {}",
+            ch.get("number").and_then(Value::as_str).unwrap_or(""),
+            ch.get("name").and_then(Value::as_str).unwrap_or("")
+        )
+        .trim()
+        .to_owned();
         let t0 = Instant::now();
-        let play = match self.post(&format!("/api/v1/livetv/channels/{cid}/play"), token, json!({ "profile": chrome_profile() })).await {
+        let play = match self
+            .post(
+                &format!("/api/v1/livetv/channels/{cid}/play"),
+                token,
+                json!({ "profile": chrome_profile() }),
+            )
+            .await
+        {
             Ok(p) => p,
-            Err(e) => return Probe::failed(id, name, Some(t0.elapsed().as_millis() as u64), format!("{cname}: could not tune: {e}")),
+            Err(e) => {
+                return Probe::failed(
+                    id,
+                    name,
+                    Some(t0.elapsed().as_millis() as u64),
+                    format!("{cname}: could not tune: {e}"),
+                )
+            }
         };
-        let session = play.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let url = play.get("hlsUrl").or_else(|| play.get("url")).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let session = play
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let url = play
+            .get("hlsUrl")
+            .or_else(|| play.get("url"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let mut last = String::from("no segment yet");
         let result = loop {
             if t0.elapsed() > LIVE_WAIT {
-                break Err(format!("{cname}: no segment after {} s ({last})", LIVE_WAIT.as_secs()));
+                break Err(format!(
+                    "{cname}: no segment after {} s ({last})",
+                    LIVE_WAIT.as_secs()
+                ));
             }
             match self.hls_segments(&url, token).await {
                 Ok((segs, _)) => match self.fetch(&segs[0], token, None, None, false).await {
@@ -562,10 +996,32 @@ impl Canary {
             (Ok(_), Some(admin)) => Some(self.programme_after(cid, admin, t0, &url, token).await),
             _ => None,
         };
-        let _ = self.post(&format!("/api/v1/livetv/sessions/{session}/stop"), token, json!({})).await;
+        let _ = self
+            .post(
+                &format!("/api/v1/livetv/sessions/{session}/stop"),
+                token,
+                json!({}),
+            )
+            .await;
         match (result, programme) {
-            (Ok(_), Some(None)) => Probe::failed(id, name, Some(t0.elapsed().as_millis() as u64), format!("{cname}: the slate played but the programme had not started after {} s", PROGRAMME_WAIT.as_secs())),
-            (Ok(ms), Some(Some(p))) => Probe::timed(id, name, ms, Some(format!("{cname}; the programme itself after {:.0} s", p as f64 / 1000.0))),
+            (Ok(_), Some(None)) => Probe::failed(
+                id,
+                name,
+                Some(t0.elapsed().as_millis() as u64),
+                format!(
+                    "{cname}: the slate played but the programme had not started after {} s",
+                    PROGRAMME_WAIT.as_secs()
+                ),
+            ),
+            (Ok(ms), Some(Some(p))) => Probe::timed(
+                id,
+                name,
+                ms,
+                Some(format!(
+                    "{cname}; the programme itself after {:.0} s",
+                    p as f64 / 1000.0
+                )),
+            ),
             (Ok(ms), None) => Probe::timed(id, name, ms, Some(cname)),
             (Err(e), _) => Probe::failed(id, name, Some(t0.elapsed().as_millis() as u64), e),
         }
@@ -599,8 +1055,12 @@ impl Canary {
     }
 
     fn host_stats(&self) -> Value {
-        let io = std::fs::read_to_string("/proc/pressure/io").ok().and_then(|s| io_pressure_avg60(&s));
-        let disk = tachyon_api::sysinfo::disk(&self.data_dir).filter(|d| d.total > 0).map(|d| (d.free as f64 / d.total as f64 * 1000.0).round() / 10.0);
+        let io = std::fs::read_to_string("/proc/pressure/io")
+            .ok()
+            .and_then(|s| io_pressure_avg60(&s));
+        let disk = tachyon_api::sysinfo::disk(&self.data_dir)
+            .filter(|d| d.total > 0)
+            .map(|d| (d.free as f64 / d.total as f64 * 1000.0).round() / 10.0);
         json!({ "ioPressureAvg60": io, "diskFreePercent": disk, "dataDir": self.data_dir.display().to_string() })
     }
 }
@@ -613,8 +1073,18 @@ mod tests {
     fn parses_playlists() {
         let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv0/index.m3u8\n";
         assert_eq!(playlist_uris(master), vec!["v0/index.m3u8"]);
-        assert_eq!(resolve("http://127.0.0.1:1/api/v1/hls/abc/master.m3u8", "v0/index.m3u8").unwrap(), "http://127.0.0.1:1/api/v1/hls/abc/v0/index.m3u8");
-        assert_eq!(resolve("http://h/a/b.m3u8", "/x/y.mp4").unwrap(), "http://h/x/y.mp4");
+        assert_eq!(
+            resolve(
+                "http://127.0.0.1:1/api/v1/hls/abc/master.m3u8",
+                "v0/index.m3u8"
+            )
+            .unwrap(),
+            "http://127.0.0.1:1/api/v1/hls/abc/v0/index.m3u8"
+        );
+        assert_eq!(
+            resolve("http://h/a/b.m3u8", "/x/y.mp4").unwrap(),
+            "http://h/x/y.mp4"
+        );
     }
 
     #[test]
@@ -628,7 +1098,10 @@ mod tests {
 
     #[test]
     fn error_snippets_prefer_the_message() {
-        assert_eq!(snippet(br#"{"error":"nothing playable"}"#), "nothing playable");
+        assert_eq!(
+            snippet(br#"{"error":"nothing playable"}"#),
+            "nothing playable"
+        );
         assert_eq!(snippet(b"plain text"), "plain text");
     }
 }

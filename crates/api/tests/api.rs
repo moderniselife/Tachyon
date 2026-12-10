@@ -57,43 +57,85 @@ impl T {
             }
         };
         let opts = PgConnectOptions::from_str(&url).unwrap();
-        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+        let admin = match PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+        {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: {e}");
                 return None;
             }
         };
-        let name = format!("tachyon_api_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let name = format!(
+            "tachyon_api_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
         let art_dir = tempfile::tempdir().unwrap();
         let art = ArtStore::new(art_dir.path()).unwrap();
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks(playback))).with_art(art.clone());
+        let state = ApiState::new(
+            cat.clone(),
+            Tokens::new(b"test-key".to_vec(), 3600),
+            Arc::new(Hooks(playback)),
+        )
+        .with_art(art.clone());
         let app = Router::new().nest("/api/v1", router(state));
-        Some(Self { app, cat, admin, name, token: None, art, _art_dir: art_dir })
+        Some(Self {
+            app,
+            cat,
+            admin,
+            name,
+            token: None,
+            art,
+            _art_dir: art_dir,
+        })
     }
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"));
         if let Some(t) = &self.token {
             req = req.header("authorization", format!("Bearer {t}"));
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        let v = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
+        let v = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
         (status, v)
     }
 
@@ -106,9 +148,18 @@ impl T {
     /// A show with 2 seasons x 3 episodes, an anime with absolute numbers, and 2 movies.
     async fn seed(&self) -> (LibraryId, TitleId, TitleId) {
         let c = &self.cat;
-        let src = c.upsert_source("webdav", SourceKind::Http, &json!({})).await.unwrap();
-        let shows = c.upsert_library("Shows", LibraryKind::Shows, &json!({})).await.unwrap();
-        let movies = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
+        let src = c
+            .upsert_source("webdav", SourceKind::Http, &json!({}))
+            .await
+            .unwrap();
+        let shows = c
+            .upsert_library("Shows", LibraryKind::Shows, &json!({}))
+            .await
+            .unwrap();
+        let movies = c
+            .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+            .await
+            .unwrap();
         let show = c
             .upsert_show(&NewTitle {
                 library_id: Some(shows),
@@ -120,21 +171,60 @@ impl T {
             .await
             .unwrap();
         for s in 1..=2 {
-            let season = c.upsert_season(show, s, &NewTitle::new(format!("Season {s}"))).await.unwrap();
+            let season = c
+                .upsert_season(show, s, &NewTitle::new(format!("Season {s}")))
+                .await
+                .unwrap();
             for e in 1..=3 {
-                let ep = c.upsert_episode(season, e, &NewTitle::new(format!("Episode {s}.{e}"))).await.unwrap();
+                let ep = c
+                    .upsert_episode(season, e, &NewTitle::new(format!("Episode {s}.{e}")))
+                    .await
+                    .unwrap();
                 let path = format!("shows/The Office/Season {s}/The.Office.S0{s}E0{e}.mkv");
-                let f = c.upsert_file(src, &path, 1_000_000 * e as i64, None, None, &json!({})).await.unwrap();
+                let f = c
+                    .upsert_file(src, &path, 1_000_000 * e as i64, None, None, &json!({}))
+                    .await
+                    .unwrap();
                 c.attach_file_to_title(f, ep).await.unwrap();
-                sqlx::query("UPDATE files SET duration_ms = 1320000 WHERE id = $1").bind(f.0).execute(c.pool()).await.unwrap();
+                sqlx::query("UPDATE files SET duration_ms = 1320000 WHERE id = $1")
+                    .bind(f.0)
+                    .execute(c.pool())
+                    .await
+                    .unwrap();
             }
         }
-        let movie = c.upsert_movie(&NewTitle { library_id: Some(movies), year: Some(1999), ..NewTitle::new("The Matrix") }).await.unwrap();
-        let f = c.upsert_file(src, "movies/The Matrix (1999).mp4", 5_000_000, None, None, &json!({})).await.unwrap();
+        let movie = c
+            .upsert_movie(&NewTitle {
+                library_id: Some(movies),
+                year: Some(1999),
+                ..NewTitle::new("The Matrix")
+            })
+            .await
+            .unwrap();
+        let f = c
+            .upsert_file(
+                src,
+                "movies/The Matrix (1999).mp4",
+                5_000_000,
+                None,
+                None,
+                &json!({}),
+            )
+            .await
+            .unwrap();
         c.attach_file_to_title(f, movie).await.unwrap();
-        sqlx::query("UPDATE files SET duration_ms = 8160000 WHERE id = $1").bind(f.0).execute(c.pool()).await.unwrap();
+        sqlx::query("UPDATE files SET duration_ms = 8160000 WHERE id = $1")
+            .bind(f.0)
+            .execute(c.pool())
+            .await
+            .unwrap();
         // A movie with no files must not be listed.
-        c.upsert_movie(&NewTitle { library_id: Some(movies), ..NewTitle::new("Ghost Film") }).await.unwrap();
+        c.upsert_movie(&NewTitle {
+            library_id: Some(movies),
+            ..NewTitle::new("Ghost Film")
+        })
+        .await
+        .unwrap();
         (shows, show, movie)
     }
 }
@@ -154,19 +244,55 @@ async fn auth_flow() {
     let (s, _) = t.call("GET", "/home", None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     assert_eq!(t.get("/auth/setup").await["needed"], true);
-    let (s, _) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "short"}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "short"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let (s, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["user"]["admin"], true);
     assert_eq!(v["profiles"][0]["name"], "joe");
-    let (s, _) = t.call("POST", "/auth/setup", Some(json!({"username": "x", "password": "another one"}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "x", "password": "another one"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::CONFLICT);
-    let (s, _) = t.call("POST", "/auth/login", Some(json!({"username": "joe", "password": "wrong pass"}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": "joe", "password": "wrong pass"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (s, _) = t.call("POST", "/auth/login", Some(json!({"username": "nobody", "password": "wrong pass"}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": "nobody", "password": "wrong pass"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (s, v) = t.call("POST", "/auth/login", Some(json!({"username": "JOE", "password": "correct horse"}))).await;
+    let (s, v) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": "JOE", "password": "correct horse"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK);
     t.token = Some(v["token"].as_str().unwrap().to_owned());
     assert_eq!(t.get("/auth/me").await["user"]["name"], "joe");
@@ -181,30 +307,53 @@ async fn auth_flow() {
 async fn browse_play_and_resume() {
     let mut t = t!();
     let (shows, show, movie) = t.seed().await;
-    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
     t.token = Some(v["token"].as_str().unwrap().to_owned());
 
     let libs = t.get("/libraries").await;
     assert_eq!(libs.as_array().unwrap().len(), 2);
-    assert_eq!(libs[1]["count"], 2, "ghost film still counted in the library total");
+    assert_eq!(
+        libs[1]["count"], 2,
+        "ghost film still counted in the library total"
+    );
 
     let page = t.get("/libraries/2/titles").await;
-    let names: Vec<&str> = page["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+    let names: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["The Matrix"], "no-file titles are hidden");
     assert_eq!(page["items"][0]["meta"], "1999 · 2h 16m");
     assert!(page["nextCursor"].is_null());
 
     // Binge ready needs every episode TMDB lists to be here.
     sqlx::query("UPDATE titles t SET metadata = metadata || jsonb_build_object('tmdbEpisodes', (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id AND s.season_number > 0 AND e.playable)) WHERE kind = 'show'").execute(t.cat.pool()).await.unwrap();
-    let page = t.get(&format!("/libraries/{}/titles?limit=1", shows.0)).await;
+    let page = t
+        .get(&format!("/libraries/{}/titles?limit=1", shows.0))
+        .await;
     assert_eq!(page["items"][0]["title"], "The Office");
     assert_eq!(page["items"][0]["meta"], "6 eps");
-    assert_eq!(page["items"][0]["badge"], "binge-ready", "added just now, but it aired years ago: not a new series");
-    assert!(page["items"][0]["art"]["bg"].as_str().unwrap().starts_with('#'));
+    assert_eq!(
+        page["items"][0]["badge"], "binge-ready",
+        "added just now, but it aired years ago: not a new series"
+    );
+    assert!(page["items"][0]["art"]["bg"]
+        .as_str()
+        .unwrap()
+        .starts_with('#'));
     let (s, _) = t.call("GET", "/libraries/1/titles?filter=nope", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     for f in ["unwatched", "in-progress", "binge-ready", "returning"] {
-        t.get(&format!("/libraries/1/titles?filter={f}&sort=title")).await;
+        t.get(&format!("/libraries/1/titles?filter={f}&sort=title"))
+            .await;
     }
 
     let d = t.get(&format!("/titles/{}", show.0)).await;
@@ -223,26 +372,53 @@ async fn browse_play_and_resume() {
     assert_eq!(eps[2]["ready"], false);
 
     // Play the show: starts S01E01 with the next episode queued.
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", show.0), None).await;
+    let (s, p) = t
+        .call("POST", &format!("/titles/{}/play", show.0), None)
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(p["title"]["code"], "S01 E01");
     assert_eq!(p["next"]["code"], "S01 E02");
     assert_eq!(p["container"], "mkv");
     assert_eq!(p["startMs"], 0);
-    assert!(p["url"].as_str().unwrap().starts_with("/stream/webdav/shows/The%20Office/"));
+    assert!(p["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("/stream/webdav/shows/The%20Office/"));
     assert!(p["url"].as_str().unwrap().contains("?token="));
     let sid = p["id"].as_str().unwrap().to_owned();
 
-    let (s, _) = t.call("POST", &format!("/sessions/{sid}/progress"), Some(json!({"positionMs": 600000}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/sessions/{sid}/progress"),
+            Some(json!({"positionMs": 600000})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    let (s, _) = t.call("POST", &format!("/sessions/{sid}/stop"), Some(json!({"positionMs": 610000}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/sessions/{sid}/stop"),
+            Some(json!({"positionMs": 610000})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    let (s, _) = t.call("POST", &format!("/sessions/{sid}/progress"), Some(json!({"positionMs": 1}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/sessions/{sid}/progress"),
+            Some(json!({"positionMs": 1})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NOT_FOUND, "stopped sessions are gone");
 
     // Titles still waiting for art stay off home's recently-added rows.
     let bare = t.get("/home").await;
-    assert_eq!(bare["rows"].as_array().unwrap().len(), 1, "only continue watching: {bare}");
+    assert_eq!(
+        bare["rows"].as_array().unwrap().len(),
+        1,
+        "only continue watching: {bare}"
+    );
     // Home: continue watching shows S01E01 at 610s, hero is the show. (Home lists titles with art.)
     sqlx::query("UPDATE titles SET metadata = metadata || '{\"poster\": \"/art/p\"}'::jsonb WHERE kind IN ('movie', 'show')").execute(t.cat.pool()).await.unwrap();
     let home = t.get("/home").await;
@@ -253,31 +429,58 @@ async fn browse_play_and_resume() {
     assert_eq!(home["rows"][0]["id"], "continue");
     let prog = home["rows"][0]["items"][0]["progress"].as_f64().unwrap();
     assert!((prog - 610.0 / 1320.0).abs() < 1e-6);
-    assert_eq!(home["rows"].as_array().unwrap().len(), 3, "continue + 2 recently added");
+    assert_eq!(
+        home["rows"].as_array().unwrap().len(),
+        3,
+        "continue + 2 recently added"
+    );
 
     // Resume picks up the position; finishing marks watched and moves on to E02.
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", show.0), None).await;
+    let (_, p) = t
+        .call("POST", &format!("/titles/{}/play", show.0), None)
+        .await;
     assert_eq!(p["startMs"], 610000);
     let sid = p["id"].as_str().unwrap().to_owned();
-    t.call("POST", &format!("/sessions/{sid}/stop"), Some(json!({"positionMs": 1300000}))).await;
+    t.call(
+        "POST",
+        &format!("/sessions/{sid}/stop"),
+        Some(json!({"positionMs": 1300000})),
+    )
+    .await;
     let next = t.get(&format!("/titles/{}/next", show.0)).await;
     assert_eq!(next["code"], "S01 E02");
     let home = t.get("/home").await;
-    assert_eq!(home["rows"][0]["items"][0]["code"], "S01 E02", "up next after a finished episode");
+    assert_eq!(
+        home["rows"][0]["items"][0]["code"], "S01 E02",
+        "up next after a finished episode"
+    );
 
     // Watched / unwatched for a whole show.
-    let (s, _) = t.call("POST", &format!("/titles/{}/watched", show.0), None).await;
+    let (s, _) = t
+        .call("POST", &format!("/titles/{}/watched", show.0), None)
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let eps = t.get(&format!("/titles/{season1}/children")).await;
     assert!(eps.as_array().unwrap().iter().all(|e| e["watched"] == true));
-    let unwatched = t.get(&format!("/libraries/{}/titles?filter=unwatched", shows.0)).await;
+    let unwatched = t
+        .get(&format!("/libraries/{}/titles?filter=unwatched", shows.0))
+        .await;
     assert_eq!(unwatched["items"].as_array().unwrap().len(), 0);
-    t.call("DELETE", &format!("/titles/{}/watched", show.0), None).await;
-    let unwatched = t.get(&format!("/libraries/{}/titles?filter=unwatched", shows.0)).await;
-    assert_eq!(unwatched["items"].as_array().unwrap().len(), 1, "unmarked: unwatched again");
+    t.call("DELETE", &format!("/titles/{}/watched", show.0), None)
+        .await;
+    let unwatched = t
+        .get(&format!("/libraries/{}/titles?filter=unwatched", shows.0))
+        .await;
+    assert_eq!(
+        unwatched["items"].as_array().unwrap().len(),
+        1,
+        "unmarked: unwatched again"
+    );
 
     // Movie play + search + status + 404s.
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", movie.0), None).await;
+    let (_, p) = t
+        .call("POST", &format!("/titles/{}/play", movie.0), None)
+        .await;
     assert_eq!(p["mime"], "video/mp4");
     assert!(p["next"].is_null());
     let hits = t.get("/search?q=matrx").await;
@@ -301,11 +504,17 @@ async fn browse_play_and_resume() {
     let gp = t.cat.upsert_profile(other, "guest").await.unwrap();
     let req = Request::builder()
         .uri("/api/v1/home")
-        .header("authorization", format!("Bearer {}", t.token.as_ref().unwrap()))
+        .header(
+            "authorization",
+            format!("Bearer {}", t.token.as_ref().unwrap()),
+        )
         .header("x-tachyon-profile", gp.0.to_string())
         .body(Body::empty())
         .unwrap();
-    assert_eq!(t.app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        t.app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
     t.finish().await;
 }
 
@@ -315,7 +524,9 @@ fn test_png(w: u32, h: u32) -> Vec<u8> {
         *p = image::Rgb([(x % 256) as u8, (y % 256) as u8, 120]);
     }
     let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
     out
 }
 
@@ -323,7 +534,13 @@ fn test_png(w: u32, h: u32) -> Vec<u8> {
 async fn art_route_serves_cacheable_resized_images_and_palette() {
     let mut t = t!();
     let (_, _, movie) = t.seed().await;
-    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
     let token = v["token"].as_str().unwrap().to_owned();
     t.token = Some(token.clone());
 
@@ -363,7 +580,10 @@ async fn art_route_serves_cacheable_resized_images_and_palette() {
     let (p, body) = raw(format!("/api/v1/art/{key}?w=300"), true, None).await;
     assert_eq!(p.status, StatusCode::OK);
     assert_eq!(p.headers["content-type"], "image/jpeg");
-    assert_eq!(p.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert_eq!(
+        p.headers["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
     let etag = p.headers["etag"].to_str().unwrap().to_owned();
     let img = image::load_from_memory(&body).unwrap();
     assert_eq!((img.width(), img.height()), (320, 480), "snapped up to 320");
@@ -372,11 +592,23 @@ async fn art_route_serves_cacheable_resized_images_and_palette() {
     let (p, body) = raw(format!("/api/v1/art/{key}?w=300"), true, Some(&etag)).await;
     assert_eq!(p.status, StatusCode::NOT_MODIFIED);
     assert!(body.is_empty());
-    let (p, _) = raw(format!("/api/v1/art/{key}?w=300&token={token}"), false, None).await;
+    let (p, _) = raw(
+        format!("/api/v1/art/{key}?w=300&token={token}"),
+        false,
+        None,
+    )
+    .await;
     assert_eq!(p.status, StatusCode::OK);
     let (p, body) = raw(format!("/api/v1/art/{key}?token={token}"), false, None).await;
-    assert_eq!((p.status, p.headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/png"));
-    assert_eq!(body.len(), test_png(1000, 1500).len(), "no width serves the original");
+    assert_eq!(
+        (p.status, p.headers["content-type"].to_str().unwrap()),
+        (StatusCode::OK, "image/png")
+    );
+    assert_eq!(
+        body.len(),
+        test_png(1000, 1500).len(),
+        "no width serves the original"
+    );
 
     // Auth and unknown keys.
     let (p, _) = raw(format!("/api/v1/art/{key}"), false, None).await;
@@ -388,7 +620,10 @@ async fn art_route_serves_cacheable_resized_images_and_palette() {
 
     // Status carries the metadata progress.
     let st = t.get("/status").await;
-    assert_eq!((st["metadataDone"].as_u64(), st["metadataTotal"].as_u64()), (Some(3), Some(10)));
+    assert_eq!(
+        (st["metadataDone"].as_u64(), st["metadataTotal"].as_u64()),
+        (Some(3), Some(10))
+    );
     t.finish().await;
 }
 
@@ -405,15 +640,34 @@ impl tachyon_playback::Backend for FakeBackend {
         Some((0..400).map(|i| i as f64 * 2.0).collect())
     }
     async fn list_dir(&self, _source: &str, dir: &str) -> Option<Vec<String>> {
-        dir.contains("Subbed").then(|| vec!["Subbed Film (2020).mkv".into(), "Subbed Film (2020).en.srt".into(), "poster.jpg".into()])
+        dir.contains("Subbed").then(|| {
+            vec![
+                "Subbed Film (2020).mkv".into(),
+                "Subbed Film (2020).en.srt".into(),
+                "poster.jpg".into(),
+            ]
+        })
     }
     async fn fetch(&self, _s: &str, _p: &str, _m: usize) -> anyhow::Result<bytes::Bytes> {
-        Ok(bytes::Bytes::from_static(b"1\n00:00:01,000 --> 00:00:02,000\nhi\n"))
+        Ok(bytes::Bytes::from_static(
+            b"1\n00:00:01,000 --> 00:00:02,000\nhi\n",
+        ))
     }
 }
 
 fn stream(idx: i32, kind: StreamKind, codec: &str) -> StreamInfo {
-    StreamInfo { idx, kind, codec: Some(codec.into()), language: None, channels: None, bitrate: None, width: None, height: None, hdr: None, is_default: idx <= 1 }
+    StreamInfo {
+        idx,
+        kind,
+        codec: Some(codec.into()),
+        language: None,
+        channels: None,
+        bitrate: None,
+        width: None,
+        height: None,
+        hdr: None,
+        is_default: idx <= 1,
+    }
 }
 
 fn browser_profile() -> Value {
@@ -435,60 +689,152 @@ async fn play_decides_per_client_profile() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&ffprobe, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let mut cfg = tachyon_playback::PlaybackConfig::new(tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"), ffprobe.to_string_lossy().into_owned(), dir.join("t"));
+    let mut cfg = tachyon_playback::PlaybackConfig::new(
+        tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"),
+        ffprobe.to_string_lossy().into_owned(),
+        dir.join("t"),
+    );
     cfg.max_transcodes = 1;
     let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(FakeBackend));
     let mut t = match T::with(Some(pb.clone())).await {
         Some(t) => t,
         None => return,
     };
-    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
     t.token = Some(v["token"].as_str().unwrap().to_owned());
     let c = t.cat.clone();
-    let src = c.upsert_source("local", SourceKind::Local, &json!({})).await.unwrap();
-    let lib = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
-    let add = |name: &'static str, file: &'static str, streams: Vec<StreamInfo>, container: &'static str| {
+    let src = c
+        .upsert_source("local", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let lib = c
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let add = |name: &'static str,
+               file: &'static str,
+               streams: Vec<StreamInfo>,
+               container: &'static str| {
         let c = c.clone();
         async move {
-            let m = c.upsert_movie(&NewTitle { library_id: Some(lib), ..NewTitle::new(name) }).await.unwrap();
-            let f = c.upsert_file(src, file, 1_000_000, None, None, &json!({})).await.unwrap();
+            let m = c
+                .upsert_movie(&NewTitle {
+                    library_id: Some(lib),
+                    ..NewTitle::new(name)
+                })
+                .await
+                .unwrap();
+            let f = c
+                .upsert_file(src, file, 1_000_000, None, None, &json!({}))
+                .await
+                .unwrap();
             c.attach_file_to_title(f, m).await.unwrap();
             if !streams.is_empty() {
-                c.record_probe(f, 600_000, container, &streams).await.unwrap();
+                c.record_probe(f, 600_000, container, &streams)
+                    .await
+                    .unwrap();
             } else {
-                sqlx::query("UPDATE files SET duration_ms = 600000 WHERE id = $1").bind(f.0).execute(c.pool()).await.unwrap();
+                sqlx::query("UPDATE files SET duration_ms = 600000 WHERE id = $1")
+                    .bind(f.0)
+                    .execute(c.pool())
+                    .await
+                    .unwrap();
             }
             (m, f)
         }
     };
-    let mut hevc = vec![stream(0, StreamKind::Video, "hevc"), stream(1, StreamKind::Audio, "A_AC3"), stream(2, StreamKind::Audio, "aac"), stream(3, StreamKind::Subtitle, "S_TEXT/UTF8"), stream(4, StreamKind::Subtitle, "hdmv_pgs_subtitle")];
+    let mut hevc = vec![
+        stream(0, StreamKind::Video, "hevc"),
+        stream(1, StreamKind::Audio, "A_AC3"),
+        stream(2, StreamKind::Audio, "aac"),
+        stream(3, StreamKind::Subtitle, "S_TEXT/UTF8"),
+        stream(4, StreamKind::Subtitle, "hdmv_pgs_subtitle"),
+    ];
     hevc[0].height = Some(1080);
     hevc[1].channels = Some(6);
     hevc[3].language = Some("eng".into());
     let (m_hevc, _) = add("Hevc Film", "movies/Hevc Film (2020).mkv", hevc, "mkv").await;
-    let (m_remux, _) = add("Remux Film", "movies/Remux Film (2020).mkv", vec![stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")], "mkv").await;
-    let (m_direct, _) = add("Direct Film", "movies/Direct Film (2020).mp4", vec![stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")], "mp4").await;
-    let (m_subbed, _) = add("Subbed Film", "movies/Subbed/Subbed Film (2020).mkv", vec![stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")], "mkv").await;
-    let (m_new, f_new) = add("Unprobed Film", "movies/Unprobed Film (2020).mkv", vec![], "mkv").await;
+    let (m_remux, _) = add(
+        "Remux Film",
+        "movies/Remux Film (2020).mkv",
+        vec![
+            stream(0, StreamKind::Video, "h264"),
+            stream(1, StreamKind::Audio, "aac"),
+        ],
+        "mkv",
+    )
+    .await;
+    let (m_direct, _) = add(
+        "Direct Film",
+        "movies/Direct Film (2020).mp4",
+        vec![
+            stream(0, StreamKind::Video, "h264"),
+            stream(1, StreamKind::Audio, "aac"),
+        ],
+        "mp4",
+    )
+    .await;
+    let (m_subbed, _) = add(
+        "Subbed Film",
+        "movies/Subbed/Subbed Film (2020).mkv",
+        vec![
+            stream(0, StreamKind::Video, "h264"),
+            stream(1, StreamKind::Audio, "aac"),
+        ],
+        "mkv",
+    )
+    .await;
+    let (m_new, f_new) = add(
+        "Unprobed Film",
+        "movies/Unprobed Film (2020).mkv",
+        vec![],
+        "mkv",
+    )
+    .await;
 
     // No body: the original behaviour, whatever the file is
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), None).await;
+    let (s, p) = t
+        .call("POST", &format!("/titles/{}/play", m_hevc.0), None)
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(p["method"], "direct");
     assert!(p["hlsUrl"].is_null());
-    assert!(p["url"].as_str().unwrap().starts_with("/stream/local/movies/Hevc%20Film"));
+    assert!(p["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("/stream/local/movies/Hevc%20Film"));
     assert_eq!(p["reasons"], json!([]));
 
     // HEVC + AC-3 for a browser: transcode, with reasons, HLS url and subtitles
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": browser_profile()}))).await;
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_hevc.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(p["method"], "transcode");
     let id = p["id"].as_str().unwrap();
     assert_eq!(p["hlsUrl"], format!("/api/v1/hls/{id}/master.m3u8"));
     assert_eq!(p["url"], p["hlsUrl"]);
-    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("video codec hevc")));
+    assert!(p["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r.as_str().unwrap().contains("video codec hevc")));
     let subs = p["subtitles"].as_array().unwrap();
-    assert_eq!(subs.len(), 1, "text subtitles only; PGS is selected by index to be burned in: {subs:?}");
+    assert_eq!(
+        subs.len(),
+        1,
+        "text subtitles only; PGS is selected by index to be burned in: {subs:?}"
+    );
     assert_eq!(subs[0]["index"], 3);
     assert_eq!(subs[0]["language"], "eng");
     assert_eq!(subs[0]["codec"], "subrip");
@@ -496,76 +842,196 @@ async fn play_decides_per_client_profile() {
     assert_eq!(subs[0]["url"], format!("/api/v1/subtitles/{id}/3.vtt"));
     assert_eq!(p["tracks"].as_array().unwrap().len(), 5);
     // The master playlist is served without a token (the session id is the credential)
-    let res = t.app.clone().oneshot(Request::builder().uri(format!("/api/v1/hls/{id}/index.m3u8")).body(Body::empty()).unwrap()).await.unwrap();
+    let res = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/hls/{id}/index.m3u8"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
-    assert!(body.contains("#EXT-X-PLAYLIST-TYPE:VOD") && body.contains("0.m4s"), "{body}");
+    let body =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(
+        body.contains("#EXT-X-PLAYLIST-TYPE:VOD") && body.contains("0.m4s"),
+        "{body}"
+    );
 
     // A second transcode is refused while the first is live
-    let (s, e) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": browser_profile()}))).await;
+    let (s, e) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_hevc.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{e}");
     assert_eq!(e["error"]["code"], "unavailable");
     // ...but stopping frees the slot
-    let (s, _) = t.call("POST", &format!("/sessions/{id}/stop"), Some(json!({"positionMs": 0}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/sessions/{id}/stop"),
+            Some(json!({"positionMs": 0})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": browser_profile()}))).await;
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_hevc.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK);
     pb.stop(p["id"].as_str().unwrap()).await;
 
     // MKV with H.264 + AAC: remux (the hevc session above is a transcode; this is not)
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_remux.0), Some(json!({"profile": browser_profile()}))).await;
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_remux.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(p["method"], "remux");
-    assert_eq!(p["reasons"][0], "container mkv is not supported by the client");
+    assert_eq!(
+        p["reasons"][0],
+        "container mkv is not supported by the client"
+    );
     assert_eq!(p["mime"], "application/vnd.apple.mpegurl");
 
     // MP4 with H.264 + AAC: direct, and the same url as ever
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_direct.0), Some(json!({"profile": browser_profile()}))).await;
+    let (_, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_direct.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     assert_eq!(p["method"], "direct");
     assert!(p["hlsUrl"].is_null() && p["url"].as_str().unwrap().starts_with("/stream/"));
 
     // A client that plays MKV natively, and startMs
     let mut native = browser_profile();
     native["containers"] = json!(["mkv", "mp4"]);
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_remux.0), Some(json!({"profile": native, "startMs": 90000}))).await;
+    let (_, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_remux.0),
+            Some(json!({"profile": native, "startMs": 90000})),
+        )
+        .await;
     assert_eq!(p["method"], "direct");
     assert_eq!(p["startMs"], 90000);
 
     // Switching the audio track starts a new HLS session even for a direct-playable file
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": native_all(), "audioIndex": 2}))).await;
+    let (_, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_hevc.0),
+            Some(json!({"profile": native_all(), "audioIndex": 2})),
+        )
+        .await;
     assert_eq!(p["method"], "remux", "{p}");
-    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("audio track 2")));
+    assert!(p["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r.as_str().unwrap().contains("audio track 2")));
 
     // Burning in the PGS track for a client that can't render it
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_hevc.0), Some(json!({"profile": native_all(), "subtitleIndex": 4}))).await;
+    let (_, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_hevc.0),
+            Some(json!({"profile": native_all(), "subtitleIndex": 4})),
+        )
+        .await;
     assert_eq!(p["method"], "transcode", "{p}");
-    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("PGS subtitles must be burned in")));
+    assert!(p["reasons"].as_array().unwrap().iter().any(|r| r
+        .as_str()
+        .unwrap()
+        .contains("PGS subtitles must be burned in")));
     pb.stop(p["id"].as_str().unwrap()).await;
 
     // Sidecar subtitle next to the file
-    let (_, p) = t.call("POST", &format!("/titles/{}/play", m_subbed.0), Some(json!({"profile": browser_profile()}))).await;
+    let (_, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_subbed.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     let subs = p["subtitles"].as_array().unwrap();
     assert_eq!(subs.len(), 1);
-    assert_eq!((subs[0]["index"].as_i64(), subs[0]["external"].as_bool(), subs[0]["language"].as_str()), (Some(1000), Some(true), Some("eng")));
+    assert_eq!(
+        (
+            subs[0]["index"].as_i64(),
+            subs[0]["external"].as_bool(),
+            subs[0]["language"].as_str()
+        ),
+        (Some(1000), Some(true), Some("eng"))
+    );
     let sid = p["id"].as_str().unwrap();
-    let res = t.app.clone().oneshot(Request::builder().uri(format!("/api/v1/subtitles/{sid}/1000.vtt")).body(Body::empty()).unwrap()).await.unwrap();
+    let res = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/subtitles/{sid}/1000.vtt"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
-    assert!(body.starts_with("WEBVTT") && body.contains("00:00:01.000 --> 00:00:02.000"), "{body}");
+    let body =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(
+        body.starts_with("WEBVTT") && body.contains("00:00:01.000 --> 00:00:02.000"),
+        "{body}"
+    );
 
     // Never probed: probed on demand with ffprobe, and the tracks are stored for next time
     assert!(t.cat.streams(f_new).await.unwrap().is_empty());
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", m_new.0), Some(json!({"profile": browser_profile()}))).await;
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_new.0),
+            Some(json!({"profile": browser_profile()})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(p["method"], "remux", "dts audio is converted, H.264 is copied: {p}");
+    assert_eq!(
+        p["method"], "remux",
+        "dts audio is converted, H.264 is copied: {p}"
+    );
     assert_eq!(p["tracks"].as_array().unwrap().len(), 2);
     let stored = t.cat.streams(f_new).await.unwrap();
     assert_eq!(stored.len(), 2);
     assert_eq!(stored[1].channels, Some(6));
-    assert!(t.cat.files_needing_probe(10).await.unwrap().iter().all(|f| f.id != f_new));
+    assert!(t
+        .cat
+        .files_needing_probe(10)
+        .await
+        .unwrap()
+        .iter()
+        .all(|f| f.id != f_new));
 
     // Garbage body
-    let (s, _) = t.call("POST", &format!("/titles/{}/play", m_direct.0), Some(json!({"profile": {"containers": 5}}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_direct.0),
+            Some(json!({"profile": {"containers": 5}})),
+        )
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
     t.finish().await;
@@ -580,91 +1046,231 @@ fn native_all() -> Value {
 async fn parental_limits_and_profile_pins() {
     let mut t = t!();
     let (shows, show, movie) = t.seed().await;
-    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
     let adult_token = v["token"].as_str().unwrap().to_owned();
     let adult = v["profiles"][0]["id"].as_str().unwrap().to_owned();
     t.token = Some(adult_token.clone());
     for (id, r) in [(movie.0, "R"), (show.0, "TV-PG")] {
         sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('contentRating', $2::text) WHERE id = $1").bind(id).bind(r).execute(t.cat.pool()).await.unwrap();
     }
-    let user: i64 = sqlx::query_scalar("SELECT id FROM users WHERE name = 'joe'").fetch_one(t.cat.pool()).await.unwrap();
-    let kid = t.cat.upsert_profile(tachyon_catalog::UserId(user), "kid").await.unwrap().0.to_string();
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users WHERE name = 'joe'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let kid = t
+        .cat
+        .upsert_profile(tachyon_catalog::UserId(user), "kid")
+        .await
+        .unwrap()
+        .0
+        .to_string();
 
     // limit the kid to PG (age 8): the R film disappears, the TV-PG show stays
-    let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": "PG"}))).await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kid}/rating"),
+            Some(json!({"maxRating": "PG"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let as_kid = |path: &str| {
-        Request::builder().uri(format!("/api/v1{path}")).header("authorization", format!("Bearer {adult_token}")).header("x-tachyon-profile", kid.clone()).body(Body::empty()).unwrap()
+        Request::builder()
+            .uri(format!("/api/v1{path}"))
+            .header("authorization", format!("Bearer {adult_token}"))
+            .header("x-tachyon-profile", kid.clone())
+            .body(Body::empty())
+            .unwrap()
     };
-    let res = t.app.clone().oneshot(as_kid("/libraries/2/titles")).await.unwrap();
-    let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(body["items"].as_array().unwrap().len(), 0, "R film hidden: {body}");
-    let res = t.app.clone().oneshot(as_kid(&format!("/libraries/{}/titles", shows.0))).await.unwrap();
-    let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let res = t
+        .app
+        .clone()
+        .oneshot(as_kid("/libraries/2/titles"))
+        .await
+        .unwrap();
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        0,
+        "R film hidden: {body}"
+    );
+    let res = t
+        .app
+        .clone()
+        .oneshot(as_kid(&format!("/libraries/{}/titles", shows.0)))
+        .await
+        .unwrap();
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["items"][0]["title"], "The Office");
-    let res = t.app.clone().oneshot(as_kid(&format!("/titles/{}", movie.0))).await.unwrap();
+    let res = t
+        .app
+        .clone()
+        .oneshot(as_kid(&format!("/titles/{}", movie.0)))
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND, "detail hidden too");
-    let res = t.app.clone().oneshot(as_kid("/search?q=matrix")).await.unwrap();
-    let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let res = t
+        .app
+        .clone()
+        .oneshot(as_kid("/search?q=matrix"))
+        .await
+        .unwrap();
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["items"].as_array().unwrap().len(), 0, "search too");
     // the adult still sees it
-    assert_eq!(t.get("/libraries/2/titles").await["items"][0]["title"], "The Matrix");
+    assert_eq!(
+        t.get("/libraries/2/titles").await["items"][0]["title"],
+        "The Matrix"
+    );
 
     // a PIN on the adult profile: the kid can't switch to it by header, only with the PIN
-    let (s, _) = t.call("PUT", &format!("/profiles/{adult}/pin"), Some(json!({"pin": "12"}))).await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{adult}/pin"),
+            Some(json!({"pin": "12"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "too short");
-    let (s, _) = t.call("PUT", &format!("/profiles/{adult}/pin"), Some(json!({"pin": "4321"}))).await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{adult}/pin"),
+            Some(json!({"pin": "4321"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (_, me) = t.call("GET", "/auth/me", None).await;
     assert_eq!(me["profiles"][0]["hasPin"], true);
     assert_eq!(me["profiles"][1]["maxRating"], "PG");
-    let (_, kv) = t.call("POST", "/auth/profile", Some(json!({"profileId": kid}))).await;
+    let (_, kv) = t
+        .call("POST", "/auth/profile", Some(json!({"profileId": kid})))
+        .await;
     let kid_token = kv["token"].as_str().unwrap().to_owned();
     t.token = Some(kid_token.clone());
-    let req = Request::builder().uri("/api/v1/home").header("authorization", format!("Bearer {kid_token}")).header("x-tachyon-profile", adult.clone()).body(Body::empty()).unwrap();
+    let req = Request::builder()
+        .uri("/api/v1/home")
+        .header("authorization", format!("Bearer {kid_token}"))
+        .header("x-tachyon-profile", adult.clone())
+        .body(Body::empty())
+        .unwrap();
     let res = t.app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    let (s, v) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "0000"}))).await;
+    let (s, v) = t
+        .call(
+            "POST",
+            "/auth/profile",
+            Some(json!({"profileId": adult, "pin": "0000"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
-    let (s, v) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await;
+    let (s, v) = t
+        .call(
+            "POST",
+            "/auth/profile",
+            Some(json!({"profileId": adult, "pin": "4321"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     // five more wrong PINs lock the profile, even for the right PIN, until the lock passes
     for _ in 0..5 {
-        let (s, _) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "1111"}))).await;
+        let (s, _) = t
+            .call(
+                "POST",
+                "/auth/profile",
+                Some(json!({"profileId": adult, "pin": "1111"})),
+            )
+            .await;
         assert_eq!(s, StatusCode::FORBIDDEN);
     }
-    let (s, locked) = t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await;
+    let (s, locked) = t
+        .call(
+            "POST",
+            "/auth/profile",
+            Some(json!({"profileId": adult, "pin": "4321"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{locked}");
     let (s, v) = {
         tokio::time::sleep(std::time::Duration::from_millis(5200)).await;
-        t.call("POST", "/auth/profile", Some(json!({"profileId": adult, "pin": "4321"}))).await
+        t.call(
+            "POST",
+            "/auth/profile",
+            Some(json!({"profileId": adult, "pin": "4321"})),
+        )
+        .await
     };
     assert_eq!(s, StatusCode::OK, "after the 5 s lock: {v}");
     // the kid can't lift their own limit, even on an admin account, or change the adult PIN
     t.token = Some(kid_token.clone());
-    let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": null}))).await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kid}/rating"),
+            Some(json!({"maxRating": null})),
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let (s, _) = t.call("PUT", &format!("/profiles/{adult}/pin"), Some(json!({"pin": null}))).await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{adult}/pin"),
+            Some(json!({"pin": null})),
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     t.token = Some(v["token"].as_str().unwrap().to_owned());
-    let (s, _) = t.call("PUT", &format!("/profiles/{kid}/rating"), Some(json!({"maxRating": null}))).await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kid}/rating"),
+            Some(json!({"maxRating": null})),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT, "the adult profile can");
     t.finish().await;
 }
 
 /// A stand-in OpenSubtitles: key check, search, login, download link, the file itself.
-async fn fake_os(headers: axum::http::HeaderMap, method: axum::http::Method, uri: axum::http::Uri, body: String) -> (StatusCode, String) {
-    let port = headers.get("host").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+async fn fake_os(
+    headers: axum::http::HeaderMap,
+    method: axum::http::Method,
+    uri: axum::http::Uri,
+    body: String,
+) -> (StatusCode, String) {
+    let port = headers
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     if uri.path() == "/files/sub.srt" {
-        return (StatusCode::OK, "1\n00:00:01,000 --> 00:00:02,500\nHello there\n".into());
+        return (
+            StatusCode::OK,
+            "1\n00:00:01,000 --> 00:00:02,500\nHello there\n".into(),
+        );
     }
     if headers.get("api-key").and_then(|v| v.to_str().ok()) != Some("osk") {
-        return (StatusCode::FORBIDDEN, json!({"message": "bad key"}).to_string());
+        return (
+            StatusCode::FORBIDDEN,
+            json!({"message": "bad key"}).to_string(),
+        );
     }
     let v = match (method.as_str(), uri.path()) {
         ("GET", "/api/v1/subtitles") => {
             let q = uri.query().unwrap_or("");
-            assert_eq!(q, "languages=en&query=Subtitle+Film", "parameters sorted, the title name when no ids");
+            assert_eq!(
+                q, "languages=en&query=Subtitle+Film",
+                "parameters sorted, the title name when no ids"
+            );
             json!({"data": [{"attributes": {"language": "en", "release": "Subtitle.Film.1080p", "download_count": 12, "files": [{"file_id": 42}]}}]})
         }
         ("POST", "/api/v1/login") => {
@@ -672,7 +1278,10 @@ async fn fake_os(headers: axum::http::HeaderMap, method: axum::http::Method, uri
             json!({"token": "jwt"})
         }
         ("POST", "/api/v1/download") => {
-            assert_eq!(headers.get("authorization").and_then(|v| v.to_str().ok()), Some("Bearer jwt"));
+            assert_eq!(
+                headers.get("authorization").and_then(|v| v.to_str().ok()),
+                Some("Bearer jwt")
+            );
             json!({"link": format!("http://{port}/files/sub.srt"), "file_name": "Subtitle.Film.1080p.srt", "remaining": 19})
         }
         _ => return (StatusCode::NOT_FOUND, "{}".into()),
@@ -684,47 +1293,141 @@ async fn fake_os(headers: axum::http::HeaderMap, method: axum::http::Method, uri
 async fn opensubtitles_search_and_download_become_tracks() {
     let dir = std::env::temp_dir().join(format!("tachyon-api-os-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let cfg = tachyon_playback::PlaybackConfig::new(tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"), "ffprobe".into(), dir.join("t"));
+    let cfg = tachyon_playback::PlaybackConfig::new(
+        tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"),
+        "ffprobe".into(),
+        dir.join("t"),
+    );
     let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(FakeBackend));
     let mut t = match T::with(Some(pb.clone())).await {
         Some(t) => t,
         None => return,
     };
-    let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
     t.token = Some(v["token"].as_str().unwrap().to_owned());
     let c = t.cat.clone();
-    let src = c.upsert_source("local", SourceKind::Local, &json!({})).await.unwrap();
-    let lib = c.upsert_library("Movies", LibraryKind::Movies, &json!({})).await.unwrap();
-    let m = c.upsert_movie(&NewTitle { library_id: Some(lib), ..NewTitle::new("Subtitle Film") }).await.unwrap();
-    let f = c.upsert_file(src, "movies/Subtitle Film.mp4", 1_000, None, None, &json!({})).await.unwrap();
+    let src = c
+        .upsert_source("local", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let lib = c
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let m = c
+        .upsert_movie(&NewTitle {
+            library_id: Some(lib),
+            ..NewTitle::new("Subtitle Film")
+        })
+        .await
+        .unwrap();
+    let f = c
+        .upsert_file(
+            src,
+            "movies/Subtitle Film.mp4",
+            1_000,
+            None,
+            None,
+            &json!({}),
+        )
+        .await
+        .unwrap();
     c.attach_file_to_title(f, m).await.unwrap();
-    c.record_probe(f, 600_000, "mp4", &[stream(0, StreamKind::Video, "h264"), stream(1, StreamKind::Audio, "aac")]).await.unwrap();
+    c.record_probe(
+        f,
+        600_000,
+        "mp4",
+        &[
+            stream(0, StreamKind::Video, "h264"),
+            stream(1, StreamKind::Audio, "aac"),
+        ],
+    )
+    .await
+    .unwrap();
 
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, axum::Router::new().fallback(fake_os)).await.unwrap() });
+    tokio::spawn(async move {
+        axum::serve(l, axum::Router::new().fallback(fake_os))
+            .await
+            .unwrap()
+    });
 
-    assert_eq!(t.call("GET", &format!("/titles/{}/subtitles/search", m.0), None).await.0, StatusCode::NOT_FOUND, "off until set up");
+    assert_eq!(
+        t.call("GET", &format!("/titles/{}/subtitles/search", m.0), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND,
+        "off until set up"
+    );
     let (s, v) = t.call("PUT", "/admin/subtitles/config", Some(json!({"enabled": true, "apiKey": "osk", "username": "me", "password": "pw", "baseUrl": base}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!((v["hasKey"].as_bool(), v["hasPassword"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(
+        (v["hasKey"].as_bool(), v["hasPassword"].as_bool()),
+        (Some(true), Some(true))
+    );
     assert!(!v.to_string().contains("osk") && !v.to_string().contains("\"pw\""));
 
-    let (s, hits) = t.call("GET", &format!("/titles/{}/subtitles/search?lang=en", m.0), None).await;
+    let (s, hits) = t
+        .call(
+            "GET",
+            &format!("/titles/{}/subtitles/search?lang=en", m.0),
+            None,
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{hits}");
     assert_eq!(hits["items"][0]["osFileId"], 42);
-    let (s, d) = t.call("POST", &format!("/titles/{}/subtitles/download", m.0), Some(json!({"osFileId": 42, "language": "en"}))).await;
+    let (s, d) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/subtitles/download", m.0),
+            Some(json!({"osFileId": 42, "language": "en"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{d}");
     assert_eq!(d["remaining"], 19);
 
     // The download is a track of the file from now on.
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", m.0), Some(json!({}))).await;
+    let (s, p) = t
+        .call("POST", &format!("/titles/{}/play", m.0), Some(json!({})))
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    let sub = p["subtitles"].as_array().unwrap().iter().find(|x| x["index"] == 2000).expect("downloaded track listed").clone();
-    assert_eq!((sub["language"].as_str(), sub["external"].as_bool()), (Some("en"), Some(true)));
-    let res = t.app.clone().oneshot(Request::builder().uri(sub["url"].as_str().unwrap()).body(Body::empty()).unwrap()).await.unwrap();
+    let sub = p["subtitles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["index"] == 2000)
+        .expect("downloaded track listed")
+        .clone();
+    assert_eq!(
+        (sub["language"].as_str(), sub["external"].as_bool()),
+        (Some("en"), Some(true))
+    );
+    let res = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(sub["url"].as_str().unwrap())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let vtt = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
-    assert!(vtt.starts_with("WEBVTT") && vtt.contains("00:00:01.000 --> 00:00:02.500") && vtt.contains("Hello there"), "{vtt}");
+    let vtt =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(
+        vtt.starts_with("WEBVTT")
+            && vtt.contains("00:00:01.000 --> 00:00:02.500")
+            && vtt.contains("Hello there"),
+        "{vtt}"
+    );
     t.finish().await;
 }

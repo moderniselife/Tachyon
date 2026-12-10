@@ -9,7 +9,12 @@ use crate::error::ApiError;
 // ---- permissions --------------------------------------------------------------------------
 
 pub async fn permissions_of(pool: &PgPool, user: i64) -> Result<Option<Value>, ApiError> {
-    Ok(sqlx::query_scalar("SELECT permissions FROM users WHERE id = $1").bind(user).fetch_optional(pool).await?)
+    Ok(
+        sqlx::query_scalar("SELECT permissions FROM users WHERE id = $1")
+            .bind(user)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 // ---- libraries ----------------------------------------------------------------------------
@@ -24,14 +29,28 @@ pub struct LibraryRow {
 
 pub async fn libraries(pool: &PgPool) -> Result<Vec<LibraryRow>, ApiError> {
     let rows: Vec<(i64, String, String, Value, DateTime<Utc>)> =
-        sqlx::query_as("SELECT id, name, kind, rules, created_at FROM libraries ORDER BY id").fetch_all(pool).await?;
-    Ok(rows.into_iter().map(|(id, name, kind, rules, created_at)| LibraryRow { id, name, kind, rules, created_at }).collect())
+        sqlx::query_as("SELECT id, name, kind, rules, created_at FROM libraries ORDER BY id")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, kind, rules, created_at)| LibraryRow {
+            id,
+            name,
+            kind,
+            rules,
+            created_at,
+        })
+        .collect())
 }
 
 /// Per library: (library id or None for unassigned) -> (titles, files, bytes).
 pub async fn library_stats(pool: &PgPool) -> Result<Vec<(Option<i64>, i64, i64, i64)>, ApiError> {
-    let titles: Vec<(Option<i64>, i64)> =
-        sqlx::query_as("SELECT library_id, count(*) FROM titles WHERE kind IN ('movie', 'show') GROUP BY 1").fetch_all(pool).await?;
+    let titles: Vec<(Option<i64>, i64)> = sqlx::query_as(
+        "SELECT library_id, count(*) FROM titles WHERE kind IN ('movie', 'show') GROUP BY 1",
+    )
+    .fetch_all(pool)
+    .await?;
     let files: Vec<(Option<i64>, i64, i64)> = sqlx::query_as(
         "SELECT coalesce(t.library_id, s.library_id, sh.library_id), count(*), coalesce(sum(f.size), 0)::bigint
          FROM files f
@@ -44,7 +63,11 @@ pub async fn library_stats(pool: &PgPool) -> Result<Vec<(Option<i64>, i64, i64, 
     .await?;
     let mut out: Vec<(Option<i64>, i64, i64, i64)> = Vec::new();
     for (lib, n, bytes) in &files {
-        let t = titles.iter().find(|(l, _)| l == lib).map(|x| x.1).unwrap_or(0);
+        let t = titles
+            .iter()
+            .find(|(l, _)| l == lib)
+            .map(|x| x.1)
+            .unwrap_or(0);
         out.push((*lib, t, *n, *bytes));
     }
     for (lib, t) in &titles {
@@ -56,20 +79,35 @@ pub async fn library_stats(pool: &PgPool) -> Result<Vec<(Option<i64>, i64, i64, 
 }
 
 pub async fn source_names(pool: &PgPool) -> Result<Vec<String>, ApiError> {
-    Ok(sqlx::query_scalar("SELECT name FROM sources ORDER BY id").fetch_all(pool).await?)
+    Ok(sqlx::query_scalar("SELECT name FROM sources ORDER BY id")
+        .fetch_all(pool)
+        .await?)
 }
 
-pub async fn insert_library(pool: &PgPool, name: &str, kind: &str, rules: &Value) -> Result<i64, ApiError> {
+pub async fn insert_library(
+    pool: &PgPool,
+    name: &str,
+    kind: &str,
+    rules: &Value,
+) -> Result<i64, ApiError> {
     sqlx::query_scalar("INSERT INTO libraries (name, kind, rules) VALUES ($1, $2, $3) RETURNING id")
         .bind(name)
         .bind(kind)
         .bind(rules)
         .fetch_one(pool)
         .await
-        .map_err(unique_as_conflict("a library with that name already exists"))
+        .map_err(unique_as_conflict(
+            "a library with that name already exists",
+        ))
 }
 
-pub async fn update_library(pool: &PgPool, id: i64, name: &str, kind: &str, rules: &Value) -> Result<bool, ApiError> {
+pub async fn update_library(
+    pool: &PgPool,
+    id: i64,
+    name: &str,
+    kind: &str,
+    rules: &Value,
+) -> Result<bool, ApiError> {
     let r = sqlx::query("UPDATE libraries SET name = $2, kind = $3, rules = $4 WHERE id = $1")
         .bind(id)
         .bind(name)
@@ -77,14 +115,19 @@ pub async fn update_library(pool: &PgPool, id: i64, name: &str, kind: &str, rule
         .bind(rules)
         .execute(pool)
         .await
-        .map_err(unique_as_conflict("a library with that name already exists"))?;
+        .map_err(unique_as_conflict(
+            "a library with that name already exists",
+        ))?;
     Ok(r.rows_affected() > 0)
 }
 
 /// Deletes the library (its titles stay, unassigned) and removes it from users' and invites' access lists.
 pub async fn delete_library(pool: &PgPool, id: i64) -> Result<bool, ApiError> {
     let mut tx = pool.begin().await?;
-    let r = sqlx::query("DELETE FROM libraries WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    let r = sqlx::query("DELETE FROM libraries WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     if r.rows_affected() == 0 {
         return Ok(false);
     }
@@ -108,7 +151,12 @@ pub async fn delete_library(pool: &PgPool, id: i64) -> Result<bool, ApiError> {
 }
 
 pub async fn existing_library_ids(pool: &PgPool, ids: &[i64]) -> Result<Vec<i64>, ApiError> {
-    Ok(sqlx::query_scalar("SELECT id FROM libraries WHERE id = ANY($1)").bind(ids).fetch_all(pool).await?)
+    Ok(
+        sqlx::query_scalar("SELECT id FROM libraries WHERE id = ANY($1)")
+            .bind(ids)
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 pub fn unique_as_conflict(msg: &'static str) -> impl Fn(sqlx::Error) -> ApiError {
@@ -134,7 +182,16 @@ pub struct SourceRow {
 }
 
 pub async fn sources(pool: &PgPool) -> Result<Vec<SourceRow>, ApiError> {
-    type R = (i64, String, String, Value, String, Option<i32>, Option<i32>, DateTime<Utc>);
+    type R = (
+        i64,
+        String,
+        String,
+        Value,
+        String,
+        Option<i32>,
+        Option<i32>,
+        DateTime<Utc>,
+    );
     let rows: Vec<R> = sqlx::query_as("SELECT id, name, kind, config, health, latency_p50_ms, latency_p95_ms, updated_at FROM sources ORDER BY id")
         .fetch_all(pool)
         .await?;
@@ -145,19 +202,41 @@ pub async fn sources(pool: &PgPool) -> Result<Vec<SourceRow>, ApiError> {
     Ok(rows
         .into_iter()
         .map(|(id, name, kind, config, health, p50, p95, updated_at)| {
-            let (files, bytes) = sums.iter().find(|s| s.0 == id).map(|s| (s.1, s.2)).unwrap_or((0, 0));
-            SourceRow { id, name, kind, config, health, p50, p95, updated_at, files, bytes }
+            let (files, bytes) = sums
+                .iter()
+                .find(|s| s.0 == id)
+                .map(|s| (s.1, s.2))
+                .unwrap_or((0, 0));
+            SourceRow {
+                id,
+                name,
+                kind,
+                config,
+                health,
+                p50,
+                p95,
+                updated_at,
+                files,
+                bytes,
+            }
         })
         .collect())
 }
 
-pub async fn set_source_health(pool: &PgPool, name: &str, health: &str, latency_ms: Option<i32>) -> Result<bool, ApiError> {
-    let r = sqlx::query("UPDATE sources SET health = $2, latency_p50_ms = $3, updated_at = now() WHERE name = $1")
-        .bind(name)
-        .bind(health)
-        .bind(latency_ms)
-        .execute(pool)
-        .await?;
+pub async fn set_source_health(
+    pool: &PgPool,
+    name: &str,
+    health: &str,
+    latency_ms: Option<i32>,
+) -> Result<bool, ApiError> {
+    let r = sqlx::query(
+        "UPDATE sources SET health = $2, latency_p50_ms = $3, updated_at = now() WHERE name = $1",
+    )
+    .bind(name)
+    .bind(health)
+    .bind(latency_ms)
+    .execute(pool)
+    .await?;
     Ok(r.rows_affected() > 0)
 }
 
@@ -175,9 +254,15 @@ pub struct UserRow {
 pub async fn users(pool: &PgPool) -> Result<Vec<UserRow>, ApiError> {
     let users: Vec<(i64, String, Value, DateTime<Utc>)> =
         sqlx::query_as("SELECT id, name, permissions, created_at FROM users WHERE left(name, 2) <> '__' ORDER BY id").fetch_all(pool).await?;
-    let profiles: Vec<(i64, i64, String)> = sqlx::query_as("SELECT id, user_id, name FROM profiles ORDER BY id").fetch_all(pool).await?;
-    let last: Vec<(i64, DateTime<Utc>)> =
-        sqlx::query_as("SELECT user_id, max(started_at) FROM play_history WHERE user_id IS NOT NULL GROUP BY 1").fetch_all(pool).await?;
+    let profiles: Vec<(i64, i64, String)> =
+        sqlx::query_as("SELECT id, user_id, name FROM profiles ORDER BY id")
+            .fetch_all(pool)
+            .await?;
+    let last: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT user_id, max(started_at) FROM play_history WHERE user_id IS NOT NULL GROUP BY 1",
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(users
         .into_iter()
         .map(|(id, name, permissions, created_at)| UserRow {
@@ -186,7 +271,11 @@ pub async fn users(pool: &PgPool) -> Result<Vec<UserRow>, ApiError> {
             permissions,
             created_at,
             last_played: last.iter().find(|l| l.0 == id).map(|l| l.1),
-            profiles: profiles.iter().filter(|p| p.1 == id).map(|p| (p.0, p.2.clone())).collect(),
+            profiles: profiles
+                .iter()
+                .filter(|p| p.1 == id)
+                .map(|p| (p.0, p.2.clone()))
+                .collect(),
         })
         .collect())
 }
@@ -200,28 +289,45 @@ pub async fn name_taken(pool: &PgPool, name: &str, except: Option<i64>) -> Resul
 }
 
 pub async fn admin_count(pool: &PgPool) -> Result<i64, ApiError> {
-    Ok(sqlx::query_scalar("SELECT count(*) FROM users WHERE permissions->>'admin' = 'true'").fetch_one(pool).await?)
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE permissions->>'admin' = 'true'")
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
-pub async fn insert_user(pool: &PgPool, name: &str, hash: &str, permissions: &Value) -> Result<(i64, i64), ApiError> {
+pub async fn insert_user(
+    pool: &PgPool,
+    name: &str,
+    hash: &str,
+    permissions: &Value,
+) -> Result<(i64, i64), ApiError> {
     let mut tx = pool.begin().await?;
-    let id: i64 = sqlx::query_scalar("INSERT INTO users (name, password_hash, permissions) VALUES ($1, $2, $3) RETURNING id")
-        .bind(name)
-        .bind(hash)
-        .bind(permissions)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(unique_as_conflict("that username is taken"))?;
-    let profile: i64 = sqlx::query_scalar("INSERT INTO profiles (user_id, name) VALUES ($1, $2) RETURNING id")
-        .bind(id)
-        .bind(name)
-        .fetch_one(&mut *tx)
-        .await?;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (name, password_hash, permissions) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(name)
+    .bind(hash)
+    .bind(permissions)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(unique_as_conflict("that username is taken"))?;
+    let profile: i64 =
+        sqlx::query_scalar("INSERT INTO profiles (user_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(id)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
     Ok((id, profile))
 }
 
-pub async fn update_user(pool: &PgPool, id: i64, name: Option<&str>, permissions: Option<&Value>) -> Result<bool, ApiError> {
+pub async fn update_user(
+    pool: &PgPool,
+    id: i64,
+    name: Option<&str>,
+    permissions: Option<&Value>,
+) -> Result<bool, ApiError> {
     let r = sqlx::query("UPDATE users SET name = coalesce($2, name), permissions = coalesce($3, permissions) WHERE id = $1")
         .bind(id)
         .bind(name)
@@ -233,12 +339,21 @@ pub async fn update_user(pool: &PgPool, id: i64, name: Option<&str>, permissions
 }
 
 pub async fn set_password(pool: &PgPool, id: i64, hash: &str) -> Result<bool, ApiError> {
-    let r = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1").bind(id).bind(hash).execute(pool).await?;
+    let r = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(pool)
+        .await?;
     Ok(r.rows_affected() > 0)
 }
 
 pub async fn delete_user(pool: &PgPool, id: i64) -> Result<bool, ApiError> {
-    Ok(sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(pool).await?.rows_affected() > 0)
+    Ok(sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
 }
 
 pub async fn insert_profile(pool: &PgPool, user: i64, name: &str) -> Result<i64, ApiError> {
@@ -247,7 +362,9 @@ pub async fn insert_profile(pool: &PgPool, user: i64, name: &str) -> Result<i64,
         .bind(name)
         .fetch_one(pool)
         .await
-        .map_err(unique_as_conflict("that user already has a profile with that name"))
+        .map_err(unique_as_conflict(
+            "that user already has a profile with that name",
+        ))
 }
 
 /// (user id, profile count) of a profile.
@@ -264,12 +381,19 @@ pub async fn rename_profile(pool: &PgPool, id: i64, name: &str) -> Result<bool, 
         .bind(name)
         .execute(pool)
         .await
-        .map_err(unique_as_conflict("that user already has a profile with that name"))?;
+        .map_err(unique_as_conflict(
+            "that user already has a profile with that name",
+        ))?;
     Ok(r.rows_affected() > 0)
 }
 
 pub async fn delete_profile(pool: &PgPool, id: i64) -> Result<bool, ApiError> {
-    Ok(sqlx::query("DELETE FROM profiles WHERE id = $1").bind(id).execute(pool).await?.rows_affected() > 0)
+    Ok(sqlx::query("DELETE FROM profiles WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
 }
 
 // ---- invites ------------------------------------------------------------------------------
@@ -286,7 +410,16 @@ pub struct InviteRow {
 }
 
 pub async fn invites(pool: &PgPool) -> Result<Vec<InviteRow>, ApiError> {
-    type R = (String, Option<String>, Option<Value>, i32, i32, DateTime<Utc>, DateTime<Utc>, Option<String>);
+    type R = (
+        String,
+        Option<String>,
+        Option<Value>,
+        i32,
+        i32,
+        DateTime<Utc>,
+        DateTime<Utc>,
+        Option<String>,
+    );
     let rows: Vec<R> = sqlx::query_as(
         "SELECT i.code, i.note, i.libraries, i.max_uses, i.uses, i.expires_at, i.created_at, u.name
          FROM invites i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.created_at DESC",
@@ -295,16 +428,20 @@ pub async fn invites(pool: &PgPool) -> Result<Vec<InviteRow>, ApiError> {
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(code, note, libraries, max_uses, uses, expires_at, created_at, created_by)| InviteRow {
-            code,
-            note,
-            libraries: libraries.filter(|v| !v.is_null()),
-            max_uses,
-            uses,
-            expires_at,
-            created_at,
-            created_by,
-        })
+        .map(
+            |(code, note, libraries, max_uses, uses, expires_at, created_at, created_by)| {
+                InviteRow {
+                    code,
+                    note,
+                    libraries: libraries.filter(|v| !v.is_null()),
+                    max_uses,
+                    uses,
+                    expires_at,
+                    created_at,
+                    created_by,
+                }
+            },
+        )
         .collect())
 }
 
@@ -330,11 +467,19 @@ pub async fn insert_invite(
 }
 
 pub async fn delete_invite(pool: &PgPool, code: &str) -> Result<bool, ApiError> {
-    Ok(sqlx::query("DELETE FROM invites WHERE code = $1").bind(code).execute(pool).await?.rows_affected() > 0)
+    Ok(sqlx::query("DELETE FROM invites WHERE code = $1")
+        .bind(code)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
 }
 
 /// An invite that can still be used: (libraries, expires_at).
-pub async fn usable_invite(pool: &PgPool, code: &str) -> Result<Option<(Option<Value>, DateTime<Utc>)>, ApiError> {
+pub async fn usable_invite(
+    pool: &PgPool,
+    code: &str,
+) -> Result<Option<(Option<Value>, DateTime<Utc>)>, ApiError> {
     let row: Option<(Option<Value>, DateTime<Utc>)> =
         sqlx::query_as("SELECT libraries, expires_at FROM invites WHERE code = $1 AND expires_at > now() AND uses < max_uses")
             .bind(code)
@@ -344,28 +489,41 @@ pub async fn usable_invite(pool: &PgPool, code: &str) -> Result<Option<(Option<V
 }
 
 /// Create the user and profile and count the use, atomically. `None` when the invite ran out meanwhile.
-pub async fn redeem_invite(pool: &PgPool, code: &str, name: &str, hash: &str) -> Result<Option<(i64, i64)>, ApiError> {
+pub async fn redeem_invite(
+    pool: &PgPool,
+    code: &str,
+    name: &str,
+    hash: &str,
+) -> Result<Option<(i64, i64)>, ApiError> {
     let mut tx = pool.begin().await?;
     let row: Option<(Option<Value>,)> =
         sqlx::query_as("SELECT libraries FROM invites WHERE code = $1 AND expires_at > now() AND uses < max_uses FOR UPDATE")
             .bind(code)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((libraries,)) = row else { return Ok(None) };
+    let Some((libraries,)) = row else {
+        return Ok(None);
+    };
     let permissions = json!({ "admin": false, "libraries": libraries.filter(|v| !v.is_null()) });
-    let id: i64 = sqlx::query_scalar("INSERT INTO users (name, password_hash, permissions) VALUES ($1, $2, $3) RETURNING id")
-        .bind(name)
-        .bind(hash)
-        .bind(&permissions)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(unique_as_conflict("that username is taken"))?;
-    let profile: i64 = sqlx::query_scalar("INSERT INTO profiles (user_id, name) VALUES ($1, $2) RETURNING id")
-        .bind(id)
-        .bind(name)
-        .fetch_one(&mut *tx)
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (name, password_hash, permissions) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(name)
+    .bind(hash)
+    .bind(&permissions)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(unique_as_conflict("that username is taken"))?;
+    let profile: i64 =
+        sqlx::query_scalar("INSERT INTO profiles (user_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(id)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1")
+        .bind(code)
+        .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1").bind(code).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some((id, profile)))
 }
@@ -373,7 +531,9 @@ pub async fn redeem_invite(pool: &PgPool, code: &str, name: &str, hash: &str) ->
 // ---- settings -----------------------------------------------------------------------------
 
 pub async fn settings(pool: &PgPool) -> Result<Vec<(String, Value)>, ApiError> {
-    Ok(sqlx::query_as("SELECT key, value FROM settings").fetch_all(pool).await?)
+    Ok(sqlx::query_as("SELECT key, value FROM settings")
+        .fetch_all(pool)
+        .await?)
 }
 
 pub async fn set_setting(pool: &PgPool, key: &str, value: &Value) -> Result<(), ApiError> {
@@ -402,9 +562,16 @@ pub struct PlayStart<'a> {
 }
 
 /// Records a play and returns (history id, user name, profile name).
-pub async fn history_start(pool: &PgPool, p: &PlayStart<'_>) -> Result<(i64, String, String), ApiError> {
-    let names: Option<(String, String)> =
-        sqlx::query_as("SELECT u.name, p.name FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = $1").bind(p.profile).fetch_optional(pool).await?;
+pub async fn history_start(
+    pool: &PgPool,
+    p: &PlayStart<'_>,
+) -> Result<(i64, String, String), ApiError> {
+    let names: Option<(String, String)> = sqlx::query_as(
+        "SELECT u.name, p.name FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = $1",
+    )
+    .bind(p.profile)
+    .fetch_optional(pool)
+    .await?;
     let (user_name, profile_name) = names.unwrap_or_default();
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO play_history (session_id, user_id, profile_id, title_id, user_name, profile_name, title_name, group_name, kind,
@@ -430,12 +597,20 @@ pub async fn history_start(pool: &PgPool, p: &PlayStart<'_>) -> Result<(i64, Str
 }
 
 pub async fn history_progress(pool: &PgPool, id: i64, position_ms: i64) -> Result<(), ApiError> {
-    sqlx::query("UPDATE play_history SET ended_at = now(), position_ms = $2 WHERE id = $1").bind(id).bind(position_ms.max(0)).execute(pool).await?;
+    sqlx::query("UPDATE play_history SET ended_at = now(), position_ms = $2 WHERE id = $1")
+        .bind(id)
+        .bind(position_ms.max(0))
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
 pub async fn history_method(pool: &PgPool, id: i64, method: &str) -> Result<(), ApiError> {
-    sqlx::query("UPDATE play_history SET method = $2 WHERE id = $1").bind(id).bind(method).execute(pool).await?;
+    sqlx::query("UPDATE play_history SET method = $2 WHERE id = $1")
+        .bind(id)
+        .bind(method)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -455,9 +630,34 @@ pub struct HistoryRow {
     pub method: String,
 }
 
-pub async fn history(pool: &PgPool, q: &str, user: Option<&str>, limit: i64, offset: i64) -> Result<Vec<HistoryRow>, ApiError> {
-    type R = (i64, String, String, String, String, String, DateTime<Utc>, Option<DateTime<Utc>>, i64, Option<i64>, String, Option<String>, String);
-    let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+pub async fn history(
+    pool: &PgPool,
+    q: &str,
+    user: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HistoryRow>, ApiError> {
+    type R = (
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        DateTime<Utc>,
+        Option<DateTime<Utc>>,
+        i64,
+        Option<i64>,
+        String,
+        Option<String>,
+        String,
+    );
+    let like = format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
     let rows: Vec<R> = sqlx::query_as(
         "SELECT id, user_name, profile_name, title_name, group_name, kind, started_at, ended_at, position_ms, duration_ms, client, ip, method
          FROM play_history
@@ -474,21 +674,37 @@ pub async fn history(pool: &PgPool, q: &str, user: Option<&str>, limit: i64, off
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, user, profile, title, group, kind, started_at, ended_at, position_ms, duration_ms, client, ip, method)| HistoryRow {
-            id,
-            user,
-            profile,
-            title,
-            group,
-            kind,
-            started_at,
-            ended_at,
-            position_ms,
-            duration_ms,
-            client,
-            ip,
-            method,
-        })
+        .map(
+            |(
+                id,
+                user,
+                profile,
+                title,
+                group,
+                kind,
+                started_at,
+                ended_at,
+                position_ms,
+                duration_ms,
+                client,
+                ip,
+                method,
+            )| HistoryRow {
+                id,
+                user,
+                profile,
+                title,
+                group,
+                kind,
+                started_at,
+                ended_at,
+                position_ms,
+                duration_ms,
+                client,
+                ip,
+                method,
+            },
+        )
         .collect())
 }
 
@@ -533,16 +749,36 @@ pub async fn stats(pool: &PgPool, days: i32) -> Result<Stats, ApiError> {
     .bind(days)
     .fetch_all(pool)
     .await?;
-    let by_method: Vec<(String, i64)> =
-        sqlx::query_as(&format!("SELECT method, count(*) FROM play_history WHERE {w} GROUP BY 1 ORDER BY 2 DESC")).bind(days).fetch_all(pool).await?;
+    let by_method: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "SELECT method, count(*) FROM play_history WHERE {w} GROUP BY 1 ORDER BY 2 DESC"
+    ))
+    .bind(days)
+    .fetch_all(pool)
+    .await?;
     let plays = per_day.iter().map(|d| d.1).sum();
     let minutes = per_day.iter().map(|d| d.2).sum();
     let users = per_user.len() as i64;
-    Ok(Stats { per_day, top_titles, per_user, by_client, by_method, plays, minutes, users })
+    Ok(Stats {
+        per_day,
+        top_titles,
+        per_user,
+        by_client,
+        by_method,
+        plays,
+        minutes,
+        users,
+    })
 }
 
 pub async fn recent_additions(pool: &PgPool, limit: i64) -> Result<Vec<Value>, ApiError> {
-    type AdditionRow = (i64, String, String, Option<i32>, Option<String>, DateTime<Utc>);
+    type AdditionRow = (
+        i64,
+        String,
+        String,
+        Option<i32>,
+        Option<String>,
+        DateTime<Utc>,
+    );
     let rows: Vec<AdditionRow> = sqlx::query_as(
         "SELECT t.id, t.kind, t.name, t.year, l.name, t.added_at FROM titles t LEFT JOIN libraries l ON l.id = t.library_id
          WHERE t.kind IN ('movie', 'show') ORDER BY t.added_at DESC, t.id DESC LIMIT $1",
@@ -557,11 +793,17 @@ pub async fn recent_additions(pool: &PgPool, limit: i64) -> Result<Vec<Value>, A
 }
 
 pub async fn cache_totals(pool: &PgPool) -> Result<(i64, i64), ApiError> {
-    Ok(sqlx::query_as("SELECT count(*), coalesce(sum(bytes), 0)::bigint FROM index_entries").fetch_one(pool).await?)
+    Ok(
+        sqlx::query_as("SELECT count(*), coalesce(sum(bytes), 0)::bigint FROM index_entries")
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 pub async fn db_version(pool: &PgPool) -> Result<String, ApiError> {
-    Ok(sqlx::query_scalar("SELECT version()").fetch_one(pool).await?)
+    Ok(sqlx::query_scalar("SELECT version()")
+        .fetch_one(pool)
+        .await?)
 }
 
 // ---- library access (client API) ------------------------------------------------------------
@@ -579,7 +821,11 @@ pub async fn title_library(pool: &PgPool, title: i64) -> Result<Option<Option<i6
 }
 
 /// The ids that belong to one of `libraries`, in the order given.
-pub async fn ids_in_libraries(pool: &PgPool, ids: &[i64], libraries: &[i64]) -> Result<Vec<i64>, ApiError> {
+pub async fn ids_in_libraries(
+    pool: &PgPool,
+    ids: &[i64],
+    libraries: &[i64],
+) -> Result<Vec<i64>, ApiError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }

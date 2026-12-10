@@ -2,7 +2,8 @@
 
 /// Video container extensions (lower case).
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "webm", "mov", "wmv", "flv", "mpg", "mpeg", "ogv", "vob", "divx",
+    "mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "webm", "mov", "wmv", "flv", "mpg", "mpeg",
+    "ogv", "vob", "divx",
 ];
 
 fn extension(name: &str) -> Option<String> {
@@ -19,7 +20,10 @@ pub fn is_video_name(name: &str) -> bool {
 
 /// Dot files and the junk folders NAS boxes and operating systems leave around.
 pub fn is_hidden_name(name: &str) -> bool {
-    name.starts_with('.') || name.starts_with('@') || name.starts_with('#') || name == "$RECYCLE.BIN"
+    name.starts_with('.')
+        || name.starts_with('@')
+        || name.starts_with('#')
+        || name == "$RECYCLE.BIN"
 }
 
 /// "Sample" and "Samples" folders.
@@ -30,7 +34,8 @@ pub fn is_sample_dir(name: &str) -> bool {
 /// `sample.mkv`, `Movie-sample.mkv`, `Movie.SAMPLE.mkv`: "sample" as a whole word in the name.
 pub fn is_sample_file(name: &str) -> bool {
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
-    stem.split(|c: char| !c.is_alphanumeric()).any(|t| t.eq_ignore_ascii_case("sample"))
+    stem.split(|c: char| !c.is_alphanumeric())
+        .any(|t| t.eq_ignore_ascii_case("sample"))
 }
 
 /// A directory the walkers do not descend into.
@@ -60,16 +65,24 @@ pub fn skip_path(path: &str) -> bool {
 
 /// Normalise a path to the form events use: `/` separators, no leading or trailing slash.
 pub fn clean_path(p: &str) -> String {
-    p.replace('\\', "/").split('/').filter(|s| !s.is_empty() && *s != ".").collect::<Vec<_>>().join("/")
+    p.replace('\\', "/")
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// A file the walkers report when libraries of any kind may exist: video, audio, photos or books.
 /// The ingester then keeps only what the file's library takes (see `rules::LibraryRules`).
 pub fn skip_file_any(name: &str) -> bool {
-    is_hidden_name(name) || !(is_video_name(name) || tachyon_media::kinds::is_any_media(name)) || is_sample_file(name) && is_video_name(name)
+    is_hidden_name(name)
+        || !(is_video_name(name) || tachyon_media::kinds::is_any_media(name))
+        || is_sample_file(name) && is_video_name(name)
 }
 
 /// Whether a path is hidden (a dot or junk folder somewhere in it, or a hidden file name).
 pub fn is_hidden_path(path: &str) -> bool {
-    path.split('/').filter(|s| !s.is_empty()).any(is_hidden_name)
+    path.split('/')
+        .filter(|s| !s.is_empty())
+        .any(is_hidden_name)
 }

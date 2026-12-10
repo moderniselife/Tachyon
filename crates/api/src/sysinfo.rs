@@ -48,7 +48,16 @@ pub fn parse_cpu_line(stat: &str) -> Option<(u64, u64)> {
 /// (total, used) bytes from `/proc/meminfo`; used = total - available.
 pub fn parse_meminfo(s: &str) -> Option<(u64, u64)> {
     let get = |key: &str| -> Option<u64> {
-        s.lines().find_map(|l| l.strip_prefix(key)?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()).map(|kb| kb * 1024)
+        s.lines()
+            .find_map(|l| {
+                l.strip_prefix(key)?
+                    .trim()
+                    .strip_suffix("kB")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+            .map(|kb| kb * 1024)
     };
     let total = get("MemTotal:")?;
     let avail = get("MemAvailable:").or_else(|| get("MemFree:"))?;
@@ -56,7 +65,17 @@ pub fn parse_meminfo(s: &str) -> Option<(u64, u64)> {
 }
 
 fn parse_rss(status: &str) -> Option<u64> {
-    status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()).map(|kb| kb * 1024)
+    status
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("VmRSS:")?
+                .trim()
+                .strip_suffix("kB")?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .map(|kb| kb * 1024)
 }
 
 static LAST_CPU: Mutex<Option<(Instant, (u64, u64))>> = Mutex::new(None);
@@ -66,7 +85,9 @@ fn cpu_percent() -> Option<f64> {
     let now = read()?;
     let prev = {
         let mut last = LAST_CPU.lock().ok()?;
-        let prev = last.take().filter(|(t, _)| t.elapsed() < Duration::from_secs(120));
+        let prev = last
+            .take()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(120));
         *last = Some((Instant::now(), now));
         prev.map(|(_, c)| c)
     };
@@ -104,23 +125,37 @@ pub fn disk(path: &Path) -> Option<Disk> {
         return None;
     }
     let frag = s.f_frsize as u64;
-    Some(Disk { path: path.display().to_string(), total: s.f_blocks as u64 * frag, free: s.f_bavail as u64 * frag })
+    Some(Disk {
+        path: path.display().to_string(),
+        total: s.f_blocks as u64 * frag,
+        free: s.f_bavail as u64 * frag,
+    })
 }
 
 /// Blocking; call from `spawn_blocking` (the first CPU reading sleeps ~120 ms).
 pub fn read(cache_dir: Option<&Path>) -> System {
     let load = std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| {
-        let v: Vec<f64> = s.split_whitespace().take(3).filter_map(|x| x.parse().ok()).collect();
+        let v: Vec<f64> = s
+            .split_whitespace()
+            .take(3)
+            .filter_map(|x| x.parse().ok())
+            .collect();
         (v.len() == 3).then(|| [v[0], v[1], v[2]])
     });
-    let mem = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| parse_meminfo(&s));
+    let mem = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_meminfo(&s));
     System {
-        cpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        cpus: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
         cpu_percent: cpu_percent(),
         load,
         mem_total: mem.map(|m| m.0),
         mem_used: mem.map(|m| m.1),
-        process_rss: std::fs::read_to_string("/proc/self/status").ok().and_then(|s| parse_rss(&s)),
+        process_rss: std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| parse_rss(&s)),
         disk: cache_dir.and_then(disk),
     }
 }
@@ -131,10 +166,14 @@ mod tests {
 
     #[test]
     fn parses_proc_files() {
-        let (busy, total) = parse_cpu_line("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n").unwrap();
+        let (busy, total) =
+            parse_cpu_line("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n").unwrap();
         assert_eq!((busy, total), (150, 1000));
         assert_eq!(parse_cpu_line("intr 1 2 3"), None);
-        let m = parse_meminfo("MemTotal:       16000 kB\nMemFree:  1000 kB\nMemAvailable:    4000 kB\n").unwrap();
+        let m = parse_meminfo(
+            "MemTotal:       16000 kB\nMemFree:  1000 kB\nMemAvailable:    4000 kB\n",
+        )
+        .unwrap();
         assert_eq!(m, (16_000 * 1024, 12_000 * 1024));
         assert_eq!(parse_rss("Name: x\nVmRSS:\t  2048 kB\n"), Some(2048 * 1024));
         assert_eq!(pct((10, 100), (60, 200)), Some(50.0));

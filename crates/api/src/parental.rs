@@ -15,7 +15,13 @@ use crate::error::ApiError;
 use crate::{ApiState, Authed};
 
 pub async fn has_pin(pool: &PgPool, profile: i64) -> Result<bool, ApiError> {
-    Ok(sqlx::query_scalar("SELECT pin_hash IS NOT NULL FROM profiles WHERE id = $1").bind(profile).fetch_optional(pool).await?.unwrap_or(false))
+    Ok(
+        sqlx::query_scalar("SELECT pin_hash IS NOT NULL FROM profiles WHERE id = $1")
+            .bind(profile)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
 }
 
 pub(crate) fn router() -> Router<ApiState> {
@@ -39,19 +45,38 @@ fn valid_pin(pin: &str) -> bool {
 
 /// Switch to another profile of the account, with its PIN when it has one; returns a token
 /// bound to that profile.
-async fn switch_profile(State(st): State<ApiState>, a: Authed, Json(b): Json<SwitchBody>) -> Result<Json<LoginResponse>, ApiError> {
-    let id: i64 = b.profile_id.parse().map_err(|_| ApiError::not_found("no such profile"))?;
-    let row: Option<(i64, Option<String>)> = sqlx::query_as("SELECT user_id, pin_hash FROM profiles WHERE id = $1").bind(id).fetch_optional(st.catalog.pool()).await?;
-    let Some((user, hash)) = row.filter(|r| r.0 == a.user) else { return Err(ApiError::not_found("no such profile")) };
+async fn switch_profile(
+    State(st): State<ApiState>,
+    a: Authed,
+    Json(b): Json<SwitchBody>,
+) -> Result<Json<LoginResponse>, ApiError> {
+    let id: i64 = b
+        .profile_id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such profile"))?;
+    let row: Option<(i64, Option<String>)> =
+        sqlx::query_as("SELECT user_id, pin_hash FROM profiles WHERE id = $1")
+            .bind(id)
+            .fetch_optional(st.catalog.pool())
+            .await?;
+    let Some((user, hash)) = row.filter(|r| r.0 == a.user) else {
+        return Err(ApiError::not_found("no such profile"));
+    };
     if let Some(hash) = hash {
         // Wrong PINs lock the profile out (per account, from any address: parallel or
         // distributed guessing gains nothing), on top of a one-second cost per miss.
         let (key, who) = (format!("account:{user}"), format!("profile:{id}"));
         let now = std::time::Instant::now();
         if let Err(wait) = st.login_limiter.check(&key, &who, now) {
-            return Err(ApiError::too_many_requests(&format!("too many wrong PINs; try again in {wait} seconds"), wait));
+            return Err(ApiError::too_many_requests(
+                &format!("too many wrong PINs; try again in {wait} seconds"),
+                wait,
+            ));
         }
-        let ok = b.pin.as_deref().is_some_and(|p| auth::verify_password(p, &hash));
+        let ok = b
+            .pin
+            .as_deref()
+            .is_some_and(|p| auth::verify_password(p, &hash));
         if !ok {
             st.login_limiter.failure(&key, &who, now);
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -61,7 +86,11 @@ async fn switch_profile(State(st): State<ApiState>, a: Authed, Json(b): Json<Swi
     }
     let (user_dto, profiles) = st.q().user_with_profiles(user).await?;
     let token = crate::accounts::switch_token(&st, &a, id);
-    Ok(Json(LoginResponse { token, user: user_dto, profiles }))
+    Ok(Json(LoginResponse {
+        token,
+        user: user_dto,
+        profiles,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -73,25 +102,52 @@ struct PinBody {
 }
 
 /// Set or clear a profile's PIN. Changing an existing PIN needs it (or an admin).
-async fn set_pin(State(st): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<PinBody>) -> Result<axum::http::StatusCode, ApiError> {
-    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such profile"))?;
+async fn set_pin(
+    State(st): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<PinBody>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such profile"))?;
     let pool = st.catalog.pool();
-    let row: Option<(i64, Option<String>)> = sqlx::query_as("SELECT user_id, pin_hash FROM profiles WHERE id = $1").bind(id).fetch_optional(pool).await?;
-    let Some((user, hash)) = row.filter(|r| r.0 == a.user) else { return Err(ApiError::not_found("no such profile")) };
+    let row: Option<(i64, Option<String>)> =
+        sqlx::query_as("SELECT user_id, pin_hash FROM profiles WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    let Some((user, hash)) = row.filter(|r| r.0 == a.user) else {
+        return Err(ApiError::not_found("no such profile"));
+    };
     let _ = user;
-    let perms = crate::admin_queries::permissions_of(pool, a.user).await?.unwrap_or_default();
+    let perms = crate::admin_queries::permissions_of(pool, a.user)
+        .await?
+        .unwrap_or_default();
     if let Some(hash) = hash {
-        let unrestricted_admin = crate::admin::is_admin(&perms) && limit_for(pool, &perms, a.profile.0).await?.is_none();
-        if !unrestricted_admin && !b.current_pin.as_deref().is_some_and(|p| auth::verify_password(p, &hash)) {
+        let unrestricted_admin =
+            crate::admin::is_admin(&perms) && limit_for(pool, &perms, a.profile.0).await?.is_none();
+        if !unrestricted_admin
+            && !b
+                .current_pin
+                .as_deref()
+                .is_some_and(|p| auth::verify_password(p, &hash))
+        {
             return Err(ApiError::forbidden("the current PIN is needed"));
         }
     }
     let new_hash = match b.pin.as_deref() {
         None | Some("") => None,
-        Some(p) if valid_pin(p) => Some(auth::hash_password(p).map_err(|e| ApiError::internal(&e.to_string()))?),
+        Some(p) if valid_pin(p) => {
+            Some(auth::hash_password(p).map_err(|e| ApiError::internal(&e.to_string()))?)
+        }
         Some(_) => return Err(ApiError::bad_request("a PIN is 4 to 8 digits")),
     };
-    sqlx::query("UPDATE profiles SET pin_hash = $2 WHERE id = $1").bind(id).bind(new_hash).execute(pool).await?;
+    sqlx::query("UPDATE profiles SET pin_hash = $2 WHERE id = $1")
+        .bind(id)
+        .bind(new_hash)
+        .execute(pool)
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -103,21 +159,44 @@ struct RatingBody {
 
 /// Set a profile's rating limit: admins for any profile; account holders for their own
 /// profiles, but only from a profile that has no limit itself (a child can't lift theirs).
-async fn set_rating(State(st): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<RatingBody>) -> Result<axum::http::StatusCode, ApiError> {
-    let id: i64 = id.parse().map_err(|_| ApiError::not_found("no such profile"))?;
+async fn set_rating(
+    State(st): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<RatingBody>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such profile"))?;
     let pool = st.catalog.pool();
-    let perms = crate::admin_queries::permissions_of(pool, a.user).await?.unwrap_or_default();
-    let owner: Option<i64> = sqlx::query_scalar("SELECT user_id FROM profiles WHERE id = $1").bind(id).fetch_optional(pool).await?;
-    let Some(owner) = owner else { return Err(ApiError::not_found("no such profile")) };
+    let perms = crate::admin_queries::permissions_of(pool, a.user)
+        .await?
+        .unwrap_or_default();
+    let owner: Option<i64> = sqlx::query_scalar("SELECT user_id FROM profiles WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(owner) = owner else {
+        return Err(ApiError::not_found("no such profile"));
+    };
     // Whoever is using a limited profile is treated as the child, even on an admin account.
     if limit_for(pool, &perms, a.profile.0).await?.is_some() {
-        return Err(ApiError::forbidden("only an unrestricted profile can change rating limits"));
+        return Err(ApiError::forbidden(
+            "only an unrestricted profile can change rating limits",
+        ));
     }
     if !crate::admin::is_admin(&perms) && owner != a.user {
         return Err(ApiError::not_found("no such profile"));
     }
-    let rating = b.max_rating.map(|r| r.trim().to_owned()).filter(|r| !r.is_empty());
-    sqlx::query("UPDATE profiles SET max_rating = $2 WHERE id = $1").bind(id).bind(rating).execute(pool).await?;
+    let rating = b
+        .max_rating
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty());
+    sqlx::query("UPDATE profiles SET max_rating = $2 WHERE id = $1")
+        .bind(id)
+        .bind(rating)
+        .execute(pool)
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -151,9 +230,20 @@ pub fn rating_age(rating: &str) -> Option<i32> {
 }
 
 /// The caller's limit as an age, or None for no limit.
-pub async fn limit_for(pool: &PgPool, perms: &serde_json::Value, profile: i64) -> Result<Option<i32>, ApiError> {
-    let user = perms.get("maxRating").and_then(|v| v.as_str()).and_then(rating_age);
-    let prof: Option<String> = sqlx::query_scalar("SELECT max_rating FROM profiles WHERE id = $1").bind(profile).fetch_optional(pool).await?.flatten();
+pub async fn limit_for(
+    pool: &PgPool,
+    perms: &serde_json::Value,
+    profile: i64,
+) -> Result<Option<i32>, ApiError> {
+    let user = perms
+        .get("maxRating")
+        .and_then(|v| v.as_str())
+        .and_then(rating_age);
+    let prof: Option<String> = sqlx::query_scalar("SELECT max_rating FROM profiles WHERE id = $1")
+        .bind(profile)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
     let prof = prof.as_deref().and_then(rating_age);
     Ok(match (user, prof) {
         (Some(a), Some(b)) => Some(a.min(b)),

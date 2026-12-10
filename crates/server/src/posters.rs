@@ -29,9 +29,27 @@ pub struct Settings {
 }
 
 /// (title id, title, year, kind, source, path, duration ms, overview, tagline)
-type Candidate = (i64, String, Option<i32>, String, String, String, i64, Option<String>, Option<String>);
+type Candidate = (
+    i64,
+    String,
+    Option<i32>,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+);
 
-pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Settings, tasks: Arc<Tasks>, ai: Option<Arc<tachyon_ai::service::AiService>>) {
+pub fn spawn(
+    app: Arc<App>,
+    catalog: Catalog,
+    art: ArtStore,
+    port: u16,
+    s: Settings,
+    tasks: Arc<Tasks>,
+    ai: Option<Arc<tachyon_ai::service::AiService>>,
+) {
     tasks.register(
         "posters",
         "Generated posters",
@@ -43,7 +61,11 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Setti
     if s.per_hour == 0 {
         return;
     }
-    let backend = LoopbackBackend { app: app.clone(), port, tokens: None };
+    let backend = LoopbackBackend {
+        app: app.clone(),
+        port,
+        tokens: None,
+    };
     tokio::spawn(async move {
         if !tachyon_analysis::ffmpeg::available(&s.ffmpeg).await {
             tracing::warn!("cannot run {}: generated posters are off", s.ffmpeg);
@@ -76,17 +98,24 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, port: u16, s: Setti
                 Ok(style) => tracing::info!(title = %name, style, "generated a poster"),
                 Err(e) => tracing::debug!(title = %name, "no poster: {e}"),
             }
-            tasks.finish("posters", match r {
-                Ok(style) => format!("{name}: {style}"),
-                Err(e) => format!("{name}: {e}"),
-            });
+            tasks.finish(
+                "posters",
+                match r {
+                    Ok(style) => format!("{name}: {style}"),
+                    Err(e) => format!("{name}: {e}"),
+                },
+            );
             tokio::time::sleep(pause).await;
         }
     });
 }
 
 fn busy(app: &App) -> bool {
-    app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+    app.open
+        .lock()
+        .unwrap()
+        .values()
+        .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
 }
 
 /// The next title without a poster: films and shows (a show by its first episode), whose file
@@ -124,7 +153,14 @@ async fn next(catalog: &Catalog, redo: bool) -> Result<Option<Candidate>, sqlx::
     .await
 }
 
-async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, ffmpeg: &str, c: Candidate, ai: Option<&tachyon_ai::service::AiService>) -> anyhow::Result<&'static str> {
+async fn make_one(
+    catalog: &Catalog,
+    art: &ArtStore,
+    backend: &LoopbackBackend,
+    ffmpeg: &str,
+    c: Candidate,
+    ai: Option<&tachyon_ai::service::AiService>,
+) -> anyhow::Result<&'static str> {
     let (id, name, year, kind, source, path, duration_ms, overview, tagline) = c;
     // Tried, whatever happens, so a file that can't be read isn't picked again straight away.
     sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('posterTriedAt', now()) WHERE id = $1").bind(id).execute(catalog.pool()).await?;
@@ -133,7 +169,9 @@ async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, 
     if frames.len() < 3 {
         anyhow::bail!("only {} frames could be read", frames.len());
     }
-    let tagline = tagline.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && t.chars().count() <= 70);
+    let tagline = tagline
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty() && t.chars().count() <= 70);
     let show = kind == "show";
     // With a model that can see switched on for posters: let it art-direct (best frames, what to
     // leave out, layout, title colour, a tagline). Without one, or if it fails, the poster is
@@ -146,14 +184,30 @@ async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, 
             let frames = frames.clone();
             tokio::task::spawn_blocking(move || {
                 let mut jpeg = Vec::new();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&tachyon_poster::contact_sheet(&frames)).map(|_| jpeg)
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+                    .encode_image(&tachyon_poster::contact_sheet(&frames))
+                    .map(|_| jpeg)
             })
             .await??
         };
-        let brief = tachyon_ai::posters::PosterBrief { title: &name, year, show, overview: overview.as_deref(), tagline: tagline.as_deref() };
+        let brief = tachyon_ai::posters::PosterBrief {
+            title: &name,
+            year,
+            show,
+            overview: overview.as_deref(),
+            tagline: tagline.as_deref(),
+        };
         match ai.direct_poster(sheet, frames.len(), &brief).await {
             Ok(d) => {
-                dir = tachyon_poster::Direction { order: d.order, reject: d.reject, style: d.style.as_deref().and_then(tachyon_poster::Style::from_name), title_colour: d.title_colour };
+                dir = tachyon_poster::Direction {
+                    order: d.order,
+                    reject: d.reject,
+                    style: d
+                        .style
+                        .as_deref()
+                        .and_then(tachyon_poster::Style::from_name),
+                    title_colour: d.title_colour,
+                };
                 ai_tagline = d.tagline;
                 directed = true;
             }
@@ -163,7 +217,11 @@ async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, 
     let info = tachyon_poster::Info {
         title: name,
         year,
-        kind: if show { tachyon_poster::Kind::Show } else { tachyon_poster::Kind::Movie },
+        kind: if show {
+            tachyon_poster::Kind::Show
+        } else {
+            tachyon_poster::Kind::Movie
+        },
         label: None,
         tagline: tagline.or(ai_tagline),
     };
@@ -171,13 +229,18 @@ async fn make_one(catalog: &Catalog, art: &ArtStore, backend: &LoopbackBackend, 
         if dir.style.is_none() {
             let trimmed: Vec<RgbImage> = frames.iter().map(tachyon_poster::trim_bars).collect();
             let ranked = tachyon_poster::rank(&trimmed);
-            dir.style = Some(tachyon_poster::choose_style(&ranked, tachyon_poster::seed_of(&info.title, info.year)));
+            dir.style = Some(tachyon_poster::choose_style(
+                &ranked,
+                tachyon_poster::seed_of(&info.title, info.year),
+            ));
         }
         let style = dir.style.expect("set above");
         tachyon_poster::make_directed(&frames, &info, &dir).map(|img| (img, style))
     })
     .await?;
-    let Some((img, style)) = made else { anyhow::bail!("no usable frame") };
+    let Some((img, style)) = made else {
+        anyhow::bail!("no usable frame")
+    };
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode_image(&img)?;
     let key = art.put(&jpeg).await?;
@@ -201,7 +264,23 @@ async fn grab_frames(ffmpeg: &str, url: &str, duration_ms: u64) -> Vec<RgbImage>
     for i in 0..FRAMES {
         let at = duration_ms as f64 / 1000.0 * (0.08 + 0.8 * i as f64 / (FRAMES - 1) as f64);
         let args: Vec<String> = [
-            "-v", "error", "-ss", &format!("{at:.2}"), "-i", url, "-frames:v", "1", "-vf", "scale=960:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-",
+            "-v",
+            "error",
+            "-ss",
+            &format!("{at:.2}"),
+            "-i",
+            url,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=960:-2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-q:v",
+            "3",
+            "-",
         ]
         .iter()
         .map(|s| s.to_string())

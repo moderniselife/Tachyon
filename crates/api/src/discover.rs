@@ -30,7 +30,7 @@ use sqlx::PgPool;
 use tachyon_catalog::ProfileId;
 
 use crate::dto::TitleCard;
-use crate::queries::{Q, PLAYABLE};
+use crate::queries::{PLAYABLE, Q};
 use crate::{parse_id, ApiError, ApiState, Authed};
 
 /// The genre buckets people pick from, and the TMDB/TVDB genre names each covers.
@@ -39,7 +39,17 @@ pub const GENRES: &[(&str, &str, &[&str])] = &[
     ("drama", "Drama", &["Drama"]),
     ("crime", "Crime", &["Crime"]),
     ("scifi", "Sci-fi", &["Science Fiction", "Sci-Fi & Fantasy"]),
-    ("action", "Action", &["Action", "Action & Adventure", "Adventure", "Action/Adventure", "Martial Arts"]),
+    (
+        "action",
+        "Action",
+        &[
+            "Action",
+            "Action & Adventure",
+            "Adventure",
+            "Action/Adventure",
+            "Martial Arts",
+        ],
+    ),
     ("thriller", "Thriller", &["Thriller", "Suspense"]),
     ("animation", "Animation", &["Animation", "Anime"]),
     ("mystery", "Mystery", &["Mystery"]),
@@ -47,9 +57,17 @@ pub const GENRES: &[(&str, &str, &[&str])] = &[
     ("fantasy", "Fantasy", &["Fantasy", "Sci-Fi & Fantasy"]),
     ("romance", "Romance", &["Romance"]),
     ("family", "Family", &["Family", "Kids", "Children"]),
-    ("history", "History", &["History", "War", "War & Politics", "Biography"]),
+    (
+        "history",
+        "History",
+        &["History", "War", "War & Politics", "Biography"],
+    ),
     ("documentary", "Documentary", &["Documentary"]),
-    ("reality", "Reality", &["Reality", "Game Show", "Home and Garden", "Food", "Travel"]),
+    (
+        "reality",
+        "Reality",
+        &["Reality", "Game Show", "Home and Garden", "Food", "Travel"],
+    ),
     ("music", "Music", &["Music", "Musical"]),
 ];
 
@@ -61,7 +79,10 @@ fn genre_index(id: &str) -> Option<usize> {
 pub fn genre_bits(names: &[String]) -> u32 {
     let mut bits = 0u32;
     for (i, (_, _, covers)) in GENRES.iter().enumerate() {
-        if names.iter().any(|n| covers.iter().any(|c| c.eq_ignore_ascii_case(n))) {
+        if names
+            .iter()
+            .any(|n| covers.iter().any(|c| c.eq_ignore_ascii_case(n)))
+        {
             bits |= 1 << i;
         }
     }
@@ -119,7 +140,11 @@ impl Universe {
             it.refs = r;
         }
         let by_id = items.iter().enumerate().map(|(i, it)| (it.id, i)).collect();
-        Universe { items, by_id, by_tmdb }
+        Universe {
+            items,
+            by_id,
+            by_tmdb,
+        }
     }
 
     pub fn get(&self, id: i64) -> Option<&Item> {
@@ -128,7 +153,9 @@ impl Universe {
 
     fn related_of<'a>(&'a self, it: &'a Item) -> impl Iterator<Item = usize> + 'a {
         let show = it.show;
-        it.related.iter().filter_map(move |t| self.by_tmdb.get(&(show, *t)).copied())
+        it.related
+            .iter()
+            .filter_map(move |t| self.by_tmdb.get(&(show, *t)).copied())
     }
 }
 
@@ -142,14 +169,21 @@ const UNIVERSE_TTL: Duration = Duration::from_secs(600);
 /// Every playable movie and show with a poster, rebuilt every ten minutes (per database, so tests
 /// with their own databases don't share one).
 pub async fn universe(pool: &PgPool) -> Result<Arc<Universe>, ApiError> {
-    let key = pool.connect_options().get_database().unwrap_or("").to_string();
+    let key = pool
+        .connect_options()
+        .get_database()
+        .unwrap_or("")
+        .to_string();
     if let Some((at, u)) = cache().lock().unwrap().get(&key) {
         if at.elapsed() < UNIVERSE_TTL {
             return Ok(u.clone());
         }
     }
     let u = Arc::new(build_universe(pool).await?);
-    cache().lock().unwrap().insert(key, (Instant::now(), u.clone()));
+    cache()
+        .lock()
+        .unwrap()
+        .insert(key, (Instant::now(), u.clone()));
     Ok(u)
 }
 
@@ -158,7 +192,19 @@ pub fn forget_universe() {
     cache().lock().unwrap().clear();
 }
 
-type UniverseRow = (i64, String, Option<i64>, Option<i64>, Option<i32>, Value, Option<f64>, Option<i64>, bool, DateTime<Utc>, Value);
+type UniverseRow = (
+    i64,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i32>,
+    Value,
+    Option<f64>,
+    Option<i64>,
+    bool,
+    DateTime<Utc>,
+    Value,
+);
 
 async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
     let rows: Vec<UniverseRow> = sqlx::query_as(&format!(
@@ -189,25 +235,33 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
     let now = Utc::now();
     let items = rows
         .into_iter()
-        .map(|(id, kind, tmdb, library, age, genres, rating, runtime, backdrop, added, related)| {
-            let names: Vec<String> = serde_json::from_value(genres).unwrap_or_default();
-            let show = kind == "show";
-            Item {
-                id,
-                show,
-                tmdb,
-                library,
-                age,
-                genres: genre_bits(&names),
-                rating: rating.map(|r| r as f32).filter(|r| *r > 0.0),
-                runtime_min: runtime.filter(|_| !show).map(|ms| (ms / 60_000) as i32).filter(|m| *m > 0),
-                backdrop,
-                added_days: ((now - added).num_hours() as f32 / 24.0).max(0.0),
-                related: related.as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default(),
-                watchers: watchers.get(&id).copied().unwrap_or(0) as u32,
-                refs: 0,
-            }
-        })
+        .map(
+            |(id, kind, tmdb, library, age, genres, rating, runtime, backdrop, added, related)| {
+                let names: Vec<String> = serde_json::from_value(genres).unwrap_or_default();
+                let show = kind == "show";
+                Item {
+                    id,
+                    show,
+                    tmdb,
+                    library,
+                    age,
+                    genres: genre_bits(&names),
+                    rating: rating.map(|r| r as f32).filter(|r| *r > 0.0),
+                    runtime_min: runtime
+                        .filter(|_| !show)
+                        .map(|ms| (ms / 60_000) as i32)
+                        .filter(|m| *m > 0),
+                    backdrop,
+                    added_days: ((now - added).num_hours() as f32 / 24.0).max(0.0),
+                    related: related
+                        .as_array()
+                        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                        .unwrap_or_default(),
+                    watchers: watchers.get(&id).copied().unwrap_or(0) as u32,
+                    refs: 0,
+                }
+            },
+        )
         .collect();
     Ok(Universe::new(items))
 }
@@ -255,10 +309,12 @@ pub fn engagement(show: bool, played: i64, touched: i64, max_position_ms: i64, q
 
 pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiError> {
     let mut s = Signals::default();
-    if let Some((love, avoid)) = sqlx::query_as::<_, (Vec<String>, Vec<String>)>("SELECT genres_love, genres_avoid FROM taste_profiles WHERE profile_id = $1")
-        .bind(profile.0)
-        .fetch_optional(pool)
-        .await?
+    if let Some((love, avoid)) = sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
+        "SELECT genres_love, genres_avoid FROM taste_profiles WHERE profile_id = $1",
+    )
+    .bind(profile.0)
+    .fetch_optional(pool)
+    .await?
     {
         for g in love.iter().filter_map(|g| genre_index(g)) {
             s.love_genres |= 1 << g;
@@ -329,8 +385,12 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
             _ => {}
         }
     }
-    s.seeds = weights.into_iter().filter(|(_, w)| w.abs() >= 0.1).collect();
-    s.seeds.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    s.seeds = weights
+        .into_iter()
+        .filter(|(_, w)| w.abs() >= 0.1)
+        .collect();
+    s.seeds
+        .sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     Ok(s)
 }
 
@@ -357,7 +417,12 @@ fn noise(id: i64, seed: u64) -> f32 {
 }
 
 /// Every allowed, unwatched title, best first.
-pub fn rank(u: &Universe, sig: &Signals, allowed: &dyn Fn(&Item) -> bool, seed: u64) -> Vec<Scored> {
+pub fn rank(
+    u: &Universe,
+    sig: &Signals,
+    allowed: &dyn Fn(&Item) -> bool,
+    seed: u64,
+) -> Vec<Scored> {
     // How much each seed pulls up each related title, and the strongest pull.
     let mut pull: HashMap<usize, (f32, Option<(f32, i64)>)> = HashMap::new();
     let mut affinity = [0f32; 32];
@@ -393,17 +458,36 @@ pub fn rank(u: &Universe, sig: &Signals, allowed: &dyn Fn(&Item) -> bool, seed: 
         .filter(|(_, it)| !sig.exclude.contains(&it.id) && allowed(it))
         .map(|(i, it)| {
             let (sim, because) = pull.get(&i).copied().unwrap_or((0.0, None));
-            let bits: Vec<usize> = (0..GENRES.len()).filter(|g| it.genres & (1 << g) != 0).collect();
-            let genre = if bits.is_empty() { 0.0 } else { bits.iter().map(|&g| affinity[g]).sum::<f32>() / (bits.len() as f32).sqrt() };
-            let avoid = if it.genres & sig.avoid_genres != 0 { 4.0 } else { 0.0 };
+            let bits: Vec<usize> = (0..GENRES.len())
+                .filter(|g| it.genres & (1 << g) != 0)
+                .collect();
+            let genre = if bits.is_empty() {
+                0.0
+            } else {
+                bits.iter().map(|&g| affinity[g]).sum::<f32>() / (bits.len() as f32).sqrt()
+            };
+            let avoid = if it.genres & sig.avoid_genres != 0 {
+                4.0
+            } else {
+                0.0
+            };
             let quality = match it.rating {
                 Some(r) => ((r - 6.5) * 0.5).clamp(-1.5, 1.5),
                 None => -0.3,
             };
             let fresh = if it.added_days < 30.0 { 0.3 } else { 0.0 };
-            let known = ((it.refs as f32).ln_1p() * 0.15).min(0.6) + (it.watchers as f32 * 0.2).min(0.6);
-            let score = 2.2 * sim.min(6.0) + genre - avoid + quality + fresh + known + jitter * noise(it.id, seed);
-            Scored { id: it.id, score, because: because.map(|b| b.1) }
+            let known =
+                ((it.refs as f32).ln_1p() * 0.15).min(0.6) + (it.watchers as f32 * 0.2).min(0.6);
+            let score = 2.2 * sim.min(6.0) + genre - avoid
+                + quality
+                + fresh
+                + known
+                + jitter * noise(it.id, seed);
+            Scored {
+                id: it.id,
+                score,
+                because: because.map(|b| b.1),
+            }
         })
         .collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
@@ -477,34 +561,58 @@ pub struct Plan {
 const ROW: usize = 20;
 
 /// Lay out the page from a ranking. `names` gives seed titles' names for the reasons.
-pub fn plan(u: &Universe, sig: &Signals, ranked: &[Scored], names: &HashMap<i64, String>, pick: usize, genre: Option<usize>) -> Plan {
+pub fn plan(
+    u: &Universe,
+    sig: &Signals,
+    ranked: &[Scored],
+    names: &HashMap<i64, String>,
+    pick: usize,
+    genre: Option<usize>,
+) -> Plan {
     let personal = !sig.is_empty();
-    let reason_of = |s: &Scored| -> Option<String> { s.because.and_then(|b| names.get(&b)).map(|n| format!("Because you liked {n}")) };
+    let reason_of = |s: &Scored| -> Option<String> {
+        s.because
+            .and_then(|b| names.get(&b))
+            .map(|n| format!("Because you liked {n}"))
+    };
     let item = |id: i64| u.get(id);
     let mut used: HashSet<i64> = HashSet::new();
     let mut rows = Vec::new();
 
     // A genre chip narrows the whole page to that genre.
     let ranked: Vec<&Scored> = match genre {
-        Some(g) => ranked.iter().filter(|s| item(s.id).is_some_and(|it| it.genres & (1 << g) != 0)).collect(),
+        Some(g) => ranked
+            .iter()
+            .filter(|s| item(s.id).is_some_and(|it| it.genres & (1 << g) != 0))
+            .collect(),
         None => ranked.iter().collect(),
     };
 
-    let with_backdrop: Vec<&&Scored> = ranked.iter().filter(|s| item(s.id).is_some_and(|it| it.backdrop)).collect();
-    let pick = (!with_backdrop.is_empty()).then(|| with_backdrop[pick % with_backdrop.len()]).map(|s| {
-        used.insert(s.id);
-        let reason = reason_of(s).unwrap_or_else(|| {
-            let g = item(s.id).and_then(|it| (0..GENRES.len()).find(|g| it.genres & sig.love_genres & (1 << g) != 0));
-            match g {
-                Some(g) => format!("Because you love {}", GENRES[g].1.to_lowercase()),
-                None if personal => "Picked for you".to_string(),
-                None => "Picked at random from your library".to_string(),
-            }
+    let with_backdrop: Vec<&&Scored> = ranked
+        .iter()
+        .filter(|s| item(s.id).is_some_and(|it| it.backdrop))
+        .collect();
+    let pick = (!with_backdrop.is_empty())
+        .then(|| with_backdrop[pick % with_backdrop.len()])
+        .map(|s| {
+            used.insert(s.id);
+            let reason = reason_of(s).unwrap_or_else(|| {
+                let g = item(s.id).and_then(|it| {
+                    (0..GENRES.len()).find(|g| it.genres & sig.love_genres & (1 << g) != 0)
+                });
+                match g {
+                    Some(g) => format!("Because you love {}", GENRES[g].1.to_lowercase()),
+                    None if personal => "Picked for you".to_string(),
+                    None => "Picked at random from your library".to_string(),
+                }
+            });
+            (s.id, reason)
         });
-        (s.id, reason)
-    });
 
-    let take = |filter: &dyn Fn(&Scored, &Item) -> bool, used: &mut HashSet<i64>, reasons: bool| -> Vec<(i64, Option<String>)> {
+    let take = |filter: &dyn Fn(&Scored, &Item) -> bool,
+                used: &mut HashSet<i64>,
+                reasons: bool|
+     -> Vec<(i64, Option<String>)> {
         let mut out = Vec::new();
         for s in &ranked {
             if out.len() >= ROW {
@@ -529,10 +637,18 @@ pub fn plan(u: &Universe, sig: &Signals, ranked: &[Scored], names: &HashMap<i64,
             if seeds_done == 2 || w < 1.0 {
                 break;
             }
-            let Some(name) = names.get(&seed) else { continue };
+            let Some(name) = names.get(&seed) else {
+                continue;
+            };
             let items = take(&|s, _| s.because == Some(seed), &mut used, false);
             if items.len() >= 4 {
-                rows.push(PlanRow { id: format!("because:{seed}"), title: format!("Because you liked {name}"), subtitle: None, landscape: false, items });
+                rows.push(PlanRow {
+                    id: format!("because:{seed}"),
+                    title: format!("Because you liked {name}"),
+                    subtitle: None,
+                    landscape: false,
+                    items,
+                });
                 seeds_done += 1;
             } else {
                 for (id, _) in items {
@@ -541,7 +657,15 @@ pub fn plan(u: &Universe, sig: &Signals, ranked: &[Scored], names: &HashMap<i64,
             }
         }
         // The best-loved genre, then a genre to try.
-        let top_genre = (0..GENRES.len()).filter(|g| sig.love_genres & (1 << g) != 0).min_by_key(|g| ranked.iter().take(200).filter(|s| item(s.id).is_some_and(|it| it.genres & (1 << g) == 0)).count());
+        let top_genre = (0..GENRES.len())
+            .filter(|g| sig.love_genres & (1 << g) != 0)
+            .min_by_key(|g| {
+                ranked
+                    .iter()
+                    .take(200)
+                    .filter(|s| item(s.id).is_some_and(|it| it.genres & (1 << g) == 0))
+                    .count()
+            });
         if let Some(g) = top_genre {
             let items = take(&|_, it| it.genres & (1 << g) != 0, &mut used, true);
             if items.len() >= 4 {
@@ -555,22 +679,53 @@ pub fn plan(u: &Universe, sig: &Signals, ranked: &[Scored], names: &HashMap<i64,
             }
         }
     }
-    let rated = take(&|_, it| it.backdrop && it.watchers == 0 && it.rating.is_some_and(|r| r >= 7.5), &mut used, true);
+    let rated = take(
+        &|_, it| it.backdrop && it.watchers == 0 && it.rating.is_some_and(|r| r >= 7.5),
+        &mut used,
+        true,
+    );
     if rated.len() >= 4 {
-        rows.push(PlanRow { id: "hidden".into(), title: "Hidden in your library".into(), subtitle: Some("Well reviewed, never played here".into()), landscape: true, items: rated });
+        rows.push(PlanRow {
+            id: "hidden".into(),
+            title: "Hidden in your library".into(),
+            subtitle: Some("Well reviewed, never played here".into()),
+            landscape: true,
+            items: rated,
+        });
     }
-    let short = take(&|_, it| !it.show && it.runtime_min.is_some_and(|m| m <= 120), &mut used, true);
+    let short = take(
+        &|_, it| !it.show && it.runtime_min.is_some_and(|m| m <= 120),
+        &mut used,
+        true,
+    );
     if short.len() >= 4 {
-        rows.push(PlanRow { id: "short".into(), title: "Under two hours tonight".into(), subtitle: Some("Movies that fit an evening".into()), landscape: false, items: short });
+        rows.push(PlanRow {
+            id: "short".into(),
+            title: "Under two hours tonight".into(),
+            subtitle: Some("Movies that fit an evening".into()),
+            landscape: false,
+            items: short,
+        });
     }
     if !personal && genre.is_none() {
         // A genre to try, chosen by the day's shuffle.
-        if let Some(s) = ranked.iter().find(|s| !used.contains(&s.id) && item(s.id).is_some_and(|it| it.genres != 0)) {
+        if let Some(s) = ranked
+            .iter()
+            .find(|s| !used.contains(&s.id) && item(s.id).is_some_and(|it| it.genres != 0))
+        {
             let bits = item(s.id).map(|it| it.genres).unwrap_or(0);
-            let g = (0..GENRES.len()).find(|g| bits & (1 << g) != 0).unwrap_or(0);
+            let g = (0..GENRES.len())
+                .find(|g| bits & (1 << g) != 0)
+                .unwrap_or(0);
             let items = take(&|_, it| it.genres & (1 << g) != 0, &mut used, false);
             if items.len() >= 4 {
-                rows.push(PlanRow { id: format!("genre:{}", GENRES[g].0), title: format!("Try some {}", GENRES[g].1.to_lowercase()), subtitle: None, landscape: false, items });
+                rows.push(PlanRow {
+                    id: format!("genre:{}", GENRES[g].0),
+                    title: format!("Try some {}", GENRES[g].1.to_lowercase()),
+                    subtitle: None,
+                    landscape: false,
+                    items,
+                });
             }
         }
     }
@@ -581,9 +736,19 @@ pub fn plan(u: &Universe, sig: &Signals, ranked: &[Scored], names: &HashMap<i64,
             (None, true) => "More for you".to_string(),
             (None, false) => "Something different".to_string(),
         };
-        rows.push(PlanRow { id: "more".into(), title, subtitle: None, landscape: false, items: more });
+        rows.push(PlanRow {
+            id: "more".into(),
+            title,
+            subtitle: None,
+            landscape: false,
+            items: more,
+        });
     }
-    Plan { pick, rows, personalised: personal }
+    Plan {
+        pick,
+        rows,
+        personalised: personal,
+    }
 }
 
 // ---------- taste DTOs ----------
@@ -667,28 +832,46 @@ pub(crate) fn router() -> Router<ApiState> {
 }
 
 fn allowed_fn<'a>(q: &'a Q<'a>) -> impl Fn(&Item) -> bool + 'a {
-    move |it: &Item| q.allowed.as_ref().is_none_or(|a| it.library.is_some_and(|l| a.contains(&l))) && q.max_age.is_none_or(|m| it.age.unwrap_or(99) <= m)
+    move |it: &Item| {
+        q.allowed
+            .as_ref()
+            .is_none_or(|a| it.library.is_some_and(|l| a.contains(&l)))
+            && q.max_age.is_none_or(|m| it.age.unwrap_or(99) <= m)
+    }
 }
 
 async fn taste_of(q: &Q<'_>, profile: ProfileId) -> Result<Taste, ApiError> {
-    type TasteRow = (Option<DateTime<Utc>>, Option<DateTime<Utc>>, Vec<String>, Vec<String>);
+    type TasteRow = (
+        Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+        Vec<String>,
+        Vec<String>,
+    );
     let row: Option<TasteRow> =
         sqlx::query_as("SELECT onboarded_at, skipped_at, genres_love, genres_avoid FROM taste_profiles WHERE profile_id = $1")
             .bind(profile.0)
             .fetch_optional(q.pool)
             .await?;
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT f.title_id FROM user_favorites f JOIN titles t ON t.id = f.title_id
-         WHERE f.profile_id = $1 AND t.kind IN ('movie', 'show') ORDER BY f.created_at, f.title_id")
-        .bind(profile.0)
-        .fetch_all(q.pool)
-        .await?;
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT f.title_id FROM user_favorites f JOIN titles t ON t.id = f.title_id
+         WHERE f.profile_id = $1 AND t.kind IN ('movie', 'show') ORDER BY f.created_at, f.title_id",
+    )
+    .bind(profile.0)
+    .fetch_all(q.pool)
+    .await?;
     let ids = q.visible(ids).await?;
     let titles = q.title_cards(&ids, profile).await?;
     let (onboarded, skipped, love, avoid) = match row {
         Some((o, s, l, a)) => (o.is_some(), s.is_some(), l, a),
         None => (false, false, vec![], vec![]),
     };
-    Ok(Taste { needs_onboarding: !onboarded && !skipped, onboarded, skipped, genres: GenrePicks { love, avoid }, titles })
+    Ok(Taste {
+        needs_onboarding: !onboarded && !skipped,
+        onboarded,
+        skipped,
+        genres: GenrePicks { love, avoid },
+        titles,
+    })
 }
 
 async fn get_taste(State(state): State<ApiState>, a: Authed) -> Result<Json<Taste>, ApiError> {
@@ -696,18 +879,32 @@ async fn get_taste(State(state): State<ApiState>, a: Authed) -> Result<Json<Tast
     Ok(Json(taste_of(&q, a.profile).await?))
 }
 
-async fn put_taste(State(state): State<ApiState>, a: Authed, Json(body): Json<TasteUpdate>) -> Result<Json<Taste>, ApiError> {
+async fn put_taste(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(body): Json<TasteUpdate>,
+) -> Result<Json<Taste>, ApiError> {
     let q = state.qa(&a).await?;
     let clean = |v: &[String]| -> Vec<String> {
-        let mut out: Vec<String> = v.iter().filter(|g| genre_index(g).is_some()).cloned().collect();
+        let mut out: Vec<String> = v
+            .iter()
+            .filter(|g| genre_index(g).is_some())
+            .cloned()
+            .collect();
         out.dedup();
         out
     };
     let mut tx = q.pool.begin().await?;
-    sqlx::query("INSERT INTO taste_profiles (profile_id) VALUES ($1) ON CONFLICT DO NOTHING").bind(a.profile.0).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO taste_profiles (profile_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(a.profile.0)
+        .execute(&mut *tx)
+        .await?;
     if let Some(g) = &body.genres {
         let love = clean(&g.love);
-        let avoid: Vec<String> = clean(&g.avoid).into_iter().filter(|x| !love.contains(x)).collect();
+        let avoid: Vec<String> = clean(&g.avoid)
+            .into_iter()
+            .filter(|x| !love.contains(x))
+            .collect();
         sqlx::query("UPDATE taste_profiles SET genres_love = $2, genres_avoid = $3, updated_at = now() WHERE profile_id = $1")
             .bind(a.profile.0)
             .bind(&love)
@@ -717,7 +914,12 @@ async fn put_taste(State(state): State<ApiState>, a: Authed, Json(body): Json<Ta
     }
     if let Some(titles) = &body.titles {
         let ids: Vec<i64> = titles.iter().filter_map(|t| t.parse().ok()).collect();
-        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE id = ANY($1) AND kind IN ('movie', 'show')").bind(&ids).fetch_all(&mut *tx).await?;
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM titles WHERE id = ANY($1) AND kind IN ('movie', 'show')",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?;
         // The loved titles are the profile's hearted shows and movies.
         sqlx::query(
             "DELETE FROM user_favorites f USING titles t WHERE t.id = f.title_id AND t.kind IN ('movie', 'show')
@@ -743,7 +945,10 @@ async fn put_taste(State(state): State<ApiState>, a: Authed, Json(body): Json<Ta
     Ok(Json(taste_of(&q, a.profile).await?))
 }
 
-async fn genres(State(state): State<ApiState>, a: Authed) -> Result<Json<Vec<GenreOption>>, ApiError> {
+async fn genres(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<Json<Vec<GenreOption>>, ApiError> {
     let q = state.qa(&a).await?;
     Ok(Json(genre_options(&q, &Signals::default()).await?))
 }
@@ -768,7 +973,12 @@ async fn genre_options(q: &Q<'_>, sig: &Signals) -> Result<Vec<GenreOption>, Api
             .items
             .iter()
             .filter(|it| it.backdrop && it.genres & (1 << g) != 0 && ok(it))
-            .map(|it| (it.refs as f32 + it.watchers as f32 * 5.0 + it.rating.unwrap_or(5.0), it.id))
+            .map(|it| {
+                (
+                    it.refs as f32 + it.watchers as f32 * 5.0 + it.rating.unwrap_or(5.0),
+                    it.id,
+                )
+            })
             .collect();
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         *slot = cands.into_iter().find(|c| !taken.contains(&c.1));
@@ -777,19 +987,28 @@ async fn genre_options(q: &Q<'_>, sig: &Signals) -> Result<Vec<GenreOption>, Api
         }
     }
     let ids: Vec<i64> = best.iter().flatten().map(|b| b.1).collect();
-    let art: HashMap<i64, Option<String>> = sqlx::query_as::<_, (i64, Option<String>)>("SELECT id, metadata->>'backdrop' FROM titles WHERE id = ANY($1)")
-        .bind(&ids)
-        .fetch_all(q.pool)
-        .await?
-        .into_iter()
-        .collect();
+    let art: HashMap<i64, Option<String>> = sqlx::query_as::<_, (i64, Option<String>)>(
+        "SELECT id, metadata->>'backdrop' FROM titles WHERE id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(q.pool)
+    .await?
+    .into_iter()
+    .collect();
     let mut out: Vec<(bool, GenreOption)> = GENRES
         .iter()
         .enumerate()
         .filter(|(g, _)| count[*g] > 0)
         .map(|(g, (id, name, _))| {
             let art = best[g].and_then(|b| art.get(&b.1).cloned().flatten());
-            (sig.love_genres & (1 << g) != 0, GenreOption { id: id.to_string(), name: name.to_string(), art })
+            (
+                sig.love_genres & (1 << g) != 0,
+                GenreOption {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    art,
+                },
+            )
         })
         .collect();
     out.sort_by_key(|o| !o.0);
@@ -797,7 +1016,11 @@ async fn genre_options(q: &Q<'_>, sig: &Signals) -> Result<Vec<GenreOption>, Api
 }
 
 /// Titles to pick from in onboarding: the library's best-known, or a search.
-async fn candidates(State(state): State<ApiState>, a: Authed, Query(cq): Query<CandidatesQuery>) -> Result<Json<serde_json::Value>, ApiError> {
+async fn candidates(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(cq): Query<CandidatesQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let q = state.qa(&a).await?;
     let show = cq.kind.as_deref() != Some("movie");
     let ids: Vec<i64> = match cq.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -819,45 +1042,97 @@ async fn candidates(State(state): State<ApiState>, a: Authed, Query(cq): Query<C
                 .items
                 .iter()
                 .filter(|it| it.show == show && it.backdrop && ok(it))
-                .map(|it| ((it.refs as f32).ln_1p() * 2.0 + it.watchers as f32 * 3.0 + it.rating.unwrap_or(5.0) * 0.3, it.id))
+                .map(|it| {
+                    (
+                        (it.refs as f32).ln_1p() * 2.0
+                            + it.watchers as f32 * 3.0
+                            + it.rating.unwrap_or(5.0) * 0.3,
+                        it.id,
+                    )
+                })
                 .collect();
             c.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             c.into_iter().take(48).map(|c| c.1).collect()
         }
     };
     let ids = q.visible(ids).await?;
-    Ok(Json(serde_json::json!({ "items": q.title_cards(&ids, a.profile).await? })))
+    Ok(Json(
+        serde_json::json!({ "items": q.title_cards(&ids, a.profile).await? }),
+    ))
 }
 
 fn day_seed(profile: ProfileId) -> u64 {
-    (Utc::now().timestamp() / 86_400) as u64 ^ (profile.0 as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)
+    (Utc::now().timestamp() / 86_400) as u64
+        ^ (profile.0 as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
-async fn discover(State(state): State<ApiState>, a: Authed, Query(dq): Query<DiscoverQuery>) -> Result<Json<Discover>, ApiError> {
+async fn discover(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(dq): Query<DiscoverQuery>,
+) -> Result<Json<Discover>, ApiError> {
     let q = state.qa(&a).await?;
-    Ok(Json(discover_page(&q, a.profile, dq.pick.unwrap_or(0), dq.genre.as_deref().and_then(genre_index), day_seed(a.profile)).await?))
+    Ok(Json(
+        discover_page(
+            &q,
+            a.profile,
+            dq.pick.unwrap_or(0),
+            dq.genre.as_deref().and_then(genre_index),
+            day_seed(a.profile),
+        )
+        .await?,
+    ))
 }
 
-pub(crate) async fn discover_page(q: &Q<'_>, profile: ProfileId, pick: usize, genre: Option<usize>, seed: u64) -> Result<Discover, ApiError> {
+pub(crate) async fn discover_page(
+    q: &Q<'_>,
+    profile: ProfileId,
+    pick: usize,
+    genre: Option<usize>,
+    seed: u64,
+) -> Result<Discover, ApiError> {
     let u = universe(q.pool).await?;
     let sig = signals(q.pool, profile).await?;
     let ok = allowed_fn(q);
     let ranked = rank(&u, &sig, &ok, seed);
     let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
-    let names: HashMap<i64, String> = sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM titles WHERE id = ANY($1)").bind(&seed_ids).fetch_all(q.pool).await?.into_iter().collect();
+    let names: HashMap<i64, String> =
+        sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM titles WHERE id = ANY($1)")
+            .bind(&seed_ids)
+            .fetch_all(q.pool)
+            .await?
+            .into_iter()
+            .collect();
     let p = plan(&u, &sig, &ranked, &names, pick, genre);
 
-    let mut all: Vec<i64> = p.rows.iter().flat_map(|r| r.items.iter().map(|i| i.0)).collect();
+    let mut all: Vec<i64> = p
+        .rows
+        .iter()
+        .flat_map(|r| r.items.iter().map(|i| i.0))
+        .collect();
     if let Some((id, _)) = &p.pick {
         all.push(*id);
     }
-    let cards: HashMap<String, TitleCard> = q.title_cards(&all, profile).await?.into_iter().map(|c| (c.id.clone(), c)).collect();
+    let cards: HashMap<String, TitleCard> = q
+        .title_cards(&all, profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
     let pick = match p.pick {
         Some((id, reason)) => match cards.get(&id.to_string()) {
             Some(card) => {
                 let (overview, logo): (Option<String>, Option<String>) =
-                    sqlx::query_as("SELECT overview, metadata->>'logo' FROM titles WHERE id = $1").bind(id).fetch_one(q.pool).await?;
-                Some(DiscoverPick { card: card.clone(), reason, overview, logo })
+                    sqlx::query_as("SELECT overview, metadata->>'logo' FROM titles WHERE id = $1")
+                        .bind(id)
+                        .fetch_one(q.pool)
+                        .await?;
+                Some(DiscoverPick {
+                    card: card.clone(),
+                    reason,
+                    overview,
+                    logo,
+                })
             }
             None => None,
         },
@@ -870,16 +1145,40 @@ pub(crate) async fn discover_page(q: &Q<'_>, profile: ProfileId, pick: usize, ge
             id: r.id,
             title: r.title,
             subtitle: r.subtitle,
-            style: if r.landscape { "landscape".into() } else { "poster".into() },
-            items: r.items.into_iter().filter_map(|(id, reason)| cards.get(&id.to_string()).map(|c| DiscoverItem { card: c.clone(), reason })).collect(),
+            style: if r.landscape {
+                "landscape".into()
+            } else {
+                "poster".into()
+            },
+            items: r
+                .items
+                .into_iter()
+                .filter_map(|(id, reason)| {
+                    cards.get(&id.to_string()).map(|c| DiscoverItem {
+                        card: c.clone(),
+                        reason,
+                    })
+                })
+                .collect(),
         })
         .filter(|r| !r.items.is_empty())
         .collect();
-    Ok(Discover { pick, genres: genre_options(q, &sig).await?, rows, personalised: p.personalised })
+    Ok(Discover {
+        pick,
+        genres: genre_options(q, &sig).await?,
+        rows,
+        personalised: p.personalised,
+    })
 }
 
 /// Record a signal. Views are kept at most one an hour per title.
-pub(crate) async fn record(pool: &PgPool, profile: ProfileId, title: i64, kind: &str, source: Option<&str>) -> Result<(), ApiError> {
+pub(crate) async fn record(
+    pool: &PgPool,
+    profile: ProfileId,
+    title: i64,
+    kind: &str,
+    source: Option<&str>,
+) -> Result<(), ApiError> {
     if !matches!(kind, "view" | "open" | "dismiss") {
         return Err(ApiError::bad_request("kind must be view, open or dismiss"));
     }
@@ -907,17 +1206,39 @@ pub(crate) async fn record(pool: &PgPool, profile: ProfileId, title: i64, kind: 
     Ok(())
 }
 
-async fn event(State(state): State<ApiState>, a: Authed, Json(b): Json<EventBody>) -> Result<axum::http::StatusCode, ApiError> {
+async fn event(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<EventBody>,
+) -> Result<axum::http::StatusCode, ApiError> {
     let id = parse_id(&b.title_id)?;
     state.qa(&a).await?.check_title(id).await?;
-    record(state.catalog.pool(), a.profile, id.0, &b.kind, b.source.as_deref()).await?;
+    record(
+        state.catalog.pool(),
+        a.profile,
+        id.0,
+        &b.kind,
+        b.source.as_deref(),
+    )
+    .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-async fn not_interested(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
+async fn not_interested(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
     let id = parse_id(&id)?;
     state.qa(&a).await?.check_title(id).await?;
-    record(state.catalog.pool(), a.profile, id.0, "dismiss", Some("discover")).await?;
+    record(
+        state.catalog.pool(),
+        a.profile,
+        id.0,
+        "dismiss",
+        Some("discover"),
+    )
+    .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -945,11 +1266,18 @@ mod tests {
 
     fn library() -> Universe {
         Universe::new(vec![
-            item(1, true, 101, &["Drama", "Sci-Fi & Fantasy"], 8.5, &[102, 103]), // Severance
-            item(2, true, 102, &["Sci-Fi & Fantasy", "Drama"], 8.0, &[101]),     // Silo
-            item(3, true, 103, &["Drama", "Mystery"], 8.3, &[101]),              // Dark
-            item(4, true, 104, &["Comedy"], 7.9, &[]),                           // Abbott
-            item(5, true, 105, &["Horror"], 8.6, &[]),                           // a horror show
+            item(
+                1,
+                true,
+                101,
+                &["Drama", "Sci-Fi & Fantasy"],
+                8.5,
+                &[102, 103],
+            ), // Severance
+            item(2, true, 102, &["Sci-Fi & Fantasy", "Drama"], 8.0, &[101]), // Silo
+            item(3, true, 103, &["Drama", "Mystery"], 8.3, &[101]),          // Dark
+            item(4, true, 104, &["Comedy"], 7.9, &[]),                       // Abbott
+            item(5, true, 105, &["Horror"], 8.6, &[]),                       // a horror show
             item(6, false, 201, &["Comedy", "Romance"], 6.0, &[]),
             item(7, true, 106, &["Drama"], 7.0, &[101]),
         ])
@@ -968,8 +1296,14 @@ mod tests {
     fn engagement_rewards_finishing_and_counts_bailing_against() {
         assert!(engagement(true, 8, 8, 0, true) > engagement(true, 3, 3, 0, true));
         assert!(engagement(true, 1, 1, 0, true) > 0.0);
-        assert!(engagement(true, 0, 1, 4 * 60_000, true) < 0.0, "one episode, five minutes, never again");
-        assert!(engagement(true, 0, 1, 4 * 60_000, false) > 0.0, "started yesterday: not yet a no");
+        assert!(
+            engagement(true, 0, 1, 4 * 60_000, true) < 0.0,
+            "one episode, five minutes, never again"
+        );
+        assert!(
+            engagement(true, 0, 1, 4 * 60_000, false) > 0.0,
+            "started yesterday: not yet a no"
+        );
         assert!(engagement(false, 1, 1, 0, true) > engagement(false, 0, 1, 40 * 60_000, true));
         assert!(engagement(false, 0, 1, 3 * 60_000, true) < 0.0);
     }
@@ -977,11 +1311,21 @@ mod tests {
     #[test]
     fn a_loved_title_brings_its_neighbours_up_with_a_reason() {
         let u = library();
-        let sig = Signals { seeds: vec![(1, 3.0)], exclude: [1].into(), ..Default::default() };
+        let sig = Signals {
+            seeds: vec![(1, 3.0)],
+            exclude: [1].into(),
+            ..Default::default()
+        };
         let ranked = rank(&u, &sig, &|_| true, 7);
-        assert!(!ranked.iter().any(|s| s.id == 1), "never suggest what they already love");
+        assert!(
+            !ranked.iter().any(|s| s.id == 1),
+            "never suggest what they already love"
+        );
         let top: Vec<i64> = ranked.iter().take(3).map(|s| s.id).collect();
-        assert!(top.contains(&2) && top.contains(&3), "Severance's similar titles first: {ranked:?}");
+        assert!(
+            top.contains(&2) && top.contains(&3),
+            "Severance's similar titles first: {ranked:?}"
+        );
         assert_eq!(ranked.iter().find(|s| s.id == 2).unwrap().because, Some(1));
         assert_eq!(ranked.iter().find(|s| s.id == 4).unwrap().because, None);
     }
@@ -989,11 +1333,26 @@ mod tests {
     #[test]
     fn not_for_me_genres_sink() {
         let u = library();
-        let base = Signals { love_genres: 1 << genre_index("drama").unwrap(), ..Default::default() };
-        let avoid = Signals { avoid_genres: 1 << genre_index("horror").unwrap(), ..base.clone() };
-        let pos = |s: &Signals| rank(&u, s, &|_| true, 3).iter().position(|x| x.id == 5).unwrap();
+        let base = Signals {
+            love_genres: 1 << genre_index("drama").unwrap(),
+            ..Default::default()
+        };
+        let avoid = Signals {
+            avoid_genres: 1 << genre_index("horror").unwrap(),
+            ..base.clone()
+        };
+        let pos = |s: &Signals| {
+            rank(&u, s, &|_| true, 3)
+                .iter()
+                .position(|x| x.id == 5)
+                .unwrap()
+        };
         assert!(pos(&avoid) > pos(&base));
-        assert_eq!(pos(&avoid), u.items.len() - 1, "the horror show goes to the bottom");
+        assert_eq!(
+            pos(&avoid),
+            u.items.len() - 1,
+            "the horror show goes to the bottom"
+        );
     }
 
     #[test]
@@ -1008,7 +1367,12 @@ mod tests {
     #[test]
     fn the_page_has_a_pick_and_a_because_row() {
         let u = library();
-        let sig = Signals { seeds: vec![(1, 3.0)], exclude: [1].into(), love_genres: 1 << genre_index("drama").unwrap(), ..Default::default() };
+        let sig = Signals {
+            seeds: vec![(1, 3.0)],
+            exclude: [1].into(),
+            love_genres: 1 << genre_index("drama").unwrap(),
+            ..Default::default()
+        };
         let ranked = rank(&u, &sig, &|_| true, 5);
         let names: HashMap<i64, String> = [(1, "Severance".to_string())].into();
         // Only two related titles: not enough for a "Because you liked" row of its own.
@@ -1016,12 +1380,19 @@ mod tests {
         assert!(p.personalised);
         let (pick, reason) = p.pick.clone().unwrap();
         assert!(reason.starts_with("Because you"), "{reason}");
-        assert!(!p.rows.iter().any(|r| r.items.iter().any(|i| i.0 == pick)), "the pick isn't repeated below");
+        assert!(
+            !p.rows.iter().any(|r| r.items.iter().any(|i| i.0 == pick)),
+            "the pick isn't repeated below"
+        );
         let next = plan(&u, &sig, &ranked, &names, 1, None).pick.unwrap().0;
         assert_ne!(next, pick, "Something else gives another pick");
         // A genre chip narrows everything to the genre.
         let comedy = plan(&u, &sig, &ranked, &names, 0, genre_index("comedy"));
-        assert!(comedy.rows.iter().flat_map(|r| &r.items).all(|i| [4, 6].contains(&i.0)));
+        assert!(comedy
+            .rows
+            .iter()
+            .flat_map(|r| &r.items)
+            .all(|i| [4, 6].contains(&i.0)));
         assert!(comedy.pick.is_none_or(|p| [4, 6].contains(&p.0)));
     }
 
@@ -1029,7 +1400,14 @@ mod tests {
     fn nothing_to_go_on_is_a_shuffle() {
         let u = library();
         let sig = Signals::default();
-        let p = plan(&u, &sig, &rank(&u, &sig, &|_| true, 1), &HashMap::new(), 0, None);
+        let p = plan(
+            &u,
+            &sig,
+            &rank(&u, &sig, &|_| true, 1),
+            &HashMap::new(),
+            0,
+            None,
+        );
         assert!(!p.personalised);
         assert_eq!(p.pick.unwrap().1, "Picked at random from your library");
     }

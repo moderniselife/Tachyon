@@ -33,7 +33,10 @@ pub struct Client {
 
 impl Indexer {
     pub fn ready(&self) -> bool {
-        !self.url.is_empty() && (self.kind == "schrodrive" || (matches!(self.kind.as_str(), "prowlarr" | "jackett") && !self.api_key.is_empty()))
+        !self.url.is_empty()
+            && (self.kind == "schrodrive"
+                || (matches!(self.kind.as_str(), "prowlarr" | "jackett")
+                    && !self.api_key.is_empty()))
     }
 }
 
@@ -44,7 +47,10 @@ impl Client {
 }
 
 fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().timeout(Duration::from_secs(60)).build().map_err(|e| e.to_string())
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())
 }
 
 /// Newznab categories: 2000 movies, 5000 TV.
@@ -57,10 +63,18 @@ pub fn category(movie: bool) -> u32 {
 }
 
 fn s(v: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).filter(|x| !x.is_empty()).map(str::to_owned)
+    keys.iter()
+        .find_map(|k| v.get(*k).and_then(Value::as_str))
+        .filter(|x| !x.is_empty())
+        .map(str::to_owned)
 }
 fn n(v: &Value, keys: &[&str]) -> u64 {
-    keys.iter().find_map(|k| v.get(*k).and_then(|x| x.as_u64().or_else(|| x.as_f64().map(|f| f as u64)))).unwrap_or(0)
+    keys.iter()
+        .find_map(|k| {
+            v.get(*k)
+                .and_then(|x| x.as_u64().or_else(|| x.as_f64().map(|f| f as u64)))
+        })
+        .unwrap_or(0)
 }
 
 /// One indexer result in any of the three shapes, as a `Release`.
@@ -69,7 +83,10 @@ pub fn release_from(v: &Value) -> Option<Release> {
     let magnet = s(v, &["magnetUrl", "MagnetUri", "magnetUri"])
         .filter(|m| m.starts_with("magnet:"))
         .or_else(|| s(v, &["infoHash", "InfoHash"]).and_then(|h| magnet_from_hash(&h, &title)))
-        .or_else(|| s(v, &["downloadUrl", "Link", "link", "guid", "Guid"]).filter(|m| m.starts_with("magnet:")));
+        .or_else(|| {
+            s(v, &["downloadUrl", "Link", "link", "guid", "Guid"])
+                .filter(|m| m.starts_with("magnet:"))
+        });
     let link = s(v, &["downloadUrl", "Link", "link"]).filter(|l| l.starts_with("http"));
     Some(Release {
         size: n(v, &["size", "Size"]),
@@ -87,28 +104,57 @@ pub async fn search(ix: &Indexer, q: &str, movie: bool) -> Result<Vec<Release>, 
     let base = ix.url.trim_end_matches('/');
     let cat = category(movie).to_string();
     let req = match ix.kind.as_str() {
-        "schrodrive" => c.get(format!("{base}/api/search")).query(&[("q", q), ("categories", cat.as_str())]),
+        "schrodrive" => c
+            .get(format!("{base}/api/search"))
+            .query(&[("q", q), ("categories", cat.as_str())]),
         "prowlarr" => c
             .get(format!("{base}/api/v1/search"))
             .header("X-Api-Key", &ix.api_key)
-            .query(&[("query", q), ("type", "search"), ("categories", cat.as_str()), ("limit", "100")]),
+            .query(&[
+                ("query", q),
+                ("type", "search"),
+                ("categories", cat.as_str()),
+                ("limit", "100"),
+            ]),
         "jackett" => c
             .get(format!("{base}/api/v2.0/indexers/all/results"))
-            .query(&[("apikey", ix.api_key.as_str()), ("Query", q), ("Category[]", cat.as_str())]),
+            .query(&[
+                ("apikey", ix.api_key.as_str()),
+                ("Query", q),
+                ("Category[]", cat.as_str()),
+            ]),
         other => return Err(format!("unknown indexer kind {other:?}")),
     };
-    let res = req.send().await.map_err(|e| format!("indexer unreachable: {}", e.without_url()))?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("indexer unreachable: {}", e.without_url()))?;
     let st = res.status();
     if st.as_u16() == 401 || st.as_u16() == 403 {
         return Err("the indexer refused the API key".into());
     }
-    let bytes = res.bytes().await.map_err(|e| format!("indexer: {}", e.without_url()))?;
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| format!("indexer answered {st} with something that isn't JSON"))?;
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| format!("indexer: {}", e.without_url()))?;
+    let body: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| format!("indexer answered {st} with something that isn't JSON"))?;
     if !st.is_success() {
-        return Err(format!("indexer answered {st}{}", s(&body, &["error", "message"]).map(|m| format!(": {m}")).unwrap_or_default()));
+        return Err(format!(
+            "indexer answered {st}{}",
+            s(&body, &["error", "message"])
+                .map(|m| format!(": {m}"))
+                .unwrap_or_default()
+        ));
     }
-    let list = body.get("results").or_else(|| body.get("Results")).unwrap_or(&body);
-    Ok(list.as_array().map(|a| a.iter().filter_map(release_from).collect()).unwrap_or_default())
+    let list = body
+        .get("results")
+        .or_else(|| body.get("Results"))
+        .unwrap_or(&body);
+    Ok(list
+        .as_array()
+        .map(|a| a.iter().filter_map(release_from).collect())
+        .unwrap_or_default())
 }
 
 /// Hands a release to the download client.
@@ -117,19 +163,38 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
     let base = cl.url.trim_end_matches('/');
     match cl.kind.as_str() {
         "schrodrive" => {
-            let magnet = r.magnet.as_deref().ok_or("SchroDrive needs a magnet link")?;
-            let res = c.post(format!("{base}/api/add")).header(reqwest::header::CONTENT_TYPE, "application/json").body(json!({ "magnet": magnet, "name": r.title }).to_string()).send().await.map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+            let magnet = r
+                .magnet
+                .as_deref()
+                .ok_or("SchroDrive needs a magnet link")?;
+            let res = c
+                .post(format!("{base}/api/add"))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(json!({ "magnet": magnet, "name": r.title }).to_string())
+                .send()
+                .await
+                .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
             let st = res.status();
-            let body: Value = serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+            let body: Value =
+                serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
             if st.is_success() && body.get("ok").and_then(Value::as_bool) != Some(false) {
                 Ok(())
             } else {
-                Err(format!("SchroDrive answered {st}{}", s(&body, &["error"]).map(|m| format!(": {m}")).unwrap_or_default()))
+                Err(format!(
+                    "SchroDrive answered {st}{}",
+                    s(&body, &["error"])
+                        .map(|m| format!(": {m}"))
+                        .unwrap_or_default()
+                ))
             }
         }
         "qbittorrent" => {
             let sid = qbit_login(&c, base, cl).await?;
-            let url = r.magnet.clone().or_else(|| r.link.clone()).ok_or("no magnet or link")?;
+            let url = r
+                .magnet
+                .clone()
+                .or_else(|| r.link.clone())
+                .ok_or("no magnet or link")?;
             let mut form = vec![("urls", url)];
             if !cl.category.is_empty() {
                 form.push(("category", cl.category.clone()));
@@ -138,13 +203,19 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
             if let Some(sid) = &sid {
                 req = req.header(reqwest::header::COOKIE, format!("SID={sid}"));
             }
-            let res = req.send().await.map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
+            let res = req
+                .send()
+                .await
+                .map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
             let st = res.status();
             let text = res.text().await.unwrap_or_default();
             if st.is_success() && !text.trim().eq_ignore_ascii_case("fails.") {
                 Ok(())
             } else {
-                Err(format!("download client answered {st} {}", text.trim().chars().take(120).collect::<String>()))
+                Err(format!(
+                    "download client answered {st} {}",
+                    text.trim().chars().take(120).collect::<String>()
+                ))
             }
         }
         other => Err(format!("unknown client kind {other:?}")),
@@ -152,14 +223,21 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
 }
 
 /// qBittorrent login; `None` when the client needs none (local bypass, or a bridge without auth).
-async fn qbit_login(c: &reqwest::Client, base: &str, cl: &Client) -> Result<Option<String>, String> {
+async fn qbit_login(
+    c: &reqwest::Client,
+    base: &str,
+    cl: &Client,
+) -> Result<Option<String>, String> {
     if cl.username.is_empty() && cl.password.is_empty() {
         return Ok(None);
     }
     let res = c
         .post(format!("{base}/api/v2/auth/login"))
         .header(reqwest::header::REFERER, base)
-        .form(&[("username", cl.username.as_str()), ("password", cl.password.as_str())])
+        .form(&[
+            ("username", cl.username.as_str()),
+            ("password", cl.password.as_str()),
+        ])
         .send()
         .await
         .map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
@@ -168,7 +246,10 @@ async fn qbit_login(c: &reqwest::Client, base: &str, cl: &Client) -> Result<Opti
         .get_all(reqwest::header::SET_COOKIE)
         .iter()
         .filter_map(|h| h.to_str().ok())
-        .find_map(|h| h.strip_prefix("SID=").map(|v| v.split(';').next().unwrap_or("").to_owned()));
+        .find_map(|h| {
+            h.strip_prefix("SID=")
+                .map(|v| v.split(';').next().unwrap_or("").to_owned())
+        });
     let text = res.text().await.unwrap_or_default();
     if text.trim().eq_ignore_ascii_case("fails.") {
         return Err("the download client refused the username or password".into());
@@ -193,7 +274,11 @@ pub async fn test_client(cl: &Client) -> Result<String, String> {
     let base = cl.url.trim_end_matches('/');
     match cl.kind.as_str() {
         "schrodrive" => {
-            let res = c.get(format!("{base}/api/status")).send().await.map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+            let res = c
+                .get(format!("{base}/api/status"))
+                .send()
+                .await
+                .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
             if res.status().is_success() {
                 Ok("SchroDrive answered".into())
             } else {
@@ -206,11 +291,17 @@ pub async fn test_client(cl: &Client) -> Result<String, String> {
             if let Some(sid) = &sid {
                 req = req.header(reqwest::header::COOKIE, format!("SID={sid}"));
             }
-            let res = req.send().await.map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
+            let res = req
+                .send()
+                .await
+                .map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
             let st = res.status();
             let v = res.text().await.unwrap_or_default();
             if st.is_success() {
-                Ok(format!("version {}", v.trim().chars().take(40).collect::<String>()))
+                Ok(format!(
+                    "version {}",
+                    v.trim().chars().take(40).collect::<String>()
+                ))
             } else {
                 Err(format!("download client answered {st}"))
             }
@@ -226,23 +317,66 @@ mod tests {
     fn reads_every_indexer_shape() {
         let schro = json!({"title": "Dune 2021 1080p", "size": 9000000000u64, "seeders": 12, "magnetUrl": "magnet:?xt=urn:btih:abc", "indexer": "1337x"});
         let r = release_from(&schro).unwrap();
-        assert_eq!((r.title.as_str(), r.size, r.seeders, r.magnet.as_deref(), r.indexer.as_deref()), ("Dune 2021 1080p", 9_000_000_000, 12, Some("magnet:?xt=urn:btih:abc"), Some("1337x")));
+        assert_eq!(
+            (
+                r.title.as_str(),
+                r.size,
+                r.seeders,
+                r.magnet.as_deref(),
+                r.indexer.as_deref()
+            ),
+            (
+                "Dune 2021 1080p",
+                9_000_000_000,
+                12,
+                Some("magnet:?xt=urn:btih:abc"),
+                Some("1337x")
+            )
+        );
         let prowlarr = json!({"title": "Dune 2021 720p", "size": 4.0e9, "seeders": 3, "infoHash": "0123456789abcdef0123456789abcdef01234567", "downloadUrl": "http://prowlarr/dl/1"});
         let r = release_from(&prowlarr).unwrap();
         assert!(r.magnet.unwrap().starts_with("magnet:?xt=urn:btih:0123"));
         assert_eq!(r.link.as_deref(), Some("http://prowlarr/dl/1"));
         let jackett = json!({"Title": "Dune 2021 2160p", "Size": 20, "Seeders": 1, "MagnetUri": null, "Link": "http://jackett/dl", "Tracker": "RARBG"});
         let r = release_from(&jackett).unwrap();
-        assert_eq!((r.magnet, r.link.as_deref(), r.indexer.as_deref()), (None, Some("http://jackett/dl"), Some("RARBG")));
+        assert_eq!(
+            (r.magnet, r.link.as_deref(), r.indexer.as_deref()),
+            (None, Some("http://jackett/dl"), Some("RARBG"))
+        );
         assert!(release_from(&json!({"size": 1})).is_none());
     }
 
     #[test]
     fn readiness() {
-        assert!(Indexer { kind: "schrodrive".into(), url: "http://s".into(), ..Default::default() }.ready());
-        assert!(!Indexer { kind: "prowlarr".into(), url: "http://p".into(), ..Default::default() }.ready());
-        assert!(Indexer { kind: "prowlarr".into(), url: "http://p".into(), api_key: "k".into() }.ready());
-        assert!(!Client { kind: "transmission".into(), url: "http://t".into(), ..Default::default() }.ready());
-        assert!(Client { kind: "qbittorrent".into(), url: "http://q".into(), ..Default::default() }.ready());
+        assert!(Indexer {
+            kind: "schrodrive".into(),
+            url: "http://s".into(),
+            ..Default::default()
+        }
+        .ready());
+        assert!(!Indexer {
+            kind: "prowlarr".into(),
+            url: "http://p".into(),
+            ..Default::default()
+        }
+        .ready());
+        assert!(Indexer {
+            kind: "prowlarr".into(),
+            url: "http://p".into(),
+            api_key: "k".into()
+        }
+        .ready());
+        assert!(!Client {
+            kind: "transmission".into(),
+            url: "http://t".into(),
+            ..Default::default()
+        }
+        .ready());
+        assert!(Client {
+            kind: "qbittorrent".into(),
+            url: "http://q".into(),
+            ..Default::default()
+        }
+        .ready());
     }
 }

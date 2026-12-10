@@ -118,12 +118,21 @@ pub fn join_stream_url(url: &str, headers: &Headers) -> String {
     if headers.is_empty() {
         return url.to_string();
     }
-    format!("{url}|{}", headers.iter().map(|(k, v)| format!("{k}={}", pct_encode(v))).collect::<Vec<_>>().join("&"))
+    format!(
+        "{url}|{}",
+        headers
+            .iter()
+            .map(|(k, v)| format!("{k}={}", pct_encode(v)))
+            .collect::<Vec<_>>()
+            .join("&")
+    )
 }
 
 /// Splits a stored channel URL into the plain URL and the headers its Kodi `|` suffix carries.
 pub fn split_stream_url(stored: &str) -> (String, Headers) {
-    let Some((url, suffix)) = stored.split_once('|') else { return (stored.to_string(), vec![]) };
+    let Some((url, suffix)) = stored.split_once('|') else {
+        return (stored.to_string(), vec![]);
+    };
     if !suffix.contains('=') || !url.contains("://") {
         return (stored.to_string(), vec![]);
     }
@@ -165,13 +174,22 @@ pub fn insert_input_args(args: &mut Vec<String>, extra: Vec<String>) {
 
 /// The guide URL named in the `#EXTM3U` header (`x-tvg-url`, `url-tvg`, `tvg-url`); the first of a comma list.
 pub fn playlist_guide_url(text: &str) -> Option<String> {
-    let first = text.trim_start_matches('\u{feff}').lines().map(str::trim).find(|l| !l.is_empty())?;
+    let first = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
     let rest = first.strip_prefix("#EXTM3U")?;
     let (attrs, _) = split_extinf(&format!("-1 {rest}"));
     ["x-tvg-url", "url-tvg", "tvg-url"]
         .iter()
         .find_map(|k| attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone()))
-        .and_then(|v| v.split(',').map(str::trim).find(|u| u.starts_with("http://") || u.starts_with("https://")).map(str::to_string))
+        .and_then(|v| {
+            v.split(',')
+                .map(str::trim)
+                .find(|u| u.starts_with("http://") || u.starts_with("https://"))
+                .map(str::to_string)
+        })
 }
 
 /// Per-entry options between `#EXTINF` and the URL: `#EXTVLCOPT:http-user-agent=..`,
@@ -180,7 +198,10 @@ fn apply_option_line(line: &str, h: &mut Headers) {
     if let Some(o) = line.strip_prefix("#EXTVLCOPT:") {
         if let Some((k, v)) = o.split_once('=') {
             let k = k.trim().to_ascii_lowercase();
-            if matches!(k.as_str(), "http-user-agent" | "http-referrer" | "http-referer" | "http-cookie") {
+            if matches!(
+                k.as_str(),
+                "http-user-agent" | "http-referrer" | "http-referer" | "http-cookie"
+            ) {
                 push_header(h, &k, v);
             }
         }
@@ -215,10 +236,20 @@ pub fn parse_m3u(text: &str) -> Vec<M3uEntry> {
         }
         if let Some(rest) = line.strip_prefix("#EXTINF:") {
             let (attrs, name) = split_extinf(rest);
-            let get = |k: &str| attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+            let get = |k: &str| {
+                attrs
+                    .iter()
+                    .find(|(a, _)| a == k)
+                    .map(|(_, v)| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            };
             pending = Some((
                 M3uEntry {
-                    name: if name.is_empty() { get("tvg-name").unwrap_or_default() } else { name },
+                    name: if name.is_empty() {
+                        get("tvg-name").unwrap_or_default()
+                    } else {
+                        name
+                    },
                     url: String::new(),
                     tvg_id: get("tvg-id").or_else(|| get("channel-id")),
                     tvg_name: get("tvg-name"),
@@ -257,7 +288,18 @@ mod tests {
         let m3u = "#EXTM3U\r\n#EXTINF:-1 tvg-id=\"c1\" tvg-chno=\"1\" tvg-logo=\"http://t/1.png\" group-title=\"Tunarr\",Sitcoms 24/7\r\nhttp://t/channels/1/stream.m3u8\r\n#EXTVLCOPT:foo\r\n#EXTINF:-1 tvg-id='c2' group-title=\"Movies, Classic\",Movie, Channel\nhttp://t/channels/2/stream.m3u8\n#EXTINF:-1,Bare\nhttp://t/3\n#EXTINF:-1,Orphan without url\n";
         let e = parse_m3u(m3u);
         assert_eq!(e.len(), 3);
-        assert_eq!(e[0], M3uEntry { name: "Sitcoms 24/7".into(), url: "http://t/channels/1/stream.m3u8".into(), tvg_id: Some("c1".into()), tvg_name: None, logo: Some("http://t/1.png".into()), number: Some("1".into()), group: Some("Tunarr".into()) });
+        assert_eq!(
+            e[0],
+            M3uEntry {
+                name: "Sitcoms 24/7".into(),
+                url: "http://t/channels/1/stream.m3u8".into(),
+                tvg_id: Some("c1".into()),
+                tvg_name: None,
+                logo: Some("http://t/1.png".into()),
+                number: Some("1".into()),
+                group: Some("Tunarr".into())
+            }
+        );
         assert_eq!(e[1].name, "Movie, Channel");
         assert_eq!(e[1].group.as_deref(), Some("Movies, Classic"));
         assert_eq!(e[1].tvg_id.as_deref(), Some("c2"));
@@ -274,29 +316,58 @@ mod tests {
         assert_eq!(e[0].tvg_id.as_deref(), Some("mjh-10-nsw"));
         let (url, h) = split_stream_url(&e[0].url);
         assert_eq!(url, "https://i.mjh.nz/.r/10-nsw.m3u8");
-        assert_eq!(h, vec![("User-Agent".to_string(), "otg/1.5.1 (AppleTv Apple TV 4; tvOS16.0; appletv.client) libcurl/7.58.0".to_string())], "empty referrer means none");
+        assert_eq!(
+            h,
+            vec![(
+                "User-Agent".to_string(),
+                "otg/1.5.1 (AppleTv Apple TV 4; tvOS16.0; appletv.client) libcurl/7.58.0"
+                    .to_string()
+            )],
+            "empty referrer means none"
+        );
         let (url, h) = split_stream_url(&e[1].url);
         assert_eq!(url, "http://h/k.m3u8");
-        assert_eq!(h, vec![("User-Agent".into(), "Foo&Bar".into()), ("Referer".into(), "http://r/".into())]);
+        assert_eq!(
+            h,
+            vec![
+                ("User-Agent".into(), "Foo&Bar".into()),
+                ("Referer".into(), "http://r/".into())
+            ]
+        );
         let (_, h) = split_stream_url(&e[2].url);
         assert_eq!(h.len(), 3);
         assert!(h.contains(&("Cookie".into(), "a=b".into())));
-        assert_eq!(split_stream_url(&e[3].url).1, vec![("User-Agent".to_string(), "PropUA".to_string())]);
+        assert_eq!(
+            split_stream_url(&e[3].url).1,
+            vec![("User-Agent".to_string(), "PropUA".to_string())]
+        );
     }
 
     #[test]
     fn stored_form_round_trips_and_plain_urls_are_untouched() {
-        let h = vec![("User-Agent".to_string(), "a&b|c%d".to_string()), ("Referer".to_string(), "http://x/".to_string())];
+        let h = vec![
+            ("User-Agent".to_string(), "a&b|c%d".to_string()),
+            ("Referer".to_string(), "http://x/".to_string()),
+        ];
         let stored = join_stream_url("http://h/s.m3u8?a=1", &h);
-        assert_eq!(split_stream_url(&stored), ("http://h/s.m3u8?a=1".to_string(), h));
+        assert_eq!(
+            split_stream_url(&stored),
+            ("http://h/s.m3u8?a=1".to_string(), h)
+        );
         assert_eq!(join_stream_url("http://h/x", &vec![]), "http://h/x");
         assert_eq!(split_stream_url("http://h/x?a=b|c").1.len(), 0);
     }
 
     #[test]
     fn ffmpeg_gets_only_the_given_headers() {
-        let h = vec![("User-Agent".to_string(), "UA".to_string()), ("Cookie".to_string(), "a=b".to_string())];
-        assert_eq!(ffmpeg_header_args(&h), ["-user_agent", "UA", "-headers", "Cookie: a=b\r\n"]);
+        let h = vec![
+            ("User-Agent".to_string(), "UA".to_string()),
+            ("Cookie".to_string(), "a=b".to_string()),
+        ];
+        assert_eq!(
+            ffmpeg_header_args(&h),
+            ["-user_agent", "UA", "-headers", "Cookie: a=b\r\n"]
+        );
         assert!(ffmpeg_header_args(&vec![]).is_empty());
         let mut args: Vec<String> = ["-y", "-i", "u", "out"].map(String::from).to_vec();
         insert_input_args(&mut args, ffmpeg_header_args(&h[..1].to_vec()));
@@ -305,8 +376,14 @@ mod tests {
 
     #[test]
     fn guide_url_from_the_header() {
-        assert_eq!(playlist_guide_url(MJH).as_deref(), Some("https://i.mjh.nz/au/Sydney/epg.xml.gz"));
+        assert_eq!(
+            playlist_guide_url(MJH).as_deref(),
+            Some("https://i.mjh.nz/au/Sydney/epg.xml.gz")
+        );
         assert_eq!(playlist_guide_url("#EXTM3U\n#EXTINF:-1,x\nhttp://a"), None);
-        assert_eq!(playlist_guide_url("#EXTM3U url-tvg=\"http://g/e.xml\"").as_deref(), Some("http://g/e.xml"));
+        assert_eq!(
+            playlist_guide_url("#EXTM3U url-tvg=\"http://g/e.xml\"").as_deref(),
+            Some("http://g/e.xml")
+        );
     }
 }

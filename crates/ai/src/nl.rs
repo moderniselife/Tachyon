@@ -38,13 +38,18 @@ Use only the keys above; leave out anything the sentence does not ask for; decad
 }
 
 fn str_list(v: &Value, k: &str) -> Result<Value, String> {
-    let a = v.as_array().ok_or_else(|| format!("{k} must be a list of text"))?;
+    let a = v
+        .as_array()
+        .ok_or_else(|| format!("{k} must be a list of text"))?;
     if a.len() > 50 {
         return Err(format!("{k} has too many entries"));
     }
     let mut out = vec![];
     for x in a {
-        let s = x.as_str().ok_or_else(|| format!("{k} must be a list of text"))?.trim();
+        let s = x
+            .as_str()
+            .ok_or_else(|| format!("{k} must be a list of text"))?
+            .trim();
         if s.is_empty() || s.len() > 100 {
             return Err(format!("{k} has an empty or over-long entry"));
         }
@@ -54,7 +59,10 @@ fn str_list(v: &Value, k: &str) -> Result<Value, String> {
 }
 
 fn int_in(v: &Value, k: &str, lo: i64, hi: i64) -> Result<Value, String> {
-    let n = v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)).ok_or_else(|| format!("{k} must be a whole number"))?;
+    let n = v
+        .as_i64()
+        .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+        .ok_or_else(|| format!("{k} must be a whole number"))?;
     if !(lo..=hi).contains(&n) {
         return Err(format!("{k} must be between {lo} and {hi}"));
     }
@@ -101,7 +109,10 @@ pub fn validate_rules(v: &Value) -> Result<Value, String> {
                 _ => return Err(format!("sort must be one of {}", SORTS.join(", "))),
             },
             "titleRegex" | "tmdbCollection" => {
-                let s = x.as_str().ok_or_else(|| format!("{k} must be text"))?.trim();
+                let s = x
+                    .as_str()
+                    .ok_or_else(|| format!("{k} must be text"))?
+                    .trim();
                 if s.is_empty() {
                     continue;
                 }
@@ -115,7 +126,10 @@ pub fn validate_rules(v: &Value) -> Result<Value, String> {
         };
         out.insert(k.clone(), clean);
     }
-    if let (Some(a), Some(b)) = (out.get("yearMin").and_then(Value::as_i64), out.get("yearMax").and_then(Value::as_i64)) {
+    if let (Some(a), Some(b)) = (
+        out.get("yearMin").and_then(Value::as_i64),
+        out.get("yearMax").and_then(Value::as_i64),
+    ) {
         if a > b {
             return Err("yearMin is after yearMax".into());
         }
@@ -132,28 +146,54 @@ pub struct NlRules {
 
 /// The model's `{rules, name, explanation}` answer, with `extra` (the caller's own checks,
 /// e.g. the typed `Rules::validate`) applied to the cleaned rules.
-pub fn parse_rules_answer(v: &Value, extra: &dyn Fn(&Value) -> Result<(), String>) -> Result<NlRules, String> {
+pub fn parse_rules_answer(
+    v: &Value,
+    extra: &dyn Fn(&Value) -> Result<(), String>,
+) -> Result<NlRules, String> {
     let rules_v = v.get("rules").unwrap_or(v);
     let rules = validate_rules(rules_v)?;
     extra(&rules)?;
-    let name = v.get("name").and_then(Value::as_str).map(|s| s.trim().chars().take(60).collect::<String>()).unwrap_or_default();
-    let explanation = v.get("explanation").and_then(Value::as_str).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-    Ok(NlRules { rules, name, explanation: explanation.chars().take(300).collect() })
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().chars().take(60).collect::<String>())
+        .unwrap_or_default();
+    let explanation = v
+        .get("explanation")
+        .and_then(Value::as_str)
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    Ok(NlRules {
+        rules,
+        name,
+        explanation: explanation.chars().take(300).collect(),
+    })
 }
 
 impl AiService {
     /// A sentence → rules, validated (twice if the first answer is unusable).
-    pub async fn sentence_to_rules(&self, f: Feature, sentence: &str, genres: &[String], extra: &(dyn Fn(&Value) -> Result<(), String> + Sync)) -> Result<NlRules, AiError> {
+    pub async fn sentence_to_rules(
+        &self,
+        f: Feature,
+        sentence: &str,
+        genres: &[String],
+        extra: &(dyn Fn(&Value) -> Result<(), String> + Sync),
+    ) -> Result<NlRules, AiError> {
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let system = rules_system(&today, genres);
         let user: String = sentence.trim().chars().take(500).collect();
-        self.complete_json(f, &system, &user, 600, 2, |v| parse_rules_answer(v, extra)).await
+        self.complete_json(f, &system, &user, 600, 2, |v| parse_rules_answer(v, extra))
+            .await
     }
 
     /// The "previously on" recap of an episode for a profile, built only from the overviews of
     /// episodes of the same show that profile has watched (so nothing unwatched is spoiled).
     /// `None` when there is nothing watched to recap. Cached per profile and episode.
-    pub async fn recap(&self, profile: i64, episode: i64) -> Result<Option<(String, bool)>, AiError> {
+    pub async fn recap(
+        &self,
+        profile: i64,
+        episode: i64,
+    ) -> Result<Option<(String, bool)>, AiError> {
         let ep = sqlx::query(
             "SELECT e.name, e.season_number AS _s, se.season_number AS season, e.episode_number AS number, sh.id AS show_id, sh.name AS show_name
              FROM titles e JOIN titles se ON se.id = e.parent_id JOIN titles sh ON sh.id = se.parent_id WHERE e.id = $1 AND e.kind = 'episode'",
@@ -176,15 +216,37 @@ impl AiService {
         .bind(number)
         .fetch_all(&self.pool)
         .await?;
-        let mut seen: Vec<(i32, i32, String, String)> =
-            rows.into_iter().filter_map(|r| Some((r.get("season"), r.get("number"), r.get::<String, _>("name"), r.get::<Option<String>, _>("overview").filter(|o| !o.trim().is_empty())?))).collect();
+        let mut seen: Vec<(i32, i32, String, String)> = rows
+            .into_iter()
+            .filter_map(|r| {
+                Some((
+                    r.get("season"),
+                    r.get("number"),
+                    r.get::<String, _>("name"),
+                    r.get::<Option<String>, _>("overview")
+                        .filter(|o| !o.trim().is_empty())?,
+                ))
+            })
+            .collect();
         seen.reverse();
         if seen.is_empty() {
             return Ok(None);
         }
-        let input: String = seen.iter().map(|(s, e, n, o)| format!("S{s:02}E{e:02} \"{n}\": {o}")).collect::<Vec<_>>().join("\n");
-        let hash = hex::encode(&Sha256::digest(format!("{show_name}\0{season}\0{number}\0{input}").as_bytes())[..12]);
-        let cached: Option<(String, String)> = sqlx::query_as("SELECT input_hash, text FROM ai_recaps WHERE profile_id = $1 AND title_id = $2").bind(profile).bind(episode).fetch_optional(&self.pool).await?;
+        let input: String = seen
+            .iter()
+            .map(|(s, e, n, o)| format!("S{s:02}E{e:02} \"{n}\": {o}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let hash = hex::encode(
+            &Sha256::digest(format!("{show_name}\0{season}\0{number}\0{input}").as_bytes())[..12],
+        );
+        let cached: Option<(String, String)> = sqlx::query_as(
+            "SELECT input_hash, text FROM ai_recaps WHERE profile_id = $1 AND title_id = $2",
+        )
+        .bind(profile)
+        .bind(episode)
+        .fetch_optional(&self.pool)
+        .await?;
         if let Some((h, text)) = &cached {
             if *h == hash {
                 return Ok(Some((text.clone(), true)));
@@ -194,7 +256,18 @@ impl AiService {
 Use ONLY the episode summaries the user gives you: they are everything this viewer has seen. Do not add facts, names or events that are not in them, \
 do not guess what happens next, and never mention anything about the episode they are about to watch. 3 to 5 sentences, plain text, no headings, no bullet points, no preamble.";
         let user = format!("Show: {show_name}\nThe viewer is about to watch season {season}, episode {number}.\nEpisodes they have watched, in order:\n{input}");
-        let c = self.complete(Feature::Recap, &crate::provider::LlmRequest { system, user: &user, max_tokens: 400, json: false, images: &[] }).await?;
+        let c = self
+            .complete(
+                Feature::Recap,
+                &crate::provider::LlmRequest {
+                    system,
+                    user: &user,
+                    max_tokens: 400,
+                    json: false,
+                    images: &[],
+                },
+            )
+            .await?;
         let text = c.text.trim().to_owned();
         sqlx::query("INSERT INTO ai_recaps (profile_id, title_id, input_hash, text) VALUES ($1, $2, $3, $4) ON CONFLICT (profile_id, title_id) DO UPDATE SET input_hash = EXCLUDED.input_hash, text = EXCLUDED.text, created_at = now()")
             .bind(profile)
@@ -214,7 +287,10 @@ mod tests {
     #[test]
     fn valid_rules_pass_and_are_cleaned() {
         let v = validate_rules(&json!({"kind": "movie", "genres": ["Crime", "Thriller"], "yearMin": 1990, "yearMax": 1999, "watched": "unwatched", "keywords": [], "library": 3, "sort": "rating", "ratingMin": 6.5, "limit": 50, "titleRegex": null})).unwrap();
-        assert_eq!(v, json!({"kind": "movie", "genres": ["Crime", "Thriller"], "yearMin": 1990, "yearMax": 1999, "watched": "unwatched", "sort": "rating", "ratingMin": 6.5, "limit": 50}));
+        assert_eq!(
+            v,
+            json!({"kind": "movie", "genres": ["Crime", "Thriller"], "yearMin": 1990, "yearMax": 1999, "watched": "unwatched", "sort": "rating", "ratingMin": 6.5, "limit": 50})
+        );
     }
 
     #[test]
@@ -234,9 +310,18 @@ mod tests {
     #[test]
     fn answer_with_wrapper_and_extra_checks() {
         let ok = parse_rules_answer(&json!({"rules": {"genres": ["Crime"]}, "name": "Heists", "explanation": "Crime films.\nOnly."}), &|_| Ok(())).unwrap();
-        assert_eq!((ok.name.as_str(), ok.explanation.as_str()), ("Heists", "Crime films. Only."));
+        assert_eq!(
+            (ok.name.as_str(), ok.explanation.as_str()),
+            ("Heists", "Crime films. Only.")
+        );
         // a bare rules object is accepted too
         assert!(parse_rules_answer(&json!({"kind": "show"}), &|_| Ok(())).is_ok());
-        assert_eq!(parse_rules_answer(&json!({"rules": {"kind": "show"}}), &|_| Err("typed check failed".into())).unwrap_err(), "typed check failed");
+        assert_eq!(
+            parse_rules_answer(&json!({"rules": {"kind": "show"}}), &|_| Err(
+                "typed check failed".into()
+            ))
+            .unwrap_err(),
+            "typed check failed"
+        );
     }
 }

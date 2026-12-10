@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, FixedOffset, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Duration, FixedOffset, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime,
+    TimeZone, Utc,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::classify::{Classified, ShowOverride};
@@ -94,7 +97,18 @@ pub struct Pool {
     pub prefer_boost: Option<f64>,
 }
 
-pub const DAY_KEYS: [&str; 10] = ["daily", "weekday", "weekend", "saturday", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday"];
+pub const DAY_KEYS: [&str; 10] = [
+    "daily",
+    "weekday",
+    "weekend",
+    "saturday",
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+];
 
 /// A channel's programming template: slots per day type plus the pools they draw from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -174,15 +188,26 @@ impl Template {
     }
 
     pub fn all_slots(&self) -> impl Iterator<Item = &Slot> {
-        DAY_KEYS.iter().filter_map(|k| self.slots_for_key(k)).flatten()
+        DAY_KEYS
+            .iter()
+            .filter_map(|k| self.slots_for_key(k))
+            .flatten()
     }
 
     /// A single-show template (`show = ...`) gets its one daily slot; idempotent.
     pub fn normalize(&mut self, day_start: &str) {
         if let Some(show) = &self.show {
-            if DAY_KEYS.iter().all(|k| self.slots_for_key(k).is_none_or(|s| s.is_empty())) {
+            if DAY_KEYS
+                .iter()
+                .all(|k| self.slots_for_key(k).is_none_or(|s| s.is_empty()))
+            {
                 let titles = show.names().join("|");
-                self.daily = Some(vec![Slot { at: day_start.to_owned(), pool: Some(PoolRef::One(format!("show:{titles}"))), block: Some(self.block.clone().unwrap_or(Block::Range(vec![3, 6]))), ..Default::default() }]);
+                self.daily = Some(vec![Slot {
+                    at: day_start.to_owned(),
+                    pool: Some(PoolRef::One(format!("show:{titles}"))),
+                    block: Some(self.block.clone().unwrap_or(Block::Range(vec![3, 6]))),
+                    ..Default::default()
+                }]);
                 if self.style.is_none() {
                     self.style = Some("none".into());
                 }
@@ -256,11 +281,15 @@ impl Settings {
         Zone::parse(&self.timezone)
     }
     pub fn day_start_time(&self) -> NaiveTime {
-        parse_hm(&self.day_start).unwrap_or_else(|| NaiveTime::from_hms_opt(5, 0, 0).expect("valid"))
+        parse_hm(&self.day_start)
+            .unwrap_or_else(|| NaiveTime::from_hms_opt(5, 0, 0).expect("valid"))
     }
     pub fn override_for(&self, title: &str) -> Option<&ShowOverride> {
         let t = title.to_lowercase();
-        self.shows.iter().find(|(k, _)| k.to_lowercase() == t).map(|(_, v)| v)
+        self.shows
+            .iter()
+            .find(|(k, _)| k.to_lowercase() == t)
+            .map(|(_, v)| v)
     }
 }
 
@@ -289,7 +318,9 @@ impl Zone {
         let body = t.trim_start_matches(['+', '-']);
         let (h, m) = body.split_once(':').unwrap_or((body, "0"));
         match (h.parse::<i32>(), m.parse::<i32>()) {
-            (Ok(h), Ok(m)) => FixedOffset::east_opt(sign * (h * 3600 + m * 60)).map(Zone::Fixed).unwrap_or(Zone::Local),
+            (Ok(h), Ok(m)) => FixedOffset::east_opt(sign * (h * 3600 + m * 60))
+                .map(Zone::Fixed)
+                .unwrap_or(Zone::Local),
             _ => Zone::Local,
         }
     }
@@ -326,7 +357,10 @@ impl Zone {
     }
 
     pub fn day_bounds(&self, date: NaiveDate, day_start: NaiveTime) -> (i64, i64) {
-        (self.to_ms(date.and_time(day_start)), self.to_ms((date + Duration::days(1)).and_time(day_start)))
+        (
+            self.to_ms(date.and_time(day_start)),
+            self.to_ms((date + Duration::days(1)).and_time(day_start)),
+        )
     }
 }
 
@@ -498,5 +532,8 @@ fn is_false(b: &bool) -> bool {
 
 /// The lineup of a manual channel (`config.lineup`).
 pub fn lineup_of(config: &serde_json::Value) -> Vec<LineupItem> {
-    config.get("lineup").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+    config
+        .get("lineup")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
 }

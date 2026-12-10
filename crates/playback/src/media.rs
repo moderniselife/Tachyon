@@ -42,7 +42,10 @@ impl SubStream {
 }
 
 pub fn is_image_subtitle(codec: &str) -> bool {
-    matches!(norm_codec(codec).as_str(), "pgs" | "vobsub" | "dvbsub" | "xsub")
+    matches!(
+        norm_codec(codec).as_str(),
+        "pgs" | "vobsub" | "dvbsub" | "xsub"
+    )
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -60,13 +63,21 @@ pub struct MediaInfo {
 impl MediaInfo {
     /// The audio track a player picks without being told: the flagged default, else the first.
     pub fn default_audio(&self) -> Option<&AudioStream> {
-        self.audio.iter().find(|a| a.default).or_else(|| self.audio.first())
+        self.audio
+            .iter()
+            .find(|a| a.default)
+            .or_else(|| self.audio.first())
     }
 
     pub fn total_bitrate_kbps(&self) -> Option<i64> {
         self.bitrate_kbps.or_else(|| {
             let v = self.video.as_ref()?.bitrate_kbps?;
-            Some(v + self.default_audio().and_then(|a| a.bitrate_kbps).unwrap_or(0))
+            Some(
+                v + self
+                    .default_audio()
+                    .and_then(|a| a.bitrate_kbps)
+                    .unwrap_or(0),
+            )
         })
     }
 }

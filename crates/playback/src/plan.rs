@@ -27,8 +27,16 @@ impl SegmentPlan {
             len *= 2.0;
         }
         let n = (duration_s / len).ceil() as usize;
-        let segments = (0..n).map(|i| Segment { start: i as f64 * len, dur: (duration_s - i as f64 * len).min(len) }).collect();
-        Self { segments, keyframe_aligned: false }
+        let segments = (0..n)
+            .map(|i| Segment {
+                start: i as f64 * len,
+                dur: (duration_s - i as f64 * len).min(len),
+            })
+            .collect();
+        Self {
+            segments,
+            keyframe_aligned: false,
+        }
     }
 
     /// Boundaries at keyframes (sorted, seconds), at least `min_len` apart. None when the
@@ -53,10 +61,16 @@ impl SegmentPlan {
         let segments = starts
             .iter()
             .enumerate()
-            .map(|(i, &s)| Segment { start: s, dur: starts.get(i + 1).copied().unwrap_or(duration_s) - s })
+            .map(|(i, &s)| Segment {
+                start: s,
+                dur: starts.get(i + 1).copied().unwrap_or(duration_s) - s,
+            })
             .filter(|s| s.dur > 0.0)
             .collect();
-        Some(Self { segments, keyframe_aligned: true })
+        Some(Self {
+            segments,
+            keyframe_aligned: true,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -70,7 +84,8 @@ impl SegmentPlan {
     /// The segment containing time `t` (clamped to the ends).
     pub fn index_at(&self, t: f64) -> usize {
         let i = self.segments.partition_point(|s| s.start <= t);
-        i.saturating_sub(1).min(self.segments.len().saturating_sub(1))
+        i.saturating_sub(1)
+            .min(self.segments.len().saturating_sub(1))
     }
 
     pub fn max_duration(&self) -> f64 {
@@ -94,7 +109,13 @@ mod tests {
     fn grid_covers_the_duration() {
         let p = SegmentPlan::grid(10.0);
         assert_eq!(p.len(), 3);
-        assert_eq!(p.segments[2], Segment { start: 8.0, dur: 2.0 });
+        assert_eq!(
+            p.segments[2],
+            Segment {
+                start: 8.0,
+                dur: 2.0
+            }
+        );
         assert_eq!(p.index_at(0.0), 0);
         assert_eq!(p.index_at(4.0), 1);
         assert_eq!(p.index_at(99.0), 2);

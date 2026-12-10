@@ -76,13 +76,20 @@ fn art_key(meta: &Value, field: &str) -> Option<String> {
 
 /// The art-store key serving `ty` for a title of `kind`, with the fallbacks that make clients
 /// look good: seasons use the show's poster, episodes without a still use the show's backdrop.
-pub fn resolve_art(kind: &str, meta: &Value, show_meta: Option<&Value>, ty: ImageType) -> Option<String> {
+pub fn resolve_art(
+    kind: &str,
+    meta: &Value,
+    show_meta: Option<&Value>,
+    ty: ImageType,
+) -> Option<String> {
     let own = |f: &str| art_key(meta, f);
     let show = |f: &str| show_meta.and_then(|m| art_key(m, f));
     match (kind, ty) {
         ("movie" | "show", ImageType::Primary) => own("poster"),
         ("season", ImageType::Primary) => own("poster").or_else(|| show("poster")),
-        ("episode", ImageType::Primary) => own("thumb").or_else(|| own("poster")).or_else(|| show("backdrop")),
+        ("episode", ImageType::Primary) => own("thumb")
+            .or_else(|| own("poster"))
+            .or_else(|| show("backdrop")),
         ("movie" | "show", ImageType::Thumb) => own("thumb").or_else(|| own("backdrop")),
         ("season", ImageType::Thumb) => show("thumb").or_else(|| show("backdrop")),
         ("episode", ImageType::Thumb) => own("thumb"),
@@ -111,18 +118,33 @@ fn is_folder(kind: &str) -> bool {
 
 pub fn user_data(row: &ItemRow) -> UserItemDataDto {
     let folder = is_folder(&row.kind);
-    let played = if folder { row.ep_total.unwrap_or(0) > 0 && row.ep_unplayed.unwrap_or(0) == 0 } else { row.played == Some(true) };
-    let position = if played || folder { 0 } else { row.position_ms.unwrap_or(0).max(0) };
+    let played = if folder {
+        row.ep_total.unwrap_or(0) > 0 && row.ep_unplayed.unwrap_or(0) == 0
+    } else {
+        row.played == Some(true)
+    };
+    let position = if played || folder {
+        0
+    } else {
+        row.position_ms.unwrap_or(0).max(0)
+    };
     let percentage = match (position, row.duration_ms) {
         (p, Some(d)) if p > 0 && d > 0 => Some((p as f64 / d as f64 * 100.0).clamp(0.0, 100.0)),
         _ => None,
     };
     UserItemDataDto {
         playback_position_ticks: ms_to_ticks(position),
-        play_count: if folder { i32::from(played) } else { row.play_count.unwrap_or(0) },
+        play_count: if folder {
+            i32::from(played)
+        } else {
+            row.play_count.unwrap_or(0)
+        },
         is_favorite: row.favorite,
         played,
-        key: row.tmdb_id.map(|t| t.to_string()).unwrap_or_else(|| ids::title(row.id).to_dashed()),
+        key: row
+            .tmdb_id
+            .map(|t| t.to_string())
+            .unwrap_or_else(|| ids::title(row.id).to_dashed()),
         item_id: ids::title(row.id),
         rating: None,
         played_percentage: percentage,
@@ -136,10 +158,21 @@ pub fn user_data(row: &ItemRow) -> UserItemDataDto {
 
 /// Jellyfin container name of a file: the extension when it is a known one, else what the probe said.
 pub fn container_of(file: &FileRow) -> String {
-    let ext = file.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let ext = file
+        .path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
-        "mkv" | "mp4" | "m4v" | "avi" | "mov" | "webm" | "ts" | "m2ts" | "wmv" | "flv" | "mpg" | "mpeg" => ext,
-        _ => file.container.as_deref().and_then(|c| c.split(',').next()).unwrap_or("mkv").to_owned(),
+        "mkv" | "mp4" | "m4v" | "avi" | "mov" | "webm" | "ts" | "m2ts" | "wmv" | "flv" | "mpg"
+        | "mpeg" => ext,
+        _ => file
+            .container
+            .as_deref()
+            .and_then(|c| c.split(',').next())
+            .unwrap_or("mkv")
+            .to_owned(),
     }
 }
 
@@ -191,7 +224,19 @@ pub fn range_type(hdr: Option<&str>) -> (VideoRange, VideoRangeType) {
 }
 
 fn is_text_subtitle(codec: &str) -> bool {
-    matches!(codec, "subrip" | "srt" | "ass" | "ssa" | "webvtt" | "vtt" | "mov_text" | "text" | "subviewer" | "microdvd")
+    matches!(
+        codec,
+        "subrip"
+            | "srt"
+            | "ass"
+            | "ssa"
+            | "webvtt"
+            | "vtt"
+            | "mov_text"
+            | "text"
+            | "subviewer"
+            | "microdvd"
+    )
 }
 
 pub fn media_stream(s: &StreamRow) -> MediaStream {
@@ -221,7 +266,10 @@ pub fn media_stream(s: &StreamRow) -> MediaStream {
             m.stream_type = MediaStreamType::Audio;
             m.channels = s.channels;
             m.channel_layout = s.channels.and_then(channel_layout).map(str::to_owned);
-            let mut parts = vec![lang.clone().unwrap_or_else(|| "Undetermined".into()), codec.to_uppercase()];
+            let mut parts = vec![
+                lang.clone().unwrap_or_else(|| "Undetermined".into()),
+                codec.to_uppercase(),
+            ];
             if let Some(l) = m.channel_layout.clone() {
                 parts.push(l);
             }
@@ -234,7 +282,10 @@ pub fn media_stream(s: &StreamRow) -> MediaStream {
             m.stream_type = MediaStreamType::Subtitle;
             m.is_text_subtitle_stream = is_text_subtitle(&codec);
             m.delivery_method = Some(SubtitleDeliveryMethod::Embed);
-            let mut parts = vec![lang.unwrap_or_else(|| "Undetermined".into()), codec.to_uppercase()];
+            let mut parts = vec![
+                lang.unwrap_or_else(|| "Undetermined".into()),
+                codec.to_uppercase(),
+            ];
             if s.is_default {
                 parts.push("Default".into());
             }
@@ -246,19 +297,41 @@ pub fn media_stream(s: &StreamRow) -> MediaStream {
 
 /// One playable version. `primary` is the item's own id (real Jellyfin uses the item id as the
 /// source id of a single-file item); extra versions use the file's GUID.
-pub fn media_source(item: Guid, file: &FileRow, primary: bool, streams: &[StreamRow], with_streams: bool) -> MediaSourceInfo {
+pub fn media_source(
+    item: Guid,
+    file: &FileRow,
+    primary: bool,
+    streams: &[StreamRow],
+    with_streams: bool,
+) -> MediaSourceInfo {
     let media: Vec<MediaStream> = streams.iter().map(media_stream).collect();
     let duration = file.duration_ms.filter(|d| *d > 0);
-    let default_audio = streams.iter().find(|s| s.kind == "audio" && s.is_default).or_else(|| streams.iter().find(|s| s.kind == "audio")).map(|s| s.idx);
-    let default_sub = streams.iter().find(|s| s.kind == "subtitle" && s.is_default).map(|s| s.idx);
-    let name = file.label.clone().or_else(|| file.path.rsplit('/').next().map(|n| n.rsplit_once('.').map_or(n, |(stem, _)| stem).to_owned()));
+    let default_audio = streams
+        .iter()
+        .find(|s| s.kind == "audio" && s.is_default)
+        .or_else(|| streams.iter().find(|s| s.kind == "audio"))
+        .map(|s| s.idx);
+    let default_sub = streams
+        .iter()
+        .find(|s| s.kind == "subtitle" && s.is_default)
+        .map(|s| s.idx);
+    let name = file.label.clone().or_else(|| {
+        file.path
+            .rsplit('/')
+            .next()
+            .map(|n| n.rsplit_once('.').map_or(n, |(stem, _)| stem).to_owned())
+    });
     MediaSourceInfo {
         protocol: MediaProtocol::File,
         supports_direct_play: true,
         supports_direct_stream: true,
         supports_transcoding: false,
         supports_probing: true,
-        id: Some(if primary { item.to_string() } else { ids::file(file.id).to_string() }),
+        id: Some(if primary {
+            item.to_string()
+        } else {
+            ids::file(file.id).to_string()
+        }),
         container: Some(container_of(file)),
         size: Some(file.size),
         name,
@@ -285,7 +358,14 @@ pub fn item_kind(kind: &str) -> BaseItemKind {
 }
 
 fn strings(meta: &Value, key: &str) -> Vec<String> {
-    meta.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+    meta.get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn series_status(meta: &Value) -> Option<String> {
@@ -297,14 +377,24 @@ fn series_status(meta: &Value) -> Option<String> {
 }
 
 fn premiere(row: &ItemRow) -> Option<String> {
-    let date = row.air_date.or_else(|| row.metadata.get("releaseDate").and_then(Value::as_str).and_then(|d| d.parse().ok()))?;
+    let date = row.air_date.or_else(|| {
+        row.metadata
+            .get("releaseDate")
+            .and_then(Value::as_str)
+            .and_then(|d| d.parse().ok())
+    })?;
     let secs = date.and_hms_opt(0, 0, 0)?.and_utc().timestamp();
     Some(format_datetime_utc(secs, 0))
 }
 
 /// The `BaseItemDto` of a title. `files`/`streams` are only needed when media sources, streams or
 /// container details are asked for (pass empty otherwise).
-pub fn base_item(row: &ItemRow, files: &[FileRow], streams: &HashMap<i64, Vec<StreamRow>>, ctx: &Ctx) -> BaseItemDto {
+pub fn base_item(
+    row: &ItemRow,
+    files: &[FileRow],
+    streams: &HashMap<i64, Vec<StreamRow>>,
+    ctx: &Ctx,
+) -> BaseItemDto {
     let id = ids::title(row.id);
     let meta = &row.metadata;
     let playable = matches!(row.kind.as_str(), "movie" | "episode");
@@ -321,13 +411,24 @@ pub fn base_item(row: &ItemRow, files: &[FileRow], streams: &HashMap<i64, Vec<St
         can_download: playable.then_some(true),
         is_folder: Some(folder),
         premiere_date: premiere(row),
-        production_year: row.year.or_else(|| row.air_date.map(|d| d.format("%Y").to_string().parse().unwrap_or(0)).filter(|y| *y > 0)),
-        official_rating: meta.get("contentRating").and_then(Value::as_str).map(str::to_owned),
+        production_year: row.year.or_else(|| {
+            row.air_date
+                .map(|d| d.format("%Y").to_string().parse().unwrap_or(0))
+                .filter(|y| *y > 0)
+        }),
+        official_rating: meta
+            .get("contentRating")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         community_rating: meta.get("rating").and_then(Value::as_f64),
         user_data: Some(user_data(row)),
         location_type: playable.then_some(LocationType::FileSystem),
         media_type: playable.then(|| "Video".to_owned()),
-        run_time_ticks: if playable { row.duration_ms.filter(|d| *d > 0).map(ms_to_ticks) } else { None },
+        run_time_ticks: if playable {
+            row.duration_ms.filter(|d| *d > 0).map(ms_to_ticks)
+        } else {
+            None
+        },
         ..Default::default()
     };
 
@@ -350,21 +451,48 @@ pub fn base_item(row: &ItemRow, files: &[FileRow], streams: &HashMap<i64, Vec<St
     }
     if ctx.wants("genres") {
         let g = strings(meta, "genres");
-        d.genre_items = Some(g.iter().map(|n| NameGuidPair { id: ids::name(n), name: Some(n.clone()) }).collect());
+        d.genre_items = Some(
+            g.iter()
+                .map(|n| NameGuidPair {
+                    id: ids::name(n),
+                    name: Some(n.clone()),
+                })
+                .collect(),
+        );
         d.genres = Some(g);
     }
     if ctx.wants("taglines") {
-        d.taglines = Some(meta.get("tagline").and_then(Value::as_str).map(|t| vec![t.to_owned()]).unwrap_or_default());
+        d.taglines = Some(
+            meta.get("tagline")
+                .and_then(Value::as_str)
+                .map(|t| vec![t.to_owned()])
+                .unwrap_or_default(),
+        );
     }
     if ctx.wants("studios") {
         let mut s = strings(meta, "studios");
         if s.is_empty() {
-            s.extend(["studio", "network"].iter().filter_map(|k| meta.get(*k).and_then(Value::as_str).map(str::to_owned)));
+            s.extend(
+                ["studio", "network"]
+                    .iter()
+                    .filter_map(|k| meta.get(*k).and_then(Value::as_str).map(str::to_owned)),
+            );
         }
-        d.studios = Some(s.into_iter().map(|n| NameGuidPair { id: ids::name(&n), name: Some(n) }).collect());
+        d.studios = Some(
+            s.into_iter()
+                .map(|n| NameGuidPair {
+                    id: ids::name(&n),
+                    name: Some(n),
+                })
+                .collect(),
+        );
     }
     if ctx.wants("people") {
-        let people = meta.get("cast").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]);
+        let people = meta
+            .get("cast")
+            .and_then(Value::as_array)
+            .map(|a| a.as_slice())
+            .unwrap_or(&[]);
         d.people = Some(
             people
                 .iter()
@@ -372,7 +500,10 @@ pub fn base_item(row: &ItemRow, files: &[FileRow], streams: &HashMap<i64, Vec<St
                     let name = p.get("name")?.as_str()?.to_owned();
                     Some(BaseItemPerson {
                         id: ids::name(&name),
-                        role: p.get("character").and_then(Value::as_str).map(str::to_owned),
+                        role: p
+                            .get("character")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         person_type: Some("Actor".into()),
                         name: Some(name),
                         primary_image_tag: None,
@@ -391,10 +522,20 @@ pub fn base_item(row: &ItemRow, files: &[FileRow], streams: &HashMap<i64, Vec<St
     }
 
     let tags = image_tags(row);
-    d.primary_image_aspect_ratio = tags.contains_key("Primary").then_some(if row.kind == "episode" { 16.0 / 9.0 } else { 2.0 / 3.0 });
+    d.primary_image_aspect_ratio =
+        tags.contains_key("Primary")
+            .then_some(if row.kind == "episode" {
+                16.0 / 9.0
+            } else {
+                2.0 / 3.0
+            });
     d.image_tags = Some(tags);
     if matches!(row.kind.as_str(), "movie" | "show") {
-        d.backdrop_image_tags = Some(resolve_art(&row.kind, meta, None, ImageType::Backdrop).into_iter().collect());
+        d.backdrop_image_tags = Some(
+            resolve_art(&row.kind, meta, None, ImageType::Backdrop)
+                .into_iter()
+                .collect(),
+        );
     } else {
         d.backdrop_image_tags = Some(Vec::new());
     }
@@ -447,12 +588,25 @@ pub fn base_item(row: &ItemRow, files: &[FileRow], streams: &HashMap<i64, Vec<St
                 files
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| media_source(id, f, i == 0, streams.get(&f.id).map(Vec::as_slice).unwrap_or(&[]), true))
+                    .map(|(i, f)| {
+                        media_source(
+                            id,
+                            f,
+                            i == 0,
+                            streams.get(&f.id).map(Vec::as_slice).unwrap_or(&[]),
+                            true,
+                        )
+                    })
                     .collect(),
             );
         }
         if ctx.wants("mediastreams") {
-            d.media_streams = best.map(|f| streams.get(&f.id).map(|s| s.iter().map(media_stream).collect()).unwrap_or_default());
+            d.media_streams = best.map(|f| {
+                streams
+                    .get(&f.id)
+                    .map(|s| s.iter().map(media_stream).collect())
+                    .unwrap_or_default()
+            });
         }
     }
     d
@@ -464,7 +618,9 @@ fn fill_series(d: &mut BaseItemDto, row: &ItemRow) {
     let show_id = ids::title(show);
     d.series_id = Some(show_id);
     d.series_name = row.show_name.clone();
-    let Some(sm) = row.show_meta.as_ref() else { return };
+    let Some(sm) = row.show_meta.as_ref() else {
+        return;
+    };
     d.series_primary_image_tag = art_key(sm, "poster");
     if let Some(b) = art_key(sm, "backdrop") {
         d.parent_backdrop_item_id = Some(show_id);
@@ -505,16 +661,27 @@ pub fn library_item(lib: &LibraryRow, ctx: &Ctx) -> BaseItemDto {
         collection_type,
         child_count: Some(lib.count as i32),
         location_type: Some(LocationType::FileSystem),
-        image_tags: Some(HashMap::from([("Primary".to_owned(), format!("lib{}", lib.id))])),
+        image_tags: Some(HashMap::from([(
+            "Primary".to_owned(),
+            format!("lib{}", lib.id),
+        )])),
         backdrop_image_tags: Some(Vec::new()),
         primary_image_aspect_ratio: Some(16.0 / 9.0),
-        user_data: Some(UserItemDataDto { key: id.to_dashed(), item_id: id, ..Default::default() }),
+        user_data: Some(UserItemDataDto {
+            key: id.to_dashed(),
+            item_id: id,
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
 
 pub fn query_result(items: Vec<BaseItemDto>, total: i64, start: i64) -> BaseItemDtoQueryResult {
-    BaseItemDtoQueryResult { items, total_record_count: total.clamp(0, i32::MAX as i64) as i32, start_index: start.clamp(0, i32::MAX as i64) as i32 }
+    BaseItemDtoQueryResult {
+        items,
+        total_record_count: total.clamp(0, i32::MAX as i64) as i32,
+        start_index: start.clamp(0, i32::MAX as i64) as i32,
+    }
 }
 
 pub fn search_hint(d: &BaseItemDto, matched: &str) -> SearchHint {
@@ -524,7 +691,10 @@ pub fn search_hint(d: &BaseItemDto, matched: &str) -> SearchHint {
         name: d.name.clone(),
         matched_term: Some(matched.to_owned()),
         production_year: d.production_year,
-        primary_image_tag: d.image_tags.as_ref().and_then(|t| t.get("Primary").cloned()),
+        primary_image_tag: d
+            .image_tags
+            .as_ref()
+            .and_then(|t| t.get("Primary").cloned()),
         hint_type: Some(d.item_type),
         is_folder: d.is_folder,
         run_time_ticks: d.run_time_ticks,
@@ -638,15 +808,34 @@ mod tests {
     }
 
     fn ctx<'a>(fields: &'a HashSet<String>, single: bool) -> Ctx<'a> {
-        Ctx { server_id: "srv", fields, single }
+        Ctx {
+            server_id: "srv",
+            fields,
+            single,
+        }
     }
 
     fn file() -> FileRow {
-        FileRow { id: 9, title_id: 5, path: "movies/The Matrix (1999).mkv".into(), size: 8_000_000_000, container: Some("matroska,webm".into()), duration_ms: Some(8_160_000), source: "s".into(), label: None }
+        FileRow {
+            id: 9,
+            title_id: 5,
+            path: "movies/The Matrix (1999).mkv".into(),
+            size: 8_000_000_000,
+            container: Some("matroska,webm".into()),
+            duration_ms: Some(8_160_000),
+            source: "s".into(),
+            label: None,
+        }
     }
 
     fn streams() -> HashMap<i64, Vec<StreamRow>> {
-        let s = |idx: i32, kind: &str, codec: &str, lang: Option<&str>, ch: Option<i32>, h: Option<i32>, def: bool| StreamRow {
+        let s = |idx: i32,
+                 kind: &str,
+                 codec: &str,
+                 lang: Option<&str>,
+                 ch: Option<i32>,
+                 h: Option<i32>,
+                 def: bool| StreamRow {
             file_id: 9,
             idx,
             kind: kind.into(),
@@ -659,7 +848,14 @@ mod tests {
             hdr: None,
             is_default: def,
         };
-        HashMap::from([(9, vec![s(0, "video", "h264", None, None, Some(1080), true), s(1, "audio", "ac3", Some("eng"), Some(6), None, true), s(2, "subtitle", "subrip", Some("eng"), None, None, false)])])
+        HashMap::from([(
+            9,
+            vec![
+                s(0, "video", "h264", None, None, Some(1080), true),
+                s(1, "audio", "ac3", Some("eng"), Some(6), None, true),
+                s(2, "subtitle", "subrip", Some("eng"), None, None, false),
+            ],
+        )])
     }
 
     #[test]
@@ -680,20 +876,41 @@ mod tests {
         assert_eq!(v["UserData"]["Played"], false);
         assert!(v.get("Overview").is_none(), "heavy fields only when asked");
         assert!(v.get("MediaSources").is_none());
-        assert!(v.as_object().unwrap().values().all(|x| !x.is_null()), "nulls are omitted");
+        assert!(
+            v.as_object().unwrap().values().all(|x| !x.is_null()),
+            "nulls are omitted"
+        );
     }
 
     #[test]
     fn fields_and_single_unlock_heavy_properties() {
-        let f: HashSet<String> = ["overview", "genres", "mediasources", "people", "providerids"].map(String::from).into();
+        let f: HashSet<String> = [
+            "overview",
+            "genres",
+            "mediasources",
+            "people",
+            "providerids",
+        ]
+        .map(String::from)
+        .into();
         let d = base_item(&row("movie"), &[file()], &streams(), &ctx(&f, false));
         assert_eq!(d.overview.as_deref(), Some("Neo."));
         assert_eq!(d.genres.as_ref().unwrap(), &["Action", "Sci-Fi"]);
-        assert_eq!(d.people.as_ref().unwrap()[0].name.as_deref(), Some("Keanu Reeves"));
-        assert_eq!(d.provider_ids.as_ref().unwrap()["Imdb"].as_deref(), Some("tt0133093"));
+        assert_eq!(
+            d.people.as_ref().unwrap()[0].name.as_deref(),
+            Some("Keanu Reeves")
+        );
+        assert_eq!(
+            d.provider_ids.as_ref().unwrap()["Imdb"].as_deref(),
+            Some("tt0133093")
+        );
         let ms = d.media_sources.as_ref().unwrap();
         assert_eq!(ms.len(), 1);
-        assert_eq!(ms[0].id.as_deref(), Some(ids::title(5).to_string().as_str()), "single file: source id is the item id");
+        assert_eq!(
+            ms[0].id.as_deref(),
+            Some(ids::title(5).to_string().as_str()),
+            "single file: source id is the item id"
+        );
         let none = HashSet::new();
         let single = base_item(&row("movie"), &[file()], &streams(), &ctx(&none, true));
         assert!(single.media_sources.is_some() && single.overview.is_some());
@@ -704,14 +921,32 @@ mod tests {
         let s = media_source(ids::title(5), &file(), true, &streams()[&9], true);
         let v = serde_json::to_value(&s).unwrap();
         for k in [
-            "Protocol", "Type", "IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "SupportsTranscoding", "SupportsDirectStream",
-            "SupportsDirectPlay", "IsInfiniteStream", "RequiresOpening", "RequiresClosing", "RequiresLooping", "SupportsProbing", "TranscodingSubProtocol", "HasSegments",
+            "Protocol",
+            "Type",
+            "IsRemote",
+            "ReadAtNativeFramerate",
+            "IgnoreDts",
+            "IgnoreIndex",
+            "GenPtsInput",
+            "SupportsTranscoding",
+            "SupportsDirectStream",
+            "SupportsDirectPlay",
+            "IsInfiniteStream",
+            "RequiresOpening",
+            "RequiresClosing",
+            "RequiresLooping",
+            "SupportsProbing",
+            "TranscodingSubProtocol",
+            "HasSegments",
         ] {
             assert!(v.get(k).is_some(), "missing {k}");
         }
         assert_eq!(v["SupportsDirectPlay"], true);
         assert_eq!(v["SupportsTranscoding"], false);
-        assert!(v.get("TranscodingUrl").is_none() && v.get("Path").is_none(), "no source path or transcode url leaks");
+        assert!(
+            v.get("TranscodingUrl").is_none() && v.get("Path").is_none(),
+            "no source path or transcode url leaks"
+        );
         assert_eq!(v["Container"], "mkv");
         assert_eq!(v["Size"], 8_000_000_000i64);
         assert_eq!(v["Bitrate"], 7_843_137);
@@ -729,7 +964,21 @@ mod tests {
         let ms: Vec<MediaStream> = st[&9].iter().map(media_stream).collect();
         let v = serde_json::to_value(&ms).unwrap();
         for s in v.as_array().unwrap() {
-            for k in ["Index", "Type", "IsInterlaced", "IsDefault", "IsForced", "IsHearingImpaired", "IsOriginal", "IsExternal", "IsTextSubtitleStream", "SupportsExternalStream", "VideoRange", "VideoRangeType", "AudioSpatialFormat"] {
+            for k in [
+                "Index",
+                "Type",
+                "IsInterlaced",
+                "IsDefault",
+                "IsForced",
+                "IsHearingImpaired",
+                "IsOriginal",
+                "IsExternal",
+                "IsTextSubtitleStream",
+                "SupportsExternalStream",
+                "VideoRange",
+                "VideoRangeType",
+                "AudioSpatialFormat",
+            ] {
                 assert!(s.get(k).is_some(), "missing {k} in {s}");
             }
         }
@@ -746,11 +995,26 @@ mod tests {
     #[test]
     fn hdr_mapping() {
         assert_eq!(range_type(None), (VideoRange::SDR, VideoRangeType::SDR));
-        assert_eq!(range_type(Some("HDR10")), (VideoRange::HDR, VideoRangeType::HDR10));
-        assert_eq!(range_type(Some("Dolby Vision")), (VideoRange::HDR, VideoRangeType::DOVI));
-        assert_eq!(range_type(Some("HLG")), (VideoRange::HDR, VideoRangeType::HLG));
-        assert_eq!(range_type(Some("HDR10+")), (VideoRange::HDR, VideoRangeType::HDR10Plus));
-        assert_eq!(range_type(Some("weird")), (VideoRange::Unknown, VideoRangeType::Unknown));
+        assert_eq!(
+            range_type(Some("HDR10")),
+            (VideoRange::HDR, VideoRangeType::HDR10)
+        );
+        assert_eq!(
+            range_type(Some("Dolby Vision")),
+            (VideoRange::HDR, VideoRangeType::DOVI)
+        );
+        assert_eq!(
+            range_type(Some("HLG")),
+            (VideoRange::HDR, VideoRangeType::HLG)
+        );
+        assert_eq!(
+            range_type(Some("HDR10+")),
+            (VideoRange::HDR, VideoRangeType::HDR10Plus)
+        );
+        assert_eq!(
+            range_type(Some("weird")),
+            (VideoRange::Unknown, VideoRangeType::Unknown)
+        );
     }
 
     #[test]
@@ -804,8 +1068,14 @@ mod tests {
         assert_eq!(d.series_name.as_deref(), Some("The Office"));
         assert_eq!((d.index_number, d.parent_index_number), (Some(3), Some(2)));
         assert_eq!(d.parent_backdrop_item_id, Some(ids::title(9)));
-        assert_eq!(d.parent_backdrop_image_tags.as_ref().unwrap()[0], "e".repeat(40));
-        assert_eq!(d.series_primary_image_tag.as_deref(), Some("d".repeat(40).as_str()));
+        assert_eq!(
+            d.parent_backdrop_image_tags.as_ref().unwrap()[0],
+            "e".repeat(40)
+        );
+        assert_eq!(
+            d.series_primary_image_tag.as_deref(),
+            Some("d".repeat(40).as_str())
+        );
         // No own still: Primary falls back to the show's backdrop.
         assert_eq!(d.image_tags.as_ref().unwrap()["Primary"], "e".repeat(40));
         assert_eq!(d.primary_image_aspect_ratio, Some(16.0 / 9.0));
@@ -826,7 +1096,11 @@ mod tests {
         assert_eq!(d.series_id, Some(ids::title(9)));
         assert_eq!(d.is_folder, Some(true));
         assert_eq!(d.child_count, Some(3));
-        assert_eq!(d.image_tags.as_ref().unwrap()["Primary"], "d".repeat(40), "season poster falls back to the show's");
+        assert_eq!(
+            d.image_tags.as_ref().unwrap()["Primary"],
+            "d".repeat(40),
+            "season poster falls back to the show's"
+        );
     }
 
     #[test]
@@ -847,15 +1121,27 @@ mod tests {
     #[test]
     fn library_view_dto() {
         let none = HashSet::new();
-        let lib = |kind: &str| LibraryRow { id: 2, name: "Movies".into(), kind: kind.into(), created_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(), count: 12 };
+        let lib = |kind: &str| LibraryRow {
+            id: 2,
+            name: "Movies".into(),
+            kind: kind.into(),
+            created_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+            count: 12,
+        };
         let d = library_item(&lib("movies"), &ctx(&none, false));
         let v = serde_json::to_value(&d).unwrap();
         assert_eq!(v["Type"], "CollectionFolder");
         assert_eq!(v["CollectionType"], "movies");
         assert_eq!(v["IsFolder"], true);
         assert!(v["ImageTags"]["Primary"].is_string());
-        assert_eq!(library_item(&lib("anime"), &ctx(&none, false)).collection_type, Some(CollectionType::Tvshows));
-        assert_eq!(library_item(&lib("mixed"), &ctx(&none, false)).collection_type, None);
+        assert_eq!(
+            library_item(&lib("anime"), &ctx(&none, false)).collection_type,
+            Some(CollectionType::Tvshows)
+        );
+        assert_eq!(
+            library_item(&lib("mixed"), &ctx(&none, false)).collection_type,
+            None
+        );
     }
 
     #[test]
@@ -868,7 +1154,15 @@ mod tests {
         assert_eq!(v["Policy"]["EnableMediaPlayback"], true);
         assert!(v["Policy"].as_object().unwrap().len() >= 30);
         assert!(v["Configuration"].as_object().unwrap().len() >= 13);
-        let si = session_info(&u, &AuthHeader { client: Some("Swiftfin".into()), device_id: Some("D".into()), ..Default::default() }, "srv");
+        let si = session_info(
+            &u,
+            &AuthHeader {
+                client: Some("Swiftfin".into()),
+                device_id: Some("D".into()),
+                ..Default::default()
+            },
+            "srv",
+        );
         let v = serde_json::to_value(&si).unwrap();
         assert_eq!(v["Client"], "Swiftfin");
         assert!(v["PlayableMediaTypes"].is_array() && v["IsActive"].is_boolean());
@@ -878,8 +1172,15 @@ mod tests {
     #[test]
     fn art_resolution_fallbacks() {
         let m = json!({"poster": format!("/api/v1/art/{}", "a".repeat(40)), "thumb": "not-ours"});
-        assert_eq!(resolve_art("movie", &m, None, ImageType::Primary), Some("a".repeat(40)));
-        assert_eq!(resolve_art("movie", &m, None, ImageType::Thumb), None, "foreign urls are ignored");
+        assert_eq!(
+            resolve_art("movie", &m, None, ImageType::Primary),
+            Some("a".repeat(40))
+        );
+        assert_eq!(
+            resolve_art("movie", &m, None, ImageType::Thumb),
+            None,
+            "foreign urls are ignored"
+        );
         assert_eq!(resolve_art("movie", &m, None, ImageType::Logo), None);
         assert_eq!(ImageType::parse("PRIMARY"), Some(ImageType::Primary));
         assert_eq!(ImageType::parse("nope"), None);

@@ -11,7 +11,10 @@ pub struct Slots {
 
 impl Slots {
     pub fn add_recording(&self, recording: i64, tuner: i64, channel: i64) {
-        self.recordings.lock().unwrap().insert(recording, (tuner, channel));
+        self.recordings
+            .lock()
+            .unwrap()
+            .insert(recording, (tuner, channel));
     }
 
     pub fn remove_recording(&self, recording: i64) {
@@ -20,10 +23,21 @@ impl Slots {
 
     /// Channels being recorded on the tuner.
     pub fn channels(&self, tuner: i64) -> HashSet<i64> {
-        self.recordings.lock().unwrap().values().filter(|(t, _)| *t == tuner).map(|(_, c)| *c).collect()
+        self.recordings
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|(t, _)| *t == tuner)
+            .map(|(_, c)| *c)
+            .collect()
     }
 
     pub fn recording_count(&self, tuner: i64) -> usize {
-        self.recordings.lock().unwrap().values().filter(|(t, _)| *t == tuner).count()
+        self.recordings
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|(t, _)| *t == tuner)
+            .count()
     }
 }

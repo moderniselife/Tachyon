@@ -73,7 +73,15 @@ impl DataMove {
         watched_within: impl Fn(Duration) -> bool + Send + Sync + 'static,
         restart: impl Fn() -> Result<(), String> + Send + Sync + 'static,
     ) -> Arc<Self> {
-        let status = Status { phase: Phase::Idle, from: from.display().to_string(), to: None, copied_bytes: 0, total_bytes: 0, files: 0, message: None };
+        let status = Status {
+            phase: Phase::Idle,
+            from: from.display().to_string(),
+            to: None,
+            copied_bytes: 0,
+            total_bytes: 0,
+            files: 0,
+            message: None,
+        };
         Arc::new(Self {
             from,
             pool,
@@ -93,7 +101,10 @@ impl DataMove {
     /// an earlier move left behind.
     pub async fn overview(&self) -> Value {
         let from = self.from.clone();
-        let disk = tokio::task::spawn_blocking(move || crate::sysinfo::disk(&from)).await.ok().flatten();
+        let disk = tokio::task::spawn_blocking(move || crate::sysinfo::disk(&from))
+            .await
+            .ok()
+            .flatten();
         let previous = sqlx::query_scalar::<_, Value>("SELECT value FROM settings WHERE key = $1")
             .bind(PREVIOUS)
             .fetch_optional(&self.pool)
@@ -155,23 +166,35 @@ impl DataMove {
 
     /// Deletes the folder an earlier move left behind.
     pub async fn delete_previous(&self) -> Result<(), String> {
-        let prev: Option<String> = sqlx::query_scalar::<_, Value>("SELECT value FROM settings WHERE key = $1")
-            .bind(PREVIOUS)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?
-            .and_then(|v| v.as_str().map(str::to_owned));
-        let Some(prev) = prev else { return Err("There is no old data folder to delete.".into()) };
+        let prev: Option<String> =
+            sqlx::query_scalar::<_, Value>("SELECT value FROM settings WHERE key = $1")
+                .bind(PREVIOUS)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .and_then(|v| v.as_str().map(str::to_owned));
+        let Some(prev) = prev else {
+            return Err("There is no old data folder to delete.".into());
+        };
         let prev = PathBuf::from(prev);
         if prev == self.from || self.from.starts_with(&prev) || prev.parent().is_none() {
             return Err("That folder is the one in use.".into());
         }
         let p = prev.clone();
-        tokio::task::spawn_blocking(move || if p.exists() { std::fs::remove_dir_all(&p) } else { Ok(()) })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("Couldn't delete {}: {e}", prev.display()))?;
-        let _ = sqlx::query("DELETE FROM settings WHERE key = $1").bind(PREVIOUS).execute(&self.pool).await;
+        tokio::task::spawn_blocking(move || {
+            if p.exists() {
+                std::fs::remove_dir_all(&p)
+            } else {
+                Ok(())
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Couldn't delete {}: {e}", prev.display()))?;
+        let _ = sqlx::query("DELETE FROM settings WHERE key = $1")
+            .bind(PREVIOUS)
+            .execute(&self.pool)
+            .await;
         Ok(())
     }
 
@@ -189,11 +212,21 @@ impl DataMove {
 
     async fn run(self: &Arc<Self>, to: &Path) -> Result<(), String> {
         let (from, dest) = (self.from.clone(), to.to_path_buf());
-        let total = tokio::task::spawn_blocking(move || size_of(&from)).await.map_err(|e| e.to_string())?;
+        let total = tokio::task::spawn_blocking(move || size_of(&from))
+            .await
+            .map_err(|e| e.to_string())?;
         // Room for it all, plus a little.
-        if let Some(d) = tokio::task::spawn_blocking(move || crate::sysinfo::disk(&dest)).await.ok().flatten() {
+        if let Some(d) = tokio::task::spawn_blocking(move || crate::sysinfo::disk(&dest))
+            .await
+            .ok()
+            .flatten()
+        {
             if d.free < total + total / 20 {
-                return Err(format!("Not enough room: {} to copy, {} free there.", human(total), human(d.free)));
+                return Err(format!(
+                    "Not enough room: {} to copy, {} free there.",
+                    human(total),
+                    human(d.free)
+                ));
             }
         }
         self.set(|s| {
@@ -203,7 +236,9 @@ impl DataMove {
         self.copy_pass(to).await?;
         self.set(|s| {
             s.phase = Phase::Waiting;
-            s.message = Some("Copied. Switching over once nobody has watched anything for three minutes.".into());
+            s.message = Some(
+                "Copied. Switching over once nobody has watched anything for three minutes.".into(),
+            );
         });
         while (self.watched_within)(IDLE_FOR) {
             self.cancelled()?;
@@ -216,7 +251,10 @@ impl DataMove {
         });
         // What changed while the bulk copy ran: new indexes, artwork, trickplay sheets.
         self.copy_pass(to).await?;
-        for (k, v) in [(DATA_DIR, to.display().to_string()), (PREVIOUS, self.from.display().to_string())] {
+        for (k, v) in [
+            (DATA_DIR, to.display().to_string()),
+            (PREVIOUS, self.from.display().to_string()),
+        ] {
             sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()")
                 .bind(k)
                 .bind(json!(v))
@@ -232,7 +270,8 @@ impl DataMove {
             }),
             Err(_) => self.set(|s| {
                 s.phase = Phase::Done;
-                s.message = Some("Copied and saved. Restart Tachyon to start using the new folder.".into());
+                s.message =
+                    Some("Copied and saved. Restart Tachyon to start using the new folder.".into());
             }),
         }
         Ok(())
@@ -243,7 +282,9 @@ impl DataMove {
     async fn copy_pass(self: &Arc<Self>, to: &Path) -> Result<(), String> {
         let files = {
             let from = self.from.clone();
-            tokio::task::spawn_blocking(move || list(&from)).await.map_err(|e| e.to_string())?
+            tokio::task::spawn_blocking(move || list(&from))
+                .await
+                .map_err(|e| e.to_string())?
         };
         let mut done: u64 = 0;
         self.set(|s| {
@@ -257,7 +298,9 @@ impl DataMove {
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
             let (src, dst) = (self.from.join(&rel), to.join(&rel));
-            let copied = tokio::task::spawn_blocking(move || copy_if_changed(&src, &dst, len)).await.map_err(|e| e.to_string())?;
+            let copied = tokio::task::spawn_blocking(move || copy_if_changed(&src, &dst, len))
+                .await
+                .map_err(|e| e.to_string())?;
             copied.map_err(|e| format!("Copying {}: {e}", rel.display()))?;
             done += len;
             let shown = done;
@@ -285,7 +328,8 @@ pub fn check_target(from: &Path, to: &Path, in_container: bool) -> Result<PathBu
     }
     std::fs::create_dir_all(&to).map_err(|e| format!("Couldn't create {}: {e}", to.display()))?;
     let probe = to.join(".tachyon-write-test");
-    std::fs::write(&probe, b"ok").map_err(|e| format!("Tachyon can't write to {}: {e}", to.display()))?;
+    std::fs::write(&probe, b"ok")
+        .map_err(|e| format!("Tachyon can't write to {}: {e}", to.display()))?;
     let _ = std::fs::remove_file(&probe);
     if in_container && same_device(&to, Path::new("/")) {
         return Err(format!(
@@ -309,7 +353,9 @@ fn list(root: &Path) -> Vec<(PathBuf, u64)> {
     let mut out = Vec::new();
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(root.join(&rel)) else { continue };
+        let Ok(rd) = std::fs::read_dir(root.join(&rel)) else {
+            continue;
+        };
         for e in rd.flatten() {
             let name = e.file_name();
             let child = rel.join(&name);
@@ -348,7 +394,10 @@ fn copy_if_changed(src: &Path, dst: &Path, len: u64) -> std::io::Result<bool> {
     }
     if let Ok(m) = std::fs::metadata(src) {
         if let Ok(t) = m.modified() {
-            let _ = std::fs::File::options().write(true).open(&tmp).and_then(|f| f.set_modified(t));
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(&tmp)
+                .and_then(|f| f.set_modified(t));
         }
     }
     std::fs::rename(&tmp, dst)?;
@@ -387,7 +436,12 @@ mod tests {
     fn a_copy_pass_skips_working_folders_and_unchanged_files() {
         let base = tempfile::tempdir().unwrap();
         let (from, to) = (base.path().join("a"), base.path().join("b"));
-        for (p, body) in [("00/ab.idx", "index"), ("art/x.jpg", "art"), ("transcode/s1/0.ts", "tmp"), ("live/c.ts", "tmp")] {
+        for (p, body) in [
+            ("00/ab.idx", "index"),
+            ("art/x.jpg", "art"),
+            ("transcode/s1/0.ts", "tmp"),
+            ("live/c.ts", "tmp"),
+        ] {
             let f = from.join(p);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, body).unwrap();
@@ -398,7 +452,10 @@ mod tests {
         for (rel, len) in &files {
             assert!(copy_if_changed(&from.join(rel), &to.join(rel), *len).unwrap());
         }
-        assert_eq!(std::fs::read_to_string(to.join("00/ab.idx")).unwrap(), "index");
+        assert_eq!(
+            std::fs::read_to_string(to.join("00/ab.idx")).unwrap(),
+            "index"
+        );
         // A second pass finds nothing to do.
         for (rel, len) in &files {
             assert!(!copy_if_changed(&from.join(rel), &to.join(rel), *len).unwrap());

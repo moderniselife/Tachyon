@@ -22,12 +22,18 @@ pub struct Catalog {
 impl Catalog {
     /// Connect to Postgres. Does not migrate; call [`Catalog::migrate`].
     pub async fn connect(url: &str) -> Result<Self> {
-        let pool = PgPoolOptions::new().max_connections(16).connect(url).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(16)
+            .connect(url)
+            .await?;
         Ok(Self::from_pool(pool))
     }
 
     pub fn from_pool(pool: PgPool) -> Self {
-        Self { pool, event_lease: Duration::from_secs(300) }
+        Self {
+            pool,
+            event_lease: Duration::from_secs(300),
+        }
     }
 
     /// How long a claimed event stays invisible to other workers before it is handed out again.
@@ -53,7 +59,12 @@ impl Catalog {
     // ---- sources, libraries, users ------------------------------------------------------
 
     /// Create a source or update its kind/config. Returns its id.
-    pub async fn upsert_source(&self, name: &str, kind: SourceKind, config: &Value) -> Result<SourceId> {
+    pub async fn upsert_source(
+        &self,
+        name: &str,
+        kind: SourceKind,
+        config: &Value,
+    ) -> Result<SourceId> {
         let id = sqlx::query_scalar(
             "INSERT INTO sources (name, kind, config) VALUES ($1, $2, $3)
              ON CONFLICT (name) DO UPDATE SET kind = EXCLUDED.kind, config = EXCLUDED.config, updated_at = now()
@@ -68,7 +79,10 @@ impl Catalog {
     }
 
     pub async fn source(&self, id: SourceId) -> Result<Option<Source>> {
-        Ok(sqlx::query_as("SELECT * FROM sources WHERE id = $1").bind(id).fetch_optional(&self.pool).await?)
+        Ok(sqlx::query_as("SELECT * FROM sources WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?)
     }
 
     pub async fn update_source_health(
@@ -90,7 +104,12 @@ impl Catalog {
         Ok(())
     }
 
-    pub async fn upsert_library(&self, name: &str, kind: LibraryKind, rules: &Value) -> Result<LibraryId> {
+    pub async fn upsert_library(
+        &self,
+        name: &str,
+        kind: LibraryKind,
+        rules: &Value,
+    ) -> Result<LibraryId> {
         let id = sqlx::query_scalar(
             "INSERT INTO libraries (name, kind, rules) VALUES ($1, $2, $3)
              ON CONFLICT (name) DO UPDATE SET kind = EXCLUDED.kind, rules = EXCLUDED.rules
@@ -104,13 +123,20 @@ impl Catalog {
         Ok(id)
     }
 
-    pub async fn create_user(&self, name: &str, password_hash: &str, permissions: &Value) -> Result<UserId> {
-        let id = sqlx::query_scalar("INSERT INTO users (name, password_hash, permissions) VALUES ($1, $2, $3) RETURNING id")
-            .bind(name)
-            .bind(password_hash)
-            .bind(permissions)
-            .fetch_one(&self.pool)
-            .await?;
+    pub async fn create_user(
+        &self,
+        name: &str,
+        password_hash: &str,
+        permissions: &Value,
+    ) -> Result<UserId> {
+        let id = sqlx::query_scalar(
+            "INSERT INTO users (name, password_hash, permissions) VALUES ($1, $2, $3) RETURNING id",
+        )
+        .bind(name)
+        .bind(password_hash)
+        .bind(permissions)
+        .fetch_one(&self.pool)
+        .await?;
         Ok(id)
     }
 
@@ -205,20 +231,39 @@ impl Catalog {
     /// Delete a file together with its streams and index entries (they have no FK).
     pub async fn delete_file(&self, file: FileId) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM streams WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM index_entries WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM streams WHERE file_id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM index_entries WHERE file_id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
         // A copy-to-local shadow involving this file (either side) is moot once it is gone.
-        sqlx::query("DELETE FROM file_shadows WHERE file_id = $1 OR shadowed_by = $1").bind(file).execute(&mut *tx).await?;
-        let r = sqlx::query("DELETE FROM files WHERE id = $1").bind(file).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM file_shadows WHERE file_id = $1 OR shadowed_by = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
+        let r = sqlx::query("DELETE FROM files WHERE id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(r.rows_affected() > 0)
     }
 
     /// Store the result of probing a file; replaces its streams. Errors with `NotFound` for an unknown file.
     /// Replaces a file's chapters: `(start_ms, end_ms, title)` in order.
-    pub async fn record_chapters(&self, file: FileId, chapters: &[(i64, i64, Option<String>)]) -> Result<()> {
+    pub async fn record_chapters(
+        &self,
+        file: FileId,
+        chapters: &[(i64, i64, Option<String>)],
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM file_chapters WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM file_chapters WHERE file_id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("INSERT INTO chapter_checks (file_id) VALUES ($1) ON CONFLICT (file_id) DO UPDATE SET checked_at = now()").bind(file).execute(&mut *tx).await?;
         for (i, (start, end, title)) in chapters.iter().enumerate() {
             sqlx::query("INSERT INTO file_chapters (file_id, idx, start_ms, end_ms, title) VALUES ($1, $2, $3, $4, $5)")
@@ -236,7 +281,12 @@ impl Catalog {
 
     /// A file's chapters: `(start_ms, end_ms, title)` in order.
     pub async fn chapters(&self, file: FileId) -> Result<Vec<(i64, i64, Option<String>)>> {
-        Ok(sqlx::query_as("SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx").bind(file).fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as(
+            "SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx",
+        )
+        .bind(file)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     pub async fn record_probe(
@@ -247,16 +297,21 @@ impl Catalog {
         streams: &[StreamInfo],
     ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let r = sqlx::query("UPDATE files SET probed_at = now(), duration_ms = $2, container = $3 WHERE id = $1")
-            .bind(file)
-            .bind(duration_ms)
-            .bind(container)
-            .execute(&mut *tx)
-            .await?;
+        let r = sqlx::query(
+            "UPDATE files SET probed_at = now(), duration_ms = $2, container = $3 WHERE id = $1",
+        )
+        .bind(file)
+        .bind(duration_ms)
+        .bind(container)
+        .execute(&mut *tx)
+        .await?;
         if r.rows_affected() == 0 {
             return Err(Error::NotFound("file"));
         }
-        sqlx::query("DELETE FROM streams WHERE file_id = $1").bind(file).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM streams WHERE file_id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
         if !streams.is_empty() {
             let mut qb = QueryBuilder::new(
                 "INSERT INTO streams (file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default) ",
@@ -303,7 +358,13 @@ impl Catalog {
     }
 
     /// Record (or replace) a cached open index or start chunk for a file.
-    pub async fn record_index_entry(&self, file: FileId, kind: IndexKind, bytes: i64, location: &str) -> Result<()> {
+    pub async fn record_index_entry(
+        &self,
+        file: FileId,
+        kind: IndexKind,
+        bytes: i64,
+        location: &str,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO index_entries (file_id, kind, bytes, location) VALUES ($1, $2, $3, $4)
              ON CONFLICT (file_id, kind) DO UPDATE SET bytes = EXCLUDED.bytes, location = EXCLUDED.location,
@@ -319,7 +380,11 @@ impl Catalog {
     }
 
     /// Fetch an index entry and bump its `last_used`.
-    pub async fn use_index_entry(&self, file: FileId, kind: IndexKind) -> Result<Option<IndexEntry>> {
+    pub async fn use_index_entry(
+        &self,
+        file: FileId,
+        kind: IndexKind,
+    ) -> Result<Option<IndexEntry>> {
         Ok(sqlx::query_as(
             "UPDATE index_entries SET last_used = now() WHERE file_id = $1 AND kind = $2
              RETURNING file_id, kind, bytes, location, last_used, created",
@@ -384,7 +449,11 @@ impl Catalog {
 
     /// Create or update season `number` of a show. `name` defaults to "Season N".
     pub async fn upsert_season(&self, show: TitleId, number: i32, t: &NewTitle) -> Result<TitleId> {
-        let name = if t.name.is_empty() { format!("Season {number}") } else { t.name.clone() };
+        let name = if t.name.is_empty() {
+            format!("Season {number}")
+        } else {
+            t.name.clone()
+        };
         let id = sqlx::query_scalar(
             "INSERT INTO titles (kind, parent_id, library_id, name, sort_name, year, season_number, tmdb_id, tvdb_id, air_date, overview, metadata)
              SELECT 'season', p.id, p.library_id, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, '{}'::jsonb)
@@ -416,8 +485,17 @@ impl Catalog {
     }
 
     /// Create or update episode `number` of a season.
-    pub async fn upsert_episode(&self, season: TitleId, number: i32, t: &NewTitle) -> Result<TitleId> {
-        let name = if t.name.is_empty() { format!("Episode {number}") } else { t.name.clone() };
+    pub async fn upsert_episode(
+        &self,
+        season: TitleId,
+        number: i32,
+        t: &NewTitle,
+    ) -> Result<TitleId> {
+        let name = if t.name.is_empty() {
+            format!("Episode {number}")
+        } else {
+            t.name.clone()
+        };
         let id = sqlx::query_scalar(
             "INSERT INTO titles (kind, parent_id, library_id, name, sort_name, year, episode_number, absolute_number, tmdb_id, tvdb_id, imdb_id, air_date, overview, metadata)
              SELECT 'episode', p.id, p.library_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12, '{}'::jsonb)
@@ -466,7 +544,12 @@ impl Catalog {
     }
 
     pub async fn title(&self, id: TitleId) -> Result<Option<Title>> {
-        Ok(sqlx::query_as(&format!("SELECT {TITLE_COLS} FROM titles WHERE id = $1")).bind(id).fetch_optional(&self.pool).await?)
+        Ok(
+            sqlx::query_as(&format!("SELECT {TITLE_COLS} FROM titles WHERE id = $1"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
     }
 
     /// Find a title by external id (any of the given ids may match; first non-null wins in this order).
@@ -521,7 +604,12 @@ impl Catalog {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let like = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
         Ok(sqlx::query_as(&format!(
             "SELECT {TITLE_COLS},
                     (word_similarity($1, name) * 2.0
@@ -569,7 +657,13 @@ impl Catalog {
     // ---- watch state --------------------------------------------------------------------
 
     /// Record progress. `play_count` goes up when `played` flips from false to true.
-    pub async fn set_watch_state(&self, profile: ProfileId, title: TitleId, position_ms: i64, played: bool) -> Result<()> {
+    pub async fn set_watch_state(
+        &self,
+        profile: ProfileId,
+        title: TitleId,
+        position_ms: i64,
+        played: bool,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO watch_state (profile_id, title_id, position_ms, played, play_count, last_played)
              VALUES ($1, $2, $3, $4, CASE WHEN $4 THEN 1 ELSE 0 END, now())
@@ -608,17 +702,27 @@ impl Catalog {
             .execute(&self.pool)
             .await?
             .rows_affected();
-        sqlx::query("DELETE FROM file_failures WHERE file_id = $1").bind(file).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM file_failures WHERE file_id = $1")
+            .bind(file)
+            .execute(&self.pool)
+            .await?;
         Ok(n > 0)
     }
 
     /// The source served this copy: forget its failures.
     pub async fn file_served(&self, file: FileId) -> Result<()> {
-        sqlx::query("DELETE FROM file_failures WHERE file_id = $1").bind(file).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM file_failures WHERE file_id = $1")
+            .bind(file)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
-    pub async fn watch_state(&self, profile: ProfileId, title: TitleId) -> Result<Option<WatchState>> {
+    pub async fn watch_state(
+        &self,
+        profile: ProfileId,
+        title: TitleId,
+    ) -> Result<Option<WatchState>> {
         Ok(sqlx::query_as(
             "SELECT profile_id, title_id, position_ms, played, play_count, last_played, updated_at
              FROM watch_state WHERE profile_id = $1 AND title_id = $2",
@@ -631,7 +735,13 @@ impl Catalog {
 
     // ---- ingest events ------------------------------------------------------------------
 
-    pub async fn record_file_event(&self, source: SourceId, path: &str, event: EventKind, payload: &Value) -> Result<EventId> {
+    pub async fn record_file_event(
+        &self,
+        source: SourceId,
+        path: &str,
+        event: EventKind,
+        payload: &Value,
+    ) -> Result<EventId> {
         Ok(sqlx::query_scalar("INSERT INTO file_events (source_id, path, event, payload) VALUES ($1, $2, $3, $4) RETURNING id")
             .bind(source)
             .bind(path)
@@ -669,7 +779,10 @@ impl Catalog {
     }
 
     pub async fn mark_event_processed(&self, id: EventId) -> Result<()> {
-        sqlx::query("UPDATE file_events SET processed_at = now() WHERE id = $1").bind(id).execute(&self.pool).await?;
+        sqlx::query("UPDATE file_events SET processed_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 }

@@ -56,7 +56,14 @@ pub struct State {
 impl State {
     fn failed_ids(&self, source: &str) -> Vec<i64> {
         let prefix = format!("{source}:");
-        self.failed.lock().map(|f| f.iter().filter_map(|k| k.strip_prefix(&prefix)?.parse().ok()).collect()).unwrap_or_default()
+        self.failed
+            .lock()
+            .map(|f| {
+                f.iter()
+                    .filter_map(|k| k.strip_prefix(&prefix)?.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn fail(&self, source: &str, id: i64) {
@@ -71,7 +78,8 @@ fn now_secs() -> i64 {
 }
 
 fn photo_url(tmdb: &tmdb::TmdbClient, size: &str, path: Option<&str>) -> Option<String> {
-    path.filter(|p| !p.is_empty()).map(|p| tmdb.image_url(size, p))
+    path.filter(|p| !p.is_empty())
+        .map(|p| tmdb.image_url(size, p))
 }
 
 fn date_of(s: Option<&str>) -> Option<chrono::NaiveDate> {
@@ -80,7 +88,9 @@ fn date_of(s: Option<&str>) -> Option<chrono::NaiveDate> {
 
 /// A person's filmography as stored: newest first, one entry per (title, department, role).
 pub fn build_filmography(tmdb: &tmdb::TmdbClient, p: &PersonDetails) -> Vec<Value> {
-    let Some(cc) = &p.combined_credits else { return Vec::new() };
+    let Some(cc) = &p.combined_credits else {
+        return Vec::new();
+    };
     let entry = |c: &tmdb::PersonCredit, dept: &str| {
         let kind = match c.media_type.as_str() {
             "movie" => "movie",
@@ -103,9 +113,21 @@ pub fn build_filmography(tmdb: &tmdb::TmdbClient, p: &PersonDetails) -> Vec<Valu
     };
     let mut out: Vec<(i32, Value)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for (c, dept) in cc.cast.iter().map(|c| (c, "cast")).chain(cc.crew.iter().map(|c| (c, "crew"))) {
-        let Some((year, v)) = entry(c, dept) else { continue };
-        let key = format!("{}:{}:{dept}:{}", v["kind"], c.id, c.character.as_deref().or(c.job.as_deref()).unwrap_or(""));
+    for (c, dept) in cc
+        .cast
+        .iter()
+        .map(|c| (c, "cast"))
+        .chain(cc.crew.iter().map(|c| (c, "crew")))
+    {
+        let Some((year, v)) = entry(c, dept) else {
+            continue;
+        };
+        let key = format!(
+            "{}:{}:{dept}:{}",
+            v["kind"],
+            c.id,
+            c.character.as_deref().or(c.job.as_deref()).unwrap_or("")
+        );
         if seen.insert(key) {
             out.push((year, v));
         }
@@ -119,8 +141,15 @@ pub fn build_filmography(tmdb: &tmdb::TmdbClient, p: &PersonDetails) -> Vec<Valu
 
 /// The eight best known titles of a person, by popularity.
 pub fn build_known_for(tmdb: &tmdb::TmdbClient, p: &PersonDetails) -> Vec<Value> {
-    let Some(cc) = &p.combined_credits else { return Vec::new() };
-    let mut all: Vec<&tmdb::PersonCredit> = cc.cast.iter().chain(cc.crew.iter()).filter(|c| matches!(c.media_type.as_str(), "movie" | "tv") && !c.display_name().is_empty()).collect();
+    let Some(cc) = &p.combined_credits else {
+        return Vec::new();
+    };
+    let mut all: Vec<&tmdb::PersonCredit> = cc
+        .cast
+        .iter()
+        .chain(cc.crew.iter())
+        .filter(|c| matches!(c.media_type.as_str(), "movie" | "tv") && !c.display_name().is_empty())
+        .collect();
     all.sort_by(|a, b| b.popularity.total_cmp(&a.popularity));
     let mut seen = HashSet::new();
     all.into_iter()
@@ -141,33 +170,74 @@ impl Enricher {
     // ---- credits -----------------------------------------------------------------------
 
     /// Replace a title's credits (cast, directors, writers, creators) and create the people.
-    pub(crate) async fn apply_credits(&self, title_id: i64, d: &Details) -> Result<(), EnrichError> {
+    pub(crate) async fn apply_credits(
+        &self,
+        title_id: i64,
+        d: &Details,
+    ) -> Result<(), EnrichError> {
         // (tmdb person id, name, photo, role, character, job, position)
         let mut rows: Vec<Value> = Vec::new();
         let mut seen: HashSet<(i64, &str, String)> = HashSet::new();
-        let mut push = |id: Option<i64>, name: &str, photo: Option<String>, role: &'static str, character: Option<&str>, job: Option<&str>, pos: usize| {
-            let Some(id) = id.filter(|&i| i > 0) else { return };
+        let mut push = |id: Option<i64>,
+                        name: &str,
+                        photo: Option<String>,
+                        role: &'static str,
+                        character: Option<&str>,
+                        job: Option<&str>,
+                        pos: usize| {
+            let Some(id) = id.filter(|&i| i > 0) else {
+                return;
+            };
             if name.is_empty() || !seen.insert((id, role, job.unwrap_or("").to_owned())) {
                 return;
             }
             rows.push(json!({"tmdb": id, "name": name, "photo": photo, "role": role, "character": character.filter(|s| !s.is_empty()), "job": job, "pos": pos}));
         };
         for c in d.top_cast(CAST_LIMIT) {
-            push(c.id, &c.name, photo_url(&self.tmdb, "w185", c.profile_path.as_deref()), "cast", c.character.as_deref(), None, c.order.unwrap_or(0).max(0) as usize);
+            push(
+                c.id,
+                &c.name,
+                photo_url(&self.tmdb, "w185", c.profile_path.as_deref()),
+                "cast",
+                c.character.as_deref(),
+                None,
+                c.order.unwrap_or(0).max(0) as usize,
+            );
         }
         if let Some(cr) = &d.credits {
             for (i, c) in cr.crew.iter().enumerate() {
-                let Some(job) = c.job.as_deref() else { continue };
+                let Some(job) = c.job.as_deref() else {
+                    continue;
+                };
                 if let Some(role) = tmdb::crew_role(job) {
-                    push(c.id, &c.name, photo_url(&self.tmdb, "w185", c.profile_path.as_deref()), role, None, Some(job), i);
+                    push(
+                        c.id,
+                        &c.name,
+                        photo_url(&self.tmdb, "w185", c.profile_path.as_deref()),
+                        role,
+                        None,
+                        Some(job),
+                        i,
+                    );
                 }
             }
         }
         for (i, c) in d.created_by.iter().enumerate() {
-            push(c.id, &c.name, photo_url(&self.tmdb, "w185", c.profile_path.as_deref()), "creator", None, Some("Creator"), i);
+            push(
+                c.id,
+                &c.name,
+                photo_url(&self.tmdb, "w185", c.profile_path.as_deref()),
+                "creator",
+                None,
+                Some("Creator"),
+                i,
+            );
         }
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM credits WHERE title_id = $1").bind(title_id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM credits WHERE title_id = $1")
+            .bind(title_id)
+            .execute(&mut *tx)
+            .await?;
         if !rows.is_empty() {
             sqlx::query(
                 "WITH r AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS x(tmdb bigint, name text, photo text, role text, character text, job text, pos int)),
@@ -210,7 +280,11 @@ impl Enricher {
                        "poster": photo_url(&self.tmdb, "w342", p.poster_path.as_deref()), "overview": p.overview.as_deref().filter(|s| !s.is_empty())})
             })
             .collect();
-        let name = if det.name.is_empty() { c.name.clone() } else { det.name.clone() };
+        let name = if det.name.is_empty() {
+            c.name.clone()
+        } else {
+            det.name.clone()
+        };
         sqlx::query(
             "INSERT INTO tmdb_collections (tmdb_id, name, overview, poster, backdrop, parts, fetched_at)
              VALUES ($1, $2, $3, $4, $5, $6, now())
@@ -246,7 +320,11 @@ impl Enricher {
                 .await?
             }
         };
-        sqlx::query("UPDATE tmdb_collections SET collection_id = $2 WHERE tmdb_id = $1").bind(c.id).bind(id).execute(&self.pool).await?;
+        sqlx::query("UPDATE tmdb_collections SET collection_id = $2 WHERE tmdb_id = $1")
+            .bind(c.id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -272,7 +350,13 @@ impl Enricher {
 
     /// Run `f` through the response cache (`external_cache`): a fresh answer is reused, anything
     /// else is fetched and kept. `None` ("the source has nothing") is cached too.
-    async fn cached<F, Fut, E>(&self, source: &str, key: &str, ttl_days: i64, f: F) -> Result<Option<Value>, E>
+    async fn cached<F, Fut, E>(
+        &self,
+        source: &str,
+        key: &str,
+        ttl_days: i64,
+        f: F,
+    ) -> Result<Option<Value>, E>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Option<Value>, E>>,
@@ -328,7 +412,10 @@ impl Enricher {
                     .await?;
                 }
                 Err(e) if e.is_not_found() => {
-                    sqlx::query("UPDATE people SET detail_at = now() WHERE id = $1").bind(id).execute(&self.pool).await?;
+                    sqlx::query("UPDATE people SET detail_at = now() WHERE id = $1")
+                        .bind(id)
+                        .execute(&self.pool)
+                        .await?;
                 }
                 Err(e) => {
                     tracing::warn!("tmdb person {tmdb_id}: {e}");
@@ -341,7 +428,9 @@ impl Enricher {
 
     // OMDb: IMDb / Rotten Tomatoes / Metacritic ratings
     async fn omdb_pass(&self, batch: i64) -> Result<usize, sqlx::Error> {
-        let Some(client) = &self.extras.omdb else { return Ok(0) };
+        let Some(client) = &self.extras.omdb else {
+            return Ok(0);
+        };
         if self.state.omdb_paused_until.load(Ordering::Relaxed) > now_secs() {
             return Ok(0);
         }
@@ -367,11 +456,16 @@ impl Enricher {
                 })
                 .await;
             let ratings = match got {
-                Ok(Some(v)) => omdb::parse_ratings(&serde_json::to_vec(&v).unwrap_or_default()).ok().flatten().filter(|r| !r.is_empty()),
+                Ok(Some(v)) => omdb::parse_ratings(&serde_json::to_vec(&v).unwrap_or_default())
+                    .ok()
+                    .flatten()
+                    .filter(|r| !r.is_empty()),
                 Ok(None) => None,
                 Err(OmdbError::Limit) => {
                     tracing::info!("OMDb request limit reached; pausing OMDb for a few hours");
-                    self.state.omdb_paused_until.store(now_secs() + OMDB_PAUSE_SECS, Ordering::Relaxed);
+                    self.state
+                        .omdb_paused_until
+                        .store(now_secs() + OMDB_PAUSE_SECS, Ordering::Relaxed);
                     break;
                 }
                 Err(e) => {
@@ -391,7 +485,9 @@ impl Enricher {
 
     // fanart.tv: clear logo, clear art, banner
     async fn fanart_pass(&self, batch: i64) -> Result<usize, sqlx::Error> {
-        let Some(client) = &self.extras.fanart else { return Ok(0) };
+        let Some(client) = &self.extras.fanart else {
+            return Ok(0);
+        };
         let skip = self.state.failed_ids("fanart");
         let rows: Vec<(i64, String, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT id, kind, tmdb_id, tvdb_id FROM titles
@@ -407,7 +503,9 @@ impl Enricher {
         let lang = self.tmdb.language_code();
         for (id, kind, tmdb_id, tvdb_id) in &rows {
             let movie = kind == "movie";
-            let Some(ext) = (if movie { *tmdb_id } else { *tvdb_id }) else { continue };
+            let Some(ext) = (if movie { *tmdb_id } else { *tvdb_id }) else {
+                continue;
+            };
             let key = format!("{}:{ext}", if movie { "movie" } else { "tv" });
             let got = self
                 .cached("fanart", &key, FANART_TTL_DAYS, || async {
@@ -418,7 +516,10 @@ impl Enricher {
                 })
                 .await;
             let artwork = match got {
-                Ok(Some(v)) => fanart::parse_artwork(&serde_json::to_vec(&v).unwrap_or_default(), &lang).unwrap_or_default(),
+                Ok(Some(v)) => {
+                    fanart::parse_artwork(&serde_json::to_vec(&v).unwrap_or_default(), &lang)
+                        .unwrap_or_default()
+                }
                 Ok(None) => fanart::Artwork::default(),
                 Err(e @ fanart::FanartError::Http(_)) | Err(e @ fanart::FanartError::Status(_)) => {
                     tracing::warn!("fanart.tv {key}: {e}");
@@ -432,7 +533,11 @@ impl Enricher {
                 }
             };
             let mut set = serde_json::Map::new();
-            for (name, url) in [("clearlogo", &artwork.clearlogo), ("clearart", &artwork.clearart), ("banner", &artwork.banner)] {
+            for (name, url) in [
+                ("clearlogo", &artwork.clearlogo),
+                ("clearart", &artwork.clearart),
+                ("banner", &artwork.banner),
+            ] {
                 let Some(url) = url else { continue };
                 match self.art.fetch(&format!("fanart:{url}"), url, &[]).await {
                     Ok(k) => {
@@ -441,7 +546,12 @@ impl Enricher {
                     Err(e) => tracing::debug!("fanart image {url}: {e}"),
                 }
             }
-            let locked: Vec<String> = sqlx::query_scalar("SELECT locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await?.unwrap_or_default();
+            let locked: Vec<String> =
+                sqlx::query_scalar("SELECT locked_fields FROM titles WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .unwrap_or_default();
             crate::locks::strip_locked(&mut set, &locked);
             sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb || jsonb_build_object('fanartAt', now()), updated_at = now() WHERE id = $1").bind(id).bind(Value::Object(set)).execute(&self.pool).await?;
         }
@@ -450,7 +560,9 @@ impl Enricher {
 
     // AniList: romaji/English titles and absolute numbering of anime shows
     async fn anilist_pass(&self, batch: i64) -> Result<usize, sqlx::Error> {
-        let Some(client) = &self.extras.anilist else { return Ok(0) };
+        let Some(client) = &self.extras.anilist else {
+            return Ok(0);
+        };
         let skip = self.state.failed_ids("anilist");
         let rows: Vec<(i64, String, Option<i32>)> = sqlx::query_as(
             "SELECT id, name, year FROM titles
@@ -463,10 +575,19 @@ impl Enricher {
         .fetch_all(&self.pool)
         .await?;
         for (id, name, year) in &rows {
-            let key = format!("{}:{}", tachyon_release_parser::normalize_title(name), year.unwrap_or(0));
+            let key = format!(
+                "{}:{}",
+                tachyon_release_parser::normalize_title(name),
+                year.unwrap_or(0)
+            );
             let got = self
                 .cached("anilist", &key, ANILIST_TTL_DAYS, || async {
-                    Ok::<_, anilist::AniListError>(client.lookup(name, *year).await?.map(|a| serde_json::to_value(a).unwrap_or(Value::Null)))
+                    Ok::<_, anilist::AniListError>(
+                        client
+                            .lookup(name, *year)
+                            .await?
+                            .map(|a| serde_json::to_value(a).unwrap_or(Value::Null)),
+                    )
                 })
                 .await;
             let anime: Option<anilist::Anime> = match got {

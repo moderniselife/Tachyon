@@ -51,7 +51,10 @@ pub fn allowed_level(style: &str, minutes: u32, weekday: u32) -> u8 {
         "fta" => {
             if t >= hm(20, 30) || t < hm(5, 0) {
                 MA
-            } else if t >= hm(19, 30) || t < hm(6, 0) || (weekday < 5 && t >= hm(12, 0) && t < hm(15, 0)) {
+            } else if t >= hm(19, 30)
+                || t < hm(6, 0)
+                || (weekday < 5 && t >= hm(12, 0) && t < hm(15, 0))
+            {
                 M // 19:30-06:00, plus the school-day midday window
             } else {
                 PG
@@ -72,21 +75,98 @@ pub fn allowed_level(style: &str, minutes: u32, weekday: u32) -> u8 {
 const KID_GENRES: [&str; 3] = ["children", "kids", "family"];
 
 const PRIME_ANIMATION: &[&str] = &[
-    "simpsons", "futurama", "kingofthehill", "bobsburgers", "familyguy", "americandad", "southpark", "rickandmorty", "clevelandshow",
-    "bojackhorseman", "archer", "solaropposites", "fisforfamily", "bigmouth", "beavisandbutthead", "daria", "thecritic", "critic",
-    "aquateenhungerforce", "robotchicken", "harveybirdmanattorneyatlaw", "sealab2021", "venturebros", "metalocalypse", "squidbillies",
-    "smilingfriends", "centralpark", "duncanville", "greatnorth", "krapopolis", "insidejob", "disenchantment", "finalspace", "paradisepd",
-    "brickleberry", "mrpickles", "uglyamericans", "boondocks", "homemovies", "clonehigh", "drawntogether", "moralorel", "superjail",
-    "missionhill", "oblongs", "pjs", "harleyquinn", "velma", "koalaman", "hazbinhotel", "helluvaboss", "invincible", "spacecoasttocoast",
-    "spaceghostcoasttocoast", "tuca&bertie", "tucabertie", "unsupervised", "napoleondynamite", "primal", "hitmonkey", "royalcrackers",
-    "birdgirl", "frisky dingo", "friskydingo", "12ozmouse", "thesimpsons", "theboondocks", "thecritic", "theclevelandshow",
+    "simpsons",
+    "futurama",
+    "kingofthehill",
+    "bobsburgers",
+    "familyguy",
+    "americandad",
+    "southpark",
+    "rickandmorty",
+    "clevelandshow",
+    "bojackhorseman",
+    "archer",
+    "solaropposites",
+    "fisforfamily",
+    "bigmouth",
+    "beavisandbutthead",
+    "daria",
+    "thecritic",
+    "critic",
+    "aquateenhungerforce",
+    "robotchicken",
+    "harveybirdmanattorneyatlaw",
+    "sealab2021",
+    "venturebros",
+    "metalocalypse",
+    "squidbillies",
+    "smilingfriends",
+    "centralpark",
+    "duncanville",
+    "greatnorth",
+    "krapopolis",
+    "insidejob",
+    "disenchantment",
+    "finalspace",
+    "paradisepd",
+    "brickleberry",
+    "mrpickles",
+    "uglyamericans",
+    "boondocks",
+    "homemovies",
+    "clonehigh",
+    "drawntogether",
+    "moralorel",
+    "superjail",
+    "missionhill",
+    "oblongs",
+    "pjs",
+    "harleyquinn",
+    "velma",
+    "koalaman",
+    "hazbinhotel",
+    "helluvaboss",
+    "invincible",
+    "spacecoasttocoast",
+    "spaceghostcoasttocoast",
+    "tuca&bertie",
+    "tucabertie",
+    "unsupervised",
+    "napoleondynamite",
+    "primal",
+    "hitmonkey",
+    "royalcrackers",
+    "birdgirl",
+    "frisky dingo",
+    "friskydingo",
+    "12ozmouse",
+    "thesimpsons",
+    "theboondocks",
+    "thecritic",
+    "theclevelandshow",
 ];
 pub const PROCEDURAL_MIN_EPS: usize = 120;
 
 /// Every kind a pool can ask for.
 pub const KINDS: &[&str] = &[
-    "preschool", "kids", "cartoon", "kids_live_action", "sitcom", "family_animation", "prime_animation", "adult_animation", "anime", "drama",
-    "crime", "procedural", "action", "reality", "doco", "talk", "soap", "general",
+    "preschool",
+    "kids",
+    "cartoon",
+    "kids_live_action",
+    "sitcom",
+    "family_animation",
+    "prime_animation",
+    "adult_animation",
+    "anime",
+    "drama",
+    "crime",
+    "procedural",
+    "action",
+    "reality",
+    "doco",
+    "talk",
+    "soap",
+    "general",
 ];
 
 /// Per-show override (`[shows]` in Syndicate's config).
@@ -132,7 +212,11 @@ pub fn norm_title(t: &str) -> String {
     let b: Vec<char> = t.chars().collect();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == '(' && i + 5 < b.len() && b[i + 1..i + 5].iter().all(|c| c.is_ascii_digit()) && b[i + 5] == ')' {
+        if b[i] == '('
+            && i + 5 < b.len()
+            && b[i + 1..i + 5].iter().all(|c| c.is_ascii_digit())
+            && b[i + 5] == ')'
+        {
             i += 6;
             continue;
         }
@@ -157,15 +241,31 @@ pub fn classify_show(f: &ShowFacts, ov: Option<&ShowOverride>) -> Classified {
         || (is_anim && f.original_language == Some("ja"))
         || (is_anim
             && [
-                "toei", "sunrise", "madhouse", "bones", "mappa", "pierrot", "production i.g", "kyoto", "a-1", "wit studio", "ufotable", "tms", "shaft",
-                "trigger", "aniplex", "tv tokyo", "fuji tv",
+                "toei",
+                "sunrise",
+                "madhouse",
+                "bones",
+                "mappa",
+                "pierrot",
+                "production i.g",
+                "kyoto",
+                "a-1",
+                "wit studio",
+                "ufotable",
+                "tms",
+                "shaft",
+                "trigger",
+                "aniplex",
+                "tv tokyo",
+                "fuji tv",
             ]
             .iter()
             .any(|j| studios.contains(j)));
     let mut kinds: BTreeSet<String> = BTreeSet::new();
 
     let nt = norm_title(f.title);
-    let prime = PRIME_ANIMATION.contains(&nt.as_str()) || PRIME_ANIMATION.contains(&format!("the{nt}").as_str());
+    let prime = PRIME_ANIMATION.contains(&nt.as_str())
+        || PRIME_ANIMATION.contains(&format!("the{nt}").as_str());
     if prime {
         level = level.max(PG);
         for k in KID_GENRES {
@@ -191,7 +291,10 @@ pub fn classify_show(f: &ShowFacts, ov: Option<&ShowOverride>) -> Classified {
             kinds.insert("cartoon".into());
             let raw = f.rating.unwrap_or("").to_lowercase();
             let raw = raw.rsplit('/').next().unwrap_or("").to_owned();
-            if level == G && kid_genre && (matches!(raw.as_str(), "tv-y" | "p" | "c") || mins <= 9.0) {
+            if level == G
+                && kid_genre
+                && (matches!(raw.as_str(), "tv-y" | "p" | "c") || mins <= 9.0)
+            {
                 kinds.insert("preschool".into());
             }
         }
@@ -220,7 +323,13 @@ pub fn classify_show(f: &ShowFacts, ov: Option<&ShowOverride>) -> Classified {
     if any(&["crime", "mystery"]) {
         kinds.insert("crime".into());
     }
-    if any(&["action & adventure", "action", "sci-fi & fantasy", "science fiction", "adventure"]) {
+    if any(&[
+        "action & adventure",
+        "action",
+        "sci-fi & fantasy",
+        "science fiction",
+        "adventure",
+    ]) {
         kinds.insert("action".into());
     }
     if any(&["reality", "game show", "competition"]) {
@@ -243,7 +352,12 @@ pub fn classify_show(f: &ShowFacts, ov: Option<&ShowOverride>) -> Classified {
     if procedural {
         kinds.insert("procedural".into());
     }
-    let mode = if is_anime || kinds.contains("reality") || kinds.contains("doco") || (kinds.contains("drama") && !kinds.contains("sitcom") && !procedural) || f.episodes < 13 {
+    let mode = if is_anime
+        || kinds.contains("reality")
+        || kinds.contains("doco")
+        || (kinds.contains("drama") && !kinds.contains("sitcom") && !procedural)
+        || f.episodes < 13
+    {
         "ordered"
     } else {
         "random"
@@ -268,14 +382,24 @@ pub fn classify_show(f: &ShowFacts, ov: Option<&ShowOverride>) -> Classified {
         }
         disabled = ov.disabled;
     }
-    Classified { kinds, mode, level, weight, disabled }
+    Classified {
+        kinds,
+        mode,
+        level,
+        weight,
+        disabled,
+    }
 }
 
 /// "Part 1/2", "(1)", "Pt. 2" style episode titles: two-parters air together.
 pub fn is_part_title(title: &str) -> bool {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"(?i)\bpart\s*(\d+|one|two|three|i{1,3})\b|\(\d\)\s*$|\bpt\.?\s*\d\b").expect("regex")).is_match(title)
+    RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\bpart\s*(\d+|one|two|three|i{1,3})\b|\(\d\)\s*$|\bpt\.?\s*\d\b")
+            .expect("regex")
+    })
+    .is_match(title)
 }
 
 #[cfg(test)]
@@ -317,7 +441,14 @@ mod tests {
     #[test]
     fn simpsons_is_prime_animation_not_kids() {
         let g = s(&["Animation", "Comedy", "Family"]);
-        let f = ShowFacts { title: "The Simpsons", genres: &g, rating: Some("TV-PG"), episodes: 700, avg_minutes: 22.0, ..Default::default() };
+        let f = ShowFacts {
+            title: "The Simpsons",
+            genres: &g,
+            rating: Some("TV-PG"),
+            episodes: 700,
+            avg_minutes: 22.0,
+            ..Default::default()
+        };
         let c = classify_show(&f, None);
         assert!(c.kinds.contains("prime_animation"));
         assert!(!c.kinds.contains("kids"));
@@ -327,11 +458,26 @@ mod tests {
     #[test]
     fn bluey_is_preschool_sitcom_and_anime_detected_by_language() {
         let g = s(&["Animation", "Kids"]);
-        let f = ShowFacts { title: "Bluey", genres: &g, rating: Some("TV-Y"), episodes: 150, avg_minutes: 7.0, ..Default::default() };
+        let f = ShowFacts {
+            title: "Bluey",
+            genres: &g,
+            rating: Some("TV-Y"),
+            episodes: 150,
+            avg_minutes: 7.0,
+            ..Default::default()
+        };
         let c = classify_show(&f, None);
         assert!(c.kinds.contains("preschool") && c.kinds.contains("kids"));
         let g = s(&["Animation", "Action & Adventure"]);
-        let f = ShowFacts { title: "Naruto", genres: &g, rating: Some("TV-14"), original_language: Some("ja"), episodes: 220, avg_minutes: 23.0, ..Default::default() };
+        let f = ShowFacts {
+            title: "Naruto",
+            genres: &g,
+            rating: Some("TV-14"),
+            original_language: Some("ja"),
+            episodes: 220,
+            avg_minutes: 23.0,
+            ..Default::default()
+        };
         let c = classify_show(&f, None);
         assert!(c.kinds.contains("anime"));
         assert_eq!(c.mode, "ordered");
@@ -340,23 +486,54 @@ mod tests {
     #[test]
     fn modes_procedural_drama_and_miniseries() {
         let g = s(&["Crime", "Drama"]);
-        let ncis = ShowFacts { title: "NCIS", genres: &g, rating: Some("TV-14"), episodes: 400, avg_minutes: 43.0, ..Default::default() };
+        let ncis = ShowFacts {
+            title: "NCIS",
+            genres: &g,
+            rating: Some("TV-14"),
+            episodes: 400,
+            avg_minutes: 43.0,
+            ..Default::default()
+        };
         let c = classify_show(&ncis, None);
         assert!(c.kinds.contains("procedural"));
         // drama kind + procedural -> shuffled
         assert_eq!(c.mode, "random");
-        let ser = ShowFacts { title: "Bosch", genres: &g, episodes: 60, avg_minutes: 50.0, ..Default::default() };
+        let ser = ShowFacts {
+            title: "Bosch",
+            genres: &g,
+            episodes: 60,
+            avg_minutes: 50.0,
+            ..Default::default()
+        };
         assert_eq!(classify_show(&ser, None).mode, "ordered");
         let g2 = s(&["Comedy"]);
-        let mini = ShowFacts { title: "Mini", genres: &g2, episodes: 6, avg_minutes: 22.0, ..Default::default() };
+        let mini = ShowFacts {
+            title: "Mini",
+            genres: &g2,
+            episodes: 6,
+            avg_minutes: 22.0,
+            ..Default::default()
+        };
         assert_eq!(classify_show(&mini, None).mode, "ordered");
     }
 
     #[test]
     fn overrides_apply() {
         let g = s(&["Comedy"]);
-        let f = ShowFacts { title: "Frasier", genres: &g, episodes: 264, avg_minutes: 22.0, ..Default::default() };
-        let ov = ShowOverride { mode: Some("ordered".into()), rating: Some("MA15+".into()), add_kinds: vec!["preschool".into()], disabled: true, ..Default::default() };
+        let f = ShowFacts {
+            title: "Frasier",
+            genres: &g,
+            episodes: 264,
+            avg_minutes: 22.0,
+            ..Default::default()
+        };
+        let ov = ShowOverride {
+            mode: Some("ordered".into()),
+            rating: Some("MA15+".into()),
+            add_kinds: vec!["preschool".into()],
+            disabled: true,
+            ..Default::default()
+        };
         let c = classify_show(&f, Some(&ov));
         assert_eq!(c.mode, "ordered");
         assert_eq!(c.level, MA);

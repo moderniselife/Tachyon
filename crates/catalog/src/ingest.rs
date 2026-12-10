@@ -38,21 +38,28 @@ fn micros(t: DateTime<Utc>) -> i64 {
 
 impl Catalog {
     pub async fn libraries(&self) -> Result<Vec<Library>> {
-        Ok(sqlx::query_as("SELECT id, name, kind, rules, created_at FROM libraries ORDER BY id")
-            .fetch_all(self.pool())
-            .await?)
+        Ok(
+            sqlx::query_as("SELECT id, name, kind, rules, created_at FROM libraries ORDER BY id")
+                .fetch_all(self.pool())
+                .await?,
+        )
     }
 
     pub async fn source_by_name(&self, name: &str) -> Result<Option<Source>> {
-        Ok(sqlx::query_as("SELECT * FROM sources WHERE name = $1").bind(name).fetch_optional(self.pool()).await?)
+        Ok(sqlx::query_as("SELECT * FROM sources WHERE name = $1")
+            .bind(name)
+            .fetch_optional(self.pool())
+            .await?)
     }
 
     /// Paths of a source's files that are currently `available` (for reconciling after a full walk).
     pub async fn available_paths(&self, source: SourceId) -> Result<Vec<String>> {
-        Ok(sqlx::query_scalar("SELECT path FROM files WHERE source_id = $1 AND state = 'available'")
-            .bind(source)
-            .fetch_all(self.pool())
-            .await?)
+        Ok(sqlx::query_scalar(
+            "SELECT path FROM files WHERE source_id = $1 AND state = 'available'",
+        )
+        .bind(source)
+        .fetch_all(self.pool())
+        .await?)
     }
 
     /// Insert or refresh many files of one source in a single transaction. Paths should be
@@ -63,7 +70,11 @@ impl Catalog {
     ///   refreshed, marked available, `probed_at` cleared and its cached index entries deleted;
     /// - only the release or title link differs: updated, the probe stays valid;
     /// - otherwise nothing is written.
-    pub async fn upsert_files_batch(&self, source: SourceId, files: &[FileUpsert]) -> Result<Vec<FileUpsertResult>> {
+    pub async fn upsert_files_batch(
+        &self,
+        source: SourceId,
+        files: &[FileUpsert],
+    ) -> Result<Vec<FileUpsertResult>> {
         if files.is_empty() {
             return Ok(Vec::new());
         }
@@ -72,8 +83,12 @@ impl Catalog {
         for (i, f) in files.iter().enumerate() {
             last.insert(f.path.as_str(), i);
         }
-        let items: Vec<&FileUpsert> =
-            files.iter().enumerate().filter(|(i, f)| last[f.path.as_str()] == *i).map(|(_, f)| f).collect();
+        let items: Vec<&FileUpsert> = files
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| last[f.path.as_str()] == *i)
+            .map(|(_, f)| f)
+            .collect();
         let paths: Vec<&str> = items.iter().map(|f| f.path.as_str()).collect();
 
         let mut tx = self.pool().begin().await?;
@@ -85,7 +100,8 @@ impl Catalog {
         .bind(&paths)
         .fetch_all(&mut *tx)
         .await?;
-        let existing: HashMap<&str, &ExistingFile> = existing.iter().map(|e| (e.path.as_str(), e)).collect();
+        let existing: HashMap<&str, &ExistingFile> =
+            existing.iter().map(|e| (e.path.as_str(), e)).collect();
 
         let mut results: HashMap<&str, (FileId, FileChange)> = HashMap::with_capacity(items.len());
         let mut new: Vec<&FileUpsert> = Vec::new();
@@ -106,8 +122,11 @@ impl Catalog {
             };
             let content = e.state != FileState::Available
                 || f.size.is_some_and(|s| s != e.size)
-                || f.etag.as_deref().is_some_and(|t| e.etag.as_deref() != Some(t))
-                || f.mtime.is_some_and(|m| e.mtime.map(micros) != Some(micros(m)));
+                || f.etag
+                    .as_deref()
+                    .is_some_and(|t| e.etag.as_deref() != Some(t))
+                || f.mtime
+                    .is_some_and(|m| e.mtime.map(micros) != Some(micros(m)));
             let link = e.release != f.release || f.title_id.is_some_and(|t| e.title_id != Some(t));
             if !content && !link {
                 results.insert(&f.path, (e.id, FileChange::Unchanged));
@@ -153,7 +172,10 @@ impl Catalog {
             .await?;
         }
         if !dropped.is_empty() {
-            sqlx::query("DELETE FROM index_entries WHERE file_id = ANY($1)").bind(&dropped).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM index_entries WHERE file_id = ANY($1)")
+                .bind(&dropped)
+                .execute(&mut *tx)
+                .await?;
         }
 
         if !new.is_empty() {
@@ -190,12 +212,13 @@ impl Catalog {
             }
             if !raced.is_empty() {
                 // another writer inserted these between our read and write; they are theirs
-                let rows: Vec<(String, FileId)> =
-                    sqlx::query_as("SELECT path, id FROM files WHERE source_id = $1 AND path = ANY($2)")
-                        .bind(source)
-                        .bind(&raced)
-                        .fetch_all(&mut *tx)
-                        .await?;
+                let rows: Vec<(String, FileId)> = sqlx::query_as(
+                    "SELECT path, id FROM files WHERE source_id = $1 AND path = ANY($2)",
+                )
+                .bind(source)
+                .bind(&raced)
+                .fetch_all(&mut *tx)
+                .await?;
                 for (p, id) in rows {
                     if let Some(f) = new.iter().find(|f| f.path == p) {
                         results.insert(&f.path, (id, FileChange::Unchanged));
@@ -208,14 +231,25 @@ impl Catalog {
         files
             .iter()
             .map(|f| {
-                let (id, change) = results.get(f.path.as_str()).copied().ok_or(Error::NotFound("file"))?;
-                Ok(FileUpsertResult { path: f.path.clone(), id, change })
+                let (id, change) = results
+                    .get(f.path.as_str())
+                    .copied()
+                    .ok_or(Error::NotFound("file"))?;
+                Ok(FileUpsertResult {
+                    path: f.path.clone(),
+                    id,
+                    change,
+                })
             })
             .collect()
     }
 
     /// Mark many files missing (they vanished from their source). Returns how many changed.
-    pub async fn mark_files_missing_batch(&self, source: SourceId, paths: &[String]) -> Result<u64> {
+    pub async fn mark_files_missing_batch(
+        &self,
+        source: SourceId,
+        paths: &[String],
+    ) -> Result<u64> {
         if paths.is_empty() {
             return Ok(0);
         }
@@ -228,7 +262,11 @@ impl Catalog {
     }
 
     /// Movies or shows with any of the given match keys (every year, any external id).
-    pub async fn find_top_level_by_match_key(&self, kind: TitleKind, keys: &[String]) -> Result<Vec<TopLevelRow>> {
+    pub async fn find_top_level_by_match_key(
+        &self,
+        kind: TitleKind,
+        keys: &[String],
+    ) -> Result<Vec<TopLevelRow>> {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
@@ -244,19 +282,25 @@ impl Catalog {
 
     /// Find or create movies or shows by `(match_key, year)`; returns ids in input order.
     /// Existing rows (including ones enriched with external ids) are reused and not modified.
-    pub async fn resolve_top_level_batch(&self, kind: TitleKind, keys: &[TopLevelKey]) -> Result<Vec<TitleId>> {
+    pub async fn resolve_top_level_batch(
+        &self,
+        kind: TitleKind,
+        keys: &[TopLevelKey],
+    ) -> Result<Vec<TitleId>> {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
         let mut found = self.lookup_top_level(kind, keys).await?;
-        let missing: Vec<&TopLevelKey> =
-            keys.iter().filter(|k| !found.contains_key(&(k.match_key.clone(), k.year.unwrap_or(0)))).collect();
+        let missing: Vec<&TopLevelKey> = keys
+            .iter()
+            .filter(|k| !found.contains_key(&(k.match_key.clone(), k.year.unwrap_or(0))))
+            .collect();
         if !missing.is_empty() {
             let names: Vec<&str> = missing.iter().map(|k| k.name.as_str()).collect();
-            let sorts: Vec<String> =
-                missing.iter().map(|k| sort_name_of(&k.name)).collect();
+            let sorts: Vec<String> = missing.iter().map(|k| sort_name_of(&k.name)).collect();
             let years: Vec<Option<i32>> = missing.iter().map(|k| k.year).collect();
-            let libs: Vec<Option<i64>> = missing.iter().map(|k| k.library_id.map(|l| l.0)).collect();
+            let libs: Vec<Option<i64>> =
+                missing.iter().map(|k| k.library_id.map(|l| l.0)).collect();
             let mks: Vec<&str> = missing.iter().map(|k| k.match_key.as_str()).collect();
             sqlx::query(
                 "INSERT INTO titles (kind, name, sort_name, year, library_id, match_key)
@@ -275,11 +319,20 @@ impl Catalog {
             found = self.lookup_top_level(kind, keys).await?;
         }
         keys.iter()
-            .map(|k| found.get(&(k.match_key.clone(), k.year.unwrap_or(0))).copied().ok_or(Error::NotFound("title")))
+            .map(|k| {
+                found
+                    .get(&(k.match_key.clone(), k.year.unwrap_or(0)))
+                    .copied()
+                    .ok_or(Error::NotFound("title"))
+            })
             .collect()
     }
 
-    async fn lookup_top_level(&self, kind: TitleKind, keys: &[TopLevelKey]) -> Result<HashMap<(String, i32), TitleId>> {
+    async fn lookup_top_level(
+        &self,
+        kind: TitleKind,
+        keys: &[TopLevelKey],
+    ) -> Result<HashMap<(String, i32), TitleId>> {
         let mks: Vec<&str> = keys.iter().map(|k| k.match_key.as_str()).collect();
         let names: Vec<String> = keys.iter().map(|k| k.name.to_lowercase()).collect();
         let years: Vec<i32> = keys.iter().map(|k| k.year.unwrap_or(0)).collect();
@@ -331,8 +384,14 @@ impl Catalog {
             return Ok(Vec::new());
         }
         let uniq: Vec<(i64, i32)> = dedupe(seasons.iter().map(|s| (s.show.0, s.number)));
-        let mut found = self.lookup_children("season", "season_number", &uniq).await?;
-        let missing: Vec<(i64, i32)> = uniq.iter().filter(|k| !found.contains_key(k)).copied().collect();
+        let mut found = self
+            .lookup_children("season", "season_number", &uniq)
+            .await?;
+        let missing: Vec<(i64, i32)> = uniq
+            .iter()
+            .filter(|k| !found.contains_key(k))
+            .copied()
+            .collect();
         if !missing.is_empty() {
             let (shows, nums): (Vec<i64>, Vec<i32>) = missing.iter().copied().unzip();
             sqlx::query(
@@ -348,9 +407,19 @@ impl Catalog {
             .bind(&nums)
             .execute(self.pool())
             .await?;
-            found = self.lookup_children("season", "season_number", &uniq).await?;
+            found = self
+                .lookup_children("season", "season_number", &uniq)
+                .await?;
         }
-        seasons.iter().map(|s| found.get(&(s.show.0, s.number)).copied().ok_or(Error::NotFound("show"))).collect()
+        seasons
+            .iter()
+            .map(|s| {
+                found
+                    .get(&(s.show.0, s.number))
+                    .copied()
+                    .ok_or(Error::NotFound("show"))
+            })
+            .collect()
     }
 
     /// Find or create episodes; ids in input order. Existing episodes are not modified.
@@ -363,8 +432,14 @@ impl Catalog {
             first.entry((e.season.0, e.number)).or_insert(e);
         }
         let uniq: Vec<(i64, i32)> = first.keys().copied().collect();
-        let mut found = self.lookup_children("episode", "episode_number", &uniq).await?;
-        let missing: Vec<&EpisodeKey> = uniq.iter().filter(|k| !found.contains_key(k)).map(|k| first[k]).collect();
+        let mut found = self
+            .lookup_children("episode", "episode_number", &uniq)
+            .await?;
+        let missing: Vec<&EpisodeKey> = uniq
+            .iter()
+            .filter(|k| !found.contains_key(k))
+            .map(|k| first[k])
+            .collect();
         if !missing.is_empty() {
             let seasons: Vec<i64> = missing.iter().map(|e| e.season.0).collect();
             let nums: Vec<i32> = missing.iter().map(|e| e.number).collect();
@@ -386,22 +461,38 @@ impl Catalog {
             .bind(&airs)
             .execute(self.pool())
             .await?;
-            found = self.lookup_children("episode", "episode_number", &uniq).await?;
+            found = self
+                .lookup_children("episode", "episode_number", &uniq)
+                .await?;
         }
         episodes
             .iter()
-            .map(|e| found.get(&(e.season.0, e.number)).copied().ok_or(Error::NotFound("season")))
+            .map(|e| {
+                found
+                    .get(&(e.season.0, e.number))
+                    .copied()
+                    .ok_or(Error::NotFound("season"))
+            })
             .collect()
     }
 
-    async fn lookup_children(&self, kind: &str, number_col: &str, keys: &[(i64, i32)]) -> Result<HashMap<(i64, i32), TitleId>> {
+    async fn lookup_children(
+        &self,
+        kind: &str,
+        number_col: &str,
+        keys: &[(i64, i32)],
+    ) -> Result<HashMap<(i64, i32), TitleId>> {
         let (parents, nums): (Vec<i64>, Vec<i32>) = keys.iter().copied().unzip();
         let sql = format!(
             "SELECT t.parent_id, t.{number_col}, t.id
              FROM UNNEST($1::bigint[], $2::int[]) AS k(p, n)
              JOIN titles t ON t.parent_id = k.p AND t.kind = '{kind}' AND t.{number_col} = k.n"
         );
-        let rows: Vec<(i64, i32, TitleId)> = sqlx::query_as(&sql).bind(&parents).bind(&nums).fetch_all(self.pool()).await?;
+        let rows: Vec<(i64, i32, TitleId)> = sqlx::query_as(&sql)
+            .bind(&parents)
+            .bind(&nums)
+            .fetch_all(self.pool())
+            .await?;
         Ok(rows.into_iter().map(|(p, n, id)| ((p, n), id)).collect())
     }
 }

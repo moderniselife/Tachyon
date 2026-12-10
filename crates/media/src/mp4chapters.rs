@@ -39,7 +39,9 @@ pub fn read_chapters<R: Read + Seek>(r: &mut R, file_size: u64) -> Vec<Chapter> 
     }
     // find moov at the top level, skipping mdat by seeking
     let moov = loop {
-        let Some((kind, body, end)) = header(r, file_size) else { return Vec::new() };
+        let Some((kind, body, end)) = header(r, file_size) else {
+            return Vec::new();
+        };
         if &kind == b"moov" {
             break (body, end);
         }
@@ -54,8 +56,12 @@ pub fn read_chapters<R: Read + Seek>(r: &mut R, file_size: u64) -> Vec<Chapter> 
     if r.read_exact(&mut buf).is_err() {
         return Vec::new();
     }
-    let Some(udta) = find_box(&buf, b"udta") else { return Vec::new() };
-    let Some(chpl) = find_box(udta, b"chpl") else { return Vec::new() };
+    let Some(udta) = find_box(&buf, b"udta") else {
+        return Vec::new();
+    };
+    let Some(chpl) = find_box(udta, b"chpl") else {
+        return Vec::new();
+    };
     parse_chpl(chpl)
 }
 
@@ -94,7 +100,10 @@ fn parse_chpl_at(b: &[u8], skip: usize) -> Option<Vec<Chapter>> {
         let t = u64::from_be_bytes(b.get(i..i + 8)?.try_into().ok()?);
         let len = *b.get(i + 8)? as usize;
         let title = String::from_utf8_lossy(b.get(i + 9..i + 9 + len)?).into_owned();
-        out.push(Chapter { title, start_ms: t / 10_000 });
+        out.push(Chapter {
+            title,
+            start_ms: t / 10_000,
+        });
         i += 9 + len;
     }
     (i == b.len() && out.windows(2).all(|w| w[0].start_ms <= w[1].start_ms)).then_some(out)
@@ -126,7 +135,19 @@ mod tests {
         file.extend(moov);
         let size = file.len() as u64;
         let ch = read_chapters(&mut Cursor::new(file), size);
-        assert_eq!(ch, [Chapter { title: "Intro".into(), start_ms: 0 }, Chapter { title: "Chapter 1".into(), start_ms: 90_000 }]);
+        assert_eq!(
+            ch,
+            [
+                Chapter {
+                    title: "Intro".into(),
+                    start_ms: 0
+                },
+                Chapter {
+                    title: "Chapter 1".into(),
+                    start_ms: 90_000
+                }
+            ]
+        );
     }
 
     #[test]

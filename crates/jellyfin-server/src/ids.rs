@@ -70,7 +70,10 @@ pub fn file(id: i64) -> Guid {
 
 pub fn name(n: &str) -> Guid {
     let d = Sha256::digest(n.trim().to_lowercase().as_bytes());
-    make(IdKind::Name, u64::from_be_bytes(d[..8].try_into().expect("8 bytes")))
+    make(
+        IdKind::Name,
+        u64::from_be_bytes(d[..8].try_into().expect("8 bytes")),
+    )
 }
 
 /// Server id: 32 hex characters derived from a secret, so it is stable as long as the secret is.
@@ -119,7 +122,10 @@ mod tests {
             assert_eq!(parse(g), Some((k, id)));
             assert_eq!(g.to_string().len(), 32);
             // Dashed and upper-case spellings parse back to the same value.
-            assert_eq!(parse(g.to_dashed().to_uppercase().parse().unwrap()), Some((k, id)));
+            assert_eq!(
+                parse(g.to_dashed().to_uppercase().parse().unwrap()),
+                Some((k, id))
+            );
         }
     }
 
@@ -131,10 +137,21 @@ mod tests {
     #[test]
     fn foreign_guids_do_not_parse() {
         assert_eq!(parse(Guid::NIL), None);
-        assert_eq!(parse("5d1f3c1e0b8e4f0a9a7c2b6d4e8f1a30".parse().unwrap()), None);
+        assert_eq!(
+            parse("5d1f3c1e0b8e4f0a9a7c2b6d4e8f1a30".parse().unwrap()),
+            None
+        );
         // Right prefix, unknown kind or non-zero reserved bits.
-        assert_eq!(parse(Guid(((PREFIX as u128) << 96) | (99u128 << 80) | 1)), None);
-        assert_eq!(parse(Guid(((PREFIX as u128) << 96) | (1u128 << 80) | (1u128 << 64) | 1)), None);
+        assert_eq!(
+            parse(Guid(((PREFIX as u128) << 96) | (99u128 << 80) | 1)),
+            None
+        );
+        assert_eq!(
+            parse(Guid(
+                ((PREFIX as u128) << 96) | (1u128 << 80) | (1u128 << 64) | 1
+            )),
+            None
+        );
     }
 
     #[test]

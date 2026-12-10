@@ -92,7 +92,11 @@ pub enum PinState {
 
 /// The source name for a server's files: `plex-` and the start of its machine identifier.
 pub fn source_name(machine_id: &str) -> String {
-    let short: String = machine_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
+    let short: String = machine_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(12)
+        .collect();
     format!("plex-{}", short.to_ascii_lowercase())
 }
 
@@ -110,7 +114,10 @@ pub struct PlexFriends {
 
 impl PlexFriends {
     /// Loads (or creates) Tachyon's client identifier. `tv_bases` points plex.tv at a mock in tests.
-    pub async fn new(pool: PgPool, tv_bases: Option<(String, String)>) -> Result<Arc<Self>, FriendError> {
+    pub async fn new(
+        pool: PgPool,
+        tv_bases: Option<(String, String)>,
+    ) -> Result<Arc<Self>, FriendError> {
         let mut opts = settings::options(&pool).await?;
         if opts.client_id.is_empty() {
             opts.client_id = Identity::generate_client_id();
@@ -128,7 +135,12 @@ impl PlexFriends {
             importing: Default::default(),
         });
         // sources of servers that were enabled before the restart
-        for s in me.servers().await?.into_iter().filter(|s| s.enabled && s.base_url.is_some()) {
+        for s in me
+            .servers()
+            .await?
+            .into_iter()
+            .filter(|s| s.enabled && s.base_url.is_some())
+        {
             me.rebuild_source(&s).await;
         }
         Ok(me)
@@ -169,8 +181,17 @@ impl PlexFriends {
             return Err(FriendError::Other("the token is empty".into()));
         }
         let username = self.tv().username(token).await?;
-        let acct = settings::Account { token: token.to_owned(), username: username.clone(), linked_at: Some(chrono::Utc::now()) };
-        settings::set_value(&self.pool, settings::ACCOUNT_KEY, &serde_json::to_value(&acct).expect("account serialize")).await?;
+        let acct = settings::Account {
+            token: token.to_owned(),
+            username: username.clone(),
+            linked_at: Some(chrono::Utc::now()),
+        };
+        settings::set_value(
+            &self.pool,
+            settings::ACCOUNT_KEY,
+            &serde_json::to_value(&acct).expect("account serialize"),
+        )
+        .await?;
         if let Err(e) = self.refresh_servers().await {
             tracing::warn!("listing the Plex account's servers: {e}");
         }
@@ -179,9 +200,14 @@ impl PlexFriends {
 
     /// Forgets the token and every server token; imported titles stay but their friend copies are unreachable.
     pub async fn unlink(&self) -> Result<(), FriendError> {
-        sqlx::query("DELETE FROM settings WHERE key = $1").bind(settings::ACCOUNT_KEY).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM settings WHERE key = $1")
+            .bind(settings::ACCOUNT_KEY)
+            .execute(&self.pool)
+            .await?;
         sqlx::query("UPDATE plex_servers SET access_token = '', enabled = false, online = false, error = 'the Plex account was unlinked'").execute(&self.pool).await?;
-        sqlx::query("UPDATE sources SET health = 'down' WHERE kind = 'plex_remote'").execute(&self.pool).await?;
+        sqlx::query("UPDATE sources SET health = 'down' WHERE kind = 'plex_remote'")
+            .execute(&self.pool)
+            .await?;
         self.sources.write().unwrap().clear();
         Ok(())
     }
@@ -227,7 +253,10 @@ impl PlexFriends {
             .ok_or(FriendError::UnknownServer)
     }
 
-    pub async fn libraries(&self, machine_id: Option<&str>) -> Result<Vec<LibraryRow>, FriendError> {
+    pub async fn libraries(
+        &self,
+        machine_id: Option<&str>,
+    ) -> Result<Vec<LibraryRow>, FriendError> {
         Ok(sqlx::query_as("SELECT machine_id, section_key, title, kind, enabled, items, last_import_at, last_full_at, updated_cursor FROM plex_libraries WHERE ($1::text IS NULL OR machine_id = $1) ORDER BY machine_id, lower(title)")
             .bind(machine_id)
             .fetch_all(&self.pool)
@@ -268,12 +297,22 @@ impl PlexFriends {
     }
 
     /// Enables or disables a friend server for streaming. Your own server is not a friend's.
-    pub async fn set_enabled(&self, machine_id: &str, enabled: bool) -> Result<ServerRow, FriendError> {
+    pub async fn set_enabled(
+        &self,
+        machine_id: &str,
+        enabled: bool,
+    ) -> Result<ServerRow, FriendError> {
         let s = self.server(machine_id).await?;
         if s.owned {
-            return Err(FriendError::Other("that is your own Plex server: use the Plex import for it".into()));
+            return Err(FriendError::Other(
+                "that is your own Plex server: use the Plex import for it".into(),
+            ));
         }
-        sqlx::query("UPDATE plex_servers SET enabled = $2 WHERE machine_id = $1").bind(machine_id).bind(enabled).execute(&self.pool).await?;
+        sqlx::query("UPDATE plex_servers SET enabled = $2 WHERE machine_id = $1")
+            .bind(machine_id)
+            .bind(enabled)
+            .execute(&self.pool)
+            .await?;
         if enabled {
             // find a working connection and the libraries now, so the admin can pick
             let me = self.server(machine_id).await?;
@@ -283,18 +322,36 @@ impl PlexFriends {
                 tracing::info!(server = %me.name, "listing the friend's libraries: {e}");
             }
         } else {
-            self.sources.write().unwrap().remove(&source_name(machine_id));
-            sqlx::query("UPDATE plex_libraries SET enabled = false WHERE machine_id = $1").bind(machine_id).execute(&self.pool).await?;
+            self.sources
+                .write()
+                .unwrap()
+                .remove(&source_name(machine_id));
+            sqlx::query("UPDATE plex_libraries SET enabled = false WHERE machine_id = $1")
+                .bind(machine_id)
+                .execute(&self.pool)
+                .await?;
         }
         self.server(machine_id).await
     }
 
-    pub async fn set_library_enabled(&self, machine_id: &str, section_key: &str, enabled: bool) -> Result<(), FriendError> {
+    pub async fn set_library_enabled(
+        &self,
+        machine_id: &str,
+        section_key: &str,
+        enabled: bool,
+    ) -> Result<(), FriendError> {
         let s = self.server(machine_id).await?;
         if enabled && !s.enabled {
             return Err(FriendError::NotEnabled(s.name));
         }
-        let r = sqlx::query("UPDATE plex_libraries SET enabled = $3 WHERE machine_id = $1 AND section_key = $2").bind(machine_id).bind(section_key).bind(enabled).execute(&self.pool).await?;
+        let r = sqlx::query(
+            "UPDATE plex_libraries SET enabled = $3 WHERE machine_id = $1 AND section_key = $2",
+        )
+        .bind(machine_id)
+        .bind(section_key)
+        .bind(enabled)
+        .execute(&self.pool)
+        .await?;
         if r.rows_affected() == 0 {
             return Err(FriendError::UnknownServer);
         }
@@ -306,7 +363,10 @@ impl PlexFriends {
         let client = self.client(machine_id).await?;
         let sections = client.sections().await?;
         let mut n = 0;
-        for s in sections.iter().filter(|s| s.kind == "movie" || s.kind == "show") {
+        for s in sections
+            .iter()
+            .filter(|s| s.kind == "movie" || s.kind == "show")
+        {
             sqlx::query(
                 "INSERT INTO plex_libraries (machine_id, section_key, title, kind) VALUES ($1, $2, $3, $4)
                  ON CONFLICT (machine_id, section_key) DO UPDATE SET title = EXCLUDED.title, kind = EXCLUDED.kind",
@@ -325,7 +385,12 @@ impl PlexFriends {
     // ---- connections and sources ---------------------------------------------------------------
 
     fn make_client(&self, s: &ServerRow, base: &str) -> Result<FriendClient, FriendError> {
-        Ok(FriendClient::new(base, &s.access_token, &s.name, self.identity.clone())?)
+        Ok(FriendClient::new(
+            base,
+            &s.access_token,
+            &s.name,
+            self.identity.clone(),
+        )?)
     }
 
     /// Tries the server's connections in order (direct HTTPS first) and keeps the first that answers.
@@ -341,14 +406,30 @@ impl PlexFriends {
                     self.mark_up(s, &c.uri, d).await?;
                     return Ok(client);
                 }
-                Err(e) => last = format!("{}: {e}", c.uri.split("://").nth(1).unwrap_or(&c.uri).split('.').next_back().unwrap_or("")),
+                Err(e) => {
+                    last = format!(
+                        "{}: {e}",
+                        c.uri
+                            .split("://")
+                            .nth(1)
+                            .unwrap_or(&c.uri)
+                            .split('.')
+                            .next_back()
+                            .unwrap_or("")
+                    )
+                }
             }
         }
         self.mark_down(s, &last).await?;
         Err(FriendError::Offline(s.name.clone(), last))
     }
 
-    async fn mark_up(&self, s: &ServerRow, base: &str, latency: Duration) -> Result<(), FriendError> {
+    async fn mark_up(
+        &self,
+        s: &ServerRow,
+        base: &str,
+        latency: Duration,
+    ) -> Result<(), FriendError> {
         let name = source_name(&s.machine_id);
         sqlx::query("UPDATE plex_servers SET base_url = $2, online = true, latency_ms = $3, checked_at = now(), error = NULL, source_name = $4 WHERE machine_id = $1")
             .bind(&s.machine_id)
@@ -357,7 +438,11 @@ impl PlexFriends {
             .bind(&name)
             .execute(&self.pool)
             .await?;
-        let health = if latency > Duration::from_secs(2) { "degraded" } else { "healthy" };
+        let health = if latency > Duration::from_secs(2) {
+            "degraded"
+        } else {
+            "healthy"
+        };
         sqlx::query("UPDATE sources SET health = $2, latency_p50_ms = $3, updated_at = now() WHERE name = $1").bind(&name).bind(health).bind(latency.as_millis() as i32).execute(&self.pool).await?;
         if s.enabled {
             let mut fresh = s.clone();
@@ -369,7 +454,10 @@ impl PlexFriends {
 
     async fn mark_down(&self, s: &ServerRow, why: &str) -> Result<(), FriendError> {
         sqlx::query("UPDATE plex_servers SET online = false, checked_at = now(), error = $2 WHERE machine_id = $1").bind(&s.machine_id).bind(why).execute(&self.pool).await?;
-        sqlx::query("UPDATE sources SET health = 'down', updated_at = now() WHERE name = $1").bind(source_name(&s.machine_id)).execute(&self.pool).await?;
+        sqlx::query("UPDATE sources SET health = 'down', updated_at = now() WHERE name = $1")
+            .bind(source_name(&s.machine_id))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -379,7 +467,10 @@ impl PlexFriends {
         let s = self.server(machine_id).await?;
         if let Some(b) = &s.base_url {
             let c = self.make_client(&s, b)?;
-            if s.online == Some(true) && s.checked_at.is_some_and(|t| (chrono::Utc::now() - t).num_seconds() < 120) {
+            if s.online == Some(true)
+                && s.checked_at
+                    .is_some_and(|t| (chrono::Utc::now() - t).num_seconds() < 120)
+            {
                 return Ok(c);
             }
             if let Ok(d) = c.ping(Duration::from_secs(5)).await {
@@ -417,10 +508,25 @@ impl PlexFriends {
     }
 
     /// Registers the server's `plex_remote` source in the catalog; its id.
-    pub async fn ensure_source(&self, s: &ServerRow) -> Result<(tachyon_catalog::SourceId, String), FriendError> {
+    pub async fn ensure_source(
+        &self,
+        s: &ServerRow,
+    ) -> Result<(tachyon_catalog::SourceId, String), FriendError> {
         let name = source_name(&s.machine_id);
-        let id = self.catalog.upsert_source(&name, SourceKind::PlexRemote, &serde_json::json!({ "label": s.name, "machineId": s.machine_id })).await.map_err(|e| FriendError::Other(e.to_string()))?;
-        sqlx::query("UPDATE plex_servers SET source_name = $2 WHERE machine_id = $1").bind(&s.machine_id).bind(&name).execute(&self.pool).await?;
+        let id = self
+            .catalog
+            .upsert_source(
+                &name,
+                SourceKind::PlexRemote,
+                &serde_json::json!({ "label": s.name, "machineId": s.machine_id }),
+            )
+            .await
+            .map_err(|e| FriendError::Other(e.to_string()))?;
+        sqlx::query("UPDATE plex_servers SET source_name = $2 WHERE machine_id = $1")
+            .bind(&s.machine_id)
+            .bind(&name)
+            .execute(&self.pool)
+            .await?;
         Ok((id, name))
     }
 
@@ -443,13 +549,17 @@ impl PlexFriends {
             link_cache_secs: Some(0),
             requests_per_minute: Some(600),
         };
-        let headers = match FriendClient::new(base, &s.access_token, &s.name, self.identity.clone()) {
+        let headers = match FriendClient::new(base, &s.access_token, &s.name, self.identity.clone())
+        {
             Ok(c) => c.headers(),
             Err(_) => return,
         };
         match Source::new(cfg) {
             Ok(src) => {
-                self.sources.write().unwrap().insert(name, Arc::new(src.with_headers(headers)));
+                self.sources
+                    .write()
+                    .unwrap()
+                    .insert(name, Arc::new(src.with_headers(headers)));
             }
             Err(e) => tracing::warn!(server = %s.name, "friend source: {e}"),
         }
@@ -472,8 +582,16 @@ impl PlexFriends {
     }
 
     /// The friend's item a catalog file was imported from: (machine id, rating key).
-    pub async fn item_of_file(&self, file_id: i64) -> Result<Option<(String, String)>, FriendError> {
-        Ok(sqlx::query_as("SELECT machine_id, rating_key FROM plex_remote_items WHERE file_id = $1 LIMIT 1").bind(file_id).fetch_optional(&self.pool).await?)
+    pub async fn item_of_file(
+        &self,
+        file_id: i64,
+    ) -> Result<Option<(String, String)>, FriendError> {
+        Ok(sqlx::query_as(
+            "SELECT machine_id, rating_key FROM plex_remote_items WHERE file_id = $1 LIMIT 1",
+        )
+        .bind(file_id)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// Server of a source name.
@@ -486,7 +604,9 @@ impl PlexFriends {
 
     /// Health check of every enabled server (one tiny request each).
     pub async fn check_all(&self) {
-        let Ok(servers) = self.servers().await else { return };
+        let Ok(servers) = self.servers().await else {
+            return;
+        };
         for s in servers.into_iter().filter(|s| s.enabled) {
             if let Err(e) = self.connect_keep(&s).await {
                 tracing::debug!(server = %s.name, "health check: {e}");

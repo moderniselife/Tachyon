@@ -28,13 +28,20 @@ impl Learner {
     /// One request went out.
     pub fn sent(&mut self, now: Instant) {
         self.sent.push_back(now);
-        while self.sent.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60)) {
+        while self
+            .sent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60))
+        {
             self.sent.pop_front();
         }
     }
 
     fn last_minute(&self, now: Instant) -> u32 {
-        self.sent.iter().filter(|t| now.duration_since(**t) <= Duration::from_secs(60)).count() as u32
+        self.sent
+            .iter()
+            .filter(|t| now.duration_since(**t) <= Duration::from_secs(60))
+            .count() as u32
     }
 
     /// The provider said it is busy. Returns the new learned budget.
@@ -72,8 +79,12 @@ impl Learner {
     /// A request went fine: after a quiet spell, allow a little more. Returns a raised budget.
     pub fn quiet(&mut self, now: Instant) -> Option<u32> {
         let l = self.learned?;
-        let calm = self.last_busy.is_none_or(|b| now.duration_since(b) >= QUIET);
-        let due = self.last_raise.is_none_or(|r| now.duration_since(r) >= QUIET);
+        let calm = self
+            .last_busy
+            .is_none_or(|b| now.duration_since(b) >= QUIET);
+        let due = self
+            .last_raise
+            .is_none_or(|r| now.duration_since(r) >= QUIET);
         if !(calm && due) {
             return None;
         }
@@ -85,7 +96,8 @@ impl Learner {
 
     /// Whether the provider pushed back within `within`.
     pub fn busy_within(&self, now: Instant, within: Duration) -> bool {
-        self.last_busy.is_some_and(|b| now.duration_since(b) < within)
+        self.last_busy
+            .is_some_and(|b| now.duration_since(b) < within)
     }
 
     /// Requests sent in the last minute.
@@ -100,15 +112,35 @@ impl Learner {
 
 /// A published limit from response headers: `(requests, window seconds)`.
 pub fn published_limit(h: &reqwest::header::HeaderMap) -> Option<(u32, u32)> {
-    let get = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).map(str::trim).map(str::to_owned);
+    let get = |n: &str| {
+        h.get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .map(str::to_owned)
+    };
     // RateLimit-Policy: 100;w=60
     if let Some(p) = get("ratelimit-policy").or_else(|| get("x-ratelimit-policy")) {
         let mut parts = p.split(';');
-        let n = parts.next()?.trim().split(',').next()?.trim().parse().ok()?;
-        let w = parts.find_map(|x| x.trim().strip_prefix("w=").and_then(|v| v.parse().ok())).unwrap_or(60);
+        let n = parts
+            .next()?
+            .trim()
+            .split(',')
+            .next()?
+            .trim()
+            .parse()
+            .ok()?;
+        let w = parts
+            .find_map(|x| x.trim().strip_prefix("w=").and_then(|v| v.parse().ok()))
+            .unwrap_or(60);
         return Some((n, w));
     }
-    let n: u32 = get("x-ratelimit-limit").or_else(|| get("ratelimit-limit"))?.split(',').next()?.trim().parse().ok()?;
+    let n: u32 = get("x-ratelimit-limit")
+        .or_else(|| get("ratelimit-limit"))?
+        .split(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()?;
     Some((n, 60))
 }
 
@@ -125,12 +157,28 @@ mod tests {
         }
         let t = t0 + Duration::from_secs(50);
         assert_eq!(l.busy(t), 70, "70 % of the 100 sent in the last minute");
-        assert_eq!(l.busy(t + Duration::from_secs(1)), 70, "the same burst counts once");
+        assert_eq!(
+            l.busy(t + Duration::from_secs(1)),
+            70,
+            "the same burst counts once"
+        );
         let t = t + BURST + Duration::from_secs(1);
         assert_eq!(l.busy(t), 49, "a later refusal: lower still");
-        assert_eq!(l.quiet(t + Duration::from_secs(60)), None, "not after a minute");
-        assert_eq!(l.quiet(t + QUIET), Some(61), "a quarter more after a quiet spell");
-        assert_eq!(l.quiet(t + QUIET + Duration::from_secs(5)), None, "one step per quiet spell");
+        assert_eq!(
+            l.quiet(t + Duration::from_secs(60)),
+            None,
+            "not after a minute"
+        );
+        assert_eq!(
+            l.quiet(t + QUIET),
+            Some(61),
+            "a quarter more after a quiet spell"
+        );
+        assert_eq!(
+            l.quiet(t + QUIET + Duration::from_secs(5)),
+            None,
+            "one step per quiet spell"
+        );
     }
 
     #[test]

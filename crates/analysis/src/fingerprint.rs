@@ -108,9 +108,14 @@ fn band_edges() -> [usize; 34] {
 pub fn spectral(pcm: &[f32]) -> Fingerprint {
     let frame_ms = HOP as f64 / SAMPLE_RATE as f64 * 1000.0;
     if pcm.len() < FRAME + HOP {
-        return Fingerprint { frames: vec![], frame_ms };
+        return Fingerprint {
+            frames: vec![],
+            frame_ms,
+        };
     }
-    let window: Vec<f32> = (0..FRAME).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / (FRAME - 1) as f32).cos()).collect();
+    let window: Vec<f32> = (0..FRAME)
+        .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / (FRAME - 1) as f32).cos())
+        .collect();
     let edges = band_edges();
     let mut history: Vec<[f32; 33]> = Vec::new();
     let mut frames = Vec::with_capacity(pcm.len() / HOP);
@@ -152,33 +157,79 @@ pub fn spectral(pcm: &[f32]) -> Fingerprint {
 
 /// Little-endian `f32` samples as ffmpeg writes with `-f f32le`.
 pub fn pcm_from_f32le(bytes: &[u8]) -> Vec<f32> {
-    bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
 }
 
 /// Raw chromaprint output: 32-bit values.
 pub fn from_chromaprint(bytes: &[u8]) -> Fingerprint {
-    Fingerprint { frames: bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(), frame_ms: CHROMAPRINT_FRAME_MS }
+    Fingerprint {
+        frames: bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect(),
+        frame_ms: CHROMAPRINT_FRAME_MS,
+    }
 }
 
 // ---- reading audio with ffmpeg ------------------------------------------------------------
 
 fn seek_args(input: &str, start_ms: u64, len_ms: u64) -> Vec<String> {
-    let mut a: Vec<String> = vec!["-loglevel".into(), "error".into(), "-threads".into(), "1".into()];
+    let mut a: Vec<String> = vec![
+        "-loglevel".into(),
+        "error".into(),
+        "-threads".into(),
+        "1".into(),
+    ];
     if start_ms > 0 {
         a.extend(["-ss".into(), format!("{:.3}", start_ms as f64 / 1000.0)]);
     }
-    a.extend(["-t".into(), format!("{:.3}", len_ms as f64 / 1000.0), "-i".into(), input.into(), "-vn".into(), "-sn".into(), "-dn".into(), "-ac".into(), "1".into()]);
+    a.extend([
+        "-t".into(),
+        format!("{:.3}", len_ms as f64 / 1000.0),
+        "-i".into(),
+        input.into(),
+        "-vn".into(),
+        "-sn".into(),
+        "-dn".into(),
+        "-ac".into(),
+        "1".into(),
+    ]);
     a
 }
 
 /// Fingerprint `len_ms` of the audio of `input` from `start_ms`.
-pub async fn fingerprint(ffmpeg_bin: &str, input: &str, start_ms: u64, len_ms: u64, method: Method) -> Result<Fingerprint> {
+pub async fn fingerprint(
+    ffmpeg_bin: &str,
+    input: &str,
+    start_ms: u64,
+    len_ms: u64,
+    method: Method,
+) -> Result<Fingerprint> {
     let mut args = seek_args(input, start_ms, len_ms);
     let timeout = Duration::from_secs(900);
     match method {
         Method::Spectral => {
-            args.extend(["-ar".into(), SAMPLE_RATE.to_string(), "-f".into(), "f32le".into(), "-".into()]);
-            let out = ffmpeg::run(ffmpeg_bin, &args, timeout, (SAMPLE_RATE as usize * 4) * (len_ms as usize / 1000 + 5)).await?;
+            args.extend([
+                "-ar".into(),
+                SAMPLE_RATE.to_string(),
+                "-f".into(),
+                "f32le".into(),
+                "-".into(),
+            ]);
+            let out = ffmpeg::run(
+                ffmpeg_bin,
+                &args,
+                timeout,
+                (SAMPLE_RATE as usize * 4) * (len_ms as usize / 1000 + 5),
+            )
+            .await?;
             let fp = spectral(&pcm_from_f32le(&out.stdout));
             if fp.frames.is_empty() {
                 return Err(anyhow!("no audio"));
@@ -186,7 +237,13 @@ pub async fn fingerprint(ffmpeg_bin: &str, input: &str, start_ms: u64, len_ms: u
             Ok(fp)
         }
         Method::Chromaprint => {
-            args.extend(["-f".into(), "chromaprint".into(), "-fp_format".into(), "raw".into(), "-".into()]);
+            args.extend([
+                "-f".into(),
+                "chromaprint".into(),
+                "-fp_format".into(),
+                "raw".into(),
+                "-".into(),
+            ]);
             let out = ffmpeg::run(ffmpeg_bin, &args, timeout, 4 << 20).await?;
             let fp = from_chromaprint(&out.stdout);
             if fp.frames.is_empty() {
@@ -215,9 +272,19 @@ pub struct MatchParams {
 impl MatchParams {
     pub fn for_method(m: Method) -> Self {
         match m {
-            Method::Spectral => Self { max_bit_errors: 8, min_len_ms: 12_000.0, max_gap_ms: 2_500.0, max_shift_ms: 240_000.0 },
+            Method::Spectral => Self {
+                max_bit_errors: 8,
+                min_len_ms: 12_000.0,
+                max_gap_ms: 2_500.0,
+                max_shift_ms: 240_000.0,
+            },
             // chromaprint values change less from frame to frame, so identical audio differs in few bits
-            Method::Chromaprint => Self { max_bit_errors: 9, min_len_ms: 12_000.0, max_gap_ms: 2_500.0, max_shift_ms: 240_000.0 },
+            Method::Chromaprint => Self {
+                max_bit_errors: 9,
+                min_len_ms: 12_000.0,
+                max_gap_ms: 2_500.0,
+                max_shift_ms: 240_000.0,
+            },
         }
     }
 }
@@ -248,13 +315,17 @@ pub fn common_segment(a: &Fingerprint, b: &Fingerprint, p: MatchParams) -> Optio
     let good = |x: u32, y: u32| (x ^ y).count_ones() <= p.max_bit_errors;
     // Offset d: a[i] lines up with b[i + d]. Score = matching frames.
     let (mut best_d, mut best) = (0isize, 0usize);
-    for d in -max_shift.min(a.frames.len() as isize - 1)..=max_shift.min(b.frames.len() as isize - 1) {
+    for d in
+        -max_shift.min(a.frames.len() as isize - 1)..=max_shift.min(b.frames.len() as isize - 1)
+    {
         let i0 = (-d).max(0) as usize;
         let i1 = (a.frames.len() as isize).min(b.frames.len() as isize - d) as usize;
         if i1 <= i0 + min_frames {
             continue;
         }
-        let score = (i0..i1).filter(|&i| good(a.frames[i], b.frames[(i as isize + d) as usize])).count();
+        let score = (i0..i1)
+            .filter(|&i| good(a.frames[i], b.frames[(i as isize + d) as usize]))
+            .count();
         if score > best {
             best = score;
             best_d = d;
@@ -293,17 +364,34 @@ pub fn common_segment(a: &Fingerprint, b: &Fingerprint, p: MatchParams) -> Optio
     let (s, e) = best_run?;
     // Bridging gaps can pick up a stray matching frame in the noise next to the segment: pull
     // each end in to where matching frames are dense.
-    let flags: Vec<bool> = (s..e).map(|i| good(a.frames[i], b.frames[(i as isize + best_d) as usize])).collect();
-    let dense = |from: usize, w: usize| flags[from..(from + w).min(flags.len())].iter().filter(|g| **g).count() * 10 >= w * 6;
+    let flags: Vec<bool> = (s..e)
+        .map(|i| good(a.frames[i], b.frames[(i as isize + best_d) as usize]))
+        .collect();
+    let dense = |from: usize, w: usize| {
+        flags[from..(from + w).min(flags.len())]
+            .iter()
+            .filter(|g| **g)
+            .count()
+            * 10
+            >= w * 6
+    };
     let w = 16.min(flags.len());
     let lo = (0..flags.len()).find(|&i| dense(i, w))?;
-    let hi = (lo..flags.len()).rev().find(|&i| i + 1 >= w && dense(i + 1 - w, w))? + 1;
+    let hi = (lo..flags.len())
+        .rev()
+        .find(|&i| i + 1 >= w && dense(i + 1 - w, w))?
+        + 1;
     let (s, e) = (s + lo, s + hi);
     if e <= s || ((e - s) as f64) * fm < p.min_len_ms {
         return None;
     }
     let off = best_d as f64 * fm;
-    Some(Segment { a_start_ms: s as f64 * fm, a_end_ms: e as f64 * fm, b_start_ms: s as f64 * fm + off, b_end_ms: e as f64 * fm + off })
+    Some(Segment {
+        a_start_ms: s as f64 * fm,
+        a_end_ms: e as f64 * fm,
+        b_start_ms: s as f64 * fm + off,
+        b_end_ms: e as f64 * fm + off,
+    })
 }
 
 #[cfg(test)]
@@ -342,7 +430,13 @@ mod tests {
             for i in 0..SAMPLE_RATE as usize / 4 {
                 let t = i as f32 / SAMPLE_RATE as f32;
                 let env = (-t * 6.0).exp();
-                out.push(env * (freqs.iter().map(|f| 0.12 * (2.0 * PI * f * t).sin()).sum::<f32>() + 0.15 * bed.next()));
+                out.push(
+                    env * (freqs
+                        .iter()
+                        .map(|f| 0.12 * (2.0 * PI * f * t).sin())
+                        .sum::<f32>()
+                        + 0.15 * bed.next()),
+                );
             }
         }
         out
@@ -351,7 +445,9 @@ mod tests {
     /// Noise, then the jingle (over noise), then noise: `pre` and `post` seconds of noise.
     pub(crate) fn episode(seed: u64, pre: usize, jingle_secs: usize, post: usize) -> Vec<f32> {
         let mut n = Noise::new(seed);
-        let mut out: Vec<f32> = (0..pre * SAMPLE_RATE as usize).map(|_| 0.25 * n.next()).collect();
+        let mut out: Vec<f32> = (0..pre * SAMPLE_RATE as usize)
+            .map(|_| 0.25 * n.next())
+            .collect();
         out.extend(jingle(jingle_secs).into_iter().map(|s| s + 0.03 * n.next()));
         out.extend((0..post * SAMPLE_RATE as usize).map(|_| 0.25 * n.next()));
         out
@@ -359,7 +455,12 @@ mod tests {
 
     /// Other music (random chords differing per episode) instead of white noise, which has a
     /// constant spectrum and so fingerprints alike in every episode.
-    pub(crate) fn episode_music(seed: u64, pre: usize, jingle_secs: usize, post: usize) -> Vec<f32> {
+    pub(crate) fn episode_music(
+        seed: u64,
+        pre: usize,
+        jingle_secs: usize,
+        post: usize,
+    ) -> Vec<f32> {
         let mut s = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
         let mut chords = |secs: usize| {
             let mut out = Vec::new();
@@ -373,7 +474,12 @@ mod tests {
                 }
                 for i in 0..SAMPLE_RATE as usize / 2 {
                     let t = i as f32 / SAMPLE_RATE as f32;
-                    out.push(freqs.iter().map(|f| 0.08 * (2.0 * PI * f * t).sin()).sum::<f32>());
+                    out.push(
+                        freqs
+                            .iter()
+                            .map(|f| 0.08 * (2.0 * PI * f * t).sin())
+                            .sum::<f32>(),
+                    );
                 }
             }
             out
@@ -388,24 +494,38 @@ mod tests {
     #[test]
     fn fft_finds_a_tone() {
         let n = 1024;
-        let mut re: Vec<f32> = (0..n).map(|i| (2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE as f32).sin()).collect();
+        let mut re: Vec<f32> = (0..n)
+            .map(|i| (2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE as f32).sin())
+            .collect();
         let mut im = vec![0.0; n];
         fft(&mut re, &mut im);
-        let peak = (1..n / 2).max_by(|&a, &b| (re[a] * re[a] + im[a] * im[a]).total_cmp(&(re[b] * re[b] + im[b] * im[b]))).unwrap();
+        let peak = (1..n / 2)
+            .max_by(|&a, &b| {
+                (re[a] * re[a] + im[a] * im[a]).total_cmp(&(re[b] * re[b] + im[b] * im[b]))
+            })
+            .unwrap();
         assert_eq!(peak, 128, "1000 Hz at 8 kHz in 1024 bins");
     }
 
     #[test]
     fn fingerprints_have_the_expected_rate() {
         let fp = spectral(&vec![0.0; SAMPLE_RATE as usize * 10]);
-        assert!((fp.duration_ms() - 10_000.0).abs() < 500.0, "{}", fp.duration_ms());
+        assert!(
+            (fp.duration_ms() - 10_000.0).abs() < 500.0,
+            "{}",
+            fp.duration_ms()
+        );
         assert!(spectral(&[0.0; 100]).frames.is_empty());
     }
 
     #[test]
     fn finds_the_shared_jingle_in_noise() {
         // jingle at 7 s, 22 s and 2 s into three 90 s recordings
-        let eps = [episode(1, 7, 20, 63), episode(2, 22, 20, 48), episode(3, 2, 20, 68)];
+        let eps = [
+            episode(1, 7, 20, 63),
+            episode(2, 22, 20, 48),
+            episode(3, 2, 20, 68),
+        ];
         let fps: Vec<Fingerprint> = eps.iter().map(|e| spectral(e)).collect();
         let p = MatchParams::for_method(Method::Spectral);
         let seg = common_segment(&fps[0], &fps[1], p).expect("segment");
@@ -413,14 +533,21 @@ mod tests {
         assert!((seg.b_start_ms - 22_000.0).abs() < 1_500.0, "{seg:?}");
         assert!((seg.len_ms() - 20_000.0).abs() < 3_000.0, "{seg:?}");
         let seg = common_segment(&fps[1], &fps[2], p).expect("segment");
-        assert!((seg.a_start_ms - 22_000.0).abs() < 1_500.0 && (seg.b_start_ms - 2_000.0).abs() < 1_500.0, "{seg:?}");
+        assert!(
+            (seg.a_start_ms - 22_000.0).abs() < 1_500.0
+                && (seg.b_start_ms - 2_000.0).abs() < 1_500.0,
+            "{seg:?}"
+        );
     }
 
     #[test]
     fn unrelated_audio_has_no_common_segment() {
         let a = spectral(&episode(10, 90, 0, 0));
         let b = spectral(&episode(11, 90, 0, 0));
-        assert_eq!(common_segment(&a, &b, MatchParams::for_method(Method::Spectral)), None);
+        assert_eq!(
+            common_segment(&a, &b, MatchParams::for_method(Method::Spectral)),
+            None
+        );
         // different jingles
         let mut other = jingle(20);
         other.reverse();
@@ -429,14 +556,29 @@ mod tests {
         let d = episode(12, 5, 0, 5);
         let mut e = d.clone();
         e.extend(&c);
-        assert_eq!(common_segment(&spectral(&e), &spectral(&episode(3, 5, 20, 20)), MatchParams::for_method(Method::Spectral)), None);
+        assert_eq!(
+            common_segment(
+                &spectral(&e),
+                &spectral(&episode(3, 5, 20, 20)),
+                MatchParams::for_method(Method::Spectral)
+            ),
+            None
+        );
     }
 
     #[test]
     fn survives_loudness_changes() {
         let a = episode(1, 10, 20, 30);
-        let b: Vec<f32> = episode(2, 10, 20, 30).into_iter().map(|s| s * 0.4).collect();
-        let seg = common_segment(&spectral(&a), &spectral(&b), MatchParams::for_method(Method::Spectral)).expect("segment");
+        let b: Vec<f32> = episode(2, 10, 20, 30)
+            .into_iter()
+            .map(|s| s * 0.4)
+            .collect();
+        let seg = common_segment(
+            &spectral(&a),
+            &spectral(&b),
+            MatchParams::for_method(Method::Spectral),
+        )
+        .expect("segment");
         assert!((seg.a_start_ms - 10_000.0).abs() < 1_500.0, "{seg:?}");
     }
 
@@ -451,7 +593,9 @@ mod tests {
     async fn ffmpeg_decoded_audio_matches_too() {
         // The same shared-jingle episodes, written as WAV and decoded by the production path.
         for method in [Method::Spectral, Method::Chromaprint] {
-            if !ffmpeg::available("ffmpeg").await || (method == Method::Chromaprint && !ffmpeg::has_chromaprint("ffmpeg").await) {
+            if !ffmpeg::available("ffmpeg").await
+                || (method == Method::Chromaprint && !ffmpeg::has_chromaprint("ffmpeg").await)
+            {
                 eprintln!("SKIP: ffmpeg (or its chromaprint muxer) missing for {method:?}");
                 continue;
             }
@@ -463,15 +607,43 @@ mod tests {
                 let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
                 std::fs::write(&path, bytes).unwrap();
                 let wav = dir.path().join(format!("ep{seed}.wav"));
-                let args: Vec<String> = ["-loglevel", "error", "-f", "f32le", "-ar", "8000", "-ac", "1", "-i", path.to_str().unwrap(), "-y", wav.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
-                ffmpeg::run("ffmpeg", &args, Duration::from_secs(30), 0).await.unwrap();
-                fps.push(fingerprint("ffmpeg", wav.to_str().unwrap(), 0, 120_000, method).await.unwrap());
+                let args: Vec<String> = [
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "f32le",
+                    "-ar",
+                    "8000",
+                    "-ac",
+                    "1",
+                    "-i",
+                    path.to_str().unwrap(),
+                    "-y",
+                    wav.to_str().unwrap(),
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+                ffmpeg::run("ffmpeg", &args, Duration::from_secs(30), 0)
+                    .await
+                    .unwrap();
+                fps.push(
+                    fingerprint("ffmpeg", wav.to_str().unwrap(), 0, 120_000, method)
+                        .await
+                        .unwrap(),
+                );
             }
-            let seg = common_segment(&fps[0], &fps[1], MatchParams::for_method(method)).unwrap_or_else(|| panic!("no segment with {method:?}"));
-            assert!((seg.a_start_ms - 8_000.0).abs() < 2_000.0, "{method:?} {seg:?}");
-            assert!((seg.b_start_ms - 25_000.0).abs() < 2_000.0, "{method:?} {seg:?}");
+            let seg = common_segment(&fps[0], &fps[1], MatchParams::for_method(method))
+                .unwrap_or_else(|| panic!("no segment with {method:?}"));
+            assert!(
+                (seg.a_start_ms - 8_000.0).abs() < 2_000.0,
+                "{method:?} {seg:?}"
+            );
+            assert!(
+                (seg.b_start_ms - 25_000.0).abs() < 2_000.0,
+                "{method:?} {seg:?}"
+            );
             assert!(seg.len_ms() > 14_000.0, "{method:?} {seg:?}");
         }
     }
 }
-

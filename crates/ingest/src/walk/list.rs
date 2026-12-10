@@ -32,7 +32,10 @@ pub fn parse_list_line(line: &str) -> Option<(Option<u64>, String)> {
 
 /// Read a path list (one path per line, optionally `size<TAB>path`) from any async reader, for
 /// bulk import. Events are `Added`.
-pub fn walk_path_list<R>(source: String, reader: R) -> impl Stream<Item = Result<FileEvent>> + Send + 'static
+pub fn walk_path_list<R>(
+    source: String,
+    reader: R,
+) -> impl Stream<Item = Result<FileEvent>> + Send + 'static
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -43,7 +46,11 @@ where
             match lines.next_line().await {
                 Ok(Some(l)) => {
                     if let Some((size, path)) = parse_list_line(&l) {
-                        if tx.send(Ok(FileEvent::added(source.clone(), path, size))).await.is_err() {
+                        if tx
+                            .send(Ok(FileEvent::added(source.clone(), path, size)))
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -60,7 +67,10 @@ where
 }
 
 /// [`walk_path_list`] over a file.
-pub fn walk_path_list_file(source: String, file: &Path) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
+pub fn walk_path_list_file(
+    source: String,
+    file: &Path,
+) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
     let file = file.to_path_buf();
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
     tokio::spawn(async move {
@@ -75,7 +85,9 @@ pub fn walk_path_list_file(source: String, file: &Path) -> impl Stream<Item = Re
                 }
             }
             Err(e) => {
-                let _ = tx.send(Err(IngestError::walk(file.display().to_string(), e))).await;
+                let _ = tx
+                    .send(Err(IngestError::walk(file.display().to_string(), e)))
+                    .await;
             }
         }
     });

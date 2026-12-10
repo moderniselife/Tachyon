@@ -20,7 +20,14 @@ pub struct Loose {
 
 /// The files of one folder that are bonus material, given all the film files in it.
 pub fn extras_in_folder(dir: &str, files: &[Loose]) -> Vec<i64> {
-    if files.len() < 2 || files.iter().map(|f| f.title_id).collect::<std::collections::HashSet<_>>().len() < 2 {
+    if files.len() < 2
+        || files
+            .iter()
+            .map(|f| f.title_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            < 2
+    {
         return Vec::new();
     }
     let folder = parse(&format!("{dir}.mkv"));
@@ -32,7 +39,10 @@ pub fn extras_in_folder(dir: &str, files: &[Loose]) -> Vec<i64> {
         return Vec::new();
     }
     let film_words: Vec<&str> = film.split_whitespace().collect();
-    let keys: Vec<String> = files.iter().map(|f| normalize_title(&parse(&f.path).title)).collect();
+    let keys: Vec<String> = files
+        .iter()
+        .map(|f| normalize_title(&parse(&f.path).title))
+        .collect();
     if !keys.contains(&film) {
         return Vec::new();
     }
@@ -68,11 +78,20 @@ pub async fn hide_loose_extras(pool: &PgPool) -> Result<u64, sqlx::Error> {
     .await?;
     let mut by_dir: HashMap<(i64, String), Vec<Loose>> = HashMap::new();
     for (id, source, path, title_id) in rows {
-        let Some((dir, _)) = path.rsplit_once('/') else { continue };
-        by_dir.entry((source, dir.to_string())).or_default().push(Loose { id, path, title_id });
+        let Some((dir, _)) = path.rsplit_once('/') else {
+            continue;
+        };
+        by_dir
+            .entry((source, dir.to_string()))
+            .or_default()
+            .push(Loose { id, path, title_id });
     }
     let hide: Vec<i64> = tokio::task::spawn_blocking(move || {
-        by_dir.iter().filter(|(_, fs)| fs.len() > 1).flat_map(|((_, dir), fs)| extras_in_folder(dir, fs)).collect()
+        by_dir
+            .iter()
+            .filter(|(_, fs)| fs.len() > 1)
+            .flat_map(|((_, dir), fs)| extras_in_folder(dir, fs))
+            .collect()
     })
     .await
     .unwrap_or_default();
@@ -88,7 +107,11 @@ mod tests {
     use super::*;
 
     fn f(id: i64, path: &str, title_id: i64) -> Loose {
-        Loose { id, path: path.into(), title_id }
+        Loose {
+            id,
+            path: path.into(),
+            title_id,
+        }
     }
 
     #[test]
@@ -108,13 +131,24 @@ mod tests {
     #[test]
     fn a_lone_foreign_title_is_left_alone() {
         let dir = "movies/Spirited Away (2001)";
-        assert!(extras_in_folder(dir, &[f(1, &format!("{dir}/Sen to Chihiro no Kamikakushi.mkv"), 10)]).is_empty());
+        assert!(extras_in_folder(
+            dir,
+            &[f(
+                1,
+                &format!("{dir}/Sen to Chihiro no Kamikakushi.mkv"),
+                10
+            )]
+        )
+        .is_empty());
     }
 
     #[test]
     fn without_the_film_itself_nothing_is_hidden() {
         let dir = "movies/Collection (2001)";
-        let files = [f(1, &format!("{dir}/First Film Name.mkv"), 10), f(2, &format!("{dir}/Second Film Name.mkv"), 11)];
+        let files = [
+            f(1, &format!("{dir}/First Film Name.mkv"), 10),
+            f(2, &format!("{dir}/Second Film Name.mkv"), 11),
+        ];
         assert!(extras_in_folder(dir, &files).is_empty());
     }
 

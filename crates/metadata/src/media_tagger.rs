@@ -19,7 +19,9 @@ use tachyon_catalog::{
 };
 use tachyon_media::lookup::{Lookup, LookupError};
 use tachyon_media::names::{guess_book, guess_from_path, match_key, natural_cmp, sort_name};
-use tachyon_media::{read_audio, read_comic, read_epub, read_photo, AudioMeta, RangeReader, ReadBudget};
+use tachyon_media::{
+    read_audio, read_comic, read_epub, read_photo, AudioMeta, RangeReader, ReadBudget,
+};
 use tachyon_source::{Source, SourceError};
 use tokio::runtime::Handle;
 
@@ -39,7 +41,12 @@ pub struct TaggerConfig {
 
 impl Default for TaggerConfig {
     fn default() -> Self {
-        Self { workers: 2, files_per_minute: 1200, read_budget: 16 << 20, max_attempts: 3 }
+        Self {
+            workers: 2,
+            files_per_minute: 1200,
+            read_budget: 16 << 20,
+            max_attempts: 3,
+        }
     }
 }
 
@@ -57,7 +64,15 @@ impl From<SourceError> for TagError {
     }
 }
 
-const SIDECARS: &[&str] = &["cover.jpg", "folder.jpg", "front.jpg", "cover.png", "folder.png", "cover.jpeg", "albumart.jpg"];
+const SIDECARS: &[&str] = &[
+    "cover.jpg",
+    "folder.jpg",
+    "front.jpg",
+    "cover.png",
+    "folder.png",
+    "cover.jpeg",
+    "albumart.jpg",
+];
 
 #[derive(Clone)]
 pub struct MediaTagger {
@@ -84,12 +99,26 @@ fn ext_of(path: &str) -> String {
 }
 
 fn nonempty(s: Option<&str>) -> Option<String> {
-    s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    s.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 impl MediaTagger {
-    pub fn new(catalog: Catalog, sources: HashMap<String, Arc<Source>>, art: ArtStore, cfg: TaggerConfig) -> Self {
-        Self { catalog, sources: Arc::new(sources), art, cfg, sidecars: Default::default(), parts: Default::default() }
+    pub fn new(
+        catalog: Catalog,
+        sources: HashMap<String, Arc<Source>>,
+        art: ArtStore,
+        cfg: TaggerConfig,
+    ) -> Self {
+        Self {
+            catalog,
+            sources: Arc::new(sources),
+            art,
+            cfg,
+            sidecars: Default::default(),
+            parts: Default::default(),
+        }
     }
 
     /// Tags up to `limit` queued files; returns how many were handled (tagged or failed).
@@ -107,7 +136,10 @@ impl MediaTagger {
                     }
                     Err(e) => {
                         tracing::warn!(path = %task.path, "tagging failed: {e}");
-                        let _ = self.catalog.media_failed(id, &e.to_string(), self.cfg.max_attempts).await;
+                        let _ = self
+                            .catalog
+                            .media_failed(id, &e.to_string(), self.cfg.max_attempts)
+                            .await;
                     }
                 }
             })
@@ -119,7 +151,11 @@ impl MediaTagger {
     pub async fn run_forever(self) {
         let per_minute = self.cfg.files_per_minute;
         // small batches so the pace stays smooth and a shutdown never loses much
-        let batch: i64 = if per_minute == 0 { 50 } else { i64::from(per_minute.clamp(1, 50)) };
+        let batch: i64 = if per_minute == 0 {
+            50
+        } else {
+            i64::from(per_minute.clamp(1, 50))
+        };
         loop {
             let started = tokio::time::Instant::now();
             let n = match self.run_once(batch).await {
@@ -144,7 +180,10 @@ impl MediaTagger {
     }
 
     fn source(&self, name: &str) -> Result<Arc<Source>, TagError> {
-        self.sources.get(name).cloned().ok_or_else(|| TagError::Msg(format!("source {name} is not configured")))
+        self.sources
+            .get(name)
+            .cloned()
+            .ok_or_else(|| TagError::Msg(format!("source {name} is not configured")))
     }
 
     /// Runs a tag reader over the file on a blocking thread.
@@ -154,7 +193,12 @@ impl MediaTagger {
         f: impl FnOnce(&mut RangeReader) -> T + Send + 'static,
     ) -> Result<T, TagError> {
         let src = self.source(&task.source)?;
-        let (path, size, budget, handle) = (task.path.clone(), task.size.max(0) as u64, ReadBudget::new(self.cfg.read_budget), Handle::current());
+        let (path, size, budget, handle) = (
+            task.path.clone(),
+            task.size.max(0) as u64,
+            ReadBudget::new(self.cfg.read_budget),
+            Handle::current(),
+        );
         tokio::task::spawn_blocking(move || {
             let mut r = RangeReader::new(src, &path, size, budget, handle);
             f(&mut r)
@@ -187,19 +231,27 @@ impl MediaTagger {
             Err(e) => {
                 // still list the file, from what its path says; lofty could not read it
                 tracing::debug!(path = %task.path, "no tags: {e}");
-                AudioMeta { codec: ext_of(&task.path), ..Default::default() }
+                AudioMeta {
+                    codec: ext_of(&task.path),
+                    ..Default::default()
+                }
             }
         };
         let g = guess_from_path(&task.path);
         let title = nonempty(meta.title.as_deref()).unwrap_or_else(|| g.title.clone());
-        let album = nonempty(meta.album.as_deref()).or_else(|| g.album.clone()).unwrap_or_else(|| "Unknown Album".into());
+        let album = nonempty(meta.album.as_deref())
+            .or_else(|| g.album.clone())
+            .unwrap_or_else(|| "Unknown Album".into());
         let artist = nonempty(meta.album_artist.as_deref())
             .or_else(|| meta.compilation.then(|| "Various Artists".to_string()))
             .or_else(|| nonempty(meta.artist.as_deref()))
             .or_else(|| g.artist.clone())
             .unwrap_or_else(|| "Unknown Artist".into());
-        let track_artist = nonempty(meta.artist.as_deref()).filter(|a| match_key(a) != match_key(&artist));
-        let cover_key = self.store_cover(meta.cover.as_ref().map(|c| c.bytes.as_slice())).await;
+        let track_artist =
+            nonempty(meta.artist.as_deref()).filter(|a| match_key(a) != match_key(&artist));
+        let cover_key = self
+            .store_cover(meta.cover.as_ref().map(|c| c.bytes.as_slice()))
+            .await;
         let t = NewTrack {
             file_id: task.file_id.0,
             library_id: task.library_id.0,
@@ -243,20 +295,43 @@ impl MediaTagger {
     /// `cover.jpg` and friends next to the track, for an album that still has no art.
     async fn folder_art(&self, task: &MediaTask, album: i64) {
         let dir = parent_dir(&task.path).to_string();
-        if !self.sidecars.lock().unwrap().insert((task.source.clone(), dir.clone())) {
+        if !self
+            .sidecars
+            .lock()
+            .unwrap()
+            .insert((task.source.clone(), dir.clone()))
+        {
             return;
         }
-        let has: Option<Option<String>> = sqlx::query_scalar("SELECT art_key FROM music_albums WHERE id = $1").bind(album).fetch_optional(self.catalog.pool()).await.ok().flatten();
+        let has: Option<Option<String>> =
+            sqlx::query_scalar("SELECT art_key FROM music_albums WHERE id = $1")
+                .bind(album)
+                .fetch_optional(self.catalog.pool())
+                .await
+                .ok()
+                .flatten();
         if has.flatten().is_some() {
             return;
         }
-        let Ok(src) = self.source(&task.source) else { return };
+        let Ok(src) = self.source(&task.source) else {
+            return;
+        };
         for name in SIDECARS {
-            let path = if dir.is_empty() { (*name).to_string() } else { format!("{dir}/{name}") };
+            let path = if dir.is_empty() {
+                (*name).to_string()
+            } else {
+                format!("{dir}/{name}")
+            };
             match src.read(&path, 0, 12 << 20).await {
                 Ok(b) if !b.is_empty() => {
                     if let Some(key) = self.store_cover(Some(&b)).await {
-                        let _ = sqlx::query("UPDATE music_albums SET art_key = COALESCE(art_key, $2) WHERE id = $1").bind(album).bind(&key).execute(self.catalog.pool()).await;
+                        let _ = sqlx::query(
+                            "UPDATE music_albums SET art_key = COALESCE(art_key, $2) WHERE id = $1",
+                        )
+                        .bind(album)
+                        .bind(&key)
+                        .execute(self.catalog.pool())
+                        .await;
                         return;
                     }
                 }
@@ -272,10 +347,16 @@ impl MediaTagger {
             Ok(m) => m,
             Err(e) => {
                 tracing::debug!(path = %task.path, "no exif: {e}");
-                tachyon_media::PhotoMeta { orientation: 1, ..Default::default() }
+                tachyon_media::PhotoMeta {
+                    orientation: 1,
+                    ..Default::default()
+                }
             }
         };
-        let taken = meta.taken_at.or(task.mtime).unwrap_or_else(chrono::Utc::now);
+        let taken = meta
+            .taken_at
+            .or(task.mtime)
+            .unwrap_or_else(chrono::Utc::now);
         self.catalog
             .store_photo(&NewPhoto {
                 file_id: task.file_id.0,
@@ -344,7 +425,10 @@ impl MediaTagger {
 
     async fn comic(&self, task: &MediaTask) -> Result<(), TagError> {
         let (guess_title, _) = guess_book(&task.path);
-        let stem = file_name(&task.path).rsplit_once('.').map_or(file_name(&task.path), |(s, _)| s).to_string();
+        let stem = file_name(&task.path)
+            .rsplit_once('.')
+            .map_or(file_name(&task.path), |(s, _)| s)
+            .to_string();
         let mut book = NewBook {
             library_id: task.library_id.0,
             kind: "comic".into(),
@@ -395,20 +479,33 @@ impl MediaTagger {
         let (meta, chapters) = self
             .with_reader(task, move |r| {
                 let meta = read_audio(&mut *r);
-                let chapters = if single { tachyon_media::mp4chapters::read_chapters(r, size) } else { Vec::new() };
+                let chapters = if single {
+                    tachyon_media::mp4chapters::read_chapters(r, size)
+                } else {
+                    Vec::new()
+                };
                 (meta, chapters)
             })
             .await?;
         let meta = meta.unwrap_or_else(|e| {
             tracing::debug!(path = %task.path, "no tags: {e}");
-            AudioMeta { codec: ext.clone(), ..Default::default() }
+            AudioMeta {
+                codec: ext.clone(),
+                ..Default::default()
+            }
         });
         let (name_title, name_author) = guess_book(&task.path);
-        let cover = self.store_cover(meta.cover.as_ref().map(|c| c.bytes.as_slice())).await;
-        let author = nonempty(meta.album_artist.as_deref()).or_else(|| nonempty(meta.artist.as_deref())).or(name_author);
+        let cover = self
+            .store_cover(meta.cover.as_ref().map(|c| c.bytes.as_slice()))
+            .await;
+        let author = nonempty(meta.album_artist.as_deref())
+            .or_else(|| nonempty(meta.artist.as_deref()))
+            .or(name_author);
 
         if single {
-            let title = nonempty(meta.album.as_deref()).or_else(|| nonempty(meta.title.as_deref())).unwrap_or(name_title);
+            let title = nonempty(meta.album.as_deref())
+                .or_else(|| nonempty(meta.title.as_deref()))
+                .unwrap_or(name_title);
             let dur = meta.duration_ms.map(|d| d as i64);
             let book = NewBook {
                 library_id: task.library_id.0,
@@ -423,7 +520,13 @@ impl MediaTagger {
                 description: None,
                 art_key: cover,
                 meta: serde_json::json!({}),
-                chapters: chapters.into_iter().map(|c| NewChapter { title: c.title, start_ms: c.start_ms as i64 }).collect(),
+                chapters: chapters
+                    .into_iter()
+                    .map(|c| NewChapter {
+                        title: c.title,
+                        start_ms: c.start_ms as i64,
+                    })
+                    .collect(),
                 ..Default::default()
             };
             self.catalog.store_book(&book, task.file_id.0, dur).await?;
@@ -432,9 +535,19 @@ impl MediaTagger {
 
         // a part of a folder audiobook
         let folder = parent_dir(&task.path);
-        let ident = if folder.is_empty() { task.path.clone() } else { folder.to_string() };
+        let ident = if folder.is_empty() {
+            task.path.clone()
+        } else {
+            folder.to_string()
+        };
         let g = guess_from_path(&task.path);
-        let title = nonempty(meta.album.as_deref()).unwrap_or_else(|| if folder.is_empty() { name_title.clone() } else { file_name(folder).to_string() });
+        let title = nonempty(meta.album.as_deref()).unwrap_or_else(|| {
+            if folder.is_empty() {
+                name_title.clone()
+            } else {
+                file_name(folder).to_string()
+            }
+        });
         let book = NewBook {
             library_id: task.library_id.0,
             kind: "audiobook".into(),
@@ -470,11 +583,20 @@ impl MediaTagger {
         });
         let (mut at, mut layout, mut chapters) = (0i64, Vec::new(), Vec::new());
         for (i, p) in parts.iter().enumerate() {
-            layout.push(PartLayout { file_id: p.file_id, ord: i as i32, start_ms: at });
-            chapters.push(NewChapter { title: p.title.clone().unwrap_or_else(|| format!("Part {}", i + 1)), start_ms: at });
+            layout.push(PartLayout {
+                file_id: p.file_id,
+                ord: i as i32,
+                start_ms: at,
+            });
+            chapters.push(NewChapter {
+                title: p.title.clone().unwrap_or_else(|| format!("Part {}", i + 1)),
+                start_ms: at,
+            });
             at += p.duration_ms.unwrap_or(0);
         }
-        self.catalog.apply_audiobook_layout(book, &layout, &chapters, at).await?;
+        self.catalog
+            .apply_audiobook_layout(book, &layout, &chapters, at)
+            .await?;
         Ok(())
     }
 }
@@ -482,24 +604,39 @@ impl MediaTagger {
 /// The number a name ends with: "Saga 012" -> 12, "Issue 3.5" -> 3.5.
 fn trailing_number(s: &str) -> Option<f32> {
     let t = s.trim_end();
-    let start = t.rfind(|c: char| !(c.is_ascii_digit() || c == '.')).map_or(0, |i| i + 1);
+    let start = t
+        .rfind(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .map_or(0, |i| i + 1);
     t[start..].trim_matches('.').parse().ok()
 }
 
 /// Looks covers up online for albums and books that have none (once each). Returns how many
 /// were found. `Err(Offline)` means stop and try much later.
-pub async fn run_art_lookups(catalog: &Catalog, art: &ArtStore, lookup: &Lookup, limit: i64) -> Result<usize, LookupError> {
+pub async fn run_art_lookups(
+    catalog: &Catalog,
+    art: &ArtStore,
+    lookup: &Lookup,
+    limit: i64,
+) -> Result<usize, LookupError> {
     let mut found = 0;
     let db = |e: tachyon_catalog::Error| LookupError::Other(e.to_string());
     for a in catalog.albums_wanting_art(limit).await.map_err(db)? {
-        let Some(artist) = a.by.as_deref() else { continue };
+        let Some(artist) = a.by.as_deref() else {
+            continue;
+        };
         match lookup.album_cover(artist, &a.title).await {
             Ok(Some((mbid, bytes))) => match art.put(&bytes).await {
                 Ok(key) => {
-                    catalog.set_album_art(a.id, Some(&key), Some(&mbid)).await.map_err(db)?;
+                    catalog
+                        .set_album_art(a.id, Some(&key), Some(&mbid))
+                        .await
+                        .map_err(db)?;
                     found += 1;
                 }
-                Err(_) => catalog.set_album_art(a.id, None, Some(&mbid)).await.map_err(db)?,
+                Err(_) => catalog
+                    .set_album_art(a.id, None, Some(&mbid))
+                    .await
+                    .map_err(db)?,
             },
             Ok(None) => catalog.set_album_art(a.id, None, None).await.map_err(db)?,
             Err(e @ LookupError::Offline(_)) => return Err(e),
@@ -545,7 +682,6 @@ pub async fn lookup_forever(catalog: Catalog, art: ArtStore, lookup: Lookup) {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

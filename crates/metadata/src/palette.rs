@@ -39,14 +39,26 @@ const INK_LIGHT: [u8; 3] = [0xFF, 0xF4, 0xE6];
 const MIN_CONTRAST: f64 = 4.5;
 
 fn mix(a: [u8; 3], b: [u8; 3], t: f64) -> [u8; 3] {
-    let m = |i: usize| (a[i] as f64 + (b[i] as f64 - a[i] as f64) * t).round().clamp(0.0, 255.0) as u8;
+    let m = |i: usize| {
+        (a[i] as f64 + (b[i] as f64 - a[i] as f64) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
     [m(0), m(1), m(2)]
 }
 
 /// Pair an ink with `bg`, nudging the background lighter or darker until it reads at 4.5:1.
 pub fn bg_and_ink(bg: [u8; 3]) -> ([u8; 3], [u8; 3]) {
-    let ink = if contrast(bg, INK_DARK) >= contrast(bg, INK_LIGHT) { INK_DARK } else { INK_LIGHT };
-    let towards = if ink == INK_DARK { [255, 255, 255] } else { [0, 0, 0] };
+    let ink = if contrast(bg, INK_DARK) >= contrast(bg, INK_LIGHT) {
+        INK_DARK
+    } else {
+        INK_LIGHT
+    };
+    let towards = if ink == INK_DARK {
+        [255, 255, 255]
+    } else {
+        [0, 0, 0]
+    };
     let mut bg = bg;
     for _ in 0..40 {
         if contrast(bg, ink) >= MIN_CONTRAST {
@@ -69,7 +81,11 @@ pub fn from_image(img: &DynamicImage) -> (String, String) {
         let sat = if mx == 0.0 { 0.0 } else { (mx - mn) / mx };
         let lum = luminance(p.0);
         // Near-white and near-black pixels are usually borders and letterboxing.
-        let tone = if !(0.02..=0.9).contains(&lum) { 0.25 } else { 1.0 };
+        let tone = if !(0.02..=0.9).contains(&lum) {
+            0.25
+        } else {
+            1.0
+        };
         let w = (0.3 + sat) * tone;
         let i = ((r >> 4) as usize) << 8 | ((g >> 4) as usize) << 4 | (b >> 4) as usize;
         let e = &mut buckets[i];
@@ -78,9 +94,16 @@ pub fn from_image(img: &DynamicImage) -> (String, String) {
         e.2 += g as f64 * w;
         e.3 += b as f64 * w;
     }
-    let best = buckets.iter().filter(|b| b.0 > 0.0).max_by(|a, b| a.0.total_cmp(&b.0));
+    let best = buckets
+        .iter()
+        .filter(|b| b.0 > 0.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0));
     let bg = match best {
-        Some(b) => [(b.1 / b.0).round() as u8, (b.2 / b.0).round() as u8, (b.3 / b.0).round() as u8],
+        Some(b) => [
+            (b.1 / b.0).round() as u8,
+            (b.2 / b.0).round() as u8,
+            (b.3 / b.0).round() as u8,
+        ],
         None => [0x2B, 0x2B, 0x2E],
     };
     let (bg, ink) = bg_and_ink(bg);
@@ -105,7 +128,11 @@ mod tests {
             for g in (0..=255).step_by(15) {
                 for b in (0..=255).step_by(15) {
                     let (bg, ink) = bg_and_ink([r as u8, g as u8, b as u8]);
-                    assert!(contrast(bg, ink) >= 4.5, "{bg:?} {ink:?} {}", contrast(bg, ink));
+                    assert!(
+                        contrast(bg, ink) >= 4.5,
+                        "{bg:?} {ink:?} {}",
+                        contrast(bg, ink)
+                    );
                 }
             }
         }

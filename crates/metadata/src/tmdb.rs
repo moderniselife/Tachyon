@@ -57,11 +57,24 @@ pub struct SearchHit {
 
 impl SearchHit {
     pub fn names(&self) -> Vec<&str> {
-        [&self.title, &self.original_title, &self.name, &self.original_name].into_iter().flatten().map(String::as_str).collect()
+        [
+            &self.title,
+            &self.original_title,
+            &self.name,
+            &self.original_name,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect()
     }
 
     pub fn year(&self) -> Option<i32> {
-        year_of(self.release_date.as_deref().or(self.first_air_date.as_deref()))
+        year_of(
+            self.release_date
+                .as_deref()
+                .or(self.first_air_date.as_deref()),
+        )
     }
 }
 
@@ -76,7 +89,9 @@ struct SearchResults {
 }
 
 pub fn parse_search(body: &[u8]) -> Result<Vec<SearchHit>, TmdbError> {
-    serde_json::from_slice::<SearchResults>(body).map(|r| r.results).map_err(|e| TmdbError::Parse(e.to_string()))
+    serde_json::from_slice::<SearchResults>(body)
+        .map(|r| r.results)
+        .map_err(|e| TmdbError::Parse(e.to_string()))
 }
 
 /// A language or country entry of a TMDB detail (`iso_639_1` / `iso_3166_1`).
@@ -400,19 +415,30 @@ pub fn country_order(prefer: Option<&str>) -> Vec<String> {
 }
 
 fn valid_youtube_key(k: &str) -> bool {
-    (6..=20).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (6..=20).contains(&k.len())
+        && k.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 impl Details {
     /// Languages spoken in the title, lowercase ISO 639-1.
     pub fn spoken_language_codes(&self) -> Vec<String> {
-        self.spoken_languages.iter().filter_map(|l| l.iso_639_1.as_deref()).filter(|c| !c.is_empty() && *c != "xx").map(str::to_ascii_lowercase).collect()
+        self.spoken_languages
+            .iter()
+            .filter_map(|l| l.iso_639_1.as_deref())
+            .filter(|c| !c.is_empty() && *c != "xx")
+            .map(str::to_ascii_lowercase)
+            .collect()
     }
 
     /// Origin / production countries, upper-case ISO 3166-1.
     pub fn country_codes(&self) -> Vec<String> {
         let mut v: Vec<String> = self.origin_country.clone();
-        v.extend(self.production_countries.iter().filter_map(|c| c.iso_3166_1.clone()));
+        v.extend(
+            self.production_countries
+                .iter()
+                .filter_map(|c| c.iso_3166_1.clone()),
+        );
         v.iter_mut().for_each(|c| *c = c.to_ascii_uppercase());
         v.sort();
         v.dedup();
@@ -424,7 +450,10 @@ impl Details {
     }
 
     pub fn date(&self) -> Option<&str> {
-        self.release_date.as_deref().or(self.first_air_date.as_deref()).filter(|d| !d.is_empty())
+        self.release_date
+            .as_deref()
+            .or(self.first_air_date.as_deref())
+            .filter(|d| !d.is_empty())
     }
 
     pub fn imdb(&self) -> Option<String> {
@@ -435,11 +464,17 @@ impl Details {
     }
 
     pub fn tvdb(&self) -> Option<i64> {
-        self.external_ids.as_ref().and_then(|e| e.tvdb_id).filter(|&n| n > 0)
+        self.external_ids
+            .as_ref()
+            .and_then(|e| e.tvdb_id)
+            .filter(|&n| n > 0)
     }
 
     pub fn runtime_ms(&self) -> Option<i64> {
-        self.runtime.filter(|&m| m > 0).or_else(|| self.episode_run_time.first().copied().filter(|&m| m > 0)).map(|m| m * 60_000)
+        self.runtime
+            .filter(|&m| m > 0)
+            .or_else(|| self.episode_run_time.first().copied().filter(|&m| m > 0))
+            .map(|m| m * 60_000)
     }
 
     /// Certification of every country TMDB lists (first non-empty one per country).
@@ -447,14 +482,21 @@ impl Details {
         let mut out = std::collections::BTreeMap::new();
         if let Some(rd) = &self.release_dates {
             for c in &rd.results {
-                if let Some(cert) = c.release_dates.iter().map(|r| r.certification.trim()).find(|s| !s.is_empty()) {
-                    out.entry(c.iso_3166_1.to_uppercase()).or_insert_with(|| cert.to_owned());
+                if let Some(cert) = c
+                    .release_dates
+                    .iter()
+                    .map(|r| r.certification.trim())
+                    .find(|s| !s.is_empty())
+                {
+                    out.entry(c.iso_3166_1.to_uppercase())
+                        .or_insert_with(|| cert.to_owned());
                 }
             }
         }
         if let Some(cr) = &self.content_ratings {
             for c in cr.results.iter().filter(|c| !c.rating.trim().is_empty()) {
-                out.entry(c.iso_3166_1.to_uppercase()).or_insert_with(|| c.rating.trim().to_owned());
+                out.entry(c.iso_3166_1.to_uppercase())
+                    .or_insert_with(|| c.rating.trim().to_owned());
             }
         }
         out
@@ -463,7 +505,12 @@ impl Details {
     /// The certification of the first of `countries` that has one, else any (US first).
     pub fn certification_for(&self, countries: &[String]) -> Option<String> {
         let all = self.certifications();
-        countries.iter().find_map(|c| all.get(c)).cloned().or_else(|| all.get("US").cloned()).or_else(|| all.values().next().cloned())
+        countries
+            .iter()
+            .find_map(|c| all.get(c))
+            .cloned()
+            .or_else(|| all.get("US").cloned())
+            .or_else(|| all.values().next().cloned())
     }
 
     /// US certification where there is one, else the first non-empty.
@@ -472,9 +519,17 @@ impl Details {
     }
 
     pub fn keyword_names(&self) -> Vec<String> {
-        let Some(k) = &self.keywords else { return Vec::new() };
+        let Some(k) = &self.keywords else {
+            return Vec::new();
+        };
         let mut out: Vec<String> = Vec::new();
-        for n in k.keywords.iter().chain(k.results.iter()).map(|n| n.name.trim()).filter(|n| !n.is_empty()) {
+        for n in k
+            .keywords
+            .iter()
+            .chain(k.results.iter())
+            .map(|n| n.name.trim())
+            .filter(|n| !n.is_empty())
+        {
             if !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
                 out.push(n.to_owned());
             }
@@ -488,7 +543,11 @@ impl Details {
             .videos
             .iter()
             .flat_map(|v| v.results.iter())
-            .filter(|v| v.site.eq_ignore_ascii_case("YouTube") && valid_youtube_key(&v.key) && matches!(v.kind.as_str(), "Trailer" | "Teaser"))
+            .filter(|v| {
+                v.site.eq_ignore_ascii_case("YouTube")
+                    && valid_youtube_key(&v.key)
+                    && matches!(v.kind.as_str(), "Trailer" | "Teaser")
+            })
             .collect();
         v.sort_by_key(|v| (v.kind != "Trailer", !v.official));
         v.truncate(n);
@@ -496,11 +555,19 @@ impl Details {
     }
 
     pub fn recommended_ids(&self) -> Vec<i64> {
-        self.recommendations.iter().flat_map(|r| r.results.iter()).map(|r| r.id).collect()
+        self.recommendations
+            .iter()
+            .flat_map(|r| r.results.iter())
+            .map(|r| r.id)
+            .collect()
     }
 
     pub fn similar_ids(&self) -> Vec<i64> {
-        self.similar.iter().flat_map(|r| r.results.iter()).map(|r| r.id).collect()
+        self.similar
+            .iter()
+            .flat_map(|r| r.results.iter())
+            .map(|r| r.id)
+            .collect()
     }
 
     /// The translation for a language (`en`, or `en-AU` which prefers the region), if there is one.
@@ -512,15 +579,26 @@ impl Details {
         let all = &self.translations.as_ref()?.translations;
         let mut same = all.iter().filter(|t| t.iso_639_1.to_lowercase() == l);
         let first = same.clone().next();
-        region.and_then(|r| same.find(|t| t.iso_3166_1.to_uppercase() == r)).or(first).map(|t| &t.data)
+        region
+            .and_then(|r| same.find(|t| t.iso_3166_1.to_uppercase() == r))
+            .or(first)
+            .map(|t| &t.data)
     }
 
     pub fn original_display_name(&self) -> Option<&str> {
-        self.original_title.as_deref().or(self.original_name.as_deref()).filter(|s| !s.is_empty())
+        self.original_title
+            .as_deref()
+            .or(self.original_name.as_deref())
+            .filter(|s| !s.is_empty())
     }
 
     pub fn top_cast(&self, n: usize) -> Vec<&CastMember> {
-        let mut cast: Vec<&CastMember> = self.credits.iter().flat_map(|c| c.cast.iter()).filter(|c| !c.name.is_empty()).collect();
+        let mut cast: Vec<&CastMember> = self
+            .credits
+            .iter()
+            .flat_map(|c| c.cast.iter())
+            .filter(|c| !c.name.is_empty())
+            .collect();
         cast.sort_by_key(|c| c.order.unwrap_or(i32::MAX));
         cast.truncate(n);
         cast
@@ -613,7 +691,11 @@ impl PersonCredit {
     }
 
     pub fn year(&self) -> Option<i32> {
-        year_of(self.release_date.as_deref().or(self.first_air_date.as_deref()))
+        year_of(
+            self.release_date
+                .as_deref()
+                .or(self.first_air_date.as_deref()),
+        )
     }
 }
 
@@ -695,7 +777,9 @@ pub fn parse_season(body: &[u8]) -> Result<SeasonDetails, TmdbError> {
 pub fn best_image(images: &[ImageRef]) -> Option<&ImageRef> {
     let pref = |i: &&ImageRef| matches!(i.iso_639_1.as_deref(), None | Some("en") | Some(""));
     let score = |a: &&ImageRef, b: &&ImageRef| {
-        a.vote_average.total_cmp(&b.vote_average).then(a.width.cmp(&b.width))
+        a.vote_average
+            .total_cmp(&b.vote_average)
+            .then(a.width.cmp(&b.width))
     };
     images.iter().filter(pref).max_by(score)
 }
@@ -719,8 +803,11 @@ pub struct AbsoluteMap {
 
 impl AbsoluteMap {
     pub fn new(seasons: &[SeasonSummary]) -> Self {
-        let mut s: Vec<(i32, i32)> =
-            seasons.iter().filter(|s| s.season_number > 0 && s.episode_count > 0).map(|s| (s.season_number, s.episode_count)).collect();
+        let mut s: Vec<(i32, i32)> = seasons
+            .iter()
+            .filter(|s| s.season_number > 0 && s.episode_count > 0)
+            .map(|s| (s.season_number, s.episode_count))
+            .collect();
         s.sort_by_key(|x| x.0);
         Self { seasons: s }
     }
@@ -741,7 +828,10 @@ impl AbsoluteMap {
         let mut left = n;
         for &(season, count) in &self.seasons {
             if left <= count {
-                return Some(EpisodeSlot { season, episode: left });
+                return Some(EpisodeSlot {
+                    season,
+                    episode: left,
+                });
             }
             left -= count;
         }
@@ -769,7 +859,10 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     pub fn per_second(n: u64) -> Self {
-        Self { next: Arc::new(Mutex::new(Instant::now())), interval: Duration::from_micros(1_000_000 / n.max(1)) }
+        Self {
+            next: Arc::new(Mutex::new(Instant::now())),
+            interval: Duration::from_micros(1_000_000 / n.max(1)),
+        }
     }
 
     pub async fn wait(&self) {
@@ -796,15 +889,25 @@ pub struct TmdbClient {
 }
 
 impl TmdbClient {
-    pub fn new(api_key: &str, base: Option<&str>, image_base: Option<&str>) -> Result<Self, TmdbError> {
+    pub fn new(
+        api_key: &str,
+        base: Option<&str>,
+        image_base: Option<&str>,
+    ) -> Result<Self, TmdbError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| TmdbError::Http(e.to_string()))?;
         Ok(Self {
-            base: base.unwrap_or(DEFAULT_BASE).trim_end_matches('/').to_owned(),
-            image_base: image_base.unwrap_or(DEFAULT_IMAGE_BASE).trim_end_matches('/').to_owned(),
+            base: base
+                .unwrap_or(DEFAULT_BASE)
+                .trim_end_matches('/')
+                .to_owned(),
+            image_base: image_base
+                .unwrap_or(DEFAULT_IMAGE_BASE)
+                .trim_end_matches('/')
+                .to_owned(),
             key: api_key.to_owned(),
             http,
             limiter: RateLimiter::per_second(RATE_PER_SEC),
@@ -824,17 +927,35 @@ impl TmdbClient {
 
     /// The language's two-letter code (`en` from `en-AU`), `en` when none is set.
     pub fn language_code(&self) -> String {
-        self.language.split('-').next().filter(|l| !l.is_empty()).unwrap_or("en").to_lowercase()
+        self.language
+            .split('-')
+            .next()
+            .filter(|l| !l.is_empty())
+            .unwrap_or("en")
+            .to_lowercase()
     }
 
     fn image_languages(&self) -> String {
         let code = self.language_code();
-        if code == "en" { "en,null".to_owned() } else { format!("{code},en,null") }
+        if code == "en" {
+            "en,null".to_owned()
+        } else {
+            format!("{code},en,null")
+        }
     }
 
     /// `https://image.tmdb.org/t/p/<size>/<file>` for a TMDB image path.
     pub fn image_url(&self, size: &str, path: &str) -> String {
-        format!("{}/{}{}", self.image_base, size, if path.starts_with('/') { path.to_owned() } else { format!("/{path}") })
+        format!(
+            "{}/{}{}",
+            self.image_base,
+            size,
+            if path.starts_with('/') {
+                path.to_owned()
+            } else {
+                format!("/{path}")
+            }
+        )
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>, TmdbError> {
@@ -847,7 +968,10 @@ impl TmdbClient {
             sep = '&';
             url.push_str(k);
             url.push('=');
-            url.push_str(&percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string());
+            url.push_str(
+                &percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC)
+                    .to_string(),
+            );
         }
         if !bearer {
             url.push(sep);
@@ -863,7 +987,11 @@ impl TmdbClient {
             }
             match req.send().await {
                 Ok(r) if r.status().is_success() => {
-                    return r.bytes().await.map(|b| b.to_vec()).map_err(|e| TmdbError::Http(e.to_string()));
+                    return r
+                        .bytes()
+                        .await
+                        .map(|b| b.to_vec())
+                        .map_err(|e| TmdbError::Http(e.to_string()));
                 }
                 Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
                     let wait = r
@@ -886,17 +1014,30 @@ impl TmdbClient {
         Err(last)
     }
 
-    pub async fn search_movie(&self, query: &str, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+    pub async fn search_movie(
+        &self,
+        query: &str,
+        year: Option<i32>,
+    ) -> Result<Vec<SearchHit>, TmdbError> {
         self.search_movie_in(query, year, None).await
     }
 
-    pub async fn search_tv(&self, query: &str, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+    pub async fn search_tv(
+        &self,
+        query: &str,
+        year: Option<i32>,
+    ) -> Result<Vec<SearchHit>, TmdbError> {
         self.search_tv_in(query, year, None).await
     }
 
     /// [`Self::search_movie`] with TMDB's `language` set (`ko`, `de`, ...), so hits carry the title
     /// in that language: a film filed under its Korean or German name matches by that name.
-    pub async fn search_movie_in(&self, query: &str, year: Option<i32>, language: Option<&str>) -> Result<Vec<SearchHit>, TmdbError> {
+    pub async fn search_movie_in(
+        &self,
+        query: &str,
+        year: Option<i32>,
+        language: Option<&str>,
+    ) -> Result<Vec<SearchHit>, TmdbError> {
         let y = year.map(|y| y.to_string());
         let mut q = vec![("query", query)];
         if let Some(y) = &y {
@@ -908,7 +1049,12 @@ impl TmdbClient {
         parse_search(&self.get("/search/movie", &q).await?)
     }
 
-    pub async fn search_tv_in(&self, query: &str, year: Option<i32>, language: Option<&str>) -> Result<Vec<SearchHit>, TmdbError> {
+    pub async fn search_tv_in(
+        &self,
+        query: &str,
+        year: Option<i32>,
+        language: Option<&str>,
+    ) -> Result<Vec<SearchHit>, TmdbError> {
         let y = year.map(|y| y.to_string());
         let mut q = vec![("query", query)];
         if let Some(y) = &y {
@@ -966,12 +1112,21 @@ impl TmdbClient {
     pub async fn images(&self, is_show: bool, id: i64) -> Result<Images, TmdbError> {
         let langs = self.image_languages();
         let q = vec![("include_image_language", langs.as_str())];
-        let body = self.get(&format!("/{}/{id}/images", if is_show { "tv" } else { "movie" }), &q).await?;
+        let body = self
+            .get(
+                &format!("/{}/{id}/images", if is_show { "tv" } else { "movie" }),
+                &q,
+            )
+            .await?;
         serde_json::from_slice(&body).map_err(|e| TmdbError::Parse(e.to_string()))
     }
 
     pub async fn season(&self, show: i64, season: i32) -> Result<SeasonDetails, TmdbError> {
-        parse_season(&self.get(&format!("/tv/{show}/season/{season}"), &[]).await?)
+        parse_season(
+            &self
+                .get(&format!("/tv/{show}/season/{season}"), &[])
+                .await?,
+        )
     }
 }
 
@@ -1000,13 +1155,22 @@ mod tests {
         assert_eq!(d.runtime_ms(), Some(136 * 60_000));
         assert_eq!(d.imdb().as_deref(), Some("tt0133093"));
         assert_eq!(d.certification().as_deref(), Some("R"));
-        assert_eq!(d.genres.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Action", "Science Fiction"]);
+        assert_eq!(
+            d.genres.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["Action", "Science Fiction"]
+        );
         let cast = d.top_cast(20);
         assert_eq!(cast[0].name, "Keanu Reeves");
-        assert_eq!(cast[0].character.as_deref(), Some("Thomas A. Anderson / Neo"));
+        assert_eq!(
+            cast[0].character.as_deref(),
+            Some("Thomas A. Anderson / Neo")
+        );
         let imgs = d.images.as_ref().unwrap();
         // Prefers the English poster with the best votes over the French one with more.
-        assert_eq!(best_image(&imgs.posters).unwrap().file_path, "/en_poster.jpg");
+        assert_eq!(
+            best_image(&imgs.posters).unwrap().file_path,
+            "/en_poster.jpg"
+        );
         assert_eq!(best_image(&imgs.logos).unwrap().file_path, "/logo_en.png");
     }
 
@@ -1027,24 +1191,70 @@ mod tests {
         let s = parse_season(SEASON.as_bytes()).unwrap();
         assert_eq!(s.season_number, 1);
         assert_eq!(s.episodes.len(), 3);
-        assert_eq!(s.episodes[0].name.as_deref(), Some("I'm Luffy! The Man Who's Gonna Be King of the Pirates!"));
+        assert_eq!(
+            s.episodes[0].name.as_deref(),
+            Some("I'm Luffy! The Man Who's Gonna Be King of the Pirates!")
+        );
         assert_eq!(s.episodes[0].still_path.as_deref(), Some("/still1.jpg"));
     }
 
     fn seasons(counts: &[(i32, i32)]) -> Vec<SeasonSummary> {
-        counts.iter().map(|&(s, c)| SeasonSummary { season_number: s, episode_count: c, ..Default::default() }).collect()
+        counts
+            .iter()
+            .map(|&(s, c)| SeasonSummary {
+                season_number: s,
+                episode_count: c,
+                ..Default::default()
+            })
+            .collect()
     }
 
     #[test]
     fn absolute_numbers_spill_across_seasons() {
         let m = AbsoluteMap::new(&seasons(&[(0, 5), (1, 61), (2, 16), (3, 14)]));
         assert_eq!(m.total(), 91);
-        assert_eq!(m.slot(1), Some(EpisodeSlot { season: 1, episode: 1 }));
-        assert_eq!(m.slot(61), Some(EpisodeSlot { season: 1, episode: 61 }));
-        assert_eq!(m.slot(62), Some(EpisodeSlot { season: 2, episode: 1 }));
-        assert_eq!(m.slot(77), Some(EpisodeSlot { season: 2, episode: 16 }));
-        assert_eq!(m.slot(78), Some(EpisodeSlot { season: 3, episode: 1 }));
-        assert_eq!(m.slot(91), Some(EpisodeSlot { season: 3, episode: 14 }));
+        assert_eq!(
+            m.slot(1),
+            Some(EpisodeSlot {
+                season: 1,
+                episode: 1
+            })
+        );
+        assert_eq!(
+            m.slot(61),
+            Some(EpisodeSlot {
+                season: 1,
+                episode: 61
+            })
+        );
+        assert_eq!(
+            m.slot(62),
+            Some(EpisodeSlot {
+                season: 2,
+                episode: 1
+            })
+        );
+        assert_eq!(
+            m.slot(77),
+            Some(EpisodeSlot {
+                season: 2,
+                episode: 16
+            })
+        );
+        assert_eq!(
+            m.slot(78),
+            Some(EpisodeSlot {
+                season: 3,
+                episode: 1
+            })
+        );
+        assert_eq!(
+            m.slot(91),
+            Some(EpisodeSlot {
+                season: 3,
+                episode: 14
+            })
+        );
         assert_eq!(m.slot(92), None);
         assert_eq!(m.slot(0), None);
     }
@@ -1054,7 +1264,10 @@ mod tests {
         let m = AbsoluteMap::new(&seasons(&[(1, 61), (2, 16)]));
         assert!(m.is_absolute(500));
         assert!(!m.is_absolute(61));
-        assert!(!AbsoluteMap::new(&seasons(&[(1, 12)])).is_absolute(500), "one season has nowhere to spill");
+        assert!(
+            !AbsoluteMap::new(&seasons(&[(1, 12)])).is_absolute(500),
+            "one season has nowhere to spill"
+        );
     }
 
     #[tokio::test]
@@ -1064,6 +1277,10 @@ mod tests {
         for _ in 0..6 {
             l.wait().await;
         }
-        assert!(t.elapsed() >= Duration::from_millis(45), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() >= Duration::from_millis(45),
+            "{:?}",
+            t.elapsed()
+        );
     }
 }

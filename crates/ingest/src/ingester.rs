@@ -6,7 +6,8 @@ use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 use tachyon_catalog::{
-    Catalog, EpisodeKey, FileChange, FileUpsert, LibraryId, MediaQueueItem, SeasonKey, SourceId, TitleId, TitleKind, TopLevelKey,
+    Catalog, EpisodeKey, FileChange, FileUpsert, LibraryId, MediaQueueItem, SeasonKey, SourceId,
+    TitleId, TitleKind, TopLevelKey,
 };
 use tachyon_release_parser::parse;
 use tachyon_source::SourceConfig;
@@ -117,7 +118,11 @@ impl Ingester {
     }
 
     pub fn with_config(catalog: Catalog, cfg: IngestConfig) -> Self {
-        Self { catalog, cfg, state: Arc::new(Mutex::new(State::default())) }
+        Self {
+            catalog,
+            cfg,
+            state: Arc::new(Mutex::new(State::default())),
+        }
     }
 
     pub fn catalog(&self) -> &Catalog {
@@ -148,7 +153,10 @@ impl Ingester {
     }
 
     /// Ingest a stream of events in batches of `batch_size`.
-    pub async fn ingest_stream<S: Stream<Item = FileEvent>>(&self, events: S) -> Result<IngestStats> {
+    pub async fn ingest_stream<S: Stream<Item = FileEvent>>(
+        &self,
+        events: S,
+    ) -> Result<IngestStats> {
         let mut stats = IngestStats::default();
         let mut chunks = Box::pin(events.chunks(self.cfg.batch_size.max(1)));
         while let Some(chunk) = chunks.next().await {
@@ -166,13 +174,21 @@ impl Ingester {
 
     /// [`Self::sync_source`] that awaits `pace` before each WebDAV folder listing (to stay out of
     /// the way of streams).
-    pub async fn sync_source_paced(&self, cfg: &SourceConfig, pace: Option<crate::walk::Pace>) -> Result<IngestStats> {
-        let source_id = self.source_id(&mut *self.state.lock().await, &cfg.name).await?;
+    pub async fn sync_source_paced(
+        &self,
+        cfg: &SourceConfig,
+        pace: Option<crate::walk::Pace>,
+    ) -> Result<IngestStats> {
+        let source_id = self
+            .source_id(&mut *self.state.lock().await, &cfg.name)
+            .await?;
         let mut stats = IngestStats::default();
         let mut seen: HashSet<String> = HashSet::new();
         let mut failed_dirs: Vec<String> = Vec::new();
         let mut fatal = 0u64;
-        let mut chunks = Box::pin(crate::walk::walk_source_all_paced(cfg, pace)?.chunks(self.cfg.batch_size.max(1)));
+        let mut chunks = Box::pin(
+            crate::walk::walk_source_all_paced(cfg, pace)?.chunks(self.cfg.batch_size.max(1)),
+        );
         while let Some(chunk) = chunks.next().await {
             let mut evs = Vec::with_capacity(chunk.len());
             for item in chunk {
@@ -205,7 +221,10 @@ impl Ingester {
             .filter(|p| !seen.contains(p) && !under_any(p, &failed_dirs))
             .collect();
         for part in gone.chunks(self.cfg.batch_size.max(1)) {
-            stats.removed += self.catalog.mark_files_missing_batch(source_id, part).await?;
+            stats.removed += self
+                .catalog
+                .mark_files_missing_batch(source_id, part)
+                .await?;
         }
         Ok(stats)
     }
@@ -213,7 +232,10 @@ impl Ingester {
     /// Ingest a batch of events (any sources, any mix of kinds). Per path the last event wins.
     /// Safe to repeat: events that change nothing write nothing.
     pub async fn ingest_events(&self, events: Vec<FileEvent>) -> Result<IngestStats> {
-        let mut stats = IngestStats { events: events.len() as u64, ..Default::default() };
+        let mut stats = IngestStats {
+            events: events.len() as u64,
+            ..Default::default()
+        };
         if events.is_empty() {
             return Ok(stats);
         }
@@ -249,7 +271,8 @@ impl Ingester {
             }
             let mut removed = Vec::new();
             let mut upserts = Vec::new();
-            let mut media_upserts: Vec<(FileEvent, LibraryId, tachyon_media::MediaKind)> = Vec::new();
+            let mut media_upserts: Vec<(FileEvent, LibraryId, tachyon_media::MediaKind)> =
+                Vec::new();
             for (i, mut e) in evs.into_iter().enumerate() {
                 if last[&e.path] != i {
                     stats.skipped += 1;
@@ -259,7 +282,9 @@ impl Ingester {
                 if e.kind == FileEventKind::Removed {
                     // only rows that exist change, so any plausible media path may be listed
                     let name = e.path.rsplit('/').next().unwrap_or("");
-                    if !skip_path(&e.path) || (!is_hidden_path(&e.path) && tachyon_media::kinds::is_any_media(name)) {
+                    if !skip_path(&e.path)
+                        || (!is_hidden_path(&e.path) && tachyon_media::kinds::is_any_media(name))
+                    {
                         removed.push(e.path);
                     } else {
                         stats.skipped += 1;
@@ -273,7 +298,10 @@ impl Ingester {
                 }
             }
             for part in removed.chunks(self.cfg.batch_size.max(1)) {
-                stats.removed += self.catalog.mark_files_missing_batch(source_id, part).await?;
+                stats.removed += self
+                    .catalog
+                    .mark_files_missing_batch(source_id, part)
+                    .await?;
             }
             let mut it = upserts.into_iter().peekable();
             while it.peek().is_some() {
@@ -291,7 +319,9 @@ impl Ingester {
                 // Bonus material ingested before the parser knew it was bonus material: take it
                 // out of the catalog now (a no-op for paths that were never in it).
                 if !extras.is_empty() {
-                    self.catalog.mark_files_missing_batch(source_id, &extras).await?;
+                    self.catalog
+                        .mark_files_missing_batch(source_id, &extras)
+                        .await?;
                 }
                 let mut attempt = 0u32;
                 let part = loop {
@@ -305,18 +335,30 @@ impl Ingester {
                             // exists, so the cache starts clean.
                             if tachyon_catalog::is_contention(&e) {
                                 tracing::debug!(error = %e, attempt, "chunk hit a lock conflict; retrying");
-                                let jitter = u64::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0)) % 40;
-                                tokio::time::sleep(std::time::Duration::from_millis(20 * u64::from(attempt) + jitter)).await;
+                                let jitter = u64::from(
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.subsec_nanos())
+                                        .unwrap_or(0),
+                                ) % 40;
+                                tokio::time::sleep(std::time::Duration::from_millis(
+                                    20 * u64::from(attempt) + jitter,
+                                ))
+                                .await;
                             } else {
                                 tracing::warn!(error = %e, "chunk failed; clearing title cache and retrying");
                                 st.clear_titles();
                                 if attempt > 1 {
-                                    return Err(IngestError::Catalog(tachyon_catalog::Error::Db(e)));
+                                    return Err(IngestError::Catalog(tachyon_catalog::Error::Db(
+                                        e,
+                                    )));
                                 }
                             }
                         }
                         // A cached show or season that was merged away meanwhile: start clean once.
-                        Err(IngestError::Catalog(tachyon_catalog::Error::NotFound(what))) if attempt == 0 => {
+                        Err(IngestError::Catalog(tachyon_catalog::Error::NotFound(what)))
+                            if attempt == 0 =>
+                        {
                             attempt += 1;
                             tracing::warn!("chunk refers to a {what} that no longer exists; clearing title cache and retrying");
                             st.clear_titles();
@@ -336,8 +378,15 @@ impl Ingester {
     /// Files of music, photo and book libraries: stored like any file (no title, `release.media`
     /// says what they are, which keeps them out of the video probe and index queues) and put on
     /// the tagging queue. Their tags are read later, never during ingest.
-    async fn process_media(&self, source: SourceId, items: &[(FileEvent, LibraryId, tachyon_media::MediaKind)]) -> Result<IngestStats> {
-        let mut stats = IngestStats { media: items.len() as u64, ..Default::default() };
+    async fn process_media(
+        &self,
+        source: SourceId,
+        items: &[(FileEvent, LibraryId, tachyon_media::MediaKind)],
+    ) -> Result<IngestStats> {
+        let mut stats = IngestStats {
+            media: items.len() as u64,
+            ..Default::default()
+        };
         let files: Vec<FileUpsert> = items
             .iter()
             .map(|(e, _, kind)| FileUpsert {
@@ -358,7 +407,13 @@ impl Ingester {
                 FileChange::Relinked => stats.relinked += 1,
                 FileChange::Unchanged => stats.unchanged += 1,
             }
-            let item = MediaQueueItem { file_id: r.id, source_id: source, library_id: *lib, kind: kind.as_str().to_string(), path: r.path.clone() };
+            let item = MediaQueueItem {
+                file_id: r.id,
+                source_id: source,
+                library_id: *lib,
+                kind: kind.as_str().to_string(),
+                path: r.path.clone(),
+            };
             if matches!(r.change, FileChange::Added | FileChange::Changed) {
                 fresh.push(item);
             } else {
@@ -375,13 +430,22 @@ impl Ingester {
         if let Some(id) = st.sources.get(name) {
             return Ok(*id);
         }
-        let row = self.catalog.source_by_name(name).await?.ok_or_else(|| IngestError::UnknownSource(name.to_string()))?;
+        let row = self
+            .catalog
+            .source_by_name(name)
+            .await?
+            .ok_or_else(|| IngestError::UnknownSource(name.to_string()))?;
         st.sources.insert(name.to_string(), row.id);
         Ok(row.id)
     }
 
     /// Resolve titles and upsert the files of one chunk.
-    async fn process_chunk(&self, st: &mut State, source: SourceId, items: &[Parsed]) -> Result<IngestStats> {
+    async fn process_chunk(
+        &self,
+        st: &mut State,
+        source: SourceId,
+        items: &[Parsed],
+    ) -> Result<IngestStats> {
         let mut stats = IngestStats::default();
         if items.is_empty() {
             return Ok(stats);
@@ -394,10 +458,14 @@ impl Ingester {
         for p in items {
             match &p.plan {
                 Plan::Movie(t) => {
-                    movie_reqs.entry((t.key.clone(), t.year.unwrap_or(0))).or_insert((t, p.library));
+                    movie_reqs
+                        .entry((t.key.clone(), t.year.unwrap_or(0)))
+                        .or_insert((t, p.library));
                 }
                 Plan::Episode(e) => {
-                    show_reqs.entry((e.show.key.clone(), e.show.year.unwrap_or(0))).or_insert((&e.show, p.library));
+                    show_reqs
+                        .entry((e.show.key.clone(), e.show.year.unwrap_or(0)))
+                        .or_insert((&e.show, p.library));
                 }
                 _ => {}
             }
@@ -412,9 +480,19 @@ impl Ingester {
                 season_reqs.insert((show_id(st, e).0, e.season));
             }
         }
-        let todo: Vec<(i64, i32)> = season_reqs.iter().filter(|k| !st.seasons.contains_key(k)).copied().collect();
+        let todo: Vec<(i64, i32)> = season_reqs
+            .iter()
+            .filter(|k| !st.seasons.contains_key(k))
+            .copied()
+            .collect();
         if !todo.is_empty() {
-            let keys: Vec<SeasonKey> = todo.iter().map(|&(s, n)| SeasonKey { show: TitleId(s), number: n }).collect();
+            let keys: Vec<SeasonKey> = todo
+                .iter()
+                .map(|&(s, n)| SeasonKey {
+                    show: TitleId(s),
+                    number: n,
+                })
+                .collect();
             let ids = cat.upsert_seasons_batch(&keys).await?;
             for (k, id) in todo.into_iter().zip(ids) {
                 st.seasons.insert(k, id);
@@ -439,8 +517,11 @@ impl Ingester {
             }
         }
         let ep_ids = cat.upsert_episodes_batch(&ep_keys).await?;
-        let episodes: HashMap<(i64, i32), TitleId> =
-            ep_keys.iter().zip(ep_ids).map(|(k, id)| ((k.season.0, k.number), id)).collect();
+        let episodes: HashMap<(i64, i32), TitleId> = ep_keys
+            .iter()
+            .zip(ep_ids)
+            .map(|(k, id)| ((k.season.0, k.number), id))
+            .collect();
 
         // files
         let mut files = Vec::with_capacity(items.len());
@@ -478,7 +559,11 @@ impl Ingester {
 }
 
 /// The library and media kind of a file when it belongs to a music, photo or book library.
-fn media_of(rules: &LibraryRules, source: &str, path: &str) -> Option<(LibraryId, tachyon_media::MediaKind)> {
+fn media_of(
+    rules: &LibraryRules,
+    source: &str,
+    path: &str,
+) -> Option<(LibraryId, tachyon_media::MediaKind)> {
     let (lib, lk) = rules.resolve_kind(source, path)?;
     if is_hidden_path(path) {
         return None;
@@ -527,38 +612,71 @@ async fn resolve_top(
             // "ONE PIECE (2023)" in Shows are different shows. The year fallback (a yearless
             // folder joining a dated one, or the reverse) only applies inside one library.
             let want_lib = reqs[&(k.clone(), y)].1;
-            let same_lib = |r: &&tachyon_catalog::TopLevelRow| want_lib.is_none() || r.library_id.is_none() || r.library_id == want_lib;
-            let exact = |r: &&tachyon_catalog::TopLevelRow| &r.match_key == k && r.year.unwrap_or(0) == y;
+            let same_lib = |r: &&tachyon_catalog::TopLevelRow| {
+                want_lib.is_none() || r.library_id.is_none() || r.library_id == want_lib
+            };
+            let exact =
+                |r: &&tachyon_catalog::TopLevelRow| &r.match_key == k && r.year.unwrap_or(0) == y;
             let fallback = || {
                 if !year_fallback {
                     None
                 } else if year.is_some() {
-                    rows.iter().filter(same_lib).find(|r| &r.match_key == k && r.year.is_none())
+                    rows.iter()
+                        .filter(same_lib)
+                        .find(|r| &r.match_key == k && r.year.is_none())
                 } else {
                     rows.iter().filter(same_lib).find(|r| &r.match_key == k)
                 }
             };
             if let Some(r) = rows.iter().filter(same_lib).find(exact).or_else(fallback) {
-                cache.insert((k.clone(), y), Cached { id: r.id, library: r.library_id });
+                cache.insert(
+                    (k.clone(), y),
+                    Cached {
+                        id: r.id,
+                        library: r.library_id,
+                    },
+                );
                 continue;
             }
             // a yearless show that the same chunk also names with a year (same library) joins that one
             let same_chunk_lib = |k2: &String, y2: i32| reqs[&(k2.clone(), y2)].1 == want_lib;
-            if year_fallback && year.is_none() && todo.iter().any(|(k2, y2)| k2 == k && *y2 != 0 && same_chunk_lib(k2, *y2)) {
+            if year_fallback
+                && year.is_none()
+                && todo
+                    .iter()
+                    .any(|(k2, y2)| k2 == k && *y2 != 0 && same_chunk_lib(k2, *y2))
+            {
                 deferred.push((k.clone(), y));
                 continue;
             }
             if let Some(r) = rows.iter().find(exact) {
-                cache.insert((k.clone(), y), Cached { id: r.id, library: r.library_id });
+                cache.insert(
+                    (k.clone(), y),
+                    Cached {
+                        id: r.id,
+                        library: r.library_id,
+                    },
+                );
                 continue;
             }
             let (t, lib) = reqs[&(k.clone(), y)];
-            create.push(TopLevelKey { name: t.name.clone(), match_key: k.clone(), year, library_id: lib });
+            create.push(TopLevelKey {
+                name: t.name.clone(),
+                match_key: k.clone(),
+                year,
+                library_id: lib,
+            });
             create_at.push((k.clone(), y));
         }
         let ids = cat.resolve_top_level_batch(kind, &create).await?;
         for (at, (id, c)) in create_at.into_iter().zip(ids.into_iter().zip(&create)) {
-            cache.insert(at, Cached { id, library: c.library_id });
+            cache.insert(
+                at,
+                Cached {
+                    id,
+                    library: c.library_id,
+                },
+            );
         }
         for (k, y) in deferred {
             let lib = reqs[&(k.clone(), y)].1;
@@ -595,7 +713,11 @@ async fn resolve_top(
 }
 
 /// Parse a chunk of events off the async threads (the regexes are CPU work).
-async fn parse_chunk(events: Vec<FileEvent>, source: String, rules: Arc<LibraryRules>) -> Vec<Parsed> {
+async fn parse_chunk(
+    events: Vec<FileEvent>,
+    source: String,
+    rules: Arc<LibraryRules>,
+) -> Vec<Parsed> {
     tokio::task::spawn_blocking(move || {
         events
             .into_iter()
@@ -603,7 +725,12 @@ async fn parse_chunk(events: Vec<FileEvent>, source: String, rules: Arc<LibraryR
                 let release = parse(&ev.path);
                 let plan = plan(&release);
                 let library = rules.resolve(&source, &ev.path);
-                Parsed { release: release_json(&release), plan, library, ev }
+                Parsed {
+                    release: release_json(&release),
+                    plan,
+                    library,
+                    ev,
+                }
             })
             .collect()
     })
@@ -615,14 +742,18 @@ async fn parse_chunk(events: Vec<FileEvent>, source: String, rules: Arc<LibraryR
 fn release_json(r: &tachyon_release_parser::Release) -> Value {
     let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
-        m.retain(|_, x| !(x.is_null() || x.as_array().is_some_and(Vec::is_empty) || *x == Value::Bool(false)));
+        m.retain(|_, x| {
+            !(x.is_null() || x.as_array().is_some_and(Vec::is_empty) || *x == Value::Bool(false))
+        });
     }
     v
 }
 
 /// Whether `path` is inside one of `dirs` (paths relative to the source root, no trailing slash).
 fn under_any(path: &str, dirs: &[String]) -> bool {
-    dirs.iter().any(|d| path.len() > d.len() && path.starts_with(d.as_str()) && path.as_bytes()[d.len()] == b'/')
+    dirs.iter().any(|d| {
+        path.len() > d.len() && path.starts_with(d.as_str()) && path.as_bytes()[d.len()] == b'/'
+    })
 }
 
 #[cfg(test)]

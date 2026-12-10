@@ -19,7 +19,8 @@ use tachyon_catalog::merge_titles as merge_title;
 use crate::admin::AdminAuthed;
 use crate::{ApiError, ApiState};
 
-const NO_TMDB: &str = "TMDB is not set up. Add a TMDB API key in Settings (and restart) to search TMDB.";
+const NO_TMDB: &str =
+    "TMDB is not set up. Add a TMDB API key in Settings (and restart) to search TMDB.";
 
 pub(crate) fn admin_router() -> Router<ApiState> {
     Router::new()
@@ -28,7 +29,10 @@ pub(crate) fn admin_router() -> Router<ApiState> {
         .route("/titles/:id/unlock", post(unlock))
         .route("/titles/:id/images", get(images))
         .route("/titles/:id/artwork", post(choose_artwork))
-        .route("/titles/:id/artwork/upload", post(upload_artwork).layer(DefaultBodyLimit::max(24 * 1024 * 1024)))
+        .route(
+            "/titles/:id/artwork/upload",
+            post(upload_artwork).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
+        )
         .route("/titles/:id/match/search", get(match_search))
         .route("/titles/:id/match", post(match_title))
         .route("/titles/:id/match/dismiss", post(dismiss))
@@ -44,7 +48,9 @@ fn id_of(s: &str) -> Result<i64, ApiError> {
 }
 
 fn enricher(st: &ApiState) -> Result<&Enricher, ApiError> {
-    st.enricher.as_deref().ok_or_else(|| ApiError::unavailable(NO_TMDB))
+    st.enricher
+        .as_deref()
+        .ok_or_else(|| ApiError::unavailable(NO_TMDB))
 }
 
 fn tmdb_error(e: EnrichError) -> ApiError {
@@ -52,7 +58,10 @@ fn tmdb_error(e: EnrichError) -> ApiError {
         EnrichError::Tmdb(t) if t.is_not_found() => ApiError::not_found("TMDB has no such title"),
         EnrichError::Tmdb(t) => ApiError::bad_gateway(&format!("TMDB: {t}")),
         EnrichError::Db(d) => d.into(),
-        EnrichError::Duplicate(other) => ApiError::duplicate_match("Another title already has that TMDB id. Merge the two titles instead.", other),
+        EnrichError::Duplicate(other) => ApiError::duplicate_match(
+            "Another title already has that TMDB id. Merge the two titles instead.",
+            other,
+        ),
         EnrichError::Invalid(m) => ApiError::bad_request(&m),
         EnrichError::Source(m) => ApiError::bad_gateway(&m),
     }
@@ -85,7 +94,13 @@ async fn load(pool: &PgPool, id: i64) -> Result<Row, ApiError> {
 }
 
 fn strings(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 async fn view(st: &ApiState, id: i64) -> Result<Value, ApiError> {
@@ -141,7 +156,11 @@ async fn view(st: &ApiState, id: i64) -> Result<Value, ApiError> {
 }
 
 /// `GET /admin/titles/{id}/edit`: the editable values, which are locked, and how it was matched.
-async fn edit_view(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn edit_view(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     Ok(Json(view(&st, id_of(&id)?).await?))
 }
 
@@ -160,7 +179,9 @@ fn opt_text(v: &Value, field: &str, max: usize) -> Result<Option<String>, ApiErr
         Value::String(s) => {
             let s = s.trim();
             if s.chars().count() > max {
-                return Err(ApiError::bad_request(&format!("{field} is too long (at most {max} characters)")));
+                return Err(ApiError::bad_request(&format!(
+                    "{field} is too long (at most {max} characters)"
+                )));
             }
             Ok((!s.is_empty()).then(|| s.to_owned()))
         }
@@ -173,21 +194,29 @@ fn list(v: &Value, field: &str) -> Result<Vec<String>, ApiError> {
         Value::Null => Vec::new(),
         Value::Array(a) => a
             .iter()
-            .map(|x| x.as_str().map(|s| s.trim().to_owned()).ok_or_else(|| ApiError::bad_request(&format!("{field} must be a list of text"))))
+            .map(|x| {
+                x.as_str().map(|s| s.trim().to_owned()).ok_or_else(|| {
+                    ApiError::bad_request(&format!("{field} must be a list of text"))
+                })
+            })
             .collect::<Result<_, _>>()?,
         _ => return Err(ApiError::bad_request(&format!("{field} must be a list"))),
     };
     let mut out: Vec<String> = Vec::new();
     for i in items.into_iter().filter(|s| !s.is_empty()) {
         if i.chars().count() > 80 {
-            return Err(ApiError::bad_request(&format!("an entry of {field} is too long")));
+            return Err(ApiError::bad_request(&format!(
+                "an entry of {field} is too long"
+            )));
         }
         if !out.iter().any(|o| o.eq_ignore_ascii_case(&i)) {
             out.push(i);
         }
     }
     if out.len() > 60 {
-        return Err(ApiError::bad_request(&format!("too many entries in {field}")));
+        return Err(ApiError::bad_request(&format!(
+            "too many entries in {field}"
+        )));
     }
     Ok(out)
 }
@@ -195,10 +224,19 @@ fn list(v: &Value, field: &str) -> Result<Vec<String>, ApiError> {
 fn int(v: &Value, field: &str) -> Result<Option<i64>, ApiError> {
     match v {
         Value::Null => Ok(None),
-        Value::Number(n) => n.as_i64().map(Some).ok_or_else(|| ApiError::bad_request(&format!("{field} must be a whole number"))),
+        Value::Number(n) => n
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| ApiError::bad_request(&format!("{field} must be a whole number"))),
         Value::String(s) if s.trim().is_empty() => Ok(None),
-        Value::String(s) => s.trim().parse().map(Some).map_err(|_| ApiError::bad_request(&format!("{field} must be a whole number"))),
-        _ => Err(ApiError::bad_request(&format!("{field} must be a whole number"))),
+        Value::String(s) => s
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| ApiError::bad_request(&format!("{field} must be a whole number"))),
+        _ => Err(ApiError::bad_request(&format!(
+            "{field} must be a whole number"
+        ))),
     }
 }
 
@@ -206,7 +244,12 @@ fn int(v: &Value, field: &str) -> Result<Option<i64>, ApiError> {
 /// `tagline`, `genres`, `contentRating`, `studios`, `poster`/`backdrop`/`logo` (only `null`, to remove
 /// the artwork; use the artwork routes to set it), `tmdbId`, `imdbId`, `tvdbId`. Every field sent is
 /// locked, so enrichment will not change it back. Empty text or `null` clears a field.
-async fn patch_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(body): Json<Map<String, Value>>) -> Result<Json<Value>, ApiError> {
+async fn patch_title(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Json(body): Json<Map<String, Value>>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
     let pool = st.catalog.pool();
     let cur = load(pool, id).await?;
@@ -229,10 +272,18 @@ async fn patch_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path
             return Err(ApiError::bad_request(&format!("unknown field {k}")));
         }
         if !allowed(&cur.kind, k) {
-            return Err(ApiError::bad_request(&format!("{k} cannot be edited on a {}", cur.kind)));
+            return Err(ApiError::bad_request(&format!(
+                "{k} cannot be edited on a {}",
+                cur.kind
+            )));
         }
         match k.as_str() {
-            "title" => name = Some(opt_text(v, k, 500)?.ok_or_else(|| ApiError::bad_request("title cannot be empty"))?),
+            "title" => {
+                name = Some(
+                    opt_text(v, k, 500)?
+                        .ok_or_else(|| ApiError::bad_request("title cannot be empty"))?,
+                )
+            }
             "sortTitle" => {
                 sort_given = true;
                 sort = opt_text(v, k, 500)?;
@@ -242,7 +293,9 @@ async fn patch_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path
                 year = match int(v, k)? {
                     None => None,
                     Some(y) if (1850..=2200).contains(&y) => Some(y as i32),
-                    Some(_) => return Err(ApiError::bad_request("year must be between 1850 and 2200")),
+                    Some(_) => {
+                        return Err(ApiError::bad_request("year must be between 1850 and 2200"))
+                    }
                 };
             }
             "overview" => {
@@ -276,7 +329,11 @@ async fn patch_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path
             "imdbId" => {
                 set_imdb = true;
                 imdb = opt_text(v, k, 20)?;
-                if imdb.as_deref().is_some_and(|s| !(s.starts_with("tt") && s.len() >= 9 && s[2..].chars().all(|c| c.is_ascii_digit()))) {
+                if imdb.as_deref().is_some_and(|s| {
+                    !(s.starts_with("tt")
+                        && s.len() >= 9
+                        && s[2..].chars().all(|c| c.is_ascii_digit()))
+                }) {
                     return Err(ApiError::bad_request("imdbId looks like tt0133093"));
                 }
             }
@@ -289,20 +346,33 @@ async fn patch_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path
         fields.push(k.clone());
     }
     if let Some(t) = tmdb {
-        let owner: Option<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3").bind(&cur.kind).bind(t).bind(id).fetch_optional(pool).await?;
+        let owner: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3",
+        )
+        .bind(&cur.kind)
+        .bind(t)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
         if let Some(other) = owner {
-            return Err(ApiError::duplicate_match("Another title already has that TMDB id. Merge the two titles instead.", other));
+            return Err(ApiError::duplicate_match(
+                "Another title already has that TMDB id. Merge the two titles instead.",
+                other,
+            ));
         }
         meta.insert("tmdbId".into(), json!(t));
     }
     // The sort name follows the title unless it was set (now or earlier) by hand.
-    let sort_value = if sort_given {
-        Some(sort.as_deref().map(str::to_lowercase).unwrap_or_else(|| tachyon_catalog::sort_name_of(name.as_deref().unwrap_or(&cur.name))))
-    } else if name.is_some() && !locks::is_locked(&cur.locked_fields, "sortTitle") {
-        name.as_deref().map(tachyon_catalog::sort_name_of)
-    } else {
-        None
-    };
+    let sort_value =
+        if sort_given {
+            Some(sort.as_deref().map(str::to_lowercase).unwrap_or_else(|| {
+                tachyon_catalog::sort_name_of(name.as_deref().unwrap_or(&cur.name))
+            }))
+        } else if name.is_some() && !locks::is_locked(&cur.locked_fields, "sortTitle") {
+            name.as_deref().map(tachyon_catalog::sort_name_of)
+        } else {
+            None
+        };
     // An empty sort title resets it rather than locking it.
     if sort_given && sort.is_none() {
         fields.retain(|f| f != "sortTitle");
@@ -356,7 +426,12 @@ struct UnlockBody {
 }
 
 /// `POST /admin/titles/{id}/unlock {fields}`: let enrichment manage those fields again.
-async fn unlock(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<UnlockBody>) -> Result<Json<Value>, ApiError> {
+async fn unlock(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Json(b): Json<UnlockBody>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
     let all = b.fields.iter().any(|f| f == "all");
     if !all {
@@ -397,11 +472,19 @@ fn slot_of(kind: &str, slot: &str) -> Result<&'static str, ApiError> {
         ("movie" | "show", "backdrop") => Ok("backdrop"),
         ("movie" | "show", "logo") => Ok("logo"),
         ("episode", "poster") => Ok("thumb"),
-        _ => Err(ApiError::bad_request(&format!("a {kind} has no {slot} artwork"))),
+        _ => Err(ApiError::bad_request(&format!(
+            "a {kind} has no {slot} artwork"
+        ))),
     }
 }
 
-async fn put_artwork(st: &ApiState, id: i64, kind: &str, slot: &str, url: &str) -> Result<(), ApiError> {
+async fn put_artwork(
+    st: &ApiState,
+    id: i64,
+    kind: &str,
+    slot: &str,
+    url: &str,
+) -> Result<(), ApiError> {
     let key = slot_of(kind, slot)?;
     let field = if slot == "poster" { "poster" } else { slot };
     let mut set = Map::new();
@@ -424,15 +507,26 @@ async fn put_artwork(st: &ApiState, id: i64, kind: &str, slot: &str, url: &str) 
 }
 
 /// `GET /admin/titles/{id}/images`: the posters, backdrops and logos TMDB has for the matched title.
-async fn images(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn images(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
     let e = enricher(&st)?;
     let r = load(st.catalog.pool(), id).await?;
     if !matches!(r.kind.as_str(), "movie" | "show") {
-        return Err(ApiError::bad_request("only movies and shows have TMDB artwork"));
+        return Err(ApiError::bad_request(
+            "only movies and shows have TMDB artwork",
+        ));
     }
-    let tmdb = r.tmdb_id.ok_or_else(|| ApiError::conflict("this title is not matched to TMDB yet; fix the match first"))?;
-    let imgs = e.images(r.kind == "show", tmdb).await.map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+    let tmdb = r.tmdb_id.ok_or_else(|| {
+        ApiError::conflict("this title is not matched to TMDB yet; fix the match first")
+    })?;
+    let imgs = e
+        .images(r.kind == "show", tmdb)
+        .await
+        .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
     Ok(Json(serde_json::to_value(imgs).unwrap_or(Value::Null)))
 }
 
@@ -445,33 +539,63 @@ struct ChooseBody {
 }
 
 /// `POST /admin/titles/{id}/artwork {slot, tmdbPath}`: use one of TMDB's images; locks the slot.
-async fn choose_artwork(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<ChooseBody>) -> Result<Json<Value>, ApiError> {
+async fn choose_artwork(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Json(b): Json<ChooseBody>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
     let e = enricher(&st)?;
     let r = load(st.catalog.pool(), id).await?;
     slot_of(&r.kind, &b.slot)?;
-    let url = e.fetch_choice(&b.slot, &b.tmdb_path).await.map_err(tmdb_error)?;
+    let url = e
+        .fetch_choice(&b.slot, &b.tmdb_path)
+        .await
+        .map_err(tmdb_error)?;
     put_artwork(&st, id, &r.kind, &b.slot, &url).await?;
     Ok(Json(view(&st, id).await?))
 }
 
 /// `POST /admin/titles/{id}/artwork/upload?slot=poster`: multipart with an image in the `file` field
 /// (JPEG, PNG, WebP, GIF; up to 20 MB), stored in the art store; locks the slot.
-async fn upload_artwork(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Query(q): Query<SlotQuery>, mut mp: Multipart) -> Result<Json<Value>, ApiError> {
+async fn upload_artwork(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Query(q): Query<SlotQuery>,
+    mut mp: Multipart,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
-    let store = st.art.as_ref().ok_or_else(|| ApiError::unavailable("there is no artwork store on this server"))?;
+    let store = st
+        .art
+        .as_ref()
+        .ok_or_else(|| ApiError::unavailable("there is no artwork store on this server"))?;
     let r = load(st.catalog.pool(), id).await?;
     let slot = q.slot.unwrap_or_else(|| "poster".into());
     slot_of(&r.kind, &slot)?;
     let mut bytes = None;
-    while let Some(field) = mp.next_field().await.map_err(|e| ApiError::bad_request(&format!("bad upload: {e}")))? {
+    while let Some(field) = mp
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad_request(&format!("bad upload: {e}")))?
+    {
         if field.name() == Some("file") {
-            bytes = Some(field.bytes().await.map_err(|e| ApiError::bad_request(&format!("bad upload: {e}")))?);
+            bytes = Some(
+                field
+                    .bytes()
+                    .await
+                    .map_err(|e| ApiError::bad_request(&format!("bad upload: {e}")))?,
+            );
             break;
         }
     }
-    let bytes = bytes.ok_or_else(|| ApiError::bad_request("send the image as the multipart field \"file\""))?;
-    let key = store.put(&bytes).await.map_err(|e| ApiError::unsupported(&format!("that is not a usable image: {e}")))?;
+    let bytes = bytes
+        .ok_or_else(|| ApiError::bad_request("send the image as the multipart field \"file\""))?;
+    let key = store
+        .put(&bytes)
+        .await
+        .map_err(|e| ApiError::unsupported(&format!("that is not a usable image: {e}")))?;
     put_artwork(&st, id, &r.kind, &slot, &art::url_for(&key)).await?;
     Ok(Json(view(&st, id).await?))
 }
@@ -485,17 +609,34 @@ struct SearchQuery {
 }
 
 /// `GET /admin/titles/{id}/match/search?q=&year=`: TMDB results for the title's kind (503 without a key).
-async fn match_search(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Query(q): Query<SearchQuery>) -> Result<Json<Value>, ApiError> {
+async fn match_search(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
     let e = enricher(&st)?;
     let r = load(st.catalog.pool(), id).await?;
     if !matches!(r.kind.as_str(), "movie" | "show") {
-        return Err(ApiError::bad_request("only movies and shows are matched to TMDB"));
+        return Err(ApiError::bad_request(
+            "only movies and shows are matched to TMDB",
+        ));
     }
-    let query = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&r.name).to_owned();
+    let query =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&r.name)
+            .to_owned();
     let year = q.year.or(if q.q.is_none() { r.year } else { None });
-    let hits = e.search(r.kind == "show", &query, year).await.map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
-    Ok(Json(json!({ "query": query, "year": year, "kind": r.kind, "results": hits })))
+    let hits = e
+        .search(r.kind == "show", &query, year)
+        .await
+        .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+    Ok(Json(
+        json!({ "query": query, "year": year, "kind": r.kind, "results": hits }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -508,16 +649,26 @@ struct MatchBody {
 
 /// `POST /admin/titles/{id}/match {tmdbId, kind}`: re-match and refresh metadata, keeping locked
 /// fields. A show keeps its seasons and episodes. Choosing the match locks `tmdbId`.
-async fn match_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<MatchBody>) -> Result<Json<Value>, ApiError> {
+async fn match_title(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Json(b): Json<MatchBody>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
     let e = enricher(&st)?;
     let r = load(st.catalog.pool(), id).await?;
     if !matches!(r.kind.as_str(), "movie" | "show") {
-        return Err(ApiError::bad_request("only movies and shows are matched to TMDB"));
+        return Err(ApiError::bad_request(
+            "only movies and shows are matched to TMDB",
+        ));
     }
     if let Some(k) = b.kind.as_deref() {
         if k != r.kind {
-            return Err(ApiError::bad_request(&format!("this is a {}, so pick a {} result", r.kind, r.kind)));
+            return Err(ApiError::bad_request(&format!(
+                "this is a {}, so pick a {} result",
+                r.kind, r.kind
+            )));
         }
     }
     if b.tmdb_id <= 0 {
@@ -533,18 +684,36 @@ async fn match_title(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path
 }
 
 /// `POST /admin/titles/{id}/unmatch`: detach from TMDB (locked fields stay).
-async fn unmatch(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn unmatch(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
-    if !enrich::unmatch(st.catalog.pool(), id).await.map_err(unique("Another unmatched title already has that name and year. Merge the two titles instead."))? {
+    if !enrich::unmatch(st.catalog.pool(), id)
+        .await
+        .map_err(unique(
+            "Another unmatched title already has that name and year. Merge the two titles instead.",
+        ))?
+    {
         return Err(ApiError::not_found("no such movie or show"));
     }
     Ok(Json(view(&st, id).await?))
 }
 
 /// `POST /admin/titles/{id}/match/dismiss`: keep the match as it is and take the title off the review list.
-async fn dismiss(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn dismiss(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
-    let r = sqlx::query("UPDATE titles SET metadata = metadata || '{\"matchReviewed\": true}'::jsonb WHERE id = $1").bind(id).execute(st.catalog.pool()).await?;
+    let r = sqlx::query(
+        "UPDATE titles SET metadata = metadata || '{\"matchReviewed\": true}'::jsonb WHERE id = $1",
+    )
+    .bind(id)
+    .execute(st.catalog.pool())
+    .await?;
     if r.rows_affected() == 0 {
         return Err(ApiError::not_found("no such title"));
     }
@@ -552,9 +721,16 @@ async fn dismiss(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<Str
 }
 
 /// `POST /admin/titles/{id}/nfo`: read the `.nfo` next to the files again and apply it.
-async fn reread_nfo(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn reread_nfo(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let id = id_of(&id)?;
-    let store = st.art.clone().ok_or_else(|| ApiError::unavailable("there is no artwork store on this server"))?;
+    let store = st
+        .art
+        .clone()
+        .ok_or_else(|| ApiError::unavailable("there is no artwork store on this server"))?;
     let hooks = st.hooks.clone();
     let imp = NfoImporter::with_lookup(st.catalog.pool().clone(), store, move |n| hooks.source(n));
     let res = imp.import_title(id).await?;
@@ -575,7 +751,11 @@ struct ReviewQuery {
 
 /// `GET /admin/review/matches`: titles TMDB found nothing for, and automatic matches below the
 /// confidence threshold (default 0.7), least sure first.
-async fn review_matches(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<ReviewQuery>) -> Result<Json<Value>, ApiError> {
+async fn review_matches(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<ReviewQuery>,
+) -> Result<Json<Value>, ApiError> {
     let threshold = q.threshold.unwrap_or(REVIEW_THRESHOLD).clamp(0.0, 1.0);
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
@@ -583,8 +763,21 @@ async fn review_matches(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Q
     const WHERE: &str = "t.kind IN ('movie', 'show') AND NOT coalesce(t.metadata->>'matchReviewed' = 'true', false)
          AND ((t.tmdb_id IS NULL AND t.metadata ? 'enrichedAt')
               OR (t.metadata->>'matchSource' = 'auto' AND (t.metadata->>'matchConfidence')::float8 < $1))";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM titles t WHERE {WHERE}")).bind(threshold).fetch_one(pool).await?;
-    type ReviewRow = (i64, String, String, Option<i32>, Option<i64>, Option<f64>, Option<String>, i64, Option<String>);
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM titles t WHERE {WHERE}"))
+        .bind(threshold)
+        .fetch_one(pool)
+        .await?;
+    type ReviewRow = (
+        i64,
+        String,
+        String,
+        Option<i32>,
+        Option<i64>,
+        Option<f64>,
+        Option<String>,
+        i64,
+        Option<String>,
+    );
     let rows: Vec<ReviewRow> = sqlx::query_as(&format!(
         "SELECT t.id, t.kind, t.name, t.year, t.tmdb_id, (t.metadata->>'matchConfidence')::float8, t.metadata->>'poster',
                 (SELECT count(*) FROM files f WHERE f.state = 'available' AND f.title_id = ANY(ARRAY(
@@ -609,7 +802,9 @@ async fn review_matches(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Q
             })
         })
         .collect();
-    Ok(Json(json!({ "total": total, "threshold": threshold, "tmdbConfigured": st.enricher.is_some(), "items": items })))
+    Ok(Json(
+        json!({ "total": total, "threshold": threshold, "tmdbConfigured": st.enricher.is_some(), "items": items }),
+    ))
 }
 
 // ---- split and merge ----------------------------------------------------------------------
@@ -623,8 +818,15 @@ struct SplitBody {
 
 /// `POST /admin/files/{fileId}/split {name?, year?}`: move one version of a movie out into a title of
 /// its own, named from the file (or `name`/`year`). Metadata is fetched for it like any new title.
-async fn split(State(st): State<ApiState>, _a: AdminAuthed, Path(file): Path<String>, body: Option<Json<SplitBody>>) -> Result<Json<Value>, ApiError> {
-    let file: i64 = file.parse().map_err(|_| ApiError::not_found("no such file"))?;
+async fn split(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(file): Path<String>,
+    body: Option<Json<SplitBody>>,
+) -> Result<Json<Value>, ApiError> {
+    let file: i64 = file
+        .parse()
+        .map_err(|_| ApiError::not_found("no such file"))?;
     let b = body.map(|j| j.0).unwrap_or_default();
     let pool = st.catalog.pool();
     let mut tx = pool.begin().await?;
@@ -636,15 +838,36 @@ async fn split(State(st): State<ApiState>, _a: AdminAuthed, Path(file): Path<Str
     .fetch_optional(&mut *tx)
     .await?;
     let Some((source_id, Some(from), path, release, kind, library)) = row else {
-        return Err(ApiError::not_found("no such file, or it is not attached to a title"));
+        return Err(ApiError::not_found(
+            "no such file, or it is not attached to a title",
+        ));
     };
     if kind != "movie" {
-        return Err(ApiError::bad_request("only a version of a movie can be split out; move episodes with fix match"));
+        return Err(ApiError::bad_request(
+            "only a version of a movie can be split out; move episodes with fix match",
+        ));
     }
     let stem = path.rsplit('/').next().unwrap_or(&path);
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_owned();
-    let name = b.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| release.get("title").and_then(Value::as_str).map(str::to_owned)).unwrap_or(stem);
-    let year = b.year.or_else(|| release.get("year").and_then(Value::as_i64).map(|y| y as i32));
+    let name = b
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            release
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or(stem);
+    let year = b.year.or_else(|| {
+        release
+            .get("year")
+            .and_then(Value::as_i64)
+            .map(|y| y as i32)
+    });
     let new: i64 = sqlx::query_scalar(
         "INSERT INTO titles (kind, name, sort_name, year, library_id, match_key) VALUES ('movie', $1, $2, $3, $4, $5) RETURNING id",
     )
@@ -656,10 +879,21 @@ async fn split(State(st): State<ApiState>, _a: AdminAuthed, Path(file): Path<Str
     .fetch_one(&mut *tx)
     .await
     .map_err(unique("A title with that name and year already exists. Merge this version into it instead, or give the split title another name."))?;
-    sqlx::query("UPDATE files SET title_id = $3 WHERE source_id = $1 AND id = $2").bind(source_id).bind(file).bind(new).execute(&mut *tx).await?;
-    sqlx::query("UPDATE trickplay SET title_id = $2 WHERE file_id = $1").bind(file).bind(new).execute(&mut *tx).await?;
+    sqlx::query("UPDATE files SET title_id = $3 WHERE source_id = $1 AND id = $2")
+        .bind(source_id)
+        .bind(file)
+        .bind(new)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE trickplay SET title_id = $2 WHERE file_id = $1")
+        .bind(file)
+        .bind(new)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "titleId": new.to_string(), "from": from.to_string(), "title": name, "year": year })))
+    Ok(Json(
+        json!({ "titleId": new.to_string(), "from": from.to_string(), "title": name, "year": year }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -670,18 +904,31 @@ struct MergeBody {
 /// `POST /admin/titles/{id}/merge {into}`: fold this title into another of the same kind. Files, watch
 /// state, favourites, watchlist, ratings, collection and playlist entries move; for shows, seasons and
 /// episodes merge by number. The title the call is made on is removed; `into` keeps its own metadata.
-async fn merge(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<String>, Json(b): Json<MergeBody>) -> Result<Json<Value>, ApiError> {
+async fn merge(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<String>,
+    Json(b): Json<MergeBody>,
+) -> Result<Json<Value>, ApiError> {
     let from = id_of(&id)?;
     let into = id_of(&b.into)?;
     if from == into {
         return Err(ApiError::bad_request("cannot merge a title into itself"));
     }
     let pool = st.catalog.pool();
-    let kinds: Vec<(i64, String)> = sqlx::query_as("SELECT id, kind FROM titles WHERE id = ANY($1)").bind(vec![from, into]).fetch_all(pool).await?;
+    let kinds: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, kind FROM titles WHERE id = ANY($1)")
+            .bind(vec![from, into])
+            .fetch_all(pool)
+            .await?;
     let kind_of = |i: i64| kinds.iter().find(|(k, _)| *k == i).map(|(_, k)| k.as_str());
-    let (Some(a), Some(c)) = (kind_of(from), kind_of(into)) else { return Err(ApiError::not_found("no such title")) };
+    let (Some(a), Some(c)) = (kind_of(from), kind_of(into)) else {
+        return Err(ApiError::not_found("no such title"));
+    };
     if a != c || !matches!(a, "movie" | "show") {
-        return Err(ApiError::bad_request("only a movie into a movie, or a show into a show, can be merged"));
+        return Err(ApiError::bad_request(
+            "only a movie into a movie, or a show into a show, can be merged",
+        ));
     }
     let mut tx = pool.begin().await?;
     merge_title(&mut tx, from, into).await?;
@@ -689,4 +936,3 @@ async fn merge(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<Strin
     tx.commit().await?;
     Ok(Json(view(&st, into).await?))
 }
-

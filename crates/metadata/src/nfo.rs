@@ -58,7 +58,11 @@ pub struct Nfo {
 
 impl Nfo {
     fn is_empty(&self) -> bool {
-        *self == Nfo { kind: self.kind, ..Default::default() }
+        *self
+            == Nfo {
+                kind: self.kind,
+                ..Default::default()
+            }
     }
 }
 
@@ -83,22 +87,38 @@ pub fn parse_all(text: &str) -> Vec<Nfo> {
 fn parse_url_only(text: &str) -> Option<Nfo> {
     let mut n = Nfo::default();
     for token in text.split_whitespace() {
-        let t = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != ':' && c != '.' && c != '-' && c != '_');
+        let t = token.trim_matches(|c: char| {
+            !c.is_ascii_alphanumeric() && c != '/' && c != ':' && c != '.' && c != '-' && c != '_'
+        });
         if let Some(rest) = t.split("themoviedb.org/").nth(1) {
             let mut parts = rest.split('/');
             let kind = parts.next().unwrap_or("");
-            let id: Option<i64> = parts.next().and_then(|s| s.split('-').next()).and_then(|s| s.parse().ok());
+            let id: Option<i64> = parts
+                .next()
+                .and_then(|s| s.split('-').next())
+                .and_then(|s| s.parse().ok());
             if let Some(id) = id {
                 n.tmdb_id = Some(id);
-                n.kind = if kind == "tv" { NfoKind::Show } else { NfoKind::Movie };
+                n.kind = if kind == "tv" {
+                    NfoKind::Show
+                } else {
+                    NfoKind::Movie
+                };
             }
         } else if let Some(rest) = t.split("imdb.com/title/").nth(1) {
-            let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            let id: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
             if valid_imdb(&id) {
                 n.imdb_id = Some(id);
             }
         } else if let Some(rest) = t.split("thetvdb.com/").nth(1) {
-            if let Some(id) = rest.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).and_then(|s| s.parse().ok()) {
+            if let Some(id) = rest
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|s| !s.is_empty())
+                .and_then(|s| s.parse().ok())
+            {
                 n.tvdb_id = Some(id);
                 n.kind = NfoKind::Show;
             }
@@ -119,7 +139,10 @@ fn clean(s: &str) -> Option<String> {
 /// `Rated PG-13` and `US:PG-13` both give `PG-13`; `NR`, `Not Rated` and the like give nothing.
 pub fn normalise_rating(raw: &str) -> Option<String> {
     let mut r = raw.trim();
-    if let Some(rest) = r.strip_prefix("Rated ").or_else(|| r.strip_prefix("rated ")) {
+    if let Some(rest) = r
+        .strip_prefix("Rated ")
+        .or_else(|| r.strip_prefix("rated "))
+    {
         r = rest.trim();
     }
     if let Some((country, rating)) = r.split_once(':') {
@@ -128,7 +151,12 @@ pub fn normalise_rating(raw: &str) -> Option<String> {
         }
     }
     let low = r.to_ascii_lowercase();
-    if r.is_empty() || matches!(low.as_str(), "nr" | "not rated" | "unrated" | "n/a" | "none") {
+    if r.is_empty()
+        || matches!(
+            low.as_str(),
+            "nr" | "not rated" | "unrated" | "n/a" | "none"
+        )
+    {
         return None;
     }
     Some(r.to_owned())
@@ -136,7 +164,12 @@ pub fn normalise_rating(raw: &str) -> Option<String> {
 
 fn is_local_ref(s: &str) -> bool {
     let s = s.trim();
-    !s.is_empty() && !s.contains("://") && !s.starts_with('/') && !s.starts_with('\\') && !s.split(['/', '\\']).any(|p| p == "..") && !s.contains(':')
+    !s.is_empty()
+        && !s.contains("://")
+        && !s.starts_with('/')
+        && !s.starts_with('\\')
+        && !s.split(['/', '\\']).any(|p| p == "..")
+        && !s.contains(':')
 }
 
 fn parse_xml(text: &str) -> Vec<Nfo> {
@@ -171,10 +204,25 @@ fn parse_xml(text: &str) -> Vec<Nfo> {
                         _ => None,
                     };
                     if let Some(kind) = kind {
-                        cur = Some(Nfo { kind, ..Default::default() });
+                        cur = Some(Nfo {
+                            kind,
+                            ..Default::default()
+                        });
                     }
                 } else if path.len() == 1 && cur.is_some() {
-                    let attrs = e.attributes().flatten().map(|a| (String::from_utf8_lossy(a.key.local_name().as_ref()).to_ascii_lowercase(), a.unescape_value().map(|v| v.into_owned()).unwrap_or_default())).collect();
+                    let attrs = e
+                        .attributes()
+                        .flatten()
+                        .map(|a| {
+                            (
+                                String::from_utf8_lossy(a.key.local_name().as_ref())
+                                    .to_ascii_lowercase(),
+                                a.unescape_value()
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_default(),
+                            )
+                        })
+                        .collect();
                     field = Some((name.clone(), attrs, String::new()));
                 } else if name == "br" {
                     if let Some((_, _, buf)) = field.as_mut() {
@@ -194,7 +242,10 @@ fn parse_xml(text: &str) -> Vec<Nfo> {
                 }
             }
             Event::Text(t) => {
-                let s = t.unescape().map(|c| c.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&t).into_owned());
+                let s = t
+                    .unescape()
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| String::from_utf8_lossy(&t).into_owned());
                 push_text(&mut field, &mut fanart_thumb, &path, &s);
             }
             Event::CData(c) => {
@@ -241,7 +292,12 @@ fn parse_xml(text: &str) -> Vec<Nfo> {
     out
 }
 
-fn push_text(field: &mut Option<(String, Vec<(String, String)>, String)>, fanart: &mut String, path: &[String], s: &str) {
+fn push_text(
+    field: &mut Option<(String, Vec<(String, String)>, String)>,
+    fanart: &mut String,
+    path: &[String],
+    s: &str,
+) {
     if path.len() == 2 && path[1] == "fanart" {
         return;
     }
@@ -268,9 +324,14 @@ fn apply_field(n: &mut Nfo, name: &str, attrs: &[(String, String)], text: &str) 
         "title" => n.title = n.title.take().or_else(|| clean(text)),
         "originaltitle" => n.original_title = clean(text),
         "sorttitle" => n.sort_title = clean(text),
-        "year" => n.year = int().map(|y| y as i32).filter(|y| (1850..=2200).contains(y)),
+        "year" => {
+            n.year = int()
+                .map(|y| y as i32)
+                .filter(|y| (1850..=2200).contains(y))
+        }
         "premiered" | "releasedate" | "aired" | "release" => {
-            if n.date.is_none() && text.len() >= 4 && text[..4].chars().all(|c| c.is_ascii_digit()) {
+            if n.date.is_none() && text.len() >= 4 && text[..4].chars().all(|c| c.is_ascii_digit())
+            {
                 n.date = Some(text.chars().take(10).collect());
             }
         }
@@ -302,12 +363,16 @@ fn apply_field(n: &mut Nfo, name: &str, attrs: &[(String, String)], text: &str) 
         }
         "uniqueid" => match attr("type").map(str::to_ascii_lowercase).as_deref() {
             Some("tmdb") | Some("themoviedb") => n.tmdb_id = n.tmdb_id.or_else(int),
-            Some("imdb") if valid_imdb(text) => n.imdb_id = n.imdb_id.take().or_else(|| Some(text.to_owned())),
+            Some("imdb") if valid_imdb(text) => {
+                n.imdb_id = n.imdb_id.take().or_else(|| Some(text.to_owned()))
+            }
             Some("tvdb") | Some("thetvdb") => n.tvdb_id = n.tvdb_id.or_else(int),
             _ => {}
         },
         "tmdbid" | "tmdb" => n.tmdb_id = n.tmdb_id.or_else(int),
-        "imdbid" | "imdb" if valid_imdb(text) => n.imdb_id = n.imdb_id.take().or_else(|| Some(text.to_owned())),
+        "imdbid" | "imdb" if valid_imdb(text) => {
+            n.imdb_id = n.imdb_id.take().or_else(|| Some(text.to_owned()))
+        }
         "tvdbid" | "tvdb" => n.tvdb_id = n.tvdb_id.or_else(int),
         // Legacy `<id>`: IMDb for movies, TVDB for shows.
         "id" => {
@@ -322,7 +387,11 @@ fn apply_field(n: &mut Nfo, name: &str, attrs: &[(String, String)], text: &str) 
         "thumb" => {
             let aspect = attr("aspect").unwrap_or("poster");
             // Season posters (`type="season"`) and web URLs are not ours to use here.
-            if n.poster_file.is_none() && matches!(aspect, "poster" | "") && attr("type") != Some("season") && is_local_ref(text) {
+            if n.poster_file.is_none()
+                && matches!(aspect, "poster" | "")
+                && attr("type") != Some("season")
+                && is_local_ref(text)
+            {
                 n.poster_file = clean(text);
             }
         }
@@ -396,17 +465,32 @@ pub fn episode_candidate(file_path: &str) -> String {
 
 impl NfoImporter {
     pub fn new(pool: PgPool, art: ArtStore, sources: HashMap<String, Arc<Source>>) -> Self {
-        Self { pool, art, sources: Arc::new(move |n| sources.get(n).cloned()) }
+        Self {
+            pool,
+            art,
+            sources: Arc::new(move |n| sources.get(n).cloned()),
+        }
     }
 
     /// With a lookup of live sources by name (the API asks the server hooks).
-    pub fn with_lookup(pool: PgPool, art: ArtStore, lookup: impl Fn(&str) -> Option<Arc<Source>> + Send + Sync + 'static) -> Self {
-        Self { pool, art, sources: Arc::new(lookup) }
+    pub fn with_lookup(
+        pool: PgPool,
+        art: ArtStore,
+        lookup: impl Fn(&str) -> Option<Arc<Source>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            pool,
+            art,
+            sources: Arc::new(lookup),
+        }
     }
 
     async fn read_text(&self, source: &str, path: &str) -> Option<String> {
         let src = (self.sources)(source)?;
-        let bytes = tokio::time::timeout(Duration::from_secs(20), src.read(path, 0, MAX_NFO)).await.ok()?.ok()?;
+        let bytes = tokio::time::timeout(Duration::from_secs(20), src.read(path, 0, MAX_NFO))
+            .await
+            .ok()?
+            .ok()?;
         if bytes.is_empty() {
             return None;
         }
@@ -416,7 +500,10 @@ impl NfoImporter {
     async fn read_image(&self, source: &str, dir: &str, name: &str) -> Option<String> {
         let src = (self.sources)(source)?;
         let path = join(dir, name.trim().replace('\\', "/").trim_start_matches("./"));
-        let bytes = tokio::time::timeout(Duration::from_secs(30), src.read(&path, 0, MAX_IMAGE)).await.ok()?.ok()?;
+        let bytes = tokio::time::timeout(Duration::from_secs(30), src.read(&path, 0, MAX_IMAGE))
+            .await
+            .ok()?
+            .ok()?;
         self.art.put(&bytes).await.ok().map(|k| art::url_for(&k))
     }
 
@@ -452,8 +539,15 @@ impl NfoImporter {
 
     /// Read and apply the NFO of one title (a movie, show or episode).
     pub async fn import_title(&self, id: i64) -> Result<NfoResult, sqlx::Error> {
-        let row: Option<(String, Value, Vec<String>, Option<i32>)> = sqlx::query_as("SELECT kind, metadata, locked_fields, episode_number FROM titles WHERE id = $1").bind(id).fetch_optional(&self.pool).await?;
-        let Some((kind, metadata, locked, ep_no)) = row else { return Ok(NfoResult::default()) };
+        let row: Option<(String, Value, Vec<String>, Option<i32>)> = sqlx::query_as(
+            "SELECT kind, metadata, locked_fields, episode_number FROM titles WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((kind, metadata, locked, ep_no)) = row else {
+            return Ok(NfoResult::default());
+        };
         let files = match kind.as_str() {
             "movie" | "show" => self.files_of(id, &kind).await?,
             "episode" => self.files_of_episode(id).await?,
@@ -467,9 +561,18 @@ impl NfoImporter {
                 _ => vec![episode_candidate(path)],
             };
             for c in candidates {
-                let Some(text) = self.read_text(source, &c).await else { continue };
+                let Some(text) = self.read_text(source, &c).await else {
+                    continue;
+                };
                 let all = parse_all(&text);
-                let pick = if kind == "episode" { all.iter().find(|n| ep_no.is_some() && n.episode == ep_no).or(all.first()).cloned() } else { all.into_iter().next() };
+                let pick = if kind == "episode" {
+                    all.iter()
+                        .find(|n| ep_no.is_some() && n.episode == ep_no)
+                        .or(all.first())
+                        .cloned()
+                } else {
+                    all.into_iter().next()
+                };
                 if let Some(n) = pick {
                     found = Some((n, source.clone(), c));
                     break 'outer;
@@ -478,7 +581,17 @@ impl NfoImporter {
         }
         let mut result = NfoResult::default();
         if let Some((nfo, source, nfo_path)) = found {
-            result = self.apply(id, &kind, &metadata, &locked, &nfo, &source, dir_of(&nfo_path)).await?;
+            result = self
+                .apply(
+                    id,
+                    &kind,
+                    &metadata,
+                    &locked,
+                    &nfo,
+                    &source,
+                    dir_of(&nfo_path),
+                )
+                .await?;
             if kind == "show" {
                 sqlx::query("UPDATE titles SET metadata = metadata || '{\"nfo\": true}'::jsonb WHERE id = $1").bind(id).execute(&self.pool).await?;
             }
@@ -492,23 +605,57 @@ impl NfoImporter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn apply(&self, id: i64, kind: &str, metadata: &Value, locked: &[String], nfo: &Nfo, source: &str, nfo_dir: &str) -> Result<NfoResult, sqlx::Error> {
-        let before: Vec<String> = metadata.get("nfoFields").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    async fn apply(
+        &self,
+        id: i64,
+        kind: &str,
+        metadata: &Value,
+        locked: &[String],
+        nfo: &Nfo,
+        source: &str,
+        nfo_dir: &str,
+    ) -> Result<NfoResult, sqlx::Error> {
+        let before: Vec<String> = metadata
+            .get("nfoFields")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
         // A field an admin edited by hand stays theirs; one this importer locked earlier may be refreshed.
         let writable = |f: &str| !locks::is_locked(locked, f) || before.iter().any(|b| b == f);
         let is_episode = kind == "episode";
         let mut fields: Vec<&str> = Vec::new();
         let mut set = Map::new();
-        let (mut name, mut sort, mut year, mut overview, mut air, mut tmdb, mut imdb, mut tvdb): (Option<String>, Option<String>, Option<i32>, Option<String>, Option<String>, Option<i64>, Option<String>, Option<i64>) = Default::default();
+        let (mut name, mut sort, mut year, mut overview, mut air, mut tmdb, mut imdb, mut tvdb): (
+            Option<String>,
+            Option<String>,
+            Option<i32>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+        ) = Default::default();
         if let Some(t) = nfo.title.clone().filter(|_| writable("title")) {
             name = Some(t);
             fields.push("title");
         }
-        if let Some(s) = nfo.sort_title.clone().filter(|_| writable("sortTitle") && !is_episode) {
+        if let Some(s) = nfo
+            .sort_title
+            .clone()
+            .filter(|_| writable("sortTitle") && !is_episode)
+        {
             sort = Some(s.to_lowercase());
             fields.push("sortTitle");
         }
-        if let Some(y) = nfo.year.or_else(|| nfo.date.as_deref().and_then(|d| d[..4].parse().ok())).filter(|_| writable("year") && !is_episode) {
+        if let Some(y) = nfo
+            .year
+            .or_else(|| nfo.date.as_deref().and_then(|d| d[..4].parse().ok()))
+            .filter(|_| writable("year") && !is_episode)
+        {
             year = Some(y);
             fields.push("year");
         }
@@ -520,7 +667,11 @@ impl NfoImporter {
             air = nfo.date.clone();
         }
         if !is_episode {
-            if let Some(o) = nfo.original_title.clone().filter(|_| writable("originalTitle")) {
+            if let Some(o) = nfo
+                .original_title
+                .clone()
+                .filter(|_| writable("originalTitle"))
+            {
                 set.insert("originalTitle".into(), json!(o));
                 fields.push("originalTitle");
             }
@@ -528,7 +679,11 @@ impl NfoImporter {
                 set.insert("tagline".into(), json!(t));
                 fields.push("tagline");
             }
-            if let Some(r) = nfo.content_rating.clone().filter(|_| writable("contentRating")) {
+            if let Some(r) = nfo
+                .content_rating
+                .clone()
+                .filter(|_| writable("contentRating"))
+            {
                 set.insert("contentRating".into(), json!(r));
                 fields.push("contentRating");
             }
@@ -555,16 +710,31 @@ impl NfoImporter {
         }
         // A TMDB id from the NFO that is not the title's current one: start the match over from it.
         let owner_clash = match tmdb {
-            Some(t) => sqlx::query_scalar::<_, i64>("SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3").bind(kind).bind(t).bind(id).fetch_optional(&self.pool).await?.is_some(),
+            Some(t) => sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3",
+            )
+            .bind(kind)
+            .bind(t)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .is_some(),
             None => false,
         };
         if owner_clash {
-            tracing::warn!("nfo of title {id}: tmdb {} belongs to another {kind}; not using it", tmdb.unwrap_or_default());
+            tracing::warn!(
+                "nfo of title {id}: tmdb {} belongs to another {kind}; not using it",
+                tmdb.unwrap_or_default()
+            );
             tmdb = None;
             fields.retain(|f| *f != "tmdbId");
         }
         if let Some(t) = tmdb {
-            let current: Option<i64> = sqlx::query_scalar("SELECT tmdb_id FROM titles WHERE id = $1").bind(id).fetch_one(&self.pool).await?;
+            let current: Option<i64> =
+                sqlx::query_scalar("SELECT tmdb_id FROM titles WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&self.pool)
+                    .await?;
             if current != Some(t) {
                 crate::enrich::retarget(&self.pool, id, t).await?;
             }
@@ -596,7 +766,11 @@ impl NfoImporter {
         }
         set.insert("nfoFields".into(), json!(all_fields));
         set.insert("nfoAt".into(), json!(chrono::Utc::now().to_rfc3339()));
-        let new_sort = name.as_deref().filter(|_| sort.is_none() && !locks::is_locked(locked, "sortTitle")).map(tachyon_catalog::sort_name_of).or(sort);
+        let new_sort = name
+            .as_deref()
+            .filter(|_| sort.is_none() && !locks::is_locked(locked, "sortTitle"))
+            .map(tachyon_catalog::sort_name_of)
+            .or(sort);
         sqlx::query(
             "UPDATE titles SET
                  name = COALESCE($2, name),
@@ -626,7 +800,10 @@ impl NfoImporter {
         .bind(Value::Object(set))
         .execute(&self.pool)
         .await?;
-        Ok(NfoResult { found: true, fields: fields.iter().map(|s| s.to_string()).collect() })
+        Ok(NfoResult {
+            found: true,
+            fields: fields.iter().map(|s| s.to_string()).collect(),
+        })
     }
 
     /// One round: read the NFO of up to `batch` pending titles. Returns how many were handled.
@@ -696,7 +873,11 @@ mod tests {
         assert_eq!(n.title.as_deref(), Some("The Matrix"));
         assert_eq!(n.sort_title.as_deref(), Some("Matrix 1"));
         assert_eq!(n.year, Some(1999));
-        assert!(n.plot.as_deref().unwrap().starts_with("A computer hacker learns about the true nature of reality & his role"));
+        assert!(n
+            .plot
+            .as_deref()
+            .unwrap()
+            .starts_with("A computer hacker learns about the true nature of reality & his role"));
         assert_eq!(n.tagline.as_deref(), Some("Welcome to the Real World."));
         assert_eq!(n.content_rating.as_deref(), Some("R"));
         assert_eq!(n.genres, vec!["Action", "Science Fiction"]);
@@ -771,15 +952,35 @@ mod tests {
 
     #[test]
     fn candidate_paths() {
-        assert_eq!(movie_candidates("Movies/Heat (1995)/Heat.1995.1080p.mkv"), vec!["Movies/Heat (1995)/Heat.1995.1080p.nfo", "Movies/Heat (1995)/movie.nfo"]);
+        assert_eq!(
+            movie_candidates("Movies/Heat (1995)/Heat.1995.1080p.mkv"),
+            vec![
+                "Movies/Heat (1995)/Heat.1995.1080p.nfo",
+                "Movies/Heat (1995)/movie.nfo"
+            ]
+        );
         assert_eq!(movie_candidates("heat.mkv"), vec!["heat.nfo", "movie.nfo"]);
-        assert_eq!(show_candidates("Shows/Severance/Season 1/S01E01.mkv"), vec!["Shows/Severance/Season 1/tvshow.nfo", "Shows/Severance/tvshow.nfo"]);
-        assert_eq!(episode_candidate("Shows/S/Season 1/S01E01.mkv"), "Shows/S/Season 1/S01E01.nfo");
+        assert_eq!(
+            show_candidates("Shows/Severance/Season 1/S01E01.mkv"),
+            vec![
+                "Shows/Severance/Season 1/tvshow.nfo",
+                "Shows/Severance/tvshow.nfo"
+            ]
+        );
+        assert_eq!(
+            episode_candidate("Shows/S/Season 1/S01E01.mkv"),
+            "Shows/S/Season 1/S01E01.nfo"
+        );
     }
 
     #[test]
     fn local_refs_must_stay_inside_the_folder() {
         assert!(is_local_ref("poster.jpg") && is_local_ref("extra/poster.jpg"));
-        assert!(!is_local_ref("../poster.jpg") && !is_local_ref("/etc/passwd") && !is_local_ref("http://x/p.jpg") && !is_local_ref("C:\\p.jpg"));
+        assert!(
+            !is_local_ref("../poster.jpg")
+                && !is_local_ref("/etc/passwd")
+                && !is_local_ref("http://x/p.jpg")
+                && !is_local_ref("C:\\p.jpg")
+        );
     }
 }

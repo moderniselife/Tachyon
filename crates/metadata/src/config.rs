@@ -45,8 +45,14 @@ pub struct MetadataConfig {
 impl MetadataConfig {
     /// The TMDB client with the configured language, when there is a key.
     pub fn tmdb(&self) -> Result<Option<crate::TmdbClient>, crate::tmdb::TmdbError> {
-        let Some(key) = self.tmdb_api_key.as_deref().filter(|k| !k.is_empty()) else { return Ok(None) };
-        let c = crate::TmdbClient::new(key, self.tmdb_base_url.as_deref(), self.tmdb_image_base.as_deref())?;
+        let Some(key) = self.tmdb_api_key.as_deref().filter(|k| !k.is_empty()) else {
+            return Ok(None);
+        };
+        let c = crate::TmdbClient::new(
+            key,
+            self.tmdb_base_url.as_deref(),
+            self.tmdb_image_base.as_deref(),
+        )?;
         Ok(Some(match self.metadata_language.as_deref() {
             Some(l) if !l.trim().is_empty() => c.with_language(l),
             _ => c,
@@ -57,17 +63,37 @@ impl MetadataConfig {
     pub fn extras(&self) -> anyhow::Result<crate::deepen::Extras> {
         let key = |k: &Option<String>| k.clone().filter(|k| !k.trim().is_empty());
         Ok(crate::deepen::Extras {
-            omdb: key(&self.omdb_api_key).map(|k| crate::omdb::OmdbClient::new(&k, self.omdb_base_url.as_deref())).transpose()?,
-            fanart: key(&self.fanart_api_key).map(|k| crate::fanart::FanartClient::new(&k, self.fanart_base_url.as_deref())).transpose()?,
-            anilist: if self.anilist { Some(crate::anilist::AniListClient::new(self.anilist_url.as_deref())?) } else { None },
+            omdb: key(&self.omdb_api_key)
+                .map(|k| crate::omdb::OmdbClient::new(&k, self.omdb_base_url.as_deref()))
+                .transpose()?,
+            fanart: key(&self.fanart_api_key)
+                .map(|k| crate::fanart::FanartClient::new(&k, self.fanart_base_url.as_deref()))
+                .transpose()?,
+            anilist: if self.anilist {
+                Some(crate::anilist::AniListClient::new(
+                    self.anilist_url.as_deref(),
+                )?)
+            } else {
+                None
+            },
             people: true,
         })
     }
 
     /// A ready enricher (TMDB plus the enabled extras); `None` without a TMDB key.
-    pub fn enricher(&self, pool: sqlx::PgPool, art: crate::ArtStore) -> anyhow::Result<Option<crate::Enricher>> {
-        let Some(tmdb) = self.tmdb()? else { return Ok(None) };
-        Ok(Some(crate::Enricher::new(pool, tmdb, art).with_extras(self.extras()?).with_country(self.metadata_country.clone())))
+    pub fn enricher(
+        &self,
+        pool: sqlx::PgPool,
+        art: crate::ArtStore,
+    ) -> anyhow::Result<Option<crate::Enricher>> {
+        let Some(tmdb) = self.tmdb()? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            crate::Enricher::new(pool, tmdb, art)
+                .with_extras(self.extras()?)
+                .with_country(self.metadata_country.clone()),
+        ))
     }
 }
 
@@ -85,7 +111,9 @@ impl PathRule {
 pub fn map_path(rules: &[PathRule], plex_path: &str) -> Option<(String, String)> {
     let mut best: Option<&PathRule> = None;
     for r in rules {
-        if plex_path.starts_with(&r.plex_prefix) && best.is_none_or(|b| r.plex_prefix.len() > b.plex_prefix.len()) {
+        if plex_path.starts_with(&r.plex_prefix)
+            && best.is_none_or(|b| r.plex_prefix.len() > b.plex_prefix.len())
+        {
             best = Some(r);
         }
     }
@@ -97,14 +125,27 @@ mod tests {
     use super::*;
 
     fn rule(prefix: &str, source: &str, strip: &str, add: &str) -> PathRule {
-        PathRule { plex_prefix: prefix.into(), source: source.into(), strip: strip.into(), add: add.into() }
+        PathRule {
+            plex_prefix: prefix.into(),
+            source: source.into(),
+            strip: strip.into(),
+            add: add.into(),
+        }
     }
 
     #[test]
     fn maps_prefix_to_source() {
-        let rules = [rule("/all/home/joseph/schrodrive/webdav/971188/", "webdav971188", "", "")];
+        let rules = [rule(
+            "/all/home/joseph/schrodrive/webdav/971188/",
+            "webdav971188",
+            "",
+            "",
+        )];
         assert_eq!(
-            map_path(&rules, "/all/home/joseph/schrodrive/webdav/971188/Movies/Heat (1995)/Heat.mkv"),
+            map_path(
+                &rules,
+                "/all/home/joseph/schrodrive/webdav/971188/Movies/Heat (1995)/Heat.mkv"
+            ),
             Some(("webdav971188".into(), "Movies/Heat (1995)/Heat.mkv".into()))
         );
         assert_eq!(map_path(&rules, "/other/x.mkv"), None);
@@ -116,8 +157,17 @@ mod tests {
             rule("/mnt/", "all", "", ""),
             rule("/mnt/debrid/", "debrid", "tv/", "shows/"),
         ];
-        assert_eq!(map_path(&rules, "/mnt/debrid/tv/Show/S01E01.mkv"), Some(("debrid".into(), "shows/Show/S01E01.mkv".into())));
-        assert_eq!(map_path(&rules, "/mnt/debrid/movies/M.mkv"), Some(("debrid".into(), "shows/movies/M.mkv".into())));
-        assert_eq!(map_path(&rules, "/mnt/local/a.mkv"), Some(("all".into(), "local/a.mkv".into())));
+        assert_eq!(
+            map_path(&rules, "/mnt/debrid/tv/Show/S01E01.mkv"),
+            Some(("debrid".into(), "shows/Show/S01E01.mkv".into()))
+        );
+        assert_eq!(
+            map_path(&rules, "/mnt/debrid/movies/M.mkv"),
+            Some(("debrid".into(), "shows/movies/M.mkv".into()))
+        );
+        assert_eq!(
+            map_path(&rules, "/mnt/local/a.mkv"),
+            Some(("all".into(), "local/a.mkv".into()))
+        );
     }
 }

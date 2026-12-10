@@ -26,7 +26,10 @@ pub fn spawn(ai: Arc<AiService>, tasks: Arc<Tasks>) {
             if ai.feature_on(Feature::Organise) {
                 tasks.start("ai-organise");
                 let r = match ai.scan(25).await {
-                    Ok(v) => format!("reviewed {}, queued {}, applied {}", v["reviewed"], v["queued"], v["autoApplied"]),
+                    Ok(v) => format!(
+                        "reviewed {}, queued {}, applied {}",
+                        v["reviewed"], v["queued"], v["autoApplied"]
+                    ),
                     Err(e) => format!("skipped: {e}"),
                 };
                 tasks.finish("ai-organise", r);

@@ -38,15 +38,24 @@ fn children(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
 }
 
 fn child<'a>(b: &'a [u8], typ: &[u8; 4]) -> Option<&'a [u8]> {
-    children(b).into_iter().find(|(t, _)| t == typ).map(|(_, c)| c)
+    children(b)
+        .into_iter()
+        .find(|(t, _)| t == typ)
+        .map(|(_, c)| c)
 }
 
 fn duration_ms(moov: &[u8]) -> Option<u64> {
     let mvhd = child(moov, b"mvhd")?;
     let (timescale, duration) = if *mvhd.first()? == 1 {
-        (u32::from_be_bytes(mvhd.get(20..24)?.try_into().ok()?) as u64, u64::from_be_bytes(mvhd.get(24..32)?.try_into().ok()?))
+        (
+            u32::from_be_bytes(mvhd.get(20..24)?.try_into().ok()?) as u64,
+            u64::from_be_bytes(mvhd.get(24..32)?.try_into().ok()?),
+        )
     } else {
-        (u32::from_be_bytes(mvhd.get(12..16)?.try_into().ok()?) as u64, u32::from_be_bytes(mvhd.get(16..20)?.try_into().ok()?) as u64)
+        (
+            u32::from_be_bytes(mvhd.get(12..16)?.try_into().ok()?) as u64,
+            u32::from_be_bytes(mvhd.get(16..20)?.try_into().ok()?) as u64,
+        )
     };
     (timescale > 0).then(|| duration * 1000 / timescale)
 }
@@ -57,7 +66,9 @@ fn tracks(moov: &[u8]) -> Vec<Track> {
         if &t != b"trak" {
             continue;
         }
-        let Some(mdia) = child(trak, b"mdia") else { continue };
+        let Some(mdia) = child(trak, b"mdia") else {
+            continue;
+        };
         let kind = match child(mdia, b"hdlr").and_then(|h| h.get(8..12)) {
             Some(b"vide") => "video",
             Some(b"soun") => "audio",
@@ -70,7 +81,10 @@ fn tracks(moov: &[u8]) -> Vec<Track> {
             .and_then(|s| s.get(12..16))
             .map(|c| String::from_utf8_lossy(c).to_string())
             .unwrap_or_default();
-        out.push(Track { kind: kind.into(), codec });
+        out.push(Track {
+            kind: kind.into(),
+            codec,
+        });
     }
     out
 }
@@ -86,7 +100,9 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
             break;
         }
         let hdr = rd.read(pos, 16).await?;
-        let Some((typ, hl, total)) = box_header(&hdr, size - pos) else { break };
+        let Some((typ, hl, total)) = box_header(&hdr, size - pos) else {
+            break;
+        };
         if total < hl as u64 {
             break;
         }
@@ -113,15 +129,19 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
         let m = rd.head.slice(at as usize..(at + total) as usize);
         box_header(&m, m.len() as u64).and_then(|h| duration_ms(&m[h.1..]))
     });
-    let moov_first = moov.map(|(at, total)| at + total <= header_end).unwrap_or(false);
+    let moov_first = moov
+        .map(|(at, total)| at + total <= header_end)
+        .unwrap_or(false);
     let early_chunk = if moov_first && header_len == header_end && early_duration.is_some() {
         chunk.bytes(size - header_end, early_duration)
     } else {
         0
     };
     let all = rd.read(0, (header_len + early_chunk) as usize).await?;
-    let mut ranges: Vec<(u64, Bytes)> = vec![(0, all.slice(0..(header_len as usize).min(all.len())))];
-    let mut start_chunk = (early_chunk > 0 && all.len() as u64 > header_len).then(|| all.slice(header_len as usize..));
+    let mut ranges: Vec<(u64, Bytes)> =
+        vec![(0, all.slice(0..(header_len as usize).min(all.len())))];
+    let mut start_chunk = (early_chunk > 0 && all.len() as u64 > header_len)
+        .then(|| all.slice(header_len as usize..));
     let mut moov_bytes = None;
     if let Some((at, total)) = moov {
         let data = if at + total <= header_len {
@@ -133,7 +153,10 @@ pub(crate) async fn index(rd: &mut Reader<'_>, chunk: StartChunk) -> anyhow::Res
         };
         moov_bytes = Some(data);
     }
-    let (duration_ms, tracks) = match moov_bytes.as_ref().and_then(|m| box_header(m, m.len() as u64).map(|h| m.slice(h.1..))) {
+    let (duration_ms, tracks) = match moov_bytes
+        .as_ref()
+        .and_then(|m| box_header(m, m.len() as u64).map(|h| m.slice(h.1..)))
+    {
         Some(body) => (duration_ms(&body), tracks(&body)),
         None => (None, vec![]),
     };
@@ -189,7 +212,15 @@ mod tests {
     async fn finds_moov_at_the_end() {
         let ftyp = bx(b"ftyp", b"isom\0\0\0\0isomavc1");
         let mdat = bx(b"mdat", &vec![0xEE; 2 * 1024 * 1024]);
-        let moov = bx(b"moov", &[mvhd(1000, 2_700_000), trak(b"vide", b"avc1"), trak(b"soun", b"mp4a")].concat());
+        let moov = bx(
+            b"moov",
+            &[
+                mvhd(1000, 2_700_000),
+                trak(b"vide", b"avc1"),
+                trak(b"soun", b"mp4a"),
+            ]
+            .concat(),
+        );
         let moov_at = (ftyp.len() + mdat.len()) as u64;
         let file = [ftyp.clone(), mdat, moov.clone()].concat();
         let size = file.len() as u64;
@@ -198,7 +229,13 @@ mod tests {
         assert_eq!(idx.media_start, ftyp.len() as u64 + 8);
         assert_eq!(idx.duration_ms, Some(2_700_000));
         assert_eq!(idx.tracks.len(), 2);
-        assert_eq!(idx.tracks[0], Track { kind: "video".into(), codec: "avc1".into() });
+        assert_eq!(
+            idx.tracks[0],
+            Track {
+                kind: "video".into(),
+                codec: "avc1".into()
+            }
+        );
         assert_eq!(idx.ranges.last().unwrap().0, moov_at);
         assert_eq!(idx.ranges.last().unwrap().1.len(), moov.len());
     }

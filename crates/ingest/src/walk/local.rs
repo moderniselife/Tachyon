@@ -13,12 +13,19 @@ use crate::filter::{skip_dir, skip_file};
 /// (no loops); symlinked files are. Paths are relative to `root`.
 ///
 /// The walk runs on a blocking thread, so a hung mount stalls only this stream.
-pub fn walk_local(root: PathBuf, source: String) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
+pub fn walk_local(
+    root: PathBuf,
+    source: String,
+) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
     walk_local_with(root, source, skip_file)
 }
 
 /// [`walk_local`] with another file filter (`true` = skip), e.g. [`crate::filter::skip_file_any`].
-pub fn walk_local_with(root: PathBuf, source: String, skip: fn(&str) -> bool) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
+pub fn walk_local_with(
+    root: PathBuf,
+    source: String,
+    skip: fn(&str) -> bool,
+) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
     tokio::task::spawn_blocking(move || {
         let mut stack: Vec<(PathBuf, String)> = vec![(root.clone(), String::new())];
@@ -26,7 +33,10 @@ pub fn walk_local_with(root: PathBuf, source: String, skip: fn(&str) -> bool) ->
             let rd = match std::fs::read_dir(&dir) {
                 Ok(rd) => rd,
                 Err(e) => {
-                    if tx.blocking_send(Err(IngestError::walk(dir.display().to_string(), e))).is_err() {
+                    if tx
+                        .blocking_send(Err(IngestError::walk(dir.display().to_string(), e)))
+                        .is_err()
+                    {
                         return;
                     }
                     continue;
@@ -38,7 +48,11 @@ pub fn walk_local_with(root: PathBuf, source: String, skip: fn(&str) -> bool) ->
             for e in entries {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let Ok(ft) = e.file_type() else { continue };
-                let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                let child_rel = if rel.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{rel}/{name}")
+                };
                 if ft.is_dir() {
                     if !skip_dir(&name) {
                         subdirs.push((e.path(), child_rel));
@@ -53,7 +67,13 @@ pub fn walk_local_with(root: PathBuf, source: String, skip: fn(&str) -> bool) ->
                     Ok(m) if m.is_file() => m,
                     Ok(_) => continue,
                     Err(err) => {
-                        if tx.blocking_send(Err(IngestError::walk(e.path().display().to_string(), err))).is_err() {
+                        if tx
+                            .blocking_send(Err(IngestError::walk(
+                                e.path().display().to_string(),
+                                err,
+                            )))
+                            .is_err()
+                        {
                             return;
                         }
                         continue;

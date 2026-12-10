@@ -14,8 +14,8 @@ pub mod devices;
 pub mod discovery;
 pub mod dvr;
 pub mod hdhr;
-pub mod ingest;
 pub mod hdhr_out;
+pub mod ingest;
 pub mod live;
 pub mod m3u;
 pub mod matching;
@@ -100,7 +100,17 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tuners: vec![], recordings_dir: None, recordings_source: "recordings".into(), container: Container::Mkv, refresh_hours: 6.0, keep_guide_hours: 24, pad_before_secs: 60, pad_after_secs: 180, ffmpeg_path: "ffmpeg".into() }
+        Self {
+            tuners: vec![],
+            recordings_dir: None,
+            recordings_source: "recordings".into(),
+            container: Container::Mkv,
+            refresh_hours: 6.0,
+            keep_guide_hours: 24,
+            pad_before_secs: 60,
+            pad_after_secs: 180,
+            ffmpeg_path: "ffmpeg".into(),
+        }
     }
 }
 
@@ -120,7 +130,11 @@ impl std::fmt::Display for LiveTvError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound(w) => write!(f, "no such {w}"),
-            Self::Invalid(m) | Self::Conflict(m) | Self::Unavailable(m) | Self::Busy(m) | Self::Failed(m) => write!(f, "{m}"),
+            Self::Invalid(m)
+            | Self::Conflict(m)
+            | Self::Unavailable(m)
+            | Self::Busy(m)
+            | Self::Failed(m) => write!(f, "{m}"),
             Self::Db(e) => write!(f, "database: {e}"),
         }
     }
@@ -131,7 +145,9 @@ impl std::error::Error for LiveTvError {}
 impl From<sqlx::Error> for LiveTvError {
     fn from(e: sqlx::Error) -> Self {
         match &e {
-            sqlx::Error::Database(d) if d.is_unique_violation() => Self::Conflict("already exists".into()),
+            sqlx::Error::Database(d) if d.is_unique_violation() => {
+                Self::Conflict("already exists".into())
+            }
             _ => Self::Db(e),
         }
     }
@@ -162,9 +178,21 @@ pub struct Core {
 impl Core {
     /// What playout needs to know about a channel of the built-in tuner.
     pub(crate) async fn playout_channel(&self, ch: &Channel) -> Result<playout::PlayoutChannel> {
-        let vchannel = virt::parse_channel_url(&ch.stream_url).ok_or(LiveTvError::NotFound("channel"))?;
-        let tuner = self.store.tuner(ch.tuner_id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
-        Ok(playout::PlayoutChannel { id: ch.id, vchannel, name: ch.name.clone(), tuner_id: ch.tuner_id, tuner_name: tuner.name, tuner_count: tuner.tuner_count.max(1) as usize })
+        let vchannel =
+            virt::parse_channel_url(&ch.stream_url).ok_or(LiveTvError::NotFound("channel"))?;
+        let tuner = self
+            .store
+            .tuner(ch.tuner_id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
+        Ok(playout::PlayoutChannel {
+            id: ch.id,
+            vchannel,
+            name: ch.name.clone(),
+            tuner_id: ch.tuner_id,
+            tuner_name: tuner.name,
+            tuner_count: tuner.tuner_count.max(1) as usize,
+        })
     }
 }
 
@@ -225,12 +253,19 @@ pub fn parse_id(s: &str, what: &'static str) -> Result<i64> {
 }
 
 fn check_transcode(t: Option<&str>, kind: TunerKind) -> Result<()> {
-    let Some(t) = t.map(str::trim).filter(|t| !t.is_empty()) else { return Ok(()) };
+    let Some(t) = t.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(());
+    };
     if kind != TunerKind::Hdhomerun {
-        return Err(LiveTvError::Invalid("deviceTranscode only applies to HDHomeRun tuners".into()));
+        return Err(LiveTvError::Invalid(
+            "deviceTranscode only applies to HDHomeRun tuners".into(),
+        ));
     }
     if !hdhr::DEVICE_TRANSCODE_PROFILES.contains(&t.to_ascii_lowercase().as_str()) {
-        return Err(LiveTvError::Invalid(format!("deviceTranscode must be one of {}", hdhr::DEVICE_TRANSCODE_PROFILES.join(", "))));
+        return Err(LiveTvError::Invalid(format!(
+            "deviceTranscode must be one of {}",
+            hdhr::DEVICE_TRANSCODE_PROFILES.join(", ")
+        )));
     }
     Ok(())
 }
@@ -240,7 +275,12 @@ fn clamp_pad(v: i32) -> i32 {
 }
 
 impl LiveTv {
-    pub fn new(pool: PgPool, settings: Settings, live: Option<LiveConfig>, sink: Option<Arc<dyn RecordingSink>>) -> Self {
+    pub fn new(
+        pool: PgPool,
+        settings: Settings,
+        live: Option<LiveConfig>,
+        sink: Option<Arc<dyn RecordingSink>>,
+    ) -> Self {
         let slots = Arc::new(Slots::default());
         let live = live.map(|c| LiveManager::new(c, slots.clone()));
         Self {
@@ -268,7 +308,11 @@ impl LiveTv {
 
     /// Turns on the built-in channels: `schedule` is where the programmes come from, `playout`
     /// plays them. Call before [`LiveTv::start`], which then adds the "Tachyon channels" tuner.
-    pub fn enable_virtual(&self, schedule: Arc<dyn virt::Schedule>, playout: Option<Arc<playout::PlayoutManager>>) {
+    pub fn enable_virtual(
+        &self,
+        schedule: Arc<dyn virt::Schedule>,
+        playout: Option<Arc<playout::PlayoutManager>>,
+    ) {
         let _ = self.core.schedule.set(schedule);
         if let Some(p) = playout {
             let _ = self.core.playout.set(p);
@@ -281,14 +325,37 @@ impl LiveTv {
 
     /// The channels of the built-in tuner (for the HDHomeRun lineup).
     pub async fn virtual_channels(&self) -> Result<Vec<Channel>> {
-        let Some(t) = self.core.store.tuners().await?.into_iter().find(|t| t.kind == virt::TUNER_KIND && t.enabled) else { return Ok(vec![]) };
-        Ok(self.core.store.channels(0, true).await?.into_iter().filter(|c| c.tuner_id == t.id).collect())
+        let Some(t) = self
+            .core
+            .store
+            .tuners()
+            .await?
+            .into_iter()
+            .find(|t| t.kind == virt::TUNER_KIND && t.enabled)
+        else {
+            return Ok(vec![]);
+        };
+        Ok(self
+            .core
+            .store
+            .channels(0, true)
+            .await?
+            .into_iter()
+            .filter(|c| c.tuner_id == t.id)
+            .collect())
     }
 
     /// The channel to stream as MPEG-TS for `/auto/v<number>`.
     pub async fn virtual_ts(&self, number: &str) -> Result<playout::TsStream> {
-        let playout = self.core.playout.get().ok_or_else(|| LiveTvError::Unavailable("playout needs ffmpeg, which is not available".into()))?;
-        let ch = self.virtual_channels().await?.into_iter().find(|c| c.number == number).ok_or(LiveTvError::NotFound("channel"))?;
+        let playout = self.core.playout.get().ok_or_else(|| {
+            LiveTvError::Unavailable("playout needs ffmpeg, which is not available".into())
+        })?;
+        let ch = self
+            .virtual_channels()
+            .await?
+            .into_iter()
+            .find(|c| c.number == number)
+            .ok_or(LiveTvError::NotFound("channel"))?;
         let pc = self.core.playout_channel(&ch).await?;
         playout.open_ts(&pc).await.map_err(|e| match e {
             LiveError::Busy { .. } | LiveError::TunerBusy(_) => LiveTvError::Busy(e.to_string()),
@@ -312,14 +379,25 @@ impl LiveTv {
     /// refresh, the DVR scheduler and the live-run sweeper.
     pub async fn start(&self) -> Result<()> {
         let c = &self.core;
-        for t in c.settings.tuners.iter().filter(|t| t.kind != TunerKind::Virtual) {
+        for t in c
+            .settings
+            .tuners
+            .iter()
+            .filter(|t| t.kind != TunerKind::Virtual)
+        {
             c.store.upsert_config_tuner(t).await?;
         }
         if c.schedule.get().is_some() {
             c.store.ensure_virtual_tuner(virt::TUNER_NAME, 16).await?;
             virt::spawn_sync(c.clone());
         }
-        let names: Vec<String> = c.settings.tuners.iter().filter(|t| t.kind != TunerKind::Virtual).map(|t| t.name.clone()).collect();
+        let names: Vec<String> = c
+            .settings
+            .tuners
+            .iter()
+            .filter(|t| t.kind != TunerKind::Virtual)
+            .map(|t| t.name.clone())
+            .collect();
         c.store.remove_config_tuners_except(&names).await?;
         if let Err(e) = c.recover_recordings().await {
             tracing::warn!("recovering recordings: {e}");
@@ -358,7 +436,8 @@ impl LiveTv {
             let mut last_eval = Instant::now() - Duration::from_secs(3600);
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;
-                let evaluate = me.dvr_dirty.swap(false, Ordering::Relaxed) || last_eval.elapsed() > Duration::from_secs(600);
+                let evaluate = me.dvr_dirty.swap(false, Ordering::Relaxed)
+                    || last_eval.elapsed() > Duration::from_secs(600);
                 if evaluate {
                     last_eval = Instant::now();
                 }
@@ -384,16 +463,33 @@ impl LiveTv {
                 if let Some(p) = c.playout.get() {
                     chans.extend(p.live_channels(t.id));
                 }
-                let live_viewers = c.live.as_ref().map_or(0, |l| l.viewers(t.id)) + c.playout.get().map_or(0, |p| p.viewers(t.id));
-                TunerStatus { in_use: chans.len(), live_viewers, recordings: c.slots.recording_count(t.id), tuner: t }
+                let live_viewers = c.live.as_ref().map_or(0, |l| l.viewers(t.id))
+                    + c.playout.get().map_or(0, |p| p.viewers(t.id));
+                TunerStatus {
+                    in_use: chans.len(),
+                    live_viewers,
+                    recordings: c.slots.recording_count(t.id),
+                    tuner: t,
+                }
             })
             .collect())
     }
 
     pub fn live_runs(&self) -> Vec<live::RunInfo> {
-        let mut runs = self.core.live.as_ref().map(|l| l.runs()).unwrap_or_default();
+        let mut runs = self
+            .core
+            .live
+            .as_ref()
+            .map(|l| l.runs())
+            .unwrap_or_default();
         if let Some(p) = self.core.playout.get() {
-            runs.extend(p.runs().into_iter().map(|r| live::RunInfo { channel_id: r.channel_id, tuner_id: r.tuner_id, viewers: r.viewers, method: format!("playout ({})", r.method), started_secs_ago: r.started_secs_ago }));
+            runs.extend(p.runs().into_iter().map(|r| live::RunInfo {
+                channel_id: r.channel_id,
+                tuner_id: r.tuner_id,
+                viewers: r.viewers,
+                method: format!("playout ({})", r.method),
+                started_secs_ago: r.started_secs_ago,
+            }));
         }
         runs
     }
@@ -403,16 +499,26 @@ impl LiveTv {
             return Err(LiveTvError::Invalid("a tuner needs a name".into()));
         }
         if c.kind == TunerKind::Virtual {
-            return Err(LiveTvError::Invalid("the built-in channels tuner is added by Tachyon itself".into()));
+            return Err(LiveTvError::Invalid(
+                "the built-in channels tuner is added by Tachyon itself".into(),
+            ));
         }
         if !(c.url.starts_with("http://") || c.url.starts_with("https://")) {
-            return Err(LiveTvError::Invalid("url must start with http:// or https://".into()));
+            return Err(LiveTvError::Invalid(
+                "url must start with http:// or https://".into(),
+            ));
         }
-        if c.xmltv_url.as_deref().is_some_and(|u| !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://"))) {
-            return Err(LiveTvError::Invalid("xmltvUrl must start with http:// or https://".into()));
+        if c.xmltv_url.as_deref().is_some_and(|u| {
+            !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://"))
+        }) {
+            return Err(LiveTvError::Invalid(
+                "xmltvUrl must start with http:// or https://".into(),
+            ));
         }
         if c.tuner_count.is_some_and(|n| !(1..=64).contains(&n)) {
-            return Err(LiveTvError::Invalid("tunerCount must be between 1 and 64".into()));
+            return Err(LiveTvError::Invalid(
+                "tunerCount must be between 1 and 64".into(),
+            ));
         }
         check_transcode(c.device_transcode.as_deref(), c.kind)?;
         Ok(())
@@ -421,48 +527,115 @@ impl LiveTv {
     /// Adds a tuner and refreshes it in the background.
     pub async fn create_tuner(&self, c: TunerConfig) -> Result<Tuner> {
         Self::check_tuner(&c)?;
-        let id = self.core.store.create_tuner(&c).await.map_err(|e| match LiveTvError::from(e) {
-            LiveTvError::Conflict(_) => LiveTvError::Conflict(format!("a tuner named {} already exists", c.name)),
-            o => o,
-        })?;
+        let id =
+            self.core
+                .store
+                .create_tuner(&c)
+                .await
+                .map_err(|e| match LiveTvError::from(e) {
+                    LiveTvError::Conflict(_) => {
+                        LiveTvError::Conflict(format!("a tuner named {} already exists", c.name))
+                    }
+                    o => o,
+                })?;
         let core = self.core.clone();
         tokio::spawn(async move {
             core.refresh_tuner(id).await;
             core.dvr_dirty.store(true, Ordering::Relaxed);
         });
-        self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))
+        self.core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))
     }
 
     pub async fn update_tuner(&self, id: i64, p: TunerPatch) -> Result<Tuner> {
-        let cur = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
-        if cur.origin != "admin" && (p.name.is_some() || p.url.is_some() || p.xmltv_url.is_some() || p.tuner_count.is_some() || p.device_transcode.is_some()) {
+        let cur = self
+            .core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
+        if cur.origin != "admin"
+            && (p.name.is_some()
+                || p.url.is_some()
+                || p.xmltv_url.is_some()
+                || p.tuner_count.is_some()
+                || p.device_transcode.is_some())
+        {
             return Err(LiveTvError::Conflict("this tuner is defined in the config file; edit it there (only enabled can be changed here)".into()));
         }
         if p.tuner_count.is_some_and(|n| !(1..=64).contains(&n)) {
-            return Err(LiveTvError::Invalid("tunerCount must be between 1 and 64".into()));
+            return Err(LiveTvError::Invalid(
+                "tunerCount must be between 1 and 64".into(),
+            ));
         }
-        if p.url.as_deref().is_some_and(|u| !(u.starts_with("http://") || u.starts_with("https://"))) {
-            return Err(LiveTvError::Invalid("url must start with http:// or https://".into()));
+        if p.url
+            .as_deref()
+            .is_some_and(|u| !(u.starts_with("http://") || u.starts_with("https://")))
+        {
+            return Err(LiveTvError::Invalid(
+                "url must start with http:// or https://".into(),
+            ));
         }
         if let Some(t) = p.device_transcode.as_deref().filter(|t| !t.is_empty()) {
-            let kind = if cur.kind == "hdhomerun" { TunerKind::Hdhomerun } else { TunerKind::M3u };
+            let kind = if cur.kind == "hdhomerun" {
+                TunerKind::Hdhomerun
+            } else {
+                TunerKind::M3u
+            };
             check_transcode(Some(t), kind)?;
         }
         if let Some(t) = &p.device_transcode {
-            self.core.store.set_tuner_transcode(id, Some(t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).as_deref()).await?;
+            self.core
+                .store
+                .set_tuner_transcode(
+                    id,
+                    Some(t.trim().to_ascii_lowercase())
+                        .filter(|t| !t.is_empty())
+                        .as_deref(),
+                )
+                .await?;
         }
-        let x = p.xmltv_url.as_deref().map(|u| if u.is_empty() { None } else { Some(u) });
-        self.core.store.update_tuner(id, p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()), p.url.as_deref(), x, p.tuner_count, p.enabled).await?;
-        self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))
+        let x = p
+            .xmltv_url
+            .as_deref()
+            .map(|u| if u.is_empty() { None } else { Some(u) });
+        self.core
+            .store
+            .update_tuner(
+                id,
+                p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()),
+                p.url.as_deref(),
+                x,
+                p.tuner_count,
+                p.enabled,
+            )
+            .await?;
+        self.core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))
     }
 
     pub async fn delete_tuner(&self, id: i64) -> Result<()> {
-        let cur = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        let cur = self
+            .core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
         if cur.origin == "builtin" {
-            return Err(LiveTvError::Conflict("this is the built-in channels tuner; disable it instead".into()));
+            return Err(LiveTvError::Conflict(
+                "this is the built-in channels tuner; disable it instead".into(),
+            ));
         }
         if cur.origin == "config" {
-            return Err(LiveTvError::Conflict("this tuner is defined in the config file; remove it there".into()));
+            return Err(LiveTvError::Conflict(
+                "this tuner is defined in the config file; remove it there".into(),
+            ));
         }
         self.core.store.delete_tuner(id).await?;
         Ok(())
@@ -472,7 +645,11 @@ impl LiveTv {
     pub async fn refresh(&self, tuner: Option<i64>) -> Result<Vec<RefreshReport>> {
         match tuner {
             Some(id) => {
-                self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+                self.core
+                    .store
+                    .tuner(id)
+                    .await?
+                    .ok_or(LiveTvError::NotFound("tuner"))?;
                 let r = self.core.refresh_tuner(id).await;
                 self.core.dvr_dirty.store(true, Ordering::Relaxed);
                 Ok(vec![r])
@@ -491,7 +668,10 @@ impl LiveTv {
             Ok(t) => t,
             Err(e) => return tracing::warn!("listing tuners: {e}"),
         };
-        for t in tuners.into_iter().filter(|t| t.kind == virt::TUNER_KIND && t.enabled) {
+        for t in tuners
+            .into_iter()
+            .filter(|t| t.kind == virt::TUNER_KIND && t.enabled)
+        {
             self.core.refresh_tuner(t.id).await;
         }
         self.core.dvr_dirty.store(true, Ordering::Relaxed);
@@ -514,7 +694,12 @@ impl LiveTv {
     }
 
     pub async fn channel(&self, profile: i64, id: i64) -> Result<Channel> {
-        let mut ch = self.core.store.channel(profile, id).await?.ok_or(LiveTvError::NotFound("channel"))?;
+        let mut ch = self
+            .core
+            .store
+            .channel(profile, id)
+            .await?
+            .ok_or(LiveTvError::NotFound("channel"))?;
         self.attach_networks(std::slice::from_mut(&mut ch)).await?;
         Ok(ch)
     }
@@ -532,22 +717,36 @@ impl LiveTv {
         Ok(())
     }
 
-    pub async fn guide(&self, start: DateTime<Utc>, end: DateTime<Utc>, channels: &[i64]) -> Result<Guide> {
+    pub async fn guide(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        channels: &[i64],
+    ) -> Result<Guide> {
         if end <= start {
             return Err(LiveTvError::Invalid("end must be after start".into()));
         }
         if end - start > chrono::Duration::hours(72) {
-            return Err(LiveTvError::Invalid("the window can be at most 72 hours".into()));
+            return Err(LiveTvError::Invalid(
+                "the window can be at most 72 hours".into(),
+            ));
         }
         let progs = self.core.store.guide(start, end, channels).await?;
         let mut out: Vec<GuideChannel> = vec![];
         for p in progs {
             match out.last_mut() {
                 Some(c) if c.channel_id == p.channel_id => c.programmes.push(p),
-                _ => out.push(GuideChannel { channel_id: p.channel_id, programmes: vec![p] }),
+                _ => out.push(GuideChannel {
+                    channel_id: p.channel_id,
+                    programmes: vec![p],
+                }),
             }
         }
-        Ok(Guide { start, end, channels: out })
+        Ok(Guide {
+            start,
+            end,
+            channels: out,
+        })
     }
 
     pub async fn now_next(&self, channels: &[i64]) -> Result<Vec<NowNext>> {
@@ -555,34 +754,75 @@ impl LiveTv {
     }
 
     pub async fn programme(&self, id: i64) -> Result<Programme> {
-        self.core.store.programme(id).await?.ok_or(LiveTvError::NotFound("programme"))
+        self.core
+            .store
+            .programme(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("programme"))
     }
 
     // ---- live ---------------------------------------------------------------------------
 
-    pub async fn play(&self, profile: i64, channel: i64, client: Option<&ClientProfile>) -> Result<LivePlay> {
+    pub async fn play(
+        &self,
+        profile: i64,
+        channel: i64,
+        client: Option<&ClientProfile>,
+    ) -> Result<LivePlay> {
         let ch = self.channel(profile, channel).await?;
         if virt::parse_channel_url(&ch.stream_url).is_some() {
-            let p = self.core.playout.get().ok_or_else(|| LiveTvError::Unavailable("the built-in channels need ffmpeg, which is not available".into()))?;
-            let tuner = self.core.store.tuner(ch.tuner_id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+            let p = self.core.playout.get().ok_or_else(|| {
+                LiveTvError::Unavailable(
+                    "the built-in channels need ffmpeg, which is not available".into(),
+                )
+            })?;
+            let tuner = self
+                .core
+                .store
+                .tuner(ch.tuner_id)
+                .await?
+                .ok_or(LiveTvError::NotFound("tuner"))?;
             if !ch.enabled || !tuner.enabled {
                 return Err(LiveTvError::Conflict("this channel is disabled".into()));
             }
             let pc = self.core.playout_channel(&ch).await?;
             let session = p.play(&pc, client).await.map_err(|e| match e {
-                LiveError::Busy { .. } | LiveError::TunerBusy(_) => LiveTvError::Busy(e.to_string()),
+                LiveError::Busy { .. } | LiveError::TunerBusy(_) => {
+                    LiveTvError::Busy(e.to_string())
+                }
                 LiveError::Failed(m) => LiveTvError::Failed(m),
             })?;
-            let nn = self.core.store.now_next(Utc::now(), &[ch.id]).await.unwrap_or_default().into_iter().next();
-            return Ok(LivePlay { session, channel: ch, now: nn.as_ref().and_then(|n| n.now.clone()), next: nn.and_then(|n| n.next) });
+            let nn = self
+                .core
+                .store
+                .now_next(Utc::now(), &[ch.id])
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .next();
+            return Ok(LivePlay {
+                session,
+                channel: ch,
+                now: nn.as_ref().and_then(|n| n.now.clone()),
+                next: nn.and_then(|n| n.next),
+            });
         }
-        let live = self.core.live.as_ref().ok_or_else(|| LiveTvError::Unavailable("live playback needs ffmpeg, which is not available".into()))?;
-        let tuner = self.core.store.tuner(ch.tuner_id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        let live = self.core.live.as_ref().ok_or_else(|| {
+            LiveTvError::Unavailable("live playback needs ffmpeg, which is not available".into())
+        })?;
+        let tuner = self
+            .core
+            .store
+            .tuner(ch.tuner_id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
         if !ch.enabled || !tuner.enabled {
             return Err(LiveTvError::Conflict("this channel is disabled".into()));
         }
         if ch.drm {
-            return Err(LiveTvError::Conflict("This channel is copy-protected and can't be streamed".into()));
+            return Err(LiveTvError::Conflict(
+                "This channel is copy-protected and can't be streamed".into(),
+            ));
         }
         let hdhr = tuner.kind == "hdhomerun";
         // a device-side transcode profile makes the device send progressive H.264 + AAC
@@ -593,20 +833,47 @@ impl LiveTv {
             tuner_id: ch.tuner_id,
             tuner_name: tuner.name.clone(),
             tuner_count: tuner.tuner_count as usize,
-            url: device_profile.map_or_else(|| ch.stream_url.clone(), |p| hdhr::with_transcode(&ch.stream_url, p)),
-            video_hint: if device_profile.is_some() { Some("h264".into()) } else { ch.video_codec.clone() },
-            audio_hint: if device_profile.is_some() { Some("aac".into()) } else { ch.audio_codec.clone() },
+            url: device_profile.map_or_else(
+                || ch.stream_url.clone(),
+                |p| hdhr::with_transcode(&ch.stream_url, p),
+            ),
+            video_hint: if device_profile.is_some() {
+                Some("h264".into())
+            } else {
+                ch.video_codec.clone()
+            },
+            audio_hint: if device_profile.is_some() {
+                Some("aac".into())
+            } else {
+                ch.audio_codec.clone()
+            },
             hdhr,
         };
         let session = live.play(&cref, client).await.map_err(|e| match e {
             LiveError::Busy { .. } | LiveError::TunerBusy(_) => LiveTvError::Busy(e.to_string()),
             LiveError::Failed(m) => LiveTvError::Failed(m),
         })?;
-        let nn = self.core.store.now_next(Utc::now(), &[ch.id]).await.unwrap_or_default().into_iter().next();
-        Ok(LivePlay { session, channel: ch, now: nn.as_ref().and_then(|n| n.now.clone()), next: nn.and_then(|n| n.next) })
+        let nn = self
+            .core
+            .store
+            .now_next(Utc::now(), &[ch.id])
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .next();
+        Ok(LivePlay {
+            session,
+            channel: ch,
+            now: nn.as_ref().and_then(|n| n.now.clone()),
+            next: nn.and_then(|n| n.next),
+        })
     }
 
-    pub async fn hls_file(&self, session: &str, name: &str) -> std::result::Result<(Bytes, &'static str), FetchError> {
+    pub async fn hls_file(
+        &self,
+        session: &str,
+        name: &str,
+    ) -> std::result::Result<(Bytes, &'static str), FetchError> {
         if let Some(p) = self.core.playout.get() {
             if p.has_session(session) {
                 return p.file(session, name).await;
@@ -630,9 +897,17 @@ impl LiveTv {
     // ---- recordings ---------------------------------------------------------------------
 
     async fn with_titles(&self, mut recs: Vec<Recording>) -> Result<Vec<Recording>> {
-        let paths: Vec<String> = recs.iter().filter(|r| r.state == "recorded" || r.state == "failed").filter_map(|r| r.file_path.clone()).collect();
+        let paths: Vec<String> = recs
+            .iter()
+            .filter(|r| r.state == "recorded" || r.state == "failed")
+            .filter_map(|r| r.file_path.clone())
+            .collect();
         if !paths.is_empty() {
-            let titles = self.core.store.recording_titles(&self.core.settings.recordings_source, &paths).await?;
+            let titles = self
+                .core
+                .store
+                .recording_titles(&self.core.settings.recordings_source, &paths)
+                .await?;
             for r in recs.iter_mut() {
                 r.title_id = r.file_path.as_ref().and_then(|p| titles.get(p)).copied();
             }
@@ -646,13 +921,20 @@ impl LiveTv {
     }
 
     pub async fn recording(&self, id: i64) -> Result<Recording> {
-        let rec = self.core.store.recording(id).await?.ok_or(LiveTvError::NotFound("recording"))?;
+        let rec = self
+            .core
+            .store
+            .recording(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("recording"))?;
         Ok(self.with_titles(vec![rec]).await?.remove(0))
     }
 
     fn need_dir(&self) -> Result<()> {
         if self.core.settings.recordings_dir.is_none() {
-            return Err(LiveTvError::Unavailable("recording is not set up: set recordings_dir in the config".into()));
+            return Err(LiveTvError::Unavailable(
+                "recording is not set up: set recordings_dir in the config".into(),
+            ));
         }
         Ok(())
     }
@@ -661,10 +943,18 @@ impl LiveTv {
     pub async fn schedule(&self, r: ScheduleRequest) -> Result<Recording> {
         self.need_dir()?;
         let s = &self.core.settings;
-        let (before, after) = (clamp_pad(r.pad_before_secs.unwrap_or(s.pad_before_secs)), clamp_pad(r.pad_after_secs.unwrap_or(s.pad_after_secs)));
+        let (before, after) = (
+            clamp_pad(r.pad_before_secs.unwrap_or(s.pad_before_secs)),
+            clamp_pad(r.pad_after_secs.unwrap_or(s.pad_after_secs)),
+        );
         let new = if let Some(pid) = &r.programme_id {
             let p = self.programme(parse_id(pid, "programme")?).await?;
-            let ch = self.core.store.channel(0, p.channel_id).await?.ok_or(LiveTvError::NotFound("channel"))?;
+            let ch = self
+                .core
+                .store
+                .channel(0, p.channel_id)
+                .await?
+                .ok_or(LiveTvError::NotFound("channel"))?;
             let (season, episode) = self.core.store.programme_numbers(p.id).await?;
             NewRecording {
                 rule_id: None,
@@ -686,22 +976,55 @@ impl LiveTv {
             }
         } else {
             let (Some(cid), Some(start), Some(stop)) = (&r.channel_id, r.start, r.stop) else {
-                return Err(LiveTvError::Invalid("give a programmeId, or channelId with start and stop".into()));
+                return Err(LiveTvError::Invalid(
+                    "give a programmeId, or channelId with start and stop".into(),
+                ));
             };
             let ch = self.channel(0, parse_id(cid, "channel")?).await?;
-            let title = r.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| LiveTvError::Invalid("title is required".into()))?;
+            let title = r
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| LiveTvError::Invalid("title is required".into()))?;
             if stop <= start {
                 return Err(LiveTvError::Invalid("stop must be after start".into()));
             }
             if stop - start > chrono::Duration::hours(12) {
-                return Err(LiveTvError::Invalid("a recording can be at most 12 hours".into()));
+                return Err(LiveTvError::Invalid(
+                    "a recording can be at most 12 hours".into(),
+                ));
             }
-            NewRecording { rule_id: None, channel_id: ch.id, programme_id: None, channel_name: ch.name, title: title.into(), subtitle: None, description: None, episode_num: None, season: None, episode: None, icon: None, is_new: false, start_at: start, stop_at: stop, pad_before_secs: before, pad_after_secs: after }
+            NewRecording {
+                rule_id: None,
+                channel_id: ch.id,
+                programme_id: None,
+                channel_name: ch.name,
+                title: title.into(),
+                subtitle: None,
+                description: None,
+                episode_num: None,
+                season: None,
+                episode: None,
+                icon: None,
+                is_new: false,
+                start_at: start,
+                stop_at: stop,
+                pad_before_secs: before,
+                pad_after_secs: after,
+            }
         };
         if new.stop_at + chrono::Duration::seconds(new.pad_after_secs as i64) <= Utc::now() {
-            return Err(LiveTvError::Invalid("that programme is already over".into()));
+            return Err(LiveTvError::Invalid(
+                "that programme is already over".into(),
+            ));
         }
-        let rec = self.core.store.insert_recording(&new, false).await?.ok_or(LiveTvError::Conflict("already scheduled".into()))?;
+        let rec = self
+            .core
+            .store
+            .insert_recording(&new, false)
+            .await?
+            .ok_or(LiveTvError::Conflict("already scheduled".into()))?;
         self.core.assign_conflicts().await?;
         self.core.dvr_dirty.store(true, Ordering::Relaxed);
         self.recording(rec.id).await
@@ -747,18 +1070,49 @@ impl LiveTv {
         Ok(self.core.store.rules().await?)
     }
 
-    fn build_rule(&self, cur: Option<&Rule>, r: &RuleRequest, from_programme: Option<&Programme>) -> Result<NewRule> {
+    fn build_rule(
+        &self,
+        cur: Option<&Rule>,
+        r: &RuleRequest,
+        from_programme: Option<&Programme>,
+    ) -> Result<NewRule> {
         let s = &self.core.settings;
-        let kind = cur.map(|c| c.kind.clone()).or_else(|| r.kind.clone()).unwrap_or_else(|| if r.keyword.is_some() && r.title.is_none() && from_programme.is_none() { "keyword".into() } else { "series".into() });
+        let kind = cur
+            .map(|c| c.kind.clone())
+            .or_else(|| r.kind.clone())
+            .unwrap_or_else(|| {
+                if r.keyword.is_some() && r.title.is_none() && from_programme.is_none() {
+                    "keyword".into()
+                } else {
+                    "series".into()
+                }
+            });
         if kind != "series" && kind != "keyword" {
-            return Err(LiveTvError::Invalid("kind must be series or keyword".into()));
+            return Err(LiveTvError::Invalid(
+                "kind must be series or keyword".into(),
+            ));
         }
-        let trim = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-        let title = trim(&r.title).or_else(|| from_programme.map(|p| p.title.clone())).or_else(|| cur.and_then(|c| c.title.clone()));
+        let trim = |s: &Option<String>| {
+            s.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let title = trim(&r.title)
+            .or_else(|| from_programme.map(|p| p.title.clone()))
+            .or_else(|| cur.and_then(|c| c.title.clone()));
         let keyword = trim(&r.keyword).or_else(|| cur.and_then(|c| c.keyword.clone()));
         match kind.as_str() {
-            "series" if title.is_none() => return Err(LiveTvError::Invalid("a series rule needs a title (or a programmeId)".into())),
-            "keyword" if keyword.is_none() => return Err(LiveTvError::Invalid("a keyword rule needs a keyword".into())),
+            "series" if title.is_none() => {
+                return Err(LiveTvError::Invalid(
+                    "a series rule needs a title (or a programmeId)".into(),
+                ))
+            }
+            "keyword" if keyword.is_none() => {
+                return Err(LiveTvError::Invalid(
+                    "a keyword rule needs a keyword".into(),
+                ))
+            }
             _ => {}
         }
         let channel_id = match &r.channel_id {
@@ -775,8 +1129,16 @@ impl LiveTv {
             keyword: if kind == "keyword" { keyword } else { None },
             channel_id,
             new_only: r.new_only.or(cur.map(|c| c.new_only)).unwrap_or(false),
-            pad_before_secs: clamp_pad(r.pad_before_secs.or(cur.map(|c| c.pad_before_secs)).unwrap_or(s.pad_before_secs)),
-            pad_after_secs: clamp_pad(r.pad_after_secs.or(cur.map(|c| c.pad_after_secs)).unwrap_or(s.pad_after_secs)),
+            pad_before_secs: clamp_pad(
+                r.pad_before_secs
+                    .or(cur.map(|c| c.pad_before_secs))
+                    .unwrap_or(s.pad_before_secs),
+            ),
+            pad_after_secs: clamp_pad(
+                r.pad_after_secs
+                    .or(cur.map(|c| c.pad_after_secs))
+                    .unwrap_or(s.pad_after_secs),
+            ),
             keep_last: match r.keep_last {
                 Some(0) => None,
                 Some(k) => Some(k),
@@ -801,9 +1163,19 @@ impl LiveTv {
     }
 
     pub async fn update_rule(&self, id: i64, r: RuleRequest) -> Result<Rule> {
-        let cur = self.core.store.rule(id).await?.ok_or(LiveTvError::NotFound("rule"))?;
+        let cur = self
+            .core
+            .store
+            .rule(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("rule"))?;
         let new = self.build_rule(Some(&cur), &r, None)?;
-        let rule = self.core.store.update_rule(id, &new).await?.ok_or(LiveTvError::NotFound("rule"))?;
+        let rule = self
+            .core
+            .store
+            .update_rule(id, &new)
+            .await?
+            .ok_or(LiveTvError::NotFound("rule"))?;
         self.core.evaluate_rules().await?;
         self.core.assign_conflicts().await?;
         self.core.dvr_dirty.store(true, Ordering::Relaxed);

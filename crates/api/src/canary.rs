@@ -68,14 +68,41 @@ pub struct Probe {
 impl Probe {
     pub fn timed(id: &str, name: &str, ms: u64, detail: Option<String>) -> Self {
         let status = Status::of_ms(ms);
-        let error = (status == Status::Fail).then(|| format!("took {:.1} s (over {} s)", ms as f64 / 1000.0, FAIL_MS / 1000));
-        Self { id: id.into(), name: name.into(), status, ms: Some(ms), detail, error }
+        let error = (status == Status::Fail).then(|| {
+            format!(
+                "took {:.1} s (over {} s)",
+                ms as f64 / 1000.0,
+                FAIL_MS / 1000
+            )
+        });
+        Self {
+            id: id.into(),
+            name: name.into(),
+            status,
+            ms: Some(ms),
+            detail,
+            error,
+        }
     }
     pub fn failed(id: &str, name: &str, ms: Option<u64>, error: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), status: Status::Fail, ms, detail: None, error: Some(error.into()) }
+        Self {
+            id: id.into(),
+            name: name.into(),
+            status: Status::Fail,
+            ms,
+            detail: None,
+            error: Some(error.into()),
+        }
     }
     pub fn skipped(id: &str, name: &str, why: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), status: Status::Skipped, ms: None, detail: Some(why.into()), error: None }
+        Self {
+            id: id.into(),
+            name: name.into(),
+            status: Status::Skipped,
+            ms: None,
+            detail: Some(why.into()),
+            error: None,
+        }
     }
 }
 
@@ -85,26 +112,50 @@ pub fn run_ok(probes: &[Probe]) -> bool {
 }
 
 /// Stores a run and drops runs older than [`KEEP_DAYS`]. Returns the run's id.
-pub async fn record(pool: &PgPool, duration_ms: u64, ok: bool, results: &Value) -> Result<i64, ApiError> {
-    let id: i64 = sqlx::query_scalar("INSERT INTO canary_runs (duration_ms, ok, results) VALUES ($1, $2, $3) RETURNING id")
-        .bind(i32::try_from(duration_ms).unwrap_or(i32::MAX))
-        .bind(ok)
-        .bind(results)
-        .fetch_one(pool)
-        .await?;
+pub async fn record(
+    pool: &PgPool,
+    duration_ms: u64,
+    ok: bool,
+    results: &Value,
+) -> Result<i64, ApiError> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO canary_runs (duration_ms, ok, results) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(i32::try_from(duration_ms).unwrap_or(i32::MAX))
+    .bind(ok)
+    .bind(results)
+    .fetch_one(pool)
+    .await?;
     prune(pool).await?;
     Ok(id)
 }
 
 pub async fn prune(pool: &PgPool) -> Result<u64, ApiError> {
-    let r = sqlx::query("DELETE FROM canary_runs WHERE at < now() - make_interval(days => $1::int)").bind(KEEP_DAYS as i32).execute(pool).await?;
+    let r =
+        sqlx::query("DELETE FROM canary_runs WHERE at < now() - make_interval(days => $1::int)")
+            .bind(KEEP_DAYS as i32)
+            .execute(pool)
+            .await?;
     Ok(r.rows_affected())
 }
 
 /// Titles the last few runs played, so the next run rotates to others.
 pub async fn recent_titles(pool: &PgPool, runs: i64) -> Vec<i64> {
-    let rows: Vec<(Value,)> = sqlx::query_as("SELECT results FROM canary_runs ORDER BY at DESC LIMIT $1").bind(runs).fetch_all(pool).await.unwrap_or_default();
-    rows.iter().flat_map(|(r,)| r.get("titles").and_then(Value::as_array).cloned().unwrap_or_default()).filter_map(|v| v.as_i64()).collect()
+    let rows: Vec<(Value,)> =
+        sqlx::query_as("SELECT results FROM canary_runs ORDER BY at DESC LIMIT $1")
+            .bind(runs)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    rows.iter()
+        .flat_map(|(r,)| {
+            r.get("titles")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|v| v.as_i64())
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -119,16 +170,34 @@ pub struct RunRow {
 pub async fn runs_since(pool: &PgPool, since: DateTime<Utc>) -> Result<Vec<RunRow>, ApiError> {
     let rows: Vec<(i64, DateTime<Utc>, i32, bool, Value)> =
         sqlx::query_as("SELECT id, at, duration_ms, ok, results FROM canary_runs WHERE at >= $1 ORDER BY at ASC, id ASC LIMIT 4000").bind(since).fetch_all(pool).await?;
-    Ok(rows.into_iter().map(|(id, at, duration_ms, ok, results)| RunRow { id, at, duration_ms, ok, results }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(id, at, duration_ms, ok, results)| RunRow {
+            id,
+            at,
+            duration_ms,
+            ok,
+            results,
+        })
+        .collect())
 }
 
 pub async fn latest_run(pool: &PgPool) -> Result<Option<RunRow>, ApiError> {
     let r: Option<(i64, DateTime<Utc>, i32, bool, Value)> = sqlx::query_as("SELECT id, at, duration_ms, ok, results FROM canary_runs ORDER BY at DESC, id DESC LIMIT 1").fetch_optional(pool).await?;
-    Ok(r.map(|(id, at, duration_ms, ok, results)| RunRow { id, at, duration_ms, ok, results }))
+    Ok(r.map(|(id, at, duration_ms, ok, results)| RunRow {
+        id,
+        at,
+        duration_ms,
+        ok,
+        results,
+    }))
 }
 
 fn probes_of(r: &RunRow) -> Vec<Probe> {
-    r.results.get("probes").and_then(|p| serde_json::from_value(p.clone()).ok()).unwrap_or_default()
+    r.results
+        .get("probes")
+        .and_then(|p| serde_json::from_value(p.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// Nearest-rank percentile of a sorted slice.
@@ -163,7 +232,17 @@ pub fn summarize(runs: &[RunRow]) -> Value {
             let i = match accs.iter().position(|a| a.id == p.id) {
                 Some(i) => i,
                 None => {
-                    accs.push(Acc { id: p.id.clone(), name: p.name.clone(), counted: 0, ok: 0, slow: 0, ms: vec![], last_failure: None, series: vec![], last_status: p.status });
+                    accs.push(Acc {
+                        id: p.id.clone(),
+                        name: p.name.clone(),
+                        counted: 0,
+                        ok: 0,
+                        slow: 0,
+                        ms: vec![],
+                        last_failure: None,
+                        series: vec![],
+                        last_status: p.status,
+                    });
                     accs.len() - 1
                 }
             };
@@ -175,7 +254,11 @@ pub fn summarize(runs: &[RunRow]) -> Value {
             }
             a.counted += 1;
             match p.status {
-                Status::Fail => a.last_failure = Some(json!({ "at": r.at, "error": p.error.clone().unwrap_or_else(|| "failed".into()), "runId": r.id })),
+                Status::Fail => {
+                    a.last_failure = Some(
+                        json!({ "at": r.at, "error": p.error.clone().unwrap_or_else(|| "failed".into()), "runId": r.id }),
+                    )
+                }
                 Status::Slow => {
                     a.ok += 1;
                     a.slow += 1;
@@ -185,7 +268,8 @@ pub fn summarize(runs: &[RunRow]) -> Value {
             if let Some(ms) = p.ms {
                 a.ms.push(ms);
             }
-            a.series.push(json!({ "at": r.at, "ms": p.ms, "status": p.status }));
+            a.series
+                .push(json!({ "at": r.at, "ms": p.ms, "status": p.status }));
         }
     }
     let probes: Vec<Value> = accs
@@ -226,7 +310,9 @@ pub fn summarize(runs: &[RunRow]) -> Value {
 }
 
 pub fn admin_router() -> Router<ApiState> {
-    Router::new().route("/health/canary", get(canary)).route("/health/canary/run", post(run_now))
+    Router::new()
+        .route("/health/canary", get(canary))
+        .route("/health/canary/run", post(run_now))
 }
 
 #[derive(Deserialize)]
@@ -234,12 +320,22 @@ struct CanaryQuery {
     days: Option<i64>,
 }
 
-async fn canary(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<CanaryQuery>) -> Result<Json<Value>, ApiError> {
+async fn canary(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<CanaryQuery>,
+) -> Result<Json<Value>, ApiError> {
     let days = q.days.unwrap_or(7).clamp(1, KEEP_DAYS);
     let runs = runs_since(st.catalog.pool(), Utc::now() - Duration::days(days)).await?;
     let mut v = summarize(&runs);
-    let enabled = setting(&st.catalog, ENABLED).await.as_bool().unwrap_or(true);
-    let interval = setting(&st.catalog, INTERVAL_MINUTES).await.as_u64().unwrap_or(15);
+    let enabled = setting(&st.catalog, ENABLED)
+        .await
+        .as_bool()
+        .unwrap_or(true);
+    let interval = setting(&st.catalog, INTERVAL_MINUTES)
+        .await
+        .as_u64()
+        .unwrap_or(15);
     v["days"] = json!(days);
     v["enabled"] = json!(enabled);
     v["intervalMinutes"] = json!(interval);
@@ -252,12 +348,22 @@ async fn canary(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<Can
 async fn run_now(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
     match st.admin.hooks.run_canary().await {
         Ok(()) => {}
-        Err(crate::admin::CanaryError::Busy) => return Err(ApiError::conflict("a health check is already running")),
-        Err(crate::admin::CanaryError::Unavailable) => return Err(ApiError::unavailable("the health check is not available on this server")),
+        Err(crate::admin::CanaryError::Busy) => {
+            return Err(ApiError::conflict("a health check is already running"))
+        }
+        Err(crate::admin::CanaryError::Unavailable) => {
+            return Err(ApiError::unavailable(
+                "the health check is not available on this server",
+            ))
+        }
         Err(crate::admin::CanaryError::Failed(m)) => return Err(ApiError::bad_gateway(&m)),
     }
-    let latest = latest_run(st.catalog.pool()).await?.ok_or_else(|| ApiError::internal("the health check left no result"))?;
-    Ok(Json(json!({ "id": latest.id, "at": latest.at, "ok": latest.ok, "durationMs": latest.duration_ms, "probes": probes_of(&latest) })))
+    let latest = latest_run(st.catalog.pool())
+        .await?
+        .ok_or_else(|| ApiError::internal("the health check left no result"))?;
+    Ok(Json(
+        json!({ "id": latest.id, "at": latest.at, "ok": latest.ok, "durationMs": latest.duration_ms, "probes": probes_of(&latest) }),
+    ))
 }
 
 #[cfg(test)]
@@ -265,7 +371,13 @@ mod tests {
     use super::*;
 
     fn run(id: i64, mins_ago: i64, probes: Vec<Probe>) -> RunRow {
-        RunRow { id, at: Utc::now() - Duration::minutes(mins_ago), duration_ms: 1000, ok: run_ok(&probes), results: json!({ "probes": probes }) }
+        RunRow {
+            id,
+            at: Utc::now() - Duration::minutes(mins_ago),
+            duration_ms: 1000,
+            ok: run_ok(&probes),
+            results: json!({ "probes": probes }),
+        }
     }
 
     #[test]
@@ -279,9 +391,34 @@ mod tests {
     #[test]
     fn summarises_per_probe() {
         let runs = vec![
-            run(1, 45, vec![Probe::timed("movie_start", "Movie start", 1000, None), Probe::skipped("episode_start", "Episode start", "skipped: provider pushing back")]),
-            run(2, 30, vec![Probe::timed("movie_start", "Movie start", 8000, None), Probe::failed("episode_start", "Episode start", None, "no media")]),
-            run(3, 15, vec![Probe::timed("movie_start", "Movie start", 2000, None), Probe::timed("episode_start", "Episode start", 500, None)]),
+            run(
+                1,
+                45,
+                vec![
+                    Probe::timed("movie_start", "Movie start", 1000, None),
+                    Probe::skipped(
+                        "episode_start",
+                        "Episode start",
+                        "skipped: provider pushing back",
+                    ),
+                ],
+            ),
+            run(
+                2,
+                30,
+                vec![
+                    Probe::timed("movie_start", "Movie start", 8000, None),
+                    Probe::failed("episode_start", "Episode start", None, "no media"),
+                ],
+            ),
+            run(
+                3,
+                15,
+                vec![
+                    Probe::timed("movie_start", "Movie start", 2000, None),
+                    Probe::timed("episode_start", "Episode start", 500, None),
+                ],
+            ),
         ];
         let v = summarize(&runs);
         let m = &v["probes"][0];

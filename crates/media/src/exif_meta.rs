@@ -35,7 +35,15 @@ fn ascii(e: &exif::Exif, tag: Tag) -> Option<String> {
     let f = e.get_field(tag, In::PRIMARY)?;
     match &f.value {
         Value::Ascii(v) => {
-            let s = v.iter().map(|b| String::from_utf8_lossy(b).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string()).collect::<Vec<_>>().join(" ");
+            let s = v
+                .iter()
+                .map(|b| {
+                    String::from_utf8_lossy(b)
+                        .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
             Some(s).filter(|s| !s.is_empty())
         }
         _ => None,
@@ -48,19 +56,33 @@ fn uint(e: &exif::Exif, tag: Tag) -> Option<u32> {
 
 fn rational(e: &exif::Exif, tag: Tag) -> Option<f64> {
     match &e.get_field(tag, In::PRIMARY)?.value {
-        Value::Rational(v) => v.first().filter(|r| r.denom != 0).map(|r| r.num as f64 / r.denom as f64),
-        Value::SRational(v) => v.first().filter(|r| r.denom != 0).map(|r| r.num as f64 / r.denom as f64),
+        Value::Rational(v) => v
+            .first()
+            .filter(|r| r.denom != 0)
+            .map(|r| r.num as f64 / r.denom as f64),
+        Value::SRational(v) => v
+            .first()
+            .filter(|r| r.denom != 0)
+            .map(|r| r.num as f64 / r.denom as f64),
         _ => None,
     }
 }
 
 fn dms(e: &exif::Exif, tag: Tag, reference: Tag, negative: &str) -> Option<f64> {
-    let Value::Rational(v) = &e.get_field(tag, In::PRIMARY)?.value else { return None };
+    let Value::Rational(v) = &e.get_field(tag, In::PRIMARY)?.value else {
+        return None;
+    };
     if v.len() < 3 || v.iter().any(|r| r.denom == 0) {
         return None;
     }
-    let deg = v[0].num as f64 / v[0].denom as f64 + v[1].num as f64 / v[1].denom as f64 / 60.0 + v[2].num as f64 / v[2].denom as f64 / 3600.0;
-    let sign = if ascii(e, reference).is_some_and(|r| r.eq_ignore_ascii_case(negative)) { -1.0 } else { 1.0 };
+    let deg = v[0].num as f64 / v[0].denom as f64
+        + v[1].num as f64 / v[1].denom as f64 / 60.0
+        + v[2].num as f64 / v[2].denom as f64 / 3600.0;
+    let sign = if ascii(e, reference).is_some_and(|r| r.eq_ignore_ascii_case(negative)) {
+        -1.0
+    } else {
+        1.0
+    };
     Some(sign * deg).filter(|d| d.abs() <= 180.0)
 }
 
@@ -72,7 +94,10 @@ fn parse_time(s: &str, offset: Option<&str>) -> Option<DateTime<Utc>> {
     if let Some(o) = offset {
         let o = o.trim();
         if let Ok(off) = o.parse::<FixedOffset>() {
-            return off.from_local_datetime(&naive).single().map(|d| d.with_timezone(&Utc));
+            return off
+                .from_local_datetime(&naive)
+                .single()
+                .map(|d| d.with_timezone(&Utc));
         }
     }
     Some(naive.and_utc())
@@ -91,13 +116,19 @@ fn exposure_text(secs: f64) -> String {
 /// Reads EXIF and the image size. A file without EXIF (a PNG, a screenshot) still gets its size;
 /// `Err` is only for I/O failures, so a photo that exiftool would call bare is not an error.
 pub fn read_photo<R: Read + Seek>(mut reader: R) -> std::io::Result<PhotoMeta> {
-    let mut m = PhotoMeta { orientation: 1, extra: json!({}), ..Default::default() };
+    let mut m = PhotoMeta {
+        orientation: 1,
+        extra: json!({}),
+        ..Default::default()
+    };
     let exif = {
         let mut br = BufReader::with_capacity(32 << 10, &mut reader);
         Reader::new().read_from_container(&mut br).ok()
     };
     if let Some(e) = &exif {
-        let when = ascii(e, Tag::DateTimeOriginal).or_else(|| ascii(e, Tag::DateTimeDigitized)).or_else(|| ascii(e, Tag::DateTime));
+        let when = ascii(e, Tag::DateTimeOriginal)
+            .or_else(|| ascii(e, Tag::DateTimeDigitized))
+            .or_else(|| ascii(e, Tag::DateTime));
         let offset = ascii(e, Tag::OffsetTimeOriginal).or_else(|| ascii(e, Tag::OffsetTime));
         m.taken_at = when.and_then(|w| parse_time(&w, offset.as_deref()));
         m.camera_make = ascii(e, Tag::Make);
@@ -117,12 +148,15 @@ pub fn read_photo<R: Read + Seek>(mut reader: R) -> std::io::Result<PhotoMeta> {
         m.longitude = dms(e, Tag::GPSLongitude, Tag::GPSLongitudeRef, "W");
         if m.latitude.is_some() && m.longitude.is_some() {
             let below = uint(e, Tag::GPSAltitudeRef) == Some(1);
-            m.altitude = rational(e, Tag::GPSAltitude).map(|a| if below { -(a as f32) } else { a as f32 });
+            m.altitude =
+                rational(e, Tag::GPSAltitude).map(|a| if below { -(a as f32) } else { a as f32 });
         } else {
             m.latitude = None;
             m.longitude = None;
         }
-        m.orientation = uint(e, Tag::Orientation).filter(|o| (1..=8).contains(o)).unwrap_or(1) as u8;
+        m.orientation = uint(e, Tag::Orientation)
+            .filter(|o| (1..=8).contains(o))
+            .unwrap_or(1) as u8;
         m.width = uint(e, Tag::PixelXDimension).or_else(|| uint(e, Tag::ImageWidth));
         m.height = uint(e, Tag::PixelYDimension).or_else(|| uint(e, Tag::ImageLength));
         let mut extra = Map::new();

@@ -14,7 +14,10 @@ pub struct Identity {
 
 impl Identity {
     pub fn new(client_id: impl Into<String>) -> Self {
-        Self { client_id: client_id.into(), version: env!("CARGO_PKG_VERSION").to_owned() }
+        Self {
+            client_id: client_id.into(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
     }
 
     /// A fresh identifier, `tachyon-` and 16 random bytes in hex.
@@ -68,8 +71,13 @@ mod tests {
         assert_eq!(get("X-Plex-Client-Identifier"), Some("tachyon-abc"));
         assert_eq!(get("X-Plex-Device-Name"), Some("Tachyon (Sam's Plex)"));
         assert_eq!(get("X-Plex-Token"), Some("tok"));
-        assert!(h.iter().all(|(_, v)| !v.contains("Plex Web") && !v.contains("Plex for")));
+        assert!(h
+            .iter()
+            .all(|(_, v)| !v.contains("Plex Web") && !v.contains("Plex for")));
         assert!(Identity::generate_client_id().starts_with("tachyon-"));
-        assert_ne!(Identity::generate_client_id(), Identity::generate_client_id());
+        assert_ne!(
+            Identity::generate_client_id(),
+            Identity::generate_client_id()
+        );
     }
 }

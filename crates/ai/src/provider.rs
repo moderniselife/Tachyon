@@ -49,27 +49,41 @@ pub struct Built {
 impl LlmClient {
     pub fn new(http: reqwest::Client, s: &Settings) -> Result<Self> {
         if !s.llm_configured() {
-            return Err(AiError::NotConfigured("choose a provider, a model and an API key (or a base URL)".into()));
+            return Err(AiError::NotConfigured(
+                "choose a provider, a model and an API key (or a base URL)".into(),
+            ));
         }
         Self::with(http, s, &s.llm)
     }
 
     /// A client for the model generated posters use: their own if set up, else the main one.
     pub fn for_posters(http: reqwest::Client, s: &Settings) -> Result<Self> {
-        let l = s.poster_llm_effective().ok_or_else(|| AiError::NotConfigured("no language model is set up for posters".into()))?;
+        let l = s.poster_llm_effective().ok_or_else(|| {
+            AiError::NotConfigured("no language model is set up for posters".into())
+        })?;
         Self::with(http, s, l)
     }
 
     fn with(http: reqwest::Client, s: &Settings, l: &crate::config::LlmSettings) -> Result<Self> {
-        let kind = l.kind.ok_or_else(|| AiError::NotConfigured("no provider".into()))?;
-        let base = if l.base_url.is_empty() { default_base(kind).to_owned() } else { l.base_url.clone() };
+        let kind = l
+            .kind
+            .ok_or_else(|| AiError::NotConfigured("no provider".into()))?;
+        let base = if l.base_url.is_empty() {
+            default_base(kind).to_owned()
+        } else {
+            l.base_url.clone()
+        };
         Ok(Self {
             http,
             kind,
             base,
             model: l.model.clone(),
             key: l.api_key.clone(),
-            retry: Retry { timeout: Duration::from_secs(s.timeout_secs), retries: s.retries, base: Duration::from_millis(s.retry_base_ms) },
+            retry: Retry {
+                timeout: Duration::from_secs(s.timeout_secs),
+                retries: s.retries,
+                base: Duration::from_millis(s.retry_base_ms),
+            },
         })
     }
 
@@ -81,7 +95,11 @@ impl LlmClient {
     pub fn build(&self, req: &LlmRequest<'_>) -> Built {
         if self.kind.is_anthropic() {
             let b = self.base.trim_end_matches('/');
-            let url = if b.ends_with("/v1") { format!("{b}/messages") } else { format!("{b}/v1/messages") };
+            let url = if b.ends_with("/v1") {
+                format!("{b}/messages")
+            } else {
+                format!("{b}/v1/messages")
+            };
             let mut headers = vec![("anthropic-version", ANTHROPIC_VERSION.to_owned())];
             if self.key.is_set() {
                 headers.push(("x-api-key", self.key.expose().to_owned()));
@@ -103,7 +121,15 @@ impl LlmClient {
             }
             Built { url, headers, body }
         } else {
-            let url = if self.base.trim_end_matches('/').ends_with("/chat/completions") { self.base.clone() } else { join_v1(&self.base, "/chat/completions") };
+            let url = if self
+                .base
+                .trim_end_matches('/')
+                .ends_with("/chat/completions")
+            {
+                self.base.clone()
+            } else {
+                join_v1(&self.base, "/chat/completions")
+            };
             let mut headers = vec![];
             if self.key.is_set() {
                 headers.push(("authorization", format!("Bearer {}", self.key.expose())));
@@ -139,30 +165,72 @@ impl LlmClient {
             let text: String = v
                 .get("content")
                 .and_then(Value::as_array)
-                .map(|parts| parts.iter().filter(|p| p.get("type").and_then(Value::as_str).unwrap_or("text") == "text").filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(""))
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .filter(|p| {
+                            p.get("type").and_then(Value::as_str).unwrap_or("text") == "text"
+                        })
+                        .filter_map(|p| p.get("text").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("")
+                })
                 .unwrap_or_default();
             if text.is_empty() {
                 // Say why: a refusal, running out of tokens (thinking can use them all), …
-                let stop = v.get("stop_reason").and_then(Value::as_str).unwrap_or("unknown");
-                let kinds: Vec<&str> = v.get("content").and_then(Value::as_array).map(|p| p.iter().filter_map(|x| x.get("type").and_then(Value::as_str)).collect()).unwrap_or_default();
-                return Err(AiError::Invalid(format!("the answer has no text (stop reason {stop}, blocks {kinds:?})")));
+                let stop = v
+                    .get("stop_reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let kinds: Vec<&str> = v
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map(|p| {
+                        p.iter()
+                            .filter_map(|x| x.get("type").and_then(Value::as_str))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Err(AiError::Invalid(format!(
+                    "the answer has no text (stop reason {stop}, blocks {kinds:?})"
+                )));
             }
             let u = v.get("usage");
-            let n = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
-            Ok(Completion { text, input_tokens: n("input_tokens"), output_tokens: n("output_tokens") })
+            let n = |k: &str| {
+                u.and_then(|u| u.get(k))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            Ok(Completion {
+                text,
+                input_tokens: n("input_tokens"),
+                output_tokens: n("output_tokens"),
+            })
         } else {
             let msg = v.pointer("/choices/0/message/content");
             let text = match msg {
                 Some(Value::String(s)) => s.clone(),
-                Some(Value::Array(parts)) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(""),
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter_map(|p| p.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(""),
                 _ => String::new(),
             };
             if text.trim().is_empty() {
                 return Err(AiError::Invalid("the answer has no text".into()));
             }
             let u = v.get("usage");
-            let n = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
-            Ok(Completion { text, input_tokens: n("prompt_tokens"), output_tokens: n("completion_tokens") })
+            let n = |k: &str| {
+                u.and_then(|u| u.get(k))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            Ok(Completion {
+                text,
+                input_tokens: n("prompt_tokens"),
+                output_tokens: n("completion_tokens"),
+            })
         }
     }
 
@@ -170,8 +238,15 @@ impl LlmClient {
         match self.complete_once(req).await {
             // Models that think before answering can spend a small budget on thinking alone:
             // give them room once, rather than fail.
-            Err(AiError::Invalid(m)) if self.kind.is_anthropic() && m.contains("max_tokens") && m.contains("thinking") => {
-                let more = LlmRequest { max_tokens: req.max_tokens.saturating_mul(4).saturating_add(4096), ..*req };
+            Err(AiError::Invalid(m))
+                if self.kind.is_anthropic()
+                    && m.contains("max_tokens")
+                    && m.contains("thinking") =>
+            {
+                let more = LlmRequest {
+                    max_tokens: req.max_tokens.saturating_mul(4).saturating_add(4096),
+                    ..*req
+                };
                 self.complete_once(&more).await
             }
             r => r,
@@ -183,7 +258,10 @@ impl LlmClient {
         let body = built.body.to_string();
         let text = http::send(
             || {
-                let mut rb = self.http.post(&built.url).header("content-type", "application/json");
+                let mut rb = self
+                    .http
+                    .post(&built.url)
+                    .header("content-type", "application/json");
                 for (k, v) in &built.headers {
                     rb = rb.header(*k, v.as_str());
                 }
@@ -193,7 +271,8 @@ impl LlmClient {
             &self.key,
         )
         .await?;
-        let v: Value = serde_json::from_str(&text).map_err(|_| AiError::Invalid("the provider's answer is not JSON".into()))?;
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|_| AiError::Invalid("the provider's answer is not JSON".into()))?;
         self.parse(&v)
     }
 }
@@ -210,57 +289,135 @@ mod tests {
 
     fn client(kind: &str, base: &str) -> LlmClient {
         let v = apply_update(None, &json!({"llm": {"provider": kind, "baseUrl": base, "model": "m1", "apiKey": "sk-test-key"}})).unwrap();
-        LlmClient::new(reqwest::Client::new(), &Settings::build(&FileConfig::default(), Some(&v))).unwrap()
+        LlmClient::new(
+            reqwest::Client::new(),
+            &Settings::build(&FileConfig::default(), Some(&v)),
+        )
+        .unwrap()
     }
 
     #[test]
     fn anthropic_shape() {
         let c = client("anthropic", "");
-        let b = c.build(&LlmRequest { system: "sys", user: "hi", max_tokens: 100, json: true, images: &[] });
+        let b = c.build(&LlmRequest {
+            system: "sys",
+            user: "hi",
+            max_tokens: 100,
+            json: true,
+            images: &[],
+        });
         assert_eq!(b.url, "https://api.anthropic.com/v1/messages");
-        assert!(b.headers.contains(&("x-api-key", "sk-test-key".into())) && b.headers.contains(&("anthropic-version", "2023-06-01".into())));
+        assert!(
+            b.headers.contains(&("x-api-key", "sk-test-key".into()))
+                && b.headers
+                    .contains(&("anthropic-version", "2023-06-01".into()))
+        );
         assert_eq!(b.body["system"], "sys");
         assert_eq!(b.body["messages"][0]["content"], "hi");
         let pics = [vec![1u8, 2, 3]];
-        let with = c.build(&LlmRequest { system: "sys", user: "hi", max_tokens: 100, json: true, images: &pics });
-        assert_eq!(with.body["messages"][0]["content"][0]["source"]["data"], "AQID");
+        let with = c.build(&LlmRequest {
+            system: "sys",
+            user: "hi",
+            max_tokens: 100,
+            json: true,
+            images: &pics,
+        });
+        assert_eq!(
+            with.body["messages"][0]["content"][0]["source"]["data"],
+            "AQID"
+        );
         assert_eq!(with.body["messages"][0]["content"][1]["text"], "hi");
         assert_eq!(b.body["max_tokens"], 100);
         let c = client("anthropic-compatible", "https://openrouter.example/api/v1");
-        assert_eq!(c.build(&LlmRequest { system: "", user: "x", max_tokens: 1, json: false, images: &[] }).url, "https://openrouter.example/api/v1/messages");
+        assert_eq!(
+            c.build(&LlmRequest {
+                system: "",
+                user: "x",
+                max_tokens: 1,
+                json: false,
+                images: &[]
+            })
+            .url,
+            "https://openrouter.example/api/v1/messages"
+        );
     }
 
     #[test]
     fn openai_shapes() {
         let c = client("openai", "");
-        let b = c.build(&LlmRequest { system: "sys", user: "hi", max_tokens: 100, json: true, images: &[] });
+        let b = c.build(&LlmRequest {
+            system: "sys",
+            user: "hi",
+            max_tokens: 100,
+            json: true,
+            images: &[],
+        });
         assert_eq!(b.url, "https://api.openai.com/v1/chat/completions");
-        assert!(b.headers.contains(&("authorization", "Bearer sk-test-key".into())));
+        assert!(b
+            .headers
+            .contains(&("authorization", "Bearer sk-test-key".into())));
         assert_eq!(b.body["messages"][0]["role"], "system");
         assert_eq!(b.body["max_completion_tokens"], 100);
         assert_eq!(b.body["response_format"]["type"], "json_object");
         let c = client("openai-compatible", "http://localhost:1234");
-        let b = c.build(&LlmRequest { system: "s", user: "u", max_tokens: 7, json: true, images: &[] });
+        let b = c.build(&LlmRequest {
+            system: "s",
+            user: "u",
+            max_tokens: 7,
+            json: true,
+            images: &[],
+        });
         let pics = [vec![1u8, 2, 3]];
-        let with = c.build(&LlmRequest { system: "s", user: "u", max_tokens: 7, json: true, images: &pics });
-        let last = with.body["messages"].as_array().unwrap().last().unwrap().clone();
-        assert_eq!(last["content"][0]["image_url"]["url"], "data:image/jpeg;base64,AQID");
+        let with = c.build(&LlmRequest {
+            system: "s",
+            user: "u",
+            max_tokens: 7,
+            json: true,
+            images: &pics,
+        });
+        let last = with.body["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            last["content"][0]["image_url"]["url"],
+            "data:image/jpeg;base64,AQID"
+        );
         assert_eq!(last["content"][1]["text"], "u");
         assert_eq!(b.url, "http://localhost:1234/v1/chat/completions");
         assert_eq!(b.body["max_tokens"], 7);
         assert!(b.body.get("response_format").is_none());
-        assert_eq!(client("openai-compatible", "http://localhost:11434/v1/").build(&LlmRequest { system: "", user: "u", max_tokens: 1, json: false, images: &[] }).url, "http://localhost:11434/v1/chat/completions");
+        assert_eq!(
+            client("openai-compatible", "http://localhost:11434/v1/")
+                .build(&LlmRequest {
+                    system: "",
+                    user: "u",
+                    max_tokens: 1,
+                    json: false,
+                    images: &[]
+                })
+                .url,
+            "http://localhost:11434/v1/chat/completions"
+        );
     }
 
     #[test]
     fn parses_answers() {
         let a = client("anthropic", "");
         let r = a.parse(&json!({"content": [{"type": "text", "text": "hel"}, {"type": "text", "text": "lo"}], "usage": {"input_tokens": 12, "output_tokens": 3}})).unwrap();
-        assert_eq!((r.text.as_str(), r.input_tokens, r.output_tokens), ("hello", 12, 3));
+        assert_eq!(
+            (r.text.as_str(), r.input_tokens, r.output_tokens),
+            ("hello", 12, 3)
+        );
         assert!(a.parse(&json!({"content": []})).is_err());
         let o = client("openai", "");
         let r = o.parse(&json!({"choices": [{"message": {"content": "yo"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 1}})).unwrap();
-        assert_eq!((r.text.as_str(), r.input_tokens, r.output_tokens), ("yo", 5, 1));
+        assert_eq!(
+            (r.text.as_str(), r.input_tokens, r.output_tokens),
+            ("yo", 5, 1)
+        );
         assert!(o.parse(&json!({"choices": []})).is_err());
     }
 }

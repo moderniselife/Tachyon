@@ -36,9 +36,18 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// The access token of a request, wherever the client put it.
 pub fn token_of(headers: &HeaderMap, query: &Params) -> Option<String> {
     let dev = device_header(headers);
-    find_token(Some(&dev), header(headers, "x-emby-token"), header(headers, "x-mediabrowser-token"), query.pairs()).or_else(|| {
+    find_token(
+        Some(&dev),
+        header(headers, "x-emby-token"),
+        header(headers, "x-mediabrowser-token"),
+        query.pairs(),
+    )
+    .or_else(|| {
         header(headers, "authorization")
-            .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+            .and_then(|h| {
+                h.strip_prefix("Bearer ")
+                    .or_else(|| h.strip_prefix("bearer "))
+            })
             .map(str::to_owned)
     })
 }
@@ -49,14 +58,20 @@ impl FromRequestParts<JfState> for Auth {
 
     async fn from_request_parts(parts: &mut Parts, state: &JfState) -> Result<Self, JfError> {
         let query = Params::parse(parts.uri.query());
-        let token = token_of(&parts.headers, &query).ok_or_else(|| JfError::unauthorized("missing access token"))?;
+        let token = token_of(&parts.headers, &query)
+            .ok_or_else(|| JfError::unauthorized("missing access token"))?;
         let claims = state
             .tokens
             .verify_live(&token, chrono::Utc::now().timestamp())
             .await
             .filter(|c| c.user >= 0)
             .ok_or_else(|| JfError::unauthorized("invalid or expired access token"))?;
-        Ok(Auth { user: claims.user, profile: claims.profile, token, device: device_header(&parts.headers) })
+        Ok(Auth {
+            user: claims.user,
+            profile: claims.profile,
+            token,
+            device: device_header(&parts.headers),
+        })
     }
 }
 
@@ -77,19 +92,54 @@ mod tests {
     fn every_token_location() {
         let q = Params::parse(Some("api_key=fromquery"));
         let none = Params::default();
-        assert_eq!(token_of(&h(&[("authorization", r#"MediaBrowser Client="x", Token="t1""#)]), &none).as_deref(), Some("t1"));
-        assert_eq!(token_of(&h(&[("x-emby-token", "t2")]), &none).as_deref(), Some("t2"));
-        assert_eq!(token_of(&h(&[("x-mediabrowser-token", "t3")]), &none).as_deref(), Some("t3"));
+        assert_eq!(
+            token_of(
+                &h(&[("authorization", r#"MediaBrowser Client="x", Token="t1""#)]),
+                &none
+            )
+            .as_deref(),
+            Some("t1")
+        );
+        assert_eq!(
+            token_of(&h(&[("x-emby-token", "t2")]), &none).as_deref(),
+            Some("t2")
+        );
+        assert_eq!(
+            token_of(&h(&[("x-mediabrowser-token", "t3")]), &none).as_deref(),
+            Some("t3")
+        );
         assert_eq!(token_of(&h(&[]), &q).as_deref(), Some("fromquery"));
-        assert_eq!(token_of(&h(&[]), &Params::parse(Some("ApiKey=k"))).as_deref(), Some("k"));
-        assert_eq!(token_of(&h(&[("x-emby-authorization", r#"Emby Client="x", Token="t4""#)]), &none).as_deref(), Some("t4"));
-        assert_eq!(token_of(&h(&[("authorization", "Bearer t5")]), &none).as_deref(), Some("t5"));
-        assert_eq!(token_of(&h(&[("authorization", r#"MediaBrowser Client="x""#)]), &none), None);
+        assert_eq!(
+            token_of(&h(&[]), &Params::parse(Some("ApiKey=k"))).as_deref(),
+            Some("k")
+        );
+        assert_eq!(
+            token_of(
+                &h(&[("x-emby-authorization", r#"Emby Client="x", Token="t4""#)]),
+                &none
+            )
+            .as_deref(),
+            Some("t4")
+        );
+        assert_eq!(
+            token_of(&h(&[("authorization", "Bearer t5")]), &none).as_deref(),
+            Some("t5")
+        );
+        assert_eq!(
+            token_of(
+                &h(&[("authorization", r#"MediaBrowser Client="x""#)]),
+                &none
+            ),
+            None
+        );
     }
 
     #[test]
     fn device_identity() {
-        let d = device_header(&h(&[("authorization", r#"MediaBrowser Client="Swiftfin", Device="Apple%20TV", DeviceId="D1", Version="1.0""#)]));
+        let d = device_header(&h(&[(
+            "authorization",
+            r#"MediaBrowser Client="Swiftfin", Device="Apple%20TV", DeviceId="D1", Version="1.0""#,
+        )]));
         assert_eq!(d.device.as_deref(), Some("Apple TV"));
         assert_eq!(d.client.as_deref(), Some("Swiftfin"));
     }

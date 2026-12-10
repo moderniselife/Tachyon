@@ -70,13 +70,21 @@ fn codec_name(t: FileType) -> &'static str {
 }
 
 fn text(tag: &Tag, key: &ItemKey) -> Option<String> {
-    tag.get_string(key).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    tag.get_string(key)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// "-6.48 dB", "+3.2dB", "0.98" to a number.
 fn number(s: &str) -> Option<f32> {
-    let t = s.trim().trim_end_matches(|c: char| c.is_alphabetic()).trim();
-    t.trim_start_matches('+').parse::<f32>().ok().filter(|v| v.is_finite())
+    let t = s
+        .trim()
+        .trim_end_matches(|c: char| c.is_alphabetic())
+        .trim();
+    t.trim_start_matches('+')
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
 }
 
 /// A year from "2019", "2019-05-03" or "2019-05-03T10:00".
@@ -88,13 +96,21 @@ fn year_of(s: &str) -> Option<i32> {
 /// Reads tags and properties. `Err` when lofty cannot make sense of the file.
 pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
     let opts = ParseOptions::new().read_cover_art(true);
-    let probe = Probe::new(&mut reader).guess_file_type().map_err(|e| MediaError::Unreadable(e.to_string()))?;
-    let file_type = probe.file_type().ok_or_else(|| MediaError::Unsupported("not a known audio format".into()))?;
+    let probe = Probe::new(&mut reader)
+        .guess_file_type()
+        .map_err(|e| MediaError::Unreadable(e.to_string()))?;
+    let file_type = probe
+        .file_type()
+        .ok_or_else(|| MediaError::Unsupported("not a known audio format".into()))?;
     reader.seek(SeekFrom::Start(0))?;
 
-    let mut m = AudioMeta { codec: codec_name(file_type).to_string(), ..Default::default() };
+    let mut m = AudioMeta {
+        codec: codec_name(file_type).to_string(),
+        ..Default::default()
+    };
     let tag: Option<Tag> = if file_type == FileType::Mp4 {
-        let f = Mp4File::read_from(&mut reader, opts).map_err(|e| MediaError::Unreadable(e.to_string()))?;
+        let f = Mp4File::read_from(&mut reader, opts)
+            .map_err(|e| MediaError::Unreadable(e.to_string()))?;
         let p = f.properties();
         m.codec = match p.codec() {
             Mp4Codec::ALAC => "alac",
@@ -124,10 +140,22 @@ pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
     };
 
     if let Some(tag) = tag {
-        m.title = tag.title().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        m.artist = tag.artist().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        m.album = tag.album().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        m.genre = tag.genre().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        m.title = tag
+            .title()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        m.artist = tag
+            .artist()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        m.album = tag
+            .album()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        m.genre = tag
+            .genre()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         m.album_artist = text(&tag, &ItemKey::AlbumArtist);
         m.track = tag.track();
         m.track_total = tag.track_total();
@@ -156,14 +184,37 @@ pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
             .year()
             .map(|y| y as i32)
             .filter(|y| (1000..=2999).contains(y))
-            .or_else(|| text(&tag, &ItemKey::RecordingDate).as_deref().and_then(year_of))
-            .or_else(|| text(&tag, &ItemKey::ReleaseDate).as_deref().and_then(year_of))
-            .or_else(|| text(&tag, &ItemKey::OriginalReleaseDate).as_deref().and_then(year_of));
-        m.compilation = matches!(text(&tag, &ItemKey::FlagCompilation).as_deref(), Some("1") | Some("true"));
-        m.rg_track_gain = text(&tag, &ItemKey::ReplayGainTrackGain).as_deref().and_then(number);
-        m.rg_track_peak = text(&tag, &ItemKey::ReplayGainTrackPeak).as_deref().and_then(number);
-        m.rg_album_gain = text(&tag, &ItemKey::ReplayGainAlbumGain).as_deref().and_then(number);
-        m.rg_album_peak = text(&tag, &ItemKey::ReplayGainAlbumPeak).as_deref().and_then(number);
+            .or_else(|| {
+                text(&tag, &ItemKey::RecordingDate)
+                    .as_deref()
+                    .and_then(year_of)
+            })
+            .or_else(|| {
+                text(&tag, &ItemKey::ReleaseDate)
+                    .as_deref()
+                    .and_then(year_of)
+            })
+            .or_else(|| {
+                text(&tag, &ItemKey::OriginalReleaseDate)
+                    .as_deref()
+                    .and_then(year_of)
+            });
+        m.compilation = matches!(
+            text(&tag, &ItemKey::FlagCompilation).as_deref(),
+            Some("1") | Some("true")
+        );
+        m.rg_track_gain = text(&tag, &ItemKey::ReplayGainTrackGain)
+            .as_deref()
+            .and_then(number);
+        m.rg_track_peak = text(&tag, &ItemKey::ReplayGainTrackPeak)
+            .as_deref()
+            .and_then(number);
+        m.rg_album_gain = text(&tag, &ItemKey::ReplayGainAlbumGain)
+            .as_deref()
+            .and_then(number);
+        m.rg_album_peak = text(&tag, &ItemKey::ReplayGainAlbumPeak)
+            .as_deref()
+            .and_then(number);
         m.lyrics = text(&tag, &ItemKey::Lyrics);
         m.mbid_release = text(&tag, &ItemKey::MusicBrainzReleaseId);
         m.mbid_track = text(&tag, &ItemKey::MusicBrainzRecordingId);
@@ -172,10 +223,16 @@ pub fn read_audio<R: Read + Seek>(mut reader: R) -> Result<AudioMeta> {
             .iter()
             .find(|p| p.pic_type() == PictureType::CoverFront)
             .or_else(|| tag.pictures().first());
-        m.cover = pic.map(|p| Cover { bytes: p.data().to_vec(), mime: p.mime_type().map(|t| t.to_string()) });
+        m.cover = pic.map(|p| Cover {
+            bytes: p.data().to_vec(),
+            mime: p.mime_type().map(|t| t.to_string()),
+        });
         // M4A: iTunSMPB carries the encoder delay and padding
         for item in tag.items() {
-            if format!("{:?}", item.key()).to_ascii_lowercase().contains("itunsmpb") {
+            if format!("{:?}", item.key())
+                .to_ascii_lowercase()
+                .contains("itunsmpb")
+            {
                 if let Some(s) = item.value().text() {
                     if let Some((d, p)) = parse_itunsmpb(s) {
                         m.encoder_delay = Some(d);
@@ -224,7 +281,10 @@ pub fn parse_itunsmpb(s: &str) -> Option<(u32, u32)> {
 pub fn lame_gapless(head: &[u8]) -> Option<(u32, u32)> {
     let mut at = 0usize;
     if head.len() > 10 && &head[..3] == b"ID3" {
-        let size = ((head[6] as usize & 0x7f) << 21) | ((head[7] as usize & 0x7f) << 14) | ((head[8] as usize & 0x7f) << 7) | (head[9] as usize & 0x7f);
+        let size = ((head[6] as usize & 0x7f) << 21)
+            | ((head[7] as usize & 0x7f) << 14)
+            | ((head[8] as usize & 0x7f) << 7)
+            | (head[9] as usize & 0x7f);
         at = 10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 };
     }
     // find the first frame header near `at`
@@ -244,10 +304,17 @@ pub fn lame_gapless(head: &[u8]) -> Option<(u32, u32)> {
                 };
                 let crc = if head[i + 1] & 1 == 0 { 2 } else { 0 };
                 let xing = i + 4 + crc + side;
-                if head.get(xing..xing + 4).is_some_and(|t| t == b"Xing" || t == b"Info") {
+                if head
+                    .get(xing..xing + 4)
+                    .is_some_and(|t| t == b"Xing" || t == b"Info")
+                {
                     let lame = xing + 120;
                     let ext = head.get(lame..lame + 24)?;
-                    if &ext[..4] != b"LAME" && &ext[..4] != b"Lavf" && &ext[..4] != b"Lavc" && &ext[..4] != b"GOGO" {
+                    if &ext[..4] != b"LAME"
+                        && &ext[..4] != b"Lavf"
+                        && &ext[..4] != b"Lavc"
+                        && &ext[..4] != b"GOGO"
+                    {
                         return None;
                     }
                     let delay = ((ext[21] as u32) << 4) | ((ext[22] as u32) >> 4);
@@ -278,7 +345,10 @@ mod tests {
 
     #[test]
     fn itunsmpb() {
-        assert_eq!(parse_itunsmpb(" 00000000 00000840 000001CA 0000000000A9E8E6 00000000"), Some((0x840, 0x1CA)));
+        assert_eq!(
+            parse_itunsmpb(" 00000000 00000840 000001CA 0000000000A9E8E6 00000000"),
+            Some((0x840, 0x1CA))
+        );
         assert_eq!(parse_itunsmpb("junk"), None);
     }
 

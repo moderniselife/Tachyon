@@ -10,7 +10,6 @@ mod admin_hooks;
 mod ai_match;
 mod ai_tasks;
 mod analysis;
-mod posters;
 mod api;
 mod canary;
 mod catalog_cli;
@@ -19,14 +18,15 @@ mod events;
 mod hdhr_http;
 mod indexer;
 mod livetv;
-mod metadata_cli;
+mod logging;
 mod media_job;
+mod metadata_cli;
 mod nats;
 mod playback;
+mod posters;
 mod prefetch;
-mod worker;
-mod logging;
 mod readahead;
+mod worker;
 
 use axum::{
     body::Body,
@@ -217,7 +217,6 @@ fn default_reconcile_hours() -> f64 {
     12.0
 }
 
-
 impl Config {
     /// The metadata settings the worker and `tachyon metadata` use.
     fn metadata(&self) -> tachyon_metadata::MetadataConfig {
@@ -233,13 +232,19 @@ impl Config {
     }
 
     fn trickplay_dir(&self) -> PathBuf {
-        self.trickplay_dir.clone().unwrap_or_else(|| self.cache_dir.join("trickplay"))
+        self.trickplay_dir
+            .clone()
+            .unwrap_or_else(|| self.cache_dir.join("trickplay"))
     }
 
     /// The recordings folder is a local source (`recordings`), added here when the config has none.
     fn with_recordings_source(mut self) -> Self {
         if let Some(dir) = &self.livetv.recordings_dir {
-            if !self.sources.iter().any(|s| s.name == livetv::RECORDINGS_SOURCE) {
+            if !self
+                .sources
+                .iter()
+                .any(|s| s.name == livetv::RECORDINGS_SOURCE)
+            {
                 self.sources.push(livetv::recordings_source(dir));
             }
         }
@@ -248,15 +253,22 @@ impl Config {
 
     fn remote(&self) -> anyhow::Result<tachyon_api::remote::RemoteConfig> {
         Ok(tachyon_api::remote::RemoteConfig {
-            public_url: self.public_url.as_deref().map(|u| u.trim().trim_end_matches('/').to_owned()).filter(|u| !u.is_empty()),
-            trusted_proxies: tachyon_api::remote::parse_proxies(self.trusted_proxies.as_deref()).map_err(|e| anyhow::anyhow!("trusted_proxies: {e}"))?,
+            public_url: self
+                .public_url
+                .as_deref()
+                .map(|u| u.trim().trim_end_matches('/').to_owned())
+                .filter(|u| !u.is_empty()),
+            trusted_proxies: tachyon_api::remote::parse_proxies(self.trusted_proxies.as_deref())
+                .map_err(|e| anyhow::anyhow!("trusted_proxies: {e}"))?,
             remote_max_bitrate_kbps: self.remote_max_bitrate_kbps,
             update_check: self.update_check,
         })
     }
 
     fn art_dir(&self) -> PathBuf {
-        self.art_dir.clone().unwrap_or_else(|| self.cache_dir.join("art"))
+        self.art_dir
+            .clone()
+            .unwrap_or_else(|| self.cache_dir.join("art"))
     }
 }
 
@@ -281,7 +293,11 @@ fn default_true() -> bool {
 }
 
 #[derive(Parser)]
-#[command(name = "tachyon", version, about = "Tachyon media server (Phase 0 prototype)")]
+#[command(
+    name = "tachyon",
+    version,
+    about = "Tachyon media server (Phase 0 prototype)"
+)]
 struct Cli {
     #[arg(long, short, env = "TACHYON_CONFIG", default_value = "tachyon.toml")]
     config: PathBuf,
@@ -425,7 +441,13 @@ struct BuildGuard {
 
 impl BuildGuard {
     fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
-        self.app.indexing.lock().unwrap().get(&self.key).map(|tx| tx.subscribe()).expect("build is registered")
+        self.app
+            .indexing
+            .lock()
+            .unwrap()
+            .get(&self.key)
+            .map(|tx| tx.subscribe())
+            .expect("build is registered")
     }
 }
 
@@ -458,7 +480,13 @@ impl RangeRead for FileReader {
             let n = pos / f.segment_bytes();
             f.ensure_window(n);
             let seg = f.segment(n);
-            let b = seg.read(pos - seg.start, want.min(f.uncached_until(pos).saturating_sub(pos).max(1))).await.map_err(|e| anyhow::anyhow!(e))?;
+            let b = seg
+                .read(
+                    pos - seg.start,
+                    want.min(f.uncached_until(pos).saturating_sub(pos).max(1)),
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
             anyhow::ensure!(!b.is_empty(), "source ended early");
             pos += b.len() as u64;
             out.extend_from_slice(&b);
@@ -487,21 +515,31 @@ struct IndexReport {
 
 impl App {
     fn source(&self, name: &str) -> Result<Arc<Source>, AppError> {
-        self.source_opt(name).ok_or_else(|| AppError(StatusCode::NOT_FOUND, format!("no source named {name}")))
+        self.source_opt(name)
+            .ok_or_else(|| AppError(StatusCode::NOT_FOUND, format!("no source named {name}")))
     }
 
     /// A configured source, or a friend's Plex server's (those are added and removed while running).
     fn source_opt(&self, name: &str) -> Option<Arc<Source>> {
-        self.sources.get(name).cloned().or_else(|| self.friends.get().and_then(|f| f.source(name)))
+        self.sources
+            .get(name)
+            .cloned()
+            .or_else(|| self.friends.get().and_then(|f| f.source(name)))
     }
 
     /// How much media to cache after a file's header.
     fn chunk_plan(&self, src: &Source, explicit: Option<u64>) -> tachyon_container::StartChunk {
         use tachyon_container::StartChunk;
         if let Some(b) = explicit {
-            return if b > 0 { StartChunk::Bytes(b) } else { StartChunk::None };
+            return if b > 0 {
+                StartChunk::Bytes(b)
+            } else {
+                StartChunk::None
+            };
         }
-        let secs = src.start_chunk_seconds().unwrap_or(self.start_chunk_seconds);
+        let secs = src
+            .start_chunk_seconds()
+            .unwrap_or(self.start_chunk_seconds);
         if secs > 0.0 {
             StartChunk::Seconds(secs)
         } else if self.start_chunk > 0 {
@@ -513,10 +551,19 @@ impl App {
 
     /// The size the catalog has for a file (None: not catalogued, or a local file).
     async fn known_size(&self, source: &str, path: &str) -> Option<u64> {
-        if self.sources.get(source).is_some_and(|s| s.kind() == tachyon_source::SourceKind::Local) {
+        if self
+            .sources
+            .get(source)
+            .is_some_and(|s| s.kind() == tachyon_source::SourceKind::Local)
+        {
             return None;
         }
-        if let Some(s) = self.size_hints.lock().unwrap().get(&(source.to_string(), path.trim_start_matches('/').to_string())) {
+        if let Some(s) = self
+            .size_hints
+            .lock()
+            .unwrap()
+            .get(&(source.to_string(), path.trim_start_matches('/').to_string()))
+        {
             return Some(*s);
         }
         let cat = self.catalog.get()?;
@@ -533,7 +580,11 @@ impl App {
     /// The start chunk for a file someone is about to play: at least what ffprobe reads past
     /// the header (5 MB), so the probe and the first segment are served without a new request.
     fn warm_chunk(&self, source: &str) -> u64 {
-        let plan = self.sources.get(source).map(|s| self.chunk_plan(s, None)).unwrap_or(tachyon_container::StartChunk::None);
+        let plan = self
+            .sources
+            .get(source)
+            .map(|s| self.chunk_plan(s, None))
+            .unwrap_or(tachyon_container::StartChunk::None);
         plan.bytes(1 << 40, None).max(8 << 20)
     }
 
@@ -542,7 +593,10 @@ impl App {
         if h.len() > 50_000 {
             h.clear();
         }
-        h.insert((source.to_string(), path.trim_start_matches('/').to_string()), size);
+        h.insert(
+            (source.to_string(), path.trim_start_matches('/').to_string()),
+            size,
+        );
     }
 
     /// Builds a file's open index (and start chunk) and stores it.
@@ -550,7 +604,12 @@ impl App {
     ///
     /// When the file's size is known the head and the tail are fetched together (two requests
     /// at once), which is all the container walkers need for nearly every file.
-    async fn build_index(self: &Arc<Self>, source: &str, path: &str, start_chunk: Option<u64>) -> anyhow::Result<IndexReport> {
+    async fn build_index(
+        self: &Arc<Self>,
+        source: &str,
+        path: &str,
+        start_chunk: Option<u64>,
+    ) -> anyhow::Result<IndexReport> {
         let (source, path) = self.route(source, path.trim_start_matches('/'));
         let src = self.source(source).map_err(|e| anyhow::anyhow!(e.1))?;
         // Someone (a play, the indexer, a title page) is building this file's index right now:
@@ -558,7 +617,10 @@ impl App {
         let _guard = match self.begin_build(source, path) {
             Ok(g) => g,
             Err(mut rx) => {
-                let _ = tokio::time::timeout(Duration::from_secs(300), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+                let _ = tokio::time::timeout(Duration::from_secs(300), async {
+                    while !*rx.borrow() && rx.changed().await.is_ok() {}
+                })
+                .await;
                 if let Some(e) = self.cache.get(source, path.trim_start_matches('/')).await? {
                     return Ok(IndexReport {
                         source: source.into(),
@@ -566,7 +628,12 @@ impl App {
                         size: e.meta.size,
                         format: format!("{:?}", e.meta.format),
                         duration_ms: e.meta.duration_ms,
-                        tracks: e.meta.tracks.iter().map(|t| format!("{} {}", t.kind, t.codec)).collect(),
+                        tracks: e
+                            .meta
+                            .tracks
+                            .iter()
+                            .map(|t| format!("{} {}", t.kind, t.codec))
+                            .collect(),
                         index_bytes: e.bytes(),
                         start_chunk_bytes: e.meta.start_chunk,
                         reads: 0,
@@ -580,19 +647,45 @@ impl App {
         let mut prefetched = None;
         if let Some(size) = self.known_size(source, path).await {
             // header (about 1 MB) plus the start chunk, so the chunk needs no second request
-            let head_len = (prefetch::HEAD_GUESS + plan.bytes(size, None)).max(tachyon_container::HEAD_BYTES as u64);
-            prefetched = prefetch::Prefetch::fetch(src.clone(), path.trim_start_matches('/'), size, head_len).await?;
+            let head_len = (prefetch::HEAD_GUESS + plan.bytes(size, None))
+                .max(tachyon_container::HEAD_BYTES as u64);
+            prefetched = prefetch::Prefetch::fetch(
+                src.clone(),
+                path.trim_start_matches('/'),
+                size,
+                head_len,
+            )
+            .await?;
         }
         let report = match prefetched {
             Some(p) => self.finish_index(source, path, &p, plan, true).await?,
-            None => self.finish_index(source, path, &SourceFile { source: src, path: path.to_string() }, plan, true).await?,
+            None => {
+                self.finish_index(
+                    source,
+                    path,
+                    &SourceFile {
+                        source: src,
+                        path: path.to_string(),
+                    },
+                    plan,
+                    true,
+                )
+                .await?
+            }
         };
         Ok(report)
     }
 
     /// Builds the open index through `reader`, stores it, and (when `forget_open`) drops the
     /// open file so the next open uses the index.
-    async fn finish_index(&self, source: &str, path: &str, reader: &dyn RangeRead, plan: tachyon_container::StartChunk, forget_open: bool) -> anyhow::Result<IndexReport> {
+    async fn finish_index(
+        &self,
+        source: &str,
+        path: &str,
+        reader: &dyn RangeRead,
+        plan: tachyon_container::StartChunk,
+        forget_open: bool,
+    ) -> anyhow::Result<IndexReport> {
         let started = Instant::now();
         let idx = tachyon_container::open_index_with(reader, None, plan).await?;
         let size = idx.size;
@@ -602,7 +695,10 @@ impl App {
         self.cache.put(&entry).await?;
         if forget_open {
             // Files already open keep their old view; the next open uses the index
-            self.open.lock().unwrap().remove(&(source.to_string(), path.trim_start_matches('/').to_string()));
+            self.open
+                .lock()
+                .unwrap()
+                .remove(&(source.to_string(), path.trim_start_matches('/').to_string()));
         }
         Ok(IndexReport {
             source: source.into(),
@@ -610,7 +706,11 @@ impl App {
             size,
             format: format!("{:?}", idx.format),
             duration_ms: idx.duration_ms,
-            tracks: idx.tracks.iter().map(|t| format!("{} {}", t.kind, t.codec)).collect(),
+            tracks: idx
+                .tracks
+                .iter()
+                .map(|t| format!("{} {}", t.kind, t.codec))
+                .collect(),
             index_bytes: idx.bytes(),
             start_chunk_bytes: entry.meta.start_chunk,
             reads: idx.reads,
@@ -623,7 +723,10 @@ impl App {
     fn route<'a>(&'a self, source: &'a str, path: &'a str) -> (&'a str, &'a str) {
         for (from, folder, to) in &self.redirects {
             if from == source {
-                if let Some(rest) = path.strip_prefix(folder.as_str()).and_then(|r| r.strip_prefix('/')) {
+                if let Some(rest) = path
+                    .strip_prefix(folder.as_str())
+                    .and_then(|r| r.strip_prefix('/'))
+                {
                     return (to.as_str(), rest);
                 }
             }
@@ -635,7 +738,12 @@ impl App {
     /// The start chunk stored with a file's index: None when the file has no index yet.
     async fn indexed_start_chunk(&self, source: &str, path: &str) -> Option<u64> {
         let (source, path) = self.route(source, path.trim_start_matches('/'));
-        self.cache.get(source, path).await.ok().flatten().map(|e| e.meta.start_chunk)
+        self.cache
+            .get(source, path)
+            .await
+            .ok()
+            .flatten()
+            .map(|e| e.meta.start_chunk)
     }
 
     async fn has_index(&self, source: &str, path: &str) -> bool {
@@ -655,15 +763,28 @@ impl App {
         // A build already asking the source for this file's head and tail: let it finish, then
         // the index serves the head (a second cold open would repeat the same slow requests).
         if let Some(mut rx) = self.build_running(source, &path) {
-            let _ = tokio::time::timeout(Duration::from_secs(30), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+            let _ = tokio::time::timeout(Duration::from_secs(30), async {
+                while !*rx.borrow() && rx.changed().await.is_ok() {}
+            })
+            .await;
         }
         // With an index, the size is known and nothing touches the source yet
-        let entry = self.cache.get(source, &path).await.map_err(AppError::internal)?;
+        let entry = self
+            .cache
+            .get(source, &path)
+            .await
+            .map_err(AppError::internal)?;
         let file = match entry {
             Some(e) => {
                 let size = e.meta.size;
                 let media = e.meta.media_start + e.meta.start_chunk;
-                let file = OpenFile::new(src, path.clone(), size, Some(Arc::new(e)), self.readahead.clone());
+                let file = OpenFile::new(
+                    src,
+                    path.clone(),
+                    size,
+                    Some(Arc::new(e)),
+                    self.readahead.clone(),
+                );
                 // Start fetching the media while the player reads the header from disk
                 if media < size {
                     file.warm_from(media);
@@ -680,14 +801,23 @@ impl App {
                 let (first, tail) = match hint {
                     Some(sz) if sz > self.readahead.segment_bytes + prefetch::TAIL_BYTES => {
                         let at = sz - prefetch::TAIL_BYTES;
-                        let (f, t) = tokio::join!(src.stream(&path, 0, None), src.read(&path, at, prefetch::TAIL_BYTES as usize));
+                        let (f, t) = tokio::join!(
+                            src.stream(&path, 0, None),
+                            src.read(&path, at, prefetch::TAIL_BYTES as usize)
+                        );
                         (f.map_err(AppError::from)?, t.ok().map(|b| (at, b)))
                     }
-                    _ => (src.stream(&path, 0, None).await.map_err(AppError::from)?, None),
+                    _ => (
+                        src.stream(&path, 0, None).await.map_err(AppError::from)?,
+                        None,
+                    ),
                 };
-                let size = first
-                    .total_size()
-                    .ok_or_else(|| AppError(StatusCode::BAD_GATEWAY, format!("{source} did not say how big {path} is")))?;
+                let size = first.total_size().ok_or_else(|| {
+                    AppError(
+                        StatusCode::BAD_GATEWAY,
+                        format!("{source} did not say how big {path} is"),
+                    )
+                })?;
                 self.remember_size(source, &path, size);
                 let file = OpenFile::new(src, path.clone(), size, None, self.readahead.clone());
                 if let Some((at, b)) = tail.filter(|(at, b)| at + b.len() as u64 == size) {
@@ -721,8 +851,15 @@ impl App {
             let plan = app.chunk_plan(&file.source, None);
             let reader = FileReader(file.clone());
             let (source, path) = (file.source.name().to_string(), file.path.clone());
-            match tokio::time::timeout(Duration::from_secs(120), app.finish_index(&source, &path, &reader, plan, false)).await {
-                Ok(Ok(r)) => tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed"),
+            match tokio::time::timeout(
+                Duration::from_secs(120),
+                app.finish_index(&source, &path, &reader, plan, false),
+            )
+            .await
+            {
+                Ok(Ok(r)) => {
+                    tracing::info!(source = %r.source, path = %r.path, bytes = r.index_bytes, ms = r.ms, "indexed")
+                }
                 Ok(Err(e)) => tracing::warn!(%source, %path, "index failed: {e}"),
                 Err(_) => tracing::warn!(%source, %path, "index timed out"),
             }
@@ -732,7 +869,11 @@ impl App {
 
     /// Claims the right to build this file's index: Ok(guard) (done when dropped), or Err(rx)
     /// when a build is already running (rx turns true when it ends).
-    fn begin_build(self: &Arc<Self>, source: &str, path: &str) -> Result<BuildGuard, tokio::sync::watch::Receiver<bool>> {
+    fn begin_build(
+        self: &Arc<Self>,
+        source: &str,
+        path: &str,
+    ) -> Result<BuildGuard, tokio::sync::watch::Receiver<bool>> {
         let key = (source.to_string(), path.trim_start_matches('/').to_string());
         let mut running = self.indexing.lock().unwrap();
         if let Some(tx) = running.get(&key) {
@@ -740,40 +881,75 @@ impl App {
         }
         let (tx, _) = tokio::sync::watch::channel(false);
         running.insert(key.clone(), tx);
-        Ok(BuildGuard { app: self.clone(), key })
+        Ok(BuildGuard {
+            app: self.clone(),
+            key,
+        })
     }
 
     /// The build running for this file, if any.
-    fn build_running(&self, source: &str, path: &str) -> Option<tokio::sync::watch::Receiver<bool>> {
-        self.indexing.lock().unwrap().get(&(source.to_string(), path.trim_start_matches('/').to_string())).map(|tx| tx.subscribe())
+    fn build_running(
+        &self,
+        source: &str,
+        path: &str,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.indexing
+            .lock()
+            .unwrap()
+            .get(&(source.to_string(), path.trim_start_matches('/').to_string()))
+            .map(|tx| tx.subscribe())
     }
 
     /// The open file for a play (probe or ffmpeg), with its index built from the same reads.
     async fn prepare(self: &Arc<Self>, source: &str, path: &str) -> Result<Option<u64>, AppError> {
         let path = path.trim_start_matches('/');
-        if let Some(e) = self.cache.get(source, path).await.map_err(AppError::internal)? {
+        if let Some(e) = self
+            .cache
+            .get(source, path)
+            .await
+            .map_err(AppError::internal)?
+        {
             return Ok(e.meta.duration_ms);
         }
         // An index build for this file is already asking the source (the indexer, a title page
         // warming it): wait for its answer instead of asking again.
         if let Some(mut rx) = self.build_running(source, path) {
-            let _ = tokio::time::timeout(Duration::from_secs(120), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
-            if let Some(e) = self.cache.get(source, path).await.map_err(AppError::internal)? {
+            let _ = tokio::time::timeout(Duration::from_secs(120), async {
+                while !*rx.borrow() && rx.changed().await.is_ok() {}
+            })
+            .await;
+            if let Some(e) = self
+                .cache
+                .get(source, path)
+                .await
+                .map_err(AppError::internal)?
+            {
                 return Ok(e.meta.duration_ms);
             }
         }
         let file = self.open(source, path).await?;
         if file.index.is_none() {
             let mut rx = self.index_open(&file);
-            let _ = tokio::time::timeout(Duration::from_secs(120), async { while !*rx.borrow() && rx.changed().await.is_ok() {} }).await;
+            let _ = tokio::time::timeout(Duration::from_secs(120), async {
+                while !*rx.borrow() && rx.changed().await.is_ok() {}
+            })
+            .await;
         }
-        Ok(self.cache.get(source, path).await.ok().flatten().and_then(|e| e.meta.duration_ms))
+        Ok(self
+            .cache
+            .get(source, path)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|e| e.meta.duration_ms))
     }
 
     /// Other copies of the same title with the same size (the same release on another
     /// provider), healthiest source first.
     async fn identical_copies(&self, source: &str, path: &str) -> Vec<(String, String)> {
-        let Some(cat) = self.catalog.get() else { return vec![] };
+        let Some(cat) = self.catalog.get() else {
+            return vec![];
+        };
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT s2.name, f2.path FROM files f JOIN sources s ON s.id = f.source_id
              JOIN files f2 ON f2.title_id = f.title_id AND f2.size = f.size AND f2.id <> f.id AND f2.state = 'available'
@@ -785,8 +961,16 @@ impl App {
         .fetch_all(cat.pool())
         .await
         .unwrap_or_default();
-        let mut rows: Vec<(String, String)> = rows.into_iter().filter(|(s, _)| self.sources.contains_key(s)).collect();
-        rows.sort_by_key(|(s, _)| self.sources.get(s).map(|src| src.health().state as u8).unwrap_or(9));
+        let mut rows: Vec<(String, String)> = rows
+            .into_iter()
+            .filter(|(s, _)| self.sources.contains_key(s))
+            .collect();
+        rows.sort_by_key(|(s, _)| {
+            self.sources
+                .get(s)
+                .map(|src| src.health().state as u8)
+                .unwrap_or(9)
+        });
         rows
     }
 
@@ -794,16 +978,24 @@ impl App {
     /// next request starts from the source again (or an identical copy).
     fn note_read_error(&self, source: &str, path: &str, why: &str) {
         let path = path.trim_start_matches('/').to_string();
-        self.open.lock().unwrap().remove(&(source.to_string(), path.clone()));
+        self.open
+            .lock()
+            .unwrap()
+            .remove(&(source.to_string(), path.clone()));
         let mut e = self.read_errors.lock().unwrap();
         e.retain(|_, (at, _)| at.elapsed() < READ_ERROR_MEMORY);
-        e.insert((source.to_string(), path), (Instant::now(), why.to_string()));
+        e.insert(
+            (source.to_string(), path),
+            (Instant::now(), why.to_string()),
+        );
     }
 
     /// The last read error of this file, when it is recent.
     fn recent_read_error(&self, source: &str, path: &str) -> Option<String> {
         let e = self.read_errors.lock().unwrap();
-        e.get(&(source.to_string(), path.trim_start_matches('/').to_string())).filter(|(at, _)| at.elapsed() < READ_ERROR_MEMORY).map(|(_, why)| why.clone())
+        e.get(&(source.to_string(), path.trim_start_matches('/').to_string()))
+            .filter(|(at, _)| at.elapsed() < READ_ERROR_MEMORY)
+            .map(|(_, why)| why.clone())
     }
 
     /// Whether a source is known to be down: unknown, in state down, or its circuit is open.
@@ -827,10 +1019,19 @@ impl App {
     /// Opens another copy of the same file (same title and size on a source that is not
     /// tried yet), healthiest source first. Err(true): a copy exists but is failing (worth a
     /// retry later); Err(false): none, or only copies that are gone.
-    async fn open_other_copy(self: &Arc<Self>, source: &str, path: &str, size: Option<u64>, tried: &mut Vec<(String, String)>) -> Result<Arc<OpenFile>, bool> {
+    async fn open_other_copy(
+        self: &Arc<Self>,
+        source: &str,
+        path: &str,
+        size: Option<u64>,
+        tried: &mut Vec<(String, String)>,
+    ) -> Result<Arc<OpenFile>, bool> {
         let mut failing = false;
         for (alt_source, alt_path) in self.identical_copies(source, path).await {
-            let key = (alt_source.clone(), alt_path.trim_start_matches('/').to_string());
+            let key = (
+                alt_source.clone(),
+                alt_path.trim_start_matches('/').to_string(),
+            );
             if tried.contains(&key) {
                 continue;
             }
@@ -857,7 +1058,10 @@ impl App {
     /// Drops files nobody has read for five minutes.
     fn sweep(&self) {
         let cutoff = Duration::from_secs(300);
-        self.open.lock().unwrap().retain(|_, f| f.last_used.lock().unwrap().elapsed() < cutoff);
+        self.open
+            .lock()
+            .unwrap()
+            .retain(|_, f| f.last_used.lock().unwrap().elapsed() < cutoff);
     }
 }
 
@@ -888,8 +1092,12 @@ impl IntoResponse for AppError {
 
 /// `bytes=a-b`, `bytes=a-`, `bytes=-n` → inclusive (start, end); None = whole file.
 fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>, ()> {
-    let Some(v) = h.and_then(|v| v.to_str().ok()) else { return Ok(None) };
-    let Some(spec) = v.strip_prefix("bytes=") else { return Ok(None) };
+    let Some(v) = h.and_then(|v| v.to_str().ok()) else {
+        return Ok(None);
+    };
+    let Some(spec) = v.strip_prefix("bytes=") else {
+        return Ok(None);
+    };
     let spec = spec.split(',').next().unwrap_or("").trim();
     let (a, b) = spec.split_once('-').ok_or(())?;
     if size == 0 {
@@ -900,7 +1108,11 @@ fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>,
         (size.saturating_sub(n), size - 1)
     } else {
         let start: u64 = a.parse().map_err(|_| ())?;
-        let end = if b.is_empty() { size - 1 } else { b.parse::<u64>().map_err(|_| ())?.min(size - 1) };
+        let end = if b.is_empty() {
+            size - 1
+        } else {
+            b.parse::<u64>().map_err(|_| ())?.min(size - 1)
+        };
         (start, end)
     };
     if start > end || start >= size {
@@ -911,11 +1123,38 @@ fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>,
 
 /// Only video gets an open index built on first read.
 fn is_video_path(path: &str) -> bool {
-    path.rsplit('/').next().is_some_and(|n| n.rsplit_once('.').is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "mkv" | "mp4" | "m4v" | "avi" | "ts" | "m2ts" | "mts" | "webm" | "mov" | "wmv" | "flv" | "mpg" | "mpeg" | "ogv" | "vob" | "divx")))
+    path.rsplit('/').next().is_some_and(|n| {
+        n.rsplit_once('.').is_some_and(|(_, e)| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "mkv"
+                    | "mp4"
+                    | "m4v"
+                    | "avi"
+                    | "ts"
+                    | "m2ts"
+                    | "mts"
+                    | "webm"
+                    | "mov"
+                    | "wmv"
+                    | "flv"
+                    | "mpg"
+                    | "mpeg"
+                    | "ogv"
+                    | "vob"
+                    | "divx"
+            )
+        })
+    })
 }
 
 fn content_type(path: &str) -> &'static str {
-    match path.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref() {
+    match path
+        .rsplit('.')
+        .next()
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("mkv") => "video/x-matroska",
         Some("mp4") | Some("m4v") => "video/mp4",
         Some("webm") => "video/webm",
@@ -946,9 +1185,18 @@ const READ_ERROR_MEMORY: Duration = Duration::from_secs(60);
 
 /// 503 with `Retry-After`: this file's source is failing and no identical copy answers.
 fn unavailable(app: &App, tried: &[(String, String)], why: &str) -> Response {
-    let wait = tried.iter().map(|(s, _)| app.retry_after_secs(s)).max().unwrap_or(10);
-    let mut res = (StatusCode::SERVICE_UNAVAILABLE, format!("{why}; no other copy of this file is available. Try again in {wait} s")).into_response();
-    res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(wait));
+    let wait = tried
+        .iter()
+        .map(|(s, _)| app.retry_after_secs(s))
+        .max()
+        .unwrap_or(10);
+    let mut res = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("{why}; no other copy of this file is available. Try again in {wait} s"),
+    )
+        .into_response();
+    res.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(wait));
     res
 }
 
@@ -994,18 +1242,28 @@ async fn stream(
     let mut tried = vec![(source.clone(), path.trim_start_matches('/').to_string())];
     let opened = match tokio::time::timeout(OPEN_TIMEOUT, app.open(&source, &path)).await {
         Ok(r) => r,
-        Err(_) => Err(AppError(StatusCode::SERVICE_UNAVAILABLE, format!("{source} did not answer in {} s", OPEN_TIMEOUT.as_secs()))),
+        Err(_) => Err(AppError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{source} did not answer in {} s", OPEN_TIMEOUT.as_secs()),
+        )),
     };
     let mut file = match opened {
         Ok(f) => f,
         // The source is failing: an identical copy (same title, same size) on another source
         // has the same bytes, so the client can't tell the difference.
-        Err(e) if matches!(e.0, StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_FOUND) => match app.open_other_copy(&source, &path, None, &mut tried).await {
-            Ok(f) => f,
-            // a file gone everywhere stays a 404; a failing source or copy is a 503 to retry
-            Err(false) if e.0 == StatusCode::NOT_FOUND => return Err(e),
-            Err(_) => return Ok(unavailable(&app, &tried, &e.1)),
-        },
+        Err(e)
+            if matches!(
+                e.0,
+                StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_FOUND
+            ) =>
+        {
+            match app.open_other_copy(&source, &path, None, &mut tried).await {
+                Ok(f) => f,
+                // a file gone everywhere stays a 404; a failing source or copy is a 503 to retry
+                Err(false) if e.0 == StatusCode::NOT_FOUND => return Err(e),
+                Err(_) => return Ok(unavailable(&app, &tried, &e.1)),
+            }
+        }
         Err(e) => return Err(e),
     };
     let size = file.size;
@@ -1029,7 +1287,10 @@ async fn stream(
                 Err(e) => {
                     tracing::warn!(source = %file.source.name(), path = %file.path, pos = start, "read failed: {e}");
                     app.note_read_error(file.source.name(), &file.path, &e);
-                    match app.open_other_copy(file.source.name(), &file.path, Some(size), &mut tried).await {
+                    match app
+                        .open_other_copy(file.source.name(), &file.path, Some(size), &mut tried)
+                        .await
+                    {
                         Ok(f) => file = f,
                         Err(_) => return Ok(unavailable(&app, &tried, &e)),
                     }
@@ -1046,7 +1307,10 @@ async fn stream(
         .status(status)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, content_type(&path))
-        .header(header::CONTENT_LENGTH, if size == 0 { 0 } else { end - start + 1 });
+        .header(
+            header::CONTENT_LENGTH,
+            if size == 0 { 0 } else { end - start + 1 },
+        );
     if status == StatusCode::PARTIAL_CONTENT {
         res = res.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
@@ -1081,7 +1345,8 @@ async fn stream(
             }
         }
     };
-    res.body(Body::from_stream(body)).map_err(AppError::internal)
+    res.body(Body::from_stream(body))
+        .map_err(AppError::internal)
 }
 
 #[derive(Deserialize)]
@@ -1094,14 +1359,31 @@ async fn put_index(
     Path((source, path)): Path<(String, String)>,
     Query(q): Query<IndexQuery>,
 ) -> Result<Json<IndexReport>, AppError> {
-    app.build_index(&source, &path, q.start_chunk_mb.map(|m| m << 20)).await.map(Json).map_err(|e| AppError(StatusCode::BAD_GATEWAY, e.to_string()))
+    app.build_index(&source, &path, q.start_chunk_mb.map(|m| m << 20))
+        .await
+        .map(Json)
+        .map_err(|e| AppError(StatusCode::BAD_GATEWAY, e.to_string()))
 }
 
-async fn delete_index(State(app): State<Arc<App>>, Path((source, path)): Path<(String, String)>) -> Result<StatusCode, AppError> {
+async fn delete_index(
+    State(app): State<Arc<App>>,
+    Path((source, path)): Path<(String, String)>,
+) -> Result<StatusCode, AppError> {
     let path = path.trim_start_matches('/').to_string();
-    app.open.lock().unwrap().remove(&(source.clone(), path.clone()));
-    let removed = app.cache.remove(&source, &path).await.map_err(AppError::internal)?;
-    Ok(if removed { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+    app.open
+        .lock()
+        .unwrap()
+        .remove(&(source.clone(), path.clone()));
+    let removed = app
+        .cache
+        .remove(&source, &path)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(if removed {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    })
 }
 
 async fn stats(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
@@ -1156,7 +1438,10 @@ fn stream_router(app: Arc<App>) -> Router {
     Router::new()
         .route("/stats", get(stats))
         .route("/stream/:source/*path", get(stream))
-        .route("/index/:source/*path", axum::routing::post(put_index).delete(delete_index))
+        .route(
+            "/index/:source/*path",
+            axum::routing::post(put_index).delete(delete_index),
+        )
         .with_state(app)
 }
 
@@ -1179,7 +1464,9 @@ struct WebAdditions {
 }
 
 async fn web_additions(cfg: &Config) -> WebAdditions {
-    let Some(url) = cfg.database_url.as_deref() else { return WebAdditions::default() };
+    let Some(url) = cfg.database_url.as_deref() else {
+        return WebAdditions::default();
+    };
     let catalog = match api::connect(url).await {
         Ok(c) => c,
         Err(e) => {
@@ -1188,19 +1475,32 @@ async fn web_additions(cfg: &Config) -> WebAdditions {
         }
     };
     let mut extra = Vec::new();
-    if let Some(list) = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::EXTRA_SOURCES).await.and_then(|v| v.as_array().cloned()) {
+    if let Some(list) = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::EXTRA_SOURCES)
+        .await
+        .and_then(|v| v.as_array().cloned())
+    {
         for v in list {
             match serde_json::from_value::<SourceConfig>(v) {
-                Ok(s) if cfg.sources.iter().any(|c| c.name == s.name) => tracing::warn!(source = %s.name, "a source added in the web app has the name of one in the config file; ignored"),
+                Ok(s) if cfg.sources.iter().any(|c| c.name == s.name) => {
+                    tracing::warn!(source = %s.name, "a source added in the web app has the name of one in the config file; ignored")
+                }
                 Ok(s) => extra.push(s),
                 Err(e) => tracing::warn!("a source added in the web app is invalid: {e}"),
             }
         }
     }
-    let tmdb = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::TMDB_KEY).await.and_then(|v| v.as_str().map(str::to_owned)).filter(|k| !k.is_empty());
+    let tmdb = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::TMDB_KEY)
+        .await
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|k| !k.is_empty());
     let source_overrides = tachyon_api::ops::source_overrides(&catalog).await;
     let saved = tachyon_api::admin::saved_settings(&catalog).await;
-    WebAdditions { extra, tmdb, source_overrides, saved }
+    WebAdditions {
+        extra,
+        tmdb,
+        source_overrides,
+        saved,
+    }
 }
 
 impl Config {
@@ -1220,28 +1520,65 @@ impl Config {
         }
         set!(self.segment_mb, u("segment_mb"));
         set!(self.prefetch_segments, u("prefetch_segments"));
-        set!(self.parallel_per_stream, u("parallel_per_stream").map(|v| v as usize));
+        set!(
+            self.parallel_per_stream,
+            u("parallel_per_stream").map(|v| v as usize)
+        );
         set!(self.start_chunk_mb, u("start_chunk_mb"));
         set!(self.start_chunk_seconds, f("start_chunk_seconds"));
         set!(self.auto_index, b("auto_index"));
-        set!(self.playback.probe_per_minute, u("probe_per_minute").map(|v| v as u32));
-        set!(self.trickplay_per_hour, u("trickplay_per_hour").map(|v| v as u32));
-        set!(self.posters_per_hour, u("posters_per_hour").map(|v| v as u32));
-        set!(self.markers_per_hour, u("markers_per_hour").map(|v| v as u32));
-        set!(self.loudness_per_hour, u("loudness_per_hour").map(|v| v as u32));
+        set!(
+            self.playback.probe_per_minute,
+            u("probe_per_minute").map(|v| v as u32)
+        );
+        set!(
+            self.trickplay_per_hour,
+            u("trickplay_per_hour").map(|v| v as u32)
+        );
+        set!(
+            self.posters_per_hour,
+            u("posters_per_hour").map(|v| v as u32)
+        );
+        set!(
+            self.markers_per_hour,
+            u("markers_per_hour").map(|v| v as u32)
+        );
+        set!(
+            self.loudness_per_hour,
+            u("loudness_per_hour").map(|v| v as u32)
+        );
         set!(self.livetv.guide_refresh_hours, f("guide_refresh_hours"));
-        set!(self.livetv.dvr_pad_before_secs, u("dvr_pad_before_secs").map(|v| v as i32));
-        set!(self.livetv.dvr_pad_after_secs, u("dvr_pad_after_secs").map(|v| v as i32));
-        set!(self.livetv.channels_hdhr_enabled, b("channels_hdhr_enabled"));
+        set!(
+            self.livetv.dvr_pad_before_secs,
+            u("dvr_pad_before_secs").map(|v| v as i32)
+        );
+        set!(
+            self.livetv.dvr_pad_after_secs,
+            u("dvr_pad_after_secs").map(|v| v as i32)
+        );
+        set!(
+            self.livetv.channels_hdhr_enabled,
+            b("channels_hdhr_enabled")
+        );
         if let Some(k) = t("channels_hdhr_key") {
             self.livetv.channels_hdhr_key = Some(k).filter(|k| !k.is_empty());
         }
         if let Some(c) = t("recording_container") {
-            self.livetv.recording_container = if c == "ts" { tachyon_livetv::Container::Ts } else { tachyon_livetv::Container::Mkv };
+            self.livetv.recording_container = if c == "ts" {
+                tachyon_livetv::Container::Ts
+            } else {
+                tachyon_livetv::Container::Mkv
+            };
         }
         set!(self.media.enabled, b("media_enabled"));
-        set!(self.media.tag_workers, u("media_tag_workers").map(|v| v as usize));
-        set!(self.media.files_per_minute, u("media_files_per_minute").map(|v| v as u32));
+        set!(
+            self.media.tag_workers,
+            u("media_tag_workers").map(|v| v as usize)
+        );
+        set!(
+            self.media.files_per_minute,
+            u("media_files_per_minute").map(|v| v as u32)
+        );
         set!(self.media.read_budget_mb, u("media_read_budget_mb"));
         set!(self.media.online_lookups, b("media_online_lookups"));
         set!(self.metadata_language, t("metadata_language").map(Some));
@@ -1259,18 +1596,26 @@ impl Config {
         }
         set!(self.index_workers, u("index_workers").map(|v| v as usize));
         // Where Settings > Storage moved the data folder.
-        set!(self.cache_dir, t(tachyon_api::datamove::DATA_DIR).filter(|d| !d.is_empty()).map(PathBuf::from));
+        set!(
+            self.cache_dir,
+            t(tachyon_api::datamove::DATA_DIR)
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+        );
         set!(self.reconcile_hours, f("reconcile_hours"));
     }
 }
 
 fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<App>> {
-    let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
     let mut cfg: Config = toml::from_str::<Config>(&text)?.with_recordings_source();
     cfg.sources.extend(web.extra);
     cfg.apply_saved(&web.saved);
-    let redirects: Vec<(String, String, String)> =
-        remote_mounts(&cfg.sources, &cfg.path_map).into_iter().filter(|(_, _, to)| cfg.sources.iter().any(|s| &s.name == to)).collect();
+    let redirects: Vec<(String, String, String)> = remote_mounts(&cfg.sources, &cfg.path_map)
+        .into_iter()
+        .filter(|(_, _, to)| cfg.sources.iter().any(|s| &s.name == to))
+        .collect();
     let mut sources = HashMap::new();
     for mut s in cfg.sources {
         tachyon_api::ops::apply_source_overrides(&mut s, &web.source_overrides);
@@ -1300,7 +1645,14 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
 }
 
 /// Indexes every path in `list`, `parallel` at a time, printing progress.
-async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel: usize, force: bool, chunk: Option<u64>) -> anyhow::Result<()> {
+async fn index_all(
+    app: Arc<App>,
+    source: &str,
+    list: &std::path::Path,
+    parallel: usize,
+    force: bool,
+    chunk: Option<u64>,
+) -> anyhow::Result<()> {
     use futures::StreamExt;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     let paths: Vec<String> = std::fs::read_to_string(list)?
@@ -1309,8 +1661,14 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
         .filter(|l| !l.is_empty())
         .collect();
     let total = paths.len() as u64;
-    let (done, skipped, failed, index_bytes, chunk_bytes, build_ms) =
-        (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let (done, skipped, failed, index_bytes, chunk_bytes, build_ms) = (
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+    );
     let failures = Mutex::new(Vec::<String>::new());
     let started = Instant::now();
     let last_print = Mutex::new(Instant::now());
@@ -1320,7 +1678,11 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
             return;
         }
         *lp = Instant::now();
-        let (d, s, f) = (done.load(Relaxed), skipped.load(Relaxed), failed.load(Relaxed));
+        let (d, s, f) = (
+            done.load(Relaxed),
+            skipped.load(Relaxed),
+            failed.load(Relaxed),
+        );
         let mins = started.elapsed().as_secs_f64() / 60.0;
         let rate = d as f64 / mins.max(1.0 / 60.0);
         let left = total.saturating_sub(d + s + f) as f64;
@@ -1337,14 +1699,27 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
     futures::stream::iter(paths)
         .for_each_concurrent(parallel.max(1), |path| {
             let app = app.clone();
-            let (done, skipped, failed, index_bytes, chunk_bytes, build_ms, failures, print) =
-                (&done, &skipped, &failed, &index_bytes, &chunk_bytes, &build_ms, &failures, &print);
+            let (done, skipped, failed, index_bytes, chunk_bytes, build_ms, failures, print) = (
+                &done,
+                &skipped,
+                &failed,
+                &index_bytes,
+                &chunk_bytes,
+                &build_ms,
+                &failures,
+                &print,
+            );
             async move {
                 if !force && app.has_index(source, &path).await {
                     skipped.fetch_add(1, Relaxed);
                     return;
                 }
-                match tokio::time::timeout(Duration::from_secs(600), app.build_index(source, &path, chunk)).await {
+                match tokio::time::timeout(
+                    Duration::from_secs(600),
+                    app.build_index(source, &path, chunk),
+                )
+                .await
+                {
                     Ok(Ok(r)) => {
                         done.fetch_add(1, Relaxed);
                         index_bytes.fetch_add(r.index_bytes, Relaxed);
@@ -1357,7 +1732,10 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
                     }
                     Err(_) => {
                         failed.fetch_add(1, Relaxed);
-                        failures.lock().unwrap().push(format!("{path}\ttimed out after 10 min"));
+                        failures
+                            .lock()
+                            .unwrap()
+                            .push(format!("{path}\ttimed out after 10 min"));
                     }
                 }
                 print(false);
@@ -1375,9 +1753,15 @@ async fn index_all(app: Arc<App>, source: &str, list: &std::path::Path, parallel
 }
 
 /// Connects to the configured catalog and registers the configured sources in it.
-async fn open_catalog(path: &std::path::Path) -> anyhow::Result<(tachyon_catalog::Catalog, Config)> {
-    let cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(path)?)?.with_recordings_source();
-    let url = cfg.database_url.as_deref().ok_or_else(|| anyhow::anyhow!("set database_url in the config"))?;
+async fn open_catalog(
+    path: &std::path::Path,
+) -> anyhow::Result<(tachyon_catalog::Catalog, Config)> {
+    let cfg: Config =
+        toml::from_str::<Config>(&std::fs::read_to_string(path)?)?.with_recordings_source();
+    let url = cfg
+        .database_url
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("set database_url in the config"))?;
     let catalog = api::connect(url).await?;
     catalog_cli::register_sources(&catalog, &cfg.sources).await?;
     Ok((catalog, cfg))
@@ -1390,7 +1774,10 @@ async fn main() -> anyhow::Result<()> {
         use tracing_subscriber::util::SubscriberInitExt;
         // The last 5,000 lines are also kept in memory for the admin panel's log viewer.
         tracing_subscriber::registry()
-            .with(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+            .with(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "info".into()),
+            )
             .with(tracing_subscriber::fmt::layer())
             .with(logging::LogLayer)
             .init();
@@ -1406,20 +1793,53 @@ async fn main() -> anyhow::Result<()> {
     let app = load(&cli.config)?;
     match cli.cmd {
         Cmd::Worker(_) => unreachable!("handled above"),
-        Cmd::Index { source, path, start_chunk_mb } => {
-            let report = app.build_index(&source, &path, start_chunk_mb.map(|m| m << 20)).await?;
+        Cmd::Index {
+            source,
+            path,
+            start_chunk_mb,
+        } => {
+            let report = app
+                .build_index(&source, &path, start_chunk_mb.map(|m| m << 20))
+                .await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Cmd::IndexAll { source, list, parallel, force, start_chunk_mb } => {
-            index_all(app, &source, &list, parallel, force, start_chunk_mb.map(|m| m << 20)).await?
+        Cmd::IndexAll {
+            source,
+            list,
+            parallel,
+            force,
+            start_chunk_mb,
+        } => {
+            index_all(
+                app,
+                &source,
+                &list,
+                parallel,
+                force,
+                start_chunk_mb.map(|m| m << 20),
+            )
+            .await?
         }
-        Cmd::Library { name, kind, prefixes, sources } => {
+        Cmd::Library {
+            name,
+            kind,
+            prefixes,
+            sources,
+        } => {
             let (catalog, _) = open_catalog(&cli.config).await?;
             catalog_cli::add_library(&catalog, &name, &kind, &prefixes, &sources).await?;
         }
-        Cmd::Ingest { source, list, batch } => {
+        Cmd::Ingest {
+            source,
+            list,
+            batch,
+        } => {
             let (catalog, cfg) = open_catalog(&cli.config).await?;
-            let src = cfg.sources.iter().find(|s| s.name == source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
+            let src = cfg
+                .sources
+                .iter()
+                .find(|s| s.name == source)
+                .ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
             catalog_cli::ingest(catalog, src, list.as_deref(), batch).await?;
         }
         Cmd::Metadata { cmd } => {
@@ -1427,12 +1847,22 @@ async fn main() -> anyhow::Result<()> {
             metadata_cli::run(catalog, &cfg, cmd).await?;
         }
         Cmd::Serve => {
-            let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?.with_recordings_source();
+            let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?
+                .with_recordings_source();
             let web = web_additions(&cfg).await;
             if !web.extra.is_empty() {
-                tracing::info!("{} source(s) added in the web app: {}", web.extra.len(), web.extra.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "));
+                tracing::info!(
+                    "{} source(s) added in the web app: {}",
+                    web.extra.len(),
+                    web.extra
+                        .iter()
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
             }
-            let (extra, saved_tmdb, saved) = (web.extra.clone(), web.tmdb.clone(), web.saved.clone());
+            let (extra, saved_tmdb, saved) =
+                (web.extra.clone(), web.tmdb.clone(), web.saved.clone());
             let app = load_with(&cli.config, web)?;
             cfg.sources.extend(extra);
             // What the config file says, for the admin panel's "default" column, before the saved settings go over it.
@@ -1452,21 +1882,31 @@ async fn main() -> anyhow::Result<()> {
             let listen = cfg.listen.clone();
             // The same `/stream` handler without the token layer: the Jellyfin API authenticates
             // its own requests and calls this in process (exact Range semantics, no redirect).
-            let stream_service = Router::new().route("/stream/:source/*path", get(stream)).with_state(app.clone());
+            let stream_service = Router::new()
+                .route("/stream/:source/*path", get(stream))
+                .with_state(app.clone());
             let mut base = stream_router(app.clone());
             let mut extra = Router::new().route("/health", get(|| async { "ok" }));
             if let Some(url) = cfg.database_url.as_deref() {
                 let key = cfg.token_key.clone().ok_or_else(|| {
-                    anyhow::anyhow!("database_url needs token_key; for example token_key = \"{}\"", tachyon_api::auth::Tokens::generate_key())
+                    anyhow::anyhow!(
+                        "database_url needs token_key; for example token_key = \"{}\"",
+                        tachyon_api::auth::Tokens::generate_key()
+                    )
                 })?;
                 let catalog = api::connect(url).await?;
                 // Tokens name a sign-in session; signing out (or a password change) ends them at once.
-                let tokens = tachyon_api::auth::Tokens::new(key.into_bytes(), cfg.token_days * 86_400).with_sessions(tachyon_api::accounts::SessionStore::new(catalog.pool().clone()));
+                let tokens =
+                    tachyon_api::auth::Tokens::new(key.into_bytes(), cfg.token_days * 86_400)
+                        .with_sessions(tachyon_api::accounts::SessionStore::new(
+                            catalog.pool().clone(),
+                        ));
                 let hooks = api::Hooks::new(app.cache.clone());
                 let _ = app.hooks.set(hooks.clone());
                 let _ = app.catalog.set(catalog.clone());
                 // Friends' Plex servers: their files are read through sources the service keeps.
-                let friends = tachyon_plexfriends::PlexFriends::new(catalog.pool().clone(), None).await?;
+                let friends =
+                    tachyon_plexfriends::PlexFriends::new(catalog.pool().clone(), None).await?;
                 let _ = app.friends.set(friends.clone());
                 hooks.set_friends(friends.clone());
                 tokio::spawn(friends.run());
@@ -1474,19 +1914,48 @@ async fn main() -> anyhow::Result<()> {
                 tachyon_api::trakt::spawn_workers(catalog.pool().clone());
                 hooks.set_trickplay_dir(cfg.trickplay_dir());
                 hooks.set_downloads_dir(tachyon_api::downloads::dir_in(&cfg.cache_dir));
-                let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790);
-                let playback_service = playback::build(app.clone(), &cfg.playback, &cfg.cache_dir, port, Some(tokens.clone())).await;
+                let port = listen
+                    .rsplit(':')
+                    .next()
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(8790);
+                let playback_service = playback::build(
+                    app.clone(),
+                    &cfg.playback,
+                    &cfg.cache_dir,
+                    port,
+                    Some(tokens.clone()),
+                )
+                .await;
                 if let Some(pb) = playback_service.clone() {
                     hooks.set_playback(pb.clone());
-                    playback::spawn_probe_worker(catalog.clone(), app.clone(), pb, cfg.playback.probe_per_minute);
+                    playback::spawn_probe_worker(
+                        catalog.clone(),
+                        app.clone(),
+                        pb,
+                        cfg.playback.probe_per_minute,
+                    );
                 }
                 hooks.set_sources(app.sources.clone());
                 hooks.spawn_indexed_counter(catalog.clone());
                 // Settings saved in the admin panel win over the config file (applied at start).
-                let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers").await.and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(cfg.index_workers);
-                let reconcile_hours = tachyon_api::admin::saved_setting(&catalog, "reconcile_hours").await.and_then(|v| v.as_f64()).unwrap_or(cfg.reconcile_hours);
+                let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers")
+                    .await
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize)
+                    .unwrap_or(cfg.index_workers);
+                let reconcile_hours =
+                    tachyon_api::admin::saved_setting(&catalog, "reconcile_hours")
+                        .await
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(cfg.reconcile_hours);
                 let indexer = indexer::Indexer::new(app.clone(), catalog.clone(), index_workers);
-                indexer.set_remote_mounts(remote_mounts(&cfg.sources, &cfg.path_map).into_iter().map(|(s, p, _)| (s, p)).collect());
+                indexer.set_remote_mounts(
+                    remote_mounts(&cfg.sources, &cfg.path_map)
+                        .into_iter()
+                        .map(|(s, p, _)| (s, p))
+                        .collect(),
+                );
                 if index_workers > 0 {
                     indexer.start();
                 }
@@ -1494,7 +1963,16 @@ async fn main() -> anyhow::Result<()> {
                 catalog_cli::register_sources(&catalog, &cfg.sources).await?;
                 let ingester = Arc::new(tachyon_ingest::Ingester::new(catalog.clone()));
                 ingester.refresh_libraries().await?;
-                let livetv = livetv::start(&cfg.livetv, &catalog, ingester.clone(), playback_service, &cfg.playback.ffmpeg_path, &cfg.cache_dir, app.clone()).await?;
+                let livetv = livetv::start(
+                    &cfg.livetv,
+                    &catalog,
+                    ingester.clone(),
+                    playback_service,
+                    &cfg.playback.ffmpeg_path,
+                    &cfg.cache_dir,
+                    app.clone(),
+                )
+                .await?;
                 if let Some(key) = livetv::hdhr_key(&cfg.livetv, &catalog).await {
                     extra = extra.merge(hdhr_http::routes(livetv.clone(), key));
                 }
@@ -1513,10 +1991,23 @@ async fn main() -> anyhow::Result<()> {
                 admin.spawn_health_loop();
                 {
                     // Someone is watching: a file read for playback lately, or a live channel running.
-                    let (watch_app, live_dir) = (app.clone(), cfg.livetv.live_dir.clone().unwrap_or_else(|| cfg.cache_dir.join("live")));
+                    let (watch_app, live_dir) = (
+                        app.clone(),
+                        cfg.livetv
+                            .live_dir
+                            .clone()
+                            .unwrap_or_else(|| cfg.cache_dir.join("live")),
+                    );
                     let watched_within = move |d: Duration| {
-                        watch_app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < d)
-                            || std::fs::read_dir(&live_dir).is_ok_and(|mut r| r.any(|e| e.is_ok_and(|e| e.file_name() != "playout")))
+                        watch_app
+                            .open
+                            .lock()
+                            .unwrap()
+                            .values()
+                            .any(|f| f.last_used.lock().unwrap().elapsed() < d)
+                            || std::fs::read_dir(&live_dir).is_ok_and(|mut r| {
+                                r.any(|e| e.is_ok_and(|e| e.file_name() != "playout"))
+                            })
                     };
                     let restart = || {
                         if !admin_hooks::supervised() {
@@ -1528,12 +2019,28 @@ async fn main() -> anyhow::Result<()> {
                         });
                         Ok(())
                     };
-                    admin.set_data_move(tachyon_api::datamove::DataMove::new(cfg.cache_dir.clone(), catalog.pool().clone(), watched_within, restart));
+                    admin.set_data_move(tachyon_api::datamove::DataMove::new(
+                        cfg.cache_dir.clone(),
+                        catalog.pool().clone(),
+                        watched_within,
+                        restart,
+                    ));
                 }
-                let canary = canary::Canary::new(catalog.clone(), tokens.clone(), port, app.sources.clone(), cfg.cache_dir.clone(), admin.tasks.clone());
+                let canary = canary::Canary::new(
+                    catalog.clone(),
+                    tokens.clone(),
+                    port,
+                    app.sources.clone(),
+                    cfg.cache_dir.clone(),
+                    admin.tasks.clone(),
+                );
                 canary.spawn();
                 admin.set_canary(canary);
-                let ai = tachyon_ai::AiService::new(catalog.pool().clone(), cfg.cache_dir.join("ai"), cfg.ai.clone());
+                let ai = tachyon_ai::AiService::new(
+                    catalog.pool().clone(),
+                    cfg.cache_dir.join("ai"),
+                    cfg.ai.clone(),
+                );
                 ai.load().await;
                 ai_tasks::spawn(ai.clone(), admin.tasks.clone());
                 let admin_tasks = admin.tasks.clone();
@@ -1566,41 +2073,95 @@ async fn main() -> anyhow::Result<()> {
                         loop {
                             match tachyon_ingest::loose_extras::hide_loose_extras(&pool).await {
                                 Ok(0) => {}
-                                Ok(n) => tracing::info!(files = n, "hid bonus files loose in film folders"),
+                                Ok(n) => tracing::info!(
+                                    files = n,
+                                    "hid bonus files loose in film folders"
+                                ),
                                 Err(e) => tracing::warn!("loose extras: {e}"),
                             }
                             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
                         }
                     });
                 }
-                let evs = events::Events { ingester, indexer: indexer.clone(), key: cfg.ingest_key.clone(), map: Arc::new(cfg.path_map.clone()) };
+                let evs = events::Events {
+                    ingester,
+                    indexer: indexer.clone(),
+                    key: cfg.ingest_key.clone(),
+                    map: Arc::new(cfg.path_map.clone()),
+                };
                 if let Some(n) = cfg.nats.clone() {
                     nats::spawn(n, evs.clone());
                 }
                 extra = extra.merge(events::routes(evs));
                 let ix = indexer.clone();
-                extra = extra.route("/indexer", get(move || { let ix = ix.clone(); async move { Json(ix.stats()) } }));
-                base = base.layer(axum::middleware::from_fn_with_state(tokens.clone(), api::stream_auth));
+                extra = extra.route(
+                    "/indexer",
+                    get(move || {
+                        let ix = ix.clone();
+                        async move { Json(ix.stats()) }
+                    }),
+                );
+                base = base.layer(axum::middleware::from_fn_with_state(
+                    tokens.clone(),
+                    api::stream_auth,
+                ));
                 let art = tachyon_metadata::ArtStore::new(cfg.art_dir())?;
-                posters::spawn(app.clone(), catalog.clone(), art.clone(), port, posters::Settings { ffmpeg: cfg.playback.ffmpeg_path.clone(), per_hour: cfg.posters_per_hour }, admin.tasks.clone(), Some(ai.clone()));
+                posters::spawn(
+                    app.clone(),
+                    catalog.clone(),
+                    art.clone(),
+                    port,
+                    posters::Settings {
+                        ffmpeg: cfg.playback.ffmpeg_path.clone(),
+                        per_hour: cfg.posters_per_hour,
+                    },
+                    admin.tasks.clone(),
+                    Some(ai.clone()),
+                );
                 let mut api_enricher = None;
-                if let Some(enricher) = cfg.metadata().enricher(catalog.pool().clone(), art.clone())? {
+                if let Some(enricher) = cfg
+                    .metadata()
+                    .enricher(catalog.pool().clone(), art.clone())?
+                {
                     let progress = hooks.metadata_progress();
                     api_enricher = Some(enricher.clone());
-                    tokio::spawn(tachyon_metadata::worker::run_forever(enricher, catalog.pool().clone(), progress, Default::default()));
+                    tokio::spawn(tachyon_metadata::worker::run_forever(
+                        enricher,
+                        catalog.pool().clone(),
+                        progress,
+                        Default::default(),
+                    ));
                     tracing::info!("TMDB metadata worker enabled");
                 }
                 // Kodi .nfo files next to movies and shows win over TMDB; they need no key.
-                tokio::spawn(tachyon_metadata::nfo::NfoImporter::new(catalog.pool().clone(), art.clone(), app.sources.clone()).run_forever());
-                media_job::spawn(&cfg.media, catalog.clone(), app.sources.clone(), art.clone());
+                tokio::spawn(
+                    tachyon_metadata::nfo::NfoImporter::new(
+                        catalog.pool().clone(),
+                        art.clone(),
+                        app.sources.clone(),
+                    )
+                    .run_forever(),
+                );
+                media_job::spawn(
+                    &cfg.media,
+                    catalog.clone(),
+                    app.sources.clone(),
+                    art.clone(),
+                );
                 copy::spawn(app.clone(), catalog.clone());
                 let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
-                let server_id = tachyon_jellyfin_server::ids::server_id(cfg.token_key.as_deref().unwrap_or_default().as_bytes());
+                let server_id = tachyon_jellyfin_server::ids::server_id(
+                    cfg.token_key.as_deref().unwrap_or_default().as_bytes(),
+                );
                 if cfg.jellyfin_discovery {
                     let discovery = tachyon_jellyfin_server::discovery::DiscoveryConfig {
                         id: server_id.clone(),
                         name: server_name.clone(),
-                        http_port: listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8790),
+                        http_port: listen
+                            .rsplit(':')
+                            .next()
+                            .and_then(|p| p.parse().ok())
+                            .unwrap_or(8790),
                         address_override: cfg.jellyfin_public_url.clone(),
                     };
                     tokio::spawn(async move {
@@ -1609,32 +2170,67 @@ async fn main() -> anyhow::Result<()> {
                         }
                     });
                 }
-                tachyon_api::requests::spawn_worker(catalog.pool().clone(), api_enricher.clone().map(std::sync::Arc::new));
+                tachyon_api::requests::spawn_worker(
+                    catalog.pool().clone(),
+                    api_enricher.clone().map(std::sync::Arc::new),
+                );
                 tachyon_api::languages::spawn_worker(catalog.pool().clone());
                 tachyon_api::langhide::spawn_worker(catalog.pool().clone());
                 if let Some(e) = api_enricher.clone() {
                     ai_match::spawn(ai.clone(), e, catalog.pool().clone(), admin_tasks.clone());
                 }
-                extra = extra.merge(api::routes(catalog, tokens, hooks, cfg.web_dir.clone(), admin, art, stream_service, server_name, server_id, Some(livetv), ai, remote, api_enricher));
-                tracing::info!("client API and Jellyfin-compatible API enabled{}", if cfg.web_dir.is_some() { " with the web app" } else { "" });
+                extra = extra.merge(api::routes(
+                    catalog,
+                    tokens,
+                    hooks,
+                    cfg.web_dir.clone(),
+                    admin,
+                    art,
+                    stream_service,
+                    server_name,
+                    server_id,
+                    Some(livetv),
+                    ai,
+                    remote,
+                    api_enricher,
+                ));
+                tracing::info!(
+                    "client API and Jellyfin-compatible API enabled{}",
+                    if cfg.web_dir.is_some() {
+                        " with the web app"
+                    } else {
+                        ""
+                    }
+                );
             }
-            let router = base.merge(extra).layer(axum::middleware::from_fn(api::media_cors)).layer(axum::middleware::from_fn(api::security_headers));
+            let router = base
+                .merge(extra)
+                .layer(axum::middleware::from_fn(api::media_cors))
+                .layer(axum::middleware::from_fn(api::security_headers));
             let listener = tokio::net::TcpListener::bind(&listen).await?;
             tracing::info!("tachyon listening on {listen}");
             // Jellyfin matches paths case-insensitively: lower-case those requests before routing.
             let service = tachyon_jellyfin_server::case_insensitive(router);
-            axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<std::net::SocketAddr>(service)).await?;
+            axum::serve(
+                listener,
+                axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<
+                    std::net::SocketAddr,
+                >(service),
+            )
+            .await?;
         }
     }
     Ok(())
 }
 
 #[cfg(test)]
+mod cold_start_it;
+#[cfg(test)]
 mod failover_it;
 #[cfg(test)]
 mod playback_it;
 #[cfg(test)]
-mod cold_start_it;
+mod playthrough_it;
 
 #[cfg(test)]
 mod worker_it;
@@ -1642,12 +2238,28 @@ mod worker_it;
 /// Folders of local sources that a `path_map` sends to another source: remote storage mounted
 /// locally (SchroDrive's rclone mounts). As (local source name, path relative to its root,
 /// the source that serves it).
-fn remote_mounts(sources: &[SourceConfig], map: &[events::PathMap]) -> Vec<(String, String, String)> {
+fn remote_mounts(
+    sources: &[SourceConfig],
+    map: &[events::PathMap],
+) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
-    for s in sources.iter().filter(|s| matches!(s.kind, tachyon_source::SourceKind::Local)) {
-        let Some(root) = s.root.as_ref().map(|r| r.to_string_lossy().trim_end_matches('/').to_string()) else { continue };
+    for s in sources
+        .iter()
+        .filter(|s| matches!(s.kind, tachyon_source::SourceKind::Local))
+    {
+        let Some(root) = s
+            .root
+            .as_ref()
+            .map(|r| r.to_string_lossy().trim_end_matches('/').to_string())
+        else {
+            continue;
+        };
         for m in map.iter().filter(|m| m.source != s.name) {
-            if let Some(rel) = m.prefix.trim_end_matches('/').strip_prefix(&format!("{root}/")) {
+            if let Some(rel) = m
+                .prefix
+                .trim_end_matches('/')
+                .strip_prefix(&format!("{root}/"))
+            {
                 out.push((s.name.clone(), rel.to_string(), m.source.clone()));
             }
         }
@@ -1660,40 +2272,58 @@ fn remote_mounts(sources: &[SourceConfig], map: &[events::PathMap]) -> Vec<(Stri
 /// every 15 s; after three unanswered asks in a row it logs and exits, so Docker's restart
 /// policy brings the server back instead of it hanging until someone looks.
 fn spawn_watchdog(rt: tokio::runtime::Handle) {
-    let _ = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
-        let mut misses = 0u32;
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(15));
-            let (tx, rx) = std::sync::mpsc::channel::<()>();
-            rt.spawn(async move {
-                let _ = tx.send(());
-            });
-            if rx.recv_timeout(std::time::Duration::from_secs(15)).is_ok() {
-                misses = 0;
-                continue;
+    let _ = std::thread::Builder::new()
+        .name("watchdog".into())
+        .spawn(move || {
+            let mut misses = 0u32;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                let (tx, rx) = std::sync::mpsc::channel::<()>();
+                rt.spawn(async move {
+                    let _ = tx.send(());
+                });
+                if rx.recv_timeout(std::time::Duration::from_secs(15)).is_ok() {
+                    misses = 0;
+                    continue;
+                }
+                misses += 1;
+                eprintln!(
+                    "watchdog: the runtime did not run a task within 15 s ({misses} in a row)"
+                );
+                if misses >= 3 {
+                    eprintln!("watchdog: the server is stuck; exiting so it restarts");
+                    std::process::exit(70);
+                }
             }
-            misses += 1;
-            eprintln!("watchdog: the runtime did not run a task within 15 s ({misses} in a row)");
-            if misses >= 3 {
-                eprintln!("watchdog: the server is stuck; exiting so it restarts");
-                std::process::exit(70);
-            }
-        }
-    });
+        });
 }
-
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn remote_mounts_are_the_mapped_folders_of_local_sources() {
-        let local: SourceConfig = toml::from_str("name = \"mounts\"\nkind = \"local\"\nroot = \"/srv/drive/\"").unwrap();
-        let http: SourceConfig = toml::from_str("name = \"dav\"\nkind = \"http\"\nbase_url = \"https://x\"").unwrap();
+        let local: SourceConfig =
+            toml::from_str("name = \"mounts\"\nkind = \"local\"\nroot = \"/srv/drive/\"").unwrap();
+        let http: SourceConfig =
+            toml::from_str("name = \"dav\"\nkind = \"http\"\nbase_url = \"https://x\"").unwrap();
         let map = vec![
-            events::PathMap { prefix: "/srv/drive/webdav/1/".into(), source: "dav".into() },
-            events::PathMap { prefix: "/elsewhere/x".into(), source: "dav".into() },
+            events::PathMap {
+                prefix: "/srv/drive/webdav/1/".into(),
+                source: "dav".into(),
+            },
+            events::PathMap {
+                prefix: "/elsewhere/x".into(),
+                source: "dav".into(),
+            },
         ];
-        assert_eq!(remote_mounts(&[local, http], &map), vec![("mounts".to_string(), "webdav/1".to_string(), "dav".to_string())]);
+        assert_eq!(
+            remote_mounts(&[local, http], &map),
+            vec![(
+                "mounts".to_string(),
+                "webdav/1".to_string(),
+                "dav".to_string()
+            )]
+        );
     }
 
     use super::*;
@@ -1702,9 +2332,18 @@ mod tests {
     fn ranges() {
         let h = |s: &str| HeaderValue::from_str(s).unwrap();
         assert_eq!(parse_range(Some(&h("bytes=0-99")), 1000), Ok(Some((0, 99))));
-        assert_eq!(parse_range(Some(&h("bytes=900-")), 1000), Ok(Some((900, 999))));
-        assert_eq!(parse_range(Some(&h("bytes=-100")), 1000), Ok(Some((900, 999))));
-        assert_eq!(parse_range(Some(&h("bytes=990-5000")), 1000), Ok(Some((990, 999))));
+        assert_eq!(
+            parse_range(Some(&h("bytes=900-")), 1000),
+            Ok(Some((900, 999)))
+        );
+        assert_eq!(
+            parse_range(Some(&h("bytes=-100")), 1000),
+            Ok(Some((900, 999)))
+        );
+        assert_eq!(
+            parse_range(Some(&h("bytes=990-5000")), 1000),
+            Ok(Some((990, 999)))
+        );
         assert_eq!(parse_range(Some(&h("bytes=1000-")), 1000), Err(()));
         assert_eq!(parse_range(None, 1000), Ok(None));
     }

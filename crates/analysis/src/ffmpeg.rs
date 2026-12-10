@@ -23,17 +23,27 @@ fn command(ffmpeg: &str, args: &[String], niced: bool) -> Command {
         Command::new(ffmpeg)
     };
     c.args(["-hide_banner", "-nostdin"]).args(args);
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     c
 }
 
 /// Run ffmpeg with `args` (after `-hide_banner -nostdin`), collecting stdout (capped at
 /// `max_stdout` bytes: the rest is discarded) and stderr. Killed after `timeout`.
-pub async fn run(ffmpeg: &str, args: &[String], timeout: Duration, max_stdout: usize) -> Result<Output> {
+pub async fn run(
+    ffmpeg: &str,
+    args: &[String],
+    timeout: Duration,
+    max_stdout: usize,
+) -> Result<Output> {
     let mut child = match command(ffmpeg, args, true).spawn() {
         Ok(c) => c,
         // no `nice` here: run it directly
-        Err(_) => command(ffmpeg, args, false).spawn().with_context(|| format!("cannot run {ffmpeg}"))?,
+        Err(_) => command(ffmpeg, args, false)
+            .spawn()
+            .with_context(|| format!("cannot run {ffmpeg}"))?,
     };
     let mut out = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
     let mut err = child.stderr.take().ok_or_else(|| anyhow!("no stderr"))?;
@@ -66,7 +76,15 @@ pub async fn run(ffmpeg: &str, args: &[String], timeout: Duration, max_stdout: u
         Ok(Ok((stdout, stderr, status))) => {
             let stderr = String::from_utf8_lossy(&stderr).into_owned();
             if !status.success() {
-                let tail: String = stderr.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+                let tail: String = stderr
+                    .lines()
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
                 return Err(anyhow!("ffmpeg exited with {status}: {tail}"));
             }
             Ok(Output { stdout, stderr })
@@ -78,13 +96,29 @@ pub async fn run(ffmpeg: &str, args: &[String], timeout: Duration, max_stdout: u
 
 /// Whether this ffmpeg can write the chromaprint format.
 pub async fn has_chromaprint(ffmpeg: &str) -> bool {
-    match run(ffmpeg, &["-muxers".into()], Duration::from_secs(15), 1 << 20).await {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).lines().any(|l| l.split_whitespace().nth(1) == Some("chromaprint")),
+    match run(
+        ffmpeg,
+        &["-muxers".into()],
+        Duration::from_secs(15),
+        1 << 20,
+    )
+    .await
+    {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .any(|l| l.split_whitespace().nth(1) == Some("chromaprint")),
         Err(_) => false,
     }
 }
 
 /// Whether `ffmpeg` runs at all.
 pub async fn available(ffmpeg: &str) -> bool {
-    run(ffmpeg, &["-version".into()], Duration::from_secs(10), 1 << 16).await.is_ok()
+    run(
+        ffmpeg,
+        &["-version".into()],
+        Duration::from_secs(10),
+        1 << 16,
+    )
+    .await
+    .is_ok()
 }

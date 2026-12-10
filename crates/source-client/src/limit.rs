@@ -54,7 +54,12 @@ struct Bucket {
 impl Bucket {
     fn new(per_sec: f64) -> Self {
         let capacity = (per_sec * BURST_SECS).max(1.0);
-        Self { tokens: capacity, capacity, per_sec, at: Instant::now() }
+        Self {
+            tokens: capacity,
+            capacity,
+            per_sec,
+            at: Instant::now(),
+        }
     }
 
     fn refill(&mut self, now: Instant) {
@@ -100,7 +105,11 @@ pub struct Limiter {
 impl Limiter {
     pub fn new(requests_per_minute: u32) -> Self {
         let per_sec = f64::from(requests_per_minute.max(1)) / 60.0;
-        Self { unlimited: AtomicBool::new(false), all: Mutex::new(Bucket::new(per_sec)), background: Mutex::new(Bucket::new(per_sec * BACKGROUND_SHARE)) }
+        Self {
+            unlimited: AtomicBool::new(false),
+            all: Mutex::new(Bucket::new(per_sec)),
+            background: Mutex::new(Bucket::new(per_sec * BACKGROUND_SHARE)),
+        }
     }
 
     /// A limiter that lets everything through until `set_rate` gives it a rate.
@@ -125,7 +134,10 @@ impl Limiter {
         let per_sec = f64::from(rpm.max(1)) / 60.0;
         let now = Instant::now();
         self.all.lock().unwrap().set_rate(per_sec, now);
-        self.background.lock().unwrap().set_rate(per_sec * BACKGROUND_SHARE, now);
+        self.background
+            .lock()
+            .unwrap()
+            .set_rate(per_sec * BACKGROUND_SHARE, now);
         self.unlimited.store(false, Ordering::Relaxed);
     }
 
@@ -137,7 +149,11 @@ impl Limiter {
             if self.unlimited.load(Ordering::Relaxed) {
                 return;
             }
-            let wait = if idle { self.try_take_idle(Instant::now()) } else { self.try_take(bg, Instant::now()) };
+            let wait = if idle {
+                self.try_take_idle(Instant::now())
+            } else {
+                self.try_take(bg, Instant::now())
+            };
             if wait.is_zero() {
                 return;
             }
@@ -243,7 +259,10 @@ mod tests {
     fn the_rate_can_change_while_running() {
         let l = Limiter::new(60);
         let t0 = Instant::now();
-        assert_eq!((0..30).filter(|_| l.try_take(false, t0).is_zero()).count(), 10);
+        assert_eq!(
+            (0..30).filter(|_| l.try_take(false, t0).is_zero()).count(),
+            10
+        );
         // Slower: the bucket shrinks, and a second now buys half a request.
         l.set_rate(Some(30));
         assert!(!l.try_take(false, Instant::now()).is_zero());
@@ -251,7 +270,13 @@ mod tests {
         l.set_rate(None);
         assert!((0..100).all(|_| l.try_take(true, t0).is_zero()));
         l.set_rate(Some(6));
-        assert!((0..10).filter(|_| l.try_take(false, Instant::now()).is_zero()).count() <= 2, "capacity is one request at 6 a minute");
+        assert!(
+            (0..10)
+                .filter(|_| l.try_take(false, Instant::now()).is_zero())
+                .count()
+                <= 2,
+            "capacity is one request at 6 a minute"
+        );
         assert!(Limiter::with_rate(None).try_take(false, t0).is_zero());
     }
 

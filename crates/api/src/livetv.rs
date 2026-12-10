@@ -32,7 +32,10 @@ impl From<LiveTvError> for ApiError {
 }
 
 fn tv(state: &ApiState) -> Result<Arc<LiveTv>, ApiError> {
-    state.livetv.clone().ok_or_else(|| ApiError::not_found("live TV is not set up on this server"))
+    state
+        .livetv
+        .clone()
+        .ok_or_else(|| ApiError::not_found("live TV is not set up on this server"))
 }
 
 fn id(s: &str, what: &'static str) -> Result<i64, ApiError> {
@@ -47,7 +50,10 @@ pub fn router() -> Router<ApiState> {
         .route("/channels/:id/logo", get(channel_logo))
         .route("/networks", get(networks))
         .route("/networks/:id", get(network))
-        .route("/channels/:id/favourite", axum::routing::put(favourite_on).delete(favourite_off))
+        .route(
+            "/channels/:id/favourite",
+            axum::routing::put(favourite_on).delete(favourite_off),
+        )
         .route("/channels/:id/play", post(play))
         .route("/sessions/:id/stop", post(stop_session))
         .route("/hls/:session/:file", get(hls_file))
@@ -57,25 +63,40 @@ pub fn router() -> Router<ApiState> {
         .route("/recordings", get(recordings).post(schedule))
         .route("/recordings/:id", get(recording).delete(delete_recording))
         .route("/rules", get(rules).post(create_rule))
-        .route("/rules/:id", axum::routing::patch(update_rule).delete(delete_rule))
+        .route(
+            "/rules/:id",
+            axum::routing::patch(update_rule).delete(delete_rule),
+        )
 }
 
 pub fn admin_router() -> Router<ApiState> {
     Router::new()
         .route("/livetv/tuners", get(admin_tuners).post(admin_create_tuner))
-        .route("/livetv/tuners/:id", axum::routing::patch(admin_update_tuner).delete(admin_delete_tuner))
+        .route(
+            "/livetv/tuners/:id",
+            axum::routing::patch(admin_update_tuner).delete(admin_delete_tuner),
+        )
         .route("/livetv/tuners/discover", post(admin_discover))
         .route("/livetv/tuners/directory", post(admin_directory_list))
         .route("/livetv/tuners/directory/add", post(admin_directory_add))
         .route("/livetv/tuners/:id/recheck", post(admin_recheck))
         .route("/livetv/tuners/:id/refresh", post(admin_refresh_one))
-        .route("/livetv/tuners/:id/scan", get(admin_scan_status).post(admin_scan_start))
+        .route(
+            "/livetv/tuners/:id/scan",
+            get(admin_scan_status).post(admin_scan_start),
+        )
         .route("/livetv/tuners/:id/signal", get(admin_signal))
         .route("/livetv/refresh", post(admin_refresh_all))
         .route("/livetv/channels", get(admin_channels))
-        .route("/livetv/channels/:id", axum::routing::patch(admin_update_channel))
+        .route(
+            "/livetv/channels/:id",
+            axum::routing::patch(admin_update_channel),
+        )
         .route("/livetv/networks", get(admin_networks))
-        .route("/livetv/networks/:id", axum::routing::patch(admin_update_network))
+        .route(
+            "/livetv/networks/:id",
+            axum::routing::patch(admin_update_network),
+        )
         .route("/livetv/sessions", get(admin_live_runs))
 }
 
@@ -83,14 +104,18 @@ pub fn admin_router() -> Router<ApiState> {
 
 async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<Value>, ApiError> {
     let Some(tv) = state.livetv.clone() else {
-        return Ok(Json(json!({ "enabled": false, "canPlay": false, "canRecord": false, "tuners": [] })));
+        return Ok(Json(
+            json!({ "enabled": false, "canPlay": false, "canRecord": false, "tuners": [] }),
+        ));
     };
     let tuners = tv.tuner_status().await?;
     let list: Vec<Value> = tuners
         .iter()
         .map(|t| json!({ "id": t.tuner.id.to_string(), "name": t.tuner.name, "tunerCount": t.tuner.tuner_count, "inUse": t.in_use, "recordings": t.recordings, "enabled": t.tuner.enabled, "channels": t.tuner.channel_count }))
         .collect();
-    Ok(Json(json!({ "enabled": !tuners.is_empty(), "canPlay": tv.can_play(), "canRecord": tv.recordings_enabled(), "tuners": list })))
+    Ok(Json(
+        json!({ "enabled": !tuners.is_empty(), "canPlay": tv.can_play(), "canRecord": tv.recordings_enabled(), "tuners": list }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -100,7 +125,11 @@ struct ChannelsQuery {
     favourites: Option<bool>,
 }
 
-async fn channels(State(state): State<ApiState>, a: Authed, Query(q): Query<ChannelsQuery>) -> Result<Json<Value>, ApiError> {
+async fn channels(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(q): Query<ChannelsQuery>,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let mut chans = tv.channels(a.profile.0, false).await?;
     for c in chans.iter_mut() {
@@ -109,27 +138,43 @@ async fn channels(State(state): State<ApiState>, a: Authed, Query(q): Query<Chan
     if q.favourites == Some(true) {
         chans.retain(|c| c.favourite);
     }
-    let mut items: Vec<Value> = chans.iter().map(|c| serde_json::to_value(c).unwrap_or(Value::Null)).collect();
+    let mut items: Vec<Value> = chans
+        .iter()
+        .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
+        .collect();
     if q.now_next == Some(true) {
-        let nn: std::collections::HashMap<i64, _> = tv.now_next(&[]).await?.into_iter().map(|n| (n.channel_id, n)).collect();
+        let nn: std::collections::HashMap<i64, _> = tv
+            .now_next(&[])
+            .await?
+            .into_iter()
+            .map(|n| (n.channel_id, n))
+            .collect();
         for (item, c) in items.iter_mut().zip(&chans) {
             let n = nn.get(&c.id);
-            item["now"] = serde_json::to_value(n.and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
-            item["next"] = serde_json::to_value(n.and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
+            item["now"] =
+                serde_json::to_value(n.and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
+            item["next"] =
+                serde_json::to_value(n.and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
         }
     }
     Ok(Json(json!({ "items": items })))
 }
 
-async fn channel(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn channel(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(cid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let cid = id(&cid, "channel")?;
     let mut c = tv.channel(a.profile.0, cid).await?;
     c.logo = advertised_logo(c.logo.take());
     let nn = tv.now_next(&[cid]).await?.into_iter().next();
     let mut v = serde_json::to_value(&c).unwrap_or(Value::Null);
-    v["now"] = serde_json::to_value(nn.as_ref().and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
-    v["next"] = serde_json::to_value(nn.as_ref().and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
+    v["now"] =
+        serde_json::to_value(nn.as_ref().and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
+    v["next"] =
+        serde_json::to_value(nn.as_ref().and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
     Ok(Json(v))
 }
 
@@ -141,13 +186,20 @@ fn colour_networks_from_logos(tv: Arc<LiveTv>, pending: Vec<(String, String)>) {
     static BUSY: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
     let busy = BUSY.get_or_init(Default::default);
     for (key, url) in pending {
-        if !busy.lock().map(|mut b| b.insert(key.clone())).unwrap_or(false) {
+        if !busy
+            .lock()
+            .map(|mut b| b.insert(key.clone()))
+            .unwrap_or(false)
+        {
             continue;
         }
         let tv = tv.clone();
         tokio::spawn(async move {
             if let Some((_, bytes)) = cached_logo(url.clone()).await {
-                let colour = tokio::task::spawn_blocking(move || dominant_colour(&bytes)).await.ok().flatten();
+                let colour = tokio::task::spawn_blocking(move || dominant_colour(&bytes))
+                    .await
+                    .ok()
+                    .flatten();
                 if let Some(c) = colour {
                     let _ = tv.set_network_logo_colour(&key, &url, &c).await;
                 }
@@ -165,7 +217,10 @@ fn colour_networks_from_logos(tv: Arc<LiveTv>, pending: Vec<(String, String)>) {
 /// visible pixels, averaged and lifted so it reads on a dark background. None for greyscale or
 /// transparent images and for formats that cannot be decoded.
 pub fn dominant_colour(bytes: &[u8]) -> Option<String> {
-    let img = image::load_from_memory(bytes).ok()?.thumbnail(64, 64).to_rgba8();
+    let img = image::load_from_memory(bytes)
+        .ok()?
+        .thumbnail(64, 64)
+        .to_rgba8();
     const BINS: usize = 24;
     let mut w = [0f64; BINS];
     let mut sum = [[0f64; 3]; BINS];
@@ -182,7 +237,13 @@ pub fn dominant_colour(bytes: &[u8]) -> Option<String> {
         if s < 0.35 || v < 0.3 {
             continue;
         }
-        let h = if max == rf { ((gf - bf) / d).rem_euclid(6.0) } else if max == gf { (bf - rf) / d + 2.0 } else { (rf - gf) / d + 4.0 };
+        let h = if max == rf {
+            ((gf - bf) / d).rem_euclid(6.0)
+        } else if max == gf {
+            (bf - rf) / d + 2.0
+        } else {
+            (rf - gf) / d + 4.0
+        };
         let bin = ((h / 6.0 * BINS as f64) as usize).min(BINS - 1);
         let weight = s * v;
         w[bin] += weight;
@@ -200,7 +261,12 @@ pub fn dominant_colour(bytes: &[u8]) -> Option<String> {
     if top < 0.72 {
         c = c.map(|x| x * 0.72 / top);
     }
-    Some(format!("#{:02x}{:02x}{:02x}", (c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8))
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        (c[0] * 255.0).round() as u8,
+        (c[1] * 255.0).round() as u8,
+        (c[2] * 255.0).round() as u8
+    ))
 }
 
 /// `GET /livetv/networks`: the networks with channel and on-now counts, logo, colour and a few
@@ -214,7 +280,10 @@ async fn networks(State(state): State<ApiState>, a: Authed) -> Result<Json<Value
             n.logo_channel_id = None;
         }
     }
-    let pending: Vec<(String, String)> = items.iter().filter_map(|n| n.colour_pending.clone().map(|u| (n.id.clone(), u))).collect();
+    let pending: Vec<(String, String)> = items
+        .iter()
+        .filter_map(|n| n.colour_pending.clone().map(|u| (n.id.clone(), u)))
+        .collect();
     if !pending.is_empty() {
         colour_networks_from_logos(tv, pending);
     }
@@ -222,7 +291,11 @@ async fn networks(State(state): State<ApiState>, a: Authed) -> Result<Json<Value
 }
 
 /// `GET /livetv/networks/:id`: one network with its channels, each with what is on now and next.
-async fn network(State(state): State<ApiState>, a: Authed, Path(nid): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn network(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(nid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let mut d = tv.network(a.profile.0, &nid).await?;
     d.network.logo = advertised_logo(d.network.logo.take());
@@ -240,12 +313,28 @@ async fn network(State(state): State<ApiState>, a: Authed, Path(nid): Path<Strin
 
 /// Channel logos, fetched by the server and kept for a day (a failure for ten minutes), so clients
 /// outside the house, or on a page served over HTTPS, never load a tuner's LAN address directly.
-async fn channel_logo(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Response, ApiError> {
+async fn channel_logo(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(cid): Path<String>,
+) -> Result<Response, ApiError> {
     let tv = tv(&state)?;
     let c = tv.channel(a.profile.0, id(&cid, "channel")?).await?;
-    let url = c.logo.filter(|u| u.starts_with("http://") || u.starts_with("https://")).ok_or_else(|| ApiError::not_found("this channel has no logo"))?;
-    let (ct, b) = cached_logo(url).await.ok_or_else(|| ApiError::not_found("the tuner didn't answer for this logo"))?;
-    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "private, max-age=86400".to_owned())], b).into_response())
+    let url = c
+        .logo
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .ok_or_else(|| ApiError::not_found("this channel has no logo"))?;
+    let (ct, b) = cached_logo(url)
+        .await
+        .ok_or_else(|| ApiError::not_found("the tuner didn't answer for this logo"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "private, max-age=86400".to_owned()),
+        ],
+        b,
+    )
+        .into_response())
 }
 
 type LogoEntry = (std::time::Instant, Option<(String, bytes::Bytes)>);
@@ -264,7 +353,14 @@ fn advertised_logo(logo: Option<String>) -> Option<String> {
     if !(logo.starts_with("http://") || logo.starts_with("https://")) {
         return Some(logo);
     }
-    let known = logo_cache().try_lock().ok().and_then(|m| m.get(&logo).filter(|(at, v)| at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 })).map(|(_, v)| v.is_some()));
+    let known = logo_cache().try_lock().ok().and_then(|m| {
+        m.get(&logo)
+            .filter(|(at, v)| {
+                at.elapsed()
+                    < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 })
+            })
+            .map(|(_, v)| v.is_some())
+    });
     match known {
         Some(ok) => ok.then_some(logo),
         None => {
@@ -282,11 +378,28 @@ async fn cached_logo(url: String) -> Option<(String, bytes::Bytes)> {
     let cache = logo_cache();
     let hit = cache.lock().await.get(&url).cloned();
     match hit {
-        Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 }) => v,
+        Some((at, v))
+            if at.elapsed()
+                < std::time::Duration::from_secs(if v.is_some() { 86_400 } else { 600 }) =>
+        {
+            v
+        }
         _ => {
             let got = async {
-                let res = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?.get(&url).send().await.ok()?;
-                let ct = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+                let res = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(6))
+                    .build()
+                    .ok()?
+                    .get(&url)
+                    .send()
+                    .await
+                    .ok()?;
+                let ct = res
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
                 if !res.status().is_success() || !ct.starts_with("image/") {
                     return None;
                 }
@@ -304,26 +417,56 @@ async fn cached_logo(url: String) -> Option<(String, bytes::Bytes)> {
     }
 }
 
-async fn favourite_on(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
-    Ok(Json(tv(&state)?.set_favourite(a.profile.0, id(&cid, "channel")?, true).await?))
+async fn favourite_on(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(cid): Path<String>,
+) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
+    Ok(Json(
+        tv(&state)?
+            .set_favourite(a.profile.0, id(&cid, "channel")?, true)
+            .await?,
+    ))
 }
 
-async fn favourite_off(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
-    Ok(Json(tv(&state)?.set_favourite(a.profile.0, id(&cid, "channel")?, false).await?))
+async fn favourite_off(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(cid): Path<String>,
+) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
+    Ok(Json(
+        tv(&state)?
+            .set_favourite(a.profile.0, id(&cid, "channel")?, false)
+            .await?,
+    ))
 }
 
 // ---- playing ----------------------------------------------------------------------------
 
 /// Starts (or joins) the live stream of a channel. The body is an optional `PlayRequest`; only
 /// its `profile` matters.
-async fn play(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>, body: bytes::Bytes) -> Result<Json<Value>, ApiError> {
+async fn play(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(cid): Path<String>,
+    body: bytes::Bytes,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let req: Option<PlayRequest> = if body.iter().all(u8::is_ascii_whitespace) {
         None
     } else {
-        Some(serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?)
+        Some(
+            serde_json::from_slice(&body)
+                .map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?,
+        )
     };
-    let p = tv.play(a.profile.0, id(&cid, "channel")?, req.as_ref().and_then(|r| r.profile.as_ref())).await?;
+    let p = tv
+        .play(
+            a.profile.0,
+            id(&cid, "channel")?,
+            req.as_ref().and_then(|r| r.profile.as_ref()),
+        )
+        .await?;
     let url = format!("/api/v1/livetv/hls/{}/index.m3u8", p.session.id);
     Ok(Json(json!({
         "id": p.session.id,
@@ -341,21 +484,38 @@ async fn play(State(state): State<ApiState>, a: Authed, Path(cid): Path<String>,
     })))
 }
 
-async fn stop_session(State(state): State<ApiState>, _a: Authed, Path(session): Path<String>) -> Result<StatusCode, ApiError> {
+async fn stop_session(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(session): Path<String>,
+) -> Result<StatusCode, ApiError> {
     tv(&state)?.stop_session(&session).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Playlist, init segment and segments of a live session. The session id (96 random bits) is the
 /// credential, as for `/hls/{session}/...`.
-async fn hls_file(State(state): State<ApiState>, Path((session, file)): Path<(String, String)>) -> Result<Response, ApiError> {
+async fn hls_file(
+    State(state): State<ApiState>,
+    Path((session, file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
     let tv = tv(&state)?;
     match tv.hls_file(&session, &file).await {
         Ok((bytes, ct)) => {
-            let cache = if file.ends_with(".m3u8") { "no-store" } else { "private, max-age=60" };
-            Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, cache)], bytes).into_response())
+            let cache = if file.ends_with(".m3u8") {
+                "no-store"
+            } else {
+                "private, max-age=60"
+            };
+            Ok((
+                [(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, cache)],
+                bytes,
+            )
+                .into_response())
         }
-        Err(tachyon_playback::FetchError::NotFound) => Err(ApiError::not_found("no such session or file")),
+        Err(tachyon_playback::FetchError::NotFound) => {
+            Err(ApiError::not_found("no such session or file"))
+        }
         Err(e) => Err(ApiError::bad_gateway(&e.to_string())),
     }
 }
@@ -370,13 +530,20 @@ struct GuideQuery {
     channel_ids: Option<String>,
 }
 
-async fn guide(State(state): State<ApiState>, _a: Authed, Query(q): Query<GuideQuery>) -> Result<Json<tachyon_livetv::Guide>, ApiError> {
+async fn guide(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Query(q): Query<GuideQuery>,
+) -> Result<Json<tachyon_livetv::Guide>, ApiError> {
     let tv = tv(&state)?;
     let start = q.start.unwrap_or_else(|| Utc::now() - Duration::hours(1));
     let end = q.end.unwrap_or(start + Duration::hours(6));
     let ids: Vec<i64> = match q.channel_ids.as_deref() {
         None | Some("") => vec![],
-        Some(s) => s.split(',').map(|p| id(p, "channel")).collect::<Result<_, _>>()?,
+        Some(s) => s
+            .split(',')
+            .map(|p| id(p, "channel"))
+            .collect::<Result<_, _>>()?,
     };
     Ok(Json(tv.guide(start, end, &ids).await?))
 }
@@ -387,15 +554,26 @@ struct NowQuery {
     channel_ids: Option<String>,
 }
 
-async fn now_next(State(state): State<ApiState>, _a: Authed, Query(q): Query<NowQuery>) -> Result<Json<Value>, ApiError> {
+async fn now_next(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Query(q): Query<NowQuery>,
+) -> Result<Json<Value>, ApiError> {
     let ids: Vec<i64> = match q.channel_ids.as_deref() {
         None | Some("") => vec![],
-        Some(s) => s.split(',').map(|p| id(p, "channel")).collect::<Result<_, _>>()?,
+        Some(s) => s
+            .split(',')
+            .map(|p| id(p, "channel"))
+            .collect::<Result<_, _>>()?,
     };
     Ok(Json(json!({ "items": tv(&state)?.now_next(&ids).await? })))
 }
 
-async fn programme(State(state): State<ApiState>, _a: Authed, Path(pid): Path<String>) -> Result<Json<tachyon_livetv::Programme>, ApiError> {
+async fn programme(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(pid): Path<String>,
+) -> Result<Json<tachyon_livetv::Programme>, ApiError> {
     Ok(Json(tv(&state)?.programme(id(&pid, "programme")?).await?))
 }
 
@@ -406,22 +584,48 @@ struct RecordingsQuery {
     state: Option<String>,
 }
 
-async fn recordings(State(state): State<ApiState>, _a: Authed, Query(q): Query<RecordingsQuery>) -> Result<Json<Value>, ApiError> {
-    let states: Vec<String> = q.state.as_deref().unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
-    Ok(Json(json!({ "items": tv(&state)?.recordings(&states).await? })))
+async fn recordings(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Query(q): Query<RecordingsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let states: Vec<String> = q
+        .state
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    Ok(Json(
+        json!({ "items": tv(&state)?.recordings(&states).await? }),
+    ))
 }
 
-async fn recording(State(state): State<ApiState>, _a: Authed, Path(rid): Path<String>) -> Result<Json<tachyon_livetv::Recording>, ApiError> {
+async fn recording(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(rid): Path<String>,
+) -> Result<Json<tachyon_livetv::Recording>, ApiError> {
     Ok(Json(tv(&state)?.recording(id(&rid, "recording")?).await?))
 }
 
 /// Schedules a recording from a programme (`{programmeId}`) or by hand (`{channelId, start, stop, title}`).
 /// A recording that cannot get a tuner is stored with `state: "conflict"` and a `detail` saying why.
-async fn schedule(State(state): State<ApiState>, _a: Authed, Json(r): Json<ScheduleRequest>) -> Result<(StatusCode, Json<tachyon_livetv::Recording>), ApiError> {
+async fn schedule(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Json(r): Json<ScheduleRequest>,
+) -> Result<(StatusCode, Json<tachyon_livetv::Recording>), ApiError> {
     Ok((StatusCode::CREATED, Json(tv(&state)?.schedule(r).await?)))
 }
 
-async fn delete_recording(State(state): State<ApiState>, _a: Authed, Path(rid): Path<String>) -> Result<StatusCode, ApiError> {
+async fn delete_recording(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(rid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     tv(&state)?.delete_recording(id(&rid, "recording")?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -430,24 +634,42 @@ async fn rules(State(state): State<ApiState>, _a: Authed) -> Result<Json<Value>,
     Ok(Json(json!({ "items": tv(&state)?.rules().await? })))
 }
 
-async fn create_rule(State(state): State<ApiState>, _a: Authed, Json(r): Json<RuleRequest>) -> Result<(StatusCode, Json<tachyon_livetv::Rule>), ApiError> {
+async fn create_rule(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Json(r): Json<RuleRequest>,
+) -> Result<(StatusCode, Json<tachyon_livetv::Rule>), ApiError> {
     Ok((StatusCode::CREATED, Json(tv(&state)?.create_rule(r).await?)))
 }
 
-async fn update_rule(State(state): State<ApiState>, _a: Authed, Path(rid): Path<String>, Json(r): Json<RuleRequest>) -> Result<Json<tachyon_livetv::Rule>, ApiError> {
+async fn update_rule(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(rid): Path<String>,
+    Json(r): Json<RuleRequest>,
+) -> Result<Json<tachyon_livetv::Rule>, ApiError> {
     Ok(Json(tv(&state)?.update_rule(id(&rid, "rule")?, r).await?))
 }
 
-async fn delete_rule(State(state): State<ApiState>, _a: Authed, Path(rid): Path<String>) -> Result<StatusCode, ApiError> {
+async fn delete_rule(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(rid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     tv(&state)?.delete_rule(id(&rid, "rule")?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 // ---- admin ------------------------------------------------------------------------------
 
-async fn admin_tuners(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn admin_tuners(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
-    Ok(Json(json!({ "items": tv.tuner_status().await?, "recordingsDir": tv.recordings_enabled() })))
+    Ok(Json(
+        json!({ "items": tv.tuner_status().await?, "recordingsDir": tv.recordings_enabled() }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -463,16 +685,42 @@ struct NewTuner {
     device_transcode: Option<String>,
 }
 
-async fn admin_create_tuner(State(state): State<ApiState>, _a: AdminAuthed, Json(t): Json<NewTuner>) -> Result<(StatusCode, Json<tachyon_livetv::Tuner>), ApiError> {
-    let cfg = TunerConfig { name: t.name.trim().to_string(), kind: t.kind, url: t.url.trim().to_string(), xmltv_url: t.xmltv_url.filter(|u| !u.trim().is_empty()), tuner_count: t.tuner_count, device_transcode: t.device_transcode.map(|p| p.trim().to_ascii_lowercase()).filter(|p| !p.is_empty()) };
-    Ok((StatusCode::CREATED, Json(tv(&state)?.create_tuner(cfg).await?)))
+async fn admin_create_tuner(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(t): Json<NewTuner>,
+) -> Result<(StatusCode, Json<tachyon_livetv::Tuner>), ApiError> {
+    let cfg = TunerConfig {
+        name: t.name.trim().to_string(),
+        kind: t.kind,
+        url: t.url.trim().to_string(),
+        xmltv_url: t.xmltv_url.filter(|u| !u.trim().is_empty()),
+        tuner_count: t.tuner_count,
+        device_transcode: t
+            .device_transcode
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty()),
+    };
+    Ok((
+        StatusCode::CREATED,
+        Json(tv(&state)?.create_tuner(cfg).await?),
+    ))
 }
 
-async fn admin_update_tuner(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>, Json(p): Json<TunerPatch>) -> Result<Json<tachyon_livetv::Tuner>, ApiError> {
+async fn admin_update_tuner(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+    Json(p): Json<TunerPatch>,
+) -> Result<Json<tachyon_livetv::Tuner>, ApiError> {
     Ok(Json(tv(&state)?.update_tuner(id(&tid, "tuner")?, p).await?))
 }
 
-async fn admin_delete_tuner(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<StatusCode, ApiError> {
+async fn admin_delete_tuner(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     tv(&state)?.delete_tuner(id(&tid, "tuner")?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -484,12 +732,21 @@ struct RefreshQuery {
 
 /// Refreshes the lineup and guide now. Without `?wait=true` it runs in the background (202) and
 /// the tuner's `lastRefreshAt` / `lastError` show the outcome.
-async fn admin_refresh_one(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>, Query(q): Query<RefreshQuery>) -> Result<Response, ApiError> {
+async fn admin_refresh_one(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+    Query(q): Query<RefreshQuery>,
+) -> Result<Response, ApiError> {
     let t = tv(&state)?;
     refresh(&t, Some(id(&tid, "tuner")?), q.wait == Some(true)).await
 }
 
-async fn admin_refresh_all(State(state): State<ApiState>, _a: AdminAuthed, Query(q): Query<RefreshQuery>) -> Result<Response, ApiError> {
+async fn admin_refresh_all(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<RefreshQuery>,
+) -> Result<Response, ApiError> {
     let t = tv(&state)?;
     refresh(&t, None, q.wait == Some(true)).await
 }
@@ -500,19 +757,29 @@ async fn refresh(tv: &LiveTv, tuner: Option<i64>, wait: bool) -> Result<Response
         Ok(Json(json!({ "items": reports })).into_response())
     } else {
         if let Some(t) = tuner {
-            tv.store().tuner(t).await?.ok_or_else(|| ApiError::not_found("no such tuner"))?;
+            tv.store()
+                .tuner(t)
+                .await?
+                .ok_or_else(|| ApiError::not_found("no such tuner"))?;
         }
         tv.refresh_in_background(tuner);
         Ok((StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response())
     }
 }
 
-async fn admin_channels(State(state): State<ApiState>, a: AdminAuthed) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "items": tv(&state)?.channels(a.0.profile.0, true).await? })))
+async fn admin_channels(
+    State(state): State<ApiState>,
+    a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        json!({ "items": tv(&state)?.channels(a.0.profile.0, true).await? }),
+    ))
 }
 
 /// Distinguishes a field left out (leave alone) from one sent as null (clear it).
-fn some_or_null<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+fn some_or_null<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
 }
 
@@ -524,7 +791,12 @@ struct ChannelPatch {
     network: Option<Option<String>>,
 }
 
-async fn admin_update_channel(State(state): State<ApiState>, a: AdminAuthed, Path(cid): Path<String>, Json(p): Json<ChannelPatch>) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
+async fn admin_update_channel(
+    State(state): State<ApiState>,
+    a: AdminAuthed,
+    Path(cid): Path<String>,
+    Json(p): Json<ChannelPatch>,
+) -> Result<Json<tachyon_livetv::Channel>, ApiError> {
     let tv = tv(&state)?;
     let cid = id(&cid, "channel")?;
     if let Some(on) = p.enabled {
@@ -537,8 +809,13 @@ async fn admin_update_channel(State(state): State<ApiState>, a: AdminAuthed, Pat
     Ok(Json(tv.channel(a.0.profile.0, cid).await?))
 }
 
-async fn admin_networks(State(state): State<ApiState>, a: AdminAuthed) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "items": tv(&state)?.networks(a.0.profile.0).await? })))
+async fn admin_networks(
+    State(state): State<ApiState>,
+    a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        json!({ "items": tv(&state)?.networks(a.0.profile.0).await? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -550,14 +827,26 @@ struct NetworkPatch {
 }
 
 /// Renames and recolours a network (null puts the derived name or the default colour back).
-async fn admin_update_network(State(state): State<ApiState>, a: AdminAuthed, Path(nid): Path<String>, Json(p): Json<NetworkPatch>) -> Result<Json<Value>, ApiError> {
+async fn admin_update_network(
+    State(state): State<ApiState>,
+    a: AdminAuthed,
+    Path(nid): Path<String>,
+    Json(p): Json<NetworkPatch>,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     tv.update_network(&nid, p.name, p.colour).await?;
-    let d = tv.networks(a.0.profile.0).await?.into_iter().find(|n| n.id == nid);
+    let d = tv
+        .networks(a.0.profile.0)
+        .await?
+        .into_iter()
+        .find(|n| n.id == nid);
     Ok(Json(serde_json::to_value(d).unwrap_or(Value::Null)))
 }
 
-async fn admin_live_runs(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn admin_live_runs(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({ "items": tv(&state)?.live_runs() })))
 }
 
@@ -572,9 +861,20 @@ struct DiscoverBody {
 
 /// Looks for HDHomeRun devices on the network. Nothing is added; each result says whether a
 /// tuner with its address already exists. `POST /admin/livetv/tuners/discover`
-async fn admin_discover(State(state): State<ApiState>, _a: AdminAuthed, body: bytes::Bytes) -> Result<Json<Value>, ApiError> {
-    let req: DiscoverBody = if body.iter().all(u8::is_ascii_whitespace) { DiscoverBody::default() } else { serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(&format!("bad request: {e}")))? };
-    Ok(Json(json!({ "items": tv(&state)?.discover_tuners(&req.addresses).await? })))
+async fn admin_discover(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    body: bytes::Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let req: DiscoverBody = if body.iter().all(u8::is_ascii_whitespace) {
+        DiscoverBody::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| ApiError::bad_request(&format!("bad request: {e}")))?
+    };
+    Ok(Json(
+        json!({ "items": tv(&state)?.discover_tuners(&req.addresses).await? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -584,17 +884,37 @@ struct ScanBody {
 }
 
 /// Starts a channel scan on a real HDHomeRun. `POST /admin/livetv/tuners/{id}/scan {"source": "Antenna"}`
-async fn admin_scan_start(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>, Json(b): Json<ScanBody>) -> Result<(StatusCode, Json<tachyon_livetv::hdhr::ScanStatus>), ApiError> {
-    Ok((StatusCode::ACCEPTED, Json(tv(&state)?.scan_start(id(&tid, "tuner")?, &b.source).await?)))
+async fn admin_scan_start(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+    Json(b): Json<ScanBody>,
+) -> Result<(StatusCode, Json<tachyon_livetv::hdhr::ScanStatus>), ApiError> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(
+            tv(&state)?
+                .scan_start(id(&tid, "tuner")?, &b.source)
+                .await?,
+        ),
+    ))
 }
 
 /// Progress of the scan; the lineup is refreshed once it ends.
-async fn admin_scan_status(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<Json<tachyon_livetv::hdhr::ScanStatus>, ApiError> {
+async fn admin_scan_status(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+) -> Result<Json<tachyon_livetv::hdhr::ScanStatus>, ApiError> {
     Ok(Json(tv(&state)?.scan_status(id(&tid, "tuner")?).await?))
 }
 
 /// Per-tuner channel, signal strength and quality from the device's `/status.json`.
-async fn admin_signal(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<Json<tachyon_livetv::devices::SignalReport>, ApiError> {
+async fn admin_signal(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+) -> Result<Json<tachyon_livetv::devices::SignalReport>, ApiError> {
     Ok(Json(tv(&state)?.tuner_signal(id(&tid, "tuner")?).await?))
 }
 
@@ -614,20 +934,36 @@ struct DirectoryBody {
 
 /// Lists the sub-folders of a directory index (or recognises a direct M3U link).
 /// `POST /admin/livetv/tuners/directory {"url": "http://i.mjh.nz/au/"}`
-async fn admin_directory_list(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<DirectoryBody>) -> Result<Json<tachyon_livetv::ingest::Listing>, ApiError> {
+async fn admin_directory_list(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<DirectoryBody>,
+) -> Result<Json<tachyon_livetv::ingest::Listing>, ApiError> {
     Ok(Json(tv(&state)?.list_directory(&b.url).await?))
 }
 
 /// Adds an M3U tuner per chosen folder (a `... radio` one too with `radio`), or one for a direct link.
 /// `POST /admin/livetv/tuners/directory/add {"url", "folders": [..], "radio": false}`
-async fn admin_directory_add(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<DirectoryBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let items = tv(&state)?.add_from_directory(&b.url, &b.folders, b.radio, b.name.as_deref()).await?;
+async fn admin_directory_add(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<DirectoryBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let items = tv(&state)?
+        .add_from_directory(&b.url, &b.folders, b.radio, b.name.as_deref())
+        .await?;
     Ok((StatusCode::CREATED, Json(json!({ "items": items }))))
 }
 
 /// Looks the tuner's folder up again for new playlist or guide files.
-async fn admin_recheck(State(state): State<ApiState>, _a: AdminAuthed, Path(tid): Path<String>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "changed": tv(&state)?.recheck_directory(id(&tid, "tuner")?).await? })))
+async fn admin_recheck(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(tid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        json!({ "changed": tv(&state)?.recheck_directory(id(&tid, "tuner")?).await? }),
+    ))
 }
 
 #[cfg(test)]
@@ -645,9 +981,21 @@ mod network_colour_tests {
     #[test]
     fn picks_the_saturated_colour_over_white_and_transparent() {
         // a red logo mark on a transparent background with a white word: red wins
-        let p = png(|x, y| if y < 20 && x < 30 { [216, 0, 24, 255] } else if y > 30 { [255, 255, 255, 255] } else { [0, 0, 0, 0] });
+        let p = png(|x, y| {
+            if y < 20 && x < 30 {
+                [216, 0, 24, 255]
+            } else if y > 30 {
+                [255, 255, 255, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
         let c = dominant_colour(&p).unwrap();
-        let (r, g, b) = (u8::from_str_radix(&c[1..3], 16).unwrap(), u8::from_str_radix(&c[3..5], 16).unwrap(), u8::from_str_radix(&c[5..7], 16).unwrap());
+        let (r, g, b) = (
+            u8::from_str_radix(&c[1..3], 16).unwrap(),
+            u8::from_str_radix(&c[3..5], 16).unwrap(),
+            u8::from_str_radix(&c[5..7], 16).unwrap(),
+        );
         assert!(r > 200 && g < 40 && b < 60, "{c}");
     }
 
@@ -655,7 +1003,10 @@ mod network_colour_tests {
     fn a_dark_colour_is_lifted_and_greyscale_has_none() {
         let dark = png(|_, _| [10, 20, 90, 255]);
         let c = dominant_colour(&dark);
-        assert!(c.is_none() || u8::from_str_radix(&c.as_ref().unwrap()[5..7], 16).unwrap() > 150, "{c:?}");
+        assert!(
+            c.is_none() || u8::from_str_radix(&c.as_ref().unwrap()[5..7], 16).unwrap() > 150,
+            "{c:?}"
+        );
         assert_eq!(dominant_colour(&png(|_, _| [200, 200, 200, 255])), None);
         assert_eq!(dominant_colour(b"not an image"), None);
     }

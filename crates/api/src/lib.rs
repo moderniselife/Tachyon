@@ -5,49 +5,49 @@
 
 pub mod accounts;
 pub mod admin;
-mod channels;
-pub mod ai;
 mod admin_queries;
-mod versions;
+pub mod ai;
 mod analysis;
 pub mod art;
 pub mod auth;
 pub mod badges;
 pub mod canary;
+mod channels;
 pub mod collections;
 pub mod copy;
 pub mod datamove;
+pub mod discover;
 pub mod downloads;
 pub mod dto;
 mod edit;
 mod error;
-mod lists;
-pub mod livetv;
-pub mod media;
-pub mod media_dto;
-pub mod logbuf;
-pub mod lyrics;
-pub mod requests;
-pub mod reqperm;
-pub mod notify;
-mod issues;
-pub mod releases;
 pub mod fulfil;
-pub mod trakt;
-pub mod plexfriends;
-mod opensubs;
-mod people;
-pub mod discover;
-mod queries;
-mod missing;
-pub mod languages;
+mod issues;
 pub mod langhide;
 pub mod langsig;
+pub mod languages;
+mod lists;
+pub mod livetv;
+pub mod logbuf;
+pub mod lyrics;
+pub mod media;
+pub mod media_dto;
+mod missing;
+pub mod notify;
+mod opensubs;
 pub mod parental;
+mod people;
+pub mod plexfriends;
+mod queries;
+pub mod releases;
+pub mod reqperm;
+pub mod requests;
+pub mod trakt;
+mod versions;
 pub use queries::probed_to_info;
-pub mod sysinfo;
 pub mod ops;
 pub mod remote;
+pub mod sysinfo;
 pub mod update;
 mod workers;
 
@@ -68,8 +68,8 @@ use tachyon_metadata::{ArtError, ArtStore};
 pub use tachyon_playback;
 use tachyon_playback::{FetchError, PlayRequest, PlaybackService};
 
-pub use error::ApiError;
 use dto::*;
+pub use error::ApiError;
 
 /// What the API needs from the media server.
 pub trait MediaHooks: Send + Sync + 'static {
@@ -78,8 +78,23 @@ pub trait MediaHooks: Send + Sync + 'static {
 
     /// The direct-stream URL for a file, carrying the caller's token for `<video>` tags.
     fn stream_url(&self, source: &str, path: &str, token: &str) -> String {
-        const SEG: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'%').add(b'?').add(b'<').add(b'>').add(b'`').add(b'{').add(b'}');
-        format!("/stream/{}/{}?token={}", utf8_percent_encode(source, SEG), utf8_percent_encode(path, SEG), token)
+        const SEG: &AsciiSet = &CONTROLS
+            .add(b' ')
+            .add(b'"')
+            .add(b'#')
+            .add(b'%')
+            .add(b'?')
+            .add(b'<')
+            .add(b'>')
+            .add(b'`')
+            .add(b'{')
+            .add(b'}');
+        format!(
+            "/stream/{}/{}?token={}",
+            utf8_percent_encode(source, SEG),
+            utf8_percent_encode(path, SEG),
+            token
+        )
     }
 
     /// (files, bytes) with a cached open index, if known.
@@ -175,7 +190,25 @@ pub struct ApiState {
 
 impl ApiState {
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
-        Self { catalog, tokens, hooks, art: None, enricher: None, sessions: Default::default(), admin: Arc::new(admin::AdminState::none()), badges: Default::default(), livetv: None, media: Default::default(), ai: None, remote: Default::default(), login_limiter: Default::default(), nonces: Default::default(), updates: Default::default(), downloads: Default::default(), friends: None }
+        Self {
+            catalog,
+            tokens,
+            hooks,
+            art: None,
+            enricher: None,
+            sessions: Default::default(),
+            admin: Arc::new(admin::AdminState::none()),
+            badges: Default::default(),
+            livetv: None,
+            media: Default::default(),
+            ai: None,
+            remote: Default::default(),
+            login_limiter: Default::default(),
+            nonces: Default::default(),
+            updates: Default::default(),
+            downloads: Default::default(),
+            friends: None,
+        }
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -232,15 +265,32 @@ impl ApiState {
 
     fn q(&self) -> queries::Q<'_> {
         let badges = self.badges.lock().expect("badges lock").1.clone();
-        queries::Q { pool: self.catalog.pool(), hooks: self.hooks.as_ref(), allowed: None, badges, max_age: None, friends: self.friends.clone(), show_hidden: false, tokens: &self.tokens }
+        queries::Q {
+            pool: self.catalog.pool(),
+            hooks: self.hooks.as_ref(),
+            allowed: None,
+            badges,
+            max_age: None,
+            friends: self.friends.clone(),
+            show_hidden: false,
+            tokens: &self.tokens,
+        }
     }
 
     /// The badge rules, reloaded from the settings when the copy is over 30 seconds old.
     pub(crate) async fn badge_config(&self) -> Arc<badges::BadgeConfig> {
-        let fresh = self.badges.lock().expect("badges lock").0.is_some_and(|t| t.elapsed().as_secs() < 30);
+        let fresh = self
+            .badges
+            .lock()
+            .expect("badges lock")
+            .0
+            .is_some_and(|t| t.elapsed().as_secs() < 30);
         if !fresh {
             let saved = admin::saved_setting(&self.catalog, badges::SETTING_KEY).await;
-            *self.badges.lock().expect("badges lock") = (Some(Instant::now()), Arc::new(badges::BadgeConfig::from_value(saved.as_ref())));
+            *self.badges.lock().expect("badges lock") = (
+                Some(Instant::now()),
+                Arc::new(badges::BadgeConfig::from_value(saved.as_ref())),
+            );
         }
         self.badges.lock().expect("badges lock").1.clone()
     }
@@ -252,9 +302,16 @@ impl ApiState {
     /// Queries as seen by this caller: titles outside the libraries they may use are hidden.
     async fn qa(&self, a: &Authed) -> Result<queries::Q<'_>, ApiError> {
         self.badge_config().await;
-        let perms = admin_queries::permissions_of(self.catalog.pool(), a.user).await?.ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
+        let perms = admin_queries::permissions_of(self.catalog.pool(), a.user)
+            .await?
+            .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
         let max_age = parental::limit_for(self.catalog.pool(), &perms, a.profile.0).await?;
-        Ok(queries::Q { allowed: admin::allowed_libraries(&perms), max_age, show_hidden: a.show_hidden && admin::is_admin(&perms), ..self.q() })
+        Ok(queries::Q {
+            allowed: admin::allowed_libraries(&perms),
+            max_age,
+            show_hidden: a.show_hidden && admin::is_admin(&perms),
+            ..self.q()
+        })
     }
 }
 
@@ -297,8 +354,14 @@ where
         .route("/titles/:id/warm", post(warm))
         .route("/titles/:id/markers", get(analysis::markers))
         .route("/titles/:id/trickplay", get(analysis::trickplay_manifest))
-        .route("/titles/:id/trickplay/:file", get(analysis::trickplay_sheet))
-        .route("/titles/:id/watched", post(mark_watched).delete(unmark_watched))
+        .route(
+            "/titles/:id/trickplay/:file",
+            get(analysis::trickplay_sheet),
+        )
+        .route(
+            "/titles/:id/watched",
+            post(mark_watched).delete(unmark_watched),
+        )
         .route("/sessions/:id/progress", post(progress))
         .route("/sessions/:id/stop", post(stop))
         .route("/search", get(search))
@@ -316,7 +379,10 @@ where
 
 /// A probe result's chapters as catalog rows (for `Catalog::record_chapters`).
 pub fn chapter_rows(p: &tachyon_playback::probe::ProbeResult) -> Vec<(i64, i64, Option<String>)> {
-    p.chapters.iter().map(|c| (c.start_ms, c.end_ms, c.title.clone())).collect()
+    p.chapters
+        .iter()
+        .map(|c| (c.start_ms, c.end_ms, c.title.clone()))
+        .collect()
 }
 
 /// A probe result as catalog stream rows (for `Catalog::record_probe`).
@@ -332,7 +398,10 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let hub = svc.workers().cloned();
-    let r = Router::new().route("/hls/:session/:file", get(hls_file)).route("/subtitles/:session/:file", get(subtitle_file)).with_state(svc);
+    let r = Router::new()
+        .route("/hls/:session/:file", get(hls_file))
+        .route("/subtitles/:session/:file", get(subtitle_file))
+        .with_state(svc);
     match hub {
         Some(h) => r.merge(workers::router(h)),
         None => r,
@@ -348,30 +417,69 @@ pub(crate) fn fetch_err(e: FetchError) -> ApiError {
     }
 }
 
-async fn hls_file(State(svc): State<Arc<PlaybackService>>, Path((session, file)): Path<(String, String)>) -> Result<axum::response::Response, ApiError> {
+async fn hls_file(
+    State(svc): State<Arc<PlaybackService>>,
+    Path((session, file)): Path<(String, String)>,
+) -> Result<axum::response::Response, ApiError> {
     use axum::http::header;
     use axum::response::IntoResponse;
     let playlist = |body: String| {
-        ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], body).into_response()
+        (
+            [
+                (header::CONTENT_TYPE, "application/vnd.apple.mpegurl"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            body,
+        )
+            .into_response()
     };
-    let segment = |body: bytes::Bytes| ([(header::CONTENT_TYPE, "video/mp4"), (header::CACHE_CONTROL, "private, max-age=3600")], body).into_response();
+    let segment = |body: bytes::Bytes| {
+        (
+            [
+                (header::CONTENT_TYPE, "video/mp4"),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+            ],
+            body,
+        )
+            .into_response()
+    };
     match file.as_str() {
         "master.m3u8" => Ok(playlist(svc.master_playlist(&session).map_err(fetch_err)?)),
         "index.m3u8" => Ok(playlist(svc.media_playlist(&session).map_err(fetch_err)?)),
-        "init.mp4" => Ok(segment(svc.init_segment(&session).await.map_err(fetch_err)?)),
+        "init.mp4" => Ok(segment(
+            svc.init_segment(&session).await.map_err(fetch_err)?,
+        )),
         f => {
-            let n: usize = f.strip_suffix(".m4s").and_then(|n| n.parse().ok()).ok_or_else(|| ApiError::not_found("no such file"))?;
-            Ok(segment(svc.media_segment(&session, n).await.map_err(fetch_err)?))
+            let n: usize = f
+                .strip_suffix(".m4s")
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| ApiError::not_found("no such file"))?;
+            Ok(segment(
+                svc.media_segment(&session, n).await.map_err(fetch_err)?,
+            ))
         }
     }
 }
 
-async fn subtitle_file(State(svc): State<Arc<PlaybackService>>, Path((session, file)): Path<(String, String)>) -> Result<axum::response::Response, ApiError> {
+async fn subtitle_file(
+    State(svc): State<Arc<PlaybackService>>,
+    Path((session, file)): Path<(String, String)>,
+) -> Result<axum::response::Response, ApiError> {
     use axum::http::header;
     use axum::response::IntoResponse;
-    let index: i32 = file.strip_suffix(".vtt").and_then(|n| n.parse().ok()).ok_or_else(|| ApiError::not_found("no such file"))?;
+    let index: i32 = file
+        .strip_suffix(".vtt")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| ApiError::not_found("no such file"))?;
     let vtt = svc.subtitle_vtt(&session, index).await.map_err(fetch_err)?;
-    Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8"), (header::CACHE_CONTROL, "private, max-age=3600")], vtt).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        vtt,
+    )
+        .into_response())
 }
 
 // ---- auth -------------------------------------------------------------------------------
@@ -401,13 +509,20 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let state = ApiState::from_ref(state);
-        let header = parts.headers.get("authorization").and_then(|v| v.to_str().ok());
+        let header = parts
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok());
         let token = header
-            .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+            .and_then(|h| {
+                h.strip_prefix("Bearer ")
+                    .or_else(|| h.strip_prefix("bearer "))
+            })
             .map(str::to_owned)
             .or_else(|| {
                 parts.uri.query().and_then(|q| {
-                    q.split('&').find_map(|kv| kv.strip_prefix("token=").map(str::to_owned))
+                    q.split('&')
+                        .find_map(|kv| kv.strip_prefix("token=").map(str::to_owned))
                 })
             })
             .ok_or_else(|| ApiError::unauthorized("missing token"))?;
@@ -418,8 +533,14 @@ where
             .filter(|c| c.user >= 0)
             .ok_or_else(|| ApiError::unauthorized("invalid or expired token"))?;
         let mut profile = claims.profile;
-        if let Some(p) = parts.headers.get("x-tachyon-profile").and_then(|v| v.to_str().ok()) {
-            let p: i64 = p.parse().map_err(|_| ApiError::bad_request("bad profile id"))?;
+        if let Some(p) = parts
+            .headers
+            .get("x-tachyon-profile")
+            .and_then(|v| v.to_str().ok())
+        {
+            let p: i64 = p
+                .parse()
+                .map_err(|_| ApiError::bad_request("bad profile id"))?;
             if !state.q().profile_belongs(p, claims.user).await? {
                 return Err(ApiError::forbidden("not your profile"));
             }
@@ -428,72 +549,153 @@ where
             }
             profile = p;
         }
-        let show_hidden = parts.headers.get("x-tachyon-show-hidden").and_then(|v| v.to_str().ok()).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-        Ok(Authed { user: claims.user, profile: ProfileId(profile), token, show_hidden, session: claims.sid, expires: claims.expires })
+        let show_hidden = parts
+            .headers
+            .get("x-tachyon-show-hidden")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        Ok(Authed {
+            user: claims.user,
+            profile: ProfileId(profile),
+            token,
+            show_hidden,
+            session: claims.sid,
+            expires: claims.expires,
+        })
     }
 }
 
-pub(crate) async fn issue_login(state: &ApiState, user_id: i64, ci: Option<&admin::ClientInfo>) -> Result<LoginResponse, ApiError> {
+pub(crate) async fn issue_login(
+    state: &ApiState,
+    user_id: i64,
+    ci: Option<&admin::ClientInfo>,
+) -> Result<LoginResponse, ApiError> {
     let (user, profiles) = state.q().user_with_profiles(user_id).await?;
-    let first = profiles.first().ok_or_else(|| ApiError::internal("user has no profiles"))?;
-    let token = accounts::sign_in_token(state, user_id, first.id.parse().unwrap_or(0), accounts::SessionKind::Login, ci).await?;
-    Ok(LoginResponse { token, user, profiles })
+    let first = profiles
+        .first()
+        .ok_or_else(|| ApiError::internal("user has no profiles"))?;
+    let token = accounts::sign_in_token(
+        state,
+        user_id,
+        first.id.parse().unwrap_or(0),
+        accounts::SessionKind::Login,
+        ci,
+    )
+    .await?;
+    Ok(LoginResponse {
+        token,
+        user,
+        profiles,
+    })
 }
 
-async fn login(State(state): State<ApiState>, ci: admin::ClientInfo, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+async fn login(
+    State(state): State<ApiState>,
+    ci: admin::ClientInfo,
+    Json(c): Json<Credentials>,
+) -> Result<Json<LoginResponse>, ApiError> {
     let ip = ci.ip.clone().unwrap_or_else(|| "unknown".into());
     if let Err(wait) = state.login_limiter.check(&ip, &c.username, Instant::now()) {
         tracing::warn!(%ip, user = %c.username, wait, "sign-in locked out after repeated failures");
-        return Err(ApiError::too_many_requests(&format!("too many failed sign-ins; try again in {wait} seconds"), wait));
+        return Err(ApiError::too_many_requests(
+            &format!("too many failed sign-ins; try again in {wait} seconds"),
+            wait,
+        ));
     }
     let wrong = |state: &ApiState| {
-        state.login_limiter.failure(&ip, &c.username, Instant::now());
+        state
+            .login_limiter
+            .failure(&ip, &c.username, Instant::now());
         ApiError::unauthorized("wrong username or password")
     };
     let pool = state.catalog.pool();
     let Some((id, hash)) = state.q().user_by_name(&c.username).await? else {
         // Spend the same time as a real check so names can't be probed by timing.
         let _ = auth::verify_password(&c.password, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-        accounts::log_event(pool, None, Some(&c.username), "sign_in_failed", Some(&ci), Some("no such user")).await;
+        accounts::log_event(
+            pool,
+            None,
+            Some(&c.username),
+            "sign_in_failed",
+            Some(&ci),
+            Some("no such user"),
+        )
+        .await;
         return Err(wrong(&state));
     };
     if !auth::verify_password(&c.password, &hash) {
-        accounts::log_event(pool, Some(id), Some(&c.username), "sign_in_failed", Some(&ci), Some("wrong password")).await;
+        accounts::log_event(
+            pool,
+            Some(id),
+            Some(&c.username),
+            "sign_in_failed",
+            Some(&ci),
+            Some("wrong password"),
+        )
+        .await;
         return Err(wrong(&state));
     }
     // Two-factor: the password alone is not enough. A missing code is not a failure; a wrong
     // one counts like a wrong password.
     if !accounts::second_factor(pool, id, c.code.as_deref()).await? {
         if c.code.as_deref().is_some_and(|x| !x.trim().is_empty()) {
-            accounts::log_event(pool, Some(id), Some(&c.username), "sign_in_failed", Some(&ci), Some("wrong two-factor code")).await;
-            state.login_limiter.failure(&ip, &c.username, Instant::now());
+            accounts::log_event(
+                pool,
+                Some(id),
+                Some(&c.username),
+                "sign_in_failed",
+                Some(&ci),
+                Some("wrong two-factor code"),
+            )
+            .await;
+            state
+                .login_limiter
+                .failure(&ip, &c.username, Instant::now());
             return Err(ApiError::unauthorized("that code is not right"));
         }
         return Err(ApiError::two_factor_required());
     }
     state.login_limiter.success(&ip, &c.username);
-    accounts::log_event(pool, Some(id), Some(&c.username), "sign_in", Some(&ci), None).await;
+    accounts::log_event(
+        pool,
+        Some(id),
+        Some(&c.username),
+        "sign_in",
+        Some(&ci),
+        None,
+    )
+    .await;
     Ok(Json(issue_login(&state, id, Some(&ci)).await?))
 }
 
 async fn setup_needed(State(state): State<ApiState>) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(serde_json::json!({ "needed": state.q().user_count().await? == 0 })))
+    Ok(Json(
+        serde_json::json!({ "needed": state.q().user_count().await? == 0 }),
+    ))
 }
 
 /// First run only: create the admin account and its first profile.
-async fn setup(State(state): State<ApiState>, ci: admin::ClientInfo, Json(c): Json<Credentials>) -> Result<Json<LoginResponse>, ApiError> {
+async fn setup(
+    State(state): State<ApiState>,
+    ci: admin::ClientInfo,
+    Json(c): Json<Credentials>,
+) -> Result<Json<LoginResponse>, ApiError> {
     if state.q().user_count().await? > 0 {
         return Err(ApiError::conflict("already set up"));
     }
     let name = c.username.trim();
     if name.is_empty() || name.chars().count() > 64 {
-        return Err(ApiError::bad_request("username is required (64 characters at most)"));
+        return Err(ApiError::bad_request(
+            "username is required (64 characters at most)",
+        ));
     }
     accounts::check_password(&c.password, name)?;
     let hash = auth::hash_password(&c.password).map_err(|e| ApiError::internal(&e.to_string()))?;
     // Two first-run requests at once: the lock makes the second see the first's account.
     let mut tx = state.catalog.pool().begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(7342101)").execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7342101)")
+        .execute(&mut *tx)
+        .await?;
     let id: Option<i64> = sqlx::query_scalar("INSERT INTO users (name, password_hash, permissions) SELECT $1, $2, '{\"admin\": true}'::jsonb WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id")
         .bind(name)
         .bind(&hash)
@@ -501,27 +703,47 @@ async fn setup(State(state): State<ApiState>, ci: admin::ClientInfo, Json(c): Js
         .await?;
     tx.commit().await?;
     let id = id.ok_or_else(|| ApiError::conflict("already set up"))?;
-    state.catalog.upsert_profile(tachyon_catalog::UserId(id), name).await?;
-    accounts::log_event(state.catalog.pool(), Some(id), Some(name), "set_up", Some(&ci), None).await;
+    state
+        .catalog
+        .upsert_profile(tachyon_catalog::UserId(id), name)
+        .await?;
+    accounts::log_event(
+        state.catalog.pool(),
+        Some(id),
+        Some(name),
+        "set_up",
+        Some(&ci),
+        None,
+    )
+    .await;
     Ok(Json(issue_login(&state, id, Some(&ci)).await?))
 }
 
 async fn me(State(state): State<ApiState>, a: Authed) -> Result<Json<LoginResponse>, ApiError> {
     let (user, profiles) = state.q().user_with_profiles(a.user).await?;
-    Ok(Json(LoginResponse { token: a.token, user, profiles }))
+    Ok(Json(LoginResponse {
+        token: a.token,
+        user,
+        profiles,
+    }))
 }
 
 // ---- browsing ---------------------------------------------------------------------------
 
 pub(crate) fn parse_id(s: &str) -> Result<TitleId, ApiError> {
-    s.parse().map(TitleId).map_err(|_| ApiError::not_found("no such title"))
+    s.parse()
+        .map(TitleId)
+        .map_err(|_| ApiError::not_found("no such title"))
 }
 
 async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Home>, ApiError> {
     Ok(Json(state.qa(&a).await?.home(a.profile).await?))
 }
 
-async fn libraries(State(state): State<ApiState>, a: Authed) -> Result<Json<Vec<Library>>, ApiError> {
+async fn libraries(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<Json<Vec<Library>>, ApiError> {
     Ok(Json(state.qa(&a).await?.libraries().await?))
 }
 
@@ -539,7 +761,9 @@ async fn library_titles(
     Path(id): Path<String>,
     Query(lq): Query<ListQuery>,
 ) -> Result<Json<Page<TitleCard>>, ApiError> {
-    let lib: i64 = id.parse().map_err(|_| ApiError::not_found("no such library"))?;
+    let lib: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such library"))?;
     let limit = lq.limit.unwrap_or(60).clamp(1, 200);
     let offset: i64 = match lq.cursor.as_deref() {
         None | Some("") => 0,
@@ -547,19 +771,50 @@ async fn library_titles(
     };
     let filter = queries::Filter::parse(lq.filter.as_deref())?;
     let sort = queries::Sort::parse(lq.sort.as_deref())?;
-    let (items, more) = state.qa(&a).await?.library_titles(lib, a.profile, filter, sort, limit, offset).await?;
-    Ok(Json(Page { items, next_cursor: more.then(|| (offset + limit).to_string()) }))
+    let (items, more) = state
+        .qa(&a)
+        .await?
+        .library_titles(lib, a.profile, filter, sort, limit, offset)
+        .await?;
+    Ok(Json(Page {
+        items,
+        next_cursor: more.then(|| (offset + limit).to_string()),
+    }))
 }
 
-async fn title_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<TitleDetail>, ApiError> {
-    Ok(Json(state.qa(&a).await?.detail(parse_id(&id)?, a.profile).await?))
+async fn title_detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<TitleDetail>, ApiError> {
+    Ok(Json(
+        state
+            .qa(&a)
+            .await?
+            .detail(parse_id(&id)?, a.profile)
+            .await?,
+    ))
 }
 
-async fn children(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Vec<Card>>, ApiError> {
-    Ok(Json(state.qa(&a).await?.children(parse_id(&id)?, a.profile).await?))
+async fn children(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Card>>, ApiError> {
+    Ok(Json(
+        state
+            .qa(&a)
+            .await?
+            .children(parse_id(&id)?, a.profile)
+            .await?,
+    ))
 }
 
-async fn next_up(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Option<EpisodeCard>>, ApiError> {
+async fn next_up(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Option<EpisodeCard>>, ApiError> {
     let id = parse_id(&id)?;
     state.qa(&a).await?.check_title(id).await?;
     let next = state.q().next_episode(id, a.profile).await?;
@@ -574,7 +829,11 @@ struct SearchQuery {
     q: String,
 }
 
-async fn search(State(state): State<ApiState>, a: Authed, Query(sq): Query<SearchQuery>) -> Result<Json<serde_json::Value>, ApiError> {
+async fn search(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(sq): Query<SearchQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let hits = state.catalog.search(&sq.q, 40).await?;
     let mut ids: Vec<i64> = hits.iter().map(|h| h.title.id.0).collect();
     // A keyword chip on a title page searches for that keyword: titles carrying it match too.
@@ -608,30 +867,61 @@ struct ArtQuery {
 
 /// Artwork bytes, resized to the nearest allowed width when `?w=` is given. Content addressed,
 /// so the response is cacheable forever.
-async fn art_image(State(state): State<ApiState>, _a: Authed, Path(key): Path<String>, Query(q): Query<ArtQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
-    let store = state.art.as_ref().ok_or_else(|| ApiError::not_found("no artwork store"))?;
+async fn art_image(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path(key): Path<String>,
+    Query(q): Query<ArtQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let store = state
+        .art
+        .as_ref()
+        .ok_or_else(|| ApiError::not_found("no artwork store"))?;
     let v = match store.variant(&key, q.w).await {
         Ok(v) => v,
         Err(ArtError::NotFound) => return Err(ApiError::not_found("no such artwork")),
         Err(e) => return Err(ApiError::internal(&e.to_string())),
     };
-    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    let cache = (
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
     let etag = HeaderValue::from_str(&v.etag).map_err(|e| ApiError::internal(&e.to_string()))?;
     let matches = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|inm| inm.split(',').any(|t| t.trim().trim_start_matches("W/") == v.etag || t.trim() == "*"));
+        .is_some_and(|inm| {
+            inm.split(',')
+                .any(|t| t.trim().trim_start_matches("W/") == v.etag || t.trim() == "*")
+        });
     if matches {
         return Ok((StatusCode::NOT_MODIFIED, [cache, (header::ETAG, etag)]).into_response());
     }
-    Ok((StatusCode::OK, [cache, (header::ETAG, etag), (header::CONTENT_TYPE, HeaderValue::from_static(v.content_type))], v.bytes).into_response())
+    Ok((
+        StatusCode::OK,
+        [
+            cache,
+            (header::ETAG, etag),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(v.content_type),
+            ),
+        ],
+        v.bytes,
+    )
+        .into_response())
 }
 
 // ---- playback ---------------------------------------------------------------------------
 
 /// The web app calls this when a title page opens: the file Play would start is prepared
 /// (header and end fetched together, one request pair) so pressing Play is instant.
-async fn warm(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
+async fn warm(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
     let id = parse_id(&id)?;
     // Opening a title page is a signal for Discover too.
     let _ = discover::record(state.catalog.pool(), a.profile, id.0, "view", Some("title")).await;
@@ -642,18 +932,40 @@ async fn warm(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) 
 }
 
 /// The body is optional: without one the file is played directly (the original behaviour).
-async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, Path(id): Path<String>, body: bytes::Bytes) -> Result<Json<PlaySession>, ApiError> {
+async fn play(
+    State(state): State<ApiState>,
+    a: Authed,
+    ci: admin::ClientInfo,
+    Path(id): Path<String>,
+    body: bytes::Bytes,
+) -> Result<Json<PlaySession>, ApiError> {
     let req: Option<PlayRequest> = if body.iter().all(u8::is_ascii_whitespace) {
         None
     } else {
-        Some(serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?)
+        Some(
+            serde_json::from_slice(&body)
+                .map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?,
+        )
     };
     // People outside the local network get the remote bitrate cap, if one is set.
-    let req = if ci.lan { req } else { remote::cap_for_remote(req, state.remote_max_bitrate_kbps().await) };
+    let req = if ci.lan {
+        req
+    } else {
+        remote::cap_for_remote(req, state.remote_max_bitrate_kbps().await)
+    };
     let id = parse_id(&id)?;
-    let target = state.qa(&a).await?.playable_target(id, a.profile).await?.ok_or_else(|| ApiError::not_found("nothing playable"))?;
+    let target = state
+        .qa(&a)
+        .await?
+        .playable_target(id, a.profile)
+        .await?
+        .ok_or_else(|| ApiError::not_found("nothing playable"))?;
     let session_id = hex::encode(rand::random::<[u8; 12]>());
-    let mut play = match state.q().play_session(target, a.profile, &a.token, &session_id, req).await {
+    let mut play = match state
+        .q()
+        .play_session(target, a.profile, &a.token, &session_id, req)
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             // a slot taken on a friend's server for this try is given back
@@ -674,14 +986,23 @@ async fn play(State(state): State<ApiState>, a: Authed, ci: admin::ClientInfo, P
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
     sessions.insert(
         session_id,
-        Session { profile: a.profile, title: target, duration_ms: play.duration_ms, last_seen: Instant::now(), meta, furthest_ms: 0 },
+        Session {
+            profile: a.profile,
+            title: target,
+            duration_ms: play.duration_ms,
+            last_seen: Instant::now(),
+            meta,
+            furthest_ms: 0,
+        },
     );
     Ok(Json(play))
 }
 
 pub(crate) fn session_for(state: &ApiState, a: &Authed, id: &str) -> Result<Session, ApiError> {
     let mut sessions = state.sessions.lock().expect("sessions lock");
-    let s = sessions.get_mut(id).ok_or_else(|| ApiError::not_found("no such session"))?;
+    let s = sessions
+        .get_mut(id)
+        .ok_or_else(|| ApiError::not_found("no such session"))?;
     if s.profile != a.profile {
         return Err(ApiError::forbidden("not your session"));
     }
@@ -692,7 +1013,9 @@ pub(crate) fn session_for(state: &ApiState, a: &Authed, id: &str) -> Result<Sess
 /// Watched once 92% in, or within 3 minutes of the end of anything longer than 30 minutes.
 fn finished(position_ms: i64, duration_ms: Option<i64>) -> bool {
     match duration_ms {
-        Some(d) if d > 0 => position_ms * 100 >= d * 92 || (d > 30 * 60_000 && d - position_ms <= 3 * 60_000),
+        Some(d) if d > 0 => {
+            position_ms * 100 >= d * 92 || (d > 30 * 60_000 && d - position_ms <= 3 * 60_000)
+        }
         _ => false,
     }
 }
@@ -707,14 +1030,27 @@ fn barely_started(position_ms: i64, furthest_ms: i64) -> bool {
     position_ms.max(furthest_ms) < BARELY_STARTED_MS
 }
 
-async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
+async fn progress(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(p): Json<Progress>,
+) -> Result<StatusCode, ApiError> {
     let s = session_for(&state, &a, &id)?;
     if let Some(f) = &state.friends {
         f.touch(&id);
     }
     let done = finished(p.position_ms, s.duration_ms);
     if !barely_started(p.position_ms, s.furthest_ms) {
-        state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+        state
+            .catalog
+            .set_watch_state(
+                s.profile,
+                s.title,
+                if done { 0 } else { p.position_ms.max(0) },
+                done,
+            )
+            .await?;
     }
     if let Some(live) = state.sessions.lock().expect("sessions lock").get_mut(&id) {
         live.meta.position_ms = p.position_ms.max(0);
@@ -722,18 +1058,49 @@ async fn progress(State(state): State<ApiState>, a: Authed, Path(id): Path<Strin
         live.furthest_ms = live.furthest_ms.max(p.position_ms);
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
-    let phase = if p.paused { trakt::Phase::Pause } else { trakt::Phase::Start };
-    trakt::scrobble(state.catalog.pool(), s.profile.0, s.title.0, phase, p.position_ms, s.duration_ms);
+    let phase = if p.paused {
+        trakt::Phase::Pause
+    } else {
+        trakt::Phase::Start
+    };
+    trakt::scrobble(
+        state.catalog.pool(),
+        s.profile.0,
+        s.title.0,
+        phase,
+        p.position_ms,
+        s.duration_ms,
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<Progress>) -> Result<StatusCode, ApiError> {
+async fn stop(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(p): Json<Progress>,
+) -> Result<StatusCode, ApiError> {
     let s = session_for(&state, &a, &id)?;
     // A player torn down mid-load can say 0 on its way out: the last report is the better word.
-    let p = Progress { position_ms: if p.position_ms <= 0 { s.meta.position_ms } else { p.position_ms }, ..p };
+    let p = Progress {
+        position_ms: if p.position_ms <= 0 {
+            s.meta.position_ms
+        } else {
+            p.position_ms
+        },
+        ..p
+    };
     let done = finished(p.position_ms, s.duration_ms);
     if !barely_started(p.position_ms, s.furthest_ms) {
-        state.catalog.set_watch_state(s.profile, s.title, if done { 0 } else { p.position_ms.max(0) }, done).await?;
+        state
+            .catalog
+            .set_watch_state(
+                s.profile,
+                s.title,
+                if done { 0 } else { p.position_ms.max(0) },
+                done,
+            )
+            .await?;
     }
     state.sessions.lock().expect("sessions lock").remove(&id);
     if let Some(pb) = state.hooks.playback() {
@@ -743,17 +1110,40 @@ async fn stop(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, 
         f.release(&id).await;
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
-    trakt::scrobble(state.catalog.pool(), s.profile.0, s.title.0, trakt::Phase::Stop, p.position_ms, s.duration_ms);
+    trakt::scrobble(
+        state.catalog.pool(),
+        s.profile.0,
+        s.title.0,
+        trakt::Phase::Stop,
+        p.position_ms,
+        s.duration_ms,
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn mark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    state.qa(&a).await?.set_watched_tree(parse_id(&id)?, a.profile, true).await?;
+async fn mark_watched(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .qa(&a)
+        .await?
+        .set_watched_tree(parse_id(&id)?, a.profile, true)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn unmark_watched(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    state.qa(&a).await?.set_watched_tree(parse_id(&id)?, a.profile, false).await?;
+async fn unmark_watched(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .qa(&a)
+        .await?
+        .set_watched_tree(parse_id(&id)?, a.profile, false)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -774,7 +1164,10 @@ mod tests {
     fn watched_threshold() {
         assert!(!finished(10_000, Some(1_320_000)));
         assert!(finished(1_220_000, Some(1_320_000)));
-        assert!(finished(7_000_000, Some(7_150_000)), "3 min left of a 2h film");
+        assert!(
+            finished(7_000_000, Some(7_150_000)),
+            "3 min left of a 2h film"
+        );
         assert!(!finished(5_000, None));
     }
 }

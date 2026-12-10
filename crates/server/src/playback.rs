@@ -17,7 +17,11 @@ use tachyon_source::SourceKind;
 
 use crate::App;
 
-const SEG: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+const SEG: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 
 /// The playback-related part of the config file.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -118,7 +122,13 @@ pub fn ffprobe_for(ffmpeg: &str, explicit: Option<&str>) -> String {
 
 /// Builds the transcode manager; None when ffmpeg can't be run.
 /// `tokens` signs the stream tokens remote workers read files with.
-pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::path::Path, port: u16, tokens: Option<Tokens>) -> Option<Arc<PlaybackService>> {
+pub async fn build(
+    app: Arc<App>,
+    settings: &PlaybackSettings,
+    cache_dir: &std::path::Path,
+    port: u16,
+    tokens: Option<Tokens>,
+) -> Option<Arc<PlaybackService>> {
     let hwaccel: Hwaccel = match settings.hwaccel.parse() {
         Ok(h) => h,
         Err(e) => {
@@ -127,23 +137,48 @@ pub async fn build(app: Arc<App>, settings: &PlaybackSettings, cache_dir: &std::
         }
     };
     let caps = FfmpegCaps::detect(&settings.ffmpeg_path).await;
-    if !caps.has_encoder("libx264") && !caps.has_encoder("h264_vaapi") && !caps.has_encoder("h264_nvenc") && !caps.has_encoder("h264_qsv") {
-        tracing::warn!("cannot run {} (or it has no H.264 encoder): playback stays direct-play only", settings.ffmpeg_path);
+    if !caps.has_encoder("libx264")
+        && !caps.has_encoder("h264_vaapi")
+        && !caps.has_encoder("h264_nvenc")
+        && !caps.has_encoder("h264_qsv")
+    {
+        tracing::warn!(
+            "cannot run {} (or it has no H.264 encoder): playback stays direct-play only",
+            settings.ffmpeg_path
+        );
         return None;
     }
     if !caps.has_filter("zscale") {
         tracing::warn!("ffmpeg has no zscale filter: HDR will not be tone-mapped in software");
     }
-    let ffmpeg = FfmpegConfig { path: settings.ffmpeg_path.clone(), hwaccel, device: settings.hwaccel_device.clone(), caps };
-    let dir = settings.transcode_dir.clone().unwrap_or_else(|| cache_dir.join("transcode"));
-    let mut cfg = PlaybackConfig::new(ffmpeg, ffprobe_for(&settings.ffmpeg_path, settings.ffprobe_path.as_deref()), dir);
+    let ffmpeg = FfmpegConfig {
+        path: settings.ffmpeg_path.clone(),
+        hwaccel,
+        device: settings.hwaccel_device.clone(),
+        caps,
+    };
+    let dir = settings
+        .transcode_dir
+        .clone()
+        .unwrap_or_else(|| cache_dir.join("transcode"));
+    let mut cfg = PlaybackConfig::new(
+        ffmpeg,
+        ffprobe_for(&settings.ffmpeg_path, settings.ffprobe_path.as_deref()),
+        dir,
+    );
     cfg.max_transcodes = settings.max_transcodes.max(1);
     cfg.workers = worker_settings(settings);
     if cfg.workers.is_some() {
-        tracing::info!(prefer = settings.prefer_workers, "remote transcode workers enabled (tachyon worker --server ... --key ...)");
+        tracing::info!(
+            prefer = settings.prefer_workers,
+            "remote transcode workers enabled (tachyon worker --server ... --key ...)"
+        );
     }
     tracing::info!(hwaccel = ?hwaccel, max_transcodes = cfg.max_transcodes, dir = %cfg.transcode_dir.display(), "ffmpeg playback enabled");
-    Some(PlaybackService::new(cfg, Arc::new(LoopbackBackend { app, port, tokens })))
+    Some(PlaybackService::new(
+        cfg,
+        Arc::new(LoopbackBackend { app, port, tokens }),
+    ))
 }
 
 /// Reads go through this server's own `/stream`, so ffmpeg and ffprobe use the read-ahead and
@@ -159,7 +194,11 @@ const WORKER_TOKEN_SECS: i64 = 2 * 3600;
 
 /// The hub settings from the config; None without a `worker_key`.
 pub fn worker_settings(s: &PlaybackSettings) -> Option<WorkerSettings> {
-    let key = s.worker_key.as_deref().map(str::trim).filter(|k| !k.is_empty())?;
+    let key = s
+        .worker_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())?;
     let mut w = WorkerSettings::new(key);
     w.prefer = s.prefer_workers;
     w.dead_after = Duration::from_secs(s.worker_dead_secs.max(2));
@@ -170,13 +209,27 @@ pub fn worker_settings(s: &PlaybackSettings) -> Option<WorkerSettings> {
 #[async_trait]
 impl Backend for LoopbackBackend {
     fn loopback_url(&self, source: &str, path: &str) -> String {
-        let enc: Vec<String> = path.trim_start_matches('/').split('/').map(|s| utf8_percent_encode(s, SEG).to_string()).collect();
-        format!("http://127.0.0.1:{}/stream/{}/{}", self.port, utf8_percent_encode(source, SEG), enc.join("/"))
+        let enc: Vec<String> = path
+            .trim_start_matches('/')
+            .split('/')
+            .map(|s| utf8_percent_encode(s, SEG).to_string())
+            .collect();
+        format!(
+            "http://127.0.0.1:{}/stream/{}/{}",
+            self.port,
+            utf8_percent_encode(source, SEG),
+            enc.join("/")
+        )
     }
 
     fn stream_token(&self) -> Option<String> {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        self.tokens.as_ref().map(|t| t.issue_stream(now, WORKER_TOKEN_SECS))
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.tokens
+            .as_ref()
+            .map(|t| t.issue_stream(now, WORKER_TOKEN_SECS))
     }
 
     async fn keyframes(&self, source: &str, path: &str) -> Option<Vec<f64>> {
@@ -207,7 +260,10 @@ impl Backend for LoopbackBackend {
     }
 
     fn upstream_requests(&self, source: &str) -> u64 {
-        self.app.source_opt(source).map(|s| s.upstream_requests()).unwrap_or(0)
+        self.app
+            .source_opt(source)
+            .map(|s| s.upstream_requests())
+            .unwrap_or(0)
     }
 
     async fn list_dir(&self, source: &str, dir: &str) -> Option<Vec<String>> {
@@ -224,7 +280,14 @@ impl Backend for LoopbackBackend {
                 }
                 Some(out)
             }
-            SourceKind::Http => propfind_names(&src.url(dir), src.config().user.as_deref(), src.config().password.as_deref()).await,
+            SourceKind::Http => {
+                propfind_names(
+                    &src.url(dir),
+                    src.config().user.as_deref(),
+                    src.config().password.as_deref(),
+                )
+                .await
+            }
         }
     }
 
@@ -237,11 +300,28 @@ impl Backend for LoopbackBackend {
             .fetch_optional(&pool)
             .await
             .ok()??;
-        let versions = tachyon_catalog::versions(&pool, &[title]).await.ok()?.remove(&title)?;
+        let versions = tachyon_catalog::versions(&pool, &[title])
+            .await
+            .ok()?
+            .remove(&title)?;
         // live health (the circuit breaker) rather than the value stored every minute
-        let facts = |v: &tachyon_catalog::Version| FileFacts { source: v.source.clone(), path: v.path.clone(), size: v.size, duration_ms: v.duration_ms, edition: v.edition.clone(), down: self.app.source_down(&v.source) };
-        let current = versions.iter().find(|v| v.source == source && v.path.trim_start_matches('/') == path).map(facts)?;
-        let others = versions.iter().filter(|v| !(v.source == source && v.path.trim_start_matches('/') == path)).map(facts).collect();
+        let facts = |v: &tachyon_catalog::Version| FileFacts {
+            source: v.source.clone(),
+            path: v.path.clone(),
+            size: v.size,
+            duration_ms: v.duration_ms,
+            edition: v.edition.clone(),
+            down: self.app.source_down(&v.source),
+        };
+        let current = versions
+            .iter()
+            .find(|v| v.source == source && v.path.trim_start_matches('/') == path)
+            .map(facts)?;
+        let others = versions
+            .iter()
+            .filter(|v| !(v.source == source && v.path.trim_start_matches('/') == path))
+            .map(facts)
+            .collect();
         Some(Siblings { current, others })
     }
 
@@ -249,11 +329,15 @@ impl Backend for LoopbackBackend {
         if self.app.source_down(source) {
             return Some(format!("source {source} is down"));
         }
-        self.app.recent_read_error(source, path).map(|e| format!("reading {source}:{path} failed: {e}"))
+        self.app
+            .recent_read_error(source, path)
+            .map(|e| format!("reading {source}:{path} failed: {e}"))
     }
 
     async fn input_failed(&self, source: &str, path: &str, why: &str) {
-        let Some(catalog) = self.app.catalog.get() else { return };
+        let Some(catalog) = self.app.catalog.get() else {
+            return;
+        };
         let file: Option<i64> = sqlx::query_scalar("SELECT f.id FROM files f JOIN sources s ON s.id = f.source_id WHERE s.name = $1 AND f.path = $2")
             .bind(source)
             .bind(path.trim_start_matches('/'))
@@ -270,16 +354,28 @@ impl Backend for LoopbackBackend {
 
     async fn fetch(&self, source: &str, path: &str, max_bytes: usize) -> anyhow::Result<Bytes> {
         let (source, path) = self.app.route(source, path.trim_start_matches('/'));
-        let src = self.app.source_opt(source).ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
+        let src = self
+            .app
+            .source_opt(source)
+            .ok_or_else(|| anyhow::anyhow!("no source named {source}"))?;
         let size = src.size(path).await? as usize;
         Ok(src.read(path, 0, size.min(max_bytes)).await?)
     }
 }
 
 /// File names in a WebDAV folder (one PROPFIND, depth 1).
-async fn propfind_names(url: &str, user: Option<&str>, password: Option<&str>) -> Option<Vec<String>> {
+async fn propfind_names(
+    url: &str,
+    user: Option<&str>,
+    password: Option<&str>,
+) -> Option<Vec<String>> {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let client = CLIENT.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("http client"));
+    let client = CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("http client")
+    });
     let url = format!("{}/", url.trim_end_matches('/'));
     let mut req = client
         .request(reqwest::Method::from_bytes(b"PROPFIND").ok()?, &url)
@@ -294,12 +390,24 @@ async fn propfind_names(url: &str, user: Option<&str>, password: Option<&str>) -
         return None;
     }
     let entries = tachyon_ingest::parse_multistatus(&res.text().await.ok()?).ok()?;
-    Some(entries.into_iter().filter(|e| !e.is_dir).filter_map(|e| e.href.rsplit('/').next().map(str::to_string)).filter(|n| !n.is_empty()).collect())
+    Some(
+        entries
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .filter_map(|e| e.href.rsplit('/').next().map(str::to_string))
+            .filter(|n| !n.is_empty())
+            .collect(),
+    )
 }
 
 /// Probes files that already have a cached open index (cheap: the header is local) at a
 /// bounded rate, and stores the tracks in the catalog.
-pub fn spawn_probe_worker(catalog: Catalog, app: Arc<App>, playback: Arc<PlaybackService>, per_minute: u32) {
+pub fn spawn_probe_worker(
+    catalog: Catalog,
+    app: Arc<App>,
+    playback: Arc<PlaybackService>,
+    per_minute: u32,
+) {
     if per_minute == 0 {
         return;
     }
@@ -317,7 +425,10 @@ pub fn spawn_probe_worker(catalog: Catalog, app: Arc<App>, playback: Arc<Playbac
                 }
             };
             let mut did = false;
-            let todo: Vec<_> = todo.into_iter().filter(|f| !failed.contains(&f.id.0)).collect();
+            let todo: Vec<_> = todo
+                .into_iter()
+                .filter(|f| !failed.contains(&f.id.0))
+                .collect();
             for f in todo {
                 let name = match names.get(&f.source_id.0) {
                     Some(n) => n.clone(),
@@ -336,10 +447,16 @@ pub fn spawn_probe_worker(catalog: Catalog, app: Arc<App>, playback: Arc<Playbac
                 match playback.probe(&name, &f.path).await {
                     Ok(p) => {
                         let streams = tachyon_api::stream_infos(&p);
-                        if let Err(e) = catalog.record_probe(f.id, p.duration_ms.unwrap_or(0), &p.container, &streams).await {
+                        if let Err(e) = catalog
+                            .record_probe(f.id, p.duration_ms.unwrap_or(0), &p.container, &streams)
+                            .await
+                        {
                             tracing::warn!(path = %f.path, "storing probe: {e}");
                             failed.insert(f.id.0);
-                        } else if let Err(e) = catalog.record_chapters(f.id, &tachyon_api::chapter_rows(&p)).await {
+                        } else if let Err(e) = catalog
+                            .record_chapters(f.id, &tachyon_api::chapter_rows(&p))
+                            .await
+                        {
                             tracing::warn!(path = %f.path, "storing chapters: {e}");
                         }
                     }

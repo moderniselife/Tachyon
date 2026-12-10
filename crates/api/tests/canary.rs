@@ -37,8 +37,28 @@ struct Admin {
 impl AdminHooks for Admin {
     async fn run_canary(&self) -> Result<(), CanaryError> {
         let probes = match self.mode.load(Ordering::SeqCst) {
-            0 => vec![Probe::timed("movie_start", "Movie start", 1200, Some("Heat on seedbox".into())), Probe::skipped("live_1", "Live TV: tuner", "skipped: every tuner is in use by viewers")],
-            1 => vec![Probe::failed("movie_start", "Movie start", Some(900), "HTTP 502: source unreachable"), Probe::timed("search", "Search", 80, None)],
+            0 => vec![
+                Probe::timed(
+                    "movie_start",
+                    "Movie start",
+                    1200,
+                    Some("Heat on seedbox".into()),
+                ),
+                Probe::skipped(
+                    "live_1",
+                    "Live TV: tuner",
+                    "skipped: every tuner is in use by viewers",
+                ),
+            ],
+            1 => vec![
+                Probe::failed(
+                    "movie_start",
+                    "Movie start",
+                    Some(900),
+                    "HTTP 502: source unreachable",
+                ),
+                Probe::timed("search", "Search", 80, None),
+            ],
             2 => return Err(CanaryError::Busy),
             _ => return Err(CanaryError::Unavailable),
         };
@@ -67,42 +87,95 @@ impl T {
             }
         };
         let opts = PgConnectOptions::from_str(&url).unwrap();
-        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+        let admin = match PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+        {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: {e}");
                 return None;
             }
         };
-        let name = format!("tachyon_canary_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let name = format!(
+            "tachyon_canary_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
         let cat = Catalog::from_pool(pool.clone());
         cat.migrate().await.unwrap();
         let mode = Arc::new(AtomicU8::new(0));
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks)).with_admin(Arc::new(Admin { pool, mode: mode.clone() }));
+        let state = ApiState::new(
+            cat.clone(),
+            Tokens::new(b"test-key".to_vec(), 3600),
+            Arc::new(Hooks),
+        )
+        .with_admin(Arc::new(Admin {
+            pool,
+            mode: mode.clone(),
+        }));
         let app = Router::new().nest("/api/v1", router(state));
-        Some(Self { app, cat, admin, name, token: None, mode })
+        Some(Self {
+            app,
+            cat,
+            admin,
+            name,
+            token: None,
+            mode,
+        })
     }
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
-    async fn call(&self, method: &str, path: &str, body: Option<Value>, token: Option<&str>) -> (StatusCode, Value) {
-        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"));
         if let Some(t) = token {
             req = req.header("authorization", format!("Bearer {t}"));
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (status, if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) })
+        (
+            status,
+            if bytes.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+            },
+        )
     }
 
     async fn as_admin(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -110,7 +183,14 @@ impl T {
     }
 
     async fn setup_admin(&mut self) {
-        let (s, v) = self.call("POST", "/auth/setup", Some(json!({"username": "root", "password": "correct horse"})), None).await;
+        let (s, v) = self
+            .call(
+                "POST",
+                "/auth/setup",
+                Some(json!({"username": "root", "password": "correct horse"})),
+                None,
+            )
+            .await;
         assert_eq!(s, StatusCode::OK, "{v}");
         self.token = Some(v["token"].as_str().unwrap().to_owned());
     }
@@ -129,15 +209,41 @@ macro_rules! t {
 async fn needs_an_admin() {
     let mut t = t!();
     t.setup_admin().await;
-    assert_eq!(t.call("GET", "/admin/health/canary", None, None).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(t.call("POST", "/admin/health/canary/run", None, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        t.call("GET", "/admin/health/canary", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        t.call("POST", "/admin/health/canary/run", None, None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
     // A viewer is not an admin.
-    let (s, _) = t.as_admin("POST", "/admin/users", Some(json!({"name": "maya", "password": "pw for tests 7", "admin": false}))).await;
+    let (s, _) = t
+        .as_admin(
+            "POST",
+            "/admin/users",
+            Some(json!({"name": "maya", "password": "pw for tests 7", "admin": false})),
+        )
+        .await;
     assert!(s.is_success(), "{s}");
-    let (s, v) = t.call("POST", "/auth/login", Some(json!({"username": "maya", "password": "pw for tests 7"})), None).await;
+    let (s, v) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": "maya", "password": "pw for tests 7"})),
+            None,
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let viewer = v["token"].as_str().unwrap().to_owned();
-    assert_eq!(t.call("GET", "/admin/health/canary", None, Some(&viewer)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        t.call("GET", "/admin/health/canary", None, Some(&viewer))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     t.finish().await;
 }
 
@@ -177,13 +283,26 @@ async fn run_now_stores_and_summarises() {
     assert_eq!(v["latest"]["ok"], false);
     assert_eq!(v["latest"]["sources"][0]["name"], "seedbox");
     assert_eq!(v["latest"]["host"]["diskFreePercent"], 41.5);
-    let movie = v["probes"].as_array().unwrap().iter().find(|p| p["id"] == "movie_start").unwrap();
+    let movie = v["probes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "movie_start")
+        .unwrap();
     assert_eq!(movie["runs"], 2);
     assert_eq!(movie["successRate"], 0.5);
-    assert_eq!(movie["lastFailure"]["error"], "HTTP 502: source unreachable");
+    assert_eq!(
+        movie["lastFailure"]["error"],
+        "HTTP 502: source unreachable"
+    );
     assert_eq!(movie["series"].as_array().unwrap().len(), 2);
     // The skipped live probe is listed but never counted.
-    let live = v["probes"].as_array().unwrap().iter().find(|p| p["id"] == "live_1").unwrap();
+    let live = v["probes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "live_1")
+        .unwrap();
     assert_eq!(live["runs"], 0);
     assert_eq!(live["successRate"], Value::Null);
     t.finish().await;
@@ -194,9 +313,15 @@ async fn run_now_busy_and_unavailable() {
     let mut t = t!();
     t.setup_admin().await;
     t.mode.store(2, Ordering::SeqCst);
-    assert_eq!(t.as_admin("POST", "/admin/health/canary/run", None).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        t.as_admin("POST", "/admin/health/canary/run", None).await.0,
+        StatusCode::CONFLICT
+    );
     t.mode.store(3, Ordering::SeqCst);
-    assert_eq!(t.as_admin("POST", "/admin/health/canary/run", None).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        t.as_admin("POST", "/admin/health/canary/run", None).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
     t.finish().await;
 }
 
@@ -211,17 +336,26 @@ async fn keeps_30_days_and_filters_by_days() {
     }
     // Recording a run prunes anything older than 30 days.
     canary::record(pool, 10, true, &probes).await.unwrap();
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM canary_runs").fetch_one(pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM canary_runs")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     assert_eq!(n, 3);
     let (_, v) = t.as_admin("GET", "/admin/health/canary?days=7", None).await;
     assert_eq!(v["runs"].as_array().unwrap().len(), 2);
-    let (_, v) = t.as_admin("GET", "/admin/health/canary?days=30", None).await;
+    let (_, v) = t
+        .as_admin("GET", "/admin/health/canary?days=30", None)
+        .await;
     assert_eq!(v["runs"].as_array().unwrap().len(), 3);
     // `days` is clamped to what is kept.
-    let (_, v) = t.as_admin("GET", "/admin/health/canary?days=999", None).await;
+    let (_, v) = t
+        .as_admin("GET", "/admin/health/canary?days=999", None)
+        .await;
     assert_eq!(v["days"], 30);
     // The last runs' titles are what the next run rotates away from.
-    canary::record(pool, 10, true, &json!({ "probes": [], "titles": [7, 8] })).await.unwrap();
+    canary::record(pool, 10, true, &json!({ "probes": [], "titles": [7, 8] }))
+        .await
+        .unwrap();
     assert_eq!(canary::recent_titles(pool, 2).await, vec![7, 8]);
     t.finish().await;
 }
@@ -230,19 +364,47 @@ async fn keeps_30_days_and_filters_by_days() {
 async fn settings_and_hidden_account() {
     let mut t = t!();
     t.setup_admin().await;
-    let (s, v) = t.as_admin("PUT", "/admin/settings", Some(json!({ "canary_interval_minutes": 30, "canary_enabled": false }))).await;
+    let (s, v) = t
+        .as_admin(
+            "PUT",
+            "/admin/settings",
+            Some(json!({ "canary_interval_minutes": 30, "canary_enabled": false })),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (_, v) = t.as_admin("GET", "/admin/health/canary", None).await;
     assert_eq!(v["intervalMinutes"], 30);
     assert_eq!(v["enabled"], false);
-    let (s, _) = t.as_admin("PUT", "/admin/settings", Some(json!({ "canary_interval_minutes": 0 }))).await;
+    let (s, _) = t
+        .as_admin(
+            "PUT",
+            "/admin/settings",
+            Some(json!({ "canary_interval_minutes": 0 })),
+        )
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     // The canary's own account never shows in the users list and cannot sign in.
-    sqlx::query("INSERT INTO users (name, password_hash) VALUES ($1, '!')").bind(canary::CANARY_USER).execute(t.cat.pool()).await.unwrap();
+    sqlx::query("INSERT INTO users (name, password_hash) VALUES ($1, '!')")
+        .bind(canary::CANARY_USER)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
     let (_, v) = t.as_admin("GET", "/admin/users", None).await;
-    let names: Vec<&str> = v["users"].as_array().unwrap().iter().filter_map(|u| u["name"].as_str()).collect();
+    let names: Vec<&str> = v["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|u| u["name"].as_str())
+        .collect();
     assert_eq!(names, vec!["root"]);
-    let (s, _) = t.call("POST", "/auth/login", Some(json!({"username": canary::CANARY_USER, "password": "!"})), None).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": canary::CANARY_USER, "password": "!"})),
+            None,
+        )
+        .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     t.finish().await;
 }

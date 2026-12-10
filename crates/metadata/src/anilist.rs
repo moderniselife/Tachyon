@@ -90,19 +90,35 @@ pub struct Anime {
 
 impl Media {
     fn year(&self) -> Option<i32> {
-        self.start_date.as_ref().and_then(|d| d.year).or(self.season_year)
+        self.start_date
+            .as_ref()
+            .and_then(|d| d.year)
+            .or(self.season_year)
     }
 
     fn names(&self) -> Vec<&str> {
-        [&self.title.romaji, &self.title.english, &self.title.native].into_iter().flatten().map(String::as_str).chain(self.synonyms.iter().map(String::as_str)).collect()
+        [&self.title.romaji, &self.title.english, &self.title.native]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .chain(self.synonyms.iter().map(String::as_str))
+            .collect()
     }
 
     fn is_series(&self) -> bool {
-        matches!(self.format.as_deref(), Some("TV") | Some("TV_SHORT") | Some("ONA"))
+        matches!(
+            self.format.as_deref(),
+            Some("TV") | Some("TV_SHORT") | Some("ONA")
+        )
     }
 
     fn related(&self, kind: &str) -> Option<&Media> {
-        self.relations.as_ref()?.edges.iter().find(|e| e.relation_type == kind && e.node.is_series()).map(|e| &e.node)
+        self.relations
+            .as_ref()?
+            .edges
+            .iter()
+            .find(|e| e.relation_type == kind && e.node.is_series())
+            .map(|e| &e.node)
     }
 }
 
@@ -113,15 +129,13 @@ pub fn pick_match<'a>(hits: &'a [Media], name: &str, year: Option<i32>) -> Optio
     if want.is_empty() {
         return None;
     }
-    hits.iter()
-        .filter(|m| m.is_series())
-        .find(|m| {
-            m.names().iter().any(|n| normalize_title(n) == want)
-                && match (year, m.year()) {
-                    (Some(y), Some(my)) => (y - my).abs() <= 1,
-                    _ => true,
-                }
-        })
+    hits.iter().filter(|m| m.is_series()).find(|m| {
+        m.names().iter().any(|n| normalize_title(n) == want)
+            && match (year, m.year()) {
+                (Some(y), Some(my)) => (y - my).abs() <= 1,
+                _ => true,
+            }
+    })
 }
 
 /// Absolute episode number of `episode` in AniList entry number `season` (1-based).
@@ -134,7 +148,10 @@ pub fn absolute_number(seasons: &[Season], season: i32, episode: i32) -> Option<
     if this.episodes.is_some_and(|n| episode > n) {
         return None;
     }
-    let before: i32 = seasons[..idx].iter().map(|s| s.episodes).sum::<Option<i32>>()?;
+    let before: i32 = seasons[..idx]
+        .iter()
+        .map(|s| s.episodes)
+        .sum::<Option<i32>>()?;
     Some(before + episode)
 }
 
@@ -154,7 +171,10 @@ pub fn parse_page(body: &[u8]) -> Result<Vec<Media>, AniListError> {
         media: Vec<Media>,
     }
     let r: R = serde_json::from_slice(body).map_err(|e| AniListError::Parse(e.to_string()))?;
-    Ok(r.data.and_then(|d| d.page).map(|p| p.media).unwrap_or_default())
+    Ok(r.data
+        .and_then(|d| d.page)
+        .map(|p| p.media)
+        .unwrap_or_default())
 }
 
 pub fn parse_media(body: &[u8]) -> Result<Option<Media>, AniListError> {
@@ -189,19 +209,43 @@ impl AniListClient {
             .build()
             .map_err(|e| AniListError::Http(e.to_string()))?;
         // AniList allows 90 requests a minute; stay well under.
-        Ok(Self { url: url.unwrap_or(DEFAULT_URL).to_owned(), http, limiter: RateLimiter::per_second(1) })
+        Ok(Self {
+            url: url.unwrap_or(DEFAULT_URL).to_owned(),
+            http,
+            limiter: RateLimiter::per_second(1),
+        })
     }
 
     async fn post(&self, query: &str, vars: Value) -> Result<Vec<u8>, AniListError> {
         for attempt in 0..4u32 {
             self.limiter.wait().await;
-            let r = self.http.post(&self.url).header("Content-Type", "application/json").header("Accept", "application/json").body(json!({"query": query, "variables": vars}).to_string()).send().await.map_err(|e| AniListError::Http(e.to_string()))?;
+            let r = self
+                .http
+                .post(&self.url)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .body(json!({"query": query, "variables": vars}).to_string())
+                .send()
+                .await
+                .map_err(|e| AniListError::Http(e.to_string()))?;
             let status = r.status().as_u16();
             match status {
-                200 => return r.bytes().await.map(|b| b.to_vec()).map_err(|e| AniListError::Http(e.to_string())),
+                200 => {
+                    return r
+                        .bytes()
+                        .await
+                        .map(|b| b.to_vec())
+                        .map_err(|e| AniListError::Http(e.to_string()))
+                }
                 404 => return Ok(br#"{"data":null}"#.to_vec()),
                 429 | 500..=599 if attempt < 3 => {
-                    let wait = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).map(|s| s.min(60)).unwrap_or(2u64.pow(attempt + 1));
+                    let wait = r
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .map(|s| s.min(60))
+                        .unwrap_or(2u64.pow(attempt + 1));
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                 }
                 s => return Err(AniListError::Status(s)),
@@ -221,31 +265,53 @@ impl AniListClient {
     }
 
     /// Find the anime and follow prequels back and sequels forward into the season chain.
-    pub async fn lookup(&self, name: &str, year: Option<i32>) -> Result<Option<Anime>, AniListError> {
+    pub async fn lookup(
+        &self,
+        name: &str,
+        year: Option<i32>,
+    ) -> Result<Option<Anime>, AniListError> {
         let hits = self.search(name).await?;
-        let Some(found) = pick_match(&hits, name, year).cloned() else { return Ok(None) };
+        let Some(found) = pick_match(&hits, name, year).cloned() else {
+            return Ok(None);
+        };
         // Back to the first entry.
         let mut first = found;
         for _ in 0..MAX_CHAIN {
-            let Some(prev) = first.related("PREQUEL").map(|m| m.id) else { break };
+            let Some(prev) = first.related("PREQUEL").map(|m| m.id) else {
+                break;
+            };
             match self.media(prev).await? {
                 Some(m) => first = m,
                 None => break,
             }
         }
         // Forward through the sequels.
-        let mut seasons = vec![Season { id: first.id, episodes: first.episodes }];
+        let mut seasons = vec![Season {
+            id: first.id,
+            episodes: first.episodes,
+        }];
         let mut cur = first.clone();
         while seasons.len() < MAX_CHAIN {
-            let Some(next) = cur.related("SEQUEL").map(|m| m.id) else { break };
+            let Some(next) = cur.related("SEQUEL").map(|m| m.id) else {
+                break;
+            };
             if seasons.iter().any(|s| s.id == next) {
                 break;
             }
-            let Some(m) = self.media(next).await? else { break };
-            seasons.push(Season { id: m.id, episodes: m.episodes });
+            let Some(m) = self.media(next).await? else {
+                break;
+            };
+            seasons.push(Season {
+                id: m.id,
+                episodes: m.episodes,
+            });
             cur = m;
         }
-        Ok(Some(Anime { id: first.id, titles: first.title.clone(), seasons }))
+        Ok(Some(Anime {
+            id: first.id,
+            titles: first.title.clone(),
+            seasons,
+        }))
     }
 }
 
@@ -266,7 +332,10 @@ mod tests {
         assert_eq!(m.title.romaji.as_deref(), Some("Shingeki no Kyojin"));
         assert_eq!(m.title.english.as_deref(), Some("Attack on Titan"));
         // Romaji and synonyms match too.
-        assert_eq!(pick_match(&hits, "Shingeki no Kyojin", None).map(|m| m.id), Some(16498));
+        assert_eq!(
+            pick_match(&hits, "Shingeki no Kyojin", None).map(|m| m.id),
+            Some(16498)
+        );
         assert!(pick_match(&hits, "Attack on Titan", Some(1990)).is_none());
         assert_eq!(m.related("SEQUEL").map(|m| m.id), Some(25777));
     }
@@ -281,7 +350,20 @@ mod tests {
 
     #[test]
     fn absolute_numbers_continue_across_entries() {
-        let s = [Season { id: 1, episodes: Some(25) }, Season { id: 2, episodes: Some(12) }, Season { id: 3, episodes: Some(22) }];
+        let s = [
+            Season {
+                id: 1,
+                episodes: Some(25),
+            },
+            Season {
+                id: 2,
+                episodes: Some(12),
+            },
+            Season {
+                id: 3,
+                episodes: Some(22),
+            },
+        ];
         assert_eq!(absolute_number(&s, 1, 1), Some(1));
         assert_eq!(absolute_number(&s, 2, 1), Some(26));
         assert_eq!(absolute_number(&s, 3, 22), Some(59));
@@ -289,7 +371,16 @@ mod tests {
         assert_eq!(absolute_number(&s, 2, 13), None);
         assert_eq!(absolute_number(&s, 4, 1), None);
         // An airing entry with an unknown count can only be the last.
-        let open = [Season { id: 1, episodes: None }, Season { id: 2, episodes: Some(5) }];
+        let open = [
+            Season {
+                id: 1,
+                episodes: None,
+            },
+            Season {
+                id: 2,
+                episodes: Some(5),
+            },
+        ];
         assert_eq!(absolute_number(&open, 1, 3), Some(3));
         assert_eq!(absolute_number(&open, 2, 1), None);
     }

@@ -83,23 +83,43 @@ pub fn parse_syndicate(text: &str) -> Result<SyndicateImport, String> {
     }
 
     let mut channels = vec![];
-    let list = root.get("channels").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let list = root
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     for (i, c) in list.into_iter().enumerate() {
-        let toml::Value::Table(mut t) = c else { continue };
+        let toml::Value::Table(mut t) = c else {
+            continue;
+        };
         let number = t.remove("number").and_then(|v| v.as_integer()).unwrap_or(0) as i32;
-        let name = t.remove("name").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        let name = t
+            .remove("name")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
         if number <= 0 || name.is_empty() {
             warnings.push(format!("channel #{} has no number or name: skipped", i + 1));
             continue;
         }
-        let color = t.remove("color").and_then(|v| v.as_str().map(str::to_owned));
-        let color2 = t.remove("color2").and_then(|v| v.as_str().map(str::to_owned));
-        let group = t.remove("group").and_then(|v| v.as_str().map(str::to_owned));
-        let enabled = t.remove("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        let color = t
+            .remove("color")
+            .and_then(|v| v.as_str().map(str::to_owned));
+        let color2 = t
+            .remove("color2")
+            .and_then(|v| v.as_str().map(str::to_owned));
+        let group = t
+            .remove("group")
+            .and_then(|v| v.as_str().map(str::to_owned));
+        let enabled = t
+            .remove("enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         let mut template: Template = match toml::Value::Table(t).try_into() {
             Ok(t) => t,
             Err(e) => {
-                warnings.push(format!("channel {number} {name}: template not understood ({e}): skipped"));
+                warnings.push(format!(
+                    "channel {number} {name}: template not understood ({e}): skipped"
+                ));
                 continue;
             }
         };
@@ -112,12 +132,27 @@ pub fn parse_syndicate(text: &str) -> Result<SyndicateImport, String> {
                 Some(p) => {
                     template.pools.insert(pn, p.clone());
                 }
-                None => warnings.push(format!("channel {number} {name}: pool '{pn}' is not defined")),
+                None => warnings.push(format!(
+                    "channel {number} {name}: pool '{pn}' is not defined"
+                )),
             }
         }
-        let single = template.show.is_some() && template.all_slots().all(|s| s.pool.as_ref().is_some_and(|p| p.names().iter().all(|n| n.starts_with("show:"))));
-        let classification = template.style.clone().unwrap_or_else(|| "subscription".into());
-        let classification = if ["fta", "subscription", "kids", "none"].contains(&classification.as_str()) { classification } else { "subscription".into() };
+        let single = template.show.is_some()
+            && template.all_slots().all(|s| {
+                s.pool
+                    .as_ref()
+                    .is_some_and(|p| p.names().iter().all(|n| n.starts_with("show:")))
+            });
+        let classification = template
+            .style
+            .clone()
+            .unwrap_or_else(|| "subscription".into());
+        let classification =
+            if ["fta", "subscription", "kids", "none"].contains(&classification.as_str()) {
+                classification
+            } else {
+                "subscription".into()
+            };
         let show_title = template.show.as_ref().map(|s| s.names().join("|"));
         let tv = serde_json::to_value(&template).map_err(|e| e.to_string())?;
         channels.push(NewChannel {
@@ -125,7 +160,14 @@ pub fn parse_syndicate(text: &str) -> Result<SyndicateImport, String> {
             name,
             logo: None,
             group_title: group,
-            kind: Some(if single { "single-show" } else { "syndicate-template" }.into()),
+            kind: Some(
+                if single {
+                    "single-show"
+                } else {
+                    "syndicate-template"
+                }
+                .into(),
+            ),
             template: Some(tv),
             config: Some(json!({ "color": color, "color2": color2, "show": show_title })),
             brief: None,
@@ -136,7 +178,11 @@ pub fn parse_syndicate(text: &str) -> Result<SyndicateImport, String> {
             origin: Some("syndicate".into()),
         });
     }
-    Ok(SyndicateImport { settings, channels, warnings })
+    Ok(SyndicateImport {
+        settings,
+        channels,
+        warnings,
+    })
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -153,9 +199,21 @@ pub struct ImportSummary {
 /// settings and show overrides are saved. A channel that an admin made by hand is never overwritten.
 pub async fn import_syndicate(pool: &PgPool, text: &str) -> Result<ImportSummary, ChannelError> {
     let parsed = parse_syndicate(text).map_err(ChannelError::Invalid)?;
-    let run_id: i64 = sqlx::query_scalar("INSERT INTO vchannel_import_runs (source) VALUES ('syndicate') RETURNING id").fetch_one(pool).await?;
-    let mut sum = ImportSummary { run_id, warnings: parsed.warnings.clone(), ..Default::default() };
-    let mut report: Vec<Value> = parsed.warnings.iter().map(|w| json!({"status": "warning", "note": w})).collect();
+    let run_id: i64 = sqlx::query_scalar(
+        "INSERT INTO vchannel_import_runs (source) VALUES ('syndicate') RETURNING id",
+    )
+    .fetch_one(pool)
+    .await?;
+    let mut sum = ImportSummary {
+        run_id,
+        warnings: parsed.warnings.clone(),
+        ..Default::default()
+    };
+    let mut report: Vec<Value> = parsed
+        .warnings
+        .iter()
+        .map(|w| json!({"status": "warning", "note": w}))
+        .collect();
 
     // keep the planner knobs the admin set elsewhere (timezone) but take Syndicate's settings and overrides
     let mut settings = parsed.settings.clone();
@@ -163,7 +221,11 @@ pub async fn import_syndicate(pool: &PgPool, text: &str) -> Result<ImportSummary
     save_settings(pool, &settings).await?;
 
     for n in parsed.channels {
-        let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, origin FROM vchannels WHERE number = $1").bind(n.number).fetch_optional(pool).await?;
+        let existing: Option<(i64, String)> =
+            sqlx::query_as("SELECT id, origin FROM vchannels WHERE number = $1")
+                .bind(n.number)
+                .fetch_optional(pool)
+                .await?;
         match existing {
             None => {
                 let c = create_channel(pool, n).await?;
@@ -172,7 +234,12 @@ pub async fn import_syndicate(pool: &PgPool, text: &str) -> Result<ImportSummary
             }
             Some((id, origin)) if origin == "syndicate" => {
                 let patch = json!({"name": n.name, "kind": n.kind, "template": n.template, "config": n.config, "classification": n.classification, "enabled": n.enabled});
-                let c = update_channel(pool, id, &ChannelPatch(patch.as_object().cloned().unwrap_or_default())).await?;
+                let c = update_channel(
+                    pool,
+                    id,
+                    &ChannelPatch(patch.as_object().cloned().unwrap_or_default()),
+                )
+                .await?;
                 sum.updated += 1;
                 report.push(json!({"status": "updated", "number": c.number, "name": c.name}));
             }

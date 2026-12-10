@@ -16,7 +16,13 @@ pub struct ApiError {
 
 impl ApiError {
     fn new(status: StatusCode, code: &'static str, message: &str) -> Self {
-        Self { status, code, message: message.to_owned(), retry_after: None, data: None }
+        Self {
+            status,
+            code,
+            message: message.to_owned(),
+            retry_after: None,
+            data: None,
+        }
     }
     pub fn bad_request(m: &str) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", m)
@@ -32,7 +38,11 @@ impl ApiError {
     }
     /// The profile has a PIN: switch with `POST /auth/profile`.
     pub fn pin_required() -> Self {
-        Self::new(StatusCode::FORBIDDEN, "pin_required", "this profile needs its PIN")
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "pin_required",
+            "this profile needs its PIN",
+        )
     }
     /// The thing existed but is finished with (a cancelled transcode job).
     pub fn gone(m: &str) -> Self {
@@ -58,15 +68,25 @@ impl ApiError {
     }
     /// Too many attempts: try again in `retry_after` seconds.
     pub fn too_many_requests(m: &str, retry_after: u64) -> Self {
-        Self { retry_after: Some(retry_after), ..Self::new(StatusCode::TOO_MANY_REQUESTS, "too_many_requests", m) }
+        Self {
+            retry_after: Some(retry_after),
+            ..Self::new(StatusCode::TOO_MANY_REQUESTS, "too_many_requests", m)
+        }
     }
     /// The TMDB title (or name) is already attached to another title of this library.
     pub fn duplicate_match(m: &str, other: i64) -> Self {
-        Self { data: Some(serde_json::json!({ "titleId": other.to_string() })), ..Self::new(StatusCode::CONFLICT, "duplicate_match", m) }
+        Self {
+            data: Some(serde_json::json!({ "titleId": other.to_string() })),
+            ..Self::new(StatusCode::CONFLICT, "duplicate_match", m)
+        }
     }
     /// The password was right; the account also needs its authenticator code (`code`).
     pub fn two_factor_required() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "two_factor_required", "enter the code from your authenticator app")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "two_factor_required",
+            "enter the code from your authenticator app",
+        )
     }
     pub fn internal(m: &str) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", m)
@@ -80,7 +100,11 @@ impl IntoResponse for ApiError {
         }
         // An unexpected failure's text (database errors, file paths) stays in the server log: the
         // caller may be anyone. Deliberate 5xx answers (unavailable, bad gateway) keep theirs.
-        let message = if self.code == "internal" { "something went wrong on the server; the details are in its log".to_owned() } else { self.message };
+        let message = if self.code == "internal" {
+            "something went wrong on the server; the details are in its log".to_owned()
+        } else {
+            self.message
+        };
         let mut error = serde_json::json!({ "code": self.code, "message": message });
         if let Some(d) = self.data {
             error["data"] = d;
@@ -88,7 +112,10 @@ impl IntoResponse for ApiError {
         let body = serde_json::json!({ "error": error });
         let mut res = (self.status, Json(body)).into_response();
         if let Some(secs) = self.retry_after {
-            res.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(secs));
+            res.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from(secs),
+            );
         }
         res
     }
@@ -111,10 +138,14 @@ fn client_db_error(e: &sqlx::Error) -> Option<ApiError> {
     let code = e.as_database_error()?.code()?;
     Some(match code.as_ref() {
         "22021" | "22P05" => ApiError::bad_request("text can't contain a NUL character"),
-        "22P02" | "22003" | "22008" | "22007" | "2201W" | "2201X" | "22001" => ApiError::bad_request("a value in the request is out of range or malformed"),
+        "22P02" | "22003" | "22008" | "22007" | "2201W" | "2201X" | "22001" => {
+            ApiError::bad_request("a value in the request is out of range or malformed")
+        }
         "23505" => ApiError::conflict("that already exists"),
         "23503" => ApiError::bad_request("the request refers to something that doesn't exist"),
-        "40P01" | "40001" => ApiError::unavailable("the server was busy with the same rows; try again"),
+        "40P01" | "40001" => {
+            ApiError::unavailable("the server was busy with the same rows; try again")
+        }
         _ => return None,
     })
 }

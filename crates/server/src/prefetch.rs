@@ -26,7 +26,12 @@ pub struct Prefetch {
 impl Prefetch {
     /// Reads `head_len` bytes from the start and the last `TAIL_BYTES` at once. None when the
     /// source says the file is not `size` bytes (the catalog is out of date): the caller reads it plainly.
-    pub async fn fetch(source: Arc<Source>, path: &str, size: u64, head_len: u64) -> anyhow::Result<Option<Self>> {
+    pub async fn fetch(
+        source: Arc<Source>,
+        path: &str,
+        size: u64,
+        head_len: u64,
+    ) -> anyhow::Result<Option<Self>> {
         let head_len = head_len.min(size);
         let tail_at = size.saturating_sub(TAIL_BYTES).max(head_len);
         let head_fut = source.read_with_total(path, 0, head_len as usize);
@@ -42,8 +47,19 @@ impl Prefetch {
         if total.is_some_and(|t| t != size) || (head.len() as u64) < head_len {
             return Ok(None);
         }
-        tracing::debug!(path, head = head.len(), tail = tail.as_ref().map(|t| t.1.len()).unwrap_or(0), "prefetched head and tail together");
-        Ok(Some(Self { source, path: path.to_string(), size, head, tail }))
+        tracing::debug!(
+            path,
+            head = head.len(),
+            tail = tail.as_ref().map(|t| t.1.len()).unwrap_or(0),
+            "prefetched head and tail together"
+        );
+        Ok(Some(Self {
+            source,
+            path: path.to_string(),
+            size,
+            head,
+            tail,
+        }))
     }
 }
 

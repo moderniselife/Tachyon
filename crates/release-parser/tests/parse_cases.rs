@@ -1,6 +1,8 @@
 //! Table-driven parser tests. Each case lists only the fields it cares about.
 
-use tachyon_release_parser::{normalize_title, parse, AudioCodec as A, Hdr, Kind, Release, Source as S, VideoCodec as V};
+use tachyon_release_parser::{
+    normalize_title, parse, AudioCodec as A, Hdr, Kind, Release, Source as S, VideoCodec as V,
+};
 
 #[derive(Default)]
 struct Case {
@@ -34,7 +36,12 @@ struct Case {
 }
 
 fn c(path: &'static str, kind: Kind, title: &'static str) -> Case {
-    Case { path, kind: Some(kind), title: Some(title), ..Case::default() }
+    Case {
+        path,
+        kind: Some(kind),
+        title: Some(title),
+        ..Case::default()
+    }
 }
 fn movie(path: &'static str, title: &'static str, year: u16) -> Case {
     c(path, Kind::Movie, title).year(year)
@@ -44,36 +51,126 @@ fn ep(path: &'static str, title: &'static str, season: u32, eps: &[u32]) -> Case
 }
 
 impl Case {
-    fn year(mut self, y: u16) -> Self { self.year = Some(Some(y)); self }
-    fn no_year(mut self) -> Self { self.year = Some(None); self }
-    fn season(mut self, s: u32) -> Self { self.season = Some(Some(s)); self }
-    fn no_season(mut self) -> Self { self.season = Some(None); self }
-    fn eps(mut self, e: &[u32]) -> Self { self.episodes = Some(e.to_vec()); self }
-    fn abs(mut self, a: u32) -> Self { self.abs = Some(Some(a)); self }
-    fn special(mut self) -> Self { self.special = Some(true); self }
-    fn air(mut self, y: u16, m: u8, d: u8) -> Self { self.air = Some(Some((y, m, d))); self }
-    fn ep_title(mut self, t: &'static str) -> Self { self.ep_title = Some(Some(t)); self }
-    fn no_ep_title(mut self) -> Self { self.ep_title = Some(None); self }
-    fn res(mut self, r: u16) -> Self { self.res = Some(Some(r)); self }
-    fn src(mut self, s: S) -> Self { self.source = Some(Some(s)); self }
-    fn svc(mut self, s: &'static str) -> Self { self.service = Some(Some(s)); self }
-    fn vc(mut self, v: V) -> Self { self.vcodec = Some(Some(v)); self }
-    fn hdr(mut self, h: &[Hdr]) -> Self { self.hdr = Some(h.to_vec()); self }
-    fn bits(mut self, b: u8) -> Self { self.bits = Some(Some(b)); self }
-    fn audio(mut self, a: A, ch: Option<&'static str>) -> Self { self.audio = Some(Some((a, ch, false))); self }
-    fn atmos(mut self, a: A, ch: Option<&'static str>) -> Self { self.audio = Some(Some((a, ch, true))); self }
-    fn langs(mut self, l: &[&'static str]) -> Self { self.langs = Some(l.to_vec()); self }
-    fn dual(mut self) -> Self { self.dual = Some(true); self }
-    fn msub(mut self) -> Self { self.msub = Some(true); self }
-    fn group(mut self, g: &'static str) -> Self { self.group = Some(Some(g)); self }
-    fn no_group(mut self) -> Self { self.group = Some(None); self }
-    fn crc(mut self, g: &'static str) -> Self { self.crc = Some(Some(g)); self }
-    fn no_crc(mut self) -> Self { self.crc = Some(None); self }
-    fn proper(mut self) -> Self { self.proper = Some(true); self }
-    fn repack(mut self) -> Self { self.repack = Some(true); self }
-    fn ver(mut self, v: u8) -> Self { self.version = Some(Some(v)); self }
-    fn edition(mut self, e: &'static str) -> Self { self.edition = Some(Some(e)); self }
-    fn ext(mut self, e: &'static str) -> Self { self.ext = Some(Some(e)); self }
+    fn year(mut self, y: u16) -> Self {
+        self.year = Some(Some(y));
+        self
+    }
+    fn no_year(mut self) -> Self {
+        self.year = Some(None);
+        self
+    }
+    fn season(mut self, s: u32) -> Self {
+        self.season = Some(Some(s));
+        self
+    }
+    fn no_season(mut self) -> Self {
+        self.season = Some(None);
+        self
+    }
+    fn eps(mut self, e: &[u32]) -> Self {
+        self.episodes = Some(e.to_vec());
+        self
+    }
+    fn abs(mut self, a: u32) -> Self {
+        self.abs = Some(Some(a));
+        self
+    }
+    fn special(mut self) -> Self {
+        self.special = Some(true);
+        self
+    }
+    fn air(mut self, y: u16, m: u8, d: u8) -> Self {
+        self.air = Some(Some((y, m, d)));
+        self
+    }
+    fn ep_title(mut self, t: &'static str) -> Self {
+        self.ep_title = Some(Some(t));
+        self
+    }
+    fn no_ep_title(mut self) -> Self {
+        self.ep_title = Some(None);
+        self
+    }
+    fn res(mut self, r: u16) -> Self {
+        self.res = Some(Some(r));
+        self
+    }
+    fn src(mut self, s: S) -> Self {
+        self.source = Some(Some(s));
+        self
+    }
+    fn svc(mut self, s: &'static str) -> Self {
+        self.service = Some(Some(s));
+        self
+    }
+    fn vc(mut self, v: V) -> Self {
+        self.vcodec = Some(Some(v));
+        self
+    }
+    fn hdr(mut self, h: &[Hdr]) -> Self {
+        self.hdr = Some(h.to_vec());
+        self
+    }
+    fn bits(mut self, b: u8) -> Self {
+        self.bits = Some(Some(b));
+        self
+    }
+    fn audio(mut self, a: A, ch: Option<&'static str>) -> Self {
+        self.audio = Some(Some((a, ch, false)));
+        self
+    }
+    fn atmos(mut self, a: A, ch: Option<&'static str>) -> Self {
+        self.audio = Some(Some((a, ch, true)));
+        self
+    }
+    fn langs(mut self, l: &[&'static str]) -> Self {
+        self.langs = Some(l.to_vec());
+        self
+    }
+    fn dual(mut self) -> Self {
+        self.dual = Some(true);
+        self
+    }
+    fn msub(mut self) -> Self {
+        self.msub = Some(true);
+        self
+    }
+    fn group(mut self, g: &'static str) -> Self {
+        self.group = Some(Some(g));
+        self
+    }
+    fn no_group(mut self) -> Self {
+        self.group = Some(None);
+        self
+    }
+    fn crc(mut self, g: &'static str) -> Self {
+        self.crc = Some(Some(g));
+        self
+    }
+    fn no_crc(mut self) -> Self {
+        self.crc = Some(None);
+        self
+    }
+    fn proper(mut self) -> Self {
+        self.proper = Some(true);
+        self
+    }
+    fn repack(mut self) -> Self {
+        self.repack = Some(true);
+        self
+    }
+    fn ver(mut self, v: u8) -> Self {
+        self.version = Some(Some(v));
+        self
+    }
+    fn edition(mut self, e: &'static str) -> Self {
+        self.edition = Some(Some(e));
+        self
+    }
+    fn ext(mut self, e: &'static str) -> Self {
+        self.ext = Some(Some(e));
+        self
+    }
 }
 
 fn check(case: &Case, r: &Release, errs: &mut Vec<String>) {
@@ -98,20 +195,39 @@ fn check(case: &Case, r: &Release, errs: &mut Vec<String>) {
     eq!("abs", case.abs, r.absolute_episode);
     eq!("special", case.special, r.special);
     eq!("air", case.air, r.air_date);
-    eq!("ep_title", case.ep_title.map(|o| o.map(String::from)), r.episode_title);
+    eq!(
+        "ep_title",
+        case.ep_title.map(|o| o.map(String::from)),
+        r.episode_title
+    );
     eq!("res", case.res, r.resolution);
     eq!("source", case.source, r.source);
-    eq!("service", case.service.map(|o| o.map(String::from)), r.service);
+    eq!(
+        "service",
+        case.service.map(|o| o.map(String::from)),
+        r.service
+    );
     eq!("vcodec", case.vcodec, r.video_codec);
     eq!("hdr", case.hdr, r.hdr);
     eq!("bits", case.bits, r.bit_depth);
-    let got_audio = r.audio.as_ref().map(|a| (a.codec, a.channels.clone(), a.atmos));
+    let got_audio = r
+        .audio
+        .as_ref()
+        .map(|a| (a.codec, a.channels.clone(), a.atmos));
     eq!(
         "audio",
-        case.audio.as_ref().map(|o| o.as_ref().map(|(a, ch, at)| (*a, ch.map(String::from), *at))),
+        case.audio.as_ref().map(|o| o
+            .as_ref()
+            .map(|(a, ch, at)| (*a, ch.map(String::from), *at))),
         got_audio
     );
-    eq!("langs", case.langs.as_ref().map(|l| l.iter().map(|s| s.to_string()).collect::<Vec<_>>()), r.languages);
+    eq!(
+        "langs",
+        case.langs
+            .as_ref()
+            .map(|l| l.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+        r.languages
+    );
     eq!("dual", case.dual, r.dual_audio);
     eq!("msub", case.msub, r.multi_sub);
     eq!("group", case.group.map(|o| o.map(String::from)), r.group);
@@ -119,7 +235,11 @@ fn check(case: &Case, r: &Release, errs: &mut Vec<String>) {
     eq!("proper", case.proper, r.proper);
     eq!("repack", case.repack, r.repack);
     eq!("version", case.version, r.version);
-    eq!("edition", case.edition.map(|o| o.map(String::from)), r.edition);
+    eq!(
+        "edition",
+        case.edition.map(|o| o.map(String::from)),
+        r.edition
+    );
     eq!("ext", case.ext.map(|o| o.map(String::from)), r.extension);
 }
 
@@ -381,13 +501,20 @@ fn cases() -> Vec<Case> {
 }
 
 impl Case {
-    fn ext_none(mut self) -> Self { self.ext = Some(None); self }
+    fn ext_none(mut self) -> Self {
+        self.ext = Some(None);
+        self
+    }
 }
 
 #[test]
 fn table_of_real_world_paths() {
     let cases = cases();
-    assert!(cases.len() >= 120, "need at least 120 cases, have {}", cases.len());
+    assert!(
+        cases.len() >= 120,
+        "need at least 120 cases, have {}",
+        cases.len()
+    );
     let mut failures = Vec::new();
     for case in &cases {
         let r = parse(case.path);
@@ -397,7 +524,13 @@ fn table_of_real_world_paths() {
             failures.push(format!("{:?}\n{}", case.path, errs.join("\n")));
         }
     }
-    assert!(failures.is_empty(), "{} of {} cases failed:\n\n{}", failures.len(), cases.len(), failures.join("\n\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n\n")
+    );
 }
 
 #[test]
@@ -405,14 +538,20 @@ fn normalize_title_table() {
     let t = [
         ("The Office (US)", "office us"),
         ("The.Office.US", "office us"),
-        ("Marvel's Agents of S.H.I.E.L.D.", "marvels agents of shield"),
+        (
+            "Marvel's Agents of S.H.I.E.L.D.",
+            "marvels agents of shield",
+        ),
         ("Marvels Agents of S H I E L D", "marvels agents of shield"),
         ("Law & Order", "law and order"),
         ("Law and Order", "law and order"),
         ("A Space Odyssey", "space odyssey"),
         ("An Education", "education"),
         ("The", "the"),
-        ("Spider-Man: Into the Spider-Verse", "spider man into the spider verse"),
+        (
+            "Spider-Man: Into the Spider-Verse",
+            "spider man into the spider verse",
+        ),
         ("Amélie", "amelie"),
         ("  Lots   of   space  ", "lots of space"),
         ("9-1-1", "9 1 1"),
@@ -427,20 +566,118 @@ fn normalize_title_table() {
     for (input, want) in t {
         assert_eq!(normalize_title(input), want, "input {input:?}");
     }
-    assert_eq!(normalize_title("The Office (US)"), normalize_title("The.Office.US"));
+    assert_eq!(
+        normalize_title("The Office (US)"),
+        normalize_title("The.Office.US")
+    );
 }
 
 #[test]
 fn never_panics_on_odd_input() {
     let frags = [
-        "", " ", ".", "..", "-", "--", "[", "]", "[]", "()", "(", ")", "{", "}", "/", "\\", "S", "E", "S01", "E01",
-        "S01E01", "S99E9999", "1x01", "99x999", "2019", "1900", "2035", "9999", "0000", "1080p", "720", "x264",
-        "H.264", "DD5.1", "DDP", "DTS-HD", "DTS", "DTS-X", "HDR10+", "DV", "WEB-DL", "WEB", "BD", "BluRay",
-        "REMUX", "-GROUP", "[Group]", "[5879D70E]", "(2019)", "OVA", "OVA 99", "- 05", " - ", "v2", "05v2",
-        "ñ", "é", "日本語", "🎬", "\u{0}", "\u{200b}", "a\u{301}", "Ä", "ß", "İ", "\t", "\n", "  ", "..", "~",
-        "S01-S06", "Season 1", "Season", "Specials", "2024.03.15", "15.03.2024", "99.99.2024", "00.00.0000",
-        "E1-E999", "S01E01-E0", "S01E01-", "E", "ep", "Episode", "[[[", "]]]", "((", "))", "mkv", ".mkv", "Sample",
-        "trailer", "AAC", "AAC2.0", "TrueHD", "Atmos", "10bit", "Hi10P", "MULTi", "GERMAN", "NF", "CR", "iP",
+        "",
+        " ",
+        ".",
+        "..",
+        "-",
+        "--",
+        "[",
+        "]",
+        "[]",
+        "()",
+        "(",
+        ")",
+        "{",
+        "}",
+        "/",
+        "\\",
+        "S",
+        "E",
+        "S01",
+        "E01",
+        "S01E01",
+        "S99E9999",
+        "1x01",
+        "99x999",
+        "2019",
+        "1900",
+        "2035",
+        "9999",
+        "0000",
+        "1080p",
+        "720",
+        "x264",
+        "H.264",
+        "DD5.1",
+        "DDP",
+        "DTS-HD",
+        "DTS",
+        "DTS-X",
+        "HDR10+",
+        "DV",
+        "WEB-DL",
+        "WEB",
+        "BD",
+        "BluRay",
+        "REMUX",
+        "-GROUP",
+        "[Group]",
+        "[5879D70E]",
+        "(2019)",
+        "OVA",
+        "OVA 99",
+        "- 05",
+        " - ",
+        "v2",
+        "05v2",
+        "ñ",
+        "é",
+        "日本語",
+        "🎬",
+        "\u{0}",
+        "\u{200b}",
+        "a\u{301}",
+        "Ä",
+        "ß",
+        "İ",
+        "\t",
+        "\n",
+        "  ",
+        "..",
+        "~",
+        "S01-S06",
+        "Season 1",
+        "Season",
+        "Specials",
+        "2024.03.15",
+        "15.03.2024",
+        "99.99.2024",
+        "00.00.0000",
+        "E1-E999",
+        "S01E01-E0",
+        "S01E01-",
+        "E",
+        "ep",
+        "Episode",
+        "[[[",
+        "]]]",
+        "((",
+        "))",
+        "mkv",
+        ".mkv",
+        "Sample",
+        "trailer",
+        "AAC",
+        "AAC2.0",
+        "TrueHD",
+        "Atmos",
+        "10bit",
+        "Hi10P",
+        "MULTi",
+        "GERMAN",
+        "NF",
+        "CR",
+        "iP",
     ];
     let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = || {
@@ -488,11 +725,23 @@ fn release_round_trips_through_serde() {
 #[test]
 fn edition_comes_from_the_folder_name_too() {
     for (path, want) in [
-        ("Movies/Blade Runner (1982) {edition-Final Cut}/Blade Runner (1982).mkv", Some("Final Cut")),
-        ("Movies/Blade.Runner.1982.Directors.Cut.1080p.BluRay.x264-GRP/blade.runner.mkv", Some("Director's Cut")),
-        ("Movies/Alien (1979) Extended Edition/Alien (1979) 1080p.mkv", Some("Extended")),
+        (
+            "Movies/Blade Runner (1982) {edition-Final Cut}/Blade Runner (1982).mkv",
+            Some("Final Cut"),
+        ),
+        (
+            "Movies/Blade.Runner.1982.Directors.Cut.1080p.BluRay.x264-GRP/blade.runner.mkv",
+            Some("Director's Cut"),
+        ),
+        (
+            "Movies/Alien (1979) Extended Edition/Alien (1979) 1080p.mkv",
+            Some("Extended"),
+        ),
         ("Movies/Heat (1995) [IMAX]/Heat (1995).mkv", Some("IMAX")),
-        ("Movies/Heat (1995)/Heat (1995) - Theatrical Cut.mkv", Some("Theatrical")),
+        (
+            "Movies/Heat (1995)/Heat (1995) - Theatrical Cut.mkv",
+            Some("Theatrical"),
+        ),
         ("Movies/Heat (1995)/Heat (1995).mkv", None),
     ] {
         assert_eq!(parse(path).edition.as_deref(), want, "{path}");
@@ -502,9 +751,18 @@ fn edition_comes_from_the_folder_name_too() {
 #[test]
 fn pack_labels_are_not_part_of_the_show_name() {
     for (p, t) in [
-        ("__all__/Vikings Complete Series Mp4 1080p/Vikings S01E01.mp4", "Vikings"),
-        ("shows/Bones Complete Series/Season 1/Bones S01E01.mkv", "Bones"),
-        ("shows/Friends - The Complete Series (1994-2004)/Season 2/Friends S02E03.mkv", "Friends"),
+        (
+            "__all__/Vikings Complete Series Mp4 1080p/Vikings S01E01.mp4",
+            "Vikings",
+        ),
+        (
+            "shows/Bones Complete Series/Season 1/Bones S01E01.mkv",
+            "Bones",
+        ),
+        (
+            "shows/Friends - The Complete Series (1994-2004)/Season 2/Friends S02E03.mkv",
+            "Friends",
+        ),
     ] {
         assert_eq!(parse(p).title, t, "{p}");
     }
@@ -512,12 +770,17 @@ fn pack_labels_are_not_part_of_the_show_name() {
 
 #[test]
 fn files_named_by_tools_take_the_folder_title() {
-    let r = tachyon_release_parser::parse("movies/Play.Dead.2025.1080P.BLURAY.X264-WATCHABLE/watchable-playdead2025-1080.mkv");
+    let r = tachyon_release_parser::parse(
+        "movies/Play.Dead.2025.1080P.BLURAY.X264-WATCHABLE/watchable-playdead2025-1080.mkv",
+    );
     assert_eq!((r.title.as_str(), r.year), ("Play Dead", Some(2025)));
     let r = tachyon_release_parser::parse("movies/Slither (2006)/00000.m2ts");
     assert_eq!((r.title.as_str(), r.year), ("Slither", Some(2006)));
     let r = tachyon_release_parser::parse("movies/www UIndex org - Money Heist The Phenomenon 2020 1080p MultiAudio NF WEB-DL DDP5 1 H 264-maez/1dd5bd8e33944e4ba2c273aafd4cb12b.mkv");
-    assert_eq!((r.title.as_str(), r.year), ("Money Heist The Phenomenon", Some(2020)));
+    assert_eq!(
+        (r.title.as_str(), r.year),
+        ("Money Heist The Phenomenon", Some(2020))
+    );
     // a real one-word title stays
     let r = tachyon_release_parser::parse("movies/Films 2020/Tenet (2020).mkv");
     assert_eq!(r.title, "Tenet");

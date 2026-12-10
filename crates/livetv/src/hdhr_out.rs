@@ -24,7 +24,9 @@ pub fn device_id(key: &str) -> String {
     let h = Sha256::digest(key.as_bytes());
     let mut id = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) & 0x00ff_ffff | 0x1000_0000;
     // the last nibble is a checksum over the first seven
-    const LOOKUP: [u32; 16] = [0xA, 0x5, 0xF, 0x6, 0x7, 0xC, 0x1, 0xB, 0x9, 0x2, 0x8, 0xD, 0x4, 0x3, 0xE, 0x0];
+    const LOOKUP: [u32; 16] = [
+        0xA, 0x5, 0xF, 0x6, 0x7, 0xC, 0x1, 0xB, 0x9, 0x2, 0x8, 0xD, 0x4, 0x3, 0xE, 0x0,
+    ];
     let mut checksum = 0u32;
     for n in 1..8 {
         checksum ^= LOOKUP[((id >> (4 * n)) & 0xF) as usize];
@@ -96,7 +98,9 @@ fn xmltv_time(t: DateTime<Utc>) -> String {
 
 /// XMLTV for the channels; a channel's id is its number (what the lineup's `GuideNumber` says).
 pub fn xmltv(channels: &[Channel], programmes: &[Programme]) -> String {
-    let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"tachyon\">\n");
+    let mut s = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"tachyon\">\n",
+    );
     for c in channels.iter().filter(|c| c.enabled) {
         s.push_str(&format!("  <channel id=\"{}\">\n    <display-name>{}</display-name>\n    <display-name>{}</display-name>\n", esc(&c.number), esc(&c.name), esc(&c.number)));
         if let Some(l) = c.logo.as_deref().filter(|l| l.starts_with("http")) {
@@ -105,8 +109,16 @@ pub fn xmltv(channels: &[Channel], programmes: &[Programme]) -> String {
         s.push_str("  </channel>\n");
     }
     for p in programmes {
-        let Some(c) = channels.iter().find(|c| c.id == p.channel_id && c.enabled) else { continue };
-        s.push_str(&format!("  <programme start=\"{}\" stop=\"{}\" channel=\"{}\">\n    <title>{}</title>\n", xmltv_time(p.start_at), xmltv_time(p.stop_at), esc(&c.number), esc(&p.title)));
+        let Some(c) = channels.iter().find(|c| c.id == p.channel_id && c.enabled) else {
+            continue;
+        };
+        s.push_str(&format!(
+            "  <programme start=\"{}\" stop=\"{}\" channel=\"{}\">\n    <title>{}</title>\n",
+            xmltv_time(p.start_at),
+            xmltv_time(p.stop_at),
+            esc(&c.number),
+            esc(&p.title)
+        ));
         if let Some(t) = &p.subtitle {
             s.push_str(&format!("    <sub-title>{}</sub-title>\n", esc(t)));
         }
@@ -117,7 +129,10 @@ pub fn xmltv(channels: &[Channel], programmes: &[Programme]) -> String {
             s.push_str(&format!("    <category>{}</category>\n", esc(cat)));
         }
         if let Some(e) = &p.episode_num {
-            s.push_str(&format!("    <episode-num system=\"onscreen\">{}</episode-num>\n", esc(e)));
+            s.push_str(&format!(
+                "    <episode-num system=\"onscreen\">{}</episode-num>\n",
+                esc(e)
+            ));
         }
         s.push_str("  </programme>\n");
     }
@@ -146,7 +161,23 @@ mod tests {
     use chrono::TimeZone;
 
     fn ch(id: i64, number: &str, name: &str) -> Channel {
-        Channel { id, tuner_id: 1, tuner_name: "Tachyon channels".into(), number: number.into(), name: name.into(), logo: Some("http://x/l.png".into()), hd: true, group_title: None, enabled: true, favourite: false, stream_url: "tachyon-channel://1".into(), drm: false, video_codec: None, audio_codec: None, network: None }
+        Channel {
+            id,
+            tuner_id: 1,
+            tuner_name: "Tachyon channels".into(),
+            number: number.into(),
+            name: name.into(),
+            logo: Some("http://x/l.png".into()),
+            hd: true,
+            group_title: None,
+            enabled: true,
+            favourite: false,
+            stream_url: "tachyon-channel://1".into(),
+            drm: false,
+            video_codec: None,
+            audio_codec: None,
+            network: None,
+        }
     }
 
     fn prog(channel: i64, title: &str) -> Programme {
@@ -169,7 +200,12 @@ mod tests {
     }
 
     fn ident() -> HdhrIdentity {
-        HdhrIdentity { base_url: "http://h:8790/hdhr/KEY".into(), device_id: device_id("KEY"), friendly_name: "Tachyon channels".into(), tuner_count: 4 }
+        HdhrIdentity {
+            base_url: "http://h:8790/hdhr/KEY".into(),
+            device_id: device_id("KEY"),
+            friendly_name: "Tachyon channels".into(),
+            tuner_count: 4,
+        }
     }
 
     #[test]
@@ -195,12 +231,23 @@ mod tests {
 
     #[test]
     fn xmltv_escapes_and_keys_programmes_by_number() {
-        let x = xmltv(&[ch(1, "7", "Seven & Co")], &[prog(1, "A <b>"), prog(99, "Orphan")]);
+        let x = xmltv(
+            &[ch(1, "7", "Seven & Co")],
+            &[prog(1, "A <b>"), prog(99, "Orphan")],
+        );
         assert!(x.contains("<channel id=\"7\">") && x.contains("Seven &amp; Co"));
-        assert!(x.contains("start=\"20261209200000 +0000\" stop=\"20261209203000 +0000\" channel=\"7\""));
-        assert!(x.contains("<title>A &lt;b&gt;</title>") && x.contains("<sub-title>Pilot &amp; more</sub-title>"));
+        assert!(x.contains(
+            "start=\"20261209200000 +0000\" stop=\"20261209203000 +0000\" channel=\"7\""
+        ));
+        assert!(
+            x.contains("<title>A &lt;b&gt;</title>")
+                && x.contains("<sub-title>Pilot &amp; more</sub-title>")
+        );
         assert!(x.contains("<category>Movie</category>") && !x.contains("Orphan"));
-        assert!(crate::xmltv::parse_xmltv(x.as_bytes(), |_| {}).is_ok(), "our own parser reads it back");
+        assert!(
+            crate::xmltv::parse_xmltv(x.as_bytes(), |_| {}).is_ok(),
+            "our own parser reads it back"
+        );
     }
 
     #[test]

@@ -25,9 +25,13 @@ impl MediaKind {
     }
 }
 
-pub const AUDIO_EXTENSIONS: &[&str] =
-    &["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "ape", "wv", "mpc", "wma", "alac", "mka"];
-pub const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif"];
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "ape", "wv", "mpc",
+    "wma", "alac", "mka",
+];
+pub const PHOTO_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif",
+];
 /// Single-file audiobooks; other audio files in a books library are parts of a folder audiobook.
 pub const AUDIOBOOK_EXTENSIONS: &[&str] = &["m4b"];
 
@@ -60,7 +64,9 @@ pub fn kind_for(library_kind: &str, name: &str) -> Option<MediaKind> {
 
 /// Whether a file name is of any media kind (the walkers' filter when libraries are not video).
 pub fn is_any_media(name: &str) -> bool {
-    ["music", "photos", "books"].iter().any(|k| kind_for(k, name).is_some())
+    ["music", "photos", "books"]
+        .iter()
+        .any(|k| kind_for(k, name).is_some())
 }
 
 #[cfg(test)]
@@ -69,7 +75,10 @@ mod tests {
 
     #[test]
     fn kinds_by_library() {
-        assert_eq!(kind_for("music", "a/b/01 Song.FLAC"), Some(MediaKind::Audio));
+        assert_eq!(
+            kind_for("music", "a/b/01 Song.FLAC"),
+            Some(MediaKind::Audio)
+        );
         assert_eq!(kind_for("music", "cover.jpg"), None);
         assert_eq!(kind_for("photos", "IMG_1.JPG"), Some(MediaKind::Photo));
         assert_eq!(kind_for("books", "x.epub"), Some(MediaKind::Ebook));

@@ -67,16 +67,31 @@ enum Upload {
 }
 
 fn host_name() -> String {
-    std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty()).or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty())).unwrap_or_else(|| "worker".into())
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+        })
+        .unwrap_or_else(|| "worker".into())
 }
 
 /// Runs until the process is stopped; returns an error only when the server refuses the key
 /// or this machine's ffmpeg can't encode.
 pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
-    let hwaccel: Hwaccel = args.hwaccel.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+    let hwaccel: Hwaccel = args
+        .hwaccel
+        .parse()
+        .map_err(|e: String| anyhow::anyhow!(e))?;
     let caps = FfmpegCaps::detect(&args.ffmpeg).await;
     if caps.encoder_names().is_empty() {
-        bail!("cannot run {}: no encoders found (is ffmpeg installed?)", args.ffmpeg);
+        bail!(
+            "cannot run {}: no encoders found (is ffmpeg installed?)",
+            args.ffmpeg
+        );
     }
     let req = RegisterRequest {
         name: args.name.clone().unwrap_or_else(host_name),
@@ -88,8 +103,17 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
         slots: args.slots.max(1),
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
-    let link = Link { http: reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?, base: req.server_url.clone(), key: args.key.clone() };
-    let work = args.work_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("tachyon-worker"));
+    let link = Link {
+        http: reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .build()?,
+        base: req.server_url.clone(),
+        key: args.key.clone(),
+    };
+    let work = args
+        .work_dir
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("tachyon-worker"));
     // leftovers of a crashed run
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).with_context(|| format!("scratch folder {}", work.display()))?;
@@ -124,14 +148,39 @@ impl Drop for AbortOnDrop {
 }
 
 /// One registration: register, heartbeat, poll and run jobs until the server forgets us.
-async fn session(link: &Link, req: &RegisterRequest, ffmpeg: &str, work: &Path) -> Result<(), SessionEnd> {
-    let res = link.http.post(link.url("register")).bearer_auth(&link.key).header("content-type", "application/json").body(serde_json::to_vec(req).context("encoding")?).send().await.context("cannot reach the server")?;
+async fn session(
+    link: &Link,
+    req: &RegisterRequest,
+    ffmpeg: &str,
+    work: &Path,
+) -> Result<(), SessionEnd> {
+    let res = link
+        .http
+        .post(link.url("register"))
+        .bearer_auth(&link.key)
+        .header("content-type", "application/json")
+        .body(serde_json::to_vec(req).context("encoding")?)
+        .send()
+        .await
+        .context("cannot reach the server")?;
     match res.status() {
         s if s.is_success() => {}
-        reqwest::StatusCode::UNAUTHORIZED => return Err(SessionEnd::Fatal(anyhow::anyhow!("the server refused the worker key (check worker_key in its config)"))),
-        s => return Err(anyhow::anyhow!("registering: HTTP {s}: {}", res.text().await.unwrap_or_default()).into()),
+        reqwest::StatusCode::UNAUTHORIZED => {
+            return Err(SessionEnd::Fatal(anyhow::anyhow!(
+                "the server refused the worker key (check worker_key in its config)"
+            )))
+        }
+        s => {
+            return Err(anyhow::anyhow!(
+                "registering: HTTP {s}: {}",
+                res.text().await.unwrap_or_default()
+            )
+            .into())
+        }
     }
-    let reg: RegisterResponse = serde_json::from_slice(&res.bytes().await.context("registration reply")?).context("registration reply")?;
+    let reg: RegisterResponse =
+        serde_json::from_slice(&res.bytes().await.context("registration reply")?)
+            .context("registration reply")?;
     tracing::info!(id = %reg.worker_id, "registered with the server");
     let lost = Arc::new(AtomicBool::new(false));
     let _heartbeat = AbortOnDrop(tokio::spawn({
@@ -140,8 +189,17 @@ async fn session(link: &Link, req: &RegisterRequest, ffmpeg: &str, work: &Path) 
         async move {
             loop {
                 tokio::time::sleep(every).await;
-                match link.http.post(link.url(&format!("{id}/heartbeat"))).bearer_auth(&link.key).timeout(Duration::from_secs(10)).send().await {
-                    Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => lost.store(true, Ordering::Relaxed),
+                match link
+                    .http
+                    .post(link.url(&format!("{id}/heartbeat")))
+                    .bearer_auth(&link.key)
+                    .timeout(Duration::from_secs(10))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => {
+                        lost.store(true, Ordering::Relaxed)
+                    }
                     Ok(_) => {}
                     Err(e) => tracing::debug!("heartbeat: {e}"),
                 }
@@ -158,7 +216,13 @@ async fn session(link: &Link, req: &RegisterRequest, ffmpeg: &str, work: &Path) 
         }
         while set.try_join_next().is_some() {}
         jobs.retain(|_, h| !h.is_finished());
-        let res = link.http.get(link.url(&format!("{}/poll?wait={wait}", reg.worker_id))).bearer_auth(&link.key).timeout(Duration::from_secs(wait + 15)).send().await;
+        let res = link
+            .http
+            .get(link.url(&format!("{}/poll?wait={wait}", reg.worker_id)))
+            .bearer_auth(&link.key)
+            .timeout(Duration::from_secs(wait + 15))
+            .send()
+            .await;
         let res = match res {
             Ok(r) => r,
             Err(e) => {
@@ -169,20 +233,40 @@ async fn session(link: &Link, req: &RegisterRequest, ffmpeg: &str, work: &Path) 
         };
         match res.status() {
             s if s.is_success() => {}
-            reqwest::StatusCode::NOT_FOUND => return Err(anyhow::anyhow!("the server forgot this worker").into()),
-            reqwest::StatusCode::UNAUTHORIZED => return Err(SessionEnd::Fatal(anyhow::anyhow!("the server no longer accepts the worker key"))),
+            reqwest::StatusCode::NOT_FOUND => {
+                return Err(anyhow::anyhow!("the server forgot this worker").into())
+            }
+            reqwest::StatusCode::UNAUTHORIZED => {
+                return Err(SessionEnd::Fatal(anyhow::anyhow!(
+                    "the server no longer accepts the worker key"
+                )))
+            }
             s => {
                 tracing::warn!("poll: HTTP {s}");
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             }
         }
-        let msgs: Vec<WorkerMsg> = serde_json::from_slice(&res.bytes().await.context("poll reply")?).context("poll reply")?;
+        let msgs: Vec<WorkerMsg> =
+            serde_json::from_slice(&res.bytes().await.context("poll reply")?)
+                .context("poll reply")?;
         for m in msgs {
             match m {
-                WorkerMsg::Job { job_id, session, first_segment, args } => {
+                WorkerMsg::Job {
+                    job_id,
+                    session,
+                    first_segment,
+                    args,
+                } => {
                     tracing::info!(job = %job_id, %session, first_segment, "job received");
-                    let h = set.spawn(run_job(link.clone(), job_id.clone(), first_segment, args, ffmpeg.to_string(), work.to_path_buf()));
+                    let h = set.spawn(run_job(
+                        link.clone(),
+                        job_id.clone(),
+                        first_segment,
+                        args,
+                        ffmpeg.to_string(),
+                        work.to_path_buf(),
+                    ));
                     jobs.insert(job_id, h);
                 }
                 WorkerMsg::Cancel { job_id } => {
@@ -207,7 +291,14 @@ fn raw_name(n: usize) -> String {
     format!("raw_{n:05}.mp4")
 }
 
-async fn run_job(link: Link, job: String, first: usize, args: Vec<String>, ffmpeg: String, work: PathBuf) {
+async fn run_job(
+    link: Link,
+    job: String,
+    first: usize,
+    args: Vec<String>,
+    ffmpeg: String,
+    work: PathBuf,
+) {
     let dir = work.join(&job);
     let _guard = DirGuard(dir.clone());
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -218,9 +309,25 @@ async fn run_job(link: Link, job: String, first: usize, args: Vec<String>, ffmpe
         Ok(f) => f,
         Err(e) => return finish(&link, &job, false, Some(e.to_string())).await,
     };
-    let mut child = match Command::new(&ffmpeg).args(&args).current_dir(&dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log).kill_on_drop(true).spawn() {
+    let mut child = match Command::new(&ffmpeg)
+        .args(&args)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log)
+        .kill_on_drop(true)
+        .spawn()
+    {
         Ok(c) => c,
-        Err(e) => return finish(&link, &job, false, Some(format!("cannot run {ffmpeg}: {e}"))).await,
+        Err(e) => {
+            return finish(
+                &link,
+                &job,
+                false,
+                Some(format!("cannot run {ffmpeg}: {e}")),
+            )
+            .await
+        }
     };
     let mut next = first;
     let mut status = None;
@@ -230,11 +337,21 @@ async fn run_job(link: Link, job: String, first: usize, args: Vec<String>, ffmpe
         }
         let exited_ok = status.is_some_and(|s| s.success());
         // a segment is complete once the next one has been started, or ffmpeg ended cleanly
-        while dir.join(raw_name(next)).exists() && (dir.join(raw_name(next + 1)).exists() || exited_ok) {
+        while dir.join(raw_name(next)).exists()
+            && (dir.join(raw_name(next + 1)).exists() || exited_ok)
+        {
             let path = dir.join(raw_name(next));
             let data = match tokio::fs::read(&path).await {
                 Ok(d) => bytes::Bytes::from(d),
-                Err(e) => return finish(&link, &job, false, Some(format!("reading {}: {e}", path.display()))).await,
+                Err(e) => {
+                    return finish(
+                        &link,
+                        &job,
+                        false,
+                        Some(format!("reading {}: {e}", path.display())),
+                    )
+                    .await
+                }
             };
             match upload(&link, &job, &raw_name(next), data).await {
                 Ok(Upload::Done) => {}
@@ -254,7 +371,12 @@ async fn run_job(link: Link, job: String, first: usize, args: Vec<String>, ffmpe
             if st.success() {
                 return finish(&link, &job, true, None).await;
             }
-            let tail = std::fs::read_to_string(dir.join("ffmpeg.log")).unwrap_or_default().lines().last().unwrap_or("").to_string();
+            let tail = std::fs::read_to_string(dir.join("ffmpeg.log"))
+                .unwrap_or_default()
+                .lines()
+                .last()
+                .unwrap_or("")
+                .to_string();
             return finish(&link, &job, false, Some(format!("ffmpeg {st}: {tail}"))).await;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -267,10 +389,22 @@ async fn upload(link: &Link, job: &str, name: &str, data: bytes::Bytes) -> anyho
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
         }
-        let res = link.http.put(link.url(&format!("jobs/{job}/segments/{name}"))).bearer_auth(&link.key).timeout(Duration::from_secs(120)).body(data.clone()).send().await;
+        let res = link
+            .http
+            .put(link.url(&format!("jobs/{job}/segments/{name}")))
+            .bearer_auth(&link.key)
+            .timeout(Duration::from_secs(120))
+            .body(data.clone())
+            .send()
+            .await;
         match res {
             Ok(r) if r.status().is_success() => return Ok(Upload::Done),
-            Ok(r) if r.status() == reqwest::StatusCode::GONE || r.status() == reqwest::StatusCode::NOT_FOUND => return Ok(Upload::Gone),
+            Ok(r)
+                if r.status() == reqwest::StatusCode::GONE
+                    || r.status() == reqwest::StatusCode::NOT_FOUND =>
+            {
+                return Ok(Upload::Gone)
+            }
             Ok(r) => last = Some(anyhow::anyhow!("HTTP {}", r.status())),
             Err(e) => last = Some(e.into()),
         }
@@ -279,7 +413,15 @@ async fn upload(link: &Link, job: &str, name: &str, data: bytes::Bytes) -> anyho
 }
 
 async fn finish(link: &Link, job: &str, ok: bool, error: Option<String>) {
-    let res = link.http.post(link.url(&format!("jobs/{job}/finish"))).bearer_auth(&link.key).timeout(Duration::from_secs(15)).header("content-type", "application/json").body(serde_json::to_vec(&FinishRequest { ok, error }).unwrap_or_default()).send().await;
+    let res = link
+        .http
+        .post(link.url(&format!("jobs/{job}/finish")))
+        .bearer_auth(&link.key)
+        .timeout(Duration::from_secs(15))
+        .header("content-type", "application/json")
+        .body(serde_json::to_vec(&FinishRequest { ok, error }).unwrap_or_default())
+        .send()
+        .await;
     if let Err(e) = res {
         tracing::debug!(job, "finish: {e}");
     }

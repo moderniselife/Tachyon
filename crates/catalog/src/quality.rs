@@ -143,7 +143,11 @@ impl Version {
 
     /// Whether anything is known about the quality (else the label is just "Unknown quality").
     pub fn is_described(&self) -> bool {
-        self.edition.is_some() || self.tier.is_some() || self.hdr.is_some() || self.src.is_some() || self.channels.is_some_and(|c| c > 0)
+        self.edition.is_some()
+            || self.tier.is_some()
+            || self.hdr.is_some()
+            || self.src.is_some()
+            || self.channels.is_some_and(|c| c > 0)
     }
 
     /// The label shown in pickers: the edition first when there is one.
@@ -157,7 +161,10 @@ impl Version {
 
 /// Available versions of the given titles, each title's best first ([`PICK_ORDER`]). Remote copies
 /// hidden by a local copy are left out; see [`versions_with_hidden`].
-pub async fn versions(pool: &sqlx::PgPool, titles: &[i64]) -> sqlx::Result<std::collections::HashMap<i64, Vec<Version>>> {
+pub async fn versions(
+    pool: &sqlx::PgPool,
+    titles: &[i64],
+) -> sqlx::Result<std::collections::HashMap<i64, Vec<Version>>> {
     let mut out = versions_with_hidden(pool, titles).await?;
     for list in out.values_mut() {
         list.retain(|v| !v.hidden());
@@ -168,7 +175,10 @@ pub async fn versions(pool: &sqlx::PgPool, titles: &[i64]) -> sqlx::Result<std::
 
 /// Like [`versions`] but with the hidden remote copies too (`shadowed_by` set), for "More ways to
 /// watch" and for playing one of them on request.
-pub async fn versions_with_hidden(pool: &sqlx::PgPool, titles: &[i64]) -> sqlx::Result<std::collections::HashMap<i64, Vec<Version>>> {
+pub async fn versions_with_hidden(
+    pool: &sqlx::PgPool,
+    titles: &[i64],
+) -> sqlx::Result<std::collections::HashMap<i64, Vec<Version>>> {
     let mut out: std::collections::HashMap<i64, Vec<Version>> = std::collections::HashMap::new();
     if titles.is_empty() {
         return Ok(out);
@@ -194,7 +204,12 @@ pub async fn shadowed_files(pool: &sqlx::PgPool, files: &[i64]) -> sqlx::Result<
 }
 
 /// Hides the remote file `remote` behind the local file `local` (idempotent).
-pub async fn shadow_file(pool: &sqlx::PgPool, remote: i64, local: i64, job: Option<i64>) -> sqlx::Result<()> {
+pub async fn shadow_file(
+    pool: &sqlx::PgPool,
+    remote: i64,
+    local: i64,
+    job: Option<i64>,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO file_shadows (file_id, shadowed_by, reason, job_id) VALUES ($1, $2, $3, $4)
          ON CONFLICT (file_id) DO UPDATE SET shadowed_by = EXCLUDED.shadowed_by, job_id = EXCLUDED.job_id, created_at = now()",
@@ -235,7 +250,17 @@ pub fn pick(versions: &[Version], direct: impl Fn(&Version) -> bool) -> Option<&
         versions
             .iter()
             .filter(|v| v.hidden() == hidden)
-            .min_by_key(|v| (v.source_down, v.lang_foreign, v.on_friend, !direct(v), std::cmp::Reverse(v.score), std::cmp::Reverse(v.size), v.file_id))
+            .min_by_key(|v| {
+                (
+                    v.source_down,
+                    v.lang_foreign,
+                    v.on_friend,
+                    !direct(v),
+                    std::cmp::Reverse(v.score),
+                    std::cmp::Reverse(v.size),
+                    v.file_id,
+                )
+            })
     };
     // A hidden (copied-locally) remote version is never the default while a visible one exists.
     best(false).or_else(|| best(true))
@@ -315,7 +340,12 @@ pub fn redundant(versions: &[Version]) -> Vec<(i64, i64)> {
         let better = versions
             .iter()
             .filter(|b| !b.hidden() && !b.on_friend)
-            .filter(|b| b.file_id != a.file_id && b.edition == a.edition && key(b) > key(a) && dominated_by(a, b))
+            .filter(|b| {
+                b.file_id != a.file_id
+                    && b.edition == a.edition
+                    && key(b) > key(a)
+                    && dominated_by(a, b)
+            })
             .max_by_key(|b| key(b));
         if let Some(b) = better {
             out.push((a.file_id, b.file_id));
@@ -378,7 +408,12 @@ mod tests {
         friend.on_friend = true;
         friend.friend_server = Some("Sam's Plex".into());
         let mine = v(2, 720, "hdtv", 100, 1);
-        assert_eq!(pick(&[friend.clone(), mine.clone()], |_| true).unwrap().file_id, 2);
+        assert_eq!(
+            pick(&[friend.clone(), mine.clone()], |_| true)
+                .unwrap()
+                .file_id,
+            2
+        );
         // a friend's copy on a healthy server beats my copy on a down source
         let mut down = mine.clone();
         down.source_down = true;
@@ -398,7 +433,10 @@ mod tests {
         // a down source loses to everything, even when it scores higher and direct-plays
         let mut down = hi.clone();
         down.source_down = true;
-        assert_eq!(pick(&[down.clone(), lo.clone()], |_| true).unwrap().file_id, 2);
+        assert_eq!(
+            pick(&[down.clone(), lo.clone()], |_| true).unwrap().file_id,
+            2
+        );
         // only down copies left: still play the best of them
         assert_eq!(pick(&[down], |_| true).unwrap().file_id, 1);
         // equal score: bigger file, then lower id
@@ -416,12 +454,27 @@ mod tests {
         let mut remote = v(1, 2160, "remux", 900, 50);
         remote.shadowed_by = Some(2);
         let local = v(2, 1080, "webdl", 500, 5);
-        assert_eq!(pick(&[remote.clone(), local.clone()], |_| true).unwrap().file_id, 2);
+        assert_eq!(
+            pick(&[remote.clone(), local.clone()], |_| true)
+                .unwrap()
+                .file_id,
+            2
+        );
         // even when the client could only direct-play the hidden one
-        assert_eq!(pick(&[remote.clone(), local.clone()], |x| x.file_id == 1).unwrap().file_id, 2);
+        assert_eq!(
+            pick(&[remote.clone(), local.clone()], |x| x.file_id == 1)
+                .unwrap()
+                .file_id,
+            2
+        );
         // the shadow lifts (local file missing): the remote copy is the best again
         remote.shadowed_by = None;
-        assert_eq!(pick(&[remote.clone(), local.clone()], |_| true).unwrap().file_id, 1);
+        assert_eq!(
+            pick(&[remote.clone(), local.clone()], |_| true)
+                .unwrap()
+                .file_id,
+            1
+        );
         // nothing visible at all: still play something
         remote.shadowed_by = Some(9);
         assert_eq!(pick(&[remote], |_| true).unwrap().file_id, 1);

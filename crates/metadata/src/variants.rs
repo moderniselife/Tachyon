@@ -66,9 +66,26 @@ fn scripts_in(s: &str) -> Vec<Script> {
 
 /// Function words that give away a Latin-script language. Only words that are rare in English.
 const STOPWORDS: &[(&str, &[&str])] = &[
-    ("de", &["die", "der", "das", "und", "dich", "ein", "eine", "mit", "nicht", "ich", "zum", "zur", "von", "neun", "wie"]),
-    ("fr", &["le", "les", "des", "du", "et", "une", "premier", "pour", "dans", "sur", "avec", "aux", "au"]),
-    ("es", &["de", "del", "los", "las", "una", "para", "con", "alla", "por", "semana", "salvaje"]),
+    (
+        "de",
+        &[
+            "die", "der", "das", "und", "dich", "ein", "eine", "mit", "nicht", "ich", "zum", "zur",
+            "von", "neun", "wie",
+        ],
+    ),
+    (
+        "fr",
+        &[
+            "le", "les", "des", "du", "et", "une", "premier", "pour", "dans", "sur", "avec", "aux",
+            "au",
+        ],
+    ),
+    (
+        "es",
+        &[
+            "de", "del", "los", "las", "una", "para", "con", "alla", "por", "semana", "salvaje",
+        ],
+    ),
     ("it", &["il", "della", "dei", "gli", "per", "nel", "uno"]),
     ("pt", &["do", "dos", "uma", "para", "com", "nao"]),
 ];
@@ -79,7 +96,12 @@ fn guess_language(title: &str) -> Option<(&'static str, usize)> {
     let mut best: Option<(&'static str, usize, usize)> = None;
     let mut tie = false;
     for (lang, set) in STOPWORDS {
-        let hits: Vec<usize> = words.iter().enumerate().filter(|(_, w)| set.contains(&w.as_str())).map(|(i, _)| i).collect();
+        let hits: Vec<usize> = words
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| set.contains(&w.as_str()))
+            .map(|(i, _)| i)
+            .collect();
         if hits.is_empty() {
             continue;
         }
@@ -113,7 +135,9 @@ fn split_aka(title: &str) -> Option<(&str, &str)> {
 /// it, the number, the words after.
 fn mid_number(title: &str) -> Option<(String, String, String)> {
     let ws: Vec<&str> = title.split_whitespace().collect();
-    (2..ws.len().saturating_sub(1)).find(|&i| ws[i].len() <= 2 && ws[i].bytes().all(|b| b.is_ascii_digit())).map(|i| (ws[..i].join(" "), ws[i].to_string(), ws[i + 1..].join(" ")))
+    (2..ws.len().saturating_sub(1))
+        .find(|&i| ws[i].len() <= 2 && ws[i].bytes().all(|b| b.is_ascii_digit()))
+        .map(|i| (ws[..i].join(" "), ws[i].to_string(), ws[i + 1..].join(" ")))
 }
 
 fn words(s: &str) -> usize {
@@ -128,7 +152,9 @@ fn halves(title: &str) -> Vec<String> {
         let s = s.trim().trim_matches(['-', '–', ':']).trim();
         // "009-1: The End of the Beginning": the right half starts with the part number "1:".
         let s = match s.split_once(':') {
-            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest.trim(),
+            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                rest.trim()
+            }
             _ => s,
         };
         let ok = words(s) >= 2 || (spaced && s.chars().count() >= 4);
@@ -175,7 +201,10 @@ fn script_parts(title: &str) -> Vec<(String, Option<&'static str>)> {
     if parts.len() < 2 {
         return Vec::new();
     }
-    parts.into_iter().map(|(t, sc)| (t, lang_for(&[sc]))).collect()
+    parts
+        .into_iter()
+        .map(|(t, sc)| (t, lang_for(&[sc])))
+        .collect()
 }
 
 /// Ordered query variants for a stored title name; the first is the cleaned title.
@@ -184,14 +213,26 @@ pub fn variants(name: &str) -> Vec<Query> {
     let mut add = |text: &str, lang: Option<&'static str>, derived: bool| {
         let text = text.trim();
         let key = normalize_title(text);
-        if key.is_empty() || out.iter().any(|q| normalize_title(&q.text) == key && q.lang == lang) {
+        if key.is_empty()
+            || out
+                .iter()
+                .any(|q| normalize_title(&q.text) == key && q.lang == lang)
+        {
             return;
         }
-        out.push(Query { text: text.to_string(), lang, derived });
+        out.push(Query {
+            text: text.to_string(),
+            lang,
+            derived,
+        });
     };
     let primary = {
         let t = tidy_title(name);
-        if t.is_empty() { name.trim().to_string() } else { t }
+        if t.is_empty() {
+            name.trim().to_string()
+        } else {
+            t
+        }
     };
     let scripts = scripts_in(&primary);
     let mixed = scripts.contains(&Script::Latin) && scripts.len() > 1;
@@ -222,7 +263,11 @@ pub fn variants(name: &str) -> Vec<Query> {
     }
     for h in halves(&primary) {
         let sc = scripts_in(&h);
-        let lang = if sc.contains(&Script::Latin) { None } else { lang_for(&sc) };
+        let lang = if sc.contains(&Script::Latin) {
+            None
+        } else {
+            lang_for(&sc)
+        };
         add(&h, lang, true);
         if lang.is_none() {
             if let Some((l, _)) = guess_language(&h) {
@@ -242,7 +287,11 @@ pub fn variants(name: &str) -> Vec<Query> {
 /// still carries an episode marker (an episode filed as a movie).
 pub fn looks_like_episode(name: &str) -> bool {
     let t = tidy(name);
-    t.season.is_some() || !t.episodes.is_empty() || t.absolute.is_some() || t.special || t.air_date.is_some()
+    t.season.is_some()
+        || !t.episodes.is_empty()
+        || t.absolute.is_some()
+        || t.special
+        || t.air_date.is_some()
 }
 
 #[cfg(test)]
@@ -250,7 +299,10 @@ mod tests {
     use super::*;
 
     fn texts(name: &str) -> Vec<(String, Option<&'static str>)> {
-        variants(name).into_iter().map(|q| (q.text, q.lang)).collect()
+        variants(name)
+            .into_iter()
+            .map(|q| (q.text, q.lang))
+            .collect()
     }
 
     #[test]
@@ -258,7 +310,10 @@ mod tests {
         assert_eq!(texts("Becoming Witch S01E06")[0].0, "Becoming Witch");
         assert_eq!(texts("Queen Woo Censored")[0].0, "Queen Woo");
         assert_eq!(texts("Golden Kamuy 3rd Season")[0].0, "Golden Kamuy");
-        assert_eq!(texts("Bad Guys 2 - Vile City - English subtitles")[0].0, "Bad Guys 2 - Vile City");
+        assert_eq!(
+            texts("Bad Guys 2 - Vile City - English subtitles")[0].0,
+            "Bad Guys 2 - Vile City"
+        );
     }
 
     #[test]
@@ -275,8 +330,13 @@ mod tests {
         let v = texts("Ging chaat goo si aka Police Story");
         assert!(v.iter().any(|(t, _)| t == "Police Story"));
         let v = texts("Race To Glory-Audi Vs Lancia");
-        assert!(v.iter().any(|(t, _)| t == "Race To Glory") && v.iter().any(|(t, _)| t == "Audi Vs Lancia"));
-        assert!(texts("Ginger- Kitty Foyle").iter().any(|(t, _)| t == "Kitty Foyle"));
+        assert!(
+            v.iter().any(|(t, _)| t == "Race To Glory")
+                && v.iter().any(|(t, _)| t == "Audi Vs Lancia")
+        );
+        assert!(texts("Ginger- Kitty Foyle")
+            .iter()
+            .any(|(t, _)| t == "Kitty Foyle"));
         // Hyphenated words are not split.
         assert_eq!(texts("Spider-Man").len(), 1);
     }
@@ -286,7 +346,10 @@ mod tests {
         let v = texts("主君的太阳 The Master's Sun");
         assert!(v.contains(&("主君的太阳".to_string(), Some("zh-CN"))));
         assert!(v.contains(&("The Master's Sun".to_string(), None)));
-        assert_eq!(texts("공주의 남자")[0], ("공주의 남자".to_string(), Some("ko")));
+        assert_eq!(
+            texts("공주의 남자")[0],
+            ("공주의 남자".to_string(), Some("ko"))
+        );
         assert_eq!(texts("Рассвет мертвецов")[0].1, Some("ru"));
     }
 
@@ -294,7 +357,10 @@ mod tests {
     fn latin_titles_in_other_languages_get_a_language_search() {
         assert!(texts("Premier Contact").contains(&("Premier Contact".to_string(), Some("fr"))));
         let v = texts("Hidden Die Angst holt dich ein");
-        assert!(v.contains(&("Die Angst holt dich ein".to_string(), Some("de"))) && v.contains(&("Hidden".to_string(), None)));
+        assert!(
+            v.contains(&("Die Angst holt dich ein".to_string(), Some("de")))
+                && v.contains(&("Hidden".to_string(), None))
+        );
         assert_eq!(texts("The Matrix").len(), 1);
     }
 
@@ -308,12 +374,19 @@ mod tests {
         assert_eq!(texts("2001: A Space Odyssey").len(), 1);
         assert_eq!(texts("009 Re:Cyborg")[0].0, "009 Re:Cyborg");
         let v = texts("009-1: The End of the Beginning");
-        assert!(!v.iter().any(|(t, _)| t.starts_with("1:")) && v.iter().any(|(t, _)| t == "The End of the Beginning"));
+        assert!(
+            !v.iter().any(|(t, _)| t.starts_with("1:"))
+                && v.iter().any(|(t, _)| t == "The End of the Beginning")
+        );
     }
 
     #[test]
     fn episode_looking_names_are_flagged() {
-        assert!(looks_like_episode("Oshin 068") && looks_like_episode("GTO SP01") && looks_like_episode("Doubt S01E10"));
+        assert!(
+            looks_like_episode("Oshin 068")
+                && looks_like_episode("GTO SP01")
+                && looks_like_episode("Doubt S01E10")
+        );
         assert!(!looks_like_episode("The Matrix") && !looks_like_episode("Wonder Woman 1984"));
     }
 }

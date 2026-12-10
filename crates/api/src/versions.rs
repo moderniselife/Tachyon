@@ -62,7 +62,16 @@ pub struct DuplicateReport {
     pub items: Vec<DuplicateItem>,
 }
 
-type TitleRow = (i64, String, String, Option<i32>, Option<i32>, Option<i32>, Option<String>, Option<i32>);
+type TitleRow = (
+    i64,
+    String,
+    String,
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+    Option<i32>,
+);
 
 /// One title with redundant copies: (title, versions, redundant (file, kept by), reclaimable bytes).
 type Found = (i64, Vec<tachyon_catalog::Version>, Vec<(i64, i64)>, i64);
@@ -70,7 +79,8 @@ type Found = (i64, Vec<tachyon_catalog::Version>, Vec<(i64, i64)>, i64);
 /// The scan reads every multi-version title (hundreds of thousands of files on a big library, a few
 /// seconds), and the report only reads: keep it for a few minutes so paging and revisits are quick.
 const DUP_CACHE_FOR: std::time::Duration = std::time::Duration::from_secs(300);
-static DUP_CACHE: tokio::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<Vec<Found>>)>> = tokio::sync::Mutex::const_new(None);
+static DUP_CACHE: tokio::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<Vec<Found>>)>> =
+    tokio::sync::Mutex::const_new(None);
 
 async fn duplicate_scan(pool: &sqlx::PgPool) -> Result<std::sync::Arc<Vec<Found>>, ApiError> {
     let mut cache = DUP_CACHE.lock().await;
@@ -93,7 +103,11 @@ async fn duplicate_scan(pool: &sqlx::PgPool) -> Result<std::sync::Arc<Vec<Found>
         if red.is_empty() {
             continue;
         }
-        let bytes: i64 = red.iter().filter_map(|(id, _)| versions.iter().find(|v| v.file_id == *id)).map(|v| v.size).sum();
+        let bytes: i64 = red
+            .iter()
+            .filter_map(|(id, _)| versions.iter().find(|v| v.file_id == *id))
+            .map(|v| v.size)
+            .sum();
         found.push((t, versions, red, bytes));
     }
     found.sort_by_key(|(t, _, _, bytes)| (std::cmp::Reverse(*bytes), *t));
@@ -102,7 +116,11 @@ async fn duplicate_scan(pool: &sqlx::PgPool) -> Result<std::sync::Arc<Vec<Found>
     Ok(found)
 }
 
-async fn duplicates(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query<DupQuery>) -> Result<Json<DuplicateReport>, ApiError> {
+async fn duplicates(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<DupQuery>,
+) -> Result<Json<DuplicateReport>, ApiError> {
     let pool = st.catalog.pool();
     let found = duplicate_scan(pool).await?;
     let titles = found.len();
@@ -133,8 +151,16 @@ async fn duplicates(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query
                 .iter()
                 .zip(dtos)
                 .map(|(v, dto)| {
-                    let by = red.iter().find(|(id, _)| *id == v.file_id).map(|(_, k)| k.to_string());
-                    DuplicateCopy { version: dto, path: v.path.clone(), redundant: by.is_some(), kept_by: by }
+                    let by = red
+                        .iter()
+                        .find(|(id, _)| *id == v.file_id)
+                        .map(|(_, k)| k.to_string());
+                    DuplicateCopy {
+                        version: dto,
+                        path: v.path.clone(),
+                        redundant: by.is_some(),
+                        kept_by: by,
+                    }
                 })
                 .collect();
             DuplicateItem {
@@ -149,5 +175,12 @@ async fn duplicates(State(st): State<ApiState>, _a: AdminAuthed, Query(q): Query
             }
         })
         .collect();
-    Ok(Json(DuplicateReport { titles, redundant_files, reclaimable_bytes, offset, limit, items }))
+    Ok(Json(DuplicateReport {
+        titles,
+        redundant_files,
+        reclaimable_bytes,
+        offset,
+        limit,
+        items,
+    }))
 }

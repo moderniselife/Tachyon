@@ -43,11 +43,22 @@ fn budget() -> u64 {
 
 impl Default for MediaSettings {
     fn default() -> Self {
-        Self { enabled: true, tag_workers: 2, files_per_minute: 1200, read_budget_mb: 16, online_lookups: false }
+        Self {
+            enabled: true,
+            tag_workers: 2,
+            files_per_minute: 1200,
+            read_budget_mb: 16,
+            online_lookups: false,
+        }
     }
 }
 
-pub fn spawn(cfg: &MediaSettings, catalog: Catalog, sources: HashMap<String, Arc<Source>>, art: ArtStore) {
+pub fn spawn(
+    cfg: &MediaSettings,
+    catalog: Catalog,
+    sources: HashMap<String, Arc<Source>>,
+    art: ArtStore,
+) {
     if !cfg.enabled {
         return;
     }
@@ -55,16 +66,26 @@ pub fn spawn(cfg: &MediaSettings, catalog: Catalog, sources: HashMap<String, Arc
         catalog.clone(),
         sources,
         art.clone(),
-        TaggerConfig { workers: cfg.tag_workers, files_per_minute: cfg.files_per_minute, read_budget: cfg.read_budget_mb << 20, max_attempts: 3 },
+        TaggerConfig {
+            workers: cfg.tag_workers,
+            files_per_minute: cfg.files_per_minute,
+            read_budget: cfg.read_budget_mb << 20,
+            max_attempts: 3,
+        },
     );
     tokio::spawn(tagger.run_forever());
     tracing::info!("media tagger enabled");
     if cfg.online_lookups {
-        let ua = format!("Tachyon/{} (+https://github.com/moderniselife/tachyon)", env!("CARGO_PKG_VERSION"));
+        let ua = format!(
+            "Tachyon/{} (+https://github.com/moderniselife/tachyon)",
+            env!("CARGO_PKG_VERSION")
+        );
         match tachyon_media::lookup::Lookup::new(&ua, Default::default()) {
             Ok(l) => {
                 tokio::spawn(lookup_forever(catalog, art, l));
-                tracing::info!("online cover lookups enabled (MusicBrainz, Cover Art Archive, Open Library)");
+                tracing::info!(
+                    "online cover lookups enabled (MusicBrainz, Cover Art Archive, Open Library)"
+                );
             }
             Err(e) => tracing::warn!("online lookups not started: {e}"),
         }

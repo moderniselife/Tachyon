@@ -94,12 +94,19 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { attempts: 6, retry_delay: Duration::from_secs(5), patience: Duration::from_secs(120) }
+        Self {
+            attempts: 6,
+            retry_delay: Duration::from_secs(5),
+            patience: Duration::from_secs(120),
+        }
     }
 }
 
 pub fn part_path(dest: &Path) -> PathBuf {
-    let mut name = dest.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut name = dest
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     name.push(".part");
     dest.with_file_name(name)
 }
@@ -117,16 +124,23 @@ pub async fn transfer(
 ) -> Result<u64, CopyError> {
     let part = part_path(dest);
     if let Some(dir) = dest.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(|e| CopyError::Failed(format!("cannot create {}: {e}", dir.display())))?;
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| CopyError::Failed(format!("cannot create {}: {e}", dir.display())))?;
     }
     let mut delay = opts.retry_delay;
     let mut last = String::from("no attempt");
     let mut total: Option<u64> = expected.filter(|t| *t > 0);
     for attempt in 1..=opts.attempts.max(1) {
-        let offset = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        let offset = tokio::fs::metadata(&part)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
         if offset > 0 && total == Some(offset) {
             // Everything is already on disk (the last run stopped before the rename): no request at all.
-            tokio::fs::rename(&part, dest).await.map_err(|e| CopyError::Failed(format!("cannot move the finished file into place: {e}")))?;
+            tokio::fs::rename(&part, dest).await.map_err(|e| {
+                CopyError::Failed(format!("cannot move the finished file into place: {e}"))
+            })?;
             let _ = ctl.tick(offset, Some(offset)).await;
             return Ok(offset);
         }
@@ -134,7 +148,11 @@ pub async fn transfer(
         let stream = tachyon_source::background(src.stream(path, offset, None)).await;
         let mut stream = match stream {
             Ok(s) => s,
-            Err(SourceError::NotFound(_)) => return Err(CopyError::Failed("the file is no longer on the source".into())),
+            Err(SourceError::NotFound(_)) => {
+                return Err(CopyError::Failed(
+                    "the file is no longer on the source".into(),
+                ))
+            }
             Err(e) => {
                 last = e.to_string();
                 if attempt < opts.attempts {
@@ -153,13 +171,20 @@ pub async fn transfer(
                 continue;
             }
         }
-        let mut file = tokio::fs::OpenOptions::new().create(true).append(true).open(&part).await.map_err(|e| CopyError::Failed(format!("cannot write {}: {e}", part.display())))?;
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part)
+            .await
+            .map_err(|e| CopyError::Failed(format!("cannot write {}: {e}", part.display())))?;
         let mut out = tokio::io::BufWriter::with_capacity(1 << 20, &mut file);
         let mut done = offset;
         let mut ticked = Instant::now();
         let mut broke: Option<String> = None;
         while done < total.unwrap_or(u64::MAX) {
-            let Some(chunk) = stream.next().await else { break };
+            let Some(chunk) = stream.next().await else {
+                break;
+            };
             let chunk = match chunk {
                 Ok(c) => c,
                 Err(e) => {
@@ -167,12 +192,16 @@ pub async fn transfer(
                     break;
                 }
             };
-            out.write_all(&chunk).await.map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
             done += chunk.len() as u64;
             throttle.take(chunk.len()).await;
             if ticked.elapsed() >= Duration::from_secs(1) {
                 ticked = Instant::now();
-                out.flush().await.map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
+                out.flush()
+                    .await
+                    .map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
                 if !ctl.tick(done, total).await {
                     return Err(CopyError::Stopped);
                 }
@@ -182,19 +211,25 @@ pub async fn transfer(
                     let began = Instant::now();
                     while ctl.watching() {
                         if began.elapsed() >= opts.patience {
-                            out.flush().await.map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
+                            out.flush()
+                                .await
+                                .map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
                             return Err(CopyError::Deferred);
                         }
                         tokio::time::sleep(Duration::from_secs(2)).await;
                         if !ctl.tick(done, total).await {
-                            out.flush().await.map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
+                            out.flush()
+                                .await
+                                .map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
                             return Err(CopyError::Stopped);
                         }
                     }
                 }
             }
         }
-        out.flush().await.map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
+        out.flush()
+            .await
+            .map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
         drop(out);
         let complete = match total {
             Some(t) => done == t,
@@ -202,28 +237,49 @@ pub async fn transfer(
             None => broke.is_none(),
         };
         if complete {
-            file.sync_all().await.map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
+            file.sync_all()
+                .await
+                .map_err(|e| CopyError::Failed(format!("write failed: {e}")))?;
             drop(file);
-            let size = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+            let size = tokio::fs::metadata(&part)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
             if let Some(t) = total {
                 if size != t {
                     let _ = tokio::fs::remove_file(&part).await;
-                    return Err(CopyError::Failed(format!("size check failed: {size} bytes on disk, the source has {t}")));
+                    return Err(CopyError::Failed(format!(
+                        "size check failed: {size} bytes on disk, the source has {t}"
+                    )));
                 }
             }
-            tokio::fs::rename(&part, dest).await.map_err(|e| CopyError::Failed(format!("cannot move the finished file into place: {e}")))?;
+            tokio::fs::rename(&part, dest).await.map_err(|e| {
+                CopyError::Failed(format!("cannot move the finished file into place: {e}"))
+            })?;
             let _ = ctl.tick(size, Some(size)).await;
             return Ok(size);
         }
-        last = broke.unwrap_or_else(|| format!("the connection ended at {done} of {} bytes", total.unwrap_or(0)));
+        last = broke.unwrap_or_else(|| {
+            format!(
+                "the connection ended at {done} of {} bytes",
+                total.unwrap_or(0)
+            )
+        });
         drop(file);
         if attempt < opts.attempts {
-            tracing::warn!(path, done, "copy interrupted ({last}); resuming in {delay:?}");
+            tracing::warn!(
+                path,
+                done,
+                "copy interrupted ({last}); resuming in {delay:?}"
+            );
             tokio::time::sleep(delay).await;
             delay = (delay * 2).min(Duration::from_secs(60));
         }
     }
-    Err(CopyError::Failed(format!("gave up after {} attempts: {last}", opts.attempts)))
+    Err(CopyError::Failed(format!(
+        "gave up after {} attempts: {last}",
+        opts.attempts
+    )))
 }
 
 // ---- the worker ---------------------------------------------------------------------------
@@ -261,11 +317,18 @@ impl Control for JobControl {
 
 /// Whether anyone read from `source` for playback in the last minute.
 fn watching_from(app: &App, source: &str) -> bool {
-    app.open.lock().unwrap().iter().any(|((s, _), f)| s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60))
+    app.open.lock().unwrap().iter().any(|((s, _), f)| {
+        s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60)
+    })
 }
 
 pub fn spawn(app: Arc<App>, catalog: Catalog) {
-    let me = Arc::new(Copier { app, catalog, throttle: Throttle::default(), running: Default::default() });
+    let me = Arc::new(Copier {
+        app,
+        catalog,
+        throttle: Throttle::default(),
+        running: Default::default(),
+    });
     // A copy that was running when the server stopped is queued again; its .part file is resumed.
     tokio::spawn(async move {
         let _ = sqlx::query("UPDATE copy_jobs SET status = 'queued', note = 'resuming after a restart' WHERE status = 'running'").execute(me.catalog.pool()).await;
@@ -292,22 +355,48 @@ impl Copier {
         let mut waiting: HashMap<String, Vec<i64>> = HashMap::new();
         for job in queued {
             let Some(src) = self.app.sources.get(&job.src_source).cloned() else {
-                waiting.entry(format!("{} is not a running source", job.src_source)).or_default().push(job.id);
+                waiting
+                    .entry(format!("{} is not a running source", job.src_source))
+                    .or_default()
+                    .push(job.id);
                 continue;
             };
             if !self.app.sources.contains_key(&job.dest_source) {
-                waiting.entry("the destination is not running yet (restart Tachyon after adding it)".into()).or_default().push(job.id);
+                waiting
+                    .entry(
+                        "the destination is not running yet (restart Tachyon after adding it)"
+                            .into(),
+                    )
+                    .or_default()
+                    .push(job.id);
                 continue;
             }
-            if self.running.lock().unwrap().get(&job.src_source).copied().unwrap_or(0) >= settings.concurrency_for(&job.src_source) {
+            if self
+                .running
+                .lock()
+                .unwrap()
+                .get(&job.src_source)
+                .copied()
+                .unwrap_or(0)
+                >= settings.concurrency_for(&job.src_source)
+            {
                 continue;
             }
             if watching_from(&self.app, &job.src_source) {
-                waiting.entry(format!("waiting for playback from {} to finish", job.src_source)).or_default().push(job.id);
+                waiting
+                    .entry(format!(
+                        "waiting for playback from {} to finish",
+                        job.src_source
+                    ))
+                    .or_default()
+                    .push(job.id);
                 continue;
             }
             if src.recently_busy() {
-                waiting.entry(format!("{} asked us to slow down; waiting", job.src_source)).or_default().push(job.id);
+                waiting
+                    .entry(format!("{} asked us to slow down; waiting", job.src_source))
+                    .or_default()
+                    .push(job.id);
                 continue;
             }
             if src.health().backing_off_ms > 0 {
@@ -316,7 +405,12 @@ impl Copier {
             if !jobs::start_job(pool, job.id).await? {
                 continue;
             }
-            *self.running.lock().unwrap().entry(job.src_source.clone()).or_default() += 1;
+            *self
+                .running
+                .lock()
+                .unwrap()
+                .entry(job.src_source.clone())
+                .or_default() += 1;
             let me = self.clone();
             tokio::spawn(async move {
                 me.run(job.clone()).await;
@@ -334,7 +428,10 @@ impl Copier {
 
     async fn run(&self, job: CopyJob) {
         let pool = self.catalog.pool();
-        let (Some(src), Some(dest)) = (self.app.sources.get(&job.src_source).cloned(), self.app.sources.get(&job.dest_source).cloned()) else {
+        let (Some(src), Some(dest)) = (
+            self.app.sources.get(&job.src_source).cloned(),
+            self.app.sources.get(&job.dest_source).cloned(),
+        ) else {
             let _ = jobs::requeue(pool, job.id, "a source is not running").await;
             return;
         };
@@ -346,17 +443,41 @@ impl Copier {
             }
         };
         tracing::info!(job = job.id, source = %job.src_source, path = %job.src_path, to = %target.display(), "copying to local storage");
-        let ctl = JobControl { pool: pool.clone(), id: job.id, app: self.app.clone(), source: job.src_source.clone() };
+        let ctl = JobControl {
+            pool: pool.clone(),
+            id: job.id,
+            app: self.app.clone(),
+            source: job.src_source.clone(),
+        };
         let expected = Some(job.bytes_total as u64).filter(|t| *t > 0);
-        match transfer(&src, &job.src_path, &target, expected, &self.throttle, &ctl, &Options::default()).await {
+        match transfer(
+            &src,
+            &job.src_path,
+            &target,
+            expected,
+            &self.throttle,
+            &ctl,
+            &Options::default(),
+        )
+        .await
+        {
             Ok(size) => match jobs::finish_copy(pool, &job, size).await {
                 Ok(file) => {
-                    tracing::info!(job = job.id, file, "copied; the remote copy is hidden behind it");
+                    tracing::info!(
+                        job = job.id,
+                        file,
+                        "copied; the remote copy is hidden behind it"
+                    );
                     // Anything already caching this title's index (the remote copy's) stays valid for
                     // that copy; the local one is indexed on first play.
                 }
                 Err(e) => {
-                    let _ = jobs::fail_job(pool, job.id, &format!("copied, but recording it failed: {}", e.message)).await;
+                    let _ = jobs::fail_job(
+                        pool,
+                        job.id,
+                        &format!("copied, but recording it failed: {}", e.message),
+                    )
+                    .await;
                 }
             },
             Err(CopyError::Stopped) => {
@@ -368,7 +489,12 @@ impl Copier {
                 }
             }
             Err(CopyError::Deferred) => {
-                let _ = jobs::requeue(pool, job.id, &format!("waiting for playback from {} to finish", job.src_source)).await;
+                let _ = jobs::requeue(
+                    pool,
+                    job.id,
+                    &format!("waiting for playback from {} to finish", job.src_source),
+                )
+                .await;
             }
             Err(CopyError::Failed(msg)) => {
                 tracing::warn!(job = job.id, "copy failed: {msg}");
@@ -400,9 +526,17 @@ mod tests {
 
     async fn dav(State(m): State<Arc<Mock>>, headers: HeaderMap) -> Response {
         m.requests.fetch_add(1, Ordering::SeqCst);
-        let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+        let range = headers
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
         m.ranges.lock().unwrap().push(range.clone());
-        let start: usize = range.strip_prefix("bytes=").and_then(|r| r.split('-').next()).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let start: usize = range
+            .strip_prefix("bytes=")
+            .and_then(|r| r.split('-').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         let total = m.data.len();
         let body = m.data[start..].to_vec();
         let cut_at = m.cut_first_at.load(Ordering::SeqCst) as usize;
@@ -410,17 +544,39 @@ mod tests {
             let head = body[..cut_at.min(body.len())].to_vec();
             Body::from_stream(futures::stream::iter(vec![
                 Ok::<_, std::io::Error>(bytes::Bytes::from(head)),
-                Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "cut")),
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "cut",
+                )),
             ]))
         } else {
             Body::from(body)
         };
-        (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", total - 1)), (header::ACCEPT_RANGES, "bytes".to_string())], stream).into_response()
+        (
+            StatusCode::PARTIAL_CONTENT,
+            [
+                (
+                    header::CONTENT_RANGE,
+                    format!("bytes {start}-{}/{total}", total - 1),
+                ),
+                (header::ACCEPT_RANGES, "bytes".to_string()),
+            ],
+            stream,
+        )
+            .into_response()
     }
 
     async fn serve(data: Vec<u8>, cut_at: u64) -> (Arc<Mock>, Source) {
-        let mock = Arc::new(Mock { data, ranges: Default::default(), requests: AtomicUsize::new(0), cut_first_at: AtomicU64::new(cut_at), cut: AtomicBool::new(false) });
-        let app = axum::Router::new().route("/dav/*p", axum::routing::get(dav)).with_state(mock.clone());
+        let mock = Arc::new(Mock {
+            data,
+            ranges: Default::default(),
+            requests: AtomicUsize::new(0),
+            cut_first_at: AtomicU64::new(cut_at),
+            cut: AtomicBool::new(false),
+        });
+        let app = axum::Router::new()
+            .route("/dav/*p", axum::routing::get(dav))
+            .with_state(mock.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -458,7 +614,10 @@ mod tests {
     }
 
     fn quiet() -> Quiet {
-        Quiet { stop_after_ticks: None, ticks: AtomicUsize::new(0) }
+        Quiet {
+            stop_after_ticks: None,
+            ticks: AtomicUsize::new(0),
+        }
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -473,7 +632,11 @@ mod tests {
     }
 
     fn fast() -> Options {
-        Options { attempts: 4, retry_delay: Duration::from_millis(10), patience: Duration::from_millis(50) }
+        Options {
+            attempts: 4,
+            retry_delay: Duration::from_millis(10),
+            patience: Duration::from_millis(50),
+        }
     }
 
     #[tokio::test]
@@ -482,11 +645,25 @@ mod tests {
         let (mock, src) = serve(data.clone(), 0).await;
         let dir = tmp("one");
         let dest = dir.join("Movies/Heat (1995)/Heat (1995).mkv");
-        let size = transfer(&src, "a/heat.mkv", &dest, None, &Throttle::default(), &quiet(), &fast()).await.unwrap();
+        let size = transfer(
+            &src,
+            "a/heat.mkv",
+            &dest,
+            None,
+            &Throttle::default(),
+            &quiet(),
+            &fast(),
+        )
+        .await
+        .unwrap();
         assert_eq!(size, data.len() as u64);
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert!(!part_path(&dest).exists(), "the .part file is renamed away");
-        assert_eq!(mock.requests.load(Ordering::SeqCst), 1, "a whole file is one request, not one per chunk");
+        assert_eq!(
+            mock.requests.load(Ordering::SeqCst),
+            1,
+            "a whole file is one request, not one per chunk"
+        );
         assert_eq!(mock.ranges.lock().unwrap().as_slice(), ["bytes=0-"]);
     }
 
@@ -496,13 +673,35 @@ mod tests {
         let (mock, src) = serve(data.clone(), 1 << 20).await;
         let dir = tmp("cut");
         let dest = dir.join("x.mkv");
-        let size = transfer(&src, "x.mkv", &dest, Some(data.len() as u64), &Throttle::default(), &quiet(), &fast()).await.unwrap();
+        let size = transfer(
+            &src,
+            "x.mkv",
+            &dest,
+            Some(data.len() as u64),
+            &Throttle::default(),
+            &quiet(),
+            &fast(),
+        )
+        .await
+        .unwrap();
         assert_eq!(size, data.len() as u64);
-        assert_eq!(std::fs::read(&dest).unwrap(), data, "no byte lost or doubled across the resume");
-        assert_eq!(mock.requests.load(Ordering::SeqCst), 2, "one request, and one more for the resume");
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            data,
+            "no byte lost or doubled across the resume"
+        );
+        assert_eq!(
+            mock.requests.load(Ordering::SeqCst),
+            2,
+            "one request, and one more for the resume"
+        );
         let ranges = mock.ranges.lock().unwrap().clone();
         assert_eq!(ranges[0], "bytes=0-");
-        let resumed: u64 = ranges[1].trim_start_matches("bytes=").trim_end_matches('-').parse().unwrap();
+        let resumed: u64 = ranges[1]
+            .trim_start_matches("bytes=")
+            .trim_end_matches('-')
+            .parse()
+            .unwrap();
         assert!(resumed > 0 && resumed <= 1 << 20, "{ranges:?}");
         assert!(!part_path(&dest).exists());
     }
@@ -514,7 +713,17 @@ mod tests {
         let dir = tmp("resume");
         let dest = dir.join("x.mkv");
         std::fs::write(part_path(&dest), &data[..700_000]).unwrap();
-        transfer(&src, "x.mkv", &dest, None, &Throttle::default(), &quiet(), &fast()).await.unwrap();
+        transfer(
+            &src,
+            "x.mkv",
+            &dest,
+            None,
+            &Throttle::default(),
+            &quiet(),
+            &fast(),
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert_eq!(mock.ranges.lock().unwrap().as_slice(), ["bytes=700000-"]);
         assert_eq!(mock.requests.load(Ordering::SeqCst), 1);
@@ -529,7 +738,10 @@ mod tests {
         // A tiny bandwidth cap makes the transfer last long enough for a tick.
         let throttle = Throttle::default();
         throttle.set_rate(2 << 20);
-        let ctl = Quiet { stop_after_ticks: Some(1), ticks: AtomicUsize::new(0) };
+        let ctl = Quiet {
+            stop_after_ticks: Some(1),
+            ticks: AtomicUsize::new(0),
+        };
         let r = transfer(&src, "x.mkv", &dest, None, &throttle, &ctl, &fast()).await;
         assert!(matches!(r, Err(CopyError::Stopped)), "{r:?}");
         assert!(!dest.exists(), "not renamed before it is complete");
@@ -543,7 +755,17 @@ mod tests {
         let dir = tmp("size");
         let dest = dir.join("x.mkv");
         // The catalog thought it was bigger and the source reports its real size: trust the source.
-        let size = transfer(&src, "x.mkv", &dest, Some(999_999), &Throttle::default(), &quiet(), &fast()).await.unwrap();
+        let size = transfer(
+            &src,
+            "x.mkv",
+            &dest,
+            Some(999_999),
+            &Throttle::default(),
+            &quiet(),
+            &fast(),
+        )
+        .await
+        .unwrap();
         assert_eq!(size, 100_000);
     }
 
@@ -556,7 +778,11 @@ mod tests {
         t.take(300_000).await;
         t.take(100_000).await;
         // 700 kB at 1 MB/s: the last two waits add up to ~0.6 s (the first is free)
-        assert!(began.elapsed() >= Duration::from_millis(500), "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() >= Duration::from_millis(500),
+            "{:?}",
+            began.elapsed()
+        );
         t.set_rate(0);
         let began = Instant::now();
         t.take(1 << 30).await;

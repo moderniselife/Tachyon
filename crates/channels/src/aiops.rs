@@ -8,16 +8,26 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::ai::*;
+use crate::catalog;
 use crate::model::*;
 use crate::service::{preview_entries, GuideEntry};
 use crate::store::*;
-use crate::catalog;
 
 /// Write the prompts and answers of one AI action to the audit table.
-pub async fn audit(pool: &PgPool, action: &str, channel_id: Option<i64>, exchanges: &[Exchange], ok: bool, error: Option<&str>) {
+pub async fn audit(
+    pool: &PgPool,
+    action: &str,
+    channel_id: Option<i64>,
+    exchanges: &[Exchange],
+    ok: bool,
+    error: Option<&str>,
+) {
     for (i, e) in exchanges.iter().enumerate() {
         let last = i + 1 == exchanges.len();
-        let err = e.error.clone().or_else(|| if last { error.map(str::to_owned) } else { None });
+        let err = e
+            .error
+            .clone()
+            .or_else(|| if last { error.map(str::to_owned) } else { None });
         let _ = sqlx::query("INSERT INTO vchannel_ai_audit (action, channel_id, prompt, response, ok, error) VALUES ($1,$2,$3,$4,$5,$6)")
             .bind(action)
             .bind(channel_id)
@@ -48,37 +58,67 @@ pub struct DraftView {
 }
 
 /// Draft a channel from a brief and preview a day of it. Nothing is saved except the audit log.
-pub async fn draft_channel(pool: &PgPool, llm: &dyn Llm, brief: &str, classification: Option<&str>) -> Result<DraftView, ChannelError> {
+pub async fn draft_channel(
+    pool: &PgPool,
+    llm: &dyn Llm,
+    brief: &str,
+    classification: Option<&str>,
+) -> Result<DraftView, ChannelError> {
     if brief.trim().is_empty() {
         return Err(ChannelError::Invalid("a brief is required".into()));
     }
     let settings = load_settings(pool).await;
     let cat = catalog::load(pool, &settings).await?;
     if cat.shows.is_empty() && cat.movies.is_empty() {
-        return Err(ChannelError::Invalid("the library is empty: there is nothing to build a channel from".into()));
+        return Err(ChannelError::Invalid(
+            "the library is empty: there is nothing to build a channel from".into(),
+        ));
     }
     match generate_channel(llm, &cat, &settings, brief, classification).await {
         Ok(d) => {
             audit(pool, "ai.channel", None, &d.exchanges, true, None).await;
             let zone = settings.zone();
-            let date = zone.broadcast_day(Utc::now(), settings.day_start_time()) + Duration::days(1);
-            let plan = preview_template(&cat, &settings, &d.template, &d.classification, date).map_err(ChannelError::Invalid)?;
+            let date =
+                zone.broadcast_day(Utc::now(), settings.day_start_time()) + Duration::days(1);
+            let plan = preview_template(&cat, &settings, &d.template, &d.classification, date)
+                .map_err(ChannelError::Invalid)?;
             let preview = preview_entries(pool, &plan, zone).await?;
-            Ok(DraftView { name: d.name, classification: d.classification, template: d.template, notes: d.notes, preview })
+            Ok(DraftView {
+                name: d.name,
+                classification: d.classification,
+                template: d.template,
+                notes: d.notes,
+                preview,
+            })
         }
         Err(f) => {
-            audit(pool, "ai.channel", None, &f.exchanges, false, Some(&f.message)).await;
+            audit(
+                pool,
+                "ai.channel",
+                None,
+                &f.exchanges,
+                false,
+                Some(&f.message),
+            )
+            .await;
             Err(ChannelError::Invalid(f.message))
         }
     }
 }
 
 /// Propose a lineup of `n` channels. Numbers start at `first_number` and skip taken ones.
-pub async fn draft_lineup(pool: &PgPool, llm: &dyn Llm, n: usize, first_number: i32) -> Result<Vec<Suggestion>, ChannelError> {
+pub async fn draft_lineup(
+    pool: &PgPool,
+    llm: &dyn Llm,
+    n: usize,
+    first_number: i32,
+) -> Result<Vec<Suggestion>, ChannelError> {
     let settings = load_settings(pool).await;
     let cat = catalog::load(pool, &settings).await?;
     if cat.shows.is_empty() && cat.movies.is_empty() {
-        return Err(ChannelError::Invalid("the library is empty: there is nothing to build channels from".into()));
+        return Err(ChannelError::Invalid(
+            "the library is empty: there is nothing to build channels from".into(),
+        ));
     }
     let existing = list_channels(pool).await?;
     let taken: HashSet<i32> = existing.iter().map(|c| c.number).collect();
@@ -89,7 +129,15 @@ pub async fn draft_lineup(pool: &PgPool, llm: &dyn Llm, n: usize, first_number: 
             Ok(list)
         }
         Err(f) => {
-            audit(pool, "ai.lineup", None, &f.exchanges, false, Some(&f.message)).await;
+            audit(
+                pool,
+                "ai.lineup",
+                None,
+                &f.exchanges,
+                false,
+                Some(&f.message),
+            )
+            .await;
             Err(ChannelError::Invalid(f.message))
         }
     }

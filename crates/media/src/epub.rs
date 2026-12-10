@@ -32,7 +32,10 @@ struct Opf {
 }
 
 fn attr(e: &BytesStart, name: &str) -> Option<String> {
-    e.attributes().flatten().find(|a| a.key.as_ref() == name.as_bytes()).and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.as_ref() == name.as_bytes())
+        .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
 }
 
 fn local(e: &BytesStart) -> String {
@@ -40,8 +43,13 @@ fn local(e: &BytesStart) -> String {
 }
 
 fn isbn_of(s: &str) -> Option<String> {
-    let t = s.trim().trim_start_matches("urn:isbn:").trim_start_matches("isbn:").replace('-', "");
-    let ok = (t.len() == 13 && t.chars().all(|c| c.is_ascii_digit())) || (t.len() == 10 && t[..9].chars().all(|c| c.is_ascii_digit()));
+    let t = s
+        .trim()
+        .trim_start_matches("urn:isbn:")
+        .trim_start_matches("isbn:")
+        .replace('-', "");
+    let ok = (t.len() == 13 && t.chars().all(|c| c.is_ascii_digit()))
+        || (t.len() == 10 && t[..9].chars().all(|c| c.is_ascii_digit()));
     ok.then_some(t)
 }
 
@@ -67,14 +75,23 @@ fn parse_opf(xml: &str) -> Opf {
                         let (n, c) = (attr(&e, "name"), attr(&e, "content"));
                         match (n.as_deref(), c) {
                             (Some("cover"), Some(c)) => opf.cover_id = Some(c),
-                            (Some("calibre:series"), Some(c)) if !c.trim().is_empty() => opf.meta.series = Some(c.trim().to_string()),
-                            (Some("calibre:series_index"), Some(c)) => opf.meta.series_index = c.trim().parse().ok(),
+                            (Some("calibre:series"), Some(c)) if !c.trim().is_empty() => {
+                                opf.meta.series = Some(c.trim().to_string())
+                            }
+                            (Some("calibre:series_index"), Some(c)) => {
+                                opf.meta.series_index = c.trim().parse().ok()
+                            }
                             _ => {}
                         }
                     }
                     "item" => {
                         if let (Some(id), Some(href)) = (attr(&e, "id"), attr(&e, "href")) {
-                            opf.manifest.push((id, href, attr(&e, "media-type").unwrap_or_default(), attr(&e, "properties").unwrap_or_default()));
+                            opf.manifest.push((
+                                id,
+                                href,
+                                attr(&e, "media-type").unwrap_or_default(),
+                                attr(&e, "properties").unwrap_or_default(),
+                            ));
                         }
                     }
                     _ => {}
@@ -97,14 +114,29 @@ fn parse_opf(xml: &str) -> Opf {
                                     opf.meta.authors.push(t)
                                 }
                             }
-                            "language" if opf.meta.language.is_none() => opf.meta.language = Some(t),
-                            "publisher" if opf.meta.publisher.is_none() => opf.meta.publisher = Some(t),
-                            "date" if opf.meta.year.is_none() => opf.meta.year = t.get(..4).and_then(|y| y.parse().ok()).filter(|y| (1000..=2999).contains(y)),
+                            "language" if opf.meta.language.is_none() => {
+                                opf.meta.language = Some(t)
+                            }
+                            "publisher" if opf.meta.publisher.is_none() => {
+                                opf.meta.publisher = Some(t)
+                            }
+                            "date" if opf.meta.year.is_none() => {
+                                opf.meta.year = t
+                                    .get(..4)
+                                    .and_then(|y| y.parse().ok())
+                                    .filter(|y| (1000..=2999).contains(y))
+                            }
                             "identifier" if opf.meta.isbn.is_none() => opf.meta.isbn = isbn_of(&t),
-                            "description" if opf.meta.description.is_none() => opf.meta.description = Some(t),
+                            "description" if opf.meta.description.is_none() => {
+                                opf.meta.description = Some(t)
+                            }
                             "meta" => match prop.as_deref() {
-                                Some("belongs-to-collection") if collection.is_none() => collection = Some(t),
-                                Some("group-position") if position.is_none() => position = t.parse().ok(),
+                                Some("belongs-to-collection") if collection.is_none() => {
+                                    collection = Some(t)
+                                }
+                                Some("group-position") if position.is_none() => {
+                                    position = t.parse().ok()
+                                }
                                 _ => {}
                             },
                             _ => {}
@@ -131,7 +163,11 @@ fn resolve(base: &str, href: &str) -> String {
     let href = href.split('#').next().unwrap_or(href);
     let decoded = percent_decode(href);
     let dir = base.rsplit_once('/').map_or("", |(d, _)| d);
-    let mut parts: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() };
+    let mut parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
     for seg in decoded.split('/') {
         match seg {
             "" | "." => {}
@@ -163,7 +199,9 @@ fn percent_decode(s: &str) -> String {
 }
 
 fn read_entry<R: Read + Seek>(z: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>> {
-    let mut f = z.by_name(name).map_err(|e| MediaError::Unreadable(format!("{name}: {e}")))?;
+    let mut f = z
+        .by_name(name)
+        .map_err(|e| MediaError::Unreadable(format!("{name}: {e}")))?;
     if f.size() > MAX_ENTRY {
         return Err(MediaError::Unreadable(format!("{name} is too large")));
     }
@@ -175,7 +213,8 @@ fn read_entry<R: Read + Seek>(z: &mut zip::ZipArchive<R>, name: &str) -> Result<
 /// Reads an EPUB's package metadata and cover image.
 pub fn read_epub<R: Read + Seek>(reader: R) -> Result<EpubMeta> {
     let mut z = zip::ZipArchive::new(reader).map_err(|e| MediaError::Unreadable(e.to_string()))?;
-    let container = String::from_utf8_lossy(&read_entry(&mut z, "META-INF/container.xml")?).into_owned();
+    let container =
+        String::from_utf8_lossy(&read_entry(&mut z, "META-INF/container.xml")?).into_owned();
     let mut rootfile = None;
     let mut r = Reader::from_str(&container);
     while let Ok(ev) = r.read_event() {
@@ -188,7 +227,8 @@ pub fn read_epub<R: Read + Seek>(reader: R) -> Result<EpubMeta> {
             _ => {}
         }
     }
-    let rootfile = rootfile.ok_or_else(|| MediaError::Unreadable("no rootfile in container.xml".into()))?;
+    let rootfile =
+        rootfile.ok_or_else(|| MediaError::Unreadable("no rootfile in container.xml".into()))?;
     let opf_xml = String::from_utf8_lossy(&read_entry(&mut z, &rootfile)?).into_owned();
     let opf = parse_opf(&opf_xml);
     let mut meta = opf.meta.clone();
@@ -197,8 +237,16 @@ pub fn read_epub<R: Read + Seek>(reader: R) -> Result<EpubMeta> {
         .manifest
         .iter()
         .find(|(_, _, _, p)| p.split_whitespace().any(|x| x == "cover-image"))
-        .or_else(|| opf.cover_id.as_ref().and_then(|id| opf.manifest.iter().find(|(i, ..)| i == id)))
-        .or_else(|| opf.manifest.iter().find(|(i, _, mt, _)| (i == "cover" || i == "cover-image") && mt.starts_with("image/")))
+        .or_else(|| {
+            opf.cover_id
+                .as_ref()
+                .and_then(|id| opf.manifest.iter().find(|(i, ..)| i == id))
+        })
+        .or_else(|| {
+            opf.manifest.iter().find(|(i, _, mt, _)| {
+                (i == "cover" || i == "cover-image") && mt.starts_with("image/")
+            })
+        })
         .map(|(_, h, ..)| resolve(&rootfile, h));
     if let Some(href) = cover_href {
         meta.cover = read_entry(&mut z, &href).ok().filter(|b| !b.is_empty());
@@ -223,11 +271,17 @@ mod tests {
         );
         assert_eq!(opf.meta.title.as_deref(), Some("The Dispossessed"));
         assert_eq!(opf.meta.authors, ["Ursula K. Le Guin", "Second Author"]);
-        assert_eq!((opf.meta.series.as_deref(), opf.meta.series_index), (Some("Hainish Cycle"), Some(5.0)));
+        assert_eq!(
+            (opf.meta.series.as_deref(), opf.meta.series_index),
+            (Some("Hainish Cycle"), Some(5.0))
+        );
         assert_eq!(opf.meta.year, Some(1974));
         assert_eq!(opf.meta.isbn.as_deref(), Some("9780061054884"));
         assert_eq!(opf.cover_id.as_deref(), Some("cvr"));
-        assert_eq!(resolve("OEBPS/content.opf", &opf.manifest[0].1), "OEBPS/img/cover x.jpg");
+        assert_eq!(
+            resolve("OEBPS/content.opf", &opf.manifest[0].1),
+            "OEBPS/img/cover x.jpg"
+        );
     }
 
     #[test]
@@ -237,7 +291,10 @@ mod tests {
             <meta property="belongs-to-collection" id="c1">Some Series</meta>
             <meta refines="#c1" property="group-position">2</meta></metadata></package>"##,
         );
-        assert_eq!((opf.meta.series.as_deref(), opf.meta.series_index), (Some("Some Series"), Some(2.0)));
+        assert_eq!(
+            (opf.meta.series.as_deref(), opf.meta.series_index),
+            (Some("Some Series"), Some(2.0))
+        );
     }
 
     #[test]

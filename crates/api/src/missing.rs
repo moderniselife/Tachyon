@@ -45,12 +45,21 @@ impl Part {
 
 /// The parts of a request. `seasons: None` with no episodes means the whole show (no parts).
 pub(crate) fn request_parts(seasons: Option<&[i32]>, episodes: &[Ep]) -> Vec<Part> {
-    seasons.unwrap_or_default().iter().map(|s| Part::Season(*s)).chain(episodes.iter().map(|e| Part::Episode(e.season, e.episode))).collect()
+    seasons
+        .unwrap_or_default()
+        .iter()
+        .map(|s| Part::Season(*s))
+        .chain(episodes.iter().map(|e| Part::Episode(e.season, e.episode)))
+        .collect()
 }
 
 /// Which parts already have files. A season is done when every aired episode of it is present
 /// (any episode, when TMDB's list isn't known); an episode when it is present.
-pub(crate) fn done_parts(parts: &[Part], present: &HashSet<(i32, i32)>, aired: &HashMap<i32, Vec<i32>>) -> Vec<Part> {
+pub(crate) fn done_parts(
+    parts: &[Part],
+    present: &HashSet<(i32, i32)>,
+    aired: &HashMap<i32, Vec<i32>>,
+) -> Vec<Part> {
     parts
         .iter()
         .copied()
@@ -67,7 +76,11 @@ pub(crate) fn done_parts(parts: &[Part], present: &HashSet<(i32, i32)>, aired: &
 /// Folds a new request's parts into the user's earlier open request for the same show. `old` is
 /// `(seasons, episodes)` of an open request; `None` when there is none (or it's closed).
 /// `(None, [])` is "everything".
-pub(crate) fn merge_parts(old: Option<(Option<Vec<i32>>, Vec<Ep>)>, seasons: Option<Vec<i32>>, episodes: Vec<Ep>) -> (Option<Vec<i32>>, Vec<Ep>) {
+pub(crate) fn merge_parts(
+    old: Option<(Option<Vec<i32>>, Vec<Ep>)>,
+    seasons: Option<Vec<i32>>,
+    episodes: Vec<Ep>,
+) -> (Option<Vec<i32>>, Vec<Ep>) {
     let new_all = seasons.is_none() && episodes.is_empty();
     let (mut s, mut e) = (seasons.unwrap_or_default(), episodes);
     if let Some((os, oe)) = old {
@@ -109,21 +122,41 @@ pub(crate) struct ShowData {
 }
 
 fn aired(air_date: &Option<String>, today: &str) -> bool {
-    air_date.as_deref().is_some_and(|d| !d.is_empty() && d <= today)
+    air_date
+        .as_deref()
+        .is_some_and(|d| !d.is_empty() && d <= today)
 }
 
 impl ShowData {
     /// Season number to its aired episode numbers.
     pub fn aired_map(&self, today: &str) -> HashMap<i32, Vec<i32>> {
-        self.seasons.iter().map(|s| (s.number, s.episodes.iter().filter(|e| aired(&e.air_date, today)).map(|e| e.episode).collect())).collect()
+        self.seasons
+            .iter()
+            .map(|s| {
+                (
+                    s.number,
+                    s.episodes
+                        .iter()
+                        .filter(|e| aired(&e.air_date, today))
+                        .map(|e| e.episode)
+                        .collect(),
+                )
+            })
+            .collect()
     }
 }
 
 /// TMDB's seasons (> 0) and episodes for a show, from the cache when it is under a day old,
 /// else fetched (a failed fetch falls back to a stale copy). `None` without TMDB or a copy.
-pub(crate) async fn show_data(pool: &PgPool, tmdb: Option<&TmdbClient>, tmdb_id: i64) -> Result<Option<ShowData>, ApiError> {
+pub(crate) async fn show_data(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    tmdb_id: i64,
+) -> Result<Option<ShowData>, ApiError> {
     let row: Option<(Value, bool)> = sqlx::query_as("SELECT data, fetched_at > now() - interval '1 day' FROM tmdb_show_cache WHERE tmdb_id = $1").bind(tmdb_id).fetch_optional(pool).await?;
-    let stale = row.as_ref().and_then(|(v, _)| serde_json::from_value::<ShowData>(v.clone()).ok());
+    let stale = row
+        .as_ref()
+        .and_then(|(v, _)| serde_json::from_value::<ShowData>(v.clone()).ok());
     if let (Some(d), Some((_, true))) = (&stale, &row) {
         return Ok(Some(d.clone()));
     }
@@ -144,7 +177,9 @@ pub(crate) async fn show_data(pool: &PgPool, tmdb: Option<&TmdbClient>, tmdb_id:
 
 async fn fetch(tmdb: &TmdbClient, id: i64) -> Result<ShowData, ApiError> {
     let err = |e: tachyon_metadata::tmdb::TmdbError| match e {
-        tachyon_metadata::tmdb::TmdbError::Status(404, _) => ApiError::not_found("TMDB has no such show"),
+        tachyon_metadata::tmdb::TmdbError::Status(404, _) => {
+            ApiError::not_found("TMDB has no such show")
+        }
         e => ApiError::bad_gateway(&format!("TMDB: {e}")),
     };
     let d = tmdb.tv(id).await.map_err(err)?;
@@ -158,7 +193,12 @@ async fn fetch(tmdb: &TmdbClient, id: i64) -> Result<ShowData, ApiError> {
             episodes: sd
                 .episodes
                 .iter()
-                .map(|e| CachedEp { episode: e.episode_number, name: e.name.clone(), air_date: e.air_date.clone(), still: e.still_path.clone() })
+                .map(|e| CachedEp {
+                    episode: e.episode_number,
+                    name: e.name.clone(),
+                    air_date: e.air_date.clone(),
+                    still: e.still_path.clone(),
+                })
                 .collect(),
         });
     }
@@ -167,7 +207,10 @@ async fn fetch(tmdb: &TmdbClient, id: i64) -> Result<ShowData, ApiError> {
 }
 
 /// `(season, episode)` pairs of a show (by TMDB id) that have an available file.
-pub(crate) async fn present_episodes(pool: &PgPool, tmdb_id: i64) -> Result<HashSet<(i32, i32)>, ApiError> {
+pub(crate) async fn present_episodes(
+    pool: &PgPool,
+    tmdb_id: i64,
+) -> Result<HashSet<(i32, i32)>, ApiError> {
     let rows: Vec<(i32, i32)> = sqlx::query_as(
         "SELECT se.season_number, e.episode_number FROM titles sh
          JOIN titles se ON se.parent_id = sh.id AND se.kind = 'season'
@@ -184,7 +227,10 @@ pub(crate) async fn present_episodes(pool: &PgPool, tmdb_id: i64) -> Result<Hash
 
 /// Episodes the library has files for that are hidden for their language (counted as missing
 /// above), with the languages their copies are in: `(season, episode)` to ISO 639-1 codes.
-pub(crate) async fn hidden_episodes(pool: &PgPool, tmdb_id: i64) -> Result<HashMap<(i32, i32), Vec<String>>, ApiError> {
+pub(crate) async fn hidden_episodes(
+    pool: &PgPool,
+    tmdb_id: i64,
+) -> Result<HashMap<(i32, i32), Vec<String>>, ApiError> {
     let rows: Vec<(i32, i32, Vec<String>)> = sqlx::query_as(
         "SELECT se.season_number, e.episode_number, e.lang_found FROM titles sh
          JOIN titles se ON se.parent_id = sh.id AND se.kind = 'season'
@@ -202,13 +248,25 @@ pub(crate) fn only_in(found: &[String]) -> String {
     if found.is_empty() {
         return "Only in another language".into();
     }
-    format!("Only in {}", found.iter().map(|c| crate::languages::lang_name(c)).collect::<Vec<_>>().join(" and "))
+    format!(
+        "Only in {}",
+        found
+            .iter()
+            .map(|c| crate::languages::lang_name(c))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    )
 }
 
 // ---- the endpoint -------------------------------------------------------------------------
 
 /// The report: seasons with what's missing, the next unaired episode.
-pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, hidden: &HashMap<(i32, i32), Vec<String>>, today: &str) -> Value {
+pub(crate) fn report(
+    show: &ShowData,
+    present: &HashSet<(i32, i32)>,
+    hidden: &HashMap<(i32, i32), Vec<String>>,
+    today: &str,
+) -> Value {
     let mut upcoming: Option<(String, i32, i32, Option<String>)> = None;
     let mut seasons = Vec::new();
     for s in &show.seasons {
@@ -218,7 +276,10 @@ pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, hidden: &Ha
         for e in &s.episodes {
             if !aired(&e.air_date, today) {
                 if let Some(d) = e.air_date.as_deref().filter(|d| !d.is_empty()) {
-                    if upcoming.as_ref().is_none_or(|u| (d, s.number, e.episode) < (u.0.as_str(), u.1, u.2)) {
+                    if upcoming
+                        .as_ref()
+                        .is_none_or(|u| (d, s.number, e.episode) < (u.0.as_str(), u.1, u.2))
+                    {
                         upcoming = Some((d.to_string(), s.number, e.episode, e.name.clone()));
                     }
                 }
@@ -239,12 +300,19 @@ pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, hidden: &Ha
             continue;
         }
         // Every missing episode is one the library has in a language nobody here wants.
-        let reason = (!missing.is_empty() && missing.iter().all(|m| m["reason"].is_string())).then(|| {
-            let mut langs: Vec<String> = s.episodes.iter().filter_map(|e| hidden.get(&(s.number, e.episode))).flatten().cloned().collect();
-            langs.sort();
-            langs.dedup();
-            only_in(&langs)
-        });
+        let reason =
+            (!missing.is_empty() && missing.iter().all(|m| m["reason"].is_string())).then(|| {
+                let mut langs: Vec<String> = s
+                    .episodes
+                    .iter()
+                    .filter_map(|e| hidden.get(&(s.number, e.episode)))
+                    .flatten()
+                    .cloned()
+                    .collect();
+                langs.sort();
+                langs.dedup();
+                only_in(&langs)
+            });
         let mut season = json!({
             "number": s.number, "name": s.name, "airDate": s.air_date, "episodeCount": total, "haveCount": have,
             "wholeSeasonMissing": have == 0, "missing": missing,
@@ -254,7 +322,8 @@ pub(crate) fn report(show: &ShowData, present: &HashSet<(i32, i32)>, hidden: &Ha
         }
         seasons.push(season);
     }
-    let upcoming = upcoming.map(|(d, s, e, n)| json!({ "season": s, "episode": e, "name": n, "airDate": d }));
+    let upcoming =
+        upcoming.map(|(d, s, e, n)| json!({ "season": s, "episode": e, "name": n, "airDate": d }));
     json!({ "seasons": seasons, "upcoming": upcoming })
 }
 
@@ -269,7 +338,9 @@ pub(crate) async fn requested(pool: &PgPool, tmdb_id: i64) -> Result<Value, ApiE
     let mut episodes = Vec::new();
     for (s, e) in rows {
         let s: Option<Vec<i32>> = s.and_then(|v| serde_json::from_value(v).ok());
-        let e: Vec<Ep> = e.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let e: Vec<Ep> = e
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
         if s.is_none() && e.is_empty() {
             all = true;
         }
@@ -283,15 +354,25 @@ pub(crate) async fn requested(pool: &PgPool, tmdb_id: i64) -> Result<Value, ApiE
     Ok(json!({ "all": all, "seasons": seasons, "episodes": episodes }))
 }
 
-async fn missing(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn missing(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let id = crate::parse_id(&id)?;
     // A show hidden for its language is still asked about here: its episodes count as missing.
     let mut q = state.qa(&a).await?;
     q.show_hidden = true;
     q.check_title(id).await?;
     let pool = state.catalog.pool();
-    let row: Option<(String, Option<i64>)> = sqlx::query_as("SELECT kind, tmdb_id FROM titles WHERE id = $1").bind(id.0).fetch_optional(pool).await?;
-    let Some((_, Some(tmdb_id))) = row.filter(|(k, t)| k == "show" && t.is_some()) else { return Err(ApiError::not_found("no TMDB match for this show")) };
+    let row: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT kind, tmdb_id FROM titles WHERE id = $1")
+            .bind(id.0)
+            .fetch_optional(pool)
+            .await?;
+    let Some((_, Some(tmdb_id))) = row.filter(|(k, t)| k == "show" && t.is_some()) else {
+        return Err(ApiError::not_found("no TMDB match for this show"));
+    };
     Ok(Json(report_by_tmdb(&state, tmdb_id).await?))
 }
 
@@ -299,7 +380,9 @@ async fn missing(State(state): State<ApiState>, a: Authed, Path(id): Path<String
 pub(crate) async fn report_by_tmdb(state: &ApiState, tmdb_id: i64) -> Result<Value, ApiError> {
     let pool = state.catalog.pool();
     let tmdb = state.enricher.as_deref().map(|e| e.tmdb());
-    let Some(show) = show_data(pool, tmdb, tmdb_id).await? else { return Err(ApiError::unavailable("TMDB isn't set up on this server")) };
+    let Some(show) = show_data(pool, tmdb, tmdb_id).await? else {
+        return Err(ApiError::unavailable("TMDB isn't set up on this server"));
+    };
     let present = present_episodes(pool, tmdb_id).await?;
     let today = chrono::Utc::now().date_naive().to_string();
     let hidden = hidden_episodes(pool, tmdb_id).await?;
@@ -314,11 +397,26 @@ mod tests {
     use super::*;
 
     fn show() -> ShowData {
-        let ep = |n, d: &str| CachedEp { episode: n, name: Some(format!("E{n}")), air_date: Some(d.into()), still: None };
+        let ep = |n, d: &str| CachedEp {
+            episode: n,
+            name: Some(format!("E{n}")),
+            air_date: Some(d.into()),
+            still: None,
+        };
         ShowData {
             seasons: vec![
-                CachedSeason { number: 1, name: Some("S1".into()), air_date: None, episodes: vec![ep(1, "2020-01-01"), ep(2, "2020-01-08")] },
-                CachedSeason { number: 2, name: None, air_date: None, episodes: vec![ep(1, "2021-01-01"), ep(2, "2999-01-01")] },
+                CachedSeason {
+                    number: 1,
+                    name: Some("S1".into()),
+                    air_date: None,
+                    episodes: vec![ep(1, "2020-01-01"), ep(2, "2020-01-08")],
+                },
+                CachedSeason {
+                    number: 2,
+                    name: None,
+                    air_date: None,
+                    episodes: vec![ep(1, "2021-01-01"), ep(2, "2999-01-01")],
+                },
             ],
         }
     }
@@ -330,14 +428,21 @@ mod tests {
         assert_eq!(r["seasons"][0]["haveCount"], 1);
         assert_eq!(r["seasons"][0]["missing"][0]["episode"], 1);
         assert_eq!(r["seasons"][1]["wholeSeasonMissing"], true);
-        assert_eq!(r["seasons"][1]["episodeCount"], 1, "unaired episodes don't count");
+        assert_eq!(
+            r["seasons"][1]["episodeCount"], 1,
+            "unaired episodes don't count"
+        );
         assert_eq!(r["upcoming"]["episode"], 2);
     }
 
     #[test]
     fn hidden_episodes_carry_a_reason() {
         let present: HashSet<(i32, i32)> = [(1, 2)].into();
-        let hidden: HashMap<(i32, i32), Vec<String>> = [((1, 1), vec!["de".to_string()]), ((2, 1), vec!["de".to_string(), "fr".to_string()])].into();
+        let hidden: HashMap<(i32, i32), Vec<String>> = [
+            ((1, 1), vec!["de".to_string()]),
+            ((2, 1), vec!["de".to_string(), "fr".to_string()]),
+        ]
+        .into();
         let r = report(&show(), &present, &hidden, "2026-01-01");
         assert_eq!(r["seasons"][0]["missing"][0]["reason"], "Only in German");
         assert_eq!(r["seasons"][0]["reason"], "Only in German");
@@ -350,7 +455,13 @@ mod tests {
     #[test]
     fn parts_complete_when_files_arrive() {
         let aired = show().aired_map("2026-01-01");
-        let parts = request_parts(Some(&[1]), &[Ep { season: 2, episode: 1 }]);
+        let parts = request_parts(
+            Some(&[1]),
+            &[Ep {
+                season: 2,
+                episode: 1,
+            }],
+        );
         let mut present: HashSet<(i32, i32)> = [(1, 1)].into();
         assert!(done_parts(&parts, &present, &aired).is_empty());
         present.insert((1, 2));
@@ -361,11 +472,34 @@ mod tests {
 
     #[test]
     fn merging_requests() {
-        let e = |s, e| Ep { season: s, episode: e };
-        assert_eq!(merge_parts(None, Some(vec![2]), vec![]), (Some(vec![2]), vec![]));
-        assert_eq!(merge_parts(Some((Some(vec![2]), vec![e(1, 3)])), Some(vec![1]), vec![e(3, 1)]), (Some(vec![1, 2]), vec![e(3, 1)]));
-        assert_eq!(merge_parts(Some((None, vec![])), Some(vec![2]), vec![]), (None, vec![]), "an everything request stays everything");
-        assert_eq!(merge_parts(Some((Some(vec![1]), vec![])), None, vec![]), (None, vec![]));
-        assert_eq!(merge_parts(Some((None, vec![e(1, 1)])), None, vec![e(1, 1), e(1, 2)]), (None, vec![e(1, 1), e(1, 2)]));
+        let e = |s, e| Ep {
+            season: s,
+            episode: e,
+        };
+        assert_eq!(
+            merge_parts(None, Some(vec![2]), vec![]),
+            (Some(vec![2]), vec![])
+        );
+        assert_eq!(
+            merge_parts(
+                Some((Some(vec![2]), vec![e(1, 3)])),
+                Some(vec![1]),
+                vec![e(3, 1)]
+            ),
+            (Some(vec![1, 2]), vec![e(3, 1)])
+        );
+        assert_eq!(
+            merge_parts(Some((None, vec![])), Some(vec![2]), vec![]),
+            (None, vec![]),
+            "an everything request stays everything"
+        );
+        assert_eq!(
+            merge_parts(Some((Some(vec![1]), vec![])), None, vec![]),
+            (None, vec![])
+        );
+        assert_eq!(
+            merge_parts(Some((None, vec![e(1, 1)])), None, vec![e(1, 1), e(1, 2)]),
+            (None, vec![e(1, 1), e(1, 2)])
+        );
     }
 }

@@ -58,14 +58,20 @@ fn id_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D
     match Option::<V>::deserialize(d)? {
         None => Ok(None),
         Some(V::N(n)) => Ok(Some(n)),
-        Some(V::S(s)) => s.trim().parse().map(Some).map_err(|_| serde::de::Error::custom("fileId must be a number")),
+        Some(V::S(s)) => s
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom("fileId must be a number")),
     }
 }
 
 pub fn norm_container(c: &str) -> String {
     match c.trim().to_ascii_lowercase().as_str() {
         "matroska" | "mkv" | "matroska,webm" | "x-matroska" => "mkv".into(),
-        "mp4" | "m4v" | "mov" | "m4a" | "quicktime" | "mov,mp4,m4a,3gp,3g2,mj2" | "isom" => "mp4".into(),
+        "mp4" | "m4v" | "mov" | "m4a" | "quicktime" | "mov,mp4,m4a,3gp,3g2,mj2" | "isom" => {
+            "mp4".into()
+        }
         "mpegts" | "ts" | "m2ts" | "mts" => "ts".into(),
         o => o.to_string(),
     }
@@ -119,16 +125,24 @@ impl ClientProfile {
     }
     /// True only when the codec is listed explicitly (an empty list does not count).
     pub fn lists_video(&self, c: &str) -> bool {
-        self.video_codecs.iter().any(|x| norm_codec(x) == norm_codec(c))
+        self.video_codecs
+            .iter()
+            .any(|x| norm_codec(x) == norm_codec(c))
     }
     pub fn lists_audio(&self, c: &str) -> bool {
-        self.audio_codecs.iter().any(|x| norm_codec(x) == norm_codec(c))
+        self.audio_codecs
+            .iter()
+            .any(|x| norm_codec(x) == norm_codec(c))
     }
     /// Whether the client renders this subtitle codec itself (image formats must be listed;
     /// text formats are always delivered as WebVTT).
     pub fn renders_subtitle(&self, codec: &str) -> bool {
         let c = norm_codec(codec);
-        let listed = |names: &[&str]| self.subtitles.iter().any(|s| names.contains(&s.to_ascii_lowercase().as_str()));
+        let listed = |names: &[&str]| {
+            self.subtitles
+                .iter()
+                .any(|s| names.contains(&s.to_ascii_lowercase().as_str()))
+        };
         match c.as_str() {
             "pgs" => listed(&["pgs", "hdmv_pgs_subtitle"]),
             "vobsub" => listed(&["vobsub", "dvd_subtitle"]),

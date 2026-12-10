@@ -48,7 +48,9 @@ pub fn parse_time(s: &str) -> Option<DateTime<Utc>> {
         return None;
     }
     if s.contains('-') && s.contains('T') {
-        return DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc));
+        return DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|d| d.with_timezone(&Utc));
     }
     let digits_end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     let (digits, rest) = s.split_at(digits_end);
@@ -57,9 +59,17 @@ pub fn parse_time(s: &str) -> Option<DateTime<Utc>> {
     }
     let n = |a: usize, b: usize| -> Option<u32> { digits.get(a..b)?.parse().ok() };
     let date = NaiveDate::from_ymd_opt(digits.get(0..4)?.parse().ok()?, n(4, 6)?, n(6, 8)?)?;
-    let time = NaiveTime::from_hms_opt(n(8, 10).unwrap_or(0), n(10, 12).unwrap_or(0), n(12, 14).unwrap_or(0))?;
+    let time = NaiveTime::from_hms_opt(
+        n(8, 10).unwrap_or(0),
+        n(10, 12).unwrap_or(0),
+        n(12, 14).unwrap_or(0),
+    )?;
     let rest = rest.trim();
-    let offset_secs: i64 = if rest.is_empty() || rest.eq_ignore_ascii_case("z") || rest.eq_ignore_ascii_case("utc") || rest.eq_ignore_ascii_case("gmt") {
+    let offset_secs: i64 = if rest.is_empty()
+        || rest.eq_ignore_ascii_case("z")
+        || rest.eq_ignore_ascii_case("utc")
+        || rest.eq_ignore_ascii_case("gmt")
+    {
         0
     } else {
         let sign = match rest.as_bytes()[0] {
@@ -72,17 +82,28 @@ pub fn parse_time(s: &str) -> Option<DateTime<Utc>> {
             return None;
         }
         let h: i64 = body[0..2].parse().ok()?;
-        let m: i64 = if body.len() == 4 { body[2..4].parse().ok()? } else { 0 };
+        let m: i64 = if body.len() == 4 {
+            body[2..4].parse().ok()?
+        } else {
+            0
+        };
         sign * (h * 3600 + m * 60)
     };
     let naive = NaiveDateTime::new(date, time);
-    Some(DateTime::from_naive_utc_and_offset(naive - chrono::Duration::seconds(offset_secs), Utc))
+    Some(DateTime::from_naive_utc_and_offset(
+        naive - chrono::Duration::seconds(offset_secs),
+        Utc,
+    ))
 }
 
 /// `xmltv_ns`: "season.episode.part" (zero based, each optionally "n/total"), e.g. "1.4." is S02E05.
 pub fn parse_xmltv_ns(s: &str) -> (Option<i32>, Option<i32>) {
     let mut parts = s.split('.');
-    let num = |p: Option<&str>| p.and_then(|p| p.split('/').next()).and_then(|p| p.trim().parse::<i32>().ok()).map(|n| n + 1);
+    let num = |p: Option<&str>| {
+        p.and_then(|p| p.split('/').next())
+            .and_then(|p| p.trim().parse::<i32>().ok())
+            .map(|n| n + 1)
+    };
     (num(parts.next()), num(parts.next()))
 }
 
@@ -90,10 +111,17 @@ pub fn parse_xmltv_ns(s: &str) -> (Option<i32>, Option<i32>) {
 pub fn parse_onscreen(s: &str) -> (Option<i32>, Option<i32>) {
     let l = s.to_ascii_lowercase();
     let digits_after = |at: usize| -> Option<i32> {
-        let t: String = l[at..].chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+        let t: String = l[at..]
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         t.parse().ok()
     };
-    let season = l.find('s').filter(|i| l[i + 1..].starts_with(|c: char| c.is_ascii_digit() || c == ' ')).and_then(|i| digits_after(i + 1));
+    let season = l
+        .find('s')
+        .filter(|i| l[i + 1..].starts_with(|c: char| c.is_ascii_digit() || c == ' '))
+        .and_then(|i| digits_after(i + 1));
     let episode = l.find('e').and_then(|i| digits_after(i + 1));
     (season, episode)
 }
@@ -112,12 +140,24 @@ enum Field {
 }
 
 fn attr(e: &BytesStart, name: &str) -> Option<String> {
-    e.attributes().flatten().find(|a| a.key.as_ref() == name.as_bytes()).and_then(|a| a.unescape_value().ok()).map(|v| v.into_owned())
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.as_ref() == name.as_bytes())
+        .and_then(|a| a.unescape_value().ok())
+        .map(|v| v.into_owned())
 }
 
-fn finish_episode(p: &mut XmltvProgramme, ns: Option<String>, onscreen: Option<String>, other: Option<String>) {
+fn finish_episode(
+    p: &mut XmltvProgramme,
+    ns: Option<String>,
+    onscreen: Option<String>,
+    other: Option<String>,
+) {
     let from_ns = ns.as_deref().map(parse_xmltv_ns).unwrap_or((None, None));
-    let from_screen = onscreen.as_deref().map(parse_onscreen).unwrap_or((None, None));
+    let from_screen = onscreen
+        .as_deref()
+        .map(parse_onscreen)
+        .unwrap_or((None, None));
     let (mut season, mut episode) = from_ns;
     if episode.is_none() {
         episode = from_screen.1;
@@ -128,13 +168,20 @@ fn finish_episode(p: &mut XmltvProgramme, ns: Option<String>, onscreen: Option<S
     p.episode_num = match (season, episode) {
         (Some(s), Some(e)) => Some(format!("S{s:02}E{e:02}")),
         (None, Some(e)) => Some(format!("E{e}")),
-        _ => onscreen.or(other).or(ns).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        _ => onscreen
+            .or(other)
+            .or(ns)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     };
 }
 
 /// Streams the XML, calling `on_item` for every channel and programme. Programmes without a
 /// title or a parsable start time are skipped. Returns how many programmes were skipped.
-pub fn parse_xmltv<R: BufRead>(input: R, mut on_item: impl FnMut(Item)) -> Result<usize, quick_xml::Error> {
+pub fn parse_xmltv<R: BufRead>(
+    input: R,
+    mut on_item: impl FnMut(Item),
+) -> Result<usize, quick_xml::Error> {
     let mut reader = Reader::from_reader(input);
     reader.config_mut().trim_text(false);
     let mut buf = Vec::new();
@@ -143,7 +190,8 @@ pub fn parse_xmltv<R: BufRead>(input: R, mut on_item: impl FnMut(Item)) -> Resul
     let mut chan: Option<XmltvChannel> = None;
     let mut prog: Option<XmltvProgramme> = None;
     let mut bad_prog = false;
-    let (mut ns, mut onscreen, mut other): (Option<String>, Option<String>, Option<String>) = (None, None, None);
+    let (mut ns, mut onscreen, mut other): (Option<String>, Option<String>, Option<String>) =
+        (None, None, None);
     let mut field = Field::None;
     let mut text = String::new();
     let mut have_title = false;
@@ -161,7 +209,10 @@ pub fn parse_xmltv<R: BufRead>(input: R, mut on_item: impl FnMut(Item)) -> Resul
             let name = e.name();
             match name.as_ref() {
                 b"channel" => {
-                    chan = Some(XmltvChannel { id: attr(e, "id").unwrap_or_default(), ..Default::default() });
+                    chan = Some(XmltvChannel {
+                        id: attr(e, "id").unwrap_or_default(),
+                        ..Default::default()
+                    });
                 }
                 b"programme" => {
                     let start = attr(e, "start").as_deref().and_then(parse_time);
@@ -169,7 +220,12 @@ pub fn parse_xmltv<R: BufRead>(input: R, mut on_item: impl FnMut(Item)) -> Resul
                     match start {
                         Some(start) => {
                             bad_prog = false;
-                            prog = Some(XmltvProgramme { channel: attr(e, "channel").unwrap_or_default(), start, stop, ..Default::default() });
+                            prog = Some(XmltvProgramme {
+                                channel: attr(e, "channel").unwrap_or_default(),
+                                start,
+                                stop,
+                                ..Default::default()
+                            });
                         }
                         None => {
                             bad_prog = true;
@@ -193,7 +249,9 @@ pub fn parse_xmltv<R: BufRead>(input: R, mut on_item: impl FnMut(Item)) -> Resul
                 }
                 b"new" if prog.is_some() => prog.as_mut().unwrap().is_new = true,
                 b"premiere" if prog.is_some() => prog.as_mut().unwrap().is_premiere = true,
-                b"previously-shown" if prog.is_some() => prog.as_mut().unwrap().previously_shown = true,
+                b"previously-shown" if prog.is_some() => {
+                    prog.as_mut().unwrap().previously_shown = true
+                }
                 b"title" if prog.is_some() => field = Field::Title,
                 b"sub-title" if prog.is_some() => field = Field::Sub,
                 b"desc" if prog.is_some() => field = Field::Desc,
@@ -223,7 +281,10 @@ pub fn parse_xmltv<R: BufRead>(input: R, mut on_item: impl FnMut(Item)) -> Resul
             Event::End(e) => {
                 let name = e.name();
                 match name.as_ref() {
-                    b"title" | b"sub-title" | b"desc" | b"category" | b"display-name" | b"episode-num" if field != Field::None => {
+                    b"title" | b"sub-title" | b"desc" | b"category" | b"display-name"
+                    | b"episode-num"
+                        if field != Field::None =>
+                    {
                         let t = text.trim().to_string();
                         text.clear();
                         if !t.is_empty() {
@@ -292,8 +353,12 @@ pub fn fill_missing_stops(programmes: &mut [XmltvProgramme]) {
         if programmes[i].stop.is_some_and(|s| s > programmes[i].start) {
             continue;
         }
-        let next = programmes.get(i + 1).filter(|n| n.channel == programmes[i].channel && n.start > programmes[i].start).map(|n| n.start);
-        programmes[i].stop = Some(next.unwrap_or(programmes[i].start + chrono::Duration::minutes(30)));
+        let next = programmes
+            .get(i + 1)
+            .filter(|n| n.channel == programmes[i].channel && n.start > programmes[i].start)
+            .map(|n| n.start);
+        programmes[i].stop =
+            Some(next.unwrap_or(programmes[i].start + chrono::Duration::minutes(30)));
     }
 }
 
@@ -308,16 +373,43 @@ mod tests {
 
     #[test]
     fn times_with_offsets() {
-        assert_eq!(parse_time("20261209063000 +1100"), Some(utc(2026, 12, 8, 19, 30, 0)));
-        assert_eq!(parse_time("20261209063000+1100"), Some(utc(2026, 12, 8, 19, 30, 0)));
-        assert_eq!(parse_time("20261209063000 -0500"), Some(utc(2026, 12, 9, 11, 30, 0)));
-        assert_eq!(parse_time("20261209063000 +0930"), Some(utc(2026, 12, 8, 21, 0, 0)));
-        assert_eq!(parse_time("20261209063000"), Some(utc(2026, 12, 9, 6, 30, 0)));
-        assert_eq!(parse_time("20261209063000 Z"), Some(utc(2026, 12, 9, 6, 30, 0)));
-        assert_eq!(parse_time("202612090630 +1000"), Some(utc(2026, 12, 8, 20, 30, 0)));
+        assert_eq!(
+            parse_time("20261209063000 +1100"),
+            Some(utc(2026, 12, 8, 19, 30, 0))
+        );
+        assert_eq!(
+            parse_time("20261209063000+1100"),
+            Some(utc(2026, 12, 8, 19, 30, 0))
+        );
+        assert_eq!(
+            parse_time("20261209063000 -0500"),
+            Some(utc(2026, 12, 9, 11, 30, 0))
+        );
+        assert_eq!(
+            parse_time("20261209063000 +0930"),
+            Some(utc(2026, 12, 8, 21, 0, 0))
+        );
+        assert_eq!(
+            parse_time("20261209063000"),
+            Some(utc(2026, 12, 9, 6, 30, 0))
+        );
+        assert_eq!(
+            parse_time("20261209063000 Z"),
+            Some(utc(2026, 12, 9, 6, 30, 0))
+        );
+        assert_eq!(
+            parse_time("202612090630 +1000"),
+            Some(utc(2026, 12, 8, 20, 30, 0))
+        );
         assert_eq!(parse_time("20261209"), Some(utc(2026, 12, 9, 0, 0, 0)));
-        assert_eq!(parse_time("2026-12-09T06:30:00+11:00"), Some(utc(2026, 12, 8, 19, 30, 0)));
-        assert_eq!(parse_time("20261209063000 +11:00"), Some(utc(2026, 12, 8, 19, 30, 0)));
+        assert_eq!(
+            parse_time("2026-12-09T06:30:00+11:00"),
+            Some(utc(2026, 12, 8, 19, 30, 0))
+        );
+        assert_eq!(
+            parse_time("20261209063000 +11:00"),
+            Some(utc(2026, 12, 8, 19, 30, 0))
+        );
         assert_eq!(parse_time("garbage"), None);
         assert_eq!(parse_time("20261340063000"), None);
         assert_eq!(parse_time(""), None);
@@ -392,12 +484,27 @@ mod tests {
 
     #[test]
     fn missing_stops_are_filled() {
-        let mk = |ch: &str, h: u32, stop: Option<u32>| XmltvProgramme { channel: ch.into(), start: utc(2026, 1, 1, h, 0, 0), stop: stop.map(|s| utc(2026, 1, 1, s, 0, 0)), title: "t".into(), ..Default::default() };
-        let mut v = vec![mk("a", 1, None), mk("a", 2, Some(3)), mk("a", 4, None), mk("b", 5, None)];
+        let mk = |ch: &str, h: u32, stop: Option<u32>| XmltvProgramme {
+            channel: ch.into(),
+            start: utc(2026, 1, 1, h, 0, 0),
+            stop: stop.map(|s| utc(2026, 1, 1, s, 0, 0)),
+            title: "t".into(),
+            ..Default::default()
+        };
+        let mut v = vec![
+            mk("a", 1, None),
+            mk("a", 2, Some(3)),
+            mk("a", 4, None),
+            mk("b", 5, None),
+        ];
         fill_missing_stops(&mut v);
         assert_eq!(v[0].stop, Some(utc(2026, 1, 1, 2, 0, 0)));
         assert_eq!(v[1].stop, Some(utc(2026, 1, 1, 3, 0, 0)));
-        assert_eq!(v[2].stop, Some(utc(2026, 1, 1, 4, 30, 0)), "last of channel a: 30 minutes");
+        assert_eq!(
+            v[2].stop,
+            Some(utc(2026, 1, 1, 4, 30, 0)),
+            "last of channel a: 30 minutes"
+        );
         assert_eq!(v[3].stop, Some(utc(2026, 1, 1, 5, 30, 0)));
     }
 

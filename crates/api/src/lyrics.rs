@@ -53,7 +53,10 @@ pub fn parse_lrc(text: &str) -> Option<Vec<Line>> {
         let text = strip_word_stamps(rest).trim().to_string();
         for ms in stamps {
             // A positive offset shifts lyrics earlier.
-            out.push(Line { ms: (ms - offset).max(0), text: text.clone() });
+            out.push(Line {
+                ms: (ms - offset).max(0),
+                text: text.clone(),
+            });
         }
     }
     if out.is_empty() {
@@ -109,12 +112,21 @@ pub fn from_text(text: &str, source: &str) -> Option<Lyrics> {
     let synced = parse_lrc(text);
     let plain = match &synced {
         Some(lines) => {
-            let p = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+            let p = lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
             Some(p.trim().to_string()).filter(|p| !p.is_empty())
         }
         None => Some(text.to_string()),
     };
-    Some(Lyrics { synced, plain, source: Some(source.into()), instrumental: false })
+    Some(Lyrics {
+        synced,
+        plain,
+        source: Some(source.into()),
+        instrumental: false,
+    })
 }
 
 /// Sidecar paths to try for a track, most specific first.
@@ -123,7 +135,11 @@ pub fn sidecar_paths(path: &str) -> Vec<String> {
         Some(i) if i > path.rfind('/').map_or(0, |s| s + 1) => &path[..i],
         _ => path,
     };
-    vec![format!("{stem}.lrc"), format!("{stem}.LRC"), format!("{stem}.txt")]
+    vec![
+        format!("{stem}.lrc"),
+        format!("{stem}.LRC"),
+        format!("{stem}.txt"),
+    ]
 }
 
 #[derive(Deserialize, Default)]
@@ -134,8 +150,14 @@ struct Settings {
 }
 
 async fn settings(pool: &PgPool) -> Settings {
-    let v: Option<serde_json::Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'lyrics'").fetch_optional(pool).await.ok().flatten();
-    v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    let v: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'lyrics'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
 }
 
 pub struct Track<'a> {
@@ -158,18 +180,30 @@ struct LrclibAnswer {
 /// Looks a track up on LRCLIB. `Ok(None)` is a definite miss; `Err` a transient failure (not cached).
 async fn lrclib(base: &str, t: &Track<'_>) -> Result<Option<Lyrics>, String> {
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Tachyon/", env!("CARGO_PKG_VERSION"), " (https://github.com/moderniselife/Tachyon)"))
+        .user_agent(concat!(
+            "Tachyon/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/moderniselife/Tachyon)"
+        ))
         .timeout(std::time::Duration::from_secs(8))
         .build()
         .map_err(|e| e.to_string())?;
-    let mut q: Vec<(&str, String)> = vec![("artist_name", t.artist.to_string()), ("track_name", t.title.to_string())];
+    let mut q: Vec<(&str, String)> = vec![
+        ("artist_name", t.artist.to_string()),
+        ("track_name", t.title.to_string()),
+    ];
     if !t.album.is_empty() {
         q.push(("album_name", t.album.to_string()));
     }
     if let Some(d) = t.duration_ms.filter(|d| *d > 0) {
         q.push(("duration", ((d + 500) / 1000).to_string()));
     }
-    let res = client.get(format!("{}/api/get", base.trim_end_matches('/'))).query(&q).send().await.map_err(|e| e.to_string())?;
+    let res = client
+        .get(format!("{}/api/get", base.trim_end_matches('/')))
+        .query(&q)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -179,18 +213,33 @@ async fn lrclib(base: &str, t: &Track<'_>) -> Result<Option<Lyrics>, String> {
     let body = res.bytes().await.map_err(|e| e.to_string())?;
     let a: LrclibAnswer = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     if a.instrumental {
-        return Ok(Some(Lyrics { source: Some("lrclib".into()), instrumental: true, ..Default::default() }));
+        return Ok(Some(Lyrics {
+            source: Some("lrclib".into()),
+            instrumental: true,
+            ..Default::default()
+        }));
     }
     let synced = a.synced_lyrics.as_deref().and_then(parse_lrc);
-    let plain = a.plain_lyrics.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let plain = a
+        .plain_lyrics
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
     if synced.is_none() && plain.is_none() {
         return Ok(None);
     }
-    Ok(Some(Lyrics { synced, plain, source: Some("lrclib".into()), instrumental: false }))
+    Ok(Some(Lyrics {
+        synced,
+        plain,
+        source: Some("lrclib".into()),
+        instrumental: false,
+    }))
 }
 
 async fn store(pool: &PgPool, file_id: i64, l: &Lyrics) {
-    let synced = l.synced.as_ref().map(|s| serde_json::to_value(s).unwrap_or_default());
+    let synced = l
+        .synced
+        .as_ref()
+        .map(|s| serde_json::to_value(s).unwrap_or_default());
     let _ = sqlx::query(
         "INSERT INTO music_lyrics (file_id, synced, plain, source, instrumental, fetched_at) VALUES ($1, $2, $3, $4, $5, now())
          ON CONFLICT (file_id) DO UPDATE SET synced = $2, plain = $3, source = $4, instrumental = $5, fetched_at = now()",
@@ -205,12 +254,24 @@ async fn store(pool: &PgPool, file_id: i64, l: &Lyrics) {
 }
 
 /// Lyrics for a track. `tag` is the embedded lyrics tag; `sidecar` reads a sibling file's text.
-pub async fn resolve<F, Fut>(pool: &PgPool, t: &Track<'_>, tag: Option<&str>, path: &str, sidecar: F) -> Lyrics
+pub async fn resolve<F, Fut>(
+    pool: &PgPool,
+    t: &Track<'_>,
+    tag: Option<&str>,
+    path: &str,
+    sidecar: F,
+) -> Lyrics
 where
     F: Fn(String) -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
 {
-    type Cached = (Option<serde_json::Value>, Option<String>, Option<String>, bool, bool);
+    type Cached = (
+        Option<serde_json::Value>,
+        Option<String>,
+        Option<String>,
+        bool,
+        bool,
+    );
     let cached: Option<Cached> = sqlx::query_as(
         "SELECT synced, plain, source, instrumental, fetched_at < now() - interval '30 days' FROM music_lyrics WHERE file_id = $1",
     )
@@ -221,7 +282,12 @@ where
     .flatten();
     let mut stale_miss = false;
     if let Some((synced, plain, source, instrumental, stale)) = cached {
-        let l = Lyrics { synced: synced.and_then(|v| serde_json::from_value(v).ok()), plain, source, instrumental };
+        let l = Lyrics {
+            synced: synced.and_then(|v| serde_json::from_value(v).ok()),
+            plain,
+            source,
+            instrumental,
+        };
         if l.found() || !stale {
             return l;
         }
@@ -235,7 +301,10 @@ where
     }
     if !stale_miss {
         for p in sidecar_paths(path) {
-            if let Some(l) = sidecar(p.clone()).await.and_then(|text| from_text(&text, "sidecar")) {
+            if let Some(l) = sidecar(p.clone())
+                .await
+                .and_then(|text| from_text(&text, "sidecar"))
+            {
                 if l.synced.is_some() || local.is_none() {
                     store(pool, t.file_id, &l).await;
                     return l;
@@ -249,7 +318,11 @@ where
         match lrclib(base, t).await {
             Ok(Some(l)) => {
                 // Keep a plain embedded tag unless LRCLIB has timing.
-                let pick = if l.synced.is_some() || l.instrumental || local.is_none() { l } else { local.clone().unwrap_or(l) };
+                let pick = if l.synced.is_some() || l.instrumental || local.is_none() {
+                    l
+                } else {
+                    local.clone().unwrap_or(l)
+                };
                 store(pool, t.file_id, &pick).await;
                 return pick;
             }
@@ -273,7 +346,17 @@ mod tests {
     fn parses_lrc_with_multi_stamps_offsets_and_tags() {
         let lrc = "[ar:Someone]\n[offset:+500]\n[00:12.00][01:30.5]Chorus <00:12.30>line\n[00:05]Intro\n\nnot a lyric line\n[1:02:03]x";
         let l = parse_lrc(lrc).unwrap();
-        assert_eq!(l.iter().map(|l| (l.ms, l.text.as_str())).collect::<Vec<_>>(), [(4_500, "Intro"), (11_500, "Chorus line"), (61_530, "x"), (90_000, "Chorus line")]);
+        assert_eq!(
+            l.iter()
+                .map(|l| (l.ms, l.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (4_500, "Intro"),
+                (11_500, "Chorus line"),
+                (61_530, "x"),
+                (90_000, "Chorus line")
+            ]
+        );
         assert!(parse_lrc("just some words\nno stamps").is_none());
         assert_eq!(parse_lrc("[00:01.234]a").unwrap()[0].ms, 1_234);
         assert!(parse_lrc("[00:61.00]bad").is_none());

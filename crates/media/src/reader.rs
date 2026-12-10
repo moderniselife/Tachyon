@@ -23,7 +23,10 @@ impl ReadBudget {
             if cur < n {
                 return false;
             }
-            match self.0.compare_exchange(cur, cur - n, Ordering::Relaxed, Ordering::Relaxed) {
+            match self
+                .0
+                .compare_exchange(cur, cur - n, Ordering::Relaxed, Ordering::Relaxed)
+            {
                 Ok(_) => return true,
                 Err(c) => cur = c,
             }
@@ -62,7 +65,13 @@ pub struct RangeReader {
 }
 
 impl RangeReader {
-    pub fn new(source: Arc<Source>, path: &str, size: u64, budget: ReadBudget, handle: Handle) -> Self {
+    pub fn new(
+        source: Arc<Source>,
+        path: &str,
+        size: u64,
+        budget: ReadBudget,
+        handle: Handle,
+    ) -> Self {
         Self {
             source,
             path: path.to_string(),
@@ -83,12 +92,18 @@ impl RangeReader {
     }
 
     fn cached(&self, at: u64) -> Option<&(u64, Bytes)> {
-        self.segments.iter().find(|(s, b)| at >= *s && at < *s + b.len() as u64)
+        self.segments
+            .iter()
+            .find(|(s, b)| at >= *s && at < *s + b.len() as u64)
     }
 
     fn fetch(&mut self, at: u64, want: usize) -> io::Result<()> {
         let sequential = at == self.last_end;
-        self.window = if sequential { (self.window * 2).min(MAX_WINDOW) } else { MIN_WINDOW };
+        self.window = if sequential {
+            (self.window * 2).min(MAX_WINDOW)
+        } else {
+            MIN_WINDOW
+        };
         let len = (want as u64).max(self.window).min(self.size - at);
         if !self.budget.take(len) {
             return Err(io::Error::other("read budget exhausted"));
@@ -118,7 +133,9 @@ impl Read for RangeReader {
         if self.cached(self.pos).is_none() {
             self.fetch(self.pos, buf.len())?;
         }
-        let Some((start, bytes)) = self.cached(self.pos) else { return Ok(0) };
+        let Some((start, bytes)) = self.cached(self.pos) else {
+            return Ok(0);
+        };
         let off = (self.pos - start) as usize;
         let n = buf.len().min(bytes.len() - off);
         buf[..n].copy_from_slice(&bytes[off..off + n]);
@@ -135,7 +152,10 @@ impl Seek for RangeReader {
             SeekFrom::Current(d) => self.pos as i128 + d as i128,
         };
         if target < 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "seek before start"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek before start",
+            ));
         }
         self.pos = target as u64;
         Ok(self.pos)
@@ -158,7 +178,9 @@ mod tests {
                 password: None,
                 max_connections: 2,
                 start_chunk_seconds: None,
-                slow_ms: None, link_cache_secs: None, requests_per_minute: None,
+                slow_ms: None,
+                link_cache_secs: None,
+                requests_per_minute: None,
             })
             .unwrap(),
         )
@@ -172,7 +194,8 @@ mod tests {
         let src = local(dir.path());
         let handle = Handle::current();
         let (head, tail, requests, fetched) = tokio::task::spawn_blocking(move || {
-            let mut r = RangeReader::new(src, "a.bin", 1_000_000, ReadBudget::new(10 << 20), handle);
+            let mut r =
+                RangeReader::new(src, "a.bin", 1_000_000, ReadBudget::new(10 << 20), handle);
             let mut head = [0u8; 100];
             r.read_exact(&mut head).unwrap();
             r.seek(SeekFrom::End(-50)).unwrap();
@@ -185,7 +208,10 @@ mod tests {
         assert_eq!(&head[..], &data[..100]);
         assert_eq!(&tail[..], &data[999_950..]);
         assert_eq!(requests, 2);
-        assert!(fetched < 200_000, "only the two ends were fetched, got {fetched}");
+        assert!(
+            fetched < 200_000,
+            "only the two ends were fetched, got {fetched}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

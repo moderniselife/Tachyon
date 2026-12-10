@@ -20,7 +20,10 @@ use tower::ServiceExt;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
-struct Hooks(Option<Arc<tachyon_playback::PlaybackService>>, std::path::PathBuf);
+struct Hooks(
+    Option<Arc<tachyon_playback::PlaybackService>>,
+    std::path::PathBuf,
+);
 impl MediaHooks for Hooks {
     fn trickplay_dir(&self) -> Option<std::path::PathBuf> {
         Some(self.1.clone())
@@ -63,43 +66,85 @@ impl T {
             }
         };
         let opts = PgConnectOptions::from_str(&url).unwrap();
-        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+        let admin = match PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+        {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: {e}");
                 return None;
             }
         };
-        let name = format!("tachyon_api_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let name = format!(
+            "tachyon_api_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
         let art_dir = tempfile::tempdir().unwrap();
         let art = ArtStore::new(art_dir.path()).unwrap();
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks(playback, art_dir.path().join("trickplay")))).with_art(art.clone());
+        let state = ApiState::new(
+            cat.clone(),
+            Tokens::new(b"test-key".to_vec(), 3600),
+            Arc::new(Hooks(playback, art_dir.path().join("trickplay"))),
+        )
+        .with_art(art.clone());
         let app = Router::new().nest("/api/v1", router(state));
-        Some(Self { app, cat, admin, name, token: None, art, _art_dir: art_dir })
+        Some(Self {
+            app,
+            cat,
+            admin,
+            name,
+            token: None,
+            art,
+            _art_dir: art_dir,
+        })
     }
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"));
         if let Some(t) = &self.token {
             req = req.header("authorization", format!("Bearer {t}"));
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        let v = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
+        let v = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
         (status, v)
     }
 
@@ -109,14 +154,19 @@ impl T {
         v
     }
 
-
     async fn send(&self, method: &str, path: &str, body: Option<Value>) -> StatusCode {
         self.call(method, path, body).await.0
     }
 
     /// Sign the first admin in; later calls use this token.
     async fn admin(&mut self) {
-        let (_, v) = self.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+        let (_, v) = self
+            .call(
+                "POST",
+                "/auth/setup",
+                Some(json!({"username": "joe", "password": "correct horse"})),
+            )
+            .await;
         self.token = Some(v["token"].as_str().unwrap().to_owned());
     }
 
@@ -128,7 +178,11 @@ impl T {
         };
         let user = self.cat.create_user(name, "x", &perms).await.unwrap();
         let profile = self.cat.upsert_profile(user, name).await.unwrap();
-        let token = Tokens::new(b"test-key".to_vec(), 3600).issue(user.0, profile.0, chrono::Utc::now().timestamp());
+        let token = Tokens::new(b"test-key".to_vec(), 3600).issue(
+            user.0,
+            profile.0,
+            chrono::Utc::now().timestamp(),
+        );
         (token, profile.0)
     }
 
@@ -137,31 +191,84 @@ impl T {
     }
 
     async fn library(&self, name: &str, kind: LibraryKind) -> LibraryId {
-        self.cat.upsert_library(name, kind, &json!({})).await.unwrap()
+        self.cat
+            .upsert_library(name, kind, &json!({}))
+            .await
+            .unwrap()
     }
 
     async fn file_for(&self, title: TitleId, path: &str, duration_ms: i64) {
-        let src = self.cat.upsert_source("webdav", SourceKind::Http, &json!({})).await.unwrap();
-        let f = self.cat.upsert_file(src, path, 1_000_000, None, None, &json!({})).await.unwrap();
+        let src = self
+            .cat
+            .upsert_source("webdav", SourceKind::Http, &json!({}))
+            .await
+            .unwrap();
+        let f = self
+            .cat
+            .upsert_file(src, path, 1_000_000, None, None, &json!({}))
+            .await
+            .unwrap();
         self.cat.attach_file_to_title(f, title).await.unwrap();
-        sqlx::query("UPDATE files SET duration_ms = $2 WHERE id = $1").bind(f.0).bind(duration_ms).execute(self.cat.pool()).await.unwrap();
+        sqlx::query("UPDATE files SET duration_ms = $2 WHERE id = $1")
+            .bind(f.0)
+            .bind(duration_ms)
+            .execute(self.cat.pool())
+            .await
+            .unwrap();
     }
 
     async fn movie(&self, lib: LibraryId, name: &str, year: i32, meta: Value) -> TitleId {
-        let id = self.cat.upsert_movie(&NewTitle { library_id: Some(lib), year: Some(year), overview: Some(format!("About {name}.")), metadata: Some(meta), ..NewTitle::new(name) }).await.unwrap();
-        self.file_for(id, &format!("movies/{name} ({year}).mkv"), 6_000_000).await;
+        let id = self
+            .cat
+            .upsert_movie(&NewTitle {
+                library_id: Some(lib),
+                year: Some(year),
+                overview: Some(format!("About {name}.")),
+                metadata: Some(meta),
+                ..NewTitle::new(name)
+            })
+            .await
+            .unwrap();
+        self.file_for(id, &format!("movies/{name} ({year}).mkv"), 6_000_000)
+            .await;
         id
     }
 
     /// A show with `seasons` x `eps` episodes; returns the show and its episodes in order.
-    async fn show(&self, lib: LibraryId, name: &str, year: i32, meta: Value, seasons: i32, eps: i32) -> (TitleId, Vec<TitleId>) {
-        let show = self.cat.upsert_show(&NewTitle { library_id: Some(lib), year: Some(year), metadata: Some(meta), ..NewTitle::new(name) }).await.unwrap();
+    async fn show(
+        &self,
+        lib: LibraryId,
+        name: &str,
+        year: i32,
+        meta: Value,
+        seasons: i32,
+        eps: i32,
+    ) -> (TitleId, Vec<TitleId>) {
+        let show = self
+            .cat
+            .upsert_show(&NewTitle {
+                library_id: Some(lib),
+                year: Some(year),
+                metadata: Some(meta),
+                ..NewTitle::new(name)
+            })
+            .await
+            .unwrap();
         let mut out = Vec::new();
         for s in 1..=seasons {
-            let season = self.cat.upsert_season(show, s, &NewTitle::new(format!("Season {s}"))).await.unwrap();
+            let season = self
+                .cat
+                .upsert_season(show, s, &NewTitle::new(format!("Season {s}")))
+                .await
+                .unwrap();
             for e in 1..=eps {
-                let ep = self.cat.upsert_episode(season, e, &NewTitle::new(format!("{name} {s}x{e}"))).await.unwrap();
-                self.file_for(ep, &format!("shows/{name}/S{s:02}E{e:02}.mkv"), 1_500_000).await;
+                let ep = self
+                    .cat
+                    .upsert_episode(season, e, &NewTitle::new(format!("{name} {s}x{e}")))
+                    .await
+                    .unwrap();
+                self.file_for(ep, &format!("shows/{name}/S{s:02}E{e:02}.mkv"), 1_500_000)
+                    .await;
                 out.push(ep);
             }
         }
@@ -188,7 +295,11 @@ macro_rules! t {
 }
 
 fn titles(v: &Value) -> Vec<String> {
-    v.as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_owned()).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 struct World {
@@ -209,23 +320,75 @@ async fn world(t: &T) -> World {
     let movies = t.library("Movies", LibraryKind::Movies).await;
     let shows = t.library("Shows", LibraryKind::Shows).await;
     let anime = t.library("Anime", LibraryKind::Anime).await;
-    let heat = t.movie(movies, "Heat", 1995, json!({"genres": ["Crime", "Thriller"], "rating": 8.3, "studios": ["Warner Bros."]})).await;
+    let heat = t
+        .movie(
+            movies,
+            "Heat",
+            1995,
+            json!({"genres": ["Crime", "Thriller"], "rating": 8.3, "studios": ["Warner Bros."]}),
+        )
+        .await;
     let alien = t.movie(movies, "Alien", 1979, json!({"genres": ["Horror", "Science Fiction"], "rating": 8.5, "collection": {"name": "Alien Collection"}})).await;
     let aliens = t.movie(movies, "Aliens", 1986, json!({"genres": ["Action", "Science Fiction"], "rating": 8.4, "collection": {"name": "Alien Collection"}})).await;
-    let paddington = t.movie(movies, "Paddington", 2014, json!({"genres": ["Family", "Comedy"], "rating": 7.2, "keywords": ["bear", "london"]})).await;
-    let (bb, bb_eps) = t.show(shows, "Breaking Bad", 2008, json!({"status": "Ended", "networks": ["AMC"], "genres": ["Drama"], "rating": 9.5}), 1, 2).await;
+    let paddington = t
+        .movie(
+            movies,
+            "Paddington",
+            2014,
+            json!({"genres": ["Family", "Comedy"], "rating": 7.2, "keywords": ["bear", "london"]}),
+        )
+        .await;
+    let (bb, bb_eps) = t
+        .show(
+            shows,
+            "Breaking Bad",
+            2008,
+            json!({"status": "Ended", "networks": ["AMC"], "genres": ["Drama"], "rating": 9.5}),
+            1,
+            2,
+        )
+        .await;
     let (sev, _) = t.show(shows, "Severance", 2022, json!({"status": "Returning Series", "networks": ["Apple TV+"], "genres": ["Drama", "Science Fiction"]}), 1, 2).await;
     let (bebop, _) = t.show(anime, "Cowboy Bebop", 1998, json!({"status": "Ended", "genres": ["Animation", "Science Fiction"], "network": "TV Tokyo"}), 1, 2).await;
-    for (id, days) in [(heat, 400), (alien, 300), (aliens, 200), (paddington, 3), (bb, 500), (sev, 1), (bebop, 600)] {
+    for (id, days) in [
+        (heat, 400),
+        (alien, 300),
+        (aliens, 200),
+        (paddington, 3),
+        (bb, 500),
+        (sev, 1),
+        (bebop, 600),
+    ] {
         t.set_added(id, days).await;
     }
-    World { movies, shows, anime, heat, alien, aliens, paddington, bb, bb_eps, sev, bebop }
+    World {
+        movies,
+        shows,
+        anime,
+        heat,
+        alien,
+        aliens,
+        paddington,
+        bb,
+        bb_eps,
+        sev,
+        bebop,
+    }
 }
 
 async fn preview(t: &T, rules: Value) -> Vec<String> {
-    let (s, v) = t.call("POST", "/admin/collections/preview", Some(json!({"kind": "smart", "rules": rules}))).await;
+    let (s, v) = t
+        .call(
+            "POST",
+            "/admin/collections/preview",
+            Some(json!({"kind": "smart", "rules": rules})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{rules}: {v}");
-    assert_eq!(v["count"].as_u64().unwrap().min(24) as usize, v["items"].as_array().unwrap().len());
+    assert_eq!(
+        v["count"].as_u64().unwrap().min(24) as usize,
+        v["items"].as_array().unwrap().len()
+    );
     titles(&v["items"])
 }
 
@@ -235,48 +398,190 @@ async fn smart_rules_are_evaluated_in_sql() {
     let w = world(&t).await;
     t.admin().await;
 
-    assert_eq!(preview(&t, json!({"sort": "title"})).await, ["Alien", "Aliens", "Breaking Bad", "Cowboy Bebop", "Heat", "Paddington", "Severance"]);
-    assert_eq!(preview(&t, json!({"kind": "movie", "sort": "year"})).await, ["Paddington", "Heat", "Aliens", "Alien"]);
-    assert_eq!(preview(&t, json!({"kind": "show", "sort": "year-asc"})).await, ["Cowboy Bebop", "Breaking Bad", "Severance"]);
-    assert_eq!(preview(&t, json!({"library": w.anime.0, "sort": "title"})).await, ["Cowboy Bebop"]);
-    assert_eq!(preview(&t, json!({"library": w.shows.0.to_string(), "sort": "title"})).await, ["Breaking Bad", "Severance"], "ids may be strings");
-    assert_eq!(preview(&t, json!({"genres": ["science fiction"], "sort": "year-asc"})).await, ["Alien", "Aliens", "Cowboy Bebop", "Severance"], "genres match any, ignoring case");
-    assert_eq!(preview(&t, json!({"genres": ["Drama", "Family"], "sort": "title"})).await, ["Breaking Bad", "Paddington", "Severance"]);
-    assert_eq!(preview(&t, json!({"yearMin": 1990, "yearMax": 2010, "sort": "title"})).await, ["Breaking Bad", "Cowboy Bebop", "Heat"]);
-    assert_eq!(preview(&t, json!({"ratingMin": 8.4, "sort": "rating"})).await, ["Breaking Bad", "Alien", "Aliens"]);
+    assert_eq!(
+        preview(&t, json!({"sort": "title"})).await,
+        [
+            "Alien",
+            "Aliens",
+            "Breaking Bad",
+            "Cowboy Bebop",
+            "Heat",
+            "Paddington",
+            "Severance"
+        ]
+    );
+    assert_eq!(
+        preview(&t, json!({"kind": "movie", "sort": "year"})).await,
+        ["Paddington", "Heat", "Aliens", "Alien"]
+    );
+    assert_eq!(
+        preview(&t, json!({"kind": "show", "sort": "year-asc"})).await,
+        ["Cowboy Bebop", "Breaking Bad", "Severance"]
+    );
+    assert_eq!(
+        preview(&t, json!({"library": w.anime.0, "sort": "title"})).await,
+        ["Cowboy Bebop"]
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"library": w.shows.0.to_string(), "sort": "title"})
+        )
+        .await,
+        ["Breaking Bad", "Severance"],
+        "ids may be strings"
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"genres": ["science fiction"], "sort": "year-asc"})
+        )
+        .await,
+        ["Alien", "Aliens", "Cowboy Bebop", "Severance"],
+        "genres match any, ignoring case"
+    );
+    assert_eq!(
+        preview(&t, json!({"genres": ["Drama", "Family"], "sort": "title"})).await,
+        ["Breaking Bad", "Paddington", "Severance"]
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"yearMin": 1990, "yearMax": 2010, "sort": "title"})
+        )
+        .await,
+        ["Breaking Bad", "Cowboy Bebop", "Heat"]
+    );
+    assert_eq!(
+        preview(&t, json!({"ratingMin": 8.4, "sort": "rating"})).await,
+        ["Breaking Bad", "Alien", "Aliens"]
+    );
     assert_eq!(preview(&t, json!({"ratingMax": 7.5})).await, ["Paddington"]);
-    assert_eq!(preview(&t, json!({"addedWithinDays": 7, "sort": "added"})).await, ["Severance", "Paddington"], "newest first");
-    assert_eq!(preview(&t, json!({"networks": ["amc", "warner bros."], "sort": "title"})).await, ["Breaking Bad", "Heat"], "network or studio");
-    assert_eq!(preview(&t, json!({"networks": ["TV Tokyo"]})).await, ["Cowboy Bebop"], "plain network string");
-    assert_eq!(preview(&t, json!({"keywords": ["bear"]})).await, ["Paddington"], "metadata keyword");
-    assert_eq!(preview(&t, json!({"keywords": ["ABOUT HEAT"]})).await, ["Heat"], "overview text");
-    assert_eq!(preview(&t, json!({"status": ["Ended"], "sort": "title"})).await, ["Breaking Bad", "Cowboy Bebop"]);
-    assert_eq!(preview(&t, json!({"titleRegex": "^alien", "sort": "title"})).await, ["Alien", "Aliens"]);
-    assert_eq!(preview(&t, json!({"titleRegex": "s$", "kind": "movie", "sort": "title"})).await, ["Aliens"]);
-    assert_eq!(preview(&t, json!({"tmdbCollection": "Alien Collection", "sort": "year-asc"})).await, ["Alien", "Aliens"]);
-    assert_eq!(preview(&t, json!({"sort": "title", "limit": 2})).await, ["Alien", "Aliens"]);
+    assert_eq!(
+        preview(&t, json!({"addedWithinDays": 7, "sort": "added"})).await,
+        ["Severance", "Paddington"],
+        "newest first"
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"networks": ["amc", "warner bros."], "sort": "title"})
+        )
+        .await,
+        ["Breaking Bad", "Heat"],
+        "network or studio"
+    );
+    assert_eq!(
+        preview(&t, json!({"networks": ["TV Tokyo"]})).await,
+        ["Cowboy Bebop"],
+        "plain network string"
+    );
+    assert_eq!(
+        preview(&t, json!({"keywords": ["bear"]})).await,
+        ["Paddington"],
+        "metadata keyword"
+    );
+    assert_eq!(
+        preview(&t, json!({"keywords": ["ABOUT HEAT"]})).await,
+        ["Heat"],
+        "overview text"
+    );
+    assert_eq!(
+        preview(&t, json!({"status": ["Ended"], "sort": "title"})).await,
+        ["Breaking Bad", "Cowboy Bebop"]
+    );
+    assert_eq!(
+        preview(&t, json!({"titleRegex": "^alien", "sort": "title"})).await,
+        ["Alien", "Aliens"]
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"titleRegex": "s$", "kind": "movie", "sort": "title"})
+        )
+        .await,
+        ["Aliens"]
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"tmdbCollection": "Alien Collection", "sort": "year-asc"})
+        )
+        .await,
+        ["Alien", "Aliens"]
+    );
+    assert_eq!(
+        preview(&t, json!({"sort": "title", "limit": 2})).await,
+        ["Alien", "Aliens"]
+    );
     let random = preview(&t, json!({"sort": "random"})).await;
-    assert_eq!(random, preview(&t, json!({"sort": "random"})).await, "stable within a day");
+    assert_eq!(
+        random,
+        preview(&t, json!({"sort": "random"})).await,
+        "stable within a day"
+    );
     assert_eq!(random.len(), 7);
     // several rules together
-    assert_eq!(preview(&t, json!({"kind": "movie", "genres": ["Science Fiction"], "yearMin": 1980})).await, ["Aliens"]);
+    assert_eq!(
+        preview(
+            &t,
+            json!({"kind": "movie", "genres": ["Science Fiction"], "yearMin": 1980})
+        )
+        .await,
+        ["Aliens"]
+    );
 
     // watched state is per profile
-    assert_eq!(t.send("POST", &format!("/titles/{}/watched", w.heat.0), None).await, StatusCode::NO_CONTENT);
-    t.send("POST", &format!("/titles/{}/watched", w.bb.0), None).await;
-    t.send("POST", &format!("/titles/{}/watched", w.bb_eps[0].0), None).await;
-    assert_eq!(preview(&t, json!({"watched": "watched", "sort": "title"})).await, ["Breaking Bad", "Heat"]);
-    assert_eq!(preview(&t, json!({"watched": "unwatched", "kind": "movie", "sort": "title"})).await, ["Alien", "Aliens", "Paddington"]);
+    assert_eq!(
+        t.send("POST", &format!("/titles/{}/watched", w.heat.0), None)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    t.send("POST", &format!("/titles/{}/watched", w.bb.0), None)
+        .await;
+    t.send("POST", &format!("/titles/{}/watched", w.bb_eps[0].0), None)
+        .await;
+    assert_eq!(
+        preview(&t, json!({"watched": "watched", "sort": "title"})).await,
+        ["Breaking Bad", "Heat"]
+    );
+    assert_eq!(
+        preview(
+            &t,
+            json!({"watched": "unwatched", "kind": "movie", "sort": "title"})
+        )
+        .await,
+        ["Alien", "Aliens", "Paddington"]
+    );
     let (token, _) = t.guest("other", None).await;
     let admin_token = t.as_token(&token).await.unwrap();
     // (a non-admin cannot preview)
-    let (s, _) = t.call("POST", "/admin/collections/preview", Some(json!({"rules": {}}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/admin/collections/preview",
+            Some(json!({"rules": {}})),
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     t.as_token(&admin_token).await;
 
     // mistakes are 400s, not 500s
-    for bad in [json!({"sort": "sideways"}), json!({"kind": "tv"}), json!({"limit": 0}), json!({"yearMin": 2000, "yearMax": 1990}), json!({"titleRegex": "(unclosed"}), json!({"watched": "maybe"})] {
-        let (s, v) = t.call("POST", "/admin/collections/preview", Some(json!({"rules": bad}))).await;
+    for bad in [
+        json!({"sort": "sideways"}),
+        json!({"kind": "tv"}),
+        json!({"limit": 0}),
+        json!({"yearMin": 2000, "yearMax": 1990}),
+        json!({"titleRegex": "(unclosed"}),
+        json!({"watched": "maybe"}),
+    ] {
+        let (s, v) = t
+            .call(
+                "POST",
+                "/admin/collections/preview",
+                Some(json!({"rules": bad})),
+            )
+            .await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
     }
     t.finish().await;
@@ -292,22 +597,54 @@ async fn collections_manual_tmdb_and_home_rows() {
     assert_eq!(s, StatusCode::CREATED, "{c1}");
     assert_eq!(c1["count"], 4);
     let (_, c2) = t.call("POST", "/admin/collections", Some(json!({"name": "Hand picked", "kind": "manual", "titleIds": [w.paddington.0.to_string(), w.heat.0, w.bb.0], "pinned": true}))).await;
-    assert_eq!(c2["titleIds"], json!([w.paddington.0.to_string(), w.heat.0.to_string(), w.bb.0.to_string()]), "manual order kept");
+    assert_eq!(
+        c2["titleIds"],
+        json!([
+            w.paddington.0.to_string(),
+            w.heat.0.to_string(),
+            w.bb.0.to_string()
+        ]),
+        "manual order kept"
+    );
     let (_, c3) = t.call("POST", "/admin/collections", Some(json!({"name": "Empty", "kind": "smart", "rules": {"genres": ["Western"]}, "pinned": true}))).await;
-    let (s, _) = t.call("POST", "/admin/collections", Some(json!({"name": " ", "kind": "smart"}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/admin/collections",
+            Some(json!({"name": " ", "kind": "smart"})),
+        )
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _) = t.call("POST", "/admin/collections", Some(json!({"name": "x", "kind": "tmdb", "rules": {}}))).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/admin/collections",
+            Some(json!({"name": "x", "kind": "tmdb", "rules": {}})),
+        )
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "tmdb needs a collection name");
 
     // TMDB collections come from metadata: only names shared by two movies
     let v = t.call("POST", "/admin/collections/sync-tmdb", None).await.1;
-    assert_eq!((v["created"].as_u64(), v["existing"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(
+        (v["created"].as_u64(), v["existing"].as_u64()),
+        (Some(1), Some(0))
+    );
     let v = t.call("POST", "/admin/collections/sync-tmdb", None).await.1;
-    assert_eq!((v["created"].as_u64(), v["existing"].as_u64()), (Some(0), Some(1)), "idempotent");
+    assert_eq!(
+        (v["created"].as_u64(), v["existing"].as_u64()),
+        (Some(0), Some(1)),
+        "idempotent"
+    );
 
     // The list hides empty collections, pinned first.
     let list = t.get("/collections").await;
-    let names: Vec<&str> = list.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["Sci-fi night", "Hand picked", "Alien Collection"]);
     assert_eq!(list[2]["kind"], "tmdb");
     assert_eq!(list[2]["count"], 2);
@@ -317,43 +654,93 @@ async fn collections_manual_tmdb_and_home_rows() {
     let page = t.get(&format!("/collections/{id1}/titles?limit=3")).await;
     assert_eq!(titles(&page["items"]), ["Alien", "Aliens", "Cowboy Bebop"]);
     assert_eq!(page["nextCursor"], "3");
-    let page = t.get(&format!("/collections/{id1}/titles?limit=3&cursor=3")).await;
+    let page = t
+        .get(&format!("/collections/{id1}/titles?limit=3&cursor=3"))
+        .await;
     assert_eq!(titles(&page["items"]), ["Severance"]);
     assert!(page["nextCursor"].is_null());
     let id_tmdb = list[2]["id"].as_str().unwrap();
-    assert_eq!(titles(&t.get(&format!("/collections/{id_tmdb}/titles")).await["items"]), ["Alien", "Aliens"], "release order");
-    assert_eq!(t.send("GET", "/collections/9999", None).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        titles(&t.get(&format!("/collections/{id_tmdb}/titles")).await["items"]),
+        ["Alien", "Aliens"],
+        "release order"
+    );
+    assert_eq!(
+        t.send("GET", "/collections/9999", None).await,
+        StatusCode::NOT_FOUND
+    );
 
     // Home rows follow the admin's order, skipping empty collections.
     let home = t.get("/home").await;
-    let rows: Vec<&str> = home["rows"].as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap()).collect();
+    let rows: Vec<&str> = home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
     assert_eq!(rows[..2], ["Sci-fi night", "Hand picked"], "{rows:?}");
     assert_eq!(home["rows"][0]["id"], format!("collection:{id1}"));
     let id2 = c2["id"].as_str().unwrap();
     let id3 = c3["id"].as_str().unwrap();
-    assert_eq!(t.send("PUT", "/admin/collections/order", Some(json!({"ids": [id2, id1, id3]}))).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.send(
+            "PUT",
+            "/admin/collections/order",
+            Some(json!({"ids": [id2, id1, id3]}))
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
     let home = t.get("/home").await;
-    let rows: Vec<&str> = home["rows"].as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap()).collect();
+    let rows: Vec<&str> = home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
     assert_eq!(rows[..2], ["Hand picked", "Sci-fi night"], "{rows:?}");
-    assert_eq!(titles(&home["rows"][0]["items"]), ["Paddington", "Heat", "Breaking Bad"]);
+    assert_eq!(
+        titles(&home["rows"][0]["items"]),
+        ["Paddington", "Heat", "Breaking Bad"]
+    );
 
     // Edit: unpin one, change rules.
     let (s, v) = t.call("PUT", &format!("/admin/collections/{id2}"), Some(json!({"name": "Hand picked", "kind": "manual", "titleIds": [w.heat.0], "pinned": false}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["count"], 1);
     let home = t.get("/home").await;
-    assert!(home["rows"].as_array().unwrap().iter().all(|r| r["title"] != "Hand picked"));
+    assert!(home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["title"] != "Hand picked"));
     let admin = t.get("/admin/collections").await;
     assert_eq!(admin["collections"].as_array().unwrap().len(), 4);
-    assert_eq!(t.send("DELETE", &format!("/admin/collections/{id2}"), None).await, StatusCode::NO_CONTENT);
-    assert_eq!(t.send("DELETE", &format!("/admin/collections/{id2}"), None).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.send("DELETE", &format!("/admin/collections/{id2}"), None)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        t.send("DELETE", &format!("/admin/collections/{id2}"), None)
+            .await,
+        StatusCode::NOT_FOUND
+    );
 
     // Per-user library access applies to collections.
     let (token, _) = t.guest("movies-only", Some(vec![w.movies.0])).await;
     t.as_token(&token).await;
     let list = t.get("/collections").await;
-    let sci = list.as_array().unwrap().iter().find(|c| c["name"] == "Sci-fi night").unwrap();
-    assert_eq!(sci["count"], 2, "only Alien and Aliens are in the movies library");
+    let sci = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Sci-fi night")
+        .unwrap();
+    assert_eq!(
+        sci["count"], 2,
+        "only Alien and Aliens are in the movies library"
+    );
     let page = t.get(&format!("/collections/{id1}/titles")).await;
     assert_eq!(titles(&page["items"]), ["Alien", "Aliens"]);
     t.finish().await;
@@ -364,17 +751,38 @@ async fn badge_rules_are_configurable() {
     let mut t = t!();
     let w = world(&t).await;
     t.admin().await;
-    let find = |page: &Value, name: &str| page["items"].as_array().unwrap().iter().find(|i| i["title"] == name).unwrap()["badge"].clone();
+    let find = |page: &Value, name: &str| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == name)
+            .unwrap()["badge"]
+            .clone()
+    };
     // Binge ready needs every episode here; Returning needs a show still on the air.
     sqlx::query("UPDATE titles t SET metadata = metadata || jsonb_build_object('tmdbEpisodes', (SELECT count(*) FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id AND s.season_number > 0 AND e.playable)) WHERE kind = 'show'").execute(t.cat.pool()).await.unwrap();
     sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('nextAirDate', (current_date + 90)::text) WHERE name = 'Severance' AND kind = 'show'").execute(t.cat.pool()).await.unwrap();
     let page = t.get(&format!("/libraries/{}/titles", w.shows.0)).await;
     assert_eq!(find(&page, "Breaking Bad"), "binge-ready");
-    assert_eq!(find(&page, "Severance"), "returning", "added a day ago, but it premiered in 2022: not new");
+    assert_eq!(
+        find(&page, "Severance"),
+        "returning",
+        "added a day ago, but it premiered in 2022: not new"
+    );
     // "New" goes by air dates: a show that premiered last week is a new series.
-    sqlx::query("UPDATE titles SET air_date = current_date - 7 WHERE name = 'Severance' AND kind = 'show'").execute(t.cat.pool()).await.unwrap();
+    sqlx::query(
+        "UPDATE titles SET air_date = current_date - 7 WHERE name = 'Severance' AND kind = 'show'",
+    )
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
     let page = t.get(&format!("/libraries/{}/titles", w.shows.0)).await;
-    assert_eq!(find(&page, "Severance"), "new-series", "premiered a week ago");
+    assert_eq!(
+        find(&page, "Severance"),
+        "new-series",
+        "premiered a week ago"
+    );
 
     let cfg = t.get("/admin/badges").await;
     assert_eq!(cfg["config"], cfg["defaults"], "defaults until edited");
@@ -384,13 +792,23 @@ async fn badge_rules_are_configurable() {
     let (s, v) = t.call("PUT", "/admin/badges", Some(edited.clone())).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let page = t.get(&format!("/libraries/{}/titles", w.shows.0)).await;
-    assert!(find(&page, "Breaking Bad").is_null(), "Ended is no longer binge ready");
-    assert_eq!(find(&page, "Severance"), "returning", "new series switched off: the next rule applies");
+    assert!(
+        find(&page, "Breaking Bad").is_null(),
+        "Ended is no longer binge ready"
+    );
+    assert_eq!(
+        find(&page, "Severance"),
+        "returning",
+        "new series switched off: the next rule applies"
+    );
     assert_eq!(t.get("/admin/badges").await["config"], edited);
 
     let mut bad = edited.clone();
     bad["rules"][0]["withinDays"] = json!(-1);
-    assert_eq!(t.send("PUT", "/admin/badges", Some(bad)).await, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        t.send("PUT", "/admin/badges", Some(bad)).await,
+        StatusCode::BAD_REQUEST
+    );
 
     // Stream tags on the title page follow the tag rules.
     sqlx::query("INSERT INTO streams (file_id, idx, kind, codec, height, hdr, is_default) SELECT f.id, 0, 'video', 'hevc', 2160, 'HDR10', true FROM files f WHERE f.title_id = $1")
@@ -398,15 +816,24 @@ async fn badge_rules_are_configurable() {
         .execute(t.cat.pool())
         .await
         .unwrap();
-    assert_eq!(t.get(&format!("/titles/{}", w.heat.0)).await["tags"], json!(["4K", "HDR10"]));
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.heat.0)).await["tags"],
+        json!(["4K", "HDR10"])
+    );
     let mut no_hdr = edited;
     no_hdr["tags"] = json!({"resolution": true, "hdr": false, "audio": true});
     t.send("PUT", "/admin/badges", Some(no_hdr)).await;
-    assert_eq!(t.get(&format!("/titles/{}", w.heat.0)).await["tags"], json!(["4K"]));
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.heat.0)).await["tags"],
+        json!(["4K"])
+    );
     // non-admins may not edit
     let (token, _) = t.guest("g", None).await;
     t.as_token(&token).await;
-    assert_eq!(t.send("GET", "/admin/badges", None).await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        t.send("GET", "/admin/badges", None).await,
+        StatusCode::FORBIDDEN
+    );
     t.finish().await;
 }
 
@@ -416,50 +843,133 @@ async fn watchlist_favorites_and_ratings() {
     let w = world(&t).await;
     t.admin().await;
     let d = t.get(&format!("/titles/{}", w.heat.0)).await;
-    assert_eq!((d["inWatchlist"].clone(), d["favorite"].clone(), d["userRating"].clone()), (json!(false), json!(false), Value::Null));
+    assert_eq!(
+        (
+            d["inWatchlist"].clone(),
+            d["favorite"].clone(),
+            d["userRating"].clone()
+        ),
+        (json!(false), json!(false), Value::Null)
+    );
     assert_eq!(d["rating"], 8.3);
 
-    assert_eq!(t.send("PUT", &format!("/titles/{}/watchlist", w.heat.0), None).await, StatusCode::NO_CONTENT);
-    assert_eq!(t.send("PUT", &format!("/titles/{}/watchlist", w.heat.0), None).await, StatusCode::NO_CONTENT, "idempotent");
+    assert_eq!(
+        t.send("PUT", &format!("/titles/{}/watchlist", w.heat.0), None)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        t.send("PUT", &format!("/titles/{}/watchlist", w.heat.0), None)
+            .await,
+        StatusCode::NO_CONTENT,
+        "idempotent"
+    );
     // an episode stands for its show
-    assert_eq!(t.send("PUT", &format!("/titles/{}/watchlist", w.bb_eps[1].0), None).await, StatusCode::NO_CONTENT);
-    assert_eq!(t.send("PUT", "/titles/999999/watchlist", None).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.send("PUT", &format!("/titles/{}/watchlist", w.bb_eps[1].0), None)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        t.send("PUT", "/titles/999999/watchlist", None).await,
+        StatusCode::NOT_FOUND
+    );
     let list = t.get("/watchlist").await;
-    assert_eq!(titles(&list["items"]), ["Breaking Bad", "Heat"], "most recently added first");
-    assert_eq!(t.get(&format!("/titles/{}", w.bb.0)).await["inWatchlist"], true);
+    assert_eq!(
+        titles(&list["items"]),
+        ["Breaking Bad", "Heat"],
+        "most recently added first"
+    );
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.bb.0)).await["inWatchlist"],
+        true
+    );
     let home = t.get("/home").await;
-    let wl = home["rows"].as_array().unwrap().iter().find(|r| r["id"] == "watchlist").expect("watchlist row");
+    let wl = home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "watchlist")
+        .expect("watchlist row");
     assert_eq!(wl["title"], "Watchlist");
     assert_eq!(titles(&wl["items"]), ["Breaking Bad", "Heat"]);
-    assert_eq!(t.send("DELETE", &format!("/titles/{}/watchlist", w.bb.0), None).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.send("DELETE", &format!("/titles/{}/watchlist", w.bb.0), None)
+            .await,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(titles(&t.get("/watchlist").await["items"]), ["Heat"]);
 
     // favourites (the Jellyfin user_favorites table) hold episodes too
-    t.send("PUT", &format!("/titles/{}/favorite", w.alien.0), None).await;
-    t.send("PUT", &format!("/titles/{}/favorite", w.bb_eps[0].0), None).await;
+    t.send("PUT", &format!("/titles/{}/favorite", w.alien.0), None)
+        .await;
+    t.send("PUT", &format!("/titles/{}/favorite", w.bb_eps[0].0), None)
+        .await;
     let fav = t.get("/favorites").await;
     assert_eq!(fav["items"].as_array().unwrap().len(), 2);
-    assert_eq!(t.get(&format!("/titles/{}", w.alien.0)).await["favorite"], true);
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM user_favorites").fetch_one(t.cat.pool()).await.unwrap();
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.alien.0)).await["favorite"],
+        true
+    );
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM user_favorites")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
     assert_eq!(n, 2, "same table the Jellyfin API uses");
-    t.send("DELETE", &format!("/titles/{}/favorite", w.alien.0), None).await;
-    assert_eq!(t.get("/favorites").await["items"].as_array().unwrap().len(), 1);
+    t.send("DELETE", &format!("/titles/{}/favorite", w.alien.0), None)
+        .await;
+    assert_eq!(
+        t.get("/favorites").await["items"].as_array().unwrap().len(),
+        1
+    );
 
     // ratings are per profile
     for bad in [0, 11, -3] {
-        assert_eq!(t.send("PUT", &format!("/titles/{}/rating", w.heat.0), Some(json!({"rating": bad}))).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            t.send(
+                "PUT",
+                &format!("/titles/{}/rating", w.heat.0),
+                Some(json!({"rating": bad}))
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
     }
-    assert_eq!(t.send("PUT", &format!("/titles/{}/rating", w.heat.0), Some(json!({"rating": 9}))).await, StatusCode::NO_CONTENT);
-    t.send("PUT", &format!("/titles/{}/rating", w.heat.0), Some(json!({"rating": 7}))).await;
-    assert_eq!(t.get(&format!("/titles/{}", w.heat.0)).await["userRating"], 7);
+    assert_eq!(
+        t.send(
+            "PUT",
+            &format!("/titles/{}/rating", w.heat.0),
+            Some(json!({"rating": 9}))
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    t.send(
+        "PUT",
+        &format!("/titles/{}/rating", w.heat.0),
+        Some(json!({"rating": 7})),
+    )
+    .await;
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.heat.0)).await["userRating"],
+        7
+    );
     let marks = t.get("/marks").await;
     assert_eq!(marks["watchlist"], json!([w.heat.0.to_string()]));
     assert_eq!(marks["ratings"][w.heat.0.to_string()], 7);
     let (token, _) = t.guest("other", None).await;
     t.as_token(&token).await;
-    assert_eq!(t.get(&format!("/titles/{}", w.heat.0)).await["userRating"], Value::Null, "another profile sees none of it");
-    assert_eq!(t.get("/watchlist").await["items"].as_array().unwrap().len(), 0);
-    t.send("DELETE", &format!("/titles/{}/rating", w.heat.0), None).await;
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.heat.0)).await["userRating"],
+        Value::Null,
+        "another profile sees none of it"
+    );
+    assert_eq!(
+        t.get("/watchlist").await["items"].as_array().unwrap().len(),
+        0
+    );
+    t.send("DELETE", &format!("/titles/{}/rating", w.heat.0), None)
+        .await;
     t.finish().await;
 }
 
@@ -474,74 +984,249 @@ async fn playlists_keep_order_and_drive_queues() {
     assert_eq!(p["count"], 3);
     assert_eq!(p["durationMs"], 6_000_000 + 1_500_000 + 6_000_000);
     let id = p["id"].as_str().unwrap().to_owned();
-    let order = |p: &Value| p["items"].as_array().unwrap().iter().map(|i| i["title"]["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-    assert_eq!(order(&p), ["Paddington", "Breaking Bad 1x2", "Heat"], "mixed movies and episodes, in the order given");
+    let order = |p: &Value| {
+        p["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"]["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(&p),
+        ["Paddington", "Breaking Bad 1x2", "Heat"],
+        "mixed movies and episodes, in the order given"
+    );
     assert_eq!(p["items"][1]["title"]["code"], "S01 E02");
 
     // Adding a show appends its episodes in order; a title may repeat.
-    let (s, p) = t.call("POST", &format!("/playlists/{id}/items"), Some(json!({"titleIds": [w.bb.0, w.heat.0]}))).await;
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/playlists/{id}/items"),
+            Some(json!({"titleIds": [w.bb.0, w.heat.0]})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(order(&p), ["Paddington", "Breaking Bad 1x2", "Heat", "Breaking Bad 1x1", "Breaking Bad 1x2", "Heat"]);
-    let item_ids: Vec<String> = p["items"].as_array().unwrap().iter().map(|i| i["itemId"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(item_ids.iter().collect::<std::collections::HashSet<_>>().len(), 6, "each entry has its own id");
+    assert_eq!(
+        order(&p),
+        [
+            "Paddington",
+            "Breaking Bad 1x2",
+            "Heat",
+            "Breaking Bad 1x1",
+            "Breaking Bad 1x2",
+            "Heat"
+        ]
+    );
+    let item_ids: Vec<String> = p["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["itemId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        item_ids
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        6,
+        "each entry has its own id"
+    );
 
     // Reorder: listed entries first, the rest keep their order after them.
-    let (s, p) = t.call("PUT", &format!("/playlists/{id}/order"), Some(json!({"itemIds": [item_ids[5], item_ids[3], item_ids[0]]}))).await;
+    let (s, p) = t
+        .call(
+            "PUT",
+            &format!("/playlists/{id}/order"),
+            Some(json!({"itemIds": [item_ids[5], item_ids[3], item_ids[0]]})),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(order(&p), ["Heat", "Breaking Bad 1x1", "Paddington", "Breaking Bad 1x2", "Heat", "Breaking Bad 1x2"]);
-    let ids_now: Vec<String> = p["items"].as_array().unwrap().iter().map(|i| i["itemId"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(ids_now[..3], [item_ids[5].clone(), item_ids[3].clone(), item_ids[0].clone()]);
-    assert_eq!(ids_now[3..], [item_ids[1].clone(), item_ids[2].clone(), item_ids[4].clone()]);
+    assert_eq!(
+        order(&p),
+        [
+            "Heat",
+            "Breaking Bad 1x1",
+            "Paddington",
+            "Breaking Bad 1x2",
+            "Heat",
+            "Breaking Bad 1x2"
+        ]
+    );
+    let ids_now: Vec<String> = p["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["itemId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        ids_now[..3],
+        [
+            item_ids[5].clone(),
+            item_ids[3].clone(),
+            item_ids[0].clone()
+        ]
+    );
+    assert_eq!(
+        ids_now[3..],
+        [
+            item_ids[1].clone(),
+            item_ids[2].clone(),
+            item_ids[4].clone()
+        ]
+    );
 
     // Remove one entry; positions need no renumbering.
-    assert_eq!(t.send("DELETE", &format!("/playlists/{id}/items/{}", item_ids[3]), None).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.send(
+            "DELETE",
+            &format!("/playlists/{id}/items/{}", item_ids[3]),
+            None
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
     let p = t.get(&format!("/playlists/{id}")).await;
-    assert_eq!(order(&p), ["Heat", "Paddington", "Breaking Bad 1x2", "Heat", "Breaking Bad 1x2"]);
-    let (s, p) = t.call("PATCH", &format!("/playlists/{id}"), Some(json!({"name": "Saturday", "description": "Late"}))).await;
-    assert_eq!((s, p["name"].clone(), p["description"].clone()), (StatusCode::OK, json!("Saturday"), json!("Late")));
+    assert_eq!(
+        order(&p),
+        [
+            "Heat",
+            "Paddington",
+            "Breaking Bad 1x2",
+            "Heat",
+            "Breaking Bad 1x2"
+        ]
+    );
+    let (s, p) = t
+        .call(
+            "PATCH",
+            &format!("/playlists/{id}"),
+            Some(json!({"name": "Saturday", "description": "Late"})),
+        )
+        .await;
+    assert_eq!(
+        (s, p["name"].clone(), p["description"].clone()),
+        (StatusCode::OK, json!("Saturday"), json!("Late"))
+    );
     assert_eq!(t.get("/playlists").await[0]["count"], 5);
 
     // Play all from an entry: server-side queue in playlist order.
     let start = ids_now[2].clone();
-    let (s, q) = t.call("POST", "/queues", Some(json!({"playlistId": id, "startItemId": start}))).await;
+    let (s, q) = t
+        .call(
+            "POST",
+            "/queues",
+            Some(json!({"playlistId": id, "startItemId": start})),
+        )
+        .await;
     assert_eq!(s, StatusCode::CREATED, "{q}");
-    assert_eq!((q["count"].clone(), q["index"].clone(), q["shuffle"].clone()), (json!(5), json!(1), json!(false)));
+    assert_eq!(
+        (q["count"].clone(), q["index"].clone(), q["shuffle"].clone()),
+        (json!(5), json!(1), json!(false))
+    );
     let qid = q["id"].as_str().unwrap().to_owned();
     assert_eq!(q["items"][1]["title"], "Paddington");
     let step = t.call("POST", &format!("/queues/{qid}/next"), None).await.1;
-    assert_eq!((step["index"].clone(), step["item"]["title"].clone()), (json!(2), json!("Breaking Bad 1x2")), "{step}");
+    assert_eq!(
+        (step["index"].clone(), step["item"]["title"].clone()),
+        (json!(2), json!("Breaking Bad 1x2")),
+        "{step}"
+    );
     t.call("POST", &format!("/queues/{qid}/next"), None).await;
     t.call("POST", &format!("/queues/{qid}/next"), None).await;
     let end = t.call("POST", &format!("/queues/{qid}/next"), None).await.1;
-    assert_eq!((end["item"].clone(), end["index"].clone()), (Value::Null, json!(5)), "queue over");
-    let back = t.call("POST", &format!("/queues/{qid}/previous"), None).await.1;
+    assert_eq!(
+        (end["item"].clone(), end["index"].clone()),
+        (Value::Null, json!(5)),
+        "queue over"
+    );
+    let back = t
+        .call("POST", &format!("/queues/{qid}/previous"), None)
+        .await
+        .1;
     assert_eq!(back["index"], 3);
-    let jump = t.call("PUT", &format!("/queues/{qid}/position"), Some(json!({"index": 0}))).await.1;
+    let jump = t
+        .call(
+            "PUT",
+            &format!("/queues/{qid}/position"),
+            Some(json!({"index": 0})),
+        )
+        .await
+        .1;
     assert_eq!(jump["item"]["title"], "Heat");
-    assert_eq!(t.send("PUT", &format!("/queues/{qid}/position"), Some(json!({"index": 9}))).await, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        t.send(
+            "PUT",
+            &format!("/queues/{qid}/position"),
+            Some(json!({"index": 9}))
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
     assert_eq!(t.get(&format!("/queues/{qid}")).await["index"], 0);
 
     // Shuffle a whole show: every episode once, the chosen one first.
-    let (_, q) = t.call("POST", "/queues", Some(json!({"titleId": w.bb.0, "shuffle": true, "startTitleId": w.bb_eps[1].0}))).await;
+    let (_, q) = t
+        .call(
+            "POST",
+            "/queues",
+            Some(json!({"titleId": w.bb.0, "shuffle": true, "startTitleId": w.bb_eps[1].0})),
+        )
+        .await;
     assert_eq!(q["count"], 2);
     assert_eq!(q["items"][0]["title"], "Breaking Bad 1x2");
     assert_eq!(q["index"], 0);
     // a collection expands shows into episodes
-    let (_, c) = t.call("POST", "/admin/collections", Some(json!({"name": "Mix", "kind": "manual", "titleIds": [w.heat.0, w.bb.0]}))).await;
-    let (_, q) = t.call("POST", "/queues", Some(json!({"collectionId": c["id"]}))).await;
-    assert_eq!(titles(&q["items"]), ["Heat", "Breaking Bad 1x1", "Breaking Bad 1x2"]);
-    assert_eq!(t.send("POST", "/queues", Some(json!({}))).await, StatusCode::BAD_REQUEST);
+    let (_, c) = t
+        .call(
+            "POST",
+            "/admin/collections",
+            Some(json!({"name": "Mix", "kind": "manual", "titleIds": [w.heat.0, w.bb.0]})),
+        )
+        .await;
+    let (_, q) = t
+        .call("POST", "/queues", Some(json!({"collectionId": c["id"]})))
+        .await;
+    assert_eq!(
+        titles(&q["items"]),
+        ["Heat", "Breaking Bad 1x1", "Breaking Bad 1x2"]
+    );
+    assert_eq!(
+        t.send("POST", "/queues", Some(json!({}))).await,
+        StatusCode::BAD_REQUEST
+    );
     // a title with no file is not playable
-    let ghost = t.cat.upsert_movie(&NewTitle { library_id: Some(w.movies), ..NewTitle::new("Ghost") }).await.unwrap();
-    assert_eq!(t.send("POST", "/queues", Some(json!({"titleIds": [ghost.0]}))).await, StatusCode::BAD_REQUEST);
+    let ghost = t
+        .cat
+        .upsert_movie(&NewTitle {
+            library_id: Some(w.movies),
+            ..NewTitle::new("Ghost")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        t.send("POST", "/queues", Some(json!({"titleIds": [ghost.0]})))
+            .await,
+        StatusCode::BAD_REQUEST
+    );
 
     // Another profile cannot see or use any of it.
     let (token, _) = t.guest("other", None).await;
     t.as_token(&token).await;
-    assert_eq!(t.send("GET", &format!("/playlists/{id}"), None).await, StatusCode::NOT_FOUND);
-    assert_eq!(t.send("POST", &format!("/queues/{qid}/next"), None).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.send("GET", &format!("/playlists/{id}"), None).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.send("POST", &format!("/queues/{qid}/next"), None).await,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(t.get("/playlists").await.as_array().unwrap().len(), 0);
-    assert_eq!(t.send("DELETE", &format!("/playlists/{id}"), None).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.send("DELETE", &format!("/playlists/{id}"), None).await,
+        StatusCode::NOT_FOUND
+    );
     t.finish().await;
 }
 
@@ -551,12 +1236,35 @@ async fn library_access_hides_titles_in_lists() {
     let w = world(&t).await;
     let (token, _) = t.guest("movies-only", Some(vec![w.movies.0])).await;
     t.as_token(&token).await;
-    assert_eq!(t.send("PUT", &format!("/titles/{}/watchlist", w.bb.0), None).await, StatusCode::NOT_FOUND, "show is in a hidden library");
-    assert_eq!(t.send("PUT", &format!("/titles/{}/watchlist", w.heat.0), None).await, StatusCode::NO_CONTENT);
-    let (s, p) = t.call("POST", "/playlists", Some(json!({"name": "x", "titleIds": [w.heat.0, w.bb.0, w.bb_eps[0].0]}))).await;
+    assert_eq!(
+        t.send("PUT", &format!("/titles/{}/watchlist", w.bb.0), None)
+            .await,
+        StatusCode::NOT_FOUND,
+        "show is in a hidden library"
+    );
+    assert_eq!(
+        t.send("PUT", &format!("/titles/{}/watchlist", w.heat.0), None)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    let (s, p) = t
+        .call(
+            "POST",
+            "/playlists",
+            Some(json!({"name": "x", "titleIds": [w.heat.0, w.bb.0, w.bb_eps[0].0]})),
+        )
+        .await;
     assert_eq!(s, StatusCode::CREATED, "{p}");
     assert_eq!(p["count"], 1, "hidden titles are skipped, not an error");
-    assert_eq!(t.send("PUT", &format!("/titles/{}/rating", w.sev.0), Some(json!({"rating": 5}))).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.send(
+            "PUT",
+            &format!("/titles/{}/rating", w.sev.0),
+            Some(json!({"rating": 5}))
+        )
+        .await,
+        StatusCode::NOT_FOUND
+    );
     t.finish().await;
 }
 
@@ -567,9 +1275,17 @@ async fn trickplay_and_markers_are_served() {
     t.admin().await;
     let ep = w.bb_eps[0];
     let uri = format!("/titles/{}/trickplay", ep.0);
-    assert_eq!(t.send("GET", &uri, None).await, StatusCode::NOT_FOUND, "none generated yet");
+    assert_eq!(
+        t.send("GET", &uri, None).await,
+        StatusCode::NOT_FOUND,
+        "none generated yet"
+    );
 
-    let file: i64 = sqlx::query_scalar("SELECT id FROM files WHERE title_id = $1").bind(ep.0).fetch_one(t.cat.pool()).await.unwrap();
+    let file: i64 = sqlx::query_scalar("SELECT id FROM files WHERE title_id = $1")
+        .bind(ep.0)
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO trickplay (file_id, title_id, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count)
          VALUES ($1, $2, 10000, 160, 90, 10, 10, 150, 2)",
@@ -580,36 +1296,119 @@ async fn trickplay_and_markers_are_served() {
     .await
     .unwrap();
     let m = t.get(&uri).await;
-    assert_eq!((m["intervalMs"].clone(), m["tileWidth"].clone(), m["tileHeight"].clone(), m["columns"].clone(), m["rows"].clone()), (json!(10000), json!(160), json!(90), json!(10), json!(10)));
-    assert_eq!((m["thumbCount"].clone(), m["sheetCount"].clone()), (json!(150), json!(2)));
-    assert_eq!(m["sheetUrl"], format!("/api/v1/titles/{}/trickplay/{{n}}.jpg", ep.0));
+    assert_eq!(
+        (
+            m["intervalMs"].clone(),
+            m["tileWidth"].clone(),
+            m["tileHeight"].clone(),
+            m["columns"].clone(),
+            m["rows"].clone()
+        ),
+        (json!(10000), json!(160), json!(90), json!(10), json!(10))
+    );
+    assert_eq!(
+        (m["thumbCount"].clone(), m["sheetCount"].clone()),
+        (json!(150), json!(2))
+    );
+    assert_eq!(
+        m["sheetUrl"],
+        format!("/api/v1/titles/{}/trickplay/{{n}}.jpg", ep.0)
+    );
 
     // The sheet bytes come from <trickplay dir>/<file id>/sheet-<n>.jpg
     let dir = t._art_dir.path().join("trickplay").join(file.to_string());
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("sheet-0.jpg"), [0xFF, 0xD8, 0xFF, 0xD9]).unwrap();
-    let res = t.app.clone().oneshot(Request::builder().uri(format!("/api/v1/titles/{}/trickplay/0.jpg?token={}", ep.0, t.token.as_ref().unwrap())).body(Body::empty()).unwrap()).await.unwrap();
+    let res = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/titles/{}/trickplay/0.jpg?token={}",
+                    ep.0,
+                    t.token.as_ref().unwrap()
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()["content-type"], "image/jpeg");
-    assert_eq!(res.into_body().collect().await.unwrap().to_bytes().as_ref(), [0xFF, 0xD8, 0xFF, 0xD9]);
-    assert_eq!(t.send("GET", &format!("/titles/{}/trickplay/1.jpg", ep.0), None).await, StatusCode::NOT_FOUND, "sheet file missing");
-    assert_eq!(t.send("GET", &format!("/titles/{}/trickplay/2.jpg", ep.0), None).await, StatusCode::NOT_FOUND, "beyond sheetCount");
-    assert_eq!(t.send("GET", &format!("/titles/{}/trickplay/..%2Fx.jpg", ep.0), None).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        res.into_body().collect().await.unwrap().to_bytes().as_ref(),
+        [0xFF, 0xD8, 0xFF, 0xD9]
+    );
+    assert_eq!(
+        t.send("GET", &format!("/titles/{}/trickplay/1.jpg", ep.0), None)
+            .await,
+        StatusCode::NOT_FOUND,
+        "sheet file missing"
+    );
+    assert_eq!(
+        t.send("GET", &format!("/titles/{}/trickplay/2.jpg", ep.0), None)
+            .await,
+        StatusCode::NOT_FOUND,
+        "beyond sheetCount"
+    );
+    assert_eq!(
+        t.send(
+            "GET",
+            &format!("/titles/{}/trickplay/..%2Fx.jpg", ep.0),
+            None
+        )
+        .await,
+        StatusCode::NOT_FOUND
+    );
 
     // Markers ride along in the play session.
-    assert!(t.call("POST", &format!("/titles/{}/play", ep.0), None).await.1.get("markers").is_none(), "none detected: field absent");
+    assert!(
+        t.call("POST", &format!("/titles/{}/play", ep.0), None)
+            .await
+            .1
+            .get("markers")
+            .is_none(),
+        "none detected: field absent"
+    );
     sqlx::query("INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms) VALUES ($1, 12000, 95000, 1400000)").bind(ep.0).execute(t.cat.pool()).await.unwrap();
-    let (s, p) = t.call("POST", &format!("/titles/{}/play", ep.0), None).await;
+    let (s, p) = t
+        .call("POST", &format!("/titles/{}/play", ep.0), None)
+        .await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(p["markers"], json!({"introStartMs": 12000, "introEndMs": 95000, "creditsStartMs": 1400000}));
+    assert_eq!(
+        p["markers"],
+        json!({"introStartMs": 12000, "introEndMs": 95000, "creditsStartMs": 1400000})
+    );
     assert_eq!(p["trickplay"]["thumbCount"], 150);
-    assert_eq!(t.get(&format!("/titles/{}/markers", ep.0)).await["creditsStartMs"], 1400000);
+    assert_eq!(
+        t.get(&format!("/titles/{}/markers", ep.0)).await["creditsStartMs"],
+        1400000
+    );
     // credits only is still a marker
-    sqlx::query("UPDATE media_markers SET intro_start_ms = NULL, intro_end_ms = NULL WHERE title_id = $1").bind(ep.0).execute(t.cat.pool()).await.unwrap();
-    let p = t.call("POST", &format!("/titles/{}/play", ep.0), None).await.1;
+    sqlx::query(
+        "UPDATE media_markers SET intro_start_ms = NULL, intro_end_ms = NULL WHERE title_id = $1",
+    )
+    .bind(ep.0)
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    let p = t
+        .call("POST", &format!("/titles/{}/play", ep.0), None)
+        .await
+        .1;
     assert_eq!(p["markers"], json!({"creditsStartMs": 1400000}));
     // an all-null row means "nothing found"
-    sqlx::query("UPDATE media_markers SET credits_start_ms = NULL WHERE title_id = $1").bind(ep.0).execute(t.cat.pool()).await.unwrap();
-    assert!(t.call("POST", &format!("/titles/{}/play", ep.0), None).await.1.get("markers").is_none());
+    sqlx::query("UPDATE media_markers SET credits_start_ms = NULL WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    assert!(t
+        .call("POST", &format!("/titles/{}/play", ep.0), None)
+        .await
+        .1
+        .get("markers")
+        .is_none());
     t.finish().await;
 }

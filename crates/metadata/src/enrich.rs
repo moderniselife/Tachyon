@@ -10,8 +10,8 @@ use tachyon_release_parser::normalize_title;
 
 use crate::art::{self, ArtStore};
 use crate::locks;
-use crate::variants::{self, Query};
 use crate::tmdb::{self, AbsoluteMap, Details, SearchHit, SeasonDetails, TmdbClient, TmdbError};
+use crate::variants::{self, Query};
 
 const ART_CONCURRENCY: usize = 8;
 
@@ -33,7 +33,9 @@ pub enum EnrichError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Matched { tmdb_id: i64 },
+    Matched {
+        tmdb_id: i64,
+    },
     NoMatch,
     /// Not a movie or show (or gone).
     Skipped,
@@ -57,13 +59,21 @@ const HINT_MIN_CONFIDENCE: f64 = 0.6;
 
 /// Choose the search hit that is this title: an exact (normalised) name match, within a year of
 /// the title's year when it has one, the nearest year first, then the most popular.
-pub fn pick_match<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32>) -> Option<&'a SearchHit> {
+pub fn pick_match<'a>(
+    hits: &'a [SearchHit],
+    name: &str,
+    year: Option<i32>,
+) -> Option<&'a SearchHit> {
     pick_match_scored(hits, name, year).map(|(h, _)| h)
 }
 
 /// [`pick_match`] with how sure it is, 0 to 1: the same year is 0.95, a year off by one 0.75, no
 /// year to compare 0.6; two equally good candidates take 0.3 off (below the review threshold).
-pub fn pick_match_scored<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32>) -> Option<(&'a SearchHit, f64)> {
+pub fn pick_match_scored<'a>(
+    hits: &'a [SearchHit],
+    name: &str,
+    year: Option<i32>,
+) -> Option<(&'a SearchHit, f64)> {
     let want = normalize_title(name);
     if want.is_empty() {
         return None;
@@ -77,14 +87,22 @@ pub fn pick_match_scored<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32
         .filter(|h| h.names().iter().any(|n| normalize_title(n) == want))
         .filter(|h| dist(h).is_none_or(|d| d <= 1))
         .collect();
-    cands.sort_by(|a, b| dist(a).unwrap_or(0).cmp(&dist(b).unwrap_or(0)).then(b.popularity.total_cmp(&a.popularity)));
+    cands.sort_by(|a, b| {
+        dist(a)
+            .unwrap_or(0)
+            .cmp(&dist(b).unwrap_or(0))
+            .then(b.popularity.total_cmp(&a.popularity))
+    });
     let best = *cands.first()?;
     let mut confidence = match dist(best) {
         Some(0) => 0.95,
         Some(_) => 0.75,
         None => 0.6,
     };
-    if cands.get(1).is_some_and(|second| dist(second).unwrap_or(0) == dist(best).unwrap_or(0)) {
+    if cands
+        .get(1)
+        .is_some_and(|second| dist(second).unwrap_or(0) == dist(best).unwrap_or(0))
+    {
         confidence -= 0.3;
     }
     Some((best, confidence))
@@ -92,17 +110,32 @@ pub fn pick_match_scored<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32
 
 /// For a show whose folder year is a later season's year: an exact-name show that first aired
 /// in or before that year, the most popular one. Less sure than a year match.
-pub fn pick_running_show<'a>(hits: &'a [SearchHit], name: &str, year: Option<i32>) -> Option<(&'a SearchHit, f64)> {
+pub fn pick_running_show<'a>(
+    hits: &'a [SearchHit],
+    name: &str,
+    year: Option<i32>,
+) -> Option<(&'a SearchHit, f64)> {
     let want = normalize_title(name);
     let y = year?;
     if want.is_empty() {
         return None;
     }
-    let mut cands: Vec<&SearchHit> = hits.iter().filter(|h| h.names().iter().any(|n| normalize_title(n) == want)).filter(|h| h.year().is_some_and(|hy| hy <= y)).collect();
+    let mut cands: Vec<&SearchHit> = hits
+        .iter()
+        .filter(|h| h.names().iter().any(|n| normalize_title(n) == want))
+        .filter(|h| h.year().is_some_and(|hy| hy <= y))
+        .collect();
     cands.sort_by(|a, b| b.popularity.total_cmp(&a.popularity));
     let best = *cands.first()?;
     // A rival nearly as popular makes it a guess.
-    let confidence = if cands.get(1).is_some_and(|c| c.popularity * 2.0 > best.popularity) { 0.5 } else { REVIEW_THRESHOLD };
+    let confidence = if cands
+        .get(1)
+        .is_some_and(|c| c.popularity * 2.0 > best.popularity)
+    {
+        0.5
+    } else {
+        REVIEW_THRESHOLD
+    };
     Some((best, confidence))
 }
 
@@ -135,23 +168,80 @@ pub struct ImageChoices {
 
 /// `/abc123.jpg`: what TMDB image paths look like (keeps odd input out of the download URL).
 pub fn valid_image_path(p: &str) -> bool {
-    p.len() < 80 && p.starts_with('/') && p.len() > 1 && p[1..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    p.len() < 80
+        && p.starts_with('/')
+        && p.len() > 1
+        && p[1..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// Metadata keys written by enrichment (and the extras); a re-match or unmatch clears the ones
 /// whose field is not locked.
 const MATCH_KEYS: &[&str] = &[
-    "tmdbMatched", "tmdbDepth", "enrichedAt", "status", "cast", "genres", "networks", "studios", "contentRating", "certifications", "keywords", "videos",
-    "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate", "tmdbEpisodes", "nextAirDate", "episodeExtras",
-    "tagline", "poster", "posterGenerated", "posterStyle", "posterDirected", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
-    "fanartAt", "clearlogo", "clearart", "banner", "anilistAt", "anime",
+    "tmdbMatched",
+    "tmdbDepth",
+    "enrichedAt",
+    "status",
+    "cast",
+    "genres",
+    "networks",
+    "studios",
+    "contentRating",
+    "certifications",
+    "keywords",
+    "videos",
+    "recommendations",
+    "similar",
+    "originalTitle",
+    "originalLanguage",
+    "spokenLanguages",
+    "originCountry",
+    "collection",
+    "localizedTitle",
+    "runtimeMs",
+    "rating",
+    "releaseDate",
+    "lastAirDate",
+    "tmdbEpisodes",
+    "nextAirDate",
+    "episodeExtras",
+    "tagline",
+    "poster",
+    "posterGenerated",
+    "posterStyle",
+    "posterDirected",
+    "backdrop",
+    "logo",
+    "bg",
+    "ink",
+    "tmdbDuplicateOf",
+    "matchConfidence",
+    "matchSource",
+    "matchReviewed",
+    "ratings",
+    "ratingsAt",
+    "fanartAt",
+    "clearlogo",
+    "clearart",
+    "banner",
+    "anilistAt",
+    "anime",
 ];
 
 /// Clear what TMDB filled in for a title, keeping locked fields, ready for a new match
 /// (`target` = name, year and id of the TMDB title) or for none (an unmatch).
-pub(crate) async fn reset_for_match(pool: &PgPool, t: &TitleRow, target: Option<(&str, Option<i32>, i64)>) -> Result<(), sqlx::Error> {
+pub(crate) async fn reset_for_match(
+    pool: &PgPool,
+    t: &TitleRow,
+    target: Option<(&str, Option<i32>, i64)>,
+) -> Result<(), sqlx::Error> {
     let locked = &t.locked_fields;
-    let mut drop: Vec<&str> = MATCH_KEYS.iter().copied().filter(|k| !locked.iter().any(|f| locks::metadata_keys(f).contains(k))).collect();
+    let mut drop: Vec<&str> = MATCH_KEYS
+        .iter()
+        .copied()
+        .filter(|k| !locked.iter().any(|f| locks::metadata_keys(f).contains(k)))
+        .collect();
     // The id the admin chose (or none), written below.
     drop.push("tmdbId");
     let keep = |f: &str| locks::is_locked(locked, f);
@@ -160,7 +250,10 @@ pub(crate) async fn reset_for_match(pool: &PgPool, t: &TitleRow, target: Option<
         None => (None, None, None),
     };
     let rename = new_name.is_some() && !keep("title");
-    let new_sort = new_name.as_deref().filter(|_| rename && !keep("sortTitle")).map(tachyon_catalog::sort_name_of);
+    let new_sort = new_name
+        .as_deref()
+        .filter(|_| rename && !keep("sortTitle"))
+        .map(tachyon_catalog::sort_name_of);
     let set_year = target.is_some() && !keep("year") && new_year.is_some();
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -215,7 +308,13 @@ pub(crate) async fn reset_for_match(pool: &PgPool, t: &TitleRow, target: Option<
 /// Start a title's TMDB match over from `tmdb_id` (an NFO named it): what TMDB filled in is
 /// cleared and the title is enriched again from the new id.
 pub(crate) async fn retarget(pool: &PgPool, id: i64, tmdb_id: i64) -> Result<(), sqlx::Error> {
-    let Some(t) = sqlx::query_as::<_, TitleRow>("SELECT id, kind, name, year, tmdb_id, metadata, locked_fields FROM titles WHERE id = $1").bind(id).fetch_optional(pool).await? else {
+    let Some(t) = sqlx::query_as::<_, TitleRow>(
+        "SELECT id, kind, name, year, tmdb_id, metadata, locked_fields FROM titles WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    else {
         return Ok(());
     };
     reset_for_match(pool, &t, Some((&t.name, None, tmdb_id))).await
@@ -228,7 +327,10 @@ pub async fn unmatch(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
         return Ok(false);
     };
     reset_for_match(pool, &t, None).await?;
-    sqlx::query("DELETE FROM credits WHERE title_id = $1").bind(id).execute(pool).await?;
+    sqlx::query("DELETE FROM credits WHERE title_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(true)
 }
 
@@ -307,7 +409,14 @@ impl Enricher {
     }
 
     pub fn new(pool: PgPool, tmdb: TmdbClient, art: ArtStore) -> Self {
-        Self { pool, tmdb, art, extras: Default::default(), country: None, state: Default::default() }
+        Self {
+            pool,
+            tmdb,
+            art,
+            extras: Default::default(),
+            country: None,
+            state: Default::default(),
+        }
     }
 
     /// Turn on the optional sources (OMDb, fanart.tv, AniList).
@@ -364,7 +473,12 @@ impl Enricher {
     /// The title an automatic match should merge into: another title of the same kind that
     /// already is this TMDB film or show, in the same library (or this one is in none). Never a title split out by hand
     /// (or this one, if it was), nor one whose match an admin chose and this one contradicts.
-    async fn merge_target(&self, id: i64, kind: &str, tmdb_id: i64) -> Result<Option<i64>, sqlx::Error> {
+    async fn merge_target(
+        &self,
+        id: i64,
+        kind: &str,
+        tmdb_id: i64,
+    ) -> Result<Option<i64>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT o.id FROM titles o JOIN titles t ON t.id = $1
              WHERE o.kind = $2 AND o.tmdb_id = $3 AND o.id <> t.id
@@ -419,10 +533,18 @@ impl Enricher {
     /// Returns whether the title was renamed. Skipped when the name is locked or another title
     /// of the kind already has the derived name and year.
     async fn repair_letterless(&self, t: &TitleRow) -> Result<bool, sqlx::Error> {
-        if t.kind != "movie" || t.name.chars().any(char::is_alphabetic) || t.locked_fields.iter().any(|f| f == "title") {
+        if t.kind != "movie"
+            || t.name.chars().any(char::is_alphabetic)
+            || t.locked_fields.iter().any(|f| f == "title")
+        {
             return Ok(false);
         }
-        let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM files WHERE title_id = $1 ORDER BY size DESC LIMIT 5").bind(t.id).fetch_all(&self.pool).await?;
+        let paths: Vec<String> = sqlx::query_scalar(
+            "SELECT path FROM files WHERE title_id = $1 ORDER BY size DESC LIMIT 5",
+        )
+        .bind(t.id)
+        .fetch_all(&self.pool)
+        .await?;
         for path in paths {
             let r = tachyon_release_parser::parse(&path);
             if r.title.chars().any(char::is_alphabetic) {
@@ -464,7 +586,9 @@ impl Enricher {
             "show" => true,
             _ => return Ok(Outcome::Skipped),
         };
-        let known = t.tmdb_id.or_else(|| t.metadata.get("tmdbId").and_then(Value::as_i64));
+        let known = t
+            .tmdb_id
+            .or_else(|| t.metadata.get("tmdbId").and_then(Value::as_i64));
         let (tmdb_id, found_by_search) = match known {
             Some(k) => (k, None),
             None => match self.find(&t, is_show).await? {
@@ -492,7 +616,11 @@ impl Enricher {
                 }
             }
         }
-        let details = match if is_show { self.tmdb.tv(tmdb_id).await } else { self.tmdb.movie(tmdb_id).await } {
+        let details = match if is_show {
+            self.tmdb.tv(tmdb_id).await
+        } else {
+            self.tmdb.movie(tmdb_id).await
+        } {
             Ok(d) => d,
             // A stale or wrong id (e.g. from Plex): remember that, so we do not retry forever.
             Err(e) if e.is_not_found() => {
@@ -501,7 +629,8 @@ impl Enricher {
             }
             Err(e) => return Err(e.into()),
         };
-        self.apply_details(&t, is_show, &details, found_by_search).await?;
+        self.apply_details(&t, is_show, &details, found_by_search)
+            .await?;
         self.apply_credits(t.id, &details).await?;
         if !is_show {
             if let Some(c) = &details.belongs_to_collection {
@@ -513,7 +642,8 @@ impl Enricher {
         }
         // A title refreshed only for the deeper metadata keeps its seasons as they are.
         // (A title that was enriched but never matched has no seasons yet.)
-        let refresh = t.metadata.get("enrichedAt").is_some() && t.metadata.get("tmdbMatched").and_then(Value::as_bool) == Some(true);
+        let refresh = t.metadata.get("enrichedAt").is_some()
+            && t.metadata.get("tmdbMatched").and_then(Value::as_bool) == Some(true);
         // ... unless its episodes predate their ratings and credits (`episodeExtras`).
         if is_show && (!refresh || t.metadata.get("episodeExtras").is_none()) {
             self.apply_seasons(&t, &details).await?;
@@ -524,8 +654,17 @@ impl Enricher {
     // ---- manual matching ---------------------------------------------------------------
 
     /// TMDB search for the fix-match dialog. `is_show` picks TV or movies.
-    pub async fn search(&self, is_show: bool, query: &str, year: Option<i32>) -> Result<Vec<MatchCandidate>, TmdbError> {
-        let hits = if is_show { self.tmdb.search_tv(query, year).await? } else { self.tmdb.search_movie(query, year).await? };
+    pub async fn search(
+        &self,
+        is_show: bool,
+        query: &str,
+        year: Option<i32>,
+    ) -> Result<Vec<MatchCandidate>, TmdbError> {
+        let hits = if is_show {
+            self.tmdb.search_tv(query, year).await?
+        } else {
+            self.tmdb.search_movie(query, year).await?
+        };
         Ok(hits
             .into_iter()
             .take(20)
@@ -534,7 +673,10 @@ impl Enricher {
                 title: h.names().first().map(|s| s.to_string()).unwrap_or_default(),
                 year: h.year(),
                 overview: h.overview.clone().filter(|s| !s.is_empty()),
-                poster: h.poster_path.as_deref().map(|p| self.tmdb.image_url("w185", p)),
+                poster: h
+                    .poster_path
+                    .as_deref()
+                    .map(|p| self.tmdb.image_url("w185", p)),
             })
             .collect())
     }
@@ -543,11 +685,29 @@ impl Enricher {
     pub async fn images(&self, is_show: bool, tmdb_id: i64) -> Result<ImageChoices, TmdbError> {
         let imgs = self.tmdb.images(is_show, tmdb_id).await?;
         let pick = |list: &[tmdb::ImageRef], thumb: &str| -> Vec<ImageChoice> {
-            let mut v: Vec<&tmdb::ImageRef> = list.iter().filter(|i| matches!(i.iso_639_1.as_deref(), None | Some("") | Some("en"))).collect();
-            v.sort_by(|a, b| b.vote_average.total_cmp(&a.vote_average).then(b.width.cmp(&a.width)));
-            v.into_iter().take(24).map(|i| ImageChoice { path: i.file_path.clone(), thumb: self.tmdb.image_url(thumb, &i.file_path), width: i.width }).collect()
+            let mut v: Vec<&tmdb::ImageRef> = list
+                .iter()
+                .filter(|i| matches!(i.iso_639_1.as_deref(), None | Some("") | Some("en")))
+                .collect();
+            v.sort_by(|a, b| {
+                b.vote_average
+                    .total_cmp(&a.vote_average)
+                    .then(b.width.cmp(&a.width))
+            });
+            v.into_iter()
+                .take(24)
+                .map(|i| ImageChoice {
+                    path: i.file_path.clone(),
+                    thumb: self.tmdb.image_url(thumb, &i.file_path),
+                    width: i.width,
+                })
+                .collect()
         };
-        Ok(ImageChoices { posters: pick(&imgs.posters, "w342"), backdrops: pick(&imgs.backdrops, "w780"), logos: pick(&imgs.logos, "w300") })
+        Ok(ImageChoices {
+            posters: pick(&imgs.posters, "w342"),
+            backdrops: pick(&imgs.backdrops, "w780"),
+            logos: pick(&imgs.logos, "w300"),
+        })
     }
 
     /// Use a TMDB image for a slot (`poster`, `backdrop` or `logo`): download it into the art
@@ -557,12 +717,19 @@ impl Enricher {
             "poster" => "w780",
             "backdrop" => "original",
             "logo" => "w500",
-            _ => return Err(EnrichError::Invalid("slot must be poster, backdrop or logo".into())),
+            _ => {
+                return Err(EnrichError::Invalid(
+                    "slot must be poster, backdrop or logo".into(),
+                ))
+            }
         };
         if !valid_image_path(path) {
             return Err(EnrichError::Invalid("not a TMDB image path".into()));
         }
-        self.fetch_art(size, path).await.map(|k| art::url_for(&k)).ok_or_else(|| EnrichError::Source("could not download that image from TMDB".into()))
+        self.fetch_art(size, path)
+            .await
+            .map(|k| art::url_for(&k))
+            .ok_or_else(|| EnrichError::Source("could not download that image from TMDB".into()))
     }
 
     /// Point a movie or show at a TMDB title the admin picked, and refresh its metadata.
@@ -580,12 +747,26 @@ impl Enricher {
             "show" => true,
             _ => return Ok(Outcome::Skipped),
         };
-        let details = if is_show { self.tmdb.tv(tmdb_id).await? } else { self.tmdb.movie(tmdb_id).await? };
-        let owner: Option<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3").bind(&t.kind).bind(tmdb_id).bind(id).fetch_optional(&self.pool).await?;
+        let details = if is_show {
+            self.tmdb.tv(tmdb_id).await?
+        } else {
+            self.tmdb.movie(tmdb_id).await?
+        };
+        let owner: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3",
+        )
+        .bind(&t.kind)
+        .bind(tmdb_id)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
         if let Some(other) = owner {
             return Err(EnrichError::Duplicate(other));
         }
-        let name = self.localized(&details).title.unwrap_or_else(|| details.display_name().to_owned());
+        let name = self
+            .localized(&details)
+            .title
+            .unwrap_or_else(|| details.display_name().to_owned());
         let year = details.date().and_then(|d| tmdb::year_of(Some(d)));
         reset_for_match(&self.pool, &t, Some((&name, year, tmdb_id))).await?;
         self.enrich_title(id).await
@@ -594,20 +775,33 @@ impl Enricher {
     /// Title, overview and tagline in the configured language: what TMDB answered for it, else
     /// the translation for that language, else the English one.
     fn localized(&self, d: &Details) -> Localized {
-        let pick = |own: Option<&str>, f: &dyn Fn(&tmdb::TranslationData) -> Option<String>| -> Option<String> {
+        let pick = |own: Option<&str>,
+                    f: &dyn Fn(&tmdb::TranslationData) -> Option<String>|
+         -> Option<String> {
             own.filter(|s| !s.is_empty())
                 .map(str::to_owned)
-                .or_else(|| d.translation(self.tmdb.language()).and_then(f).filter(|s| !s.is_empty()))
+                .or_else(|| {
+                    d.translation(self.tmdb.language())
+                        .and_then(f)
+                        .filter(|s| !s.is_empty())
+                })
                 .or_else(|| d.translation("en").and_then(f).filter(|s| !s.is_empty()))
         };
         Localized {
-            title: pick(Some(d.display_name()), &|t| t.title.clone().or_else(|| t.name.clone())),
+            title: pick(Some(d.display_name()), &|t| {
+                t.title.clone().or_else(|| t.name.clone())
+            }),
             overview: pick(d.overview.as_deref(), &|t| t.overview.clone()),
             tagline: pick(d.tagline.as_deref(), &|t| t.tagline.clone()),
         }
     }
 
-    async fn run_search(&self, is_show: bool, q: &Query, year: Option<i32>) -> Result<Vec<SearchHit>, TmdbError> {
+    async fn run_search(
+        &self,
+        is_show: bool,
+        q: &Query,
+        year: Option<i32>,
+    ) -> Result<Vec<SearchHit>, TmdbError> {
         if is_show {
             self.tmdb.search_tv_in(&q.text, year, q.lang).await
         } else {
@@ -620,10 +814,16 @@ impl Enricher {
     /// match: each query costs a slot of the shared rate limit.
     async fn find(&self, t: &TitleRow, is_show: bool) -> Result<Option<(i64, f64)>, TmdbError> {
         let qs = variants::variants(&t.name);
-        let Some(primary) = qs.first() else { return Ok(None) };
+        let Some(primary) = qs.first() else {
+            return Ok(None);
+        };
         // The cleaned title: with the year, then without, as before ...
         if let Some(y) = t.year {
-            if let Some((h, c)) = pick_match_scored(&self.run_search(is_show, primary, Some(y)).await?, &primary.text, t.year) {
+            if let Some((h, c)) = pick_match_scored(
+                &self.run_search(is_show, primary, Some(y)).await?,
+                &primary.text,
+                t.year,
+            ) {
                 return Ok(Some((h.id, c)));
             }
         }
@@ -641,7 +841,11 @@ impl Enricher {
         // ... then a year either side (a folder year is often the release or the disc year).
         if let Some(y) = t.year {
             for near in [y - 1, y + 1] {
-                if let Some((h, c)) = pick_match_scored(&self.run_search(is_show, primary, Some(near)).await?, &primary.text, t.year) {
+                if let Some((h, c)) = pick_match_scored(
+                    &self.run_search(is_show, primary, Some(near)).await?,
+                    &primary.text,
+                    t.year,
+                ) {
                     return Ok(Some((h.id, c)));
                 }
             }
@@ -656,7 +860,12 @@ impl Enricher {
             } else {
                 continue;
             };
-            let found = if q.derived { pick_match_scored(&hits, &q.text, t.year).map(|(h, c)| (h, c.min(DERIVED_CONFIDENCE_CAP))) } else { pick_match_scored(&hits, &q.text, t.year) };
+            let found = if q.derived {
+                pick_match_scored(&hits, &q.text, t.year)
+                    .map(|(h, c)| (h, c.min(DERIVED_CONFIDENCE_CAP)))
+            } else {
+                pick_match_scored(&hits, &q.text, t.year)
+            };
             if let Some((h, c)) = found {
                 return Ok(Some((h.id, c)));
             }
@@ -668,16 +877,28 @@ impl Enricher {
     /// parse may have mistaken one for the other: look for the title under the other kind.
     /// Only reported (as `otherKindMatch` in the metadata, for review): changing a title's kind
     /// would orphan its files or episodes.
-    async fn other_kind_hint(&self, t: &TitleRow, is_show: bool) -> Result<Option<Value>, TmdbError> {
+    async fn other_kind_hint(
+        &self,
+        t: &TitleRow,
+        is_show: bool,
+    ) -> Result<Option<Value>, TmdbError> {
         let ambiguous = if is_show {
-            sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS (SELECT 1 FROM titles WHERE parent_id = $1)").bind(t.id).fetch_one(&self.pool).await.unwrap_or(false)
+            sqlx::query_scalar::<_, bool>(
+                "SELECT NOT EXISTS (SELECT 1 FROM titles WHERE parent_id = $1)",
+            )
+            .bind(t.id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or(false)
         } else {
             variants::looks_like_episode(&t.name)
         };
         if !ambiguous {
             return Ok(None);
         }
-        let Some(primary) = variants::variants(&t.name).into_iter().next() else { return Ok(None) };
+        let Some(primary) = variants::variants(&t.name).into_iter().next() else {
+            return Ok(None);
+        };
         let other = !is_show;
         let mut found: Option<(i64, f64)> = None;
         for year in [t.year, None] {
@@ -694,7 +915,11 @@ impl Enricher {
 
     pub(crate) async fn fetch_art(&self, size: &str, path: &str) -> Option<String> {
         let url = self.tmdb.image_url(size, path);
-        match self.art.fetch(&format!("tmdb:{size}{path}"), &url, &[]).await {
+        match self
+            .art
+            .fetch(&format!("tmdb:{size}{path}"), &url, &[])
+            .await
+        {
             Ok(k) => Some(k),
             Err(e) => {
                 tracing::debug!("tmdb image {path}: {e}");
@@ -703,7 +928,13 @@ impl Enricher {
         }
     }
 
-    async fn apply_details(&self, t: &TitleRow, is_show: bool, d: &Details, confidence: Option<f64>) -> Result<(), EnrichError> {
+    async fn apply_details(
+        &self,
+        t: &TitleRow,
+        is_show: bool,
+        d: &Details,
+        confidence: Option<f64>,
+    ) -> Result<(), EnrichError> {
         let mut set = Map::new();
         let mut fill = Map::new();
         set.insert("tmdbId".into(), json!(d.id));
@@ -730,7 +961,12 @@ impl Enricher {
         if !cast.is_empty() {
             set.insert("cast".into(), json!(cast));
         }
-        let names = |v: &[tmdb::Named]| v.iter().map(|n| n.name.clone()).filter(|n| !n.is_empty()).collect::<Vec<_>>();
+        let names = |v: &[tmdb::Named]| {
+            v.iter()
+                .map(|n| n.name.clone())
+                .filter(|n| !n.is_empty())
+                .collect::<Vec<_>>()
+        };
         let genres = names(&d.genres);
         if !genres.is_empty() {
             fill.insert("genres".into(), json!(genres));
@@ -756,7 +992,11 @@ impl Enricher {
         if !keywords.is_empty() {
             set.insert("keywords".into(), json!(keywords));
         }
-        let trailers: Vec<Value> = d.trailers(6).into_iter().map(|v| json!({"key": v.key, "name": v.name, "type": v.kind})).collect();
+        let trailers: Vec<Value> = d
+            .trailers(6)
+            .into_iter()
+            .map(|v| json!({"key": v.key, "name": v.name, "type": v.kind}))
+            .collect();
         if !trailers.is_empty() {
             set.insert("videos".into(), json!(trailers));
         }
@@ -800,7 +1040,11 @@ impl Enricher {
             if let Some(n) = d.number_of_episodes.filter(|&n| n > 0) {
                 set.insert("tmdbEpisodes".into(), json!(n));
             }
-            let next = d.next_episode_to_air.as_ref().and_then(|n| n.air_date.clone()).filter(|s| !s.is_empty());
+            let next = d
+                .next_episode_to_air
+                .as_ref()
+                .and_then(|n| n.air_date.clone())
+                .filter(|s| !s.is_empty());
             set.insert("nextAirDate".into(), json!(next));
         }
         if let Some(tag) = local.tagline.as_deref().filter(|s| !s.is_empty()) {
@@ -811,15 +1055,49 @@ impl Enricher {
         let locked = &t.locked_fields;
         // A poster Tachyon made from the video (tachyon-poster) gives way to a real one.
         let generated = t.metadata.get("posterGenerated").and_then(Value::as_bool) == Some(true);
-        let has = |k: &str| (t.metadata.get(k).and_then(Value::as_str).is_some() && !(k == "poster" && generated)) || locks::is_locked(locked, k);
+        let has = |k: &str| {
+            (t.metadata.get(k).and_then(Value::as_str).is_some() && !(k == "poster" && generated))
+                || locks::is_locked(locked, k)
+        };
         let images = d.images.clone().unwrap_or_default();
-        let poster = tmdb::best_image(&images.posters).map(|i| i.file_path.clone()).or(d.poster_path.clone());
-        let backdrop = tmdb::best_image(&images.backdrops).map(|i| i.file_path.clone()).or(d.backdrop_path.clone());
+        let poster = tmdb::best_image(&images.posters)
+            .map(|i| i.file_path.clone())
+            .or(d.poster_path.clone());
+        let backdrop = tmdb::best_image(&images.backdrops)
+            .map(|i| i.file_path.clone())
+            .or(d.backdrop_path.clone());
         let logo = tmdb::best_image(&images.logos).map(|i| i.file_path.clone());
         let (poster_key, backdrop_key, logo_key) = futures::join!(
-            async { if has("poster") { None } else { match &poster { Some(p) => self.fetch_art("w780", p).await, None => None } } },
-            async { if has("backdrop") { None } else { match &backdrop { Some(p) => self.fetch_art("original", p).await, None => None } } },
-            async { if has("logo") { None } else { match &logo { Some(p) => self.fetch_art("w500", p).await, None => None } } },
+            async {
+                if has("poster") {
+                    None
+                } else {
+                    match &poster {
+                        Some(p) => self.fetch_art("w780", p).await,
+                        None => None,
+                    }
+                }
+            },
+            async {
+                if has("backdrop") {
+                    None
+                } else {
+                    match &backdrop {
+                        Some(p) => self.fetch_art("original", p).await,
+                        None => None,
+                    }
+                }
+            },
+            async {
+                if has("logo") {
+                    None
+                } else {
+                    match &logo {
+                        Some(p) => self.fetch_art("w500", p).await,
+                        None => None,
+                    }
+                }
+            },
         );
         if let Some(k) = &poster_key {
             if generated {
@@ -836,7 +1114,13 @@ impl Enricher {
             fill.insert("logo".into(), json!(art::url_for(&k)));
         }
         if !has("bg") && !locks::is_locked(locked, "poster") {
-            let key = poster_key.or_else(|| t.metadata.get("poster").and_then(Value::as_str).and_then(art::key_from_url).map(str::to_owned));
+            let key = poster_key.or_else(|| {
+                t.metadata
+                    .get("poster")
+                    .and_then(Value::as_str)
+                    .and_then(art::key_from_url)
+                    .map(str::to_owned)
+            });
             if let Some(key) = key {
                 if let Ok((bg, ink)) = self.art.palette(&key).await {
                     fill.insert("bg".into(), json!(bg));
@@ -846,7 +1130,14 @@ impl Enricher {
         }
 
         // The tmdb id column is unique per kind: leave it off when another title owns it.
-        let owner: Option<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3").bind(&t.kind).bind(d.id).bind(t.id).fetch_optional(&self.pool).await?;
+        let owner: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM titles WHERE kind = $1 AND tmdb_id = $2 AND id <> $3",
+        )
+        .bind(&t.kind)
+        .bind(d.id)
+        .bind(t.id)
+        .fetch_optional(&self.pool)
+        .await?;
         let tmdb_col = match owner {
             Some(other) => {
                 tracing::warn!("tmdb {} already belongs to {} {other}; not setting it on {} {} (candidate to merge)", d.id, t.kind, t.kind, t.id);
@@ -861,7 +1152,11 @@ impl Enricher {
         // words with worse punctuation ("1 Happy Family USA" for "#1 Happy Family USA"). A name
         // that reads like a name of its own keeps the one it was filed under. A collection's
         // index in front ("039 Raiders of the Lost Ark") counts as worse punctuation.
-        let mut fixed_name = local.title.clone().or_else(|| Some(d.display_name().to_owned())).filter(|n| n.chars().any(char::is_alphabetic));
+        let mut fixed_name = local
+            .title
+            .clone()
+            .or_else(|| Some(d.display_name().to_owned()))
+            .filter(|n| n.chars().any(char::is_alphabetic));
         // Another title already filed under that name and year (one name per kind and year): keep
         // this one's name rather than fail the whole update. The tmdb id check above flags it to merge.
         if let Some(n) = fixed_name.as_deref() {
@@ -932,7 +1227,12 @@ impl Enricher {
             return Ok(());
         }
         let layout = AbsoluteMap::new(&d.seasons);
-        let season1_max = children.iter().filter(|c| c.season_number == 1).filter_map(|c| c.ep_number).max().unwrap_or(0);
+        let season1_max = children
+            .iter()
+            .filter(|c| c.season_number == 1)
+            .filter_map(|c| c.ep_number)
+            .max()
+            .unwrap_or(0);
         let absolute = layout.is_absolute(season1_max);
         if absolute {
             tracing::info!("show {} ({}) is numbered absolutely: mapping {season1_max} episodes across TMDB seasons", t.id, t.name);
@@ -940,7 +1240,12 @@ impl Enricher {
 
         // Which TMDB seasons we need.
         let have: HashSet<i32> = children.iter().map(|c| c.season_number).collect();
-        let mut wanted: Vec<i32> = d.seasons.iter().map(|s| s.season_number).filter(|n| have.contains(n)).collect();
+        let mut wanted: Vec<i32> = d
+            .seasons
+            .iter()
+            .map(|s| s.season_number)
+            .filter(|n| have.contains(n))
+            .collect();
         if absolute {
             for s in d.seasons.iter().map(|s| s.season_number).filter(|&n| n > 0) {
                 if !wanted.contains(&s) {
@@ -973,7 +1278,9 @@ impl Enricher {
         let mut season_jobs: Vec<(usize, String)> = Vec::new();
         let mut srows: Vec<Row> = Vec::new();
         for (&n, c) in &season_rows {
-            let Some(ts) = tmdb_seasons.get(&n) else { continue };
+            let Some(ts) = tmdb_seasons.get(&n) else {
+                continue;
+            };
             let mut set = Map::new();
             set.insert("tmdbSeason".into(), json!(n));
             if !c.season_has_poster {
@@ -1015,7 +1322,12 @@ impl Enricher {
             } else {
                 (season, number, None)
             };
-            let Some(info) = tmdb_seasons.get(&tmdb_season).and_then(|s| s.episodes.iter().find(|e| e.episode_number == tmdb_ep)) else { continue };
+            let Some(info) = tmdb_seasons
+                .get(&tmdb_season)
+                .and_then(|s| s.episodes.iter().find(|e| e.episode_number == tmdb_ep))
+            else {
+                continue;
+            };
             let mut fill = Map::new();
             if let Some(r) = info.runtime.filter(|&r| r > 0) {
                 fill.insert("runtimeMs".into(), json!(r * 60_000));
@@ -1067,7 +1379,10 @@ impl Enricher {
         if rows.is_empty() {
             return Ok(());
         }
-        sqlx::query(UPDATE_ROWS).bind(serde_json::to_value(rows).expect("rows serialise")).execute(&self.pool).await?;
+        sqlx::query(UPDATE_ROWS)
+            .bind(serde_json::to_value(rows).expect("rows serialise"))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 }
@@ -1086,12 +1401,22 @@ mod tests {
     use super::*;
 
     fn hit(id: i64, name: &str, date: &str, pop: f64) -> SearchHit {
-        SearchHit { id, title: Some(name.into()), release_date: Some(date.into()), popularity: pop, ..Default::default() }
+        SearchHit {
+            id,
+            title: Some(name.into()),
+            release_date: Some(date.into()),
+            popularity: pop,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn matches_exact_normalised_name_and_year() {
-        let hits = [hit(1, "Heat", "2023-01-01", 90.0), hit(2, "Heat", "1995-12-15", 20.0), hit(3, "Heat Wave", "1995-01-01", 99.0)];
+        let hits = [
+            hit(1, "Heat", "2023-01-01", 90.0),
+            hit(2, "Heat", "1995-12-15", 20.0),
+            hit(3, "Heat Wave", "1995-01-01", 99.0),
+        ];
         assert_eq!(pick_match(&hits, "Heat", Some(1995)).map(|h| h.id), Some(2));
         // no year: most popular exact name
         assert_eq!(pick_match(&hits, "heat", None).map(|h| h.id), Some(1));
@@ -1101,23 +1426,43 @@ mod tests {
 
     #[test]
     fn matches_across_punctuation_and_accents() {
-        let hits = [hit(1, "Amélie", "2001-04-25", 10.0), hit(2, "Spider-Man", "2002-05-01", 10.0)];
-        assert_eq!(pick_match(&hits, "Amelie", Some(2001)).map(|h| h.id), Some(1));
-        assert_eq!(pick_match(&hits, "Spider Man", Some(2002)).map(|h| h.id), Some(2));
+        let hits = [
+            hit(1, "Amélie", "2001-04-25", 10.0),
+            hit(2, "Spider-Man", "2002-05-01", 10.0),
+        ];
+        assert_eq!(
+            pick_match(&hits, "Amelie", Some(2001)).map(|h| h.id),
+            Some(1)
+        );
+        assert_eq!(
+            pick_match(&hits, "Spider Man", Some(2002)).map(|h| h.id),
+            Some(2)
+        );
         assert_eq!(pick_match(&hits, "", None).map(|h| h.id), None);
     }
 
     #[test]
     fn year_off_by_one_is_tolerated_and_nearest_wins() {
-        let hits = [hit(1, "Dune", "2021-10-22", 10.0), hit(2, "Dune", "2020-01-01", 50.0)];
+        let hits = [
+            hit(1, "Dune", "2021-10-22", 10.0),
+            hit(2, "Dune", "2020-01-01", 50.0),
+        ];
         assert_eq!(pick_match(&hits, "Dune", Some(2021)).map(|h| h.id), Some(1));
         assert_eq!(pick_match(&hits, "Dune", Some(2022)).map(|h| h.id), Some(1));
     }
 
     #[test]
     fn matches_shows_by_name_field() {
-        let h = SearchHit { id: 5, name: Some("One Piece".into()), first_air_date: Some("1999-10-20".into()), ..Default::default() };
-        assert_eq!(pick_match(&[h], "One Piece", Some(1999)).map(|h| h.id), Some(5));
+        let h = SearchHit {
+            id: 5,
+            name: Some("One Piece".into()),
+            first_air_date: Some("1999-10-20".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            pick_match(&[h], "One Piece", Some(1999)).map(|h| h.id),
+            Some(5)
+        );
     }
 }
 
@@ -1132,7 +1477,11 @@ fn episode_extras(info: &crate::tmdb::EpisodeInfo) -> Value {
     }
     let jobs = |want: &[&str]| -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for c in info.crew.iter().filter(|c| c.job.as_deref().is_some_and(|j| want.contains(&j))) {
+        for c in info
+            .crew
+            .iter()
+            .filter(|c| c.job.as_deref().is_some_and(|j| want.contains(&j)))
+        {
             if !c.name.is_empty() && !out.contains(&c.name) {
                 out.push(c.name.clone());
             }
@@ -1177,8 +1526,10 @@ mod episode_extras_tests {
         assert_eq!(v["directors"], json!(["Ben Stiller"]));
         assert_eq!(v["writers"], json!(["Dan Erickson"]));
         assert_eq!(v["guestStars"][0]["character"], "Burt");
-        let few: crate::tmdb::EpisodeInfo = serde_json::from_value(json!({"episode_number": 1, "vote_average": 10.0, "vote_count": 1})).unwrap();
+        let few: crate::tmdb::EpisodeInfo = serde_json::from_value(
+            json!({"episode_number": 1, "vote_average": 10.0, "vote_count": 1}),
+        )
+        .unwrap();
         assert_eq!(episode_extras(&few), json!({}), "one vote isn't a rating");
     }
 }
-

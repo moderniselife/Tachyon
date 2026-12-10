@@ -31,24 +31,38 @@ fn norm(p: &str) -> String {
 }
 
 fn under(path: &str, prefix: &str) -> bool {
-    prefix.is_empty() || path == prefix || path.strip_prefix(prefix).is_some_and(|r| r.starts_with('/'))
+    prefix.is_empty()
+        || path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|r| r.starts_with('/'))
 }
 
 fn strings(v: Option<&Value>) -> Vec<String> {
     match v {
         Some(Value::String(s)) => vec![s.clone()],
-        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect(),
         _ => Vec::new(),
     }
 }
 
 impl Rule {
     pub fn from_json(v: &Value) -> Rule {
-        let prefixes = if v.get("path_prefixes").is_some() { v.get("path_prefixes") } else { v.get("path_prefix") };
+        let prefixes = if v.get("path_prefixes").is_some() {
+            v.get("path_prefixes")
+        } else {
+            v.get("path_prefix")
+        };
         Rule {
             sources: strings(v.get("sources").or_else(|| v.get("source"))),
             path_prefixes: strings(prefixes).iter().map(|p| norm(p)).collect(),
-            exclude_prefixes: strings(v.get("exclude_prefixes")).iter().map(|p| norm(p)).collect(),
+            exclude_prefixes: strings(v.get("exclude_prefixes"))
+                .iter()
+                .map(|p| norm(p))
+                .collect(),
             all: v.get("all").and_then(Value::as_bool).unwrap_or(false),
         }
     }
@@ -97,7 +111,10 @@ impl LibraryRules {
 
     /// Like [`resolve`](Self::resolve), with the kind of the library.
     pub fn resolve_kind(&self, source: &str, path: &str) -> Option<(LibraryId, LibraryKind)> {
-        self.libraries.iter().find(|(_, _, rules)| rules.iter().any(|r| r.matches(source, path))).map(|(id, kind, _)| (*id, *kind))
+        self.libraries
+            .iter()
+            .find(|(_, _, rules)| rules.iter().any(|r| r.matches(source, path)))
+            .map(|(id, kind, _)| (*id, *kind))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -112,16 +129,28 @@ mod tests {
     use tachyon_catalog::LibraryKind;
 
     fn lib(id: i64, rules: Value) -> Library {
-        Library { id: LibraryId(id), name: format!("l{id}"), kind: LibraryKind::Mixed, rules, created_at: chrono::Utc::now() }
+        Library {
+            id: LibraryId(id),
+            name: format!("l{id}"),
+            kind: LibraryKind::Mixed,
+            rules,
+            created_at: chrono::Utc::now(),
+        }
     }
 
     #[test]
     fn first_matching_library_wins() {
         let r = LibraryRules::from_libraries(&[
             lib(2, json!({"sources": ["nas"]})),
-            lib(1, json!({"rules": [{"sources": ["debrid"], "path_prefixes": ["/Movies/", "films"]}]})),
+            lib(
+                1,
+                json!({"rules": [{"sources": ["debrid"], "path_prefixes": ["/Movies/", "films"]}]}),
+            ),
         ]);
-        assert_eq!(r.resolve("debrid", "movies/A (2020)/a.mkv"), Some(LibraryId(1)));
+        assert_eq!(
+            r.resolve("debrid", "movies/A (2020)/a.mkv"),
+            Some(LibraryId(1))
+        );
         assert_eq!(r.resolve("debrid", "FILMS/x.mkv"), Some(LibraryId(1)));
         assert_eq!(r.resolve("debrid", "shows/x.mkv"), None);
         assert_eq!(r.resolve("nas", "anything/x.mkv"), Some(LibraryId(2)));
@@ -130,7 +159,10 @@ mod tests {
     #[test]
     fn prefixes_match_whole_segments_and_excludes_win() {
         let r = LibraryRules::from_libraries(&[
-            lib(1, json!({"path_prefix": "movies", "exclude_prefixes": ["movies/kids"]})),
+            lib(
+                1,
+                json!({"path_prefix": "movies", "exclude_prefixes": ["movies/kids"]}),
+            ),
             lib(2, json!({"path_prefixes": ["movies/kids", "moviesx"]})),
         ]);
         assert_eq!(r.resolve("s", "movies/a.mkv"), Some(LibraryId(1)));
@@ -141,7 +173,11 @@ mod tests {
 
     #[test]
     fn empty_rules_match_nothing_unless_all() {
-        let r = LibraryRules::from_libraries(&[lib(1, json!({})), lib(2, json!({"rules": [{}]})), lib(3, json!({"all": true}))]);
+        let r = LibraryRules::from_libraries(&[
+            lib(1, json!({})),
+            lib(2, json!({"rules": [{}]})),
+            lib(3, json!({"all": true})),
+        ]);
         assert_eq!(r.resolve("s", "a/b.mkv"), Some(LibraryId(3)));
         let r = LibraryRules::from_libraries(&[lib(1, json!({}))]);
         assert_eq!(r.resolve("s", "a/b.mkv"), None);

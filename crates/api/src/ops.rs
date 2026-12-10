@@ -112,7 +112,9 @@ impl SourceTuning {
 
 /// Puts the saved overrides for one source over its config (used at start).
 pub fn apply_source_overrides(cfg: &mut SourceConfig, overrides: &Value) {
-    let Some(o) = overrides.get(&cfg.name) else { return };
+    let Some(o) = overrides.get(&cfg.name) else {
+        return;
+    };
     let o = SourceTuning::from_stored(o);
     if let Some(n) = o.max_connections {
         cfg.max_connections = n.max(1);
@@ -129,7 +131,9 @@ fn check_tunable(key: &str, v: &Value) -> Result<Value, ApiError> {
     let whole = |lo: u64, hi: u64, what: &str| -> Result<Value, ApiError> {
         match v.as_f64() {
             Some(n) if n.fract() == 0.0 && n >= lo as f64 && n <= hi as f64 => Ok(json!(n as u64)),
-            _ => Err(bad(&format!("{what} must be a whole number from {lo} to {hi}"))),
+            _ => Err(bad(&format!(
+                "{what} must be a whole number from {lo} to {hi}"
+            ))),
         }
     };
     match key {
@@ -146,7 +150,10 @@ fn check_tunable(key: &str, v: &Value) -> Result<Value, ApiError> {
 
 /// The overrides saved so far, as an object keyed by source name.
 pub async fn source_overrides(catalog: &tachyon_catalog::Catalog) -> Value {
-    saved_setting(catalog, SOURCE_OVERRIDES).await.filter(Value::is_object).unwrap_or_else(|| json!({}))
+    saved_setting(catalog, SOURCE_OVERRIDES)
+        .await
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
 }
 
 /// `PUT /admin/sources/:name/settings`: change a source's tunables. A number sets an override,
@@ -154,13 +161,22 @@ pub async fn source_overrides(catalog: &tachyon_catalog::Catalog) -> Value {
 /// the web app can also change `baseUrl`, `user` and `password` (the password is write-only: it
 /// is never sent back; `null` removes it). The request budget, start chunk, slow threshold and
 /// link cache apply at once; connections and the address after a restart.
-async fn edit_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Path<String>, Json(b): Json<Map<String, Value>>) -> Result<Json<Value>, ApiError> {
+async fn edit_source(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(name): Path<String>,
+    Json(b): Json<Map<String, Value>>,
+) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
     if !aq::source_names(pool).await?.contains(&name) {
         return Err(ApiError::not_found("no such source"));
     }
     let mut all = source_overrides(&st.catalog).await;
-    let mut mine = all.get(&name).and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut mine = all
+        .get(&name)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let mut restart: Vec<&str> = Vec::new();
     let mut extra: Option<(Vec<Value>, usize)> = None;
     let mut web_changed = false;
@@ -177,27 +193,39 @@ async fn edit_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Pa
             continue;
         }
         if !matches!(k.as_str(), "baseUrl" | "user" | "password") {
-            return Err(ApiError::bad_request(&format!("{k} is not a setting a source has")));
+            return Err(ApiError::bad_request(&format!(
+                "{k} is not a setting a source has"
+            )));
         }
         // Address and credentials: only for sources added in the web app.
         if extra.is_none() {
             let list = extra_sources(&st).await;
-            let at = list.iter().position(|s| s.get("name").and_then(Value::as_str) == Some(&name));
+            let at = list
+                .iter()
+                .position(|s| s.get("name").and_then(Value::as_str) == Some(&name));
             let Some(at) = at else {
-                return Err(ApiError::bad_request(&format!("{k} of a source from tachyon.toml is edited in the file")));
+                return Err(ApiError::bad_request(&format!(
+                    "{k} of a source from tachyon.toml is edited in the file"
+                )));
             };
             extra = Some((list, at));
         }
         let (list, at) = extra.as_mut().expect("set above");
-        let entry = list[*at].as_object_mut().ok_or_else(|| ApiError::internal("stored source is not an object"))?;
+        let entry = list[*at]
+            .as_object_mut()
+            .ok_or_else(|| ApiError::internal("stored source is not an object"))?;
         if entry.get("kind").and_then(Value::as_str) != Some("http") {
-            return Err(ApiError::bad_request(&format!("{k} only applies to web sources; a local source has a folder")));
+            return Err(ApiError::bad_request(&format!(
+                "{k} only applies to web sources; a local source has a folder"
+            )));
         }
         match (k.as_str(), v) {
             ("baseUrl", Value::String(u)) => {
                 let u = u.trim();
                 if !(u.starts_with("http://") || u.starts_with("https://")) || u.len() < 9 {
-                    return Err(ApiError::bad_request("baseUrl: must start with http:// or https://"));
+                    return Err(ApiError::bad_request(
+                        "baseUrl: must start with http:// or https://",
+                    ));
                 }
                 entry.insert("base_url".into(), json!(u));
             }
@@ -214,18 +242,33 @@ async fn edit_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Pa
             ("password", Value::String(p)) if !p.is_empty() => {
                 entry.insert("password".into(), json!(p));
             }
-            _ => return Err(ApiError::bad_request(&format!("{k}: send text (a password cannot be empty; send null to remove it)"))),
+            _ => {
+                return Err(ApiError::bad_request(&format!(
+                    "{k}: send text (a password cannot be empty; send null to remove it)"
+                )))
+            }
         }
         web_changed = true;
     }
     if let Some((list, at)) = &extra {
         if web_changed {
-            serde_json::from_value::<SourceConfig>(list[*at].clone()).map_err(|e| ApiError::bad_request(&e.to_string()))?;
+            serde_json::from_value::<SourceConfig>(list[*at].clone())
+                .map_err(|e| ApiError::bad_request(&e.to_string()))?;
             aq::set_setting(pool, EXTRA_SOURCES, &Value::Array(list.clone())).await?;
             if let Some(u) = list[*at].get("base_url") {
-                st.catalog.upsert_source(&name, tachyon_catalog::SourceKind::Http, &json!({ "base_url": u })).await?;
+                st.catalog
+                    .upsert_source(
+                        &name,
+                        tachyon_catalog::SourceKind::Http,
+                        &json!({ "base_url": u }),
+                    )
+                    .await?;
             }
-            restart.extend(["baseUrl", "user", "password"].into_iter().filter(|k| b.contains_key(*k)));
+            restart.extend(
+                ["baseUrl", "user", "password"]
+                    .into_iter()
+                    .filter(|k| b.contains_key(*k)),
+            );
         }
     }
     if mine.is_empty() {
@@ -235,15 +278,27 @@ async fn edit_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Pa
     }
     aq::set_setting(pool, SOURCE_OVERRIDES, &all).await?;
     // Live: what the file says, then the overrides over it.
-    let file = st.admin.hooks.source_info(&name).map(|i| i.file_tuning).unwrap_or_default();
+    let file = st
+        .admin
+        .hooks
+        .source_info(&name)
+        .map(|i| i.file_tuning)
+        .unwrap_or_default();
     let now = file.over(&SourceTuning::from_stored(&Value::Object(mine)));
     let live = st.admin.hooks.apply_source_tuning(&name, &now);
     let mut restart: Vec<&str> = restart;
     if !live {
-        restart.extend(TUNABLES.iter().filter(|t| t.0 != "max_connections" && b.contains_key(t.1)).map(|t| t.1));
+        restart.extend(
+            TUNABLES
+                .iter()
+                .filter(|t| t.0 != "max_connections" && b.contains_key(t.1))
+                .map(|t| t.1),
+        );
     }
     restart.dedup();
-    Ok(Json(json!({ "saved": true, "appliedNow": live, "restartRequired": restart, "canRestart": st.admin.hooks.can_restart() })))
+    Ok(Json(
+        json!({ "saved": true, "appliedNow": live, "restartRequired": restart, "canRestart": st.admin.hooks.can_restart() }),
+    ))
 }
 
 // ---- effective settings -------------------------------------------------------------------
@@ -252,20 +307,33 @@ impl ApiState {
     /// The public URL: the one saved in the admin panel, else the config file's.
     pub async fn public_url(&self) -> Option<String> {
         let saved = saved_setting(&self.catalog, "public_url").await;
-        let saved = saved.as_ref().and_then(Value::as_str).map(|s| s.trim().trim_end_matches('/')).filter(|s| !s.is_empty());
-        saved.map(str::to_owned).or_else(|| self.remote.public_url.clone())
+        let saved = saved
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('/'))
+            .filter(|s| !s.is_empty());
+        saved
+            .map(str::to_owned)
+            .or_else(|| self.remote.public_url.clone())
     }
 
     /// Bitrate cap for clients outside the local network (0 = none): the saved setting, else the config file's.
     pub async fn remote_max_bitrate_kbps(&self) -> u32 {
-        match saved_setting(&self.catalog, "remote_max_bitrate_kbps").await.and_then(|v| v.as_u64()) {
+        match saved_setting(&self.catalog, "remote_max_bitrate_kbps")
+            .await
+            .and_then(|v| v.as_u64())
+        {
             Some(v) => v.min(u64::from(u32::MAX)) as u32,
             None => self.remote.remote_max_bitrate_kbps,
         }
     }
 
     async fn update_enabled(&self) -> bool {
-        self.remote.update_check && saved_setting(&self.catalog, "update_check_enabled").await.and_then(|v| v.as_bool()).unwrap_or(true)
+        self.remote.update_check
+            && saved_setting(&self.catalog, "update_check_enabled")
+                .await
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true)
     }
 }
 
@@ -286,7 +354,11 @@ struct SourceIn {
 
 fn valid_name(n: &str) -> bool {
     let b = n.as_bytes();
-    !b.is_empty() && b.len() <= 40 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
+    !b.is_empty()
+        && b.len() <= 40
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
 }
 
 /// Checks a submitted source and turns it into the stored form (snake_case config keys).
@@ -296,12 +368,17 @@ fn check_source(b: &SourceIn, need_name: bool) -> Result<Value, ApiError> {
         return Err(ApiError::bad_request("name: use lowercase letters, digits, - and _ (40 characters at most, starting with a letter or digit)"));
     }
     let mut m = Map::new();
-    m.insert("name".into(), json!(if name.is_empty() { "test" } else { name }));
+    m.insert(
+        "name".into(),
+        json!(if name.is_empty() { "test" } else { name }),
+    );
     match b.kind.as_str() {
         "local" => {
             let root = b.root.trim();
             if !root.starts_with('/') {
-                return Err(ApiError::bad_request("root: give the absolute path of the folder, for example /mnt/media"));
+                return Err(ApiError::bad_request(
+                    "root: give the absolute path of the folder, for example /mnt/media",
+                ));
             }
             m.insert("kind".into(), json!("local"));
             m.insert("root".into(), json!(root));
@@ -309,7 +386,9 @@ fn check_source(b: &SourceIn, need_name: bool) -> Result<Value, ApiError> {
         "http" => {
             let url = b.base_url.trim();
             if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() < 9 {
-                return Err(ApiError::bad_request("baseUrl: must start with http:// or https://"));
+                return Err(ApiError::bad_request(
+                    "baseUrl: must start with http:// or https://",
+                ));
             }
             m.insert("kind".into(), json!("http"));
             m.insert("base_url".into(), json!(url));
@@ -324,63 +403,116 @@ fn check_source(b: &SourceIn, need_name: bool) -> Result<Value, ApiError> {
     }
     if let Some(n) = b.max_connections {
         if !(1..=256).contains(&n) {
-            return Err(ApiError::bad_request("maxConnections must be between 1 and 256"));
+            return Err(ApiError::bad_request(
+                "maxConnections must be between 1 and 256",
+            ));
         }
         m.insert("max_connections".into(), json!(n));
     }
     let v = Value::Object(m);
-    serde_json::from_value::<SourceConfig>(v.clone()).map_err(|e| ApiError::bad_request(&e.to_string()))?;
+    serde_json::from_value::<SourceConfig>(v.clone())
+        .map_err(|e| ApiError::bad_request(&e.to_string()))?;
     Ok(v)
 }
 
 async fn extra_sources(st: &ApiState) -> Vec<Value> {
-    saved_setting(&st.catalog, EXTRA_SOURCES).await.and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    saved_setting(&st.catalog, EXTRA_SOURCES)
+        .await
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
 }
 
 /// `POST /admin/sources/test`: try a source without saving it.
-async fn test_new_source(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<SourceIn>) -> Result<Json<Value>, ApiError> {
-    let cfg: SourceConfig = serde_json::from_value(check_source(&b, false)?).map_err(|e| ApiError::bad_request(&e.to_string()))?;
-    let p = st.admin.hooks.probe_config(&cfg).await.ok_or_else(|| ApiError::unavailable("this server cannot test sources"))?;
-    Ok(Json(serde_json::to_value(p).map_err(|e| ApiError::internal(&e.to_string()))?))
+async fn test_new_source(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<SourceIn>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg: SourceConfig = serde_json::from_value(check_source(&b, false)?)
+        .map_err(|e| ApiError::bad_request(&e.to_string()))?;
+    let p = st
+        .admin
+        .hooks
+        .probe_config(&cfg)
+        .await
+        .ok_or_else(|| ApiError::unavailable("this server cannot test sources"))?;
+    Ok(Json(
+        serde_json::to_value(p).map_err(|e| ApiError::internal(&e.to_string()))?,
+    ))
 }
 
 /// `POST /admin/sources`: add a source. It is stored and registered in the catalog at once (so
 /// libraries can use it), and starts serving after the next restart.
-async fn add_source(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<SourceIn>) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn add_source(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<SourceIn>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let stored = check_source(&b, true)?;
     let name = b.name.trim().to_owned();
     let pool = st.catalog.pool();
     if aq::source_names(pool).await?.contains(&name) {
         return Err(ApiError::conflict("a source with that name already exists"));
     }
-    let cfg: SourceConfig = serde_json::from_value(stored.clone()).map_err(|e| ApiError::bad_request(&e.to_string()))?;
+    let cfg: SourceConfig = serde_json::from_value(stored.clone())
+        .map_err(|e| ApiError::bad_request(&e.to_string()))?;
     let (kind, public) = match cfg.kind {
-        tachyon_source::SourceKind::Http => (tachyon_catalog::SourceKind::Http, json!({ "base_url": cfg.base_url })),
-        tachyon_source::SourceKind::Local => (tachyon_catalog::SourceKind::Local, json!({ "root": cfg.root })),
+        tachyon_source::SourceKind::Http => (
+            tachyon_catalog::SourceKind::Http,
+            json!({ "base_url": cfg.base_url }),
+        ),
+        tachyon_source::SourceKind::Local => (
+            tachyon_catalog::SourceKind::Local,
+            json!({ "root": cfg.root }),
+        ),
     };
     st.catalog.upsert_source(&name, kind, &public).await?;
     let mut all = extra_sources(&st).await;
     all.push(stored);
     aq::set_setting(pool, EXTRA_SOURCES, &Value::Array(all)).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "name": name, "kind": b.kind, "restartRequired": true }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "name": name, "kind": b.kind, "restartRequired": true })),
+    ))
 }
 
 /// Adds a local folder as a source the same way `POST /admin/sources` does (for the copy-to-local
 /// destination): stored, registered in the catalog, serving after the next restart. An existing
 /// local source of that name with the same folder is accepted as it is.
 pub(crate) async fn add_local_root(st: &ApiState, name: &str, root: &str) -> Result<(), ApiError> {
-    let b = SourceIn { name: name.into(), kind: "local".into(), root: root.into(), ..Default::default() };
+    let b = SourceIn {
+        name: name.into(),
+        kind: "local".into(),
+        root: root.into(),
+        ..Default::default()
+    };
     let stored = check_source(&b, true)?;
     let pool = st.catalog.pool();
     if aq::source_names(pool).await?.iter().any(|n| n == name) {
-        let have: Option<String> = sqlx::query_scalar("SELECT config->>'root' FROM sources WHERE name = $1 AND kind = 'local'").bind(name).fetch_optional(pool).await?.flatten();
-        return if have.as_deref().map(|r| r.trim_end_matches('/')) == Some(root.trim().trim_end_matches('/')) {
+        let have: Option<String> = sqlx::query_scalar(
+            "SELECT config->>'root' FROM sources WHERE name = $1 AND kind = 'local'",
+        )
+        .bind(name)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+        return if have.as_deref().map(|r| r.trim_end_matches('/'))
+            == Some(root.trim().trim_end_matches('/'))
+        {
             Ok(())
         } else {
-            Err(ApiError::conflict("a source with that name already exists; choose it as the destination instead"))
+            Err(ApiError::conflict(
+                "a source with that name already exists; choose it as the destination instead",
+            ))
         };
     }
-    st.catalog.upsert_source(name, tachyon_catalog::SourceKind::Local, &json!({ "root": root.trim() })).await?;
+    st.catalog
+        .upsert_source(
+            name,
+            tachyon_catalog::SourceKind::Local,
+            &json!({ "root": root.trim() }),
+        )
+        .await?;
     let mut all = extra_sources(st).await;
     all.push(stored);
     aq::set_setting(pool, EXTRA_SOURCES, &Value::Array(all)).await?;
@@ -389,9 +521,17 @@ pub(crate) async fn add_local_root(st: &ApiState, name: &str, root: &str) -> Res
 
 /// `DELETE /admin/sources/:name`: forget a source added in the web app (config-file sources are
 /// removed by editing the file). Its catalog entry and files stay; it stops loading at the next start.
-async fn remove_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): Path<String>) -> Result<StatusCode, ApiError> {
+async fn remove_source(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
     let all = extra_sources(&st).await;
-    let keep: Vec<Value> = all.iter().filter(|s| s.get("name").and_then(Value::as_str) != Some(&name)).cloned().collect();
+    let keep: Vec<Value> = all
+        .iter()
+        .filter(|s| s.get("name").and_then(Value::as_str) != Some(&name))
+        .cloned()
+        .collect();
     if keep.len() == all.len() {
         return Err(ApiError::not_found("no source with that name was added in the web app (sources from tachyon.toml are edited in the file)"));
     }
@@ -400,11 +540,25 @@ async fn remove_source(State(st): State<ApiState>, _a: AdminAuthed, Path(name): 
 }
 
 /// `GET /admin/setup`: what first-run setup has so far.
-async fn setup_status(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn setup_status(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
-    let extra: Vec<String> = extra_sources(&st).await.iter().filter_map(|s| s.get("name").and_then(Value::as_str).map(str::to_owned)).collect();
-    let inactive: Vec<&String> = extra.iter().filter(|n| st.admin.hooks.source_info(n).is_none()).collect();
-    let tmdb_saved: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT updated_at FROM settings WHERE key = $1").bind(TMDB_KEY).fetch_optional(pool).await?;
+    let extra: Vec<String> = extra_sources(&st)
+        .await
+        .iter()
+        .filter_map(|s| s.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let inactive: Vec<&String> = extra
+        .iter()
+        .filter(|n| st.admin.hooks.source_info(n).is_none())
+        .collect();
+    let tmdb_saved: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT updated_at FROM settings WHERE key = $1")
+            .bind(TMDB_KEY)
+            .fetch_optional(pool)
+            .await?;
     let tmdb_pending = tmdb_saved.is_some_and(|t| t > st.admin.started_at);
     Ok(Json(json!({
         "sources": aq::source_names(pool).await?,
@@ -423,38 +577,65 @@ struct TmdbIn {
 }
 
 /// `POST /admin/setup/tmdb`: check a TMDB API key (a v3 key or a v4 read token) and store it; empty clears it.
-async fn set_tmdb(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<TmdbIn>) -> Result<Json<Value>, ApiError> {
+async fn set_tmdb(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<TmdbIn>,
+) -> Result<Json<Value>, ApiError> {
     let key = b.api_key.trim();
     if key.is_empty() {
-        sqlx::query("DELETE FROM settings WHERE key = $1").bind(TMDB_KEY).execute(st.catalog.pool()).await?;
-        return Ok(Json(json!({ "configured": false, "restartRequired": true })));
+        sqlx::query("DELETE FROM settings WHERE key = $1")
+            .bind(TMDB_KEY)
+            .execute(st.catalog.pool())
+            .await?;
+        return Ok(Json(
+            json!({ "configured": false, "restartRequired": true }),
+        ));
     }
     if key.len() > 400 || key.chars().any(|c| c.is_whitespace()) {
-        return Err(ApiError::bad_request("that does not look like a TMDB API key"));
+        return Err(ApiError::bad_request(
+            "that does not look like a TMDB API key",
+        ));
     }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().map_err(|e| ApiError::internal(&e.to_string()))?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| ApiError::internal(&e.to_string()))?;
     let req = client.get("https://api.themoviedb.org/3/configuration");
-    let req = if key.len() > 60 { req.bearer_auth(key) } else { req.query(&[("api_key", key)]) };
+    let req = if key.len() > 60 {
+        req.bearer_auth(key)
+    } else {
+        req.query(&[("api_key", key)])
+    };
     let verified = match req.send().await {
-        Ok(r) if r.status().as_u16() == 401 => return Err(ApiError::bad_request("TMDB rejected that key")),
+        Ok(r) if r.status().as_u16() == 401 => {
+            return Err(ApiError::bad_request("TMDB rejected that key"))
+        }
         Ok(r) if r.status().is_success() => true,
         // TMDB down or unreachable from here: keep the key, say it was not checked
         _ => false,
     };
     aq::set_setting(st.catalog.pool(), TMDB_KEY, &json!(key)).await?;
-    Ok(Json(json!({ "configured": true, "verified": verified, "restartRequired": true })))
+    Ok(Json(
+        json!({ "configured": true, "verified": verified, "restartRequired": true }),
+    ))
 }
 
 /// `POST /admin/restart`: the server exits cleanly and its supervisor (systemd, Docker) starts it again.
 async fn restart(State(st): State<ApiState>, _a: AdminAuthed) -> Result<StatusCode, ApiError> {
-    st.admin.hooks.restart().map_err(|e| ApiError::conflict(&e))?;
+    st.admin
+        .hooks
+        .restart()
+        .map_err(|e| ApiError::conflict(&e))?;
     Ok(StatusCode::ACCEPTED)
 }
 
 // ---- data folder ----------------------------------------------------------------------------
 
 fn data_move(st: &ApiState) -> Result<std::sync::Arc<crate::datamove::DataMove>, ApiError> {
-    st.admin.hooks.data_move().ok_or_else(|| ApiError::conflict("Moving the data folder is not available on this server."))
+    st.admin.hooks.data_move().ok_or_else(|| {
+        ApiError::conflict("Moving the data folder is not available on this server.")
+    })
 }
 
 async fn storage(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
@@ -466,26 +647,45 @@ struct MoveBody {
     to: String,
 }
 
-async fn storage_move(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<MoveBody>) -> Result<Json<crate::datamove::Status>, ApiError> {
+async fn storage_move(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<MoveBody>,
+) -> Result<Json<crate::datamove::Status>, ApiError> {
     let m = data_move(&st)?;
     let to = b.to;
-    let started = tokio::task::spawn_blocking(move || m.start(&to)).await.map_err(|e| ApiError::conflict(&e.to_string()))?;
+    let started = tokio::task::spawn_blocking(move || m.start(&to))
+        .await
+        .map_err(|e| ApiError::conflict(&e.to_string()))?;
     started.map(Json).map_err(|e| ApiError::bad_request(&e))
 }
 
-async fn storage_cancel(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<crate::datamove::Status>, ApiError> {
+async fn storage_cancel(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<crate::datamove::Status>, ApiError> {
     Ok(Json(data_move(&st)?.cancel()))
 }
 
-async fn storage_delete_previous(State(st): State<ApiState>, _a: AdminAuthed) -> Result<StatusCode, ApiError> {
-    data_move(&st)?.delete_previous().await.map_err(|e| ApiError::conflict(&e))?;
+async fn storage_delete_previous(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<StatusCode, ApiError> {
+    data_move(&st)?
+        .delete_previous()
+        .await
+        .map_err(|e| ApiError::conflict(&e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 // ---- remote access ------------------------------------------------------------------------
 
 fn host_of(headers: &HeaderMap) -> String {
-    headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned()
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned()
 }
 
 fn public_host(url: &str) -> Option<String> {
@@ -495,9 +695,22 @@ fn public_host(url: &str) -> Option<String> {
 }
 
 /// `GET /admin/remote`: addresses, this request's view of the network, advice and proxy snippets.
-async fn remote_info(State(st): State<ApiState>, _a: AdminAuthed, ci: ClientInfo, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
-    let listen = st.admin.hooks.listen().unwrap_or_else(|| "0.0.0.0:8790".into());
-    let port = listen.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(8790);
+async fn remote_info(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    ci: ClientInfo,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let listen = st
+        .admin
+        .hooks
+        .listen()
+        .unwrap_or_else(|| "0.0.0.0:8790".into());
+    let port = listen
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(8790);
     let mut lan = Vec::new();
     if let Some(ip) = remote::primary_lan_ip() {
         lan.push(match ip {
@@ -509,10 +722,13 @@ async fn remote_info(State(st): State<ApiState>, _a: AdminAuthed, ci: ClientInfo
     let public = st.public_url().await;
     let cap = st.remote_max_bitrate_kbps().await;
     let from_proxy = headers.contains_key("x-forwarded-for") || headers.contains_key("x-real-ip");
-    let peer_trusted = ci.peer.is_none_or(|p| st.remote.trusted_proxies.iter().any(|c| c.contains(&p)));
+    let peer_trusted = ci
+        .peer
+        .is_none_or(|p| st.remote.trusted_proxies.iter().any(|c| c.contains(&p)));
 
     let mut warnings = Vec::new();
-    let mut warn = |level: &str, text: String| warnings.push(json!({ "level": level, "text": text }));
+    let mut warn =
+        |level: &str, text: String| warnings.push(json!({ "level": level, "text": text }));
     match &public {
         None => warn("info", "No public URL is set. Set public_url (below or in tachyon.toml) once the server is reachable from outside, so invite links and the app use it.".into()),
         Some(u) if u.starts_with("http://") && !public_host(u).is_some_and(|h| h.starts_with("localhost") || h.starts_with("127.")) => {
@@ -530,7 +746,10 @@ async fn remote_info(State(st): State<ApiState>, _a: AdminAuthed, ci: ClientInfo
         warn("info", "Remote clients are not limited. Set remote_max_bitrate_kbps to cap what people outside your network can pull.".into());
     }
     let upstream = format!("127.0.0.1:{port}");
-    let host = public.as_deref().and_then(public_host).unwrap_or_else(|| "tachyon.example.com".into());
+    let host = public
+        .as_deref()
+        .and_then(public_host)
+        .unwrap_or_else(|| "tachyon.example.com".into());
     Ok(Json(json!({
         "listen": listen,
         "lanUrls": lan,
@@ -553,16 +772,31 @@ struct NonceIn {
 }
 
 /// `POST /admin/remote/nonce`: a nonce for the browser to send to `<publicUrl>/api/v1/health?nonce=...`.
-async fn remote_nonce(State(st): State<ApiState>, _a: AdminAuthed, body: Option<Json<NonceIn>>) -> Result<Json<Value>, ApiError> {
-    let url = match body.and_then(|b| b.0.public_url).map(|u| u.trim().trim_end_matches('/').to_owned()).filter(|u| !u.is_empty()) {
+async fn remote_nonce(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    body: Option<Json<NonceIn>>,
+) -> Result<Json<Value>, ApiError> {
+    let url = match body
+        .and_then(|b| b.0.public_url)
+        .map(|u| u.trim().trim_end_matches('/').to_owned())
+        .filter(|u| !u.is_empty())
+    {
         Some(u) => u,
-        None => st.public_url().await.ok_or_else(|| ApiError::bad_request("set a public URL first"))?,
+        None => st
+            .public_url()
+            .await
+            .ok_or_else(|| ApiError::bad_request("set a public URL first"))?,
     };
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(ApiError::bad_request("the public URL must start with http:// or https://"));
+        return Err(ApiError::bad_request(
+            "the public URL must start with http:// or https://",
+        ));
     }
     let nonce = st.nonces.issue(Instant::now());
-    Ok(Json(json!({ "nonce": nonce, "url": format!("{url}/api/v1/health?nonce={nonce}"), "expiresInSecs": 600 })))
+    Ok(Json(
+        json!({ "nonce": nonce, "url": format!("{url}/api/v1/health?nonce={nonce}"), "expiresInSecs": 600 }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -577,7 +811,11 @@ struct CheckIn {
 
 /// `POST /admin/remote/check`: the browser reports how its fetch went; the server adds whether
 /// the request really arrived here.
-async fn remote_check(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<CheckIn>) -> Result<Json<Value>, ApiError> {
+async fn remote_check(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<CheckIn>,
+) -> Result<Json<Value>, ApiError> {
     let arrival = st.nonces.arrival(&b.nonce, Instant::now());
     let (reachable, message) = match (&arrival, b.ok) {
         (Some(_), true) => (true, "Reachable: the public URL answered, and the request arrived at this server."),
@@ -602,12 +840,25 @@ struct HealthQuery {
 }
 
 /// `GET /health`, public: the reachability test's target. Echoes a nonce this server issued.
-async fn health(State(st): State<ApiState>, ci: ClientInfo, headers: HeaderMap, Query(q): Query<HealthQuery>) -> Response {
+async fn health(
+    State(st): State<ApiState>,
+    ci: ClientInfo,
+    headers: HeaderMap,
+    Query(q): Query<HealthQuery>,
+) -> Response {
     let host = host_of(&headers);
     let from = ci.ip.clone().unwrap_or_default();
-    let nonce = q.nonce.filter(|n| n.len() <= 64 && st.nonces.seen(n, &host, &from, Instant::now()));
+    let nonce = q
+        .nonce
+        .filter(|n| n.len() <= 64 && st.nonces.seen(n, &host, &from, Instant::now()));
     (
-        [(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*")), (header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        [
+            (
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
         Json(json!({ "ok": true, "nonce": nonce })),
     )
         .into_response()
@@ -626,7 +877,9 @@ async fn update_info(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value>
         }));
     }
     let (latest, checked_at, error) = st.updates.status().await;
-    let available = latest.as_ref().is_some_and(|l| update::is_newer(&l.version, current));
+    let available = latest
+        .as_ref()
+        .is_some_and(|l| update::is_newer(&l.version, current));
     Json(json!({
         "enabled": true,
         "current": current,
@@ -656,23 +909,82 @@ mod tests {
 
     #[test]
     fn sources_are_checked() {
-        let local = |root: &str| SourceIn { name: "nas".into(), kind: "local".into(), root: root.into(), ..Default::default() };
+        let local = |root: &str| SourceIn {
+            name: "nas".into(),
+            kind: "local".into(),
+            root: root.into(),
+            ..Default::default()
+        };
         assert!(check_source(&local("/mnt/media"), true).is_ok());
-        assert!(check_source(&local("mnt/media"), true).is_err(), "relative roots are refused");
-        let http = |url: &str| SourceIn { name: "dav".into(), kind: "http".into(), base_url: url.into(), user: "u".into(), password: "p".into(), ..Default::default() };
+        assert!(
+            check_source(&local("mnt/media"), true).is_err(),
+            "relative roots are refused"
+        );
+        let http = |url: &str| SourceIn {
+            name: "dav".into(),
+            kind: "http".into(),
+            base_url: url.into(),
+            user: "u".into(),
+            password: "p".into(),
+            ..Default::default()
+        };
         let v = check_source(&http("https://dav.example.com/dav"), true).unwrap();
-        assert_eq!((v["base_url"].as_str(), v["user"].as_str(), v["kind"].as_str()), (Some("https://dav.example.com/dav"), Some("u"), Some("http")));
+        assert_eq!(
+            (
+                v["base_url"].as_str(),
+                v["user"].as_str(),
+                v["kind"].as_str()
+            ),
+            (Some("https://dav.example.com/dav"), Some("u"), Some("http"))
+        );
         assert!(check_source(&http("ftp://x"), true).is_err());
-        assert!(check_source(&SourceIn { kind: "smb".into(), ..Default::default() }, false).is_err());
-        assert!(check_source(&SourceIn { name: "Bad Name".into(), ..local("/x") }, true).is_err());
-        assert!(check_source(&SourceIn { max_connections: Some(0), ..local("/x") }, true).is_err());
-        assert!(check_source(&SourceIn { name: String::new(), ..local("/x") }, false).is_ok(), "a test needs no name");
+        assert!(check_source(
+            &SourceIn {
+                kind: "smb".into(),
+                ..Default::default()
+            },
+            false
+        )
+        .is_err());
+        assert!(check_source(
+            &SourceIn {
+                name: "Bad Name".into(),
+                ..local("/x")
+            },
+            true
+        )
+        .is_err());
+        assert!(check_source(
+            &SourceIn {
+                max_connections: Some(0),
+                ..local("/x")
+            },
+            true
+        )
+        .is_err());
+        assert!(
+            check_source(
+                &SourceIn {
+                    name: String::new(),
+                    ..local("/x")
+                },
+                false
+            )
+            .is_ok(),
+            "a test needs no name"
+        );
     }
 
     #[test]
     fn hosts() {
-        assert_eq!(public_host("https://tachyon.example.com/x"), Some("tachyon.example.com".into()));
-        assert_eq!(public_host("http://1.2.3.4:8790"), Some("1.2.3.4:8790".into()));
+        assert_eq!(
+            public_host("https://tachyon.example.com/x"),
+            Some("tachyon.example.com".into())
+        );
+        assert_eq!(
+            public_host("http://1.2.3.4:8790"),
+            Some("1.2.3.4:8790".into())
+        );
         assert_eq!(public_host("nonsense"), None);
     }
 }

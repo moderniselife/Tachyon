@@ -36,23 +36,48 @@ const SYSTEM: &str = "You are the art director for a film poster. You are shown 
 
 /// The layouts the poster crate can draw, as the model is told about them.
 pub const STYLES: [(&str, &str); 5] = [
-    ("one-sheet", "one frame full bleed, big condensed title at the bottom (action, thriller, most films)"),
-    ("prestige", "a frame in the top two thirds over a dark ground, serif title (drama, period, awards)"),
-    ("ensemble", "three frames stacked in bands, title below (ensemble casts, comedies, shows)"),
-    ("duotone", "one frame in two tones, heavy title at the top (horror, music, bold or graphic)"),
-    ("framed", "a frame set on paper with a wide border, spaced serif title (indie, documentary, quiet)"),
+    (
+        "one-sheet",
+        "one frame full bleed, big condensed title at the bottom (action, thriller, most films)",
+    ),
+    (
+        "prestige",
+        "a frame in the top two thirds over a dark ground, serif title (drama, period, awards)",
+    ),
+    (
+        "ensemble",
+        "three frames stacked in bands, title below (ensemble casts, comedies, shows)",
+    ),
+    (
+        "duotone",
+        "one frame in two tones, heavy title at the top (horror, music, bold or graphic)",
+    ),
+    (
+        "framed",
+        "a frame set on paper with a wide border, spaced serif title (indie, documentary, quiet)",
+    ),
 ];
 
 fn prompt(b: &PosterBrief<'_>, frames: usize) -> String {
-    let mut p = format!("{} \"{}\"", if b.show { "TV show" } else { "Film" }, b.title);
+    let mut p = format!(
+        "{} \"{}\"",
+        if b.show { "TV show" } else { "Film" },
+        b.title
+    );
     if let Some(y) = b.year {
         p.push_str(&format!(" ({y})"));
     }
     p.push_str(".\n");
     if let Some(o) = b.overview.filter(|o| !o.trim().is_empty()) {
-        p.push_str(&format!("About it: {}\n", o.chars().take(600).collect::<String>()));
+        p.push_str(&format!(
+            "About it: {}\n",
+            o.chars().take(600).collect::<String>()
+        ));
     }
-    p.push_str(&format!("The sheet has frames 0 to {}.\nLayouts:\n", frames.saturating_sub(1)));
+    p.push_str(&format!(
+        "The sheet has frames 0 to {}.\nLayouts:\n",
+        frames.saturating_sub(1)
+    ));
     for (n, d) in STYLES {
         p.push_str(&format!("- {n}: {d}\n"));
     }
@@ -67,7 +92,16 @@ fn prompt(b: &PosterBrief<'_>, frames: usize) -> String {
 }
 
 fn frame_list(v: Option<&Value>, frames: usize) -> Vec<usize> {
-    let mut out: Vec<usize> = v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).filter(|&n| n < frames).collect()).unwrap_or_default();
+    let mut out: Vec<usize> = v
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_u64)
+                .map(|n| n as usize)
+                .filter(|&n| n < frames)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut seen = std::collections::HashSet::new();
     out.retain(|n| seen.insert(*n));
     out
@@ -83,22 +117,49 @@ fn colour(v: Option<&Value>) -> Option<[u8; 3]> {
 }
 
 /// Check and tidy the model's answer.
-pub fn parse(v: &Value, frames: usize, has_tagline: bool) -> std::result::Result<PosterDirection, String> {
+pub fn parse(
+    v: &Value,
+    frames: usize,
+    has_tagline: bool,
+) -> std::result::Result<PosterDirection, String> {
     let order = frame_list(v.get("best"), frames);
     if order.is_empty() {
-        return Err(format!("\"best\" must list at least one frame number from 0 to {}", frames.saturating_sub(1)));
+        return Err(format!(
+            "\"best\" must list at least one frame number from 0 to {}",
+            frames.saturating_sub(1)
+        ));
     }
-    let reject: Vec<usize> = frame_list(v.get("reject"), frames).into_iter().filter(|n| !order.contains(n)).collect();
-    let style = v.get("style").and_then(Value::as_str).map(|s| s.trim().to_lowercase()).filter(|s| STYLES.iter().any(|(n, _)| n == s));
+    let reject: Vec<usize> = frame_list(v.get("reject"), frames)
+        .into_iter()
+        .filter(|n| !order.contains(n))
+        .collect();
+    let style = v
+        .get("style")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| STYLES.iter().any(|(n, _)| n == s));
     let tagline = if has_tagline {
         None
     } else {
         v.get("tagline")
             .and_then(Value::as_str)
-            .map(|t| t.trim().trim_matches(|c| c == '"' || c == '\u{201C}' || c == '\u{201D}').trim().to_owned())
-            .filter(|t| !t.is_empty() && t.split_whitespace().count() <= 10 && t.chars().count() <= 70)
+            .map(|t| {
+                t.trim()
+                    .trim_matches(|c| c == '"' || c == '\u{201C}' || c == '\u{201D}')
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|t| {
+                !t.is_empty() && t.split_whitespace().count() <= 10 && t.chars().count() <= 70
+            })
     };
-    Ok(PosterDirection { order, reject, style, tagline, title_colour: colour(v.get("titleColour")) })
+    Ok(PosterDirection {
+        order,
+        reject,
+        style,
+        tagline,
+        title_colour: colour(v.get("titleColour")),
+    })
 }
 
 impl AiService {
@@ -108,10 +169,18 @@ impl AiService {
     }
 
     /// Ask the model to art-direct a poster from `sheet` (a JPEG contact sheet of `frames` frames).
-    pub async fn direct_poster(&self, sheet: Vec<u8>, frames: usize, brief: &PosterBrief<'_>) -> Result<PosterDirection> {
+    pub async fn direct_poster(
+        &self,
+        sheet: Vec<u8>,
+        frames: usize,
+        brief: &PosterBrief<'_>,
+    ) -> Result<PosterDirection> {
         let user = prompt(brief, frames);
         let has = brief.tagline.is_some();
-        self.complete_json_seeing(Feature::Posters, SYSTEM, &user, &[sheet], 300, 2, |v| parse(v, frames, has)).await
+        self.complete_json_seeing(Feature::Posters, SYSTEM, &user, &[sheet], 300, 2, |v| {
+            parse(v, frames, has)
+        })
+        .await
     }
 }
 
@@ -139,14 +208,29 @@ mod tests {
         assert!(parse(&json!({"best": []}), 12, false).is_err());
         assert!(parse(&json!({"best": [12]}), 12, false).is_err());
         // a title with its own tagline keeps it
-        assert_eq!(parse(&json!({"best": [1], "tagline": "New words"}), 12, true).unwrap().tagline, None);
+        assert_eq!(
+            parse(&json!({"best": [1], "tagline": "New words"}), 12, true)
+                .unwrap()
+                .tagline,
+            None
+        );
     }
 
     #[test]
     fn the_prompt_names_every_layout_and_says_when_a_tagline_exists() {
-        let b = PosterBrief { title: "Sintel", year: Some(2010), show: false, overview: Some("A girl and a dragon."), tagline: Some("x") };
+        let b = PosterBrief {
+            title: "Sintel",
+            year: Some(2010),
+            show: false,
+            overview: Some("A girl and a dragon."),
+            tagline: Some("x"),
+        };
         let p = prompt(&b, 12);
         assert!(STYLES.iter().all(|(n, _)| p.contains(n)));
-        assert!(p.contains("frames 0 to 11") && p.contains("it has one already") && p.contains("(2010)"));
+        assert!(
+            p.contains("frames 0 to 11")
+                && p.contains("it has one already")
+                && p.contains("(2010)")
+        );
     }
 }

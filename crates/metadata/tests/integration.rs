@@ -52,16 +52,32 @@ impl TestDb {
             }
         };
         let opts = PgConnectOptions::from_str(&url).expect("bad TACHYON_TEST_DATABASE_URL");
-        let admin = match PgPoolOptions::new().max_connections(2).acquire_timeout(std::time::Duration::from_secs(5)).connect_with(opts.clone()).await {
+        let admin = match PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect_with(opts.clone())
+            .await
+        {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: cannot reach test database: {e}");
                 return None;
             }
         };
-        let name = format!("tachyon_meta_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let name = format!(
+            "tachyon_meta_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
         Some(Self { cat, admin, name })
@@ -69,7 +85,12 @@ impl TestDb {
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
     fn pool(&self) -> &sqlx::PgPool {
@@ -89,10 +110,16 @@ macro_rules! db {
 fn png(seed: u32) -> Vec<u8> {
     let mut img = image::RgbImage::new(600, 900);
     for (x, y, p) in img.enumerate_pixels_mut() {
-        *p = image::Rgb([(seed.wrapping_mul(37) % 200) as u8 + 30, (x * 255 / 600) as u8, (y * 255 / 900) as u8]);
+        *p = image::Rgb([
+            (seed.wrapping_mul(37) % 200) as u8 + 30,
+            (x * 255 / 600) as u8,
+            (y * 255 / 900) as u8,
+        ]);
     }
     let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
     out
 }
 
@@ -112,7 +139,10 @@ struct PlexMock {
 }
 
 fn items_of(fixture: &str) -> Vec<Value> {
-    serde_json::from_str::<Value>(fixture).unwrap()["MediaContainer"]["Metadata"].as_array().unwrap().clone()
+    serde_json::from_str::<Value>(fixture).unwrap()["MediaContainer"]["Metadata"]
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 async fn plex_sections(headers: HeaderMap) -> Response {
@@ -122,7 +152,11 @@ async fn plex_sections(headers: HeaderMap) -> Response {
     ([("content-type", "application/json")], PLEX_SECTIONS).into_response()
 }
 
-async fn plex_all(State(m): State<PlexMock>, Path(key): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn plex_all(
+    State(m): State<PlexMock>,
+    Path(key): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     m.page_requests.fetch_add(1, Ordering::SeqCst);
     assert_eq!(q.get("includeGuids").map(String::as_str), Some("1"));
     let kind: u8 = q.get("type").and_then(|t| t.parse().ok()).unwrap_or(0);
@@ -133,13 +167,23 @@ async fn plex_all(State(m): State<PlexMock>, Path(key): Path<String>, Query(q): 
         ("2", 4) => items_of(PLEX_EPISODES),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    let start: usize = q.get("X-Plex-Container-Start").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let size: usize = q.get("X-Plex-Container-Size").and_then(|v| v.parse().ok()).unwrap_or(50);
+    let start: usize = q
+        .get("X-Plex-Container-Start")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let size: usize = q
+        .get("X-Plex-Container-Size")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50);
     let page: Vec<Value> = all.iter().skip(start).take(size).cloned().collect();
     Json(json!({"MediaContainer": {"size": page.len(), "totalSize": all.len(), "offset": start, "Metadata": page}})).into_response()
 }
 
-async fn plex_image(State(m): State<PlexMock>, Path((id, _kind, _v)): Path<(u32, String, String)>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn plex_image(
+    State(m): State<PlexMock>,
+    Path((id, _kind, _v)): Path<(u32, String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if q.get("X-Plex-Token").map(String::as_str) != Some("tok") {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -182,7 +226,10 @@ fn tmdb_authorised(q: &HashMap<String, String>) -> bool {
     q.get("api_key").map(String::as_str) == Some("key")
 }
 
-async fn tmdb_search(Path(kind): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn tmdb_search(
+    Path(kind): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if !tmdb_authorised(&q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -199,16 +246,33 @@ async fn tmdb_search(Path(kind): Path<String>, Query(q): Query<HashMap<String, S
 /// Hits for the title-variant tests, keyed like TMDB would see the request. Ids are the ones the
 /// detail mock knows (603 movie, 37854 show) so a match can be applied.
 fn extra_hits(kind: &str, query: &str, q: &HashMap<String, String>) -> Vec<Value> {
-    let year = q.get("year").or(q.get("first_air_date_year")).map(String::as_str);
+    let year = q
+        .get("year")
+        .or(q.get("first_air_date_year"))
+        .map(String::as_str);
     let lang = q.get("language").map(String::as_str);
-    let movie = |title: &str, date: &str| vec![json!({"id": 603, "title": title, "original_title": title, "release_date": date, "popularity": 10.0})];
-    let show = |name: &str, date: &str| vec![json!({"id": 37854, "name": name, "original_name": name, "first_air_date": date, "popularity": 10.0})];
+    let movie = |title: &str, date: &str| {
+        vec![
+            json!({"id": 603, "title": title, "original_title": title, "release_date": date, "popularity": 10.0}),
+        ]
+    };
+    let show = |name: &str, date: &str| {
+        vec![
+            json!({"id": 37854, "name": name, "original_name": name, "first_air_date": date, "popularity": 10.0}),
+        ]
+    };
     match (kind, query, year, lang) {
-        ("movie", "pirates of the caribbean at worlds end", Some("2007"), None) => movie("Pirates of the Caribbean: At World's End", "2007-05-19"),
+        ("movie", "pirates of the caribbean at worlds end", Some("2007"), None) => {
+            movie("Pirates of the Caribbean: At World's End", "2007-05-19")
+        }
         ("movie", "police story", Some("1985"), None) => movie("Police Story", "1985-12-14"),
         ("movie", "bone lake", Some("2024"), None) => movie("Bone Lake", "2024-04-01"),
-        ("movie", "premier contact", Some("2016"), Some("fr")) => movie("Premier Contact", "2016-11-10"),
-        ("movie", "рассвет мертвецов", Some("1978"), Some("ru")) => movie("Рассвет мертвецов", "1978-09-02"),
+        ("movie", "premier contact", Some("2016"), Some("fr")) => {
+            movie("Premier Contact", "2016-11-10")
+        }
+        ("movie", "рассвет мертвецов", Some("1978"), Some("ru")) => {
+            movie("Рассвет мертвецов", "1978-09-02")
+        }
         ("movie", "nightbreed", None, None) => movie("Nightbreed", "1990-02-16"),
         // Same title, wrong decade: must not be taken.
         ("movie", "baz qux", Some("2001"), None) => movie("Baz Qux", "1960-01-01"),
@@ -219,14 +283,23 @@ fn extra_hits(kind: &str, query: &str, q: &HashMap<String, String>) -> Vec<Value
     }
 }
 
-async fn tmdb_movie(State(m): State<TmdbMock>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn tmdb_movie(
+    State(m): State<TmdbMock>,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if !tmdb_authorised(&q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     assert!(q.get("append_to_response").unwrap().contains("credits"));
     if id == 603 && m.movie_603_calls.fetch_add(1, Ordering::SeqCst) == 0 {
         // Rate limited once: the client must wait and retry.
-        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")], "slow down").into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", "0")],
+            "slow down",
+        )
+            .into_response();
     }
     if id != 603 {
         return StatusCode::NOT_FOUND.into_response();
@@ -245,12 +318,19 @@ async fn tmdb_tv(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) 
     }
 }
 
-async fn tmdb_season(Path((id, n)): Path<(i64, i32)>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn tmdb_season(
+    Path((id, n)): Path<(i64, i32)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if !tmdb_authorised(&q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match (id, n) {
-        (37854, 1) => ([("content-type", "application/json")], TMDB_SEASON.to_owned()).into_response(),
+        (37854, 1) => (
+            [("content-type", "application/json")],
+            TMDB_SEASON.to_owned(),
+        )
+            .into_response(),
         (777, 1 | 2) => Json(absolute_season(n)).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -260,14 +340,20 @@ async fn tmdb_person(Path(id): Path<i64>, Query(q): Query<HashMap<String, String
     if !tmdb_authorised(&q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    assert!(q.get("append_to_response").unwrap().contains("combined_credits"));
+    assert!(q
+        .get("append_to_response")
+        .unwrap()
+        .contains("combined_credits"));
     match id {
         6384 => ([("content-type", "application/json")], TMDB_PERSON).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-async fn tmdb_collection(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn tmdb_collection(
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if !tmdb_authorised(&q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -294,13 +380,15 @@ async fn tmdb_server() -> (String, TmdbMock) {
         .route("/3/person/:id", get(tmdb_person))
         .route("/3/collection/:id", get(tmdb_collection))
         .route("/t/p/:size/:file", get(tmdb_image))
-        .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
-            let counter = counter.clone();
-            async move {
-                counter.fetch_add(1, Ordering::SeqCst);
-                next.run(req).await
-            }
-        }))
+        .layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    next.run(req).await
+                }
+            },
+        ))
         .with_state(mock.clone());
     (serve(app).await, mock)
 }
@@ -316,33 +404,65 @@ struct Seeded {
 }
 
 async fn seed(c: &Catalog) -> Seeded {
-    let src = c.upsert_source("webdav971188", SourceKind::Http, &json!({})).await.unwrap();
+    let src = c
+        .upsert_source("webdav971188", SourceKind::Http, &json!({}))
+        .await
+        .unwrap();
     let file = |p: &str| (src, p.to_owned());
-    let mk = |name: &str, year: i32| NewTitle { name: name.into(), year: Some(year), ..Default::default() };
+    let mk = |name: &str, year: i32| NewTitle {
+        name: name.into(),
+        year: Some(year),
+        ..Default::default()
+    };
     let matrix = c.upsert_movie(&mk("The Matrix", 1999)).await.unwrap();
     let heat = c.upsert_movie(&mk("Heat", 1995)).await.unwrap();
     let home_video = c.upsert_movie(&mk("Home Video", 2010)).await.unwrap();
     // Someone else already owns Heat's tmdb id.
-    c.upsert_movie(&NewTitle { name: "Heat (1995) duplicate".into(), year: Some(1995), tmdb_id: Some(949), ..Default::default() }).await.unwrap();
+    c.upsert_movie(&NewTitle {
+        name: "Heat (1995) duplicate".into(),
+        year: Some(1995),
+        tmdb_id: Some(949),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     for (title, path) in [
-        (matrix, "Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv"),
+        (
+            matrix,
+            "Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv",
+        ),
         (heat, "Movies/Heat (1995)/Heat.1995.mkv"),
     ] {
         let (s, p) = file(path);
-        let f = c.upsert_file(s, &p, 1000, None, None, &json!({})).await.unwrap();
+        let f = c
+            .upsert_file(s, &p, 1000, None, None, &json!({}))
+            .await
+            .unwrap();
         c.attach_file_to_title(f, title).await.unwrap();
     }
     let show = c.upsert_show(&mk("One Piece", 1999)).await.unwrap();
     let season = c.upsert_season(show, 1, &NewTitle::new("")).await.unwrap();
     let mut episodes = Vec::new();
     for n in 1..=3 {
-        let e = c.upsert_episode(season, n, &NewTitle::new("")).await.unwrap();
+        let e = c
+            .upsert_episode(season, n, &NewTitle::new(""))
+            .await
+            .unwrap();
         let (s, p) = file(&format!("Shows/One Piece/Season 01/One.Piece.S01E0{n}.mkv"));
-        let f = c.upsert_file(s, &p, 1000, None, None, &json!({})).await.unwrap();
+        let f = c
+            .upsert_file(s, &p, 1000, None, None, &json!({}))
+            .await
+            .unwrap();
         c.attach_file_to_title(f, e).await.unwrap();
         episodes.push(e);
     }
-    Seeded { matrix, heat, home_video, show, episodes }
+    Seeded {
+        matrix,
+        heat,
+        home_video,
+        show,
+        episodes,
+    }
 }
 
 async fn profile(c: &Catalog) -> ProfileId {
@@ -360,11 +480,18 @@ fn rules() -> Vec<PathRule> {
 }
 
 async fn meta(pool: &sqlx::PgPool, id: TitleId) -> Value {
-    sqlx::query_scalar("SELECT metadata FROM titles WHERE id = $1").bind(id.0).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT metadata FROM titles WHERE id = $1")
+        .bind(id.0)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn art_count(pool: &sqlx::PgPool) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM titles WHERE metadata ? 'poster'").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT count(*) FROM titles WHERE metadata ? 'poster'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 // ---- tests ------------------------------------------------------------------------------
@@ -380,7 +507,11 @@ async fn plex_pages_are_sliced_by_start_and_size() {
     assert_eq!((p1.items.len(), p2.items.len(), p1.total), (2, 1, 3));
     assert_eq!(p2.items[0].title, "Home Video");
     assert_eq!(mock.page_requests.load(Ordering::SeqCst), 2);
-    assert!(PlexClient::new(&url, "wrong").unwrap().sections().await.is_err());
+    assert!(PlexClient::new(&url, "wrong")
+        .unwrap()
+        .sections()
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -393,27 +524,52 @@ async fn plex_import_end_to_end_and_idempotent() {
     let art = ArtStore::new(art_dir.path()).unwrap();
     let (url, mock) = plex_server().await;
     let import = |dry_run| {
-        PlexImporter::new(c.pool().clone(), PlexClient::new(&url, "tok").unwrap(), art.clone(), rules(), ImportOptions { profile: Some("Joe".into()), dry_run })
+        PlexImporter::new(
+            c.pool().clone(),
+            PlexClient::new(&url, "tok").unwrap(),
+            art.clone(),
+            rules(),
+            ImportOptions {
+                profile: Some("Joe".into()),
+                dry_run,
+            },
+        )
     };
 
     // A dry run changes nothing and downloads nothing.
     let dry = import(true).run().await.unwrap();
-    assert_eq!(dry.matched_by_path, 2 + 3 + 1 + 1, "2 movies by path, 3 episodes, show via episodes, season via episodes: {dry:?}");
+    assert_eq!(
+        dry.matched_by_path,
+        2 + 3 + 1 + 1,
+        "2 movies by path, 3 episodes, show via episodes, season via episodes: {dry:?}"
+    );
     assert_eq!(mock.image_hits.load(Ordering::SeqCst), 0);
     assert_eq!(art_count(db.pool()).await, 0);
     assert!(meta(db.pool(), s.matrix).await.get("plexKey").is_none());
 
     let run1 = import(false).run().await.unwrap();
-    assert_eq!(run1.matched_by_name, 1, "Home Video by name + year: {run1:?}");
+    assert_eq!(
+        run1.matched_by_name, 1,
+        "Home Video by name + year: {run1:?}"
+    );
     assert_eq!(run1.unmatched, 1, "Ghost Show is not in the catalog");
-    assert_eq!(run1.tmdb_conflicts, 1, "Heat's tmdb id belongs to another title");
+    assert_eq!(
+        run1.tmdb_conflicts, 1,
+        "Heat's tmdb id belongs to another title"
+    );
     assert!(run1.art_stored >= 6 && run1.art_failed == 0, "{run1:?}");
     assert!(run1.watch_states >= 4);
 
     // Movies.
     let m = c.title(s.matrix).await.unwrap().unwrap();
-    assert_eq!(m.overview.as_deref(), Some("A hacker learns the nature of his reality."));
-    assert_eq!((m.tmdb_id, m.tvdb_id, m.imdb_id.as_deref()), (Some(603), Some(169), Some("tt0133093")));
+    assert_eq!(
+        m.overview.as_deref(),
+        Some("A hacker learns the nature of his reality.")
+    );
+    assert_eq!(
+        (m.tmdb_id, m.tvdb_id, m.imdb_id.as_deref()),
+        (Some(603), Some(169), Some("tt0133093"))
+    );
     assert_eq!(m.air_date.unwrap().to_string(), "1999-03-31");
     assert_eq!(m.metadata["genres"], json!(["Action", "Science Fiction"]));
     assert_eq!(m.metadata["contentRating"], "R");
@@ -424,12 +580,23 @@ async fn plex_import_end_to_end_and_idempotent() {
         let key = u.strip_prefix("/api/v1/art/").expect("art url");
         assert!(art.has(key), "{k} stored in the art store");
     }
-    let (bg, ink) = (m.metadata["bg"].as_str().unwrap(), m.metadata["ink"].as_str().unwrap());
-    assert!(palette::contrast(palette::parse_hex(bg).unwrap(), palette::parse_hex(ink).unwrap()) >= 4.5);
+    let (bg, ink) = (
+        m.metadata["bg"].as_str().unwrap(),
+        m.metadata["ink"].as_str().unwrap(),
+    );
+    assert!(
+        palette::contrast(
+            palette::parse_hex(bg).unwrap(),
+            palette::parse_hex(ink).unwrap()
+        ) >= 4.5
+    );
     let heat = c.title(s.heat).await.unwrap().unwrap();
     assert_eq!(heat.tmdb_id, None, "conflicting tmdb id left off");
     assert_eq!(heat.imdb_id.as_deref(), Some("tt0113277"));
-    assert_eq!(c.title(s.home_video).await.unwrap().unwrap().metadata["plexKey"], "1003");
+    assert_eq!(
+        c.title(s.home_video).await.unwrap().unwrap().metadata["plexKey"],
+        "1003"
+    );
 
     // Show, season and episodes.
     let show = c.title(s.show).await.unwrap().unwrap();
@@ -452,21 +619,59 @@ async fn plex_import_end_to_end_and_idempotent() {
     let w = c.watch_state(joe, s.heat).await.unwrap().unwrap();
     assert!(!w.played);
     assert_eq!(w.position_ms, 3_600_000);
-    assert!(c.watch_state(joe, s.episodes[0]).await.unwrap().unwrap().played);
-    assert_eq!(c.watch_state(joe, s.episodes[1]).await.unwrap().unwrap().position_ms, 600_000);
-    assert!(c.watch_state(joe, s.episodes[2]).await.unwrap().is_none(), "never watched");
+    assert!(
+        c.watch_state(joe, s.episodes[0])
+            .await
+            .unwrap()
+            .unwrap()
+            .played
+    );
+    assert_eq!(
+        c.watch_state(joe, s.episodes[1])
+            .await
+            .unwrap()
+            .unwrap()
+            .position_ms,
+        600_000
+    );
+    assert!(
+        c.watch_state(joe, s.episodes[2]).await.unwrap().is_none(),
+        "never watched"
+    );
 
     // Run again: nothing is rewritten, nothing re-downloaded, and Tachyon's newer progress survives.
-    c.set_watch_state(joe, s.heat, 4_000_000, false).await.unwrap();
+    c.set_watch_state(joe, s.heat, 4_000_000, false)
+        .await
+        .unwrap();
     let hits = mock.image_hits.load(Ordering::SeqCst);
     let run2 = import(false).run().await.unwrap();
     assert_eq!(run2.updated, 0, "{run2:?}");
     assert_eq!(run2.watch_states, 0);
-    assert_eq!(mock.image_hits.load(Ordering::SeqCst), hits, "images are fetched once");
-    assert_eq!(c.watch_state(joe, s.heat).await.unwrap().unwrap().position_ms, 4_000_000);
+    assert_eq!(
+        mock.image_hits.load(Ordering::SeqCst),
+        hits,
+        "images are fetched once"
+    );
+    assert_eq!(
+        c.watch_state(joe, s.heat)
+            .await
+            .unwrap()
+            .unwrap()
+            .position_ms,
+        4_000_000
+    );
 
     // A missing profile is an error, not a silent skip.
-    let bad = PlexImporter::new(c.pool().clone(), PlexClient::new(&url, "tok").unwrap(), art, rules(), ImportOptions { profile: Some("Nobody".into()), dry_run: false });
+    let bad = PlexImporter::new(
+        c.pool().clone(),
+        PlexClient::new(&url, "tok").unwrap(),
+        art,
+        rules(),
+        ImportOptions {
+            profile: Some("Nobody".into()),
+            dry_run: false,
+        },
+    );
     assert!(bad.run().await.is_err());
     db.finish().await;
 }
@@ -479,39 +684,86 @@ async fn tmdb_enriches_movies_and_shows_including_absolute_numbering() {
     let art_dir = tempfile::tempdir().unwrap();
     let art = ArtStore::new(art_dir.path()).unwrap();
     let (base, mock) = tmdb_server().await;
-    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+    let tmdb = TmdbClient::new(
+        "key",
+        Some(&format!("{base}/3")),
+        Some(&format!("{base}/t/p")),
+    )
+    .unwrap();
     let e = Enricher::new(c.pool().clone(), tmdb, art.clone());
 
     // An absolutely numbered show: season 1 holds episodes 1..=5 but TMDB's season 1 has three.
-    let abs = c.upsert_show(&NewTitle { name: "Absolute Show".into(), year: Some(2005), ..Default::default() }).await.unwrap();
+    let abs = c
+        .upsert_show(&NewTitle {
+            name: "Absolute Show".into(),
+            year: Some(2005),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let season = c.upsert_season(abs, 1, &NewTitle::new("")).await.unwrap();
     let mut abs_eps = Vec::new();
     for n in 1..=5 {
-        abs_eps.push(c.upsert_episode(season, n, &NewTitle::new("")).await.unwrap());
+        abs_eps.push(
+            c.upsert_episode(season, n, &NewTitle::new(""))
+                .await
+                .unwrap(),
+        );
     }
-    let nothing = c.upsert_movie(&NewTitle { name: "Zzz Obscure Home Movie".into(), year: Some(1987), ..Default::default() }).await.unwrap();
+    let nothing = c
+        .upsert_movie(&NewTitle {
+            name: "Zzz Obscure Home Movie".into(),
+            year: Some(1987),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
 
     assert_eq!(e.counts().await.unwrap().0, 0);
     // Matrix: found by name + year, after one 429 that is retried.
-    assert_eq!(e.enrich_title(s.matrix.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
-    assert_eq!(mock.movie_603_calls.load(Ordering::SeqCst), 2, "retried after 429");
+    assert_eq!(
+        e.enrich_title(s.matrix.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 603 }
+    );
+    assert_eq!(
+        mock.movie_603_calls.load(Ordering::SeqCst),
+        2,
+        "retried after 429"
+    );
     let m = c.title(s.matrix).await.unwrap().unwrap();
-    assert_eq!((m.tmdb_id, m.imdb_id.as_deref()), (Some(603), Some("tt0133093")));
-    assert!(m.overview.as_deref().unwrap().starts_with("Set in the 22nd century"));
+    assert_eq!(
+        (m.tmdb_id, m.imdb_id.as_deref()),
+        (Some(603), Some("tt0133093"))
+    );
+    assert!(m
+        .overview
+        .as_deref()
+        .unwrap()
+        .starts_with("Set in the 22nd century"));
     assert_eq!(m.metadata["genres"], json!(["Action", "Science Fiction"]));
     assert_eq!(m.metadata["status"], "Released");
     assert_eq!(m.metadata["contentRating"], "MA15+", "AU first by default");
     assert_eq!(m.metadata["runtimeMs"], 136 * 60_000);
     assert_eq!(m.metadata["cast"].as_array().unwrap().len(), 2);
-    assert_eq!(m.metadata["cast"][0]["name"], "Keanu Reeves", "ordered by billing");
+    assert_eq!(
+        m.metadata["cast"][0]["name"], "Keanu Reeves",
+        "ordered by billing"
+    );
     for k in ["poster", "backdrop", "logo"] {
-        let key = m.metadata[k].as_str().unwrap().strip_prefix("/api/v1/art/").unwrap();
+        let key = m.metadata[k]
+            .as_str()
+            .unwrap()
+            .strip_prefix("/api/v1/art/")
+            .unwrap();
         assert!(art.has(key), "{k}");
     }
     assert!(m.metadata["bg"].is_string() && m.metadata["enrichedAt"].is_string());
 
     // Show: found by name, season and episode details applied, stills stored.
-    assert_eq!(e.enrich_title(s.show.0).await.unwrap(), Outcome::Matched { tmdb_id: 37854 });
+    assert_eq!(
+        e.enrich_title(s.show.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 37854 }
+    );
     let show = c.title(s.show).await.unwrap().unwrap();
     assert_eq!((show.tmdb_id, show.tvdb_id), (Some(37854), Some(81797)));
     assert_eq!(show.metadata["status"], "Returning Series");
@@ -526,7 +778,10 @@ async fn tmdb_enriches_movies_and_shows_including_absolute_numbering() {
     assert!(eps[2].metadata.get("thumb").is_none(), "no still, no thumb");
 
     // Absolute numbering: episodes 4 and 5 are TMDB season 2 episodes 1 and 2.
-    assert_eq!(e.enrich_title(abs.0).await.unwrap(), Outcome::Matched { tmdb_id: 777 });
+    assert_eq!(
+        e.enrich_title(abs.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 777 }
+    );
     let eps = c.children(season_of(c, abs).await).await.unwrap();
     assert_eq!(eps.len(), 5);
     assert_eq!(eps[0].name, "One - Episode 1");
@@ -545,16 +800,27 @@ async fn tmdb_enriches_movies_and_shows_including_absolute_numbering() {
 
     // Everything is done; counts and the worker agree.
     let (done, total) = e.counts().await.unwrap();
-    assert_eq!((done, total), (4, 7), "heat, its duplicate and home video are still pending");
+    assert_eq!(
+        (done, total),
+        (4, 7),
+        "heat, its duplicate and home video are still pending"
+    );
     let progress = Progress::new();
     let mut failed = Vec::new();
     let n = worker::run_once(&e, 10, &mut failed).await.unwrap();
     assert_eq!(n, 3);
     progress.refresh(c.pool()).await.unwrap();
-    assert_eq!(progress.get(), (7, 7), "the rest were attempted (no match) and are now marked");
+    assert_eq!(
+        progress.get(),
+        (7, 7),
+        "the rest were attempted (no match) and are now marked"
+    );
     assert_eq!(worker::run_once(&e, 10, &mut failed).await.unwrap(), 0);
     // Only movies and shows; seasons and episodes are not enrichable on their own.
-    assert_eq!(e.enrich_title(s.episodes[0].0).await.unwrap(), Outcome::Skipped);
+    assert_eq!(
+        e.enrich_title(s.episodes[0].0).await.unwrap(),
+        Outcome::Skipped
+    );
     assert_eq!(e.root_of(s.episodes[0].0).await.unwrap(), Some(s.show.0));
     assert!(mock.requests.load(Ordering::SeqCst) > 10);
     db.finish().await;
@@ -570,13 +836,43 @@ async fn tmdb_id_owned_by_another_title_merges_into_it() {
     let c = &db.cat;
     let art_dir = tempfile::tempdir().unwrap();
     let (base, _mock) = tmdb_server().await;
-    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
-    let e = Enricher::new(c.pool().clone(), tmdb, ArtStore::new(art_dir.path()).unwrap());
-    let owner = c.upsert_movie(&NewTitle { name: "The Matrix (HD)".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
-    let dup = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
-    assert_eq!(e.enrich_title(dup.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    let tmdb = TmdbClient::new(
+        "key",
+        Some(&format!("{base}/3")),
+        Some(&format!("{base}/t/p")),
+    )
+    .unwrap();
+    let e = Enricher::new(
+        c.pool().clone(),
+        tmdb,
+        ArtStore::new(art_dir.path()).unwrap(),
+    );
+    let owner = c
+        .upsert_movie(&NewTitle {
+            name: "The Matrix (HD)".into(),
+            year: Some(1999),
+            tmdb_id: Some(603),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let dup = c
+        .upsert_movie(&NewTitle {
+            name: "The Matrix".into(),
+            year: Some(1999),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        e.enrich_title(dup.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 603 }
+    );
     // A confident match onto a title that already owns the TMDB id folds the copy into it.
-    assert!(c.title(dup).await.unwrap().is_none(), "the duplicate was merged away");
+    assert!(
+        c.title(dup).await.unwrap().is_none(),
+        "the duplicate was merged away"
+    );
     let o = c.title(owner).await.unwrap().unwrap();
     assert_eq!(o.tmdb_id, Some(603));
     db.finish().await;
@@ -588,11 +884,31 @@ async fn tmdb_wrong_key_is_an_error_not_a_match() {
     let c = &db.cat;
     let art_dir = tempfile::tempdir().unwrap();
     let (base, _mock) = tmdb_server().await;
-    let tmdb = TmdbClient::new("bad", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
-    let e = Enricher::new(c.pool().clone(), tmdb, ArtStore::new(art_dir.path()).unwrap());
-    let m = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
+    let tmdb = TmdbClient::new(
+        "bad",
+        Some(&format!("{base}/3")),
+        Some(&format!("{base}/t/p")),
+    )
+    .unwrap();
+    let e = Enricher::new(
+        c.pool().clone(),
+        tmdb,
+        ArtStore::new(art_dir.path()).unwrap(),
+    );
+    let m = c
+        .upsert_movie(&NewTitle {
+            name: "The Matrix".into(),
+            year: Some(1999),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     assert!(e.enrich_title(m.0).await.is_err());
-    assert_eq!(e.counts().await.unwrap().0, 0, "a failure does not mark the title done");
+    assert_eq!(
+        e.counts().await.unwrap().0,
+        0,
+        "a failure does not mark the title done"
+    );
     db.finish().await;
 }
 
@@ -600,8 +916,17 @@ async fn tmdb_wrong_key_is_an_error_not_a_match() {
 
 async fn tmdb_enricher(c: &Catalog, art: &ArtStore, country: Option<&str>) -> (Enricher, TmdbMock) {
     let (base, mock) = tmdb_server().await;
-    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap().with_language("en-US");
-    (Enricher::new(c.pool().clone(), tmdb, art.clone()).with_country(country.map(str::to_owned)), mock)
+    let tmdb = TmdbClient::new(
+        "key",
+        Some(&format!("{base}/3")),
+        Some(&format!("{base}/t/p")),
+    )
+    .unwrap()
+    .with_language("en-US");
+    (
+        Enricher::new(c.pool().clone(), tmdb, art.clone()).with_country(country.map(str::to_owned)),
+        mock,
+    )
 }
 
 #[tokio::test]
@@ -612,7 +937,10 @@ async fn tmdb_deep_metadata_people_credits_collections_and_refresh() {
     let art_dir = tempfile::tempdir().unwrap();
     let art = ArtStore::new(art_dir.path()).unwrap();
     let (e, _mock) = tmdb_enricher(c, &art, Some("US")).await;
-    assert_eq!(e.enrich_title(s.matrix.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(
+        e.enrich_title(s.matrix.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 603 }
+    );
     let m = meta(db.pool(), s.matrix).await;
 
     // Certifications per country; the configured country wins.
@@ -621,14 +949,20 @@ async fn tmdb_deep_metadata_people_credits_collections_and_refresh() {
     assert_eq!(m["certifications"]["DE"], "16");
     assert_eq!(m["tmdbDepth"], 2);
     // Keywords, YouTube trailers only (trailers before teasers, no Vimeo, no bad key, no featurettes).
-    assert_eq!(m["keywords"], json!(["artificial intelligence (a.i.)", "cyberpunk", "dystopia"]));
+    assert_eq!(
+        m["keywords"],
+        json!(["artificial intelligence (a.i.)", "cyberpunk", "dystopia"])
+    );
     assert_eq!(m["videos"].as_array().unwrap().len(), 2);
     assert_eq!(m["videos"][0]["key"], "vKQi3bBA1y8");
     assert_eq!(m["videos"][1]["type"], "Teaser");
     // Recommendations and similar are kept as TMDB ids.
     assert_eq!(m["recommendations"], json!([604, 605, 9999]));
     assert_eq!(m["similar"], json!([604, 28]));
-    assert_eq!(m["collection"], json!({"id": 2344, "name": "The Matrix Collection"}));
+    assert_eq!(
+        m["collection"],
+        json!({"id": 2344, "name": "The Matrix Collection"})
+    );
 
     // People and credits: cast in billing order, directors and writers (once each per job).
     let cast: Vec<(String, Option<String>)> = sqlx::query_as("SELECT p.name, c.character FROM credits c JOIN people p ON p.id = c.person_id WHERE c.title_id = $1 AND c.role = 'cast' ORDER BY c.position")
@@ -636,36 +970,75 @@ async fn tmdb_deep_metadata_people_credits_collections_and_refresh() {
         .fetch_all(db.pool())
         .await
         .unwrap();
-    assert_eq!(cast[0], ("Keanu Reeves".to_owned(), Some("Thomas A. Anderson / Neo".to_owned())));
+    assert_eq!(
+        cast[0],
+        (
+            "Keanu Reeves".to_owned(),
+            Some("Thomas A. Anderson / Neo".to_owned())
+        )
+    );
     let crew: Vec<(String, String, String)> = sqlx::query_as("SELECT p.name, c.role, c.job FROM credits c JOIN people p ON p.id = c.person_id WHERE c.title_id = $1 AND c.role <> 'cast' ORDER BY p.name, c.role")
         .bind(s.matrix.0)
         .fetch_all(db.pool())
         .await
         .unwrap();
-    assert_eq!(crew.len(), 4, "Bill Pope is camera crew, not a credit we keep: {crew:?}");
-    assert!(crew.contains(&("Lana Wachowski".into(), "director".into(), "Director".into())));
+    assert_eq!(
+        crew.len(),
+        4,
+        "Bill Pope is camera crew, not a credit we keep: {crew:?}"
+    );
+    assert!(crew.contains(&(
+        "Lana Wachowski".into(),
+        "director".into(),
+        "Director".into()
+    )));
     assert!(crew.contains(&("Lilly Wachowski".into(), "writer".into(), "Writer".into())));
-    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM people").fetch_one(db.pool()).await.unwrap();
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM people")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(people, 4);
 
     // The TMDB collection: stored with every film, and a Tachyon collection made for it.
-    let (parts, linked): (Value, Option<i64>) = sqlx::query_as("SELECT parts, collection_id FROM tmdb_collections WHERE tmdb_id = 2344").fetch_one(db.pool()).await.unwrap();
+    let (parts, linked): (Value, Option<i64>) =
+        sqlx::query_as("SELECT parts, collection_id FROM tmdb_collections WHERE tmdb_id = 2344")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(parts.as_array().unwrap().len(), 4);
     assert_eq!(parts[3]["title"], "The Matrix Resurrections");
-    let (kind, rules): (String, Value) = sqlx::query_as("SELECT kind, rules FROM collections WHERE id = $1").bind(linked.unwrap()).fetch_one(db.pool()).await.unwrap();
+    let (kind, rules): (String, Value) =
+        sqlx::query_as("SELECT kind, rules FROM collections WHERE id = $1")
+            .bind(linked.unwrap())
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(kind, "tmdb");
     assert_eq!(rules["tmdbCollection"], "The Matrix Collection");
     assert_eq!(rules["tmdbCollectionId"], 2344);
 
     // Re-enriching neither duplicates credits nor collections.
     e.enrich_title(s.matrix.0).await.unwrap();
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM credits WHERE title_id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM credits WHERE title_id = $1")
+        .bind(s.matrix.0)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(n, 2 + 4);
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM collections WHERE kind = 'tmdb'").fetch_one(db.pool()).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM collections WHERE kind = 'tmdb'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(n, 1);
 
     // People's own pages come from the worker's extra pass: Keanu has one, the others 404.
-    let (extras, _) = (tachyon_metadata::deepen::Extras { people: true, ..Default::default() }, ());
+    let (extras, _) = (
+        tachyon_metadata::deepen::Extras {
+            people: true,
+            ..Default::default()
+        },
+        (),
+    );
     let e = e.with_extras(extras);
     let handled = e.run_extras(10).await.unwrap();
     assert_eq!(handled, 4);
@@ -676,18 +1049,33 @@ async fn tmdb_deep_metadata_people_credits_collections_and_refresh() {
     assert_eq!(place.as_deref(), Some("Beirut, Lebanon"));
     let film = film.as_array().unwrap();
     assert_eq!(film[0]["title"], "John Wick", "newest first");
-    assert!(film.iter().any(|f| f["kind"] == "show" && f["title"] == "One Piece"));
+    assert!(film
+        .iter()
+        .any(|f| f["kind"] == "show" && f["title"] == "One Piece"));
     assert_eq!(known[0]["title"], "John Wick", "most popular first");
-    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM people WHERE detail_at IS NULL").fetch_one(db.pool()).await.unwrap();
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM people WHERE detail_at IS NULL")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(pending, 0, "a person TMDB does not know is marked done too");
     assert_eq!(e.run_extras(10).await.unwrap(), 0);
 
     // A title enriched before this existed is fetched again once.
-    sqlx::query("UPDATE titles SET metadata = metadata - 'tmdbDepth' - 'keywords' WHERE id = $1").bind(s.matrix.0).execute(db.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata - 'tmdbDepth' - 'keywords' WHERE id = $1")
+        .bind(s.matrix.0)
+        .execute(db.pool())
+        .await
+        .unwrap();
     assert!(e.pending(10, &[]).await.unwrap().contains(&s.matrix.0));
     e.enrich_title(s.matrix.0).await.unwrap();
     assert!(!e.pending(10, &[]).await.unwrap().contains(&s.matrix.0));
-    assert_eq!(meta(db.pool(), s.matrix).await["keywords"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        meta(db.pool(), s.matrix).await["keywords"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     db.finish().await;
 }
 
@@ -702,13 +1090,24 @@ struct ExtrasMock {
     anilist: Arc<AtomicUsize>,
 }
 
-async fn omdb_get(State(m): State<ExtrasMock>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn omdb_get(
+    State(m): State<ExtrasMock>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     m.omdb.fetch_add(1, Ordering::SeqCst);
     if m.omdb_limited.load(Ordering::SeqCst) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"Response": "False", "Error": "Request limit reached!"}))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"Response": "False", "Error": "Request limit reached!"})),
+        )
+            .into_response();
     }
     if q.get("apikey").map(String::as_str) != Some("omdbkey") {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"Response": "False", "Error": "Invalid API key!"}))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"Response": "False", "Error": "Invalid API key!"})),
+        )
+            .into_response();
     }
     match q.get("i").map(String::as_str) {
         Some("tt0133093") => ([("content-type", "application/json")], OMDB_MATRIX).into_response(),
@@ -716,7 +1115,11 @@ async fn omdb_get(State(m): State<ExtrasMock>, Query(q): Query<HashMap<String, S
     }
 }
 
-async fn fanart_get(State(m): State<ExtrasMock>, Path((kind, id)): Path<(String, i64)>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn fanart_get(
+    State(m): State<ExtrasMock>,
+    Path((kind, id)): Path<(String, i64)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     m.fanart.fetch_add(1, Ordering::SeqCst);
     if q.get("api_key").map(String::as_str) != Some("fankey") {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -727,7 +1130,11 @@ async fn fanart_get(State(m): State<ExtrasMock>, Path((kind, id)): Path<(String,
         ("tv", 81797) => FANART_TV,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    ([("content-type", "application/json")], body.replace("https://assets.fanart.tv", &format!("{base}/assets"))).into_response()
+    (
+        [("content-type", "application/json")],
+        body.replace("https://assets.fanart.tv", &format!("{base}/assets")),
+    )
+        .into_response()
 }
 
 async fn fanart_asset(Path(rest): Path<String>) -> Response {
@@ -776,13 +1183,26 @@ async fn optional_sources_ratings_logos_and_anime_numbering_with_caching() {
     assert!(meta(db.pool(), s.matrix).await.get("ratings").is_none());
 
     // An anime show with seasons 1 and 2 in the library.
-    let aot = c.upsert_show(&NewTitle { name: "Attack on Titan".into(), year: Some(2013), ..Default::default() }).await.unwrap();
+    let aot = c
+        .upsert_show(&NewTitle {
+            name: "Attack on Titan".into(),
+            year: Some(2013),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     sqlx::query("UPDATE titles SET metadata = metadata || '{\"genres\": [\"Animation\"], \"originalLanguage\": \"ja\"}' WHERE id = $1").bind(aot.0).execute(db.pool()).await.unwrap();
     let mut eps = Vec::new();
     for (sn, count) in [(1, 3), (2, 2)] {
         let season = c.upsert_season(aot, sn, &NewTitle::new("")).await.unwrap();
         for n in 1..=count {
-            eps.push((sn, n, c.upsert_episode(season, n, &NewTitle::new("")).await.unwrap()));
+            eps.push((
+                sn,
+                n,
+                c.upsert_episode(season, n, &NewTitle::new(""))
+                    .await
+                    .unwrap(),
+            ));
         }
     }
 
@@ -802,40 +1222,88 @@ async fn optional_sources_ratings_logos_and_anime_numbering_with_caching() {
 
     // OMDb ratings.
     let m = meta(db.pool(), s.matrix).await;
-    assert_eq!(m["ratings"], json!({"imdb": 8.7, "imdbVotes": 2_100_000, "rottenTomatoes": 83, "metacritic": 73}));
+    assert_eq!(
+        m["ratings"],
+        json!({"imdb": 8.7, "imdbVotes": 2_100_000, "rottenTomatoes": 83, "metacritic": 73})
+    );
     assert!(m["ratingsAt"].is_string());
 
     // fanart.tv: the best English HD logo, clear art and banner are stored as artwork.
     for k in ["clearlogo", "clearart", "banner"] {
-        let key = m[k].as_str().unwrap_or_else(|| panic!("{k} missing")).strip_prefix("/api/v1/art/").unwrap();
+        let key = m[k]
+            .as_str()
+            .unwrap_or_else(|| panic!("{k} missing"))
+            .strip_prefix("/api/v1/art/")
+            .unwrap();
         assert!(art.has(key), "{k}");
     }
     let show = meta(db.pool(), s.show).await;
-    assert!(show["clearlogo"].is_string(), "shows are looked up by TVDB id");
+    assert!(
+        show["clearlogo"].is_string(),
+        "shows are looked up by TVDB id"
+    );
 
     // AniList: titles, the season chain, and absolute numbers where unset.
     let a = meta(db.pool(), aot).await;
     assert_eq!(a["anime"]["titles"]["romaji"], "Shingeki no Kyojin");
     assert_eq!(a["anime"]["titles"]["english"], "Attack on Titan");
-    assert_eq!(a["anime"]["seasons"], json!([{"id": 16498, "episodes": 25, "offset": 0}, {"id": 25777, "episodes": 12, "offset": 25}]));
+    assert_eq!(
+        a["anime"]["seasons"],
+        json!([{"id": 16498, "episodes": 25, "offset": 0}, {"id": 25777, "episodes": 12, "offset": 25}])
+    );
     let abs: Vec<(i32, i32, Option<i32>)> = sqlx::query_as("SELECT s.season_number, e.episode_number, e.absolute_number FROM titles e JOIN titles s ON s.id = e.parent_id WHERE s.parent_id = $1 ORDER BY 1, 2").bind(aot.0).fetch_all(db.pool()).await.unwrap();
-    assert_eq!(abs, vec![(1, 1, Some(1)), (1, 2, Some(2)), (1, 3, Some(3)), (2, 1, Some(26)), (2, 2, Some(27))]);
+    assert_eq!(
+        abs,
+        vec![
+            (1, 1, Some(1)),
+            (1, 2, Some(2)),
+            (1, 3, Some(3)),
+            (2, 1, Some(26)),
+            (2, 2, Some(27))
+        ]
+    );
 
     // Everything is done: nothing more is asked of anyone, and a forced re-check is served from the cache.
-    let (o, f, an) = (mock.omdb.load(Ordering::SeqCst), mock.fanart.load(Ordering::SeqCst), mock.anilist.load(Ordering::SeqCst));
+    let (o, f, an) = (
+        mock.omdb.load(Ordering::SeqCst),
+        mock.fanart.load(Ordering::SeqCst),
+        mock.anilist.load(Ordering::SeqCst),
+    );
     assert_eq!(e.run_extras(10).await.unwrap(), 0);
-    sqlx::query("UPDATE titles SET metadata = metadata - 'ratingsAt' - 'fanartAt' - 'anilistAt'").execute(db.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata - 'ratingsAt' - 'fanartAt' - 'anilistAt'")
+        .execute(db.pool())
+        .await
+        .unwrap();
     e.run_extras(10).await.unwrap();
-    assert_eq!((mock.omdb.load(Ordering::SeqCst), mock.fanart.load(Ordering::SeqCst), mock.anilist.load(Ordering::SeqCst)), (o, f, an), "responses are cached");
+    assert_eq!(
+        (
+            mock.omdb.load(Ordering::SeqCst),
+            mock.fanart.load(Ordering::SeqCst),
+            mock.anilist.load(Ordering::SeqCst)
+        ),
+        (o, f, an),
+        "responses are cached"
+    );
 
     // OMDb's daily limit: stop asking, write nothing for the title.
-    sqlx::query("DELETE FROM external_cache").execute(db.pool()).await.unwrap();
-    sqlx::query("UPDATE titles SET metadata = metadata - 'ratingsAt' WHERE id = $1").bind(s.matrix.0).execute(db.pool()).await.unwrap();
+    sqlx::query("DELETE FROM external_cache")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata - 'ratingsAt' WHERE id = $1")
+        .bind(s.matrix.0)
+        .execute(db.pool())
+        .await
+        .unwrap();
     mock.omdb_limited.store(true, Ordering::SeqCst);
     let before = mock.omdb.load(Ordering::SeqCst);
     e.run_extras(10).await.unwrap();
     e.run_extras(10).await.unwrap();
-    assert_eq!(mock.omdb.load(Ordering::SeqCst), before + 1, "paused after the first limit answer");
+    assert_eq!(
+        mock.omdb.load(Ordering::SeqCst),
+        before + 1,
+        "paused after the first limit answer"
+    );
     assert!(meta(db.pool(), s.matrix).await.get("ratingsAt").is_none());
     db.finish().await;
 }
@@ -846,7 +1314,11 @@ async fn metadata_config_leaves_everything_off_without_keys() {
     assert!(cfg.tmdb().unwrap().is_none());
     let x = cfg.extras().unwrap();
     assert!(x.omdb.is_none() && x.fanart.is_none() && x.anilist.is_none());
-    let on = MetadataConfig { tmdb_api_key: Some("k".into()), metadata_language: Some("de-DE".into()), ..Default::default() };
+    let on = MetadataConfig {
+        tmdb_api_key: Some("k".into()),
+        metadata_language: Some("de-DE".into()),
+        ..Default::default()
+    };
     assert_eq!(on.tmdb().unwrap().unwrap().language_code(), "de");
 }
 
@@ -870,40 +1342,76 @@ async fn enrichment_never_overwrites_locked_fields() {
     .execute(db.pool())
     .await
     .unwrap();
-    assert_eq!(e.enrich_title(s.matrix.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(
+        e.enrich_title(s.matrix.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 603 }
+    );
     let m = meta(db.pool(), s.matrix).await;
     assert_eq!(m["tagline"], "My tagline");
     assert_eq!(m["genres"], json!(["Cult"]));
     assert_eq!(m["poster"], "/api/v1/art/mine");
     assert_eq!(m["contentRating"], "M");
-    assert!(m.get("bg").is_none(), "no palette is made for a poster TMDB did not supply");
-    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    assert!(
+        m.get("bg").is_none(),
+        "no palette is made for a poster TMDB did not supply"
+    );
+    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1")
+        .bind(s.matrix.0)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(ov, "Mine.");
     // Everything else was enriched as usual.
     assert_eq!(m["tmdbMatched"], true);
-    assert!(m["backdrop"].as_str().is_some() && m["cast"].as_array().is_some_and(|c| !c.is_empty()));
-    assert!(m["certifications"].is_null(), "certifications follow the locked contentRating");
+    assert!(
+        m["backdrop"].as_str().is_some() && m["cast"].as_array().is_some_and(|c| !c.is_empty())
+    );
+    assert!(
+        m["certifications"].is_null(),
+        "certifications follow the locked contentRating"
+    );
 
     // A forced refresh (deeper metadata pass) keeps them too, and so does a re-match to the same title.
-    sqlx::query("UPDATE titles SET metadata = metadata - 'tmdbDepth' WHERE id = $1").bind(s.matrix.0).execute(db.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET metadata = metadata - 'tmdbDepth' WHERE id = $1")
+        .bind(s.matrix.0)
+        .execute(db.pool())
+        .await
+        .unwrap();
     e.enrich_title(s.matrix.0).await.unwrap();
     e.rematch(s.matrix.0, 603).await.unwrap();
     let m = meta(db.pool(), s.matrix).await;
-    assert_eq!((m["tagline"].as_str(), m["poster"].as_str()), (Some("My tagline"), Some("/api/v1/art/mine")));
-    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(
+        (m["tagline"].as_str(), m["poster"].as_str()),
+        (Some("My tagline"), Some("/api/v1/art/mine"))
+    );
+    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1")
+        .bind(s.matrix.0)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(ov, "Mine.");
 
     // A locked title is not renamed by a re-match; an unlocked year is.
     sqlx::query("UPDATE titles SET name = 'Matrix Custom', locked_fields = locked_fields || ARRAY['title'] WHERE id = $1").bind(s.matrix.0).execute(db.pool()).await.unwrap();
     e.rematch(s.matrix.0, 603).await.unwrap();
-    let name: String = sqlx::query_scalar("SELECT name FROM titles WHERE id = $1").bind(s.matrix.0).fetch_one(db.pool()).await.unwrap();
+    let name: String = sqlx::query_scalar("SELECT name FROM titles WHERE id = $1")
+        .bind(s.matrix.0)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(name, "Matrix Custom");
     db.finish().await;
 }
 
 #[test]
 fn match_confidence_is_scored() {
-    let hit = |id: i64, date: &str| tachyon_metadata::tmdb::SearchHit { id, title: Some("Twin".into()), release_date: Some(date.into()), popularity: 1.0, ..Default::default() };
+    let hit = |id: i64, date: &str| tachyon_metadata::tmdb::SearchHit {
+        id,
+        title: Some("Twin".into()),
+        release_date: Some(date.into()),
+        popularity: 1.0,
+        ..Default::default()
+    };
     let hits = [hit(1, "2001-01-01"), hit(2, "2001-06-01")];
     let (_, c) = enrich::pick_match_scored(&hits, "Twin", Some(2001)).unwrap();
     assert!((c - 0.65).abs() < 1e-9, "same year but ambiguous: {c}");
@@ -917,7 +1425,8 @@ fn match_confidence_is_scored() {
 }
 
 fn local_source(root: &std::path::Path) -> Arc<tachyon_source::Source> {
-    let cfg: tachyon_source::SourceConfig = serde_json::from_value(json!({"name": "disk", "kind": "local", "root": root})).unwrap();
+    let cfg: tachyon_source::SourceConfig =
+        serde_json::from_value(json!({"name": "disk", "kind": "local", "root": root})).unwrap();
     Arc::new(tachyon_source::Source::new(cfg).unwrap())
 }
 
@@ -936,53 +1445,168 @@ async fn nfo_files_win_over_tmdb_and_are_locked() {
          <mpaa>Rated M</mpaa><genre>Cult</genre><thumb aspect=\"poster\">poster.jpg</thumb><thumb aspect=\"poster\">http://x/y.jpg</thumb><uniqueid type=\"tmdb\" default=\"true\">603</uniqueid></movie>\nhttps://www.themoviedb.org/movie/603",
     )
     .unwrap();
-    let src = c.upsert_source("disk", SourceKind::Local, &json!({})).await.unwrap();
-    let movie = c.upsert_movie(&NewTitle { name: "The Matrix".into(), year: Some(1999), ..Default::default() }).await.unwrap();
-    let f = c.upsert_file(src, "Movies/The Matrix (1999)/The.Matrix.1999.1080p.mkv", 1, None, None, &json!({})).await.unwrap();
+    let src = c
+        .upsert_source("disk", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let movie = c
+        .upsert_movie(&NewTitle {
+            name: "The Matrix".into(),
+            year: Some(1999),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let f = c
+        .upsert_file(
+            src,
+            "Movies/The Matrix (1999)/The.Matrix.1999.1080p.mkv",
+            1,
+            None,
+            None,
+            &json!({}),
+        )
+        .await
+        .unwrap();
     c.attach_file_to_title(f, movie).await.unwrap();
     // A second movie in a folder without an NFO.
-    let bare = c.upsert_movie(&NewTitle { name: "Heat".into(), year: Some(1995), ..Default::default() }).await.unwrap();
-    let f2 = c.upsert_file(src, "Movies/Heat/Heat.mkv", 1, None, None, &json!({})).await.unwrap();
+    let bare = c
+        .upsert_movie(&NewTitle {
+            name: "Heat".into(),
+            year: Some(1995),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let f2 = c
+        .upsert_file(src, "Movies/Heat/Heat.mkv", 1, None, None, &json!({}))
+        .await
+        .unwrap();
     c.attach_file_to_title(f2, bare).await.unwrap();
 
     let art_dir = tempfile::tempdir().unwrap();
     let art = ArtStore::new(art_dir.path()).unwrap();
-    let nfo = nfo::NfoImporter::new(c.pool().clone(), art.clone(), HashMap::from([("disk".to_owned(), local_source(root.path()))]));
+    let nfo = nfo::NfoImporter::new(
+        c.pool().clone(),
+        art.clone(),
+        HashMap::from([("disk".to_owned(), local_source(root.path()))]),
+    );
     let mut failed = Vec::new();
     assert_eq!(nfo.run_once(10, &mut failed).await.unwrap(), 2);
-    assert_eq!(nfo.run_once(10, &mut failed).await.unwrap(), 0, "each title is looked at once");
+    assert_eq!(
+        nfo.run_once(10, &mut failed).await.unwrap(),
+        0,
+        "each title is looked at once"
+    );
 
-    let (name, sort, overview, tmdb, locked): (String, String, Option<String>, Option<i64>, Vec<String>) =
-        sqlx::query_as("SELECT name, sort_name, overview, tmdb_id, locked_fields FROM titles WHERE id = $1").bind(movie.0).fetch_one(db.pool()).await.unwrap();
-    assert_eq!((name.as_str(), sort.as_str(), overview.as_deref(), tmdb), ("Matrix, The (Remaster)", "matrix 1", Some("NFO plot & more."), Some(603)));
-    for f in ["title", "sortTitle", "overview", "tagline", "contentRating", "genres", "tmdbId", "poster"] {
+    let (name, sort, overview, tmdb, locked): (
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        Vec<String>,
+    ) = sqlx::query_as(
+        "SELECT name, sort_name, overview, tmdb_id, locked_fields FROM titles WHERE id = $1",
+    )
+    .bind(movie.0)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (name.as_str(), sort.as_str(), overview.as_deref(), tmdb),
+        (
+            "Matrix, The (Remaster)",
+            "matrix 1",
+            Some("NFO plot & more."),
+            Some(603)
+        )
+    );
+    for f in [
+        "title",
+        "sortTitle",
+        "overview",
+        "tagline",
+        "contentRating",
+        "genres",
+        "tmdbId",
+        "poster",
+    ] {
         assert!(locked.iter().any(|l| l == f), "{f} locked: {locked:?}");
     }
     let m = meta(db.pool(), movie).await;
-    assert_eq!((m["tagline"].as_str(), m["contentRating"].as_str(), m["genres"].clone()), (Some("NFO tagline"), Some("M"), json!(["Cult"])));
-    assert!(m["poster"].as_str().unwrap().starts_with("/api/v1/art/"), "the local poster file was stored");
+    assert_eq!(
+        (
+            m["tagline"].as_str(),
+            m["contentRating"].as_str(),
+            m["genres"].clone()
+        ),
+        (Some("NFO tagline"), Some("M"), json!(["Cult"]))
+    );
+    assert!(
+        m["poster"].as_str().unwrap().starts_with("/api/v1/art/"),
+        "the local poster file was stored"
+    );
     assert!(m["nfoFields"].as_array().unwrap().len() >= 8);
     // The movie without an NFO was marked checked and left alone.
-    let (n, locked): (String, Vec<String>) = sqlx::query_as("SELECT name, locked_fields FROM titles WHERE id = $1").bind(bare.0).fetch_one(db.pool()).await.unwrap();
+    let (n, locked): (String, Vec<String>) =
+        sqlx::query_as("SELECT name, locked_fields FROM titles WHERE id = $1")
+            .bind(bare.0)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!((n.as_str(), locked.len()), ("Heat", 0));
 
     // TMDB enrichment afterwards fills the gaps but the NFO's values stay, poster included.
     let poster = m["poster"].clone();
     let (e, _mock) = tmdb_enricher(c, &art, Some("US")).await;
-    assert_eq!(e.enrich_title(movie.0).await.unwrap(), Outcome::Matched { tmdb_id: 603 });
+    assert_eq!(
+        e.enrich_title(movie.0).await.unwrap(),
+        Outcome::Matched { tmdb_id: 603 }
+    );
     let m = meta(db.pool(), movie).await;
-    assert_eq!((m["tagline"].as_str(), m["contentRating"].as_str(), m["poster"].clone()), (Some("NFO tagline"), Some("M"), poster));
-    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1").bind(movie.0).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(
+        (
+            m["tagline"].as_str(),
+            m["contentRating"].as_str(),
+            m["poster"].clone()
+        ),
+        (Some("NFO tagline"), Some("M"), poster)
+    );
+    let ov: String = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1")
+        .bind(movie.0)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(ov, "NFO plot & more.");
-    assert!(m["backdrop"].as_str().is_some(), "unlocked backdrop still comes from TMDB");
+    assert!(
+        m["backdrop"].as_str().is_some(),
+        "unlocked backdrop still comes from TMDB"
+    );
 
     // An admin's own edit beats a later NFO re-read; an NFO-locked field refreshes.
     sqlx::query("UPDATE titles SET overview = 'Admin words', metadata = metadata - 'nfoFields' || jsonb_build_object('nfoFields', (metadata->'nfoFields') - 'overview') WHERE id = $1").bind(movie.0).execute(db.pool()).await.unwrap();
-    std::fs::write(dir.join("The.Matrix.1999.1080p.nfo"), "<movie><title>Matrix, The (Remaster 2)</title><plot>Changed plot</plot></movie>").unwrap();
+    std::fs::write(
+        dir.join("The.Matrix.1999.1080p.nfo"),
+        "<movie><title>Matrix, The (Remaster 2)</title><plot>Changed plot</plot></movie>",
+    )
+    .unwrap();
     let r = nfo.import_title(movie.0).await.unwrap();
-    assert!(r.found && r.fields.contains(&"title".to_string()) && !r.fields.contains(&"overview".to_string()), "{r:?}");
-    let (name, ov): (String, String) = sqlx::query_as("SELECT name, overview FROM titles WHERE id = $1").bind(movie.0).fetch_one(db.pool()).await.unwrap();
-    assert_eq!((name.as_str(), ov.as_str()), ("Matrix, The (Remaster 2)", "Admin words"));
+    assert!(
+        r.found
+            && r.fields.contains(&"title".to_string())
+            && !r.fields.contains(&"overview".to_string()),
+        "{r:?}"
+    );
+    let (name, ov): (String, String) =
+        sqlx::query_as("SELECT name, overview FROM titles WHERE id = $1")
+            .bind(movie.0)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (name.as_str(), ov.as_str()),
+        ("Matrix, The (Remaster 2)", "Admin words")
+    );
     db.finish().await;
 }
 
@@ -996,25 +1620,77 @@ async fn show_and_episode_nfos() {
     std::fs::write(season.join("Severance.S01E01.mkv"), b"x").unwrap();
     std::fs::write(season.join("Severance.S01E01.nfo"), "<episodedetails><title>Good News About Hell</title><season>1</season><episode>1</episode><plot>Mark starts.</plot><aired>2022-02-18</aired></episodedetails>").unwrap();
     std::fs::write(root.path().join("Shows/Severance/tvshow.nfo"), "<tvshow><title>Severance</title><year>2022</year><plot>Work/life split.</plot><studio>Apple TV+</studio><uniqueid type=\"tmdb\">95396</uniqueid><uniqueid type=\"tvdb\">371980</uniqueid></tvshow>").unwrap();
-    let src = c.upsert_source("disk", SourceKind::Local, &json!({})).await.unwrap();
-    let show = c.upsert_show(&NewTitle { name: "Severance".into(), ..Default::default() }).await.unwrap();
-    let s1 = c.upsert_season(show, 1, &NewTitle::default()).await.unwrap();
-    let ep = c.upsert_episode(s1, 1, &NewTitle { name: "Episode 1".into(), ..Default::default() }).await.unwrap();
-    let f = c.upsert_file(src, "Shows/Severance/Season 1/Severance.S01E01.mkv", 1, None, None, &json!({})).await.unwrap();
+    let src = c
+        .upsert_source("disk", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let show = c
+        .upsert_show(&NewTitle {
+            name: "Severance".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let s1 = c
+        .upsert_season(show, 1, &NewTitle::default())
+        .await
+        .unwrap();
+    let ep = c
+        .upsert_episode(
+            s1,
+            1,
+            &NewTitle {
+                name: "Episode 1".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let f = c
+        .upsert_file(
+            src,
+            "Shows/Severance/Season 1/Severance.S01E01.mkv",
+            1,
+            None,
+            None,
+            &json!({}),
+        )
+        .await
+        .unwrap();
     c.attach_file_to_title(f, ep).await.unwrap();
 
     let art_dir = tempfile::tempdir().unwrap();
-    let nfo = nfo::NfoImporter::new(c.pool().clone(), ArtStore::new(art_dir.path()).unwrap(), HashMap::from([("disk".to_owned(), local_source(root.path()))]));
+    let nfo = nfo::NfoImporter::new(
+        c.pool().clone(),
+        ArtStore::new(art_dir.path()).unwrap(),
+        HashMap::from([("disk".to_owned(), local_source(root.path()))]),
+    );
     // Episodes are only looked at once their show has a tvshow.nfo.
     assert_eq!(nfo.pending(10, &[]).await.unwrap(), vec![show.0]);
     assert!(nfo.import_title(show.0).await.unwrap().found);
     assert_eq!(nfo.pending(10, &[]).await.unwrap(), vec![ep.0]);
     assert!(nfo.import_title(ep.0).await.unwrap().found);
-    let (tmdb, tvdb, ov): (Option<i64>, Option<i64>, Option<String>) = sqlx::query_as("SELECT tmdb_id, tvdb_id, overview FROM titles WHERE id = $1").bind(show.0).fetch_one(db.pool()).await.unwrap();
-    assert_eq!((tmdb, tvdb, ov.as_deref()), (Some(95396), Some(371980), Some("Work/life split.")));
+    let (tmdb, tvdb, ov): (Option<i64>, Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT tmdb_id, tvdb_id, overview FROM titles WHERE id = $1")
+            .bind(show.0)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (tmdb, tvdb, ov.as_deref()),
+        (Some(95396), Some(371980), Some("Work/life split."))
+    );
     assert_eq!(meta(db.pool(), show).await["studios"], json!(["Apple TV+"]));
-    let (name, ov, air): (String, Option<String>, Option<chrono::NaiveDate>) = sqlx::query_as("SELECT name, overview, air_date FROM titles WHERE id = $1").bind(ep.0).fetch_one(db.pool()).await.unwrap();
-    assert_eq!((name.as_str(), ov.as_deref()), ("Good News About Hell", Some("Mark starts.")));
+    let (name, ov, air): (String, Option<String>, Option<chrono::NaiveDate>) =
+        sqlx::query_as("SELECT name, overview, air_date FROM titles WHERE id = $1")
+            .bind(ep.0)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (name.as_str(), ov.as_deref()),
+        ("Good News About Hell", Some("Mark starts."))
+    );
     assert_eq!(air.map(|d| d.to_string()).as_deref(), Some("2022-02-18"));
     assert!(nfo.pending(10, &[]).await.unwrap().is_empty());
     db.finish().await;
@@ -1026,19 +1702,57 @@ async fn a_name_without_letters_takes_the_tmdb_title() {
     let c = &db.cat;
     let art_dir = tempfile::tempdir().unwrap();
     let (base, _mock) = tmdb_server().await;
-    let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
-    let e = Enricher::new(c.pool().clone(), tmdb, ArtStore::new(art_dir.path()).unwrap());
+    let tmdb = TmdbClient::new(
+        "key",
+        Some(&format!("{base}/3")),
+        Some(&format!("{base}/t/p")),
+    )
+    .unwrap();
+    let e = Enricher::new(
+        c.pool().clone(),
+        tmdb,
+        ArtStore::new(art_dir.path()).unwrap(),
+    );
     // A Blu-ray stream file under a folder the parser didn't read: the name is the file stem.
-    let disc = c.upsert_movie(&NewTitle { name: "00000".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
-    assert!(matches!(e.enrich_title(disc.0).await.unwrap(), Outcome::Matched { .. }));
+    let disc = c
+        .upsert_movie(&NewTitle {
+            name: "00000".into(),
+            year: Some(1999),
+            tmdb_id: Some(603),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        e.enrich_title(disc.0).await.unwrap(),
+        Outcome::Matched { .. }
+    ));
     let t = c.title(disc).await.unwrap().unwrap();
     assert_eq!(t.name, "The Matrix");
     // All one case, from a dotted file name: TMDB's casing wins too.
-    let lower = c.upsert_movie(&NewTitle { name: "the matrix".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await;
+    let lower = c
+        .upsert_movie(&NewTitle {
+            name: "the matrix".into(),
+            year: Some(1999),
+            tmdb_id: Some(603),
+            ..Default::default()
+        })
+        .await;
     if let Ok(lower) = lower {
-        sqlx::query("UPDATE titles SET tmdb_id = NULL WHERE id = $1").bind(disc.0).execute(c.pool()).await.unwrap();
-        sqlx::query("UPDATE titles SET tmdb_id = 603 WHERE id = $1").bind(lower.0).execute(c.pool()).await.unwrap();
-        assert!(matches!(e.enrich_title(lower.0).await.unwrap(), Outcome::Matched { .. }));
+        sqlx::query("UPDATE titles SET tmdb_id = NULL WHERE id = $1")
+            .bind(disc.0)
+            .execute(c.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE titles SET tmdb_id = 603 WHERE id = $1")
+            .bind(lower.0)
+            .execute(c.pool())
+            .await
+            .unwrap();
+        assert!(matches!(
+            e.enrich_title(lower.0).await.unwrap(),
+            Outcome::Matched { .. }
+        ));
         assert_eq!(c.title(lower).await.unwrap().unwrap().name, "The Matrix");
     }
     db.finish().await;
@@ -1051,14 +1765,36 @@ async fn list_indexed_names_match_and_take_the_tmdb_title() {
     let art_dir = tempfile::tempdir().unwrap();
     let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
     // "010 The Matrix" finds nothing as filed; the index-less title matches (year agrees).
-    let t = NewTitle { name: "010 The Matrix".into(), year: Some(1999), ..Default::default() };
+    let t = NewTitle {
+        name: "010 The Matrix".into(),
+        year: Some(1999),
+        ..Default::default()
+    };
     let id = c.upsert_movie(&t).await.unwrap();
-    assert!(matches!(e.enrich_title(id.0).await.unwrap(), Outcome::Matched { .. }));
+    assert!(matches!(
+        e.enrich_title(id.0).await.unwrap(),
+        Outcome::Matched { .. }
+    ));
     assert_eq!(c.title(id).await.unwrap().unwrap().name, "The Matrix");
-    sqlx::query("UPDATE titles SET tmdb_id = NULL, name = '039 The Matrix 2' WHERE id = $1").bind(id.0).execute(c.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET tmdb_id = NULL, name = '039 The Matrix 2' WHERE id = $1")
+        .bind(id.0)
+        .execute(c.pool())
+        .await
+        .unwrap();
     // Already matched (poster from Plex) but still wearing the index: "039 The Matrix" -> "The Matrix".
-    let m = c.upsert_movie(&NewTitle { name: "039 The Matrix".into(), year: Some(1999), tmdb_id: Some(603), ..Default::default() }).await.unwrap();
-    assert!(matches!(e.enrich_title(m.0).await.unwrap(), Outcome::Matched { .. }));
+    let m = c
+        .upsert_movie(&NewTitle {
+            name: "039 The Matrix".into(),
+            year: Some(1999),
+            tmdb_id: Some(603),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        e.enrich_title(m.0).await.unwrap(),
+        Outcome::Matched { .. }
+    ));
     assert_eq!(c.title(m).await.unwrap().unwrap().name, "The Matrix");
     db.finish().await;
 }
@@ -1069,9 +1805,29 @@ async fn letterless_names_are_rederived_from_file_paths() {
     let c = &db.cat;
     let art_dir = tempfile::tempdir().unwrap();
     let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
-    let src = c.upsert_source("discsrc", SourceKind::Http, &json!({})).await.unwrap();
-    let id = c.upsert_movie(&NewTitle { name: "00000".into(), year: Some(2006), ..Default::default() }).await.unwrap();
-    let f = c.upsert_file(src, "Movies/Nightbreed (2006)/STREAM/00000.m2ts", 1000, None, None, &json!({})).await.unwrap();
+    let src = c
+        .upsert_source("discsrc", SourceKind::Http, &json!({}))
+        .await
+        .unwrap();
+    let id = c
+        .upsert_movie(&NewTitle {
+            name: "00000".into(),
+            year: Some(2006),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let f = c
+        .upsert_file(
+            src,
+            "Movies/Nightbreed (2006)/STREAM/00000.m2ts",
+            1000,
+            None,
+            None,
+            &json!({}),
+        )
+        .await
+        .unwrap();
     c.attach_file_to_title(f, id).await.unwrap();
     e.enrich_title(id.0).await.unwrap();
     assert_eq!(c.title(id).await.unwrap().unwrap().name, "Nightbreed");
@@ -1080,13 +1836,31 @@ async fn letterless_names_are_rederived_from_file_paths() {
 
 // ---- title variants ------------------------------------------------------------------------
 
-async fn enrich_named(c: &Catalog, e: &Enricher, name: &str, year: Option<i32>, show: bool) -> (Outcome, Value) {
-    let t = NewTitle { name: name.into(), year, ..Default::default() };
-    let id = if show { c.upsert_show(&t).await.unwrap() } else { c.upsert_movie(&t).await.unwrap() };
+async fn enrich_named(
+    c: &Catalog,
+    e: &Enricher,
+    name: &str,
+    year: Option<i32>,
+    show: bool,
+) -> (Outcome, Value) {
+    let t = NewTitle {
+        name: name.into(),
+        year,
+        ..Default::default()
+    };
+    let id = if show {
+        c.upsert_show(&t).await.unwrap()
+    } else {
+        c.upsert_movie(&t).await.unwrap()
+    };
     let out = e.enrich_title(id.0).await.unwrap();
     // The mock gives every film TMDB id 603, and an unassigned title merges into one that already has
     // its id: let go of it so each variant case stays its own title to read back.
-    sqlx::query("UPDATE titles SET tmdb_id = NULL WHERE id = $1").bind(id.0).execute(c.pool()).await.unwrap();
+    sqlx::query("UPDATE titles SET tmdb_id = NULL WHERE id = $1")
+        .bind(id.0)
+        .execute(c.pool())
+        .await
+        .unwrap();
     (out, meta(c.pool(), id).await)
 }
 
@@ -1098,11 +1872,25 @@ async fn unmatched_titles_match_through_query_variants() {
     let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
 
     // (name, year, show, confidence): a sequel number dropped from the middle ...
-    let (out, m) = enrich_named(c, &e, "Pirates Of The Caribbean 3 At Worlds End", Some(2007), false).await;
+    let (out, m) = enrich_named(
+        c,
+        &e,
+        "Pirates Of The Caribbean 3 At Worlds End",
+        Some(2007),
+        false,
+    )
+    .await;
     assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
     assert_eq!(m["tmdbMatched"], true);
     // ... half of "A aka B" (a rewrite: never above the derived cap) ...
-    let (out, m) = enrich_named(c, &e, "Ging chaat goo si aka Police Story", Some(1985), false).await;
+    let (out, m) = enrich_named(
+        c,
+        &e,
+        "Ging chaat goo si aka Police Story",
+        Some(1985),
+        false,
+    )
+    .await;
     assert_eq!(out, Outcome::Matched { tmdb_id: 603 });
     assert_eq!(m["matchConfidence"], 0.8);
     // ... half of "A-B" ...
@@ -1137,7 +1925,10 @@ async fn variants_do_not_accept_weak_matches_and_flag_the_other_kind() {
     let (out, m) = enrich_named(c, &e, "Foo Bar - Baz Qux", Some(2001), false).await;
     assert_eq!(out, Outcome::NoMatch);
     assert_eq!(m["tmdbMatched"], false);
-    assert_eq!(m["matcherVersion"], tachyon_metadata::enrich::MATCHER_VERSION);
+    assert_eq!(
+        m["matcherVersion"],
+        tachyon_metadata::enrich::MATCHER_VERSION
+    );
     // A "movie" that is an episode of a show: not matched as a film, but the show is noted.
     let (out, m) = enrich_named(c, &e, "Oshin 068", None, false).await;
     assert_eq!(out, Outcome::NoMatch);
@@ -1152,12 +1943,33 @@ async fn titles_unmatched_by_an_older_matcher_are_retried_once() {
     let c = &db.cat;
     let art_dir = tempfile::tempdir().unwrap();
     let (e, _mock) = tmdb_enricher(c, &ArtStore::new(art_dir.path()).unwrap(), None).await;
-    let old = c.upsert_movie(&NewTitle { name: "Nothing Here".into(), year: Some(2001), ..Default::default() }).await.unwrap();
-    let manual = c.upsert_movie(&NewTitle { name: "Unmatched By Hand".into(), year: Some(2002), ..Default::default() }).await.unwrap();
+    let old = c
+        .upsert_movie(&NewTitle {
+            name: "Nothing Here".into(),
+            year: Some(2001),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let manual = c
+        .upsert_movie(&NewTitle {
+            name: "Unmatched By Hand".into(),
+            year: Some(2002),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     sqlx::query("UPDATE titles SET metadata = metadata || '{\"enrichedAt\": \"2026-01-01T00:00:00Z\", \"tmdbMatched\": false}' WHERE id = $1").bind(old.0).execute(c.pool()).await.unwrap();
     sqlx::query("UPDATE titles SET metadata = metadata || '{\"enrichedAt\": \"2026-01-01T00:00:00Z\", \"tmdbMatched\": false, \"matchSource\": \"manual\"}' WHERE id = $1").bind(manual.0).execute(c.pool()).await.unwrap();
-    assert_eq!(e.pending(10, &[]).await.unwrap(), vec![old.0], "old unmatched titles are queued, hand-unmatched ones are not");
+    assert_eq!(
+        e.pending(10, &[]).await.unwrap(),
+        vec![old.0],
+        "old unmatched titles are queued, hand-unmatched ones are not"
+    );
     assert_eq!(e.enrich_title(old.0).await.unwrap(), Outcome::NoMatch);
-    assert!(e.pending(10, &[]).await.unwrap().is_empty(), "and only once");
+    assert!(
+        e.pending(10, &[]).await.unwrap().is_empty(),
+        "and only once"
+    );
     db.finish().await;
 }

@@ -32,17 +32,31 @@ pub struct FileEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
     /// RFC 3339 string, or unix seconds / milliseconds when decoding.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_mtime")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_mtime"
+    )]
     pub mtime: Option<DateTime<Utc>>,
 }
 
 impl FileEvent {
     pub fn new(kind: FileEventKind, source: impl Into<String>, path: impl Into<String>) -> Self {
-        Self { kind, source: source.into(), path: path.into(), size: None, etag: None, mtime: None }
+        Self {
+            kind,
+            source: source.into(),
+            path: path.into(),
+            size: None,
+            etag: None,
+            mtime: None,
+        }
     }
 
     pub fn added(source: impl Into<String>, path: impl Into<String>, size: Option<u64>) -> Self {
-        Self { size, ..Self::new(FileEventKind::Added, source, path) }
+        Self {
+            size,
+            ..Self::new(FileEventKind::Added, source, path)
+        }
     }
 
     pub fn removed(source: impl Into<String>, path: impl Into<String>) -> Self {
@@ -67,7 +81,9 @@ pub fn subject_for_source(source: &str) -> String {
 
 /// The source name in a `tachyon.files.<source>` subject (the source itself may contain dots).
 pub fn source_from_subject(subject: &str) -> Option<&str> {
-    subject.strip_prefix("tachyon.files.").filter(|s| !s.is_empty())
+    subject
+        .strip_prefix("tachyon.files.")
+        .filter(|s| !s.is_empty())
 }
 
 /// Decode a JetStream payload (one JSON event).
@@ -86,7 +102,9 @@ pub fn decode_nats_message(subject: &str, payload: &[u8]) -> Result<FileEvent> {
     Ok(ev)
 }
 
-fn de_mtime<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<DateTime<Utc>>, D::Error> {
+fn de_mtime<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<DateTime<Utc>>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Raw {

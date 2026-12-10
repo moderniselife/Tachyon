@@ -34,8 +34,22 @@ pub struct Metrics {
 /// Removes black bars (letterbox and pillarbox) from a frame.
 pub fn trim_bars(img: &RgbImage) -> RgbImage {
     let (w, h) = img.dimensions();
-    let row_dark = |y: u32| (0..w).step_by(4).map(|x| luma(img.get_pixel(x, y).0)).sum::<f32>() / (w as f32 / 4.0).ceil() < 0.045;
-    let col_dark = |x: u32| (0..h).step_by(4).map(|y| luma(img.get_pixel(x, y).0)).sum::<f32>() / (h as f32 / 4.0).ceil() < 0.045;
+    let row_dark = |y: u32| {
+        (0..w)
+            .step_by(4)
+            .map(|x| luma(img.get_pixel(x, y).0))
+            .sum::<f32>()
+            / (w as f32 / 4.0).ceil()
+            < 0.045
+    };
+    let col_dark = |x: u32| {
+        (0..h)
+            .step_by(4)
+            .map(|y| luma(img.get_pixel(x, y).0))
+            .sum::<f32>()
+            / (h as f32 / 4.0).ceil()
+            < 0.045
+    };
     let (mut top, mut bottom) = (0, h);
     while top < h / 3 && row_dark(top) {
         top += 1;
@@ -91,7 +105,11 @@ pub fn measure(img: &RgbImage) -> Metrics {
         if is_skin(p.0) {
             skin += 1;
         }
-        let (r, g, b) = (p.0[0] as f32 / 255.0, p.0[1] as f32 / 255.0, p.0[2] as f32 / 255.0);
+        let (r, g, b) = (
+            p.0[0] as f32 / 255.0,
+            p.0[1] as f32 / 255.0,
+            p.0[2] as f32 / 255.0,
+        );
         let rg = r - g;
         let yb = 0.5 * (r + g) - b;
         rg_s += rg;
@@ -112,19 +130,41 @@ pub fn measure(img: &RgbImage) -> Metrics {
     for y in 1..h.saturating_sub(1) {
         for x in 1..w.saturating_sub(1) {
             let c = g.get_pixel(x, y).0[0] as f64;
-            let lap = g.get_pixel(x - 1, y).0[0] as f64 + g.get_pixel(x + 1, y).0[0] as f64 + g.get_pixel(x, y - 1).0[0] as f64 + g.get_pixel(x, y + 1).0[0] as f64 - 4.0 * c;
+            let lap = g.get_pixel(x - 1, y).0[0] as f64
+                + g.get_pixel(x + 1, y).0[0] as f64
+                + g.get_pixel(x, y - 1).0[0] as f64
+                + g.get_pixel(x, y + 1).0[0] as f64
+                - 4.0 * c;
             ls += lap;
             lq += lap * lap;
             ln += 1.0;
         }
     }
-    let sharpness = if ln > 0.0 { (lq / ln - (ls / ln).powi(2)) as f32 } else { 0.0 };
+    let sharpness = if ln > 0.0 {
+        (lq / ln - (ls / ln).powi(2)) as f32
+    } else {
+        0.0
+    };
 
     let found = faces(img);
     let (iw, ih) = img.dimensions();
-    let face_area = found.iter().map(|f| (f.2 * f.3) as f32 / (iw * ih) as f32).fold(0.0, f32::max);
+    let face_area = found
+        .iter()
+        .map(|f| (f.2 * f.3) as f32 / (iw * ih) as f32)
+        .fold(0.0, f32::max);
     let text_lines = text_lines(img);
-    let mut m = Metrics { mean, contrast, sharpness, colour, skin: skin as f32 / n, dark: dark as f32 / n, faces: found.len() as u32, face_area, text_lines, score: 0.0 };
+    let mut m = Metrics {
+        mean,
+        contrast,
+        sharpness,
+        colour,
+        skin: skin as f32 / n,
+        dark: dark as f32 / n,
+        faces: found.len() as u32,
+        face_area,
+        text_lines,
+        score: 0.0,
+    };
     m.score = score(&m);
     m
 }
@@ -138,7 +178,8 @@ pub fn score(m: &Metrics) -> f32 {
     let exposure = (1.0 - ((m.mean - 0.42).abs() * 2.2)).clamp(0.0, 1.0);
     let contrast = (m.contrast / 0.24).clamp(0.0, 1.0);
     // Laplacian variance is very spread out: compare on a log scale (blurred ~<60, crisp ~>600).
-    let sharp = ((m.sharpness.max(1.0).ln() - 60f32.ln()) / (900f32.ln() - 60f32.ln())).clamp(0.0, 1.0);
+    let sharp =
+        ((m.sharpness.max(1.0).ln() - 60f32.ln()) / (900f32.ln() - 60f32.ln())).clamp(0.0, 1.0);
     let colour = (m.colour / 0.45).clamp(0.0, 1.0);
     // Some skin means someone is in shot; a frame that is mostly skin is a close-up of a hand.
     // Posters are about people: a face in shot counts for most.
@@ -152,7 +193,8 @@ pub fn score(m: &Metrics) -> f32 {
     } else {
         (m.skin / 0.06).clamp(0.0, 1.0) * 0.45
     };
-    let s = (0.20 * exposure + 0.16 * contrast + 0.24 * sharp + 0.10 * colour + 0.30 * people).clamp(0.0, 1.0);
+    let s = (0.20 * exposure + 0.16 * contrast + 0.24 * sharp + 0.10 * colour + 0.30 * people)
+        .clamp(0.0, 1.0);
     // Credits, title cards, captions: a poster with someone else's type on it looks wrong.
     match m.text_lines {
         0 => s,
@@ -169,7 +211,12 @@ pub fn text_lines(img: &RgbImage) -> u32 {
     let (w, h) = img.dimensions();
     let nw = 640.min(w).max(1);
     let nh = ((h as f32 * nw as f32 / w as f32).round() as u32).max(1);
-    let g = imageops::grayscale(&imageops::resize(img, nw, nh, imageops::FilterType::Triangle));
+    let g = imageops::grayscale(&imageops::resize(
+        img,
+        nw,
+        nh,
+        imageops::FilterType::Triangle,
+    ));
     let (cw, ch) = (16u32, 8u32);
     let cols = nw / cw;
     let rows = nh / ch;
@@ -193,7 +240,11 @@ pub fn text_lines(img: &RgbImage) -> u32 {
             }
             px.sort_unstable();
             let median = px[px.len() / 2] as i32;
-            let flat = px.iter().filter(|&&v| (v as i32 - median).abs() <= 14).count() as f32 / px.len() as f32;
+            let flat = px
+                .iter()
+                .filter(|&&v| (v as i32 - median).abs() <= 14)
+                .count() as f32
+                / px.len() as f32;
             let spread = px[px.len() * 95 / 100] as i32 - px[px.len() * 5 / 100] as i32;
             // strokes: several sharp changes per pixel row, strong contrast, mostly flat ground
             texty[(r * cols + c) as usize] = changes >= 2 * ch && spread > 90 && flat >= 0.5;
@@ -234,13 +285,26 @@ pub fn text_lines(img: &RgbImage) -> u32 {
 pub fn faces(img: &RgbImage) -> Vec<(u32, u32, u32, u32)> {
     use std::sync::OnceLock;
     static MODEL: OnceLock<Option<rustface::Model>> = OnceLock::new();
-    let Some(model) = MODEL.get_or_init(|| rustface::read_model(std::io::Cursor::new(&include_bytes!("../models/seeta_fd_frontal_v1.0.bin")[..])).ok()).clone() else {
+    let Some(model) = MODEL
+        .get_or_init(|| {
+            rustface::read_model(std::io::Cursor::new(
+                &include_bytes!("../models/seeta_fd_frontal_v1.0.bin")[..],
+            ))
+            .ok()
+        })
+        .clone()
+    else {
         return Vec::new();
     };
     let (w, h) = img.dimensions();
     let nw = 480.min(w).max(1);
     let nh = ((h as f32 * nw as f32 / w as f32).round() as u32).max(1);
-    let g = imageops::grayscale(&imageops::resize(img, nw, nh, imageops::FilterType::Triangle));
+    let g = imageops::grayscale(&imageops::resize(
+        img,
+        nw,
+        nh,
+        imageops::FilterType::Triangle,
+    ));
     let mut d = rustface::create_detector_with_model(model);
     d.set_min_face_size(28);
     d.set_score_thresh(3.0);
@@ -251,7 +315,12 @@ pub fn faces(img: &RgbImage) -> Vec<(u32, u32, u32, u32)> {
         .into_iter()
         .map(|f| {
             let b = f.bbox();
-            ((b.x().max(0) as f32 * k) as u32, (b.y().max(0) as f32 * k) as u32, (b.width() as f32 * k) as u32, (b.height() as f32 * k) as u32)
+            (
+                (b.x().max(0) as f32 * k) as u32,
+                (b.y().max(0) as f32 * k) as u32,
+                (b.width() as f32 * k) as u32,
+                (b.height() as f32 * k) as u32,
+            )
         })
         .collect()
 }
@@ -264,7 +333,10 @@ pub fn interest(img: &RgbImage) -> GrayImage {
     let mut out = GrayImage::new(w, h);
     for y in 1..h.saturating_sub(1) {
         for x in 1..w.saturating_sub(1) {
-            let p = |dx: i32, dy: i32| g.get_pixel((x as i32 + dx) as u32, (y as i32 + dy) as u32).0[0] as f32;
+            let p = |dx: i32, dy: i32| {
+                g.get_pixel((x as i32 + dx) as u32, (y as i32 + dy) as u32)
+                    .0[0] as f32
+            };
             let gx = p(1, -1) + 2.0 * p(1, 0) + p(1, 1) - p(-1, -1) - 2.0 * p(-1, 0) - p(-1, 1);
             let gy = p(-1, 1) + 2.0 * p(0, 1) + p(1, 1) - p(-1, -1) - 2.0 * p(0, -1) - p(1, -1);
             let mut v = (gx * gx + gy * gy).sqrt() / 4.0;
@@ -291,7 +363,11 @@ pub fn interest(img: &RgbImage) -> GrayImage {
 /// The best crop of `img` with aspect `w:h`, placed over the most interesting part.
 pub fn best_crop(img: &RgbImage, aspect: f32) -> RgbImage {
     let (iw, ih) = img.dimensions();
-    let (cw, ch) = if iw as f32 / ih as f32 > aspect { (((ih as f32) * aspect) as u32, ih) } else { (iw, ((iw as f32) / aspect) as u32) };
+    let (cw, ch) = if iw as f32 / ih as f32 > aspect {
+        (((ih as f32) * aspect) as u32, ih)
+    } else {
+        (iw, ((iw as f32) / aspect) as u32)
+    };
     let cw = cw.clamp(1, iw);
     let ch = ch.clamp(1, ih);
     let map = interest(img);
@@ -312,7 +388,13 @@ pub fn best_crop(img: &RgbImage, aspect: f32) -> RgbImage {
             }
         }
     }
-    let win = if horizontal { ((cw as f32) * sx) as usize } else { ((ch as f32) * sy) as usize }.max(1).min(line.len());
+    let win = if horizontal {
+        ((cw as f32) * sx) as usize
+    } else {
+        ((ch as f32) * sy) as usize
+    }
+    .max(1)
+    .min(line.len());
     let mut best = (0usize, f32::MIN);
     let mut acc: f32 = line[..win].iter().sum();
     let centre = (line.len() - win) as f32 / 2.0;
@@ -326,7 +408,11 @@ pub fn best_crop(img: &RgbImage, aspect: f32) -> RgbImage {
             best = (start, v);
         }
     }
-    let (x, y) = if horizontal { (((best.0 as f32) / sx) as u32, 0) } else { (0, ((best.0 as f32) / sy) as u32) };
+    let (x, y) = if horizontal {
+        (((best.0 as f32) / sx) as u32, 0)
+    } else {
+        (0, ((best.0 as f32) / sy) as u32)
+    };
     let x = x.min(iw - cw);
     let y = y.min(ih - ch);
     imageops::crop_imm(img, x, y, cw, ch).to_image()
@@ -334,12 +420,20 @@ pub fn best_crop(img: &RgbImage, aspect: f32) -> RgbImage {
 
 /// Frames ordered best first, leaving out unusable ones and near-duplicates of a better one.
 pub fn rank(frames: &[RgbImage]) -> Vec<(usize, Metrics)> {
-    let mut scored: Vec<(usize, Metrics)> = frames.iter().enumerate().map(|(i, f)| (i, measure(f))).filter(|(_, m)| m.score > 0.0).collect();
+    let mut scored: Vec<(usize, Metrics)> = frames
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (i, measure(f)))
+        .filter(|(_, m)| m.score > 0.0)
+        .collect();
     scored.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
     let thumbs: Vec<Vec<f32>> = frames.iter().map(thumb).collect();
     let mut kept: Vec<(usize, Metrics)> = Vec::new();
     for (i, m) in scored {
-        if kept.iter().all(|(j, _)| distance(&thumbs[i], &thumbs[*j]) > 0.06) {
+        if kept
+            .iter()
+            .all(|(j, _)| distance(&thumbs[i], &thumbs[*j]) > 0.06)
+        {
             kept.push((i, m));
         }
     }
@@ -347,7 +441,10 @@ pub fn rank(frames: &[RgbImage]) -> Vec<(usize, Metrics)> {
 }
 
 fn thumb(img: &RgbImage) -> Vec<f32> {
-    imageops::resize(img, 16, 9, imageops::FilterType::Triangle).pixels().flat_map(|p| p.0.map(|c| c as f32 / 255.0)).collect()
+    imageops::resize(img, 16, 9, imageops::FilterType::Triangle)
+        .pixels()
+        .flat_map(|p| p.0.map(|c| c as f32 / 255.0))
+        .collect()
 }
 
 fn distance(a: &[f32], b: &[f32]) -> f32 {
@@ -373,7 +470,11 @@ mod tests {
     fn a_busy_frame_beats_a_soft_one() {
         let mut busy = RgbImage::new(320, 180);
         for (x, y, p) in busy.enumerate_pixels_mut() {
-            *p = image::Rgb([((x * 7 + y * 3) % 256) as u8, ((x * 13) % 200) as u8 + 30, ((y * 11) % 180) as u8 + 40]);
+            *p = image::Rgb([
+                ((x * 7 + y * 3) % 256) as u8,
+                ((x * 13) % 200) as u8 + 30,
+                ((y * 11) % 180) as u8 + 40,
+            ]);
         }
         let soft = imageops::blur(&busy, 8.0);
         assert!(measure(&busy).score > measure(&soft).score);
@@ -421,7 +522,18 @@ mod tests {
         }
         assert_eq!(text_lines(&scene), 0);
         // and type costs a frame its place
-        let mut m = Metrics { mean: 0.45, contrast: 0.22, sharpness: 0.5, colour: 0.4, skin: 0.1, dark: 0.1, faces: 1, face_area: 0.05, text_lines: 0, score: 0.0 };
+        let mut m = Metrics {
+            mean: 0.45,
+            contrast: 0.22,
+            sharpness: 0.5,
+            colour: 0.4,
+            skin: 0.1,
+            dark: 0.1,
+            faces: 1,
+            face_area: 0.05,
+            text_lines: 0,
+            score: 0.0,
+        };
         let clean = score(&m);
         assert!(clean > 0.3, "{clean}");
         m.text_lines = 1;

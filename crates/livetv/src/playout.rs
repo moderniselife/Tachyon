@@ -43,7 +43,11 @@ pub struct ChannelFormat {
 
 impl Default for ChannelFormat {
     fn default() -> Self {
-        Self { width: 1280, height: 720, fps: 25 }
+        Self {
+            width: 1280,
+            height: 720,
+            fps: 25,
+        }
     }
 }
 
@@ -53,7 +57,11 @@ impl ChannelFormat {
         match max_height.filter(|h| *h > 0 && (*h as u32) < self.height) {
             Some(h) => {
                 let h = (h as u32) & !1;
-                Self { width: ((h * self.width / self.height) & !1).max(2), height: h.max(2), fps: self.fps }
+                Self {
+                    width: ((h * self.width / self.height) & !1).max(2),
+                    height: h.max(2),
+                    fps: self.fps,
+                }
             }
             None => self,
         }
@@ -91,18 +99,39 @@ fn parse_rate(s: &str) -> Option<f64> {
 pub fn parse_source_probe(json: &str) -> Option<SourceProbe> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let streams = v.get("streams")?.as_array()?;
-    let video = streams.iter().find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("video"))?;
-    let text = |s: &serde_json::Value, k: &str| s.get(k).and_then(|x| x.as_str()).map(str::to_string);
-    let fps = text(video, "avg_frame_rate").as_deref().and_then(parse_rate).or_else(|| text(video, "r_frame_rate").as_deref().and_then(parse_rate)).unwrap_or(0.0);
-    let duration_ms = v.get("format").and_then(|f| f.get("duration")).and_then(|d| d.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| d.as_f64())).filter(|d| *d > 0.0).map(|d| (d * 1000.0) as i64);
+    let video = streams
+        .iter()
+        .find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("video"))?;
+    let text =
+        |s: &serde_json::Value, k: &str| s.get(k).and_then(|x| x.as_str()).map(str::to_string);
+    let fps = text(video, "avg_frame_rate")
+        .as_deref()
+        .and_then(parse_rate)
+        .or_else(|| text(video, "r_frame_rate").as_deref().and_then(parse_rate))
+        .unwrap_or(0.0);
+    let duration_ms = v
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|d| {
+            d.as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| d.as_f64())
+        })
+        .filter(|d| *d > 0.0)
+        .map(|d| (d * 1000.0) as i64);
     Some(SourceProbe {
-        vcodec: tachyon_playback::profile::norm_codec(&text(video, "codec_name").unwrap_or_default()),
+        vcodec: tachyon_playback::profile::norm_codec(
+            &text(video, "codec_name").unwrap_or_default(),
+        ),
         width: video.get("width").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
         height: video.get("height").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
         fps,
         pix_fmt: text(video, "pix_fmt"),
-        interlaced: text(video, "field_order").is_some_and(|f| !matches!(f.as_str(), "progressive" | "unknown")),
-        has_audio: streams.iter().any(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio")),
+        interlaced: text(video, "field_order")
+            .is_some_and(|f| !matches!(f.as_str(), "progressive" | "unknown")),
+        has_audio: streams
+            .iter()
+            .any(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio")),
         duration_ms,
     })
 }
@@ -143,7 +172,12 @@ pub enum Pace {
 fn pace_args(p: Pace) -> Vec<String> {
     match p {
         Pace::Realtime => vec!["-re".into()],
-        Pace::Burst(n) => vec!["-readrate".into(), "1".into(), "-readrate_initial_burst".into(), n.to_string()],
+        Pace::Burst(n) => vec![
+            "-readrate".into(),
+            "1".into(),
+            "-readrate_initial_burst".into(),
+            n.to_string(),
+        ],
     }
 }
 
@@ -153,24 +187,77 @@ fn hls_out_args(dir: &Path, prefix: &str, segment_secs: u32) -> Vec<String> {
     let list = dir.join(format!("{prefix}.m3u8"));
     let mut a: Vec<String> = vec![];
     let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
-    push(&["-max_muxing_queue_size", "2048", "-video_track_timescale", "90000", "-f", "hls", "-hls_time", &segment_secs.to_string(), "-hls_list_size", "12"]);
-    push(&["-hls_flags", "independent_segments+temp_file", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", &format!("{prefix}_init.mp4")]);
-    push(&["-hls_segment_filename", &seg.to_string_lossy(), &list.to_string_lossy()]);
+    push(&[
+        "-max_muxing_queue_size",
+        "2048",
+        "-video_track_timescale",
+        "90000",
+        "-f",
+        "hls",
+        "-hls_time",
+        &segment_secs.to_string(),
+        "-hls_list_size",
+        "12",
+    ]);
+    push(&[
+        "-hls_flags",
+        "independent_segments+temp_file",
+        "-hls_segment_type",
+        "fmp4",
+        "-hls_fmp4_init_filename",
+        &format!("{prefix}_init.mp4"),
+    ]);
+    push(&[
+        "-hls_segment_filename",
+        &seg.to_string_lossy(),
+        &list.to_string_lossy(),
+    ]);
     a
 }
 
 fn audio_args() -> Vec<String> {
-    ["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k", "-af", "aresample=async=1000"].iter().map(|s| s.to_string()).collect()
+    [
+        "-c:a",
+        "aac",
+        "-ac",
+        "2",
+        "-ar",
+        "48000",
+        "-b:a",
+        "160k",
+        "-af",
+        "aresample=async=1000",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// The picture filter and encoder for a re-encode (software, or the configured hardware path).
-fn encode_args(cfg: &FfmpegConfig, f: &ChannelFormat, interlaced: bool, segment_secs: u32) -> (Vec<String>, Vec<String>) {
+fn encode_args(
+    cfg: &FfmpegConfig,
+    f: &ChannelFormat,
+    interlaced: bool,
+    segment_secs: u32,
+) -> (Vec<String>, Vec<String>) {
     let hw = effective_hw(cfg, VideoCodecOut::H264);
     let dev = cfg.device.as_deref().unwrap_or("/dev/dri/renderD128");
     let mut pre: Vec<String> = vec![];
     match hw {
-        Hwaccel::Vaapi => pre.extend(["-init_hw_device".into(), format!("vaapi=hw:{dev}"), "-filter_hw_device".into(), "hw".into()]),
-        Hwaccel::Qsv => pre.extend(["-init_hw_device".into(), format!("vaapi=va:{dev}"), "-init_hw_device".into(), "qsv=hw@va".into(), "-filter_hw_device".into(), "hw".into()]),
+        Hwaccel::Vaapi => pre.extend([
+            "-init_hw_device".into(),
+            format!("vaapi=hw:{dev}"),
+            "-filter_hw_device".into(),
+            "hw".into(),
+        ]),
+        Hwaccel::Qsv => pre.extend([
+            "-init_hw_device".into(),
+            format!("vaapi=va:{dev}"),
+            "-init_hw_device".into(),
+            "qsv=hw@va".into(),
+            "-filter_hw_device".into(),
+            "hw".into(),
+        ]),
         _ => {}
     }
     let (w, h) = (f.width, f.height);
@@ -178,7 +265,9 @@ fn encode_args(cfg: &FfmpegConfig, f: &ChannelFormat, interlaced: bool, segment_
     if interlaced {
         chain.push("yadif=deint=interlaced".into());
     }
-    chain.push(format!("scale={w}:{h}:force_original_aspect_ratio=decrease"));
+    chain.push(format!(
+        "scale={w}:{h}:force_original_aspect_ratio=decrease"
+    ));
     chain.push(format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"));
     chain.push("setsar=1".into());
     chain.push(format!("fps={}", f.fps));
@@ -190,13 +279,48 @@ fn encode_args(cfg: &FfmpegConfig, f: &ChannelFormat, interlaced: bool, segment_
     let buf = format!("{}k", f.bitrate_kbps() * 2);
     let mut v: Vec<String> = vec!["-vf".into(), chain.join(",")];
     let enc: &[&str] = match hw {
-        Hwaccel::None => &["-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1", "-crf", "23", "-maxrate", &rate, "-bufsize", &buf],
+        Hwaccel::None => &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-profile:v",
+            "high",
+            "-level",
+            "4.1",
+            "-crf",
+            "23",
+            "-maxrate",
+            &rate,
+            "-bufsize",
+            &buf,
+        ],
         Hwaccel::Vaapi => &["-c:v", "h264_vaapi", "-b:v", &rate, "-maxrate", &rate],
-        Hwaccel::Qsv => &["-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", &rate, "-maxrate", &rate],
-        Hwaccel::Nvenc => &["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-b:v", &rate, "-maxrate", &rate, "-bufsize", &buf],
+        Hwaccel::Qsv => &[
+            "-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", &rate, "-maxrate", &rate,
+        ],
+        Hwaccel::Nvenc => &[
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p4",
+            "-rc",
+            "vbr",
+            "-b:v",
+            &rate,
+            "-maxrate",
+            &rate,
+            "-bufsize",
+            &buf,
+        ],
     };
     v.extend(enc.iter().map(|s| s.to_string()));
-    v.extend(["-force_key_frames".into(), format!("expr:gte(t,n_forced*{segment_secs})"), "-sc_threshold".into(), "0".into()]);
+    v.extend([
+        "-force_key_frames".into(),
+        format!("expr:gte(t,n_forced*{segment_secs})"),
+        "-sc_threshold".into(),
+        "0".into(),
+    ]);
     (pre, v)
 }
 
@@ -216,7 +340,10 @@ pub struct ProgrammeJob<'a> {
 }
 
 pub fn programme_args(cfg: &FfmpegConfig, j: &ProgrammeJob) -> Vec<String> {
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y"].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let (pre, venc) = match j.mode {
         VideoMode::Copy => (vec![], vec!["-c:v".to_string(), "copy".into()]),
         VideoMode::Encode => encode_args(cfg, j.fmt, j.probe.interlaced, j.segment_secs),
@@ -226,11 +353,42 @@ pub fn programme_args(cfg: &FfmpegConfig, j: &ProgrammeJob) -> Vec<String> {
     if j.seek_ms > 0 {
         a.extend(["-ss".into(), format!("{:.3}", j.seek_ms as f64 / 1000.0)]);
     }
-    a.extend(["-fflags".into(), "+genpts+discardcorrupt".into(), "-analyzeduration".into(), "3000000".into(), "-probesize".into(), "8000000".into(), "-protocol_whitelist".into(), "file,http,https,tcp,tls,crypto".into(), "-i".into(), j.input.into()]);
+    a.extend([
+        "-fflags".into(),
+        "+genpts+discardcorrupt".into(),
+        "-analyzeduration".into(),
+        "3000000".into(),
+        "-probesize".into(),
+        "8000000".into(),
+        "-protocol_whitelist".into(),
+        "file,http,https,tcp,tls,crypto".into(),
+        "-i".into(),
+        j.input.into(),
+    ]);
     if !j.probe.has_audio {
-        a.extend(["-f".into(), "lavfi".into(), "-i".into(), "anullsrc=r=48000:cl=stereo".into()]);
+        a.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "anullsrc=r=48000:cl=stereo".into(),
+        ]);
     }
-    a.extend(["-t".into(), format!("{:.3}", j.dur_secs.max(0.1)), "-map".into(), "0:v:0".into(), "-map".into(), if j.probe.has_audio { "0:a:0".into() } else { "1:a:0".into() }, "-sn".into(), "-dn".into(), "-map_metadata".into(), "-1".into()]);
+    a.extend([
+        "-t".into(),
+        format!("{:.3}", j.dur_secs.max(0.1)),
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        if j.probe.has_audio {
+            "0:a:0".into()
+        } else {
+            "1:a:0".into()
+        },
+        "-sn".into(),
+        "-dn".into(),
+        "-map_metadata".into(),
+        "-1".into(),
+    ]);
     a.extend(venc);
     a.extend(audio_args());
     a.extend(["-output_ts_offset".into(), format!("{:.3}", j.ts_offset)]);
@@ -252,14 +410,36 @@ pub struct SlateJob<'a> {
 
 pub fn slate_args(cfg: &FfmpegConfig, j: &SlateJob) -> Vec<String> {
     let f = j.fmt;
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y"].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     // the slate is encoded exactly like an encoded programme: the same parameters in every init segment
     let (pre, venc) = encode_args(cfg, f, false, j.segment_secs);
     a.extend(pre);
     a.extend(pace_args(j.pace));
-    a.extend(["-f".into(), "lavfi".into(), "-i".into(), format!("color=c=0x14202e:s={}x{}:r={}", f.width, f.height, f.fps)]);
-    a.extend(["-f".into(), "lavfi".into(), "-i".into(), "anullsrc=r=48000:cl=stereo".into()]);
-    a.extend(["-t".into(), format!("{:.3}", j.dur_secs.max(0.1)), "-map".into(), "0:v:0".into(), "-map".into(), "1:a:0".into(), "-map_metadata".into(), "-1".into()]);
+    a.extend([
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        format!("color=c=0x14202e:s={}x{}:r={}", f.width, f.height, f.fps),
+    ]);
+    a.extend([
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        "anullsrc=r=48000:cl=stereo".into(),
+    ]);
+    a.extend([
+        "-t".into(),
+        format!("{:.3}", j.dur_secs.max(0.1)),
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        "1:a:0".into(),
+        "-map_metadata".into(),
+        "-1".into(),
+    ]);
     // the text goes in front of encode_args' chain (`-vf` is its first option)
     let mut venc = venc;
     if let (Some((text, font)), Some(i)) = (j.text, venc.iter().position(|x| x == "-vf")) {
@@ -274,10 +454,19 @@ pub fn slate_args(cfg: &FfmpegConfig, j: &SlateJob) -> Vec<String> {
 
 /// A font ffmpeg's `drawtext` can use, if this machine has one.
 pub fn find_font() -> Option<String> {
-    ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf", "/Library/Fonts/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"]
-        .iter()
-        .find(|p| Path::new(p).exists())
-        .map(|p| p.to_string())
+    [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "/Library/Fonts/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ]
+    .iter()
+    .find(|p| Path::new(p).exists())
+    .map(|p| p.to_string())
 }
 
 // ---- backend and clock ----------------------------------------------------------------------
@@ -317,10 +506,19 @@ pub struct PickHint {
 #[async_trait]
 pub trait PlayoutBackend: Send + Sync + 'static {
     /// The file to play for a title (`file_id` when the schedule pinned one and it is available).
-    async fn resolve(&self, title_id: i64, file_id: Option<i64>, hint: PickHint) -> anyhow::Result<SourceMedia>;
+    async fn resolve(
+        &self,
+        title_id: i64,
+        file_id: Option<i64>,
+        hint: PickHint,
+    ) -> anyhow::Result<SourceMedia>;
     /// The file for a programme that lives on a friend's Plex server (`Airing::remote`), for the
     /// channel `vchannel`; only called for channels that allow friends' servers.
-    async fn resolve_remote(&self, _remote: &tachyon_channels::model::RemoteRef, _vchannel: i64) -> anyhow::Result<SourceMedia> {
+    async fn resolve_remote(
+        &self,
+        _remote: &tachyon_channels::model::RemoteRef,
+        _vchannel: i64,
+    ) -> anyhow::Result<SourceMedia> {
         anyhow::bail!("streaming from friends' Plex servers is not available")
     }
     /// Starts reading the file (from `offset_ms`) into the read-ahead before ffmpeg asks.
@@ -482,7 +680,9 @@ pub struct TsStream {
 impl TsStream {
     /// The next chunk of the stream; None when it ended.
     pub async fn next_chunk(&mut self) -> std::io::Result<Option<Bytes>> {
-        let Some(out) = self.child.stdout.as_mut() else { return Ok(None) };
+        let Some(out) = self.child.stdout.as_mut() else {
+            return Ok(None);
+        };
         let mut buf = vec![0u8; 64 * 1024];
         let n = out.read(&mut buf).await?;
         if n == 0 {
@@ -524,18 +724,44 @@ pub fn valid_file(name: &str) -> bool {
     if name == "index.m3u8" {
         return true;
     }
-    let Some(rest) = name.strip_prefix('a') else { return false };
-    let Some((n, tail)) = rest.split_once('_') else { return false };
+    let Some(rest) = name.strip_prefix('a') else {
+        return false;
+    };
+    let Some((n, tail)) = rest.split_once('_') else {
+        return false;
+    };
     if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    tail == "init.mp4" || tail.strip_prefix("seg_").and_then(|t| t.strip_suffix(".m4s")).is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+    tail == "init.mp4"
+        || tail
+            .strip_prefix("seg_")
+            .and_then(|t| t.strip_suffix(".m4s"))
+            .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl PlayoutManager {
-    pub fn new(cfg: PlayoutConfig, schedule: Arc<dyn Schedule>, backend: Arc<dyn PlayoutBackend>, clock: Arc<dyn Clock>) -> Arc<Self> {
-        let font = find_font().filter(|_| cfg.ffmpeg.caps.has_filter("drawtext") || cfg.ffmpeg.caps.filter_names().is_empty());
-        Arc::new(Self { d: Arc::new(Inner { cfg, schedule, backend, clock, probes: Mutex::new(HashMap::new()), pace: tokio::sync::OnceCell::new(), font }), state: Mutex::new(State::default()) })
+    pub fn new(
+        cfg: PlayoutConfig,
+        schedule: Arc<dyn Schedule>,
+        backend: Arc<dyn PlayoutBackend>,
+        clock: Arc<dyn Clock>,
+    ) -> Arc<Self> {
+        let font = find_font().filter(|_| {
+            cfg.ffmpeg.caps.has_filter("drawtext") || cfg.ffmpeg.caps.filter_names().is_empty()
+        });
+        Arc::new(Self {
+            d: Arc::new(Inner {
+                cfg,
+                schedule,
+                backend,
+                clock,
+                probes: Mutex::new(HashMap::new()),
+                pace: tokio::sync::OnceCell::new(),
+                font,
+            }),
+            state: Mutex::new(State::default()),
+        })
     }
 
     pub fn config(&self) -> &PlayoutConfig {
@@ -547,12 +773,27 @@ impl PlayoutManager {
     }
 
     pub fn live_channels(&self, tuner: i64) -> HashSet<i64> {
-        self.state.lock().unwrap().runs.values().filter(|r| r.ch.tuner_id == tuner).map(|r| r.ch.id).collect()
+        self.state
+            .lock()
+            .unwrap()
+            .runs
+            .values()
+            .filter(|r| r.ch.tuner_id == tuner)
+            .map(|r| r.ch.id)
+            .collect()
     }
 
     pub fn viewers(&self, tuner: i64) -> usize {
         let st = self.state.lock().unwrap();
-        st.sessions.values().filter(|s| s.run.ch.tuner_id == tuner).count() + st.runs.values().filter(|r| r.ch.tuner_id == tuner).map(|r| r.holds.load(Ordering::SeqCst)).sum::<usize>()
+        st.sessions
+            .values()
+            .filter(|s| s.run.ch.tuner_id == tuner)
+            .count()
+            + st.runs
+                .values()
+                .filter(|r| r.ch.tuner_id == tuner)
+                .map(|r| r.holds.load(Ordering::SeqCst))
+                .sum::<usize>()
     }
 
     pub fn runs(&self) -> Vec<PlayoutRunInfo> {
@@ -564,8 +805,17 @@ impl PlayoutManager {
                 PlayoutRunInfo {
                     channel_id: r.ch.id.to_string(),
                     tuner_id: r.ch.tuner_id.to_string(),
-                    viewers: st.sessions.values().filter(|x| Arc::ptr_eq(&x.run, r)).count() + r.holds.load(Ordering::SeqCst),
-                    method: if s.method.is_empty() { "starting".into() } else { s.method.to_string() },
+                    viewers: st
+                        .sessions
+                        .values()
+                        .filter(|x| Arc::ptr_eq(&x.run, r))
+                        .count()
+                        + r.holds.load(Ordering::SeqCst),
+                    method: if s.method.is_empty() {
+                        "starting".into()
+                    } else {
+                        s.method.to_string()
+                    },
                     started_secs_ago: r.started.elapsed().as_secs(),
                     now_playing: s.now_playing,
                 }
@@ -574,20 +824,45 @@ impl PlayoutManager {
     }
 
     /// The run of this channel (starting it when there is none) once it has its first segment.
-    async fn acquire(self: &Arc<Self>, ch: &PlayoutChannel, profile: Option<&ClientProfile>, uniform: bool) -> Result<Arc<Run>, LiveError> {
+    async fn acquire(
+        self: &Arc<Self>,
+        ch: &PlayoutChannel,
+        profile: Option<&ClientProfile>,
+        uniform: bool,
+    ) -> Result<Arc<Run>, LiveError> {
         let fmt = self.d.cfg.format.capped(profile.and_then(|p| p.max_height));
         let base = format!("{}:{}x{}", ch.vchannel, fmt.width, fmt.height);
-        let key = if uniform { format!("{base}:u") } else { base.clone() };
+        let key = if uniform {
+            format!("{base}:u")
+        } else {
+            base.clone()
+        };
         let run = {
             let mut st = self.state.lock().unwrap();
             // a viewer joins the uniform run when there is one (a recording needs it anyway)
-            let existing = if uniform { st.runs.get(&key) } else { st.runs.get(&format!("{base}:u")).or_else(|| st.runs.get(&key)) }.cloned();
+            let existing = if uniform {
+                st.runs.get(&key)
+            } else {
+                st.runs
+                    .get(&format!("{base}:u"))
+                    .or_else(|| st.runs.get(&key))
+            }
+            .cloned();
             match existing {
                 Some(r) => r.clone(),
                 None => {
-                    let used: HashSet<i64> = st.runs.values().filter(|r| r.ch.tuner_id == ch.tuner_id).map(|r| r.ch.id).collect();
+                    let used: HashSet<i64> = st
+                        .runs
+                        .values()
+                        .filter(|r| r.ch.tuner_id == ch.tuner_id)
+                        .map(|r| r.ch.id)
+                        .collect();
                     if !used.contains(&ch.id) && used.len() >= ch.tuner_count {
-                        return Err(LiveError::Busy { tuner: ch.tuner_name.clone(), in_use: used.len(), count: ch.tuner_count });
+                        return Err(LiveError::Busy {
+                            tuner: ch.tuner_name.clone(),
+                            in_use: used.len(),
+                            count: ch.tuner_count,
+                        });
                     }
                     let id = hex::encode(rand::random::<[u8; 6]>());
                     let (stop, rx) = watch::channel(false);
@@ -596,7 +871,11 @@ impl PlayoutManager {
                         uniform,
                         ch: ch.clone(),
                         fmt,
-                        dir: self.d.cfg.work_dir.join(format!("playout-{}-{id}", ch.vchannel)),
+                        dir: self
+                            .d
+                            .cfg
+                            .work_dir
+                            .join(format!("playout-{}-{id}", ch.vchannel)),
                         started: Instant::now(),
                         holds: AtomicUsize::new(0),
                         empty_since: Mutex::new(None),
@@ -628,19 +907,33 @@ impl PlayoutManager {
                 }
             }
             if Instant::now() > deadline {
-                return Err(format!("{} didn't produce a segment within {} s", run.ch.name, self.d.cfg.start_timeout.as_secs()));
+                return Err(format!(
+                    "{} didn't produce a segment within {} s",
+                    run.ch.name,
+                    self.d.cfg.start_timeout.as_secs()
+                ));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
     /// A viewer tunes the channel.
-    pub async fn play(self: &Arc<Self>, ch: &PlayoutChannel, profile: Option<&ClientProfile>) -> Result<LiveSession, LiveError> {
+    pub async fn play(
+        self: &Arc<Self>,
+        ch: &PlayoutChannel,
+        profile: Option<&ClientProfile>,
+    ) -> Result<LiveSession, LiveError> {
         let run = self.acquire(ch, profile, false).await?;
         let sid = hex::encode(rand::random::<[u8; 12]>());
         {
             let mut st = self.state.lock().unwrap();
-            st.sessions.insert(sid.clone(), Sess { run: run.clone(), last_seen: Instant::now() });
+            st.sessions.insert(
+                sid.clone(),
+                Sess {
+                    run: run.clone(),
+                    last_seen: Instant::now(),
+                },
+            );
             *run.empty_since.lock().unwrap() = None;
         }
         if let Err(e) = self.wait_ready(&run).await {
@@ -649,11 +942,24 @@ impl PlayoutManager {
             return Err(LiveError::Failed(e));
         }
         let method = run.status.lock().unwrap().method;
-        Ok(LiveSession { id: sid, channel_id: ch.id, method: if method == "transcode" { "transcode" } else { "remux" }, reasons: vec!["playout: scheduled channel, normalised to H.264 + AAC".into()] })
+        Ok(LiveSession {
+            id: sid,
+            channel_id: ch.id,
+            method: if method == "transcode" {
+                "transcode"
+            } else {
+                "remux"
+            },
+            reasons: vec!["playout: scheduled channel, normalised to H.264 + AAC".into()],
+        })
     }
 
     /// Keeps the channel's run alive for a recording or a TS stream and returns when it has a segment.
-    pub async fn hold(self: &Arc<Self>, ch: &PlayoutChannel, profile: Option<&ClientProfile>) -> Result<Hold, LiveError> {
+    pub async fn hold(
+        self: &Arc<Self>,
+        ch: &PlayoutChannel,
+        profile: Option<&ClientProfile>,
+    ) -> Result<Hold, LiveError> {
         let run = self.acquire(ch, profile, true).await?;
         run.holds.fetch_add(1, Ordering::SeqCst);
         *run.empty_since.lock().unwrap() = None;
@@ -670,15 +976,37 @@ impl PlayoutManager {
     pub async fn open_ts(self: &Arc<Self>, ch: &PlayoutChannel) -> Result<TsStream, LiveError> {
         let hold = self.hold(ch, None).await?;
         let child = Command::new(&self.d.cfg.ffmpeg.path)
-            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-allowed_extensions", "ALL", "-i"])
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-allowed_extensions",
+                "ALL",
+                "-i",
+            ])
             .arg(hold.playlist_path())
-            .args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers", "pipe:1"])
+            .args([
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-c",
+                "copy",
+                "-f",
+                "mpegts",
+                "-mpegts_flags",
+                "+resend_headers",
+                "pipe:1",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| LiveError::Failed(format!("cannot run {}: {e}", self.d.cfg.ffmpeg.path)))?;
+            .map_err(|e| {
+                LiveError::Failed(format!("cannot run {}: {e}", self.d.cfg.ffmpeg.path))
+            })?;
         Ok(TsStream { child, _hold: hold })
     }
 
@@ -693,7 +1021,10 @@ impl PlayoutManager {
         let _ = run.stop.send(true);
         let task = run.task.lock().unwrap().take();
         if let Some(mut t) = task {
-            if tokio::time::timeout(Duration::from_secs(5), &mut t).await.is_err() {
+            if tokio::time::timeout(Duration::from_secs(5), &mut t)
+                .await
+                .is_err()
+            {
                 t.abort();
             }
         }
@@ -715,7 +1046,11 @@ impl PlayoutManager {
     }
 
     /// The playlist or a segment of a session's run.
-    pub async fn file(&self, session: &str, name: &str) -> Result<(Bytes, &'static str), FetchError> {
+    pub async fn file(
+        &self,
+        session: &str,
+        name: &str,
+    ) -> Result<(Bytes, &'static str), FetchError> {
         if !valid_file(name) {
             return Err(FetchError::NotFound);
         }
@@ -725,8 +1060,14 @@ impl PlayoutManager {
             s.last_seen = Instant::now();
             s.run.dir.clone()
         };
-        let bytes = tokio::fs::read(dir.join(name)).await.map_err(|_| FetchError::NotFound)?;
-        let ct = if name.ends_with(".m3u8") { "application/vnd.apple.mpegurl" } else { "video/mp4" };
+        let bytes = tokio::fs::read(dir.join(name))
+            .await
+            .map_err(|_| FetchError::NotFound)?;
+        let ct = if name.ends_with(".m3u8") {
+            "application/vnd.apple.mpegurl"
+        } else {
+            "video/mp4"
+        };
         Ok((Bytes::from(bytes), ct))
     }
 
@@ -739,8 +1080,14 @@ impl PlayoutManager {
             st.sessions.retain(|_, s| s.last_seen.elapsed() < idle);
             let runs: Vec<Arc<Run>> = st.runs.values().cloned().collect();
             for r in runs {
-                let watched = r.holds.load(Ordering::SeqCst) > 0 || st.sessions.values().any(|s| Arc::ptr_eq(&s.run, &r));
-                let ended = r.task.lock().unwrap().as_ref().is_some_and(|t| t.is_finished());
+                let watched = r.holds.load(Ordering::SeqCst) > 0
+                    || st.sessions.values().any(|s| Arc::ptr_eq(&s.run, &r));
+                let ended = r
+                    .task
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|t| t.is_finished());
                 let mut empty = r.empty_since.lock().unwrap();
                 if watched {
                     *empty = None;
@@ -778,12 +1125,22 @@ fn ms(secs: f64) -> chrono::Duration {
 
 /// Whether this ffmpeg can burst-read (version 7 and later), else `-re`.
 async fn detect_pace(path: &str) -> Pace {
-    let out = Command::new(path).arg("-version").stdin(Stdio::null()).output().await.ok();
+    let out = Command::new(path)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .ok();
     let major = out
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .and_then(|t| t.lines().next().map(str::to_string))
         .and_then(|l| l.split_whitespace().nth(2).map(str::to_string))
-        .and_then(|v| v.trim_start_matches(|c: char| !c.is_ascii_digit()).split(['.', '-']).next().and_then(|m| m.parse::<u32>().ok()));
+        .and_then(|v| {
+            v.trim_start_matches(|c: char| !c.is_ascii_digit())
+                .split(['.', '-'])
+                .next()
+                .and_then(|m| m.parse::<u32>().ok())
+        });
     match major {
         Some(m) if m >= 7 => Pace::Burst(8),
         _ => Pace::Realtime,
@@ -793,12 +1150,36 @@ async fn detect_pace(path: &str) -> Pace {
 async fn probe_file(ffprobe: &str, input: &str) -> anyhow::Result<SourceProbe> {
     let out = tokio::time::timeout(
         Duration::from_secs(30),
-        Command::new(ffprobe).args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format", "-analyzeduration", "5000000", "-probesize", "10000000", input]).stdin(Stdio::null()).kill_on_drop(true).output(),
+        Command::new(ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_streams",
+                "-show_format",
+                "-analyzeduration",
+                "5000000",
+                "-probesize",
+                "10000000",
+                input,
+            ])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
     )
     .await
     .map_err(|_| anyhow::anyhow!("ffprobe timed out"))??;
-    anyhow::ensure!(out.status.success(), "ffprobe failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
-    parse_source_probe(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| anyhow::anyhow!("the file has no video"))
+    anyhow::ensure!(
+        out.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .last()
+            .unwrap_or("")
+    );
+    parse_source_probe(&String::from_utf8_lossy(&out.stdout))
+        .ok_or_else(|| anyhow::anyhow!("the file has no video"))
 }
 
 impl Inner {
@@ -816,10 +1197,26 @@ impl Inner {
 
     /// The file for an airing and what it contains; the prefetched one when it is the same airing.
     async fn prepare(&self, run: &Run, a: &Airing) -> anyhow::Result<(SourceMedia, SourceProbe)> {
-        let pre = run.prefetched.lock().unwrap().take().filter(|(start, _)| *start == a.starts_at).map(|(_, m)| m);
+        let pre = run
+            .prefetched
+            .lock()
+            .unwrap()
+            .take()
+            .filter(|(start, _)| *start == a.starts_at)
+            .map(|(_, m)| m);
         let media = match pre {
             Some(m) => m,
-            None => resolve_airing(&*self.backend, a, run.ch.vchannel, PickHint { height: run.fmt.height }).await?,
+            None => {
+                resolve_airing(
+                    &*self.backend,
+                    a,
+                    run.ch.vchannel,
+                    PickHint {
+                        height: run.fmt.height,
+                    },
+                )
+                .await?
+            }
         };
         let probe = self.probe(&media).await?;
         Ok((media, probe))
@@ -861,12 +1258,25 @@ async fn write_playlist(dir: &Path, st: &Stitcher) {
 
 async fn tail_log(path: &Path) -> String {
     let log = tokio::fs::read_to_string(path).await.unwrap_or_default();
-    log.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ")
+    log.lines()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 #[allow(clippy::large_enum_variant)]
 enum ItemKind {
-    Programme { airing: Airing, media: SourceMedia, probe: SourceProbe, mode: VideoMode, seek_ms: i64 },
+    Programme {
+        airing: Airing,
+        media: SourceMedia,
+        probe: SourceProbe,
+        mode: VideoMode,
+        seek_ms: i64,
+    },
     Slate,
 }
 
@@ -920,7 +1330,9 @@ impl Driver {
 
     /// Appends new segments of `<prefix>.m3u8`; returns the seconds added.
     async fn drain(&mut self, prefix: &str, seen: &mut HashSet<String>) -> f64 {
-        let text = tokio::fs::read_to_string(self.run.dir.join(format!("{prefix}.m3u8"))).await.unwrap_or_default();
+        let text = tokio::fs::read_to_string(self.run.dir.join(format!("{prefix}.m3u8")))
+            .await
+            .unwrap_or_default();
         let mut added = 0.0;
         let mut changed = false;
         for (uri, dur) in parse_media_playlist(&text) {
@@ -942,7 +1354,10 @@ impl Driver {
     fn spawn_ffmpeg(&self, args: &[String], prefix: &str) -> Option<Child> {
         let log = std::fs::File::create(self.run.dir.join(format!("{prefix}.log"))).ok();
         let mut cmd = Command::new(&self.d.cfg.ffmpeg.path);
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .kill_on_drop(true);
         match log {
             Some(l) => cmd.stderr(l),
             None => cmd.stderr(Stdio::null()),
@@ -959,7 +1374,13 @@ impl Driver {
     /// Stitches the segments of a running ffmpeg until it ends: (seconds produced, exited fine, stopped).
     /// `warm` is (the instant the item's first segment covers, the item's end): the next
     /// programme is prepared shortly before that end.
-    async fn pump(&mut self, child: &mut Child, prefix: &str, warm: Option<(DateTime<Utc>, DateTime<Utc>)>, stop: &mut watch::Receiver<bool>) -> (f64, bool, bool) {
+    async fn pump(
+        &mut self,
+        child: &mut Child,
+        prefix: &str,
+        warm: Option<(DateTime<Utc>, DateTime<Utc>)>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> (f64, bool, bool) {
         let mut seen = HashSet::new();
         let mut produced = 0.0;
         let mut warmed = false;
@@ -980,7 +1401,11 @@ impl Driver {
             }
             produced += self.drain(prefix, &mut seen).await;
             if let Some((cursor, until)) = warm {
-                if !warmed && secs_between(cursor + ms(produced), until) <= self.d.cfg.warm_lead.as_secs_f64() && until > self.d.clock.now() {
+                if !warmed
+                    && secs_between(cursor + ms(produced), until)
+                        <= self.d.cfg.warm_lead.as_secs_f64()
+                    && until > self.d.clock.now()
+                {
                     warmed = true;
                     let (d, run) = (self.d.clone(), self.run.clone());
                     tokio::spawn(async move { prefetch(d, run, until).await });
@@ -995,9 +1420,22 @@ impl Driver {
     /// Runs one ffmpeg and stitches its segments until it ends. With a `cover`, a slate plays
     /// until ffmpeg has written its first segment (a slow source can take a long while to open);
     /// if that takes longer than the cover's deadline ffmpeg is stopped and `timed_out` is set.
-    async fn run_item(&mut self, args: Vec<String>, prefix: &str, cursor: DateTime<Utc>, until: DateTime<Utc>, cover: Option<&mut Cover>, stop: &mut watch::Receiver<bool>) -> ItemOutcome {
+    async fn run_item(
+        &mut self,
+        args: Vec<String>,
+        prefix: &str,
+        cursor: DateTime<Utc>,
+        until: DateTime<Utc>,
+        cover: Option<&mut Cover>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> ItemOutcome {
         let Some(mut child) = self.spawn_ffmpeg(&args, prefix) else {
-            return ItemOutcome { produced: 0.0, exited_ok: false, stopped: false, timed_out: false };
+            return ItemOutcome {
+                produced: 0.0,
+                exited_ok: false,
+                stopped: false,
+                timed_out: false,
+            };
         };
         if let Some(cv) = cover {
             let list = self.run.dir.join(format!("{prefix}.m3u8"));
@@ -1010,12 +1448,22 @@ impl Driver {
                 if gone || *stop.borrow() || cv.expired() {
                     let stopped = *stop.borrow();
                     let _ = child.kill().await;
-                    return ItemOutcome { produced: 0.0, exited_ok: false, stopped, timed_out: !gone && !stopped };
+                    return ItemOutcome {
+                        produced: 0.0,
+                        exited_ok: false,
+                        stopped,
+                        timed_out: !gone && !stopped,
+                    };
                 }
                 if self.cover_open(cv) {
                     if self.cover_step(cv, stop).await {
                         let _ = child.kill().await;
-                        return ItemOutcome { produced: 0.0, exited_ok: false, stopped: true, timed_out: false };
+                        return ItemOutcome {
+                            produced: 0.0,
+                            exited_ok: false,
+                            stopped: true,
+                            timed_out: false,
+                        };
                     }
                 } else {
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1023,8 +1471,15 @@ impl Driver {
             }
         }
         self.stitcher.begin_item(&format!("{prefix}_init.mp4"));
-        let (produced, exited_ok, stopped) = self.pump(&mut child, prefix, Some((cursor, until)), stop).await;
-        ItemOutcome { produced, exited_ok, stopped, timed_out: false }
+        let (produced, exited_ok, stopped) = self
+            .pump(&mut child, prefix, Some((cursor, until)), stop)
+            .await;
+        ItemOutcome {
+            produced,
+            exited_ok,
+            stopped,
+            timed_out: false,
+        }
     }
 
     /// Whether the cover slate should play now (the wait has outlasted its grace).
@@ -1041,7 +1496,9 @@ impl Driver {
             tokio::time::sleep(Duration::from_millis(200)).await;
             return *stop.borrow();
         }
-        let (secs, stopped) = self.slate_chunk(COVER_CHUNK_SECS, cv.text.as_deref(), stop).await;
+        let (secs, stopped) = self
+            .slate_chunk(COVER_CHUNK_SECS, cv.text.as_deref(), stop)
+            .await;
         if secs <= 0.0 {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -1050,11 +1507,25 @@ impl Driver {
     }
 
     /// One slate of `secs` seconds as its own item; (seconds produced, stopped).
-    async fn slate_chunk(&mut self, secs: f64, text: Option<&Path>, stop: &mut watch::Receiver<bool>) -> (f64, bool) {
+    async fn slate_chunk(
+        &mut self,
+        secs: f64,
+        text: Option<&Path>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> (f64, bool) {
         self.seen_items += 1;
         let prefix = format!("a{}", self.seen_items);
         let text = text.zip(self.d.font.as_deref());
-        let job = SlateJob { dur_secs: secs, fmt: &self.run.fmt, text, ts_offset: self.timeline, prefix: &prefix, dir: &self.run.dir, segment_secs: self.d.cfg.segment_secs, pace: self.pace };
+        let job = SlateJob {
+            dur_secs: secs,
+            fmt: &self.run.fmt,
+            text,
+            ts_offset: self.timeline,
+            prefix: &prefix,
+            dir: &self.run.dir,
+            segment_secs: self.d.cfg.segment_secs,
+            pace: self.pace,
+        };
         let args = slate_args(&self.d.cfg.ffmpeg, &job);
         let n = self.seen_items;
         self.set_status(|s| {
@@ -1062,9 +1533,13 @@ impl Driver {
             s.items = n;
         });
         if self.seen_items > 3 {
-            let _ = tokio::fs::remove_file(self.run.dir.join(format!("a{}.log", self.seen_items - 3))).await;
+            let _ =
+                tokio::fs::remove_file(self.run.dir.join(format!("a{}.log", self.seen_items - 3)))
+                    .await;
         }
-        let Some(mut child) = self.spawn_ffmpeg(&args, &prefix) else { return (0.0, false) };
+        let Some(mut child) = self.spawn_ffmpeg(&args, &prefix) else {
+            return (0.0, false);
+        };
         self.stitcher.begin_item(&format!("{prefix}_init.mp4"));
         let (produced, _, stopped) = self.pump(&mut child, &prefix, None, stop).await;
         self.timeline += produced;
@@ -1073,9 +1548,15 @@ impl Driver {
 
     /// Looks the programme's file up and reads what it contains in the background while a slate
     /// plays (after a moment, or at once on a cold start).
-    async fn wait_prepared(&mut self, airing: &Airing, cv: &mut Cover, stop: &mut watch::Receiver<bool>) -> Prep {
+    async fn wait_prepared(
+        &mut self,
+        airing: &Airing,
+        cv: &mut Cover,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Prep {
         let (d, run, a) = (self.d.clone(), self.run.clone(), airing.clone());
-        let mut handle = tokio::spawn(async move { d.prepare(&run, &a).await.map_err(|e| e.to_string()) });
+        let mut handle =
+            tokio::spawn(async move { d.prepare(&run, &a).await.map_err(|e| e.to_string()) });
         loop {
             match tokio::time::timeout(Duration::from_millis(250), &mut handle).await {
                 Ok(Ok(Ok(r))) => return Prep::Ready(Box::new(r)),
@@ -1101,7 +1582,12 @@ impl Driver {
 
 /// Resolves, probes and warms the programme that follows a boundary.
 /// The file of an airing: a library title, or a programme on a friend's server.
-async fn resolve_airing(backend: &dyn PlayoutBackend, a: &Airing, vchannel: i64, hint: PickHint) -> anyhow::Result<SourceMedia> {
+async fn resolve_airing(
+    backend: &dyn PlayoutBackend,
+    a: &Airing,
+    vchannel: i64,
+    hint: PickHint,
+) -> anyhow::Result<SourceMedia> {
     match (&a.remote, a.title_id) {
         (Some(r), 0) => backend.resolve_remote(r, vchannel).await,
         _ => backend.resolve(a.title_id, a.file_id, hint).await,
@@ -1110,25 +1596,55 @@ async fn resolve_airing(backend: &dyn PlayoutBackend, a: &Airing, vchannel: i64,
 
 async fn prefetch(d: Arc<Inner>, run: Arc<Run>, boundary: DateTime<Utc>) {
     let none = HashSet::new();
-    let Plan::Programme { airing, seek_ms, .. } = plan_next(&*d.schedule, run.ch.vchannel, boundary, &none, d.cfg.max_slate).await else { return };
+    let Plan::Programme {
+        airing, seek_ms, ..
+    } = plan_next(
+        &*d.schedule,
+        run.ch.vchannel,
+        boundary,
+        &none,
+        d.cfg.max_slate,
+    )
+    .await
+    else {
+        return;
+    };
     // A friend's server is asked only when the programme starts: no slot is held ahead of time.
     if airing.remote.is_some() && airing.title_id == 0 {
         return;
     }
-    match resolve_airing(&*d.backend, &airing, run.ch.vchannel, PickHint { height: run.fmt.height }).await {
+    match resolve_airing(
+        &*d.backend,
+        &airing,
+        run.ch.vchannel,
+        PickHint {
+            height: run.fmt.height,
+        },
+    )
+    .await
+    {
         Ok(media) => {
             let _ = d.probe(&media).await;
             d.backend.warm(&media, seek_ms).await;
             *run.prefetched.lock().unwrap() = Some((airing.starts_at, media));
         }
-        Err(e) => tracing::debug!(channel = run.ch.vchannel, "preparing the next programme: {e}"),
+        Err(e) => tracing::debug!(
+            channel = run.ch.vchannel,
+            "preparing the next programme: {e}"
+        ),
     }
 }
 
 /// The "Starting..." slate of a programme: channel, what is coming, and a note.
 async fn write_cover_text(d: &Inner, run: &Run, airing: &Airing) -> Option<PathBuf> {
     d.font.as_ref()?;
-    let title = match d.schedule.titles(&[airing.title_id]).await.ok().and_then(|mut m| m.remove(&airing.title_id)) {
+    let title = match d
+        .schedule
+        .titles(&[airing.title_id])
+        .await
+        .ok()
+        .and_then(|mut m| m.remove(&airing.title_id))
+    {
         Some(t) => match (t.subtitle, t.season, t.episode) {
             (Some(sub), Some(s), Some(e)) => format!("{} - S{s:02}E{e:02} {sub}", t.title),
             (Some(sub), _, _) => format!("{} - {sub}", t.title),
@@ -1137,7 +1653,11 @@ async fn write_cover_text(d: &Inner, run: &Run, airing: &Airing) -> Option<PathB
         None => String::new(),
     };
     let path = run.dir.join("starting.txt");
-    let body = if title.is_empty() { format!("{}\nStarting...", run.ch.name) } else { format!("{}\n{title}\nStarting...", run.ch.name) };
+    let body = if title.is_empty() {
+        format!("{}\nStarting...", run.ch.name)
+    } else {
+        format!("{}\n{title}\nStarting...", run.ch.name)
+    };
     tokio::fs::write(&path, body).await.ok().map(|_| path)
 }
 
@@ -1148,12 +1668,24 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
     }
     let pace = *d.pace.get_or_init(|| detect_pace(&d.cfg.ffmpeg.path)).await;
     let slate_text = run.dir.join("slate.txt");
-    let have_text = d.font.is_some() && tokio::fs::write(&slate_text, format!("{}\nBack soon", run.ch.name)).await.is_ok();
+    let have_text = d.font.is_some()
+        && tokio::fs::write(&slate_text, format!("{}\nBack soon", run.ch.name))
+            .await
+            .is_ok();
     let missing_text = run.dir.join("missing.txt");
-    let have_missing = d.font.is_some() && tokio::fs::write(&missing_text, format!("{}\nThis programme isn't available right now", run.ch.name)).await.is_ok();
+    let have_missing = d.font.is_some()
+        && tokio::fs::write(
+            &missing_text,
+            format!("{}\nThis programme isn't available right now", run.ch.name),
+        )
+        .await
+        .is_ok();
     let mut dr = Driver {
         stitcher: Stitcher::new(d.cfg.list_size, d.cfg.segment_secs),
-        retired: Retired { dir: run.dir.clone(), queue: VecDeque::new() },
+        retired: Retired {
+            dir: run.dir.clone(),
+            queue: VecDeque::new(),
+        },
         timeline: 0.0,
         seen_items: 0,
         pace,
@@ -1175,14 +1707,30 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
             break;
         }
         let now = d.clock.now();
-        if now - cursor > chrono::Duration::from_std(d.cfg.max_lag).unwrap_or_else(|_| chrono::Duration::seconds(20)) {
-            tracing::warn!(channel = run.ch.vchannel, "playout fell behind the clock; skipping to the present");
+        if now - cursor
+            > chrono::Duration::from_std(d.cfg.max_lag)
+                .unwrap_or_else(|_| chrono::Duration::seconds(20))
+        {
+            tracing::warn!(
+                channel = run.ch.vchannel,
+                "playout fell behind the clock; skipping to the present"
+            );
             cursor = now;
         }
-        let mut plan = plan_next(&*d.schedule, run.ch.vchannel, cursor, &consumed, d.cfg.max_slate).await;
+        let mut plan = plan_next(
+            &*d.schedule,
+            run.ch.vchannel,
+            cursor,
+            &consumed,
+            d.cfg.max_slate,
+        )
+        .await;
         if let Some(f) = forced_slate {
             if cursor < f {
-                plan = Plan::Slate { until: f.min(plan.until()), reason: SlateReason::Unknown };
+                plan = Plan::Slate {
+                    until: f.min(plan.until()),
+                    reason: SlateReason::Unknown,
+                };
             } else {
                 forced_slate = None;
             }
@@ -1190,10 +1738,21 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
         let until = plan.until();
         let mut slate_is_missing = false;
         let kind = match plan {
-            Plan::Programme { airing, seek_ms, .. } => {
+            Plan::Programme {
+                airing, seek_ms, ..
+            } => {
                 if cover.as_ref().is_none_or(|(s, _)| *s != airing.starts_at) {
                     let text = write_cover_text(&d, &run, &airing).await;
-                    cover = Some((airing.starts_at, Cover { started: Instant::now(), secs: 0.0, text, deadline: d.cfg.programme_deadline, waiting_since: Instant::now() }));
+                    cover = Some((
+                        airing.starts_at,
+                        Cover {
+                            started: Instant::now(),
+                            secs: 0.0,
+                            text,
+                            deadline: d.cfg.programme_deadline,
+                            waiting_since: Instant::now(),
+                        },
+                    ));
                 }
                 let cv = &mut cover.as_mut().expect("set above").1;
                 let ready = match staged.take().filter(|s| s.0 == airing.starts_at) {
@@ -1226,28 +1785,48 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                     }
                 };
                 match ready {
-                    Ok((media, probe)) if probe.duration_ms.is_some_and(|dur| seek_ms + 1500 >= dur) => {
+                    Ok((media, probe))
+                        if probe.duration_ms.is_some_and(|dur| seek_ms + 1500 >= dur) =>
+                    {
                         tracing::info!(channel = run.ch.vchannel, file = %media.path, "the file is shorter than its slot; slate for the rest");
                         consumed.insert(airing.starts_at);
                         cover = None;
                         continue;
                     }
                     Ok((media, probe)) => {
-                        let mode = if run.uniform || !d.cfg.allow_copy { VideoMode::Encode } else { decide_video(&probe, &run.fmt) };
-                        ItemKind::Programme { airing, media, probe, mode, seek_ms }
+                        let mode = if run.uniform || !d.cfg.allow_copy {
+                            VideoMode::Encode
+                        } else {
+                            decide_video(&probe, &run.fmt)
+                        };
+                        ItemKind::Programme {
+                            airing,
+                            media,
+                            probe,
+                            mode,
+                            seek_ms,
+                        }
                     }
                     Err(e) if airing.remote.is_some() || gone(&e.to_string()) => {
                         // a friend's server that can't give us this programme, or a file that is no
                         // longer there, won't play for the rest of its slot either: "not available"
                         // until it ends, asked once
-                        tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "cannot play this programme: {e}");
+                        tracing::warn!(
+                            channel = run.ch.vchannel,
+                            title = airing.title_id,
+                            "cannot play this programme: {e}"
+                        );
                         consumed.insert(airing.starts_at);
                         unavailable_until = Some(airing.ends_at);
                         cover = None;
                         continue;
                     }
                     Err(e) => {
-                        tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "cannot play: {e}");
+                        tracing::warn!(
+                            channel = run.ch.vchannel,
+                            title = airing.title_id,
+                            "cannot play: {e}"
+                        );
                         forced_slate = Some((cursor + chrono::Duration::seconds(15)).min(until));
                         cover = None;
                         continue;
@@ -1255,7 +1834,8 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                 }
             }
             Plan::Slate { reason, .. } => {
-                slate_is_missing = reason == SlateReason::Exhausted && unavailable_until.is_some_and(|u| cursor < u);
+                slate_is_missing = reason == SlateReason::Exhausted
+                    && unavailable_until.is_some_and(|u| cursor < u);
                 ItemKind::Slate
             }
         };
@@ -1263,15 +1843,58 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
         let prefix = format!("a{}", dr.seen_items);
         let dur = secs_between(cursor, until).max(0.5);
         let (args, label, method) = match &kind {
-            ItemKind::Programme { media, probe, mode, seek_ms, airing } => {
-                let job = ProgrammeJob { input: &media.input, seek_ms: *seek_ms, dur_secs: dur, mode: *mode, probe, fmt: &run.fmt, ts_offset: dr.timeline, prefix: &prefix, dir: &run.dir, segment_secs: d.cfg.segment_secs, pace };
-                (programme_args(&d.cfg.ffmpeg, &job), format!("title {} ({})", airing.title_id, media.path), if *mode == VideoMode::Copy { "remux" } else { "transcode" })
+            ItemKind::Programme {
+                media,
+                probe,
+                mode,
+                seek_ms,
+                airing,
+            } => {
+                let job = ProgrammeJob {
+                    input: &media.input,
+                    seek_ms: *seek_ms,
+                    dur_secs: dur,
+                    mode: *mode,
+                    probe,
+                    fmt: &run.fmt,
+                    ts_offset: dr.timeline,
+                    prefix: &prefix,
+                    dir: &run.dir,
+                    segment_secs: d.cfg.segment_secs,
+                    pace,
+                };
+                (
+                    programme_args(&d.cfg.ffmpeg, &job),
+                    format!("title {} ({})", airing.title_id, media.path),
+                    if *mode == VideoMode::Copy {
+                        "remux"
+                    } else {
+                        "transcode"
+                    },
+                )
             }
             ItemKind::Slate => {
-                let (have, path) = if slate_is_missing { (have_missing, &missing_text) } else { (have_text, &slate_text) };
+                let (have, path) = if slate_is_missing {
+                    (have_missing, &missing_text)
+                } else {
+                    (have_text, &slate_text)
+                };
                 let text = have.then(|| (path.as_path(), d.font.as_deref().unwrap_or_default()));
-                let job = SlateJob { dur_secs: dur, fmt: &run.fmt, text, ts_offset: dr.timeline, prefix: &prefix, dir: &run.dir, segment_secs: d.cfg.segment_secs, pace };
-                (slate_args(&d.cfg.ffmpeg, &job), "slate".to_string(), "slate")
+                let job = SlateJob {
+                    dur_secs: dur,
+                    fmt: &run.fmt,
+                    text,
+                    ts_offset: dr.timeline,
+                    prefix: &prefix,
+                    dir: &run.dir,
+                    segment_secs: d.cfg.segment_secs,
+                    pace,
+                };
+                (
+                    slate_args(&d.cfg.ffmpeg, &job),
+                    "slate".to_string(),
+                    "slate",
+                )
             }
         };
         tracing::info!(channel = run.ch.vchannel, item = %label, secs = dur, method, "playout item");
@@ -1282,11 +1905,18 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
         });
         // old logs are not kept
         if dr.seen_items > 3 {
-            let _ = tokio::fs::remove_file(run.dir.join(format!("a{}.log", dr.seen_items - 3))).await;
+            let _ =
+                tokio::fs::remove_file(run.dir.join(format!("a{}.log", dr.seen_items - 3))).await;
         }
         let spawn_ts = dr.timeline;
-        let cv = if matches!(kind, ItemKind::Programme { .. }) { cover.as_mut().map(|c| &mut c.1) } else { None };
-        let out = dr.run_item(args, &prefix, cursor, until, cv, &mut stop).await;
+        let cv = if matches!(kind, ItemKind::Programme { .. }) {
+            cover.as_mut().map(|c| &mut c.1)
+        } else {
+            None
+        };
+        let out = dr
+            .run_item(args, &prefix, cursor, until, cv, &mut stop)
+            .await;
         // slate chunks that covered the start may have used the programme's first timestamps
         dr.timeline = dr.timeline.max(spawn_ts + out.produced);
         if out.stopped {
@@ -1297,7 +1927,11 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
         }
         if out.timed_out {
             if let ItemKind::Programme { airing, .. } = &kind {
-                tracing::warn!(channel = run.ch.vchannel, title = airing.title_id, "the programme did not start in time; slate for its slot");
+                tracing::warn!(
+                    channel = run.ch.vchannel,
+                    title = airing.title_id,
+                    "the programme did not start in time; slate for its slot"
+                );
                 consumed.insert(airing.starts_at);
                 unavailable_until = Some(airing.ends_at);
             }
@@ -1315,13 +1949,21 @@ async fn drive(d: Arc<Inner>, run: Arc<Run>, mut stop: watch::Receiver<bool>) {
                 consumed.insert(airing.starts_at);
             }
             ItemKind::Programme { .. } => {
-                tracing::warn!(channel = run.ch.vchannel, "playback failed: {}", tail_log(&run.dir.join(format!("{prefix}.log"))).await);
+                tracing::warn!(
+                    channel = run.ch.vchannel,
+                    "playback failed: {}",
+                    tail_log(&run.dir.join(format!("{prefix}.log"))).await
+                );
                 forced_slate = Some((cursor + chrono::Duration::seconds(10)).min(until));
             }
             ItemKind::Slate => {
                 if out.produced == 0.0 {
                     slate_failures += 1;
-                    tracing::warn!(channel = run.ch.vchannel, "the slate failed: {}", tail_log(&run.dir.join(format!("{prefix}.log"))).await);
+                    tracing::warn!(
+                        channel = run.ch.vchannel,
+                        "the slate failed: {}",
+                        tail_log(&run.dir.join(format!("{prefix}.log"))).await
+                    );
                     if slate_failures >= 3 {
                         dr.set_status(|s| s.error = Some("ffmpeg cannot produce the slate".into()));
                         break;
@@ -1345,16 +1987,37 @@ mod tests {
     use super::*;
 
     fn probe(codec: &str, w: i32, h: i32, fps: f64) -> SourceProbe {
-        SourceProbe { vcodec: codec.into(), width: w, height: h, fps, pix_fmt: Some("yuv420p".into()), interlaced: false, has_audio: true, duration_ms: Some(60_000) }
+        SourceProbe {
+            vcodec: codec.into(),
+            width: w,
+            height: h,
+            fps,
+            pix_fmt: Some("yuv420p".into()),
+            interlaced: false,
+            has_audio: true,
+            duration_ms: Some(60_000),
+        }
     }
 
     #[test]
     fn copy_only_when_the_source_is_what_the_channel_carries() {
         let f = ChannelFormat::default();
-        assert_eq!(decide_video(&probe("h264", 1280, 720, 25.0), &f), VideoMode::Copy);
-        assert_eq!(decide_video(&probe("h264", 1920, 1080, 25.0), &f), VideoMode::Encode);
-        assert_eq!(decide_video(&probe("h264", 1280, 720, 23.976), &f), VideoMode::Encode);
-        assert_eq!(decide_video(&probe("hevc", 1280, 720, 25.0), &f), VideoMode::Encode);
+        assert_eq!(
+            decide_video(&probe("h264", 1280, 720, 25.0), &f),
+            VideoMode::Copy
+        );
+        assert_eq!(
+            decide_video(&probe("h264", 1920, 1080, 25.0), &f),
+            VideoMode::Encode
+        );
+        assert_eq!(
+            decide_video(&probe("h264", 1280, 720, 23.976), &f),
+            VideoMode::Encode
+        );
+        assert_eq!(
+            decide_video(&probe("hevc", 1280, 720, 25.0), &f),
+            VideoMode::Encode
+        );
         let mut p = probe("h264", 1280, 720, 25.0);
         p.interlaced = true;
         assert_eq!(decide_video(&p, &f), VideoMode::Encode);
@@ -1365,8 +2028,19 @@ mod tests {
 
     #[test]
     fn a_client_height_caps_the_format() {
-        let f = ChannelFormat { width: 1920, height: 1080, fps: 25 };
-        assert_eq!(f.capped(Some(720)), ChannelFormat { width: 1280, height: 720, fps: 25 });
+        let f = ChannelFormat {
+            width: 1920,
+            height: 1080,
+            fps: 25,
+        };
+        assert_eq!(
+            f.capped(Some(720)),
+            ChannelFormat {
+                width: 1280,
+                height: 720,
+                fps: 25
+            }
+        );
         assert_eq!(f.capped(Some(2160)), f);
         assert_eq!(f.capped(None), f);
         assert_eq!(f.capped(Some(0)), f);
@@ -1376,7 +2050,16 @@ mod tests {
     fn probe_json_is_read() {
         let j = r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"24000/1001","pix_fmt":"yuv420p","field_order":"progressive"},{"codec_type":"audio","codec_name":"ac3"}],"format":{"duration":"61.5"}}"#;
         let p = parse_source_probe(j).unwrap();
-        assert_eq!((p.vcodec.as_str(), p.width, p.height, p.has_audio, p.interlaced), ("h264", 1920, 1080, true, false));
+        assert_eq!(
+            (
+                p.vcodec.as_str(),
+                p.width,
+                p.height,
+                p.has_audio,
+                p.interlaced
+            ),
+            ("h264", 1920, 1080, true, false)
+        );
         assert!((p.fps - 23.976).abs() < 0.001);
         assert_eq!(p.duration_ms, Some(61_500));
         assert!(parse_source_probe(r#"{"streams":[{"codec_type":"audio"}]}"#).is_none());
@@ -1387,7 +2070,17 @@ mod tests {
         for ok in ["index.m3u8", "a1_init.mp4", "a12_seg_00007.m4s"] {
             assert!(valid_file(ok), "{ok}");
         }
-        for bad in ["../index.m3u8", "a_init.mp4", "a1_seg_.m4s", "a1_seg_x.m4s", "a1.m3u8", "a1.log", "slate.txt", "a1/seg_1.m4s", "a1_init.mp4/x"] {
+        for bad in [
+            "../index.m3u8",
+            "a_init.mp4",
+            "a1_seg_.m4s",
+            "a1_seg_x.m4s",
+            "a1.m3u8",
+            "a1.log",
+            "slate.txt",
+            "a1/seg_1.m4s",
+            "a1_init.mp4/x",
+        ] {
             assert!(!valid_file(bad), "{bad}");
         }
     }
@@ -1398,14 +2091,48 @@ mod tests {
         let f = ChannelFormat::default();
         let dir = Path::new("/tmp/p");
         let p = probe("h264", 1280, 720, 25.0);
-        let job = |mode, p: &SourceProbe| programme_args(&cfg, &ProgrammeJob { input: "http://127.0.0.1:1/stream/s/a.mkv", seek_ms: 90_500, dur_secs: 1200.0, mode, probe: p, fmt: &f, ts_offset: 33.0, prefix: "a3", dir, segment_secs: 2, pace: Pace::Realtime }).join(" ");
+        let job = |mode, p: &SourceProbe| {
+            programme_args(
+                &cfg,
+                &ProgrammeJob {
+                    input: "http://127.0.0.1:1/stream/s/a.mkv",
+                    seek_ms: 90_500,
+                    dur_secs: 1200.0,
+                    mode,
+                    probe: p,
+                    fmt: &f,
+                    ts_offset: 33.0,
+                    prefix: "a3",
+                    dir,
+                    segment_secs: 2,
+                    pace: Pace::Realtime,
+                },
+            )
+            .join(" ")
+        };
         let copy = job(VideoMode::Copy, &p);
-        assert!(copy.contains("-re ") && copy.contains("-ss 90.500 -fflags") && copy.contains("-t 1200.000"));
+        assert!(
+            copy.contains("-re ")
+                && copy.contains("-ss 90.500 -fflags")
+                && copy.contains("-t 1200.000")
+        );
         assert!(copy.contains("-c:v copy") && !copy.contains("libx264"));
-        assert!(copy.contains("-c:a aac -ac 2 -ar 48000") && copy.contains("-output_ts_offset 33.000"));
-        assert!(copy.contains("a3_init.mp4") && copy.contains("/tmp/p/a3_seg_%05d.m4s") && copy.ends_with("/tmp/p/a3.m3u8"));
+        assert!(
+            copy.contains("-c:a aac -ac 2 -ar 48000") && copy.contains("-output_ts_offset 33.000")
+        );
+        assert!(
+            copy.contains("a3_init.mp4")
+                && copy.contains("/tmp/p/a3_seg_%05d.m4s")
+                && copy.ends_with("/tmp/p/a3.m3u8")
+        );
         let enc = job(VideoMode::Encode, &probe("hevc", 1920, 1080, 23.976));
-        assert!(enc.contains("libx264") && enc.contains("scale=1280:720:force_original_aspect_ratio=decrease") && enc.contains("pad=1280:720") && enc.contains("fps=25") && enc.contains("format=yuv420p"));
+        assert!(
+            enc.contains("libx264")
+                && enc.contains("scale=1280:720:force_original_aspect_ratio=decrease")
+                && enc.contains("pad=1280:720")
+                && enc.contains("fps=25")
+                && enc.contains("format=yuv420p")
+        );
         assert!(!enc.contains("yadif"));
         let mut inter = probe("mpeg2video", 720, 576, 25.0);
         inter.interlaced = true;
@@ -1416,7 +2143,23 @@ mod tests {
         let s = job(VideoMode::Copy, &silent);
         assert!(s.contains("anullsrc") && s.contains("-map 1:a:0"));
         // from the start there is no -ss
-        let start = programme_args(&cfg, &ProgrammeJob { input: "x", seek_ms: 0, dur_secs: 5.0, mode: VideoMode::Copy, probe: &p, fmt: &f, ts_offset: 0.0, prefix: "a1", dir, segment_secs: 2, pace: Pace::Burst(8) }).join(" ");
+        let start = programme_args(
+            &cfg,
+            &ProgrammeJob {
+                input: "x",
+                seek_ms: 0,
+                dur_secs: 5.0,
+                mode: VideoMode::Copy,
+                probe: &p,
+                fmt: &f,
+                ts_offset: 0.0,
+                prefix: "a1",
+                dir,
+                segment_secs: 2,
+                pace: Pace::Burst(8),
+            },
+        )
+        .join(" ");
         assert!(!start.contains("-ss ") && start.contains("-readrate 1 -readrate_initial_burst 8"));
     }
 
@@ -1425,8 +2168,28 @@ mod tests {
         let mut cfg = FfmpegConfig::software("ffmpeg");
         cfg.hwaccel = Hwaccel::Nvenc;
         cfg.caps = tachyon_playback::ffmpeg::FfmpegCaps::all();
-        let f = ChannelFormat { width: 1920, height: 1080, fps: 30 };
-        let a = programme_args(&cfg, &ProgrammeJob { input: "x", seek_ms: 0, dur_secs: 5.0, mode: VideoMode::Encode, probe: &probe("hevc", 3840, 2160, 24.0), fmt: &f, ts_offset: 0.0, prefix: "a1", dir: Path::new("/t"), segment_secs: 2, pace: Pace::Realtime }).join(" ");
+        let f = ChannelFormat {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+        };
+        let a = programme_args(
+            &cfg,
+            &ProgrammeJob {
+                input: "x",
+                seek_ms: 0,
+                dur_secs: 5.0,
+                mode: VideoMode::Encode,
+                probe: &probe("hevc", 3840, 2160, 24.0),
+                fmt: &f,
+                ts_offset: 0.0,
+                prefix: "a1",
+                dir: Path::new("/t"),
+                segment_secs: 2,
+                pace: Pace::Realtime,
+            },
+        )
+        .join(" ");
         assert!(a.contains("h264_nvenc") && a.contains("-b:v 6000k") && a.contains("fps=30"));
     }
 
@@ -1434,10 +2197,42 @@ mod tests {
     fn slate_args_have_text_when_a_font_is_given() {
         let f = ChannelFormat::default();
         let cfg = FfmpegConfig::software("ffmpeg");
-        let with = slate_args(&cfg, &SlateJob { dur_secs: 30.0, fmt: &f, text: Some((Path::new("/t/slate.txt"), "/f.ttf")), ts_offset: 4.0, prefix: "a2", dir: Path::new("/t"), segment_secs: 2, pace: Pace::Realtime }).join(" ");
-        assert!(with.contains("libx264") && with.contains("fps=25") && with.contains("color=c=0x14202e:s=1280x720:r=25") && with.contains("drawtext=fontfile='/f.ttf':textfile='/t/slate.txt'") && with.contains("anullsrc"));
+        let with = slate_args(
+            &cfg,
+            &SlateJob {
+                dur_secs: 30.0,
+                fmt: &f,
+                text: Some((Path::new("/t/slate.txt"), "/f.ttf")),
+                ts_offset: 4.0,
+                prefix: "a2",
+                dir: Path::new("/t"),
+                segment_secs: 2,
+                pace: Pace::Realtime,
+            },
+        )
+        .join(" ");
+        assert!(
+            with.contains("libx264")
+                && with.contains("fps=25")
+                && with.contains("color=c=0x14202e:s=1280x720:r=25")
+                && with.contains("drawtext=fontfile='/f.ttf':textfile='/t/slate.txt'")
+                && with.contains("anullsrc")
+        );
         assert!(with.contains("-t 30.000") && with.contains("a2_init.mp4"));
-        let without = slate_args(&cfg, &SlateJob { dur_secs: 30.0, fmt: &f, text: None, ts_offset: 0.0, prefix: "a2", dir: Path::new("/t"), segment_secs: 2, pace: Pace::Realtime }).join(" ");
+        let without = slate_args(
+            &cfg,
+            &SlateJob {
+                dur_secs: 30.0,
+                fmt: &f,
+                text: None,
+                ts_offset: 0.0,
+                prefix: "a2",
+                dir: Path::new("/t"),
+                segment_secs: 2,
+                pace: Pace::Realtime,
+            },
+        )
+        .join(" ");
         assert!(!without.contains("drawtext"));
     }
 }
@@ -1450,13 +2245,51 @@ mod it {
     use std::sync::atomic::AtomicUsize;
 
     fn have(tool: &str) -> bool {
-        std::process::Command::new(tool).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+        std::process::Command::new(tool)
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     }
 
     fn make_file(path: &Path, size: &str, secs: u32) {
         let ok = std::process::Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", &format!("testsrc=size={size}:rate=25"), "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", &secs.to_string()])
-            .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50", "-keyint_min", "50", "-sc_threshold", "0", "-c:a", "aac", "-ac", "2"])
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc=size={size}:rate=25"),
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=44100",
+                "-t",
+                &secs.to_string(),
+            ])
+            .args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "50",
+                "-keyint_min",
+                "50",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "aac",
+                "-ac",
+                "2",
+            ])
             .arg(path)
             .status()
             .unwrap()
@@ -1471,9 +2304,23 @@ mod it {
 
     #[async_trait]
     impl PlayoutBackend for Files {
-        async fn resolve(&self, title_id: i64, _file_id: Option<i64>, _hint: PickHint) -> anyhow::Result<SourceMedia> {
-            let p = self.map.get(&title_id).ok_or_else(|| anyhow::anyhow!("no file for title {title_id}"))?;
-            Ok(SourceMedia { lease: None, file_id: title_id, input: p.to_string_lossy().into_owned(), source: "test".into(), path: p.file_name().unwrap().to_string_lossy().into_owned() })
+        async fn resolve(
+            &self,
+            title_id: i64,
+            _file_id: Option<i64>,
+            _hint: PickHint,
+        ) -> anyhow::Result<SourceMedia> {
+            let p = self
+                .map
+                .get(&title_id)
+                .ok_or_else(|| anyhow::anyhow!("no file for title {title_id}"))?;
+            Ok(SourceMedia {
+                lease: None,
+                file_id: title_id,
+                input: p.to_string_lossy().into_owned(),
+                source: "test".into(),
+                path: p.file_name().unwrap().to_string_lossy().into_owned(),
+            })
         }
         async fn warm(&self, _media: &SourceMedia, _offset_ms: i64) {
             self.warmed.fetch_add(1, Ordering::SeqCst);
@@ -1481,7 +2328,10 @@ mod it {
     }
 
     async fn fetch(m: &Arc<PlayoutManager>, sid: &str, name: &str) -> Option<String> {
-        m.file(sid, name).await.ok().map(|(b, _)| String::from_utf8_lossy(&b).into_owned())
+        m.file(sid, name)
+            .await
+            .ok()
+            .map(|(b, _)| String::from_utf8_lossy(&b).into_owned())
     }
 
     /// Two files and a schedule: A (copyable) has 4 s left, B follows for 4 s, then nothing is scheduled.
@@ -1489,18 +2339,50 @@ mod it {
         let (a, b) = (dir.join("a.mp4"), dir.join("b.mp4"));
         make_file(&a, "640x360", 9);
         make_file(&b, "320x240", 9);
-        let files = Arc::new(Files { map: HashMap::from([(1, a), (2, b)]), warmed: AtomicUsize::new(0) });
+        let files = Arc::new(Files {
+            map: HashMap::from([(1, a), (2, b)]),
+            warmed: AtomicUsize::new(0),
+        });
         let now = Utc::now();
         let sched = Arc::new(FakeSchedule::with(vec![
-            (1, airing(1, now - chrono::Duration::seconds(2), now + chrono::Duration::seconds(4))),
-            (1, airing(2, now + chrono::Duration::seconds(4), now + chrono::Duration::seconds(8))),
+            (
+                1,
+                airing(
+                    1,
+                    now - chrono::Duration::seconds(2),
+                    now + chrono::Duration::seconds(4),
+                ),
+            ),
+            (
+                1,
+                airing(
+                    2,
+                    now + chrono::Duration::seconds(4),
+                    now + chrono::Duration::seconds(8),
+                ),
+            ),
         ]));
-        let mut cfg = PlayoutConfig::new(FfmpegConfig::software("ffmpeg"), "ffprobe".into(), dir.join("work"));
-        cfg.format = ChannelFormat { width: 640, height: 360, fps: 25 };
+        let mut cfg = PlayoutConfig::new(
+            FfmpegConfig::software("ffmpeg"),
+            "ffprobe".into(),
+            dir.join("work"),
+        );
+        cfg.format = ChannelFormat {
+            width: 640,
+            height: 360,
+            fps: 25,
+        };
         cfg.cover_grace = Duration::from_secs(10);
         std::fs::create_dir_all(&cfg.work_dir).unwrap();
         let m = PlayoutManager::new(cfg, sched, files.clone(), Arc::new(SystemClock));
-        let ch = PlayoutChannel { id: 10, vchannel: 1, name: "Seven".into(), tuner_id: 1, tuner_name: "Tachyon channels".into(), tuner_count: 4 };
+        let ch = PlayoutChannel {
+            id: 10,
+            vchannel: 1,
+            name: "Seven".into(),
+            tuner_id: 1,
+            tuner_name: "Tachyon channels".into(),
+            tuner_count: 4,
+        };
         (m, files, ch)
     }
 
@@ -1517,7 +2399,10 @@ mod it {
         let s1 = m.play(&ch, None).await.expect("tune");
         let first = t0.elapsed();
         eprintln!("first segment after {first:?}");
-        assert!(first < Duration::from_secs(8), "first segment took {first:?}");
+        assert!(
+            first < Duration::from_secs(8),
+            "first segment took {first:?}"
+        );
         assert_eq!(s1.method, "remux", "A already is 640x360@25 H.264: copied");
         // a second viewer shares the run
         let s2 = m.play(&ch, None).await.expect("second viewer");
@@ -1525,7 +2410,11 @@ mod it {
         assert_eq!(m.runs()[0].viewers, 2);
         assert_ne!(s1.id, s2.id);
         let first_list = fetch(&m, &s1.id, "index.m3u8").await.expect("playlist");
-        assert!(first_list.contains("#EXT-X-MAP:URI=\"a1_init.mp4\"") && first_list.contains("a1_seg_00000.m4s"), "{first_list}");
+        assert!(
+            first_list.contains("#EXT-X-MAP:URI=\"a1_init.mp4\"")
+                && first_list.contains("a1_seg_00000.m4s"),
+            "{first_list}"
+        );
         assert!(m.file(&s1.id, "a1_init.mp4").await.unwrap().0.len() > 100);
         assert!(m.file(&s1.id, "../index.m3u8").await.is_err());
 
@@ -1539,12 +2428,26 @@ mod it {
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        assert!(list.contains("#EXT-X-DISCONTINUITY\n"), "no discontinuity at the boundary:\n{list}");
-        assert!(list.contains("a2_init.mp4") && list.contains("a3_init.mp4"), "B and the slate were stitched in:\n{list}");
-        assert!(files.warmed.load(Ordering::SeqCst) >= 1, "the next programme was warmed before the boundary");
+        assert!(
+            list.contains("#EXT-X-DISCONTINUITY\n"),
+            "no discontinuity at the boundary:\n{list}"
+        );
+        assert!(
+            list.contains("a2_init.mp4") && list.contains("a3_init.mp4"),
+            "B and the slate were stitched in:\n{list}"
+        );
+        assert!(
+            files.warmed.load(Ordering::SeqCst) >= 1,
+            "the next programme was warmed before the boundary"
+        );
         assert_eq!(m.runs()[0].now_playing, "slate");
         // media sequence only moves forward
-        let seq = |t: &str| t.lines().find_map(|l| l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:")).and_then(|v| v.parse::<u64>().ok()).unwrap();
+        let seq = |t: &str| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:"))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap()
+        };
         let before = seq(&list);
         tokio::time::sleep(Duration::from_secs(3)).await;
         let after = fetch(&m, &s1.id, "index.m3u8").await.unwrap();
@@ -1553,7 +2456,16 @@ mod it {
         for l in after.lines().filter(|l| l.ends_with(".m4s")) {
             assert!(m.file(&s1.id, l).await.is_ok(), "{l} missing");
         }
-        let run_dir = m.state.lock().unwrap().runs.values().next().unwrap().dir.clone();
+        let run_dir = m
+            .state
+            .lock()
+            .unwrap()
+            .runs
+            .values()
+            .next()
+            .unwrap()
+            .dir
+            .clone();
         m.stop(&s1.id).await;
         m.stop(&s2.id).await;
         m.stop_all().await;
@@ -1575,7 +2487,10 @@ mod it {
         // a viewer joins the same (uniform) run
         let s = m.play(&ch, None).await.expect("viewer");
         assert_eq!(m.runs().len(), 1);
-        assert_eq!(s.method, "transcode", "a run kept for a TS stream or recording re-encodes even a source that matches");
+        assert_eq!(
+            s.method, "transcode",
+            "a run kept for a TS stream or recording re-encodes even a source that matches"
+        );
         let mut total = 0usize;
         let mut first_byte = None;
         let mut last = Instant::now();
@@ -1595,22 +2510,46 @@ mod it {
         eprintln!("TS: {total} bytes in 11 s, longest gap {longest_gap:?}");
         assert_eq!(first_byte, Some(0x47), "MPEG-TS sync byte");
         assert!(total > 188 * 100, "only {total} bytes of TS");
-        assert!(longest_gap < Duration::from_secs(4), "the TS stream stalled for {longest_gap:?}");
+        assert!(
+            longest_gap < Duration::from_secs(4),
+            "the TS stream stalled for {longest_gap:?}"
+        );
         drop(ts);
 
         // the stitched window (A, B and the slate) decodes without an error (checked on a finished copy)
         let list = fetch(&m, &s.id, "index.m3u8").await.unwrap();
         assert!(list.contains("#EXT-X-DISCONTINUITY\n"), "{list}");
-        let run_dir = m.state.lock().unwrap().runs.values().next().unwrap().dir.clone();
+        let run_dir = m
+            .state
+            .lock()
+            .unwrap()
+            .runs
+            .values()
+            .next()
+            .unwrap()
+            .dir
+            .clone();
         let copy = dir.path().join("copy");
         std::fs::create_dir_all(&copy).unwrap();
-        for l in list.lines().filter(|l| l.ends_with(".m4s") || l.contains("URI=")) {
+        for l in list
+            .lines()
+            .filter(|l| l.ends_with(".m4s") || l.contains("URI="))
+        {
             let name = l.split('"').nth(1).unwrap_or(l);
             std::fs::copy(run_dir.join(name), copy.join(name)).unwrap();
         }
         std::fs::write(copy.join("index.m3u8"), format!("{list}#EXT-X-ENDLIST\n")).unwrap();
-        let out = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(copy.join("index.m3u8")).args(["-f", "null", "-"]).output().unwrap();
-        assert!(out.status.success() && out.stderr.is_empty(), "decoding the stitched playlist: {}", String::from_utf8_lossy(&out.stderr));
+        let out = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(copy.join("index.m3u8"))
+            .args(["-f", "null", "-"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && out.stderr.is_empty(),
+            "decoding the stitched playlist: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
 
         // a recording: ffmpeg copies the live playlist (what the DVR does) across the boundary
         let hold = m.hold(&ch, None).await.expect("hold");
@@ -1618,11 +2557,17 @@ mod it {
         let out = std::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-allowed_extensions", "ALL", "-i"])
             .arg(hold.playlist_path())
-            .args(["-t", "6", "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "matroska"])
+            .args([
+                "-t", "6", "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "matroska",
+            ])
             .arg(&rec)
             .output()
             .unwrap();
-        assert!(out.status.success(), "recording: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "recording: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(std::fs::metadata(&rec).unwrap().len() > 10_000);
         drop(hold);
         m.stop_all().await;
@@ -1636,19 +2581,52 @@ mod it {
         }
         let dir = tempfile::tempdir().unwrap();
         let sched = Arc::new(FakeSchedule::with(vec![]));
-        let mut cfg = PlayoutConfig::new(FfmpegConfig::software("ffmpeg"), "ffprobe".into(), dir.path().to_path_buf());
-        cfg.format = ChannelFormat { width: 320, height: 180, fps: 25 };
+        let mut cfg = PlayoutConfig::new(
+            FfmpegConfig::software("ffmpeg"),
+            "ffprobe".into(),
+            dir.path().to_path_buf(),
+        );
+        cfg.format = ChannelFormat {
+            width: 320,
+            height: 180,
+            fps: 25,
+        };
         cfg.session_idle = Duration::from_millis(300);
         cfg.run_grace = Duration::from_millis(300);
-        let m = PlayoutManager::new(cfg, sched, Arc::new(Files { map: HashMap::new(), warmed: AtomicUsize::new(0) }), Arc::new(SystemClock));
-        let ch = PlayoutChannel { id: 1, vchannel: 5, name: "Empty".into(), tuner_id: 1, tuner_name: "t".into(), tuner_count: 1 };
-        let s = m.play(&ch, None).await.expect("a slate starts with nothing scheduled");
+        let m = PlayoutManager::new(
+            cfg,
+            sched,
+            Arc::new(Files {
+                map: HashMap::new(),
+                warmed: AtomicUsize::new(0),
+            }),
+            Arc::new(SystemClock),
+        );
+        let ch = PlayoutChannel {
+            id: 1,
+            vchannel: 5,
+            name: "Empty".into(),
+            tuner_id: 1,
+            tuner_name: "t".into(),
+            tuner_count: 1,
+        };
+        let s = m
+            .play(&ch, None)
+            .await
+            .expect("a slate starts with nothing scheduled");
         assert_eq!(m.runs()[0].now_playing, "slate");
         let list = fetch(&m, &s.id, "index.m3u8").await.unwrap();
         assert!(list.contains("#EXTINF") && !list.contains("DISCONTINUITY"));
         // another channel on a one-slot tuner is refused
-        let other = PlayoutChannel { id: 2, vchannel: 6, ..ch.clone() };
-        assert!(matches!(m.play(&other, None).await, Err(LiveError::Busy { .. })));
+        let other = PlayoutChannel {
+            id: 2,
+            vchannel: 6,
+            ..ch.clone()
+        };
+        assert!(matches!(
+            m.play(&other, None).await,
+            Err(LiveError::Busy { .. })
+        ));
         // nobody fetches: the viewer times out, then the run stops
         tokio::time::sleep(Duration::from_millis(700)).await;
         m.sweep().await;
@@ -1670,14 +2648,28 @@ mod it {
 
     #[async_trait]
     impl PlayoutBackend for Slow {
-        async fn resolve(&self, title_id: i64, _file_id: Option<i64>, _hint: PickHint) -> anyhow::Result<SourceMedia> {
+        async fn resolve(
+            &self,
+            title_id: i64,
+            _file_id: Option<i64>,
+            _hint: PickHint,
+        ) -> anyhow::Result<SourceMedia> {
             if self.stuck.contains(&title_id) {
                 std::future::pending::<()>().await;
             }
             tokio::time::sleep(self.delay).await;
             self.resolved.fetch_add(1, Ordering::SeqCst);
-            let p = self.files.get(&title_id).ok_or_else(|| anyhow::anyhow!("no file"))?;
-            Ok(SourceMedia { lease: None, file_id: title_id, input: p.to_string_lossy().into_owned(), source: "test".into(), path: "f.mp4".into() })
+            let p = self
+                .files
+                .get(&title_id)
+                .ok_or_else(|| anyhow::anyhow!("no file"))?;
+            Ok(SourceMedia {
+                lease: None,
+                file_id: title_id,
+                input: p.to_string_lossy().into_owned(),
+                source: "test".into(),
+                path: "f.mp4".into(),
+            })
         }
         async fn warm(&self, _media: &SourceMedia, _offset_ms: i64) {}
         async fn stream_info(&self, _media: &SourceMedia) -> Option<SourceProbe> {
@@ -1685,18 +2677,51 @@ mod it {
         }
     }
 
-    fn slow_manager(dir: &Path, backend: Arc<Slow>, sched: Arc<FakeSchedule>, ffprobe: &str, deadline: Duration) -> (Arc<PlayoutManager>, PlayoutChannel) {
-        let mut cfg = PlayoutConfig::new(FfmpegConfig::software("ffmpeg"), ffprobe.into(), dir.join("work"));
-        cfg.format = ChannelFormat { width: 320, height: 180, fps: 25 };
+    fn slow_manager(
+        dir: &Path,
+        backend: Arc<Slow>,
+        sched: Arc<FakeSchedule>,
+        ffprobe: &str,
+        deadline: Duration,
+    ) -> (Arc<PlayoutManager>, PlayoutChannel) {
+        let mut cfg = PlayoutConfig::new(
+            FfmpegConfig::software("ffmpeg"),
+            ffprobe.into(),
+            dir.join("work"),
+        );
+        cfg.format = ChannelFormat {
+            width: 320,
+            height: 180,
+            fps: 25,
+        };
         cfg.programme_deadline = deadline;
         cfg.start_timeout = Duration::from_secs(10);
         std::fs::create_dir_all(&cfg.work_dir).unwrap();
         let m = PlayoutManager::new(cfg, sched, backend, Arc::new(SystemClock));
-        (m, PlayoutChannel { id: 3, vchannel: 7, name: "Slow TV".into(), tuner_id: 1, tuner_name: "t".into(), tuner_count: 2 })
+        (
+            m,
+            PlayoutChannel {
+                id: 3,
+                vchannel: 7,
+                name: "Slow TV".into(),
+                tuner_id: 1,
+                tuner_name: "t".into(),
+                tuner_count: 2,
+            },
+        )
     }
 
     fn catalog_probe() -> SourceProbe {
-        SourceProbe { vcodec: "h264".into(), width: 320, height: 240, fps: 0.0, pix_fmt: None, interlaced: false, has_audio: true, duration_ms: Some(30_000) }
+        SourceProbe {
+            vcodec: "h264".into(),
+            width: 320,
+            height: 240,
+            fps: 0.0,
+            pix_fmt: None,
+            interlaced: false,
+            has_audio: true,
+            duration_ms: Some(30_000),
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1709,22 +2734,57 @@ mod it {
         let f = dir.path().join("a.mp4");
         make_file(&f, "320x240", 30);
         // ffprobe is not there: the catalog's stream info is all playout has
-        let backend = Arc::new(Slow { files: HashMap::from([(1, f)]), stuck: vec![], delay: Duration::from_secs(6), resolved: AtomicUsize::new(0), catalog: Some(catalog_probe()) });
+        let backend = Arc::new(Slow {
+            files: HashMap::from([(1, f)]),
+            stuck: vec![],
+            delay: Duration::from_secs(6),
+            resolved: AtomicUsize::new(0),
+            catalog: Some(catalog_probe()),
+        });
         let now = Utc::now();
-        let sched = Arc::new(FakeSchedule::with(vec![(7, airing(1, now - chrono::Duration::seconds(1), now + chrono::Duration::seconds(40)))]));
-        let (m, ch) = slow_manager(dir.path(), backend.clone(), sched, "/nonexistent/ffprobe", Duration::from_secs(45));
+        let sched = Arc::new(FakeSchedule::with(vec![(
+            7,
+            airing(
+                1,
+                now - chrono::Duration::seconds(1),
+                now + chrono::Duration::seconds(40),
+            ),
+        )]));
+        let (m, ch) = slow_manager(
+            dir.path(),
+            backend.clone(),
+            sched,
+            "/nonexistent/ffprobe",
+            Duration::from_secs(45),
+        );
         let t0 = Instant::now();
-        let s = m.play(&ch, None).await.expect("the tune succeeds with the slate");
-        assert!(t0.elapsed() < Duration::from_secs(5), "first segment from the slate in {:?}", t0.elapsed());
-        assert_eq!(backend.resolved.load(Ordering::SeqCst), 0, "the programme is not even resolved yet");
+        let s = m
+            .play(&ch, None)
+            .await
+            .expect("the tune succeeds with the slate");
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "first segment from the slate in {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(
+            backend.resolved.load(Ordering::SeqCst),
+            0,
+            "the programme is not even resolved yet"
+        );
         let list = fetch(&m, &s.id, "index.m3u8").await.unwrap();
-        assert!(list.contains("#EXTINF") && !list.contains("DISCONTINUITY"), "only the slate so far");
+        assert!(
+            list.contains("#EXTINF") && !list.contains("DISCONTINUITY"),
+            "only the slate so far"
+        );
         // the programme follows (a discontinuity) once it is ready
         let mut rolled = false;
         for _ in 0..60 {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let list = fetch(&m, &s.id, "index.m3u8").await.unwrap_or_default();
-            if m.runs()[0].now_playing.starts_with("title 1") && list.contains("#EXT-X-DISCONTINUITY") {
+            if m.runs()[0].now_playing.starts_with("title 1")
+                && list.contains("#EXT-X-DISCONTINUITY")
+            {
                 rolled = true;
                 break;
             }
@@ -1743,25 +2803,57 @@ mod it {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("b.mp4");
         make_file(&f, "320x240", 30);
-        let backend = Arc::new(Slow { files: HashMap::from([(2, f)]), stuck: vec![1], delay: Duration::from_millis(10), resolved: AtomicUsize::new(0), catalog: Some(catalog_probe()) });
+        let backend = Arc::new(Slow {
+            files: HashMap::from([(2, f)]),
+            stuck: vec![1],
+            delay: Duration::from_millis(10),
+            resolved: AtomicUsize::new(0),
+            catalog: Some(catalog_probe()),
+        });
         let now = Utc::now();
         let sched = Arc::new(FakeSchedule::with(vec![
-            (7, airing(1, now - chrono::Duration::seconds(1), now + chrono::Duration::seconds(14))),
-            (7, airing(2, now + chrono::Duration::seconds(14), now + chrono::Duration::seconds(60))),
+            (
+                7,
+                airing(
+                    1,
+                    now - chrono::Duration::seconds(1),
+                    now + chrono::Duration::seconds(14),
+                ),
+            ),
+            (
+                7,
+                airing(
+                    2,
+                    now + chrono::Duration::seconds(14),
+                    now + chrono::Duration::seconds(60),
+                ),
+            ),
         ]));
-        let (m, ch) = slow_manager(dir.path(), backend, sched, "/nonexistent/ffprobe", Duration::from_secs(4));
+        let (m, ch) = slow_manager(
+            dir.path(),
+            backend,
+            sched,
+            "/nonexistent/ffprobe",
+            Duration::from_secs(4),
+        );
         let s = m.play(&ch, None).await.expect("tune");
         // past the deadline the run is still there and still producing
         tokio::time::sleep(Duration::from_secs(7)).await;
         assert_eq!(m.runs().len(), 1, "the run did not end");
-        assert!(fetch(&m, &s.id, "index.m3u8").await.unwrap().contains("#EXTINF"));
+        assert!(fetch(&m, &s.id, "index.m3u8")
+            .await
+            .unwrap()
+            .contains("#EXTINF"));
         assert!(!m.runs()[0].now_playing.starts_with("title 1"));
         // and moves on to the next programme at its boundary
         let mut next = false;
         for _ in 0..60 {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let _ = fetch(&m, &s.id, "index.m3u8").await;
-            if m.runs().first().is_some_and(|r| r.now_playing.starts_with("title 2")) {
+            if m.runs()
+                .first()
+                .is_some_and(|r| r.now_playing.starts_with("title 2"))
+            {
                 next = true;
                 break;
             }
@@ -1772,54 +2864,136 @@ mod it {
 
     #[tokio::test]
     async fn catalog_stream_info_is_used_without_ffprobe() {
-        let backend = Arc::new(Slow { files: HashMap::new(), stuck: vec![], delay: Duration::ZERO, resolved: AtomicUsize::new(0), catalog: Some(catalog_probe()) });
+        let backend = Arc::new(Slow {
+            files: HashMap::new(),
+            stuck: vec![],
+            delay: Duration::ZERO,
+            resolved: AtomicUsize::new(0),
+            catalog: Some(catalog_probe()),
+        });
         let dir = tempfile::tempdir().unwrap();
-        let (m, _) = slow_manager(dir.path(), backend, Arc::new(FakeSchedule::with(vec![])), "/nonexistent/ffprobe", Duration::from_secs(1));
-        let media = SourceMedia { lease: None, file_id: 9, input: "http://127.0.0.1:1/never".into(), source: "s".into(), path: "p".into() };
+        let (m, _) = slow_manager(
+            dir.path(),
+            backend,
+            Arc::new(FakeSchedule::with(vec![])),
+            "/nonexistent/ffprobe",
+            Duration::from_secs(1),
+        );
+        let media = SourceMedia {
+            lease: None,
+            file_id: 9,
+            input: "http://127.0.0.1:1/never".into(),
+            source: "s".into(),
+            path: "p".into(),
+        };
         let p = m.d.probe(&media).await.expect("no ffprobe needed");
         assert_eq!((p.vcodec.as_str(), p.height), ("h264", 240));
         // without catalog info the fallback is ffprobe, which is missing here
-        let backend = Arc::new(Slow { files: HashMap::new(), stuck: vec![], delay: Duration::ZERO, resolved: AtomicUsize::new(0), catalog: None });
-        let (m, _) = slow_manager(dir.path(), backend, Arc::new(FakeSchedule::with(vec![])), "/nonexistent/ffprobe", Duration::from_secs(1));
+        let backend = Arc::new(Slow {
+            files: HashMap::new(),
+            stuck: vec![],
+            delay: Duration::ZERO,
+            resolved: AtomicUsize::new(0),
+            catalog: None,
+        });
+        let (m, _) = slow_manager(
+            dir.path(),
+            backend,
+            Arc::new(FakeSchedule::with(vec![])),
+            "/nonexistent/ffprobe",
+            Duration::from_secs(1),
+        );
         assert!(m.d.probe(&media).await.is_err());
     }
 
     struct Routing;
     #[async_trait]
     impl PlayoutBackend for Routing {
-        async fn resolve(&self, title_id: i64, _file_id: Option<i64>, _hint: PickHint) -> anyhow::Result<SourceMedia> {
-            Ok(SourceMedia { lease: None, file_id: title_id, input: format!("local:{title_id}"), source: "disk".into(), path: "x".into() })
+        async fn resolve(
+            &self,
+            title_id: i64,
+            _file_id: Option<i64>,
+            _hint: PickHint,
+        ) -> anyhow::Result<SourceMedia> {
+            Ok(SourceMedia {
+                lease: None,
+                file_id: title_id,
+                input: format!("local:{title_id}"),
+                source: "disk".into(),
+                path: "x".into(),
+            })
         }
-        async fn resolve_remote(&self, r: &tachyon_channels::model::RemoteRef, vchannel: i64) -> anyhow::Result<SourceMedia> {
-            Ok(SourceMedia { lease: None, file_id: -1, input: format!("friend:{}:{}:{vchannel}", r.machine_identifier, r.rating_key), source: "plex-x".into(), path: "y".into() })
+        async fn resolve_remote(
+            &self,
+            r: &tachyon_channels::model::RemoteRef,
+            vchannel: i64,
+        ) -> anyhow::Result<SourceMedia> {
+            Ok(SourceMedia {
+                lease: None,
+                file_id: -1,
+                input: format!(
+                    "friend:{}:{}:{vchannel}",
+                    r.machine_identifier, r.rating_key
+                ),
+                source: "plex-x".into(),
+                path: "y".into(),
+            })
         }
         async fn warm(&self, _media: &SourceMedia, _offset_ms: i64) {}
     }
 
     fn remote_airing(title_id: i64, remote: Option<tachyon_channels::model::RemoteRef>) -> Airing {
         let t = Utc::now();
-        Airing { title_id, file_id: None, starts_at: t, ends_at: t + chrono::Duration::minutes(30), offset_ms: 0, remote }
+        Airing {
+            title_id,
+            file_id: None,
+            starts_at: t,
+            ends_at: t + chrono::Duration::minutes(30),
+            offset_ms: 0,
+            remote,
+        }
     }
 
     #[tokio::test]
     async fn a_remote_airing_resolves_through_the_friend_path_and_a_library_one_does_not() {
         let hint = PickHint { height: 720 };
-        let r = tachyon_channels::model::RemoteRef { machine_identifier: "m1".into(), rating_key: "42".into(), ..Default::default() };
-        let m = resolve_airing(&Routing, &remote_airing(0, Some(r.clone())), 7, hint).await.unwrap();
+        let r = tachyon_channels::model::RemoteRef {
+            machine_identifier: "m1".into(),
+            rating_key: "42".into(),
+            ..Default::default()
+        };
+        let m = resolve_airing(&Routing, &remote_airing(0, Some(r.clone())), 7, hint)
+            .await
+            .unwrap();
         assert_eq!(m.input, "friend:m1:42:7");
         // a title in the library plays locally even when it also carries a remote reference
-        let m = resolve_airing(&Routing, &remote_airing(5, Some(r)), 7, hint).await.unwrap();
+        let m = resolve_airing(&Routing, &remote_airing(5, Some(r)), 7, hint)
+            .await
+            .unwrap();
         assert_eq!(m.input, "local:5");
         // and the default backend refuses remote programmes it was not built for
         struct Plain;
         #[async_trait]
         impl PlayoutBackend for Plain {
-            async fn resolve(&self, _t: i64, _f: Option<i64>, _h: PickHint) -> anyhow::Result<SourceMedia> {
+            async fn resolve(
+                &self,
+                _t: i64,
+                _f: Option<i64>,
+                _h: PickHint,
+            ) -> anyhow::Result<SourceMedia> {
                 anyhow::bail!("no")
             }
             async fn warm(&self, _m: &SourceMedia, _o: i64) {}
         }
-        let r = tachyon_channels::model::RemoteRef { machine_identifier: "m".into(), rating_key: "1".into(), ..Default::default() };
-        assert!(resolve_airing(&Plain, &remote_airing(0, Some(r)), 1, hint).await.unwrap_err().to_string().contains("friends"));
+        let r = tachyon_channels::model::RemoteRef {
+            machine_identifier: "m".into(),
+            rating_key: "1".into(),
+            ..Default::default()
+        };
+        assert!(resolve_airing(&Plain, &remote_airing(0, Some(r)), 1, hint)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("friends"));
     }
 }

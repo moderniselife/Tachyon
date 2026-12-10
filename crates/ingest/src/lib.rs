@@ -12,17 +12,21 @@
 mod error;
 mod event;
 pub mod filter;
-pub mod loose_extras;
 mod ingester;
+pub mod loose_extras;
 pub mod plan;
 pub mod rules;
 mod walk;
 
 pub use error::{IngestError, Result};
-pub use event::{decode_nats_message, decode_nats_payload, source_from_subject, subject_for_source, FileEvent, FileEventKind};
+pub use event::{
+    decode_nats_message, decode_nats_payload, source_from_subject, subject_for_source, FileEvent,
+    FileEventKind,
+};
 pub use ingester::{IngestConfig, IngestStats, Ingester};
 pub use rules::LibraryRules;
 pub use walk::{
-    parse_list_line, parse_multistatus, source_config_from_row, walk_local, walk_local_with, walk_path_list, walk_path_list_file, walk_source, walk_source_all, walk_source_all_paced,
+    parse_list_line, parse_multistatus, source_config_from_row, walk_local, walk_local_with,
+    walk_path_list, walk_path_list_file, walk_source, walk_source_all, walk_source_all_paced,
     walk_webdav, DavEntry, Pace, WebDavConfig,
 };

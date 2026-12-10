@@ -19,7 +19,10 @@ pub enum IngestError {
 
 impl IngestError {
     pub(crate) fn walk(location: impl Into<String>, message: impl ToString) -> Self {
-        Self::Walk { location: location.into(), message: message.to_string() }
+        Self::Walk {
+            location: location.into(),
+            message: message.to_string(),
+        }
     }
 }
 

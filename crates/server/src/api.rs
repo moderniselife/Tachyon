@@ -59,7 +59,8 @@ impl Hooks {
 
     /// Progress of the metadata worker; reporting starts once it is marked enabled.
     pub fn metadata_progress(&self) -> Arc<Progress> {
-        self.metadata_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.metadata_enabled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.metadata.clone()
     }
 
@@ -128,8 +129,10 @@ impl MediaHooks for Hooks {
     fn on_play(&self, title: i64, upcoming: Vec<i64>) {
         if let Some(ix) = self.indexer.get().cloned() {
             tokio::spawn(async move {
-                ix.want_titles(&[title], crate::indexer::Priority::Now).await;
-                ix.want_titles(&upcoming, crate::indexer::Priority::Now).await;
+                ix.want_titles(&[title], crate::indexer::Priority::Now)
+                    .await;
+                ix.want_titles(&upcoming, crate::indexer::Priority::Now)
+                    .await;
             });
         }
     }
@@ -137,7 +140,9 @@ impl MediaHooks for Hooks {
     fn warm_title(&self, title: i64) {
         {
             let mut w = self.warmed.lock().unwrap();
-            if w.get(&title).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+            if w.get(&title)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(600))
+            {
                 return;
             }
             w.retain(|_, t| t.elapsed() < Duration::from_secs(600));
@@ -150,7 +155,8 @@ impl MediaHooks for Hooks {
             // It still keeps to the source's background request budget.
             let playback = self.playback.get().cloned();
             tokio::spawn(async move {
-                ix.want_titles(&[title], crate::indexer::Priority::Now).await;
+                ix.want_titles(&[title], crate::indexer::Priority::Now)
+                    .await;
                 if let Some(pb) = playback {
                     ix.probe_when_indexed(title, pb).await;
                 }
@@ -159,7 +165,9 @@ impl MediaHooks for Hooks {
     }
 
     fn metadata_progress(&self) -> Option<(u64, u64)> {
-        self.metadata_enabled.load(std::sync::atomic::Ordering::Relaxed).then(|| self.metadata.get())
+        self.metadata_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .then(|| self.metadata.get())
     }
 
     fn playback(&self) -> Option<Arc<tachyon_playback::PlaybackService>> {
@@ -175,7 +183,10 @@ impl MediaHooks for Hooks {
     }
 
     fn source(&self, name: &str) -> Option<Arc<tachyon_source::Source>> {
-        self.sources.get().and_then(|m| m.get(name).cloned()).or_else(|| self.friends.get().and_then(|f| f.source(name)))
+        self.sources
+            .get()
+            .and_then(|m| m.get(name).cloned())
+            .or_else(|| self.friends.get().and_then(|f| f.source(name)))
     }
 
     fn source_down(&self, name: &str) -> bool {
@@ -201,15 +212,33 @@ impl MediaHooks for Hooks {
 /// connect from loopback too, but always say whom they forward for.
 pub fn direct_local(peer: &SocketAddr, headers: &axum::http::HeaderMap) -> bool {
     peer.ip().is_loopback()
-        && !["x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "true-client-ip", "x-forwarded-host", "cf-ray"].iter().any(|h| headers.contains_key(*h))
+        && ![
+            "x-forwarded-for",
+            "x-real-ip",
+            "forwarded",
+            "cf-connecting-ip",
+            "true-client-ip",
+            "x-forwarded-host",
+            "cf-ray",
+        ]
+        .iter()
+        .any(|h| headers.contains_key(*h))
 }
 
 /// `/stream` needs a valid token, except from programs on this machine (ffmpeg, the health check).
-pub async fn stream_auth(State(tokens): State<Tokens>, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
+pub async fn stream_auth(
+    State(tokens): State<Tokens>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
     if direct_local(&peer, req.headers()) {
         return next.run(req).await;
     }
-    let from_query = req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
+    let from_query = req
+        .uri()
+        .query()
+        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
     let from_header = req
         .headers()
         .get("authorization")
@@ -234,12 +263,20 @@ pub async fn stream_auth(State(tokens): State<Tokens>, ConnectInfo(peer): Connec
 fn stream_target(uri_path: &str) -> Option<(String, String)> {
     let rest = uri_path.strip_prefix("/stream/")?;
     let (source, path) = rest.split_once('/')?;
-    let dec = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8().ok().map(|c| c.into_owned());
+    let dec = |s: &str| {
+        percent_encoding::percent_decode_str(s)
+            .decode_utf8()
+            .ok()
+            .map(|c| c.into_owned())
+    };
     Some((dec(source)?, dec(path)?))
 }
 
 fn chrono_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 pub async fn connect(url: &str) -> anyhow::Result<Catalog> {
@@ -268,7 +305,11 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     remote: tachyon_api::remote::RemoteConfig,
     enricher: Option<tachyon_metadata::Enricher>,
 ) -> Router<S> {
-    let mut state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone()).with_art(art.clone()).with_admin(admin).with_ai(ai).with_remote(remote);
+    let mut state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone())
+        .with_art(art.clone())
+        .with_admin(admin)
+        .with_ai(ai)
+        .with_remote(remote);
     if let Some(tv) = livetv {
         state = state.with_livetv(tv);
     }
@@ -279,8 +320,14 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
         state = state.with_plex_friends(f);
     }
     tachyon_api::downloads::spawn_runner(state.clone());
-    let jellyfin = tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name).with_art(art).with_stream(stream).with_remote(state.remote.as_ref().clone(), state.login_limiter());
-    let r = Router::new().nest("/api/v1", tachyon_api::router(state)).merge(tachyon_jellyfin_server::router(jellyfin));
+    let jellyfin =
+        tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name)
+            .with_art(art)
+            .with_stream(stream)
+            .with_remote(state.remote.as_ref().clone(), state.login_limiter());
+    let r = Router::new()
+        .nest("/api/v1", tachyon_api::router(state))
+        .merge(tachyon_jellyfin_server::router(jellyfin));
     let spa = web_dir.map(|dir| {
         let index = dir.join("index.html");
         ServeDir::new(dir).fallback(ServeFile::new(index))
@@ -289,26 +336,39 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     // Jellyfin routes. A browser opening one (a reload, a bookmark) asks for HTML, which no
     // Jellyfin client ever does: give it the web app.
     let spa_pages = spa.clone();
-    let r = r.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
-        let spa = spa_pages.clone();
-        async move {
-            match spa {
-                Some(spa) if is_web_page(&req) => match spa.oneshot(Request::builder().uri("/index.html").body(axum::body::Body::empty()).unwrap()).await {
-                    Ok(res) => web_cache_headers("/index.html", res.into_response()),
-                    Err(never) => match never {},
-                },
-                _ => next.run(req).await,
+    let r = r.layer(axum::middleware::from_fn(
+        move |req: Request, next: Next| {
+            let spa = spa_pages.clone();
+            async move {
+                match spa {
+                    Some(spa) if is_web_page(&req) => match spa
+                        .oneshot(
+                            Request::builder()
+                                .uri("/index.html")
+                                .body(axum::body::Body::empty())
+                                .unwrap(),
+                        )
+                        .await
+                    {
+                        Ok(res) => web_cache_headers("/index.html", res.into_response()),
+                        Err(never) => match never {},
+                    },
+                    _ => next.run(req).await,
+                }
             }
-        }
-    }));
+        },
+    ));
     // Unmatched Jellyfin paths get a JSON 404 (a catch-all HTML page would be parsed as JSON by
     // every SDK); everything else falls through to the web app, when there is one.
     r.fallback(move |req: Request| {
         let spa = spa.clone();
         async move {
             // (The layer above only sees matched routes; this catches the unmatched ones.)
-            if tachyon_jellyfin_server::is_jellyfin_path(req.uri().path()) && !(spa.is_some() && is_web_page(&req)) {
-                return tachyon_jellyfin_server::error::JfError::not_found("no such route").into_response();
+            if tachyon_jellyfin_server::is_jellyfin_path(req.uri().path())
+                && !(spa.is_some() && is_web_page(&req))
+            {
+                return tachyon_jellyfin_server::error::JfError::not_found("no such route")
+                    .into_response();
             }
             let path = req.uri().path().to_owned();
             match spa {
@@ -326,7 +386,11 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
 /// bundle it loads, and a browser's guessed freshness kept people on an old app for hours), while
 /// the hashed files under /assets never change and can be kept for good.
 fn web_cache_headers(path: &str, mut res: Response) -> Response {
-    let html = res.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let html = res
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
     let value = if html {
         "no-cache"
     } else if path.starts_with("/assets/") && res.status().is_success() {
@@ -334,7 +398,10 @@ fn web_cache_headers(path: &str, mut res: Response) -> Response {
     } else {
         return res;
     };
-    res.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static(value));
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static(value),
+    );
     res
 }
 
@@ -343,7 +410,11 @@ fn is_web_page(req: &Request) -> bool {
     if req.method() != axum::http::Method::GET {
         return false;
     }
-    let html = req.headers().get(axum::http::header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html"));
+    let html = req
+        .headers()
+        .get(axum::http::header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|a| a.contains("text/html"));
     let p = req.uri().path().trim_end_matches('/');
     let mut seg = p.trim_start_matches('/').split('/');
     let (first, rest) = (seg.next().unwrap_or(""), seg.count());
@@ -359,15 +430,27 @@ const CSP: &str = "default-src 'self'; script-src 'self' https://www.gstatic.com
 /// sent as a referrer to other sites,
 /// no framing of the app by other sites, and the content policy on HTML.
 pub async fn security_headers(req: Request, next: Next) -> Response {
-    use axum::http::header::{HeaderValue, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
+    use axum::http::header::{
+        HeaderValue, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    };
     let mut res = next.run(req).await;
-    let html = res.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let html = res
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
     let h = res.headers_mut();
     h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    h.insert(
+        REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
     if html {
         h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-        h.insert(axum::http::header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+        h.insert(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        );
     }
     res
 }
@@ -376,8 +459,16 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
 /// and segments, subtitles and streams. Their credential is in the URL (a session id or token),
 /// so allowing any origin to read them exposes nothing a URL holder couldn't already fetch.
 pub fn cors_media_path(path: &str) -> bool {
-    const PREFIXES: [&str; 6] = ["/api/v1/hls/", "/api/v1/subtitles/", "/api/v1/livetv/hls/", "/api/v1/ai/subtitles/", "/stream/", "/api/v1/art/"];
-    PREFIXES.iter().any(|p| path.starts_with(p)) || (path.starts_with("/api/v1/music/tracks/") && path.ends_with("/stream"))
+    const PREFIXES: [&str; 6] = [
+        "/api/v1/hls/",
+        "/api/v1/subtitles/",
+        "/api/v1/livetv/hls/",
+        "/api/v1/ai/subtitles/",
+        "/stream/",
+        "/api/v1/art/",
+    ];
+    PREFIXES.iter().any(|p| path.starts_with(p))
+        || (path.starts_with("/api/v1/music/tracks/") && path.ends_with("/stream"))
 }
 
 /// CORS for [`cors_media_path`]s: `*` origin, `Range` allowed, range headers exposed, and
@@ -389,9 +480,18 @@ pub async fn media_cors(req: Request, next: Next) -> Response {
     let set = |h: &mut axum::http::HeaderMap| {
         use axum::http::HeaderValue;
         h.insert("access-control-allow-origin", HeaderValue::from_static("*"));
-        h.insert("access-control-allow-methods", HeaderValue::from_static("GET, HEAD, OPTIONS"));
-        h.insert("access-control-allow-headers", HeaderValue::from_static("Range, Content-Type"));
-        h.insert("access-control-expose-headers", HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges, Content-Type"));
+        h.insert(
+            "access-control-allow-methods",
+            HeaderValue::from_static("GET, HEAD, OPTIONS"),
+        );
+        h.insert(
+            "access-control-allow-headers",
+            HeaderValue::from_static("Range, Content-Type"),
+        );
+        h.insert(
+            "access-control-expose-headers",
+            HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges, Content-Type"),
+        );
         h.insert("access-control-max-age", HeaderValue::from_static("86400"));
     };
     if req.method() == axum::http::Method::OPTIONS {
@@ -412,11 +512,21 @@ mod cors_tests {
 
     #[test]
     fn browser_pages_that_share_jellyfin_paths() {
-        let req = |m: &str, p: &str, accept: &str| Request::builder().method(m).uri(p).header("accept", accept).body(axum::body::Body::empty()).unwrap();
+        let req = |m: &str, p: &str, accept: &str| {
+            Request::builder()
+                .method(m)
+                .uri(p)
+                .header("accept", accept)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
         let html = "text/html,application/xhtml+xml,*/*;q=0.8";
         assert!(is_web_page(&req("GET", "/playlists", html)));
         assert!(is_web_page(&req("GET", "/collections/12", html)));
-        assert!(!is_web_page(&req("GET", "/playlists", "application/json")), "Jellyfin clients get the API");
+        assert!(
+            !is_web_page(&req("GET", "/playlists", "application/json")),
+            "Jellyfin clients get the API"
+        );
         assert!(!is_web_page(&req("GET", "/playlists/12/items", html)));
         assert!(!is_web_page(&req("POST", "/playlists", html)));
         assert!(!is_web_page(&req("GET", "/items", html)));
@@ -435,38 +545,102 @@ mod cors_tests {
 
     #[tokio::test]
     async fn preflight_and_headers() {
-        let app = axum::Router::new().route("/api/v1/hls/:s/:f", get(|| async { "#EXTM3U" })).route("/api/v1/home", get(|| async { "{}" })).layer(axum::middleware::from_fn(media_cors));
-        let pre = app.clone().oneshot(axum::http::Request::builder().method("OPTIONS").uri("/api/v1/hls/x/master.m3u8").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        let app = axum::Router::new()
+            .route("/api/v1/hls/:s/:f", get(|| async { "#EXTM3U" }))
+            .route("/api/v1/home", get(|| async { "{}" }))
+            .layer(axum::middleware::from_fn(media_cors));
+        let pre = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("OPTIONS")
+                    .uri("/api/v1/hls/x/master.m3u8")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(pre.status(), StatusCode::NO_CONTENT);
-        assert_eq!(pre.headers()["access-control-allow-headers"], "Range, Content-Type");
-        let get_ = app.clone().oneshot(axum::http::Request::builder().uri("/api/v1/hls/x/master.m3u8").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(
+            pre.headers()["access-control-allow-headers"],
+            "Range, Content-Type"
+        );
+        let get_ = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/v1/hls/x/master.m3u8")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(get_.headers()["access-control-allow-origin"], "*");
-        let other = app.oneshot(axum::http::Request::builder().uri("/api/v1/home").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        let other = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/v1/home")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert!(other.headers().get("access-control-allow-origin").is_none());
     }
 
     #[test]
     fn stream_targets_decode_like_the_handler() {
-        assert_eq!(stream_target("/stream/webdav/Films/A%20(2020)/a.mkv"), Some(("webdav".into(), "Films/A (2020)/a.mkv".into())));
-        assert_eq!(stream_target("/stream/web%64av/x.mkv"), Some(("webdav".into(), "x.mkv".into())));
-        assert_eq!(stream_target("/index/webdav/x.mkv"), None, "only /stream takes file tokens");
+        assert_eq!(
+            stream_target("/stream/webdav/Films/A%20(2020)/a.mkv"),
+            Some(("webdav".into(), "Films/A (2020)/a.mkv".into()))
+        );
+        assert_eq!(
+            stream_target("/stream/web%64av/x.mkv"),
+            Some(("webdav".into(), "x.mkv".into()))
+        );
+        assert_eq!(
+            stream_target("/index/webdav/x.mkv"),
+            None,
+            "only /stream takes file tokens"
+        );
         assert_eq!(stream_target("/stats"), None);
     }
 
     #[tokio::test]
     async fn security_headers_on_pages_and_api() {
         let app = axum::Router::new()
-            .route("/", get(|| async { axum::response::Html("<!doctype html>") }))
-            .route("/api/v1/home", get(|| async { axum::Json(serde_json::json!({})) }))
+            .route(
+                "/",
+                get(|| async { axum::response::Html("<!doctype html>") }),
+            )
+            .route(
+                "/api/v1/home",
+                get(|| async { axum::Json(serde_json::json!({})) }),
+            )
             .layer(axum::middleware::from_fn(security_headers));
-        let get_ = |p: &'static str| app.clone().oneshot(axum::http::Request::builder().uri(p).body(axum::body::Body::empty()).unwrap());
+        let get_ = |p: &'static str| {
+            app.clone().oneshot(
+                axum::http::Request::builder()
+                    .uri(p)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        };
         let page = get_("/").await.unwrap();
         let h = page.headers();
         assert_eq!(h["x-frame-options"], "DENY");
         assert_eq!(h["x-content-type-options"], "nosniff");
         let csp = h["content-security-policy"].to_str().unwrap();
-        assert!(csp.contains("frame-ancestors 'none'") && csp.contains("object-src 'none'") && !csp.contains("unsafe-eval"));
-        assert!(!csp.split(';').any(|d| d.trim().starts_with("script-src") && d.contains("unsafe-inline")), "no inline scripts");
+        assert!(
+            csp.contains("frame-ancestors 'none'")
+                && csp.contains("object-src 'none'")
+                && !csp.contains("unsafe-eval")
+        );
+        assert!(
+            !csp.split(';')
+                .any(|d| d.trim().starts_with("script-src") && d.contains("unsafe-inline")),
+            "no inline scripts"
+        );
         let api = get_("/api/v1/home").await.unwrap();
         assert_eq!(api.headers()["x-content-type-options"], "nosniff");
         assert!(api.headers().get("content-security-policy").is_none());

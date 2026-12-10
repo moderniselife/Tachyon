@@ -64,7 +64,9 @@ impl LogFilter {
             return false;
         }
         match self.text.as_deref().map(str::to_lowercase) {
-            Some(t) if !t.is_empty() => l.message.to_lowercase().contains(&t) || l.target.to_lowercase().contains(&t),
+            Some(t) if !t.is_empty() => {
+                l.message.to_lowercase().contains(&t) || l.target.to_lowercase().contains(&t)
+            }
             _ => true,
         }
     }
@@ -84,7 +86,14 @@ pub struct LogBuffer {
 impl LogBuffer {
     pub fn new(cap: usize) -> Self {
         let (tx, _) = broadcast::channel(512);
-        Self { cap: cap.max(1), inner: Mutex::new(Inner { lines: VecDeque::new(), next: 1 }), tx }
+        Self {
+            cap: cap.max(1),
+            inner: Mutex::new(Inner {
+                lines: VecDeque::new(),
+                next: 1,
+            }),
+            tx,
+        }
     }
 
     /// The process-wide buffer the server's tracing layer writes to.
@@ -96,7 +105,13 @@ impl LogBuffer {
     pub fn push(&self, level: Level, target: &str, message: String) {
         let line = {
             let mut i = self.inner.lock().expect("log buffer lock");
-            let line = LogLine { seq: i.next, time: Utc::now(), level, target: target.to_owned(), message };
+            let line = LogLine {
+                seq: i.next,
+                time: Utc::now(),
+                level,
+                target: target.to_owned(),
+                message,
+            };
             i.next += 1;
             if i.lines.len() >= self.cap {
                 i.lines.pop_front();
@@ -111,7 +126,14 @@ impl LogBuffer {
     /// The newest `limit` matching lines, oldest first.
     pub fn query(&self, f: &LogFilter, limit: usize) -> Vec<LogLine> {
         let i = self.inner.lock().expect("log buffer lock");
-        let mut out: Vec<LogLine> = i.lines.iter().rev().filter(|l| f.matches(l)).take(limit).cloned().collect();
+        let mut out: Vec<LogLine> = i
+            .lines
+            .iter()
+            .rev()
+            .filter(|l| f.matches(l))
+            .take(limit)
+            .cloned()
+            .collect();
         out.reverse();
         out
     }
@@ -145,7 +167,10 @@ mod tests {
             b.push(Level::Info, "t", format!("line {n}"));
         }
         let all = b.query(&LogFilter::default(), 100);
-        assert_eq!(all.iter().map(|l| l.message.as_str()).collect::<Vec<_>>(), ["line 2", "line 3", "line 4"]);
+        assert_eq!(
+            all.iter().map(|l| l.message.as_str()).collect::<Vec<_>>(),
+            ["line 2", "line 3", "line 4"]
+        );
         assert_eq!(all[0].seq, 3);
         assert_eq!(b.latest(), 5);
         assert_eq!(b.len(), 3);
@@ -158,7 +183,13 @@ mod tests {
             b.push(Level::Debug, "t", n.to_string());
         }
         assert_eq!(b.len(), 5_000);
-        assert_eq!(b.query(&LogFilter::default(), 10_000).first().unwrap().message, "200");
+        assert_eq!(
+            b.query(&LogFilter::default(), 10_000)
+                .first()
+                .unwrap()
+                .message,
+            "200"
+        );
     }
 
     #[test]
@@ -166,15 +197,38 @@ mod tests {
         let b = LogBuffer::new(100);
         b.push(Level::Debug, "tachyon::indexer", "queued 4".into());
         b.push(Level::Info, "tachyon::indexer", "indexed A.mkv".into());
-        b.push(Level::Warn, "tachyon::source", "Index failed: timeout".into());
+        b.push(
+            Level::Warn,
+            "tachyon::source",
+            "Index failed: timeout".into(),
+        );
         b.push(Level::Error, "tachyon::api", "database error".into());
-        let f = |level, text: Option<&str>, after| LogFilter { level, text: text.map(Into::into), after };
+        let f = |level, text: Option<&str>, after| LogFilter {
+            level,
+            text: text.map(Into::into),
+            after,
+        };
         assert_eq!(b.query(&f(Some(Level::Warn), None, None), 10).len(), 2);
-        assert_eq!(b.query(&f(None, Some("INDEX"), None), 10).len(), 3, "text matches message or target, any case");
-        assert_eq!(b.query(&f(Some(Level::Info), Some("index"), None), 10).len(), 2);
+        assert_eq!(
+            b.query(&f(None, Some("INDEX"), None), 10).len(),
+            3,
+            "text matches message or target, any case"
+        );
+        assert_eq!(
+            b.query(&f(Some(Level::Info), Some("index"), None), 10)
+                .len(),
+            2
+        );
         assert_eq!(b.query(&f(None, None, Some(2)), 10).len(), 2);
-        assert_eq!(b.query(&f(None, None, None), 2).len(), 2, "limit keeps the newest");
-        assert_eq!(b.query(&f(None, None, None), 2)[1].message, "database error");
+        assert_eq!(
+            b.query(&f(None, None, None), 2).len(),
+            2,
+            "limit keeps the newest"
+        );
+        assert_eq!(
+            b.query(&f(None, None, None), 2)[1].message,
+            "database error"
+        );
     }
 
     #[tokio::test]

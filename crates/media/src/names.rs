@@ -116,7 +116,9 @@ pub fn split_track_prefix(stem: &str) -> (Option<u32>, Option<u32>, String) {
 }
 
 fn clean_title(s: &str) -> String {
-    s.trim_start_matches([' ', '.', '_', '-', ')']).trim().to_string()
+    s.trim_start_matches([' ', '.', '_', '-', ')'])
+        .trim()
+        .to_string()
 }
 
 pub fn guess_from_path(path: &str) -> PathGuess {
@@ -133,7 +135,10 @@ pub fn guess_from_path(path: &str) -> PathGuess {
     let mut disc = disc;
     if let Some(a) = &album {
         let l = a.to_lowercase();
-        let num = l.strip_prefix("disc").or_else(|| l.strip_prefix("cd")).map(|r| r.trim().trim_start_matches('_').trim());
+        let num = l
+            .strip_prefix("disc")
+            .or_else(|| l.strip_prefix("cd"))
+            .map(|r| r.trim().trim_start_matches('_').trim());
         if let Some(d) = num.and_then(|r| r.parse::<u32>().ok()) {
             disc = disc.or(Some(d));
             album = (n >= 3).then(|| parts[n - 3].to_string());
@@ -147,7 +152,13 @@ pub fn guess_from_path(path: &str) -> PathGuess {
             title = t.trim().to_string();
         }
     }
-    PathGuess { artist, album, title, disc, track }
+    PathGuess {
+        artist,
+        album,
+        title,
+        disc,
+        track,
+    }
 }
 
 /// Title and author of a book file name: "Author - Title", "Title (Author)", or just the title.
@@ -185,9 +196,18 @@ mod tests {
 
     #[test]
     fn track_prefixes() {
-        assert_eq!(split_track_prefix("01 - Song"), (None, Some(1), "Song".into()));
-        assert_eq!(split_track_prefix("1-02 Song"), (Some(1), Some(2), "Song".into()));
-        assert_eq!(split_track_prefix("12. Song"), (None, Some(12), "Song".into()));
+        assert_eq!(
+            split_track_prefix("01 - Song"),
+            (None, Some(1), "Song".into())
+        );
+        assert_eq!(
+            split_track_prefix("1-02 Song"),
+            (Some(1), Some(2), "Song".into())
+        );
+        assert_eq!(
+            split_track_prefix("12. Song"),
+            (None, Some(12), "Song".into())
+        );
         assert_eq!(split_track_prefix("1979"), (None, None, "1979".into()));
         assert_eq!(split_track_prefix("Song"), (None, None, "Song".into()));
     }
@@ -195,16 +215,45 @@ mod tests {
     #[test]
     fn path_guesses() {
         let g = guess_from_path("Pink Floyd/The Wall/CD2/03 - Hey You.flac");
-        assert_eq!((g.artist.as_deref(), g.album.as_deref(), g.title.as_str(), g.disc, g.track), (Some("Pink Floyd"), Some("The Wall"), "Hey You", Some(2), Some(3)));
+        assert_eq!(
+            (
+                g.artist.as_deref(),
+                g.album.as_deref(),
+                g.title.as_str(),
+                g.disc,
+                g.track
+            ),
+            (
+                Some("Pink Floyd"),
+                Some("The Wall"),
+                "Hey You",
+                Some(2),
+                Some(3)
+            )
+        );
         let g = guess_from_path("Artist/Album/01 Title.mp3");
-        assert_eq!((g.artist.as_deref(), g.album.as_deref(), g.title.as_str(), g.track), (Some("Artist"), Some("Album"), "Title", Some(1)));
+        assert_eq!(
+            (
+                g.artist.as_deref(),
+                g.album.as_deref(),
+                g.title.as_str(),
+                g.track
+            ),
+            (Some("Artist"), Some("Album"), "Title", Some(1))
+        );
         let g = guess_from_path("Some Artist - Loose Song.mp3");
-        assert_eq!((g.artist.as_deref(), g.title.as_str()), (Some("Some Artist"), "Loose Song"));
+        assert_eq!(
+            (g.artist.as_deref(), g.title.as_str()),
+            (Some("Some Artist"), "Loose Song")
+        );
     }
 
     #[test]
     fn book_names() {
-        assert_eq!(guess_book("Fiction/Ursula Le Guin - The Dispossessed.epub"), ("The Dispossessed".into(), Some("Ursula Le Guin".into())));
+        assert_eq!(
+            guess_book("Fiction/Ursula Le Guin - The Dispossessed.epub"),
+            ("The Dispossessed".into(), Some("Ursula Le Guin".into()))
+        );
         assert_eq!(guess_book("x/Dune.pdf"), ("Dune".into(), None));
     }
 }

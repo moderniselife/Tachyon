@@ -141,16 +141,26 @@ pub fn watch_of(item: &Item) -> Option<Watch> {
         position_ms: if offset > 0 { offset } else { 0 },
         played: offset == 0,
         play_count: count,
-        last_played: item.last_viewed_at.and_then(|s| DateTime::from_timestamp(s, 0)),
+        last_played: item
+            .last_viewed_at
+            .and_then(|s| DateTime::from_timestamp(s, 0)),
     })
 }
 
 /// The `(source id, path)` candidates for an item's files (with and without a leading slash).
-fn candidates(item: &Item, rules: &[PathRule], sources: &HashMap<String, i64>) -> Vec<(i64, String)> {
+fn candidates(
+    item: &Item,
+    rules: &[PathRule],
+    sources: &HashMap<String, i64>,
+) -> Vec<(i64, String)> {
     let mut out: Vec<(i64, String)> = Vec::new();
     for file in item.files() {
-        let Some((source, path)) = map_path(rules, file) else { continue };
-        let Some(&sid) = sources.get(&source) else { continue };
+        let Some((source, path)) = map_path(rules, file) else {
+            continue;
+        };
+        let Some(&sid) = sources.get(&source) else {
+            continue;
+        };
         let bare = path.trim_start_matches('/').to_owned();
         for p in [path.clone(), bare.clone(), format!("/{bare}")] {
             if !out.iter().any(|(s, q)| *s == sid && *q == p) {
@@ -182,27 +192,50 @@ pub struct PlexImporter {
 }
 
 impl PlexImporter {
-    pub fn new(pool: PgPool, plex: PlexClient, art: ArtStore, rules: Vec<PathRule>, opts: ImportOptions) -> Self {
-        Self { pool, plex, art, rules, opts }
+    pub fn new(
+        pool: PgPool,
+        plex: PlexClient,
+        art: ArtStore,
+        rules: Vec<PathRule>,
+        opts: ImportOptions,
+    ) -> Self {
+        Self {
+            pool,
+            plex,
+            art,
+            rules,
+            opts,
+        }
     }
 
     pub async fn run(&self) -> Result<ImportStats, ImportError> {
         let profile = self.resolve_profile().await?;
-        let sources: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>("SELECT name, id FROM sources")
-            .fetch_all(&self.pool)
-            .await?
-            .into_iter()
-            .collect();
+        let sources: HashMap<String, i64> =
+            sqlx::query_as::<_, (String, i64)>("SELECT name, id FROM sources")
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .collect();
         let mut stats = ImportStats::default();
         for section in self.plex.sections().await? {
             match section.kind.as_str() {
                 "movie" => {
-                    tracing::info!("plex: importing movie section {} ({})", section.title, section.key);
-                    self.movies(&section.key, profile, &sources, &mut stats).await?;
+                    tracing::info!(
+                        "plex: importing movie section {} ({})",
+                        section.title,
+                        section.key
+                    );
+                    self.movies(&section.key, profile, &sources, &mut stats)
+                        .await?;
                 }
                 "show" => {
-                    tracing::info!("plex: importing show section {} ({})", section.title, section.key);
-                    self.shows(&section.key, profile, &sources, &mut stats).await?;
+                    tracing::info!(
+                        "plex: importing show section {} ({})",
+                        section.title,
+                        section.key
+                    );
+                    self.shows(&section.key, profile, &sources, &mut stats)
+                        .await?;
                 }
                 other => tracing::info!("plex: skipping {other} section {}", section.title),
             }
@@ -212,8 +245,17 @@ impl PlexImporter {
 
     async fn resolve_profile(&self) -> Result<Option<i64>, ImportError> {
         let id: Option<i64> = match &self.opts.profile {
-            Some(name) => sqlx::query_scalar("SELECT id FROM profiles WHERE name = $1 ORDER BY id LIMIT 1").bind(name).fetch_optional(&self.pool).await?,
-            None => sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1").fetch_optional(&self.pool).await?,
+            Some(name) => {
+                sqlx::query_scalar("SELECT id FROM profiles WHERE name = $1 ORDER BY id LIMIT 1")
+                    .bind(name)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+            None => {
+                sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1")
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
         };
         match (id, &self.opts.profile) {
             (Some(id), _) => Ok(Some(id)),
@@ -247,14 +289,29 @@ impl PlexImporter {
         Ok(())
     }
 
-    async fn movies(&self, section: &str, profile: Option<i64>, sources: &HashMap<String, i64>, stats: &mut ImportStats) -> Result<(), ImportError> {
+    async fn movies(
+        &self,
+        section: &str,
+        profile: Option<i64>,
+        sources: &HashMap<String, i64>,
+        stats: &mut ImportStats,
+    ) -> Result<(), ImportError> {
         let stats_cell = std::sync::Mutex::new(std::mem::take(stats));
         let res = self
             .pages(section, plex::TYPE_MOVIE, |items| {
                 let stats_cell = &stats_cell;
                 async move {
                     let mut local = ImportStats::default();
-                    self.apply_page(&items, "movie", Role::Poster, profile, sources, &mut local, None).await?;
+                    self.apply_page(
+                        &items,
+                        "movie",
+                        Role::Poster,
+                        profile,
+                        sources,
+                        &mut local,
+                        None,
+                    )
+                    .await?;
                     add(&mut stats_cell.lock().unwrap(), &local);
                     Ok(())
                 }
@@ -264,7 +321,13 @@ impl PlexImporter {
         res
     }
 
-    async fn shows(&self, section: &str, profile: Option<i64>, sources: &HashMap<String, i64>, stats: &mut ImportStats) -> Result<(), ImportError> {
+    async fn shows(
+        &self,
+        section: &str,
+        profile: Option<i64>,
+        sources: &HashMap<String, i64>,
+        stats: &mut ImportStats,
+    ) -> Result<(), ImportError> {
         let maps = std::sync::Mutex::new(ShowMaps::default());
         let stats_cell = std::sync::Mutex::new(std::mem::take(stats));
         // 1. episodes: matched by path, they also tell us which Tachyon show/season each Plex
@@ -275,7 +338,16 @@ impl PlexImporter {
                 async move {
                     let mut local = ImportStats::default();
                     let mut m = ShowMaps::default();
-                    self.apply_page(&items, "episode", Role::Thumb, profile, sources, &mut local, Some(&mut m)).await?;
+                    self.apply_page(
+                        &items,
+                        "episode",
+                        Role::Thumb,
+                        profile,
+                        sources,
+                        &mut local,
+                        Some(&mut m),
+                    )
+                    .await?;
                     add(&mut stats_cell.lock().unwrap(), &local);
                     maps.lock().unwrap().merge(m);
                     Ok(())
@@ -308,7 +380,8 @@ impl PlexImporter {
                             let (stats_cell, shows, seasons) = (&stats_cell, &shows, &seasons);
                             async move {
                                 let mut local = ImportStats::default();
-                                self.apply_season_page(&items, shows, seasons, &mut local).await?;
+                                self.apply_season_page(&items, shows, seasons, &mut local)
+                                    .await?;
                                 add(&mut stats_cell.lock().unwrap(), &local);
                                 Ok(())
                             }
@@ -341,8 +414,12 @@ impl PlexImporter {
         let targets = self.match_items(items, kind, sources, stats).await?;
         // One Tachyon title gets one Plex item per page (a second version of a movie is a dupe).
         let mut seen = HashSet::new();
-        let matched: Vec<(&Item, &Target)> =
-            items.iter().zip(targets.iter()).filter_map(|(i, t)| t.as_ref().map(|t| (i, t))).filter(|(_, t)| seen.insert(t.id)).collect();
+        let matched: Vec<(&Item, &Target)> = items
+            .iter()
+            .zip(targets.iter())
+            .filter_map(|(i, t)| t.as_ref().map(|t| (i, t)))
+            .filter(|(_, t)| seen.insert(t.id))
+            .collect();
         if let Some(m) = maps.as_mut() {
             for (i, t) in &matched {
                 if let Some(k) = &i.grandparent_rating_key {
@@ -384,7 +461,11 @@ impl PlexImporter {
             let ids = item.external_ids();
             let mut patch = item_patch(item);
             let mut have_poster_key = None;
-            for (role, key) in arts.iter().filter(|(m, _, _)| *m == n).map(|(_, r, k)| (*r, k)) {
+            for (role, key) in arts
+                .iter()
+                .filter(|(m, _, _)| *m == n)
+                .map(|(_, r, k)| (*r, k))
+            {
                 patch.insert(role.key().into(), json!(art::url_for(key)));
                 if role == Role::Poster {
                     have_poster_key = Some(key.clone());
@@ -392,7 +473,9 @@ impl PlexImporter {
             }
             if let Some(key) = have_poster_key {
                 // Colours from the poster, only when the poster changed or there are none yet.
-                let unchanged = existing.get(&t.id).is_some_and(|(p, bg)| p.as_deref() == Some(art::url_for(&key).as_str()) && *bg);
+                let unchanged = existing.get(&t.id).is_some_and(|(p, bg)| {
+                    p.as_deref() == Some(art::url_for(&key).as_str()) && *bg
+                });
                 if !unchanged {
                     if let Ok((bg, ink)) = self.art.palette(&key).await {
                         patch.insert("bg".into(), json!(bg));
@@ -417,13 +500,17 @@ impl PlexImporter {
             });
         }
         if kind == "movie" {
-            self.resolve_tmdb_conflicts("movie", &mut rows, &tmdb_wanted, stats).await?;
+            self.resolve_tmdb_conflicts("movie", &mut rows, &tmdb_wanted, stats)
+                .await?;
         }
         stats.updated += self.write_rows(&rows).await?;
 
         // Watch state.
         if let Some(profile) = profile {
-            let mut w: Vec<(i64, Watch)> = matched.iter().filter_map(|(i, t)| watch_of(i).map(|w| (t.id, w))).collect();
+            let mut w: Vec<(i64, Watch)> = matched
+                .iter()
+                .filter_map(|(i, t)| watch_of(i).map(|w| (t.id, w)))
+                .collect();
             w.sort_by_key(|(id, _)| *id);
             w.dedup_by_key(|(id, _)| *id);
             stats.watch_states += self.write_watch(profile, &w).await?;
@@ -432,7 +519,13 @@ impl PlexImporter {
     }
 
     /// Match each item to a Tachyon title: by file path, then tmdb id, then name + year.
-    async fn match_items(&self, items: &[Item], kind: &str, sources: &HashMap<String, i64>, stats: &mut ImportStats) -> Result<Vec<Option<Target>>, ImportError> {
+    async fn match_items(
+        &self,
+        items: &[Item],
+        kind: &str,
+        sources: &HashMap<String, i64>,
+        stats: &mut ImportStats,
+    ) -> Result<Vec<Option<Target>>, ImportError> {
         let mut idx = Vec::new();
         let mut sids = Vec::new();
         let mut paths = Vec::new();
@@ -462,7 +555,12 @@ impl PlexImporter {
             for (i, id, season, show) in rows {
                 let slot = &mut targets[i as usize];
                 if slot.is_none() {
-                    *slot = Some(Target { id, how: How::Path, season_id: season, show_id: show });
+                    *slot = Some(Target {
+                        id,
+                        how: How::Path,
+                        season_id: season,
+                        show_id: show,
+                    });
                 }
             }
         }
@@ -486,17 +584,34 @@ impl PlexImporter {
     }
 
     async fn match_movie_by_id_or_name(&self, item: &Item) -> Result<Option<Target>, ImportError> {
-        let t = |id: i64, how| Target { id, how, season_id: None, show_id: None };
+        let t = |id: i64, how| Target {
+            id,
+            how,
+            season_id: None,
+            show_id: None,
+        };
         if let Some(tmdb) = item.external_ids().tmdb {
-            let id: Option<i64> = sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'movie' AND tmdb_id = $1").bind(tmdb).fetch_optional(&self.pool).await?;
+            let id: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'movie' AND tmdb_id = $1")
+                    .bind(tmdb)
+                    .fetch_optional(&self.pool)
+                    .await?;
             if let Some(id) = id {
                 return Ok(Some(t(id, How::Id)));
             }
         }
-        Ok(self.match_by_name("movie", &item.title, item.year).await?.map(|id| t(id, How::Name)))
+        Ok(self
+            .match_by_name("movie", &item.title, item.year)
+            .await?
+            .map(|id| t(id, How::Name)))
     }
 
-    async fn match_by_name(&self, kind: &str, name: &str, year: Option<i32>) -> Result<Option<i64>, ImportError> {
+    async fn match_by_name(
+        &self,
+        kind: &str,
+        name: &str,
+        year: Option<i32>,
+    ) -> Result<Option<i64>, ImportError> {
         let key = normalize_title(name);
         if key.is_empty() {
             return Ok(None);
@@ -516,17 +631,35 @@ impl PlexImporter {
     }
 
     /// `(poster url, has bg)` per title, to skip palette work on re-runs.
-    async fn existing_art(&self, ids: &[i64]) -> Result<HashMap<i64, (Option<String>, bool)>, ImportError> {
-        let rows: Vec<(i64, Option<String>, bool)> =
-            sqlx::query_as("SELECT id, metadata->>'poster', metadata ? 'bg' FROM titles WHERE id = ANY($1)").bind(ids).fetch_all(&self.pool).await?;
+    async fn existing_art(
+        &self,
+        ids: &[i64],
+    ) -> Result<HashMap<i64, (Option<String>, bool)>, ImportError> {
+        let rows: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
+            "SELECT id, metadata->>'poster', metadata ? 'bg' FROM titles WHERE id = ANY($1)",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
         Ok(rows.into_iter().map(|(i, p, b)| (i, (p, b))).collect())
     }
 
     /// Download Plex images, at most [`ART_CONCURRENCY`] at a time. Failures are counted, not fatal.
-    async fn download(&self, jobs: Vec<(usize, Role, String)>, stats: &mut ImportStats) -> Vec<(usize, Role, String)> {
+    async fn download(
+        &self,
+        jobs: Vec<(usize, Role, String)>,
+        stats: &mut ImportStats,
+    ) -> Vec<(usize, Role, String)> {
         let results: Vec<_> = stream::iter(jobs)
             .map(|(n, role, path)| async move {
-                let r = self.art.fetch(&self.plex.image_cache_id(&path), &self.plex.image_url(&path), &[]).await;
+                let r = self
+                    .art
+                    .fetch(
+                        &self.plex.image_cache_id(&path),
+                        &self.plex.image_url(&path),
+                        &[],
+                    )
+                    .await;
                 (n, role, path, r)
             })
             .buffer_unordered(ART_CONCURRENCY)
@@ -549,18 +682,26 @@ impl PlexImporter {
     }
 
     /// If another Tachyon title already owns a tmdb id, leave the id off this one and log it.
-    async fn resolve_tmdb_conflicts(&self, kind: &str, rows: &mut [Row], wanted: &[(usize, i64)], stats: &mut ImportStats) -> Result<(), ImportError> {
+    async fn resolve_tmdb_conflicts(
+        &self,
+        kind: &str,
+        rows: &mut [Row],
+        wanted: &[(usize, i64)],
+        stats: &mut ImportStats,
+    ) -> Result<(), ImportError> {
         if wanted.is_empty() {
             return Ok(());
         }
         let ids: Vec<i64> = wanted.iter().map(|w| w.1).collect();
-        let owners: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>("SELECT tmdb_id, id FROM titles WHERE kind = $1 AND tmdb_id = ANY($2)")
-            .bind(kind)
-            .bind(&ids)
-            .fetch_all(&self.pool)
-            .await?
-            .into_iter()
-            .collect();
+        let owners: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT tmdb_id, id FROM titles WHERE kind = $1 AND tmdb_id = ANY($2)",
+        )
+        .bind(kind)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
         let mut claimed: HashMap<i64, i64> = HashMap::new();
         for &(r, tmdb) in wanted {
             let me = rows[r].id;
@@ -590,7 +731,14 @@ impl PlexImporter {
                 // A unique id collided with a concurrent writer: go row by row without the ids.
                 let mut n = 0;
                 for r in rows {
-                    let mut r = Row { id: r.id, name: r.name.clone(), overview: r.overview.clone(), air_date: r.air_date.clone(), patch: r.patch.clone(), ..Default::default() };
+                    let mut r = Row {
+                        id: r.id,
+                        name: r.name.clone(),
+                        overview: r.overview.clone(),
+                        air_date: r.air_date.clone(),
+                        patch: r.patch.clone(),
+                        ..Default::default()
+                    };
                     r.tmdb_id = None;
                     n += self.write_rows_batch(std::slice::from_ref(&r)).await?;
                 }
@@ -601,7 +749,10 @@ impl PlexImporter {
     }
 
     async fn write_rows_batch(&self, rows: &[Row]) -> Result<u64, sqlx::Error> {
-        let res = sqlx::query(UPDATE_ROWS).bind(serde_json::to_value(rows).expect("rows serialise")).execute(&self.pool).await?;
+        let res = sqlx::query(UPDATE_ROWS)
+            .bind(serde_json::to_value(rows).expect("rows serialise"))
+            .execute(&self.pool)
+            .await?;
         Ok(res.rows_affected())
     }
 
@@ -638,7 +789,12 @@ impl PlexImporter {
     // ---- shows -----------------------------------------------------------------------------
 
     /// Returns plex show key → tachyon show id for the shows matched on this page.
-    async fn apply_show_page(&self, items: &[Item], known: &HashMap<String, i64>, stats: &mut ImportStats) -> Result<HashMap<String, i64>, ImportError> {
+    async fn apply_show_page(
+        &self,
+        items: &[Item],
+        known: &HashMap<String, i64>,
+        stats: &mut ImportStats,
+    ) -> Result<HashMap<String, i64>, ImportError> {
         stats.items += items.len() as u64;
         let mut found = HashMap::new();
         let mut targets: Vec<Option<i64>> = Vec::new();
@@ -648,7 +804,12 @@ impl PlexImporter {
             if id.is_none() {
                 how = How::Id;
                 if let Some(tmdb) = item.external_ids().tmdb {
-                    id = sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'show' AND tmdb_id = $1").bind(tmdb).fetch_optional(&self.pool).await?;
+                    id = sqlx::query_scalar(
+                        "SELECT id FROM titles WHERE kind = 'show' AND tmdb_id = $1",
+                    )
+                    .bind(tmdb)
+                    .fetch_optional(&self.pool)
+                    .await?;
                 }
             }
             if id.is_none() {
@@ -667,7 +828,12 @@ impl PlexImporter {
             targets.push(id);
         }
         let mut seen = HashSet::new();
-        let matched: Vec<(&Item, i64)> = items.iter().zip(targets).filter_map(|(i, t)| t.map(|t| (i, t))).filter(|(_, t)| seen.insert(*t)).collect();
+        let matched: Vec<(&Item, i64)> = items
+            .iter()
+            .zip(targets)
+            .filter_map(|(i, t)| t.map(|t| (i, t)))
+            .filter(|(_, t)| seen.insert(*t))
+            .collect();
         if self.opts.dry_run || matched.is_empty() {
             return Ok(found);
         }
@@ -696,7 +862,9 @@ impl PlexImporter {
                 }
             }
             if let Some(key) = poster {
-                let unchanged = existing.get(id).is_some_and(|(p, bg)| p.as_deref() == Some(art::url_for(&key).as_str()) && *bg);
+                let unchanged = existing.get(id).is_some_and(|(p, bg)| {
+                    p.as_deref() == Some(art::url_for(&key).as_str()) && *bg
+                });
                 if !unchanged {
                     if let Ok((bg, ink)) = self.art.palette(&key).await {
                         patch.insert("bg".into(), json!(bg));
@@ -718,18 +886,28 @@ impl PlexImporter {
                 patch: Value::Object(patch),
             });
         }
-        self.resolve_tmdb_conflicts("show", &mut rows, &wanted, stats).await?;
+        self.resolve_tmdb_conflicts("show", &mut rows, &wanted, stats)
+            .await?;
         stats.updated += self.write_rows(&rows).await?;
         Ok(found)
     }
 
-    async fn apply_season_page(&self, items: &[Item], shows: &HashMap<String, i64>, seasons: &HashMap<String, i64>, stats: &mut ImportStats) -> Result<(), ImportError> {
+    async fn apply_season_page(
+        &self,
+        items: &[Item],
+        shows: &HashMap<String, i64>,
+        seasons: &HashMap<String, i64>,
+        stats: &mut ImportStats,
+    ) -> Result<(), ImportError> {
         stats.items += items.len() as u64;
         let mut targets: Vec<(&Item, i64)> = Vec::new();
         for item in items {
             let mut id = seasons.get(&item.rating_key).copied();
             if id.is_none() {
-                if let (Some(show), Some(n)) = (item.parent_rating_key.as_ref().and_then(|k| shows.get(k)), item.index) {
+                if let (Some(show), Some(n)) = (
+                    item.parent_rating_key.as_ref().and_then(|k| shows.get(k)),
+                    item.index,
+                ) {
                     id = sqlx::query_scalar("SELECT id FROM titles WHERE kind = 'season' AND parent_id = $1 AND season_number = $2")
                         .bind(show)
                         .bind(n)
@@ -748,8 +926,16 @@ impl PlexImporter {
         if self.opts.dry_run || targets.is_empty() {
             return Ok(());
         }
-        let jobs: Vec<(usize, Role, String)> =
-            targets.iter().enumerate().filter_map(|(n, (i, _))| i.thumb.clone().filter(|p| !p.is_empty()).map(|p| (n, Role::Poster, p))).collect();
+        let jobs: Vec<(usize, Role, String)> = targets
+            .iter()
+            .enumerate()
+            .filter_map(|(n, (i, _))| {
+                i.thumb
+                    .clone()
+                    .filter(|p| !p.is_empty())
+                    .map(|p| (n, Role::Poster, p))
+            })
+            .collect();
         let arts = self.download(jobs, stats).await;
         let rows: Vec<Row> = targets
             .iter()
@@ -806,29 +992,55 @@ struct ShowMaps {
 impl ShowMaps {
     fn vote_show(&mut self, plex_key: &str, tachyon: Option<i64>) {
         if let Some(id) = tachyon {
-            *self.shows.entry(plex_key.to_owned()).or_default().entry(id).or_default() += 1;
+            *self
+                .shows
+                .entry(plex_key.to_owned())
+                .or_default()
+                .entry(id)
+                .or_default() += 1;
         }
     }
 
     fn vote_season(&mut self, plex_key: &str, tachyon: i64) {
-        *self.seasons.entry(plex_key.to_owned()).or_default().entry(tachyon).or_default() += 1;
+        *self
+            .seasons
+            .entry(plex_key.to_owned())
+            .or_default()
+            .entry(tachyon)
+            .or_default() += 1;
     }
 
     fn merge(&mut self, other: ShowMaps) {
         for (k, v) in other.shows {
             for (id, n) in v {
-                *self.shows.entry(k.clone()).or_default().entry(id).or_default() += n;
+                *self
+                    .shows
+                    .entry(k.clone())
+                    .or_default()
+                    .entry(id)
+                    .or_default() += n;
             }
         }
         for (k, v) in other.seasons {
             for (id, n) in v {
-                *self.seasons.entry(k.clone()).or_default().entry(id).or_default() += n;
+                *self
+                    .seasons
+                    .entry(k.clone())
+                    .or_default()
+                    .entry(id)
+                    .or_default() += n;
             }
         }
     }
 
     fn winner(m: &HashMap<String, HashMap<i64, u32>>) -> HashMap<String, i64> {
-        m.iter().filter_map(|(k, v)| v.iter().max_by_key(|(id, n)| (**n, std::cmp::Reverse(**id))).map(|(id, _)| (k.clone(), *id))).collect()
+        m.iter()
+            .filter_map(|(k, v)| {
+                v.iter()
+                    .max_by_key(|(id, n)| (**n, std::cmp::Reverse(**id)))
+                    .map(|(id, _)| (k.clone(), *id))
+            })
+            .collect()
     }
 
     fn show_ids(&self) -> HashMap<String, i64> {
@@ -865,7 +1077,12 @@ mod tests {
     #[test]
     fn parses_sections() {
         let s = plex::parse_sections(SECTIONS.as_bytes()).unwrap();
-        assert_eq!(s.iter().map(|s| (s.key.as_str(), s.kind.as_str())).collect::<Vec<_>>(), [("1", "movie"), ("2", "show"), ("3", "artist")]);
+        assert_eq!(
+            s.iter()
+                .map(|s| (s.key.as_str(), s.kind.as_str()))
+                .collect::<Vec<_>>(),
+            [("1", "movie"), ("2", "show"), ("3", "artist")]
+        );
     }
 
     #[test]
@@ -875,7 +1092,14 @@ mod tests {
         let m = &page.items[0];
         assert_eq!(m.title, "The Matrix");
         assert_eq!(m.year, Some(1999));
-        assert_eq!(m.external_ids(), plex::ExternalIds { tmdb: Some(603), tvdb: Some(169), imdb: Some("tt0133093".into()) });
+        assert_eq!(
+            m.external_ids(),
+            plex::ExternalIds {
+                tmdb: Some(603),
+                tvdb: Some(169),
+                imdb: Some("tt0133093".into())
+            }
+        );
         assert_eq!(m.files().collect::<Vec<_>>(), ["/all/home/joseph/schrodrive/webdav/971188/Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv"]);
         assert_eq!(m.genre_names(), ["Action", "Science Fiction"]);
         assert_eq!(m.aired().unwrap().to_string(), "1999-03-31");
@@ -938,9 +1162,18 @@ mod tests {
         let sources: HashMap<String, i64> = [("webdav971188".to_owned(), 7)].into();
         let page = plex::parse_page(MOVIES.as_bytes()).unwrap();
         let c = candidates(&page.items[0], &rules, &sources);
-        assert!(c.contains(&(7, "Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv".to_owned())));
-        assert!(c.iter().any(|(_, p)| p.starts_with("/Movies/")), "slash variant for sources that store it");
-        assert!(candidates(&page.items[2], &rules, &sources).is_empty(), "outside every rule");
+        assert!(c.contains(&(
+            7,
+            "Movies/The Matrix (1999)/The.Matrix.1999.1080p.BluRay.x264.mkv".to_owned()
+        )));
+        assert!(
+            c.iter().any(|(_, p)| p.starts_with("/Movies/")),
+            "slash variant for sources that store it"
+        );
+        assert!(
+            candidates(&page.items[2], &rules, &sources).is_empty(),
+            "outside every rule"
+        );
     }
 
     #[test]

@@ -36,7 +36,11 @@ fn ep(season: i32, n: i32, date: &str) -> Value {
     json!({"episode_number": n, "season_number": season, "name": format!("S{season}E{n}"), "air_date": date, "still_path": format!("/still{season}{n}.jpg")})
 }
 
-async fn mock_tv(State(hits): State<Arc<AtomicU32>>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn mock_tv(
+    State(hits): State<Arc<AtomicU32>>,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if q.get("api_key").map(String::as_str) != Some("key") {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -52,7 +56,10 @@ async fn mock_tv(State(hits): State<Arc<AtomicU32>>, Path(id): Path<i64>, Query(
     .into_response()
 }
 
-async fn mock_season(Path((id, n)): Path<(i64, i32)>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn mock_season(
+    Path((id, n)): Path<(i64, i32)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if q.get("api_key").map(String::as_str) != Some("key") || id != 900 {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -62,7 +69,8 @@ async fn mock_season(Path((id, n)): Path<(i64, i32)>, Query(q): Query<HashMap<St
         3 => vec![ep(3, 1, "2002-01-01"), ep(3, 2, "2999-01-01")],
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    Json(json!({"season_number": n, "name": format!("Season {n}"), "episodes": eps})).into_response()
+    Json(json!({"season_number": n, "name": format!("Season {n}"), "episodes": eps}))
+        .into_response()
 }
 
 async fn serve(app: Router) -> String {
@@ -93,49 +101,112 @@ impl T {
             }
         };
         let opts = PgConnectOptions::from_str(&url).unwrap();
-        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+        let admin = match PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+        {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: {e}");
                 return None;
             }
         };
-        let name = format!("tachyon_missing_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let name = format!(
+            "tachyon_missing_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
         let art_dir = tempfile::tempdir().unwrap();
         let art = ArtStore::new(art_dir.path()).unwrap();
         let tv_hits = Arc::new(AtomicU32::new(0));
-        let base = serve(Router::new().route("/3/tv/:id", get(mock_tv)).route("/3/tv/:id/season/:n", get(mock_season)).with_state(tv_hits.clone())).await;
-        let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+        let base = serve(
+            Router::new()
+                .route("/3/tv/:id", get(mock_tv))
+                .route("/3/tv/:id/season/:n", get(mock_season))
+                .with_state(tv_hits.clone()),
+        )
+        .await;
+        let tmdb = TmdbClient::new(
+            "key",
+            Some(&format!("{base}/3")),
+            Some(&format!("{base}/t/p")),
+        )
+        .unwrap();
         let e = Enricher::new(cat.pool().clone(), tmdb, art.clone());
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks)).with_art(art).with_enricher(e);
-        let mut t = Self { app: Router::new().nest("/api/v1", router(state)), cat, admin, name, token: String::new(), tv_hits, _art_dir: art_dir };
-        let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+        let state = ApiState::new(
+            cat.clone(),
+            Tokens::new(b"test-key".to_vec(), 3600),
+            Arc::new(Hooks),
+        )
+        .with_art(art)
+        .with_enricher(e);
+        let mut t = Self {
+            app: Router::new().nest("/api/v1", router(state)),
+            cat,
+            admin,
+            name,
+            token: String::new(),
+            tv_hits,
+            _art_dir: art_dir,
+        };
+        let (_, v) = t
+            .call(
+                "POST",
+                "/auth/setup",
+                Some(json!({"username": "joe", "password": "correct horse"})),
+            )
+            .await;
         t.token = v["token"].as_str().unwrap().to_owned();
         Some(t)
     }
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"));
         if !self.token.is_empty() {
             req = req.header("authorization", format!("Bearer {}", self.token));
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (status, if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) })
+        (
+            status,
+            if bytes.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+            },
+        )
     }
 
     async fn get(&self, path: &str) -> Value {
@@ -152,13 +223,44 @@ impl T {
 
     /// The show with S1E1 and S2E1 on disk (episodes carry files), plus an episode row without one.
     async fn show(&self) -> i64 {
-        let show = self.cat.upsert_show(&NewTitle { year: Some(2000), tmdb_id: Some(900), ..NewTitle::new("Lost Show") }).await.unwrap();
-        let src = self.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+        let show = self
+            .cat
+            .upsert_show(&NewTitle {
+                year: Some(2000),
+                tmdb_id: Some(900),
+                ..NewTitle::new("Lost Show")
+            })
+            .await
+            .unwrap();
+        let src = self
+            .cat
+            .upsert_source("near", SourceKind::Local, &json!({}))
+            .await
+            .unwrap();
         for (s, e, file) in [(1, 1, true), (1, 2, false), (2, 1, true)] {
-            let season = self.cat.upsert_season(show, s, &NewTitle::new("")).await.unwrap();
-            let t = self.cat.upsert_episode(season, e, &NewTitle::new(format!("E{e}"))).await.unwrap();
+            let season = self
+                .cat
+                .upsert_season(show, s, &NewTitle::new(""))
+                .await
+                .unwrap();
+            let t = self
+                .cat
+                .upsert_episode(season, e, &NewTitle::new(format!("E{e}")))
+                .await
+                .unwrap();
             if file {
-                let f = self.cat.upsert_file(src, &format!("/x/s{s}e{e}.mkv"), 1_000_000, None, None, &json!({})).await.unwrap();
+                let f = self
+                    .cat
+                    .upsert_file(
+                        src,
+                        &format!("/x/s{s}e{e}.mkv"),
+                        1_000_000,
+                        None,
+                        None,
+                        &json!({}),
+                    )
+                    .await
+                    .unwrap();
                 self.cat.attach_file_to_title(f, t).await.unwrap();
             }
         }
@@ -182,20 +284,65 @@ async fn missing_lists_aired_gaps_caches_tmdb_and_shows_open_requests() {
     let before = t.tv_hits.load(Ordering::SeqCst);
     let v = t.get(&format!("/titles/{show}/missing")).await;
     let seasons = v["seasons"].as_array().unwrap();
-    assert_eq!(seasons.iter().map(|s| s["number"].as_i64().unwrap()).collect::<Vec<_>>(), [1, 2, 3], "specials are left out");
-    assert_eq!((seasons[0]["episodeCount"].clone(), seasons[0]["haveCount"].clone(), seasons[0]["wholeSeasonMissing"].clone()), (json!(2), json!(1), json!(false)));
-    assert_eq!(seasons[0]["missing"], json!([{"episode": 2, "name": "S1E2", "airDate": "2000-01-08", "still": "https://image.tmdb.org/t/p/w300/still12.jpg"}]));
+    assert_eq!(
+        seasons
+            .iter()
+            .map(|s| s["number"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 3],
+        "specials are left out"
+    );
+    assert_eq!(
+        (
+            seasons[0]["episodeCount"].clone(),
+            seasons[0]["haveCount"].clone(),
+            seasons[0]["wholeSeasonMissing"].clone()
+        ),
+        (json!(2), json!(1), json!(false))
+    );
+    assert_eq!(
+        seasons[0]["missing"],
+        json!([{"episode": 2, "name": "S1E2", "airDate": "2000-01-08", "still": "https://image.tmdb.org/t/p/w300/still12.jpg"}])
+    );
     assert_eq!(seasons[1]["missing"][0]["episode"], 2);
-    assert_eq!((seasons[2]["episodeCount"].clone(), seasons[2]["wholeSeasonMissing"].clone()), (json!(1), json!(true)), "the unaired episode isn't counted");
-    assert_eq!(v["upcoming"], json!({"season": 3, "episode": 2, "name": "S3E2", "airDate": "2999-01-01"}));
-    assert_eq!(v["requested"], json!({"all": false, "seasons": [], "episodes": []}));
+    assert_eq!(
+        (
+            seasons[2]["episodeCount"].clone(),
+            seasons[2]["wholeSeasonMissing"].clone()
+        ),
+        (json!(1), json!(true)),
+        "the unaired episode isn't counted"
+    );
+    assert_eq!(
+        v["upcoming"],
+        json!({"season": 3, "episode": 2, "name": "S3E2", "airDate": "2999-01-01"})
+    );
+    assert_eq!(
+        v["requested"],
+        json!({"all": false, "seasons": [], "episodes": []})
+    );
     // A second look comes from the cache.
     t.get(&format!("/titles/{show}/missing")).await;
     assert_eq!(t.tv_hits.load(Ordering::SeqCst) - before, 1);
     // Not a show / unknown title.
-    let movie = t.cat.upsert_movie(&NewTitle { year: Some(1999), ..NewTitle::new("A Movie") }).await.unwrap();
-    assert_eq!(t.call("GET", &format!("/titles/{}/missing", movie.0), None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(t.call("GET", "/titles/999999/missing", None).await.0, StatusCode::NOT_FOUND);
+    let movie = t
+        .cat
+        .upsert_movie(&NewTitle {
+            year: Some(1999),
+            ..NewTitle::new("A Movie")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        t.call("GET", &format!("/titles/{}/missing", movie.0), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.call("GET", "/titles/999999/missing", None).await.0,
+        StatusCode::NOT_FOUND
+    );
     t.finish().await;
 }
 
@@ -216,8 +363,15 @@ async fn season_and_episode_requests_merge_and_complete_as_files_arrive() {
     let show = t.show().await;
     native_config(&t).await;
     // Bad input.
-    for body in [json!({"mediaType": "tv", "tmdbId": 900, "episodes": []}), json!({"mediaType": "tv", "tmdbId": 900, "episodes": [{"season": 1, "episode": 0}]}), json!({"mediaType": "movie", "tmdbId": 5, "seasons": [1]})] {
-        assert_eq!(t.call("POST", "/requests", Some(body)).await.0, StatusCode::BAD_REQUEST);
+    for body in [
+        json!({"mediaType": "tv", "tmdbId": 900, "episodes": []}),
+        json!({"mediaType": "tv", "tmdbId": 900, "episodes": [{"season": 1, "episode": 0}]}),
+        json!({"mediaType": "movie", "tmdbId": 5, "seasons": [1]}),
+    ] {
+        assert_eq!(
+            t.call("POST", "/requests", Some(body)).await.0,
+            StatusCode::BAD_REQUEST
+        );
     }
     // Season 3 and one episode of season 2; an admin's request is approved straight away.
     let c = t.post_ok("/requests", json!({"mediaType": "tv", "tmdbId": 900, "seasons": [3], "episodes": [{"season": 2, "episode": 2}]})).await;
@@ -227,47 +381,124 @@ async fn season_and_episode_requests_merge_and_complete_as_files_arrive() {
     let list = t.get("/requests").await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     let r = &list["items"][0];
-    assert_eq!((r["seasons"].clone(), r["episodes"].clone(), r["status"].clone()), (json!([2, 3]), json!([{"season": 1, "episode": 2}]), json!("approved")));
+    assert_eq!(
+        (
+            r["seasons"].clone(),
+            r["episodes"].clone(),
+            r["status"].clone()
+        ),
+        (
+            json!([2, 3]),
+            json!([{"season": 1, "episode": 2}]),
+            json!("approved")
+        )
+    );
     let m = t.get(&format!("/titles/{show}/missing")).await;
-    assert_eq!(m["requested"], json!({"all": false, "seasons": [2, 3], "episodes": [{"season": 1, "episode": 2}]}));
+    assert_eq!(
+        m["requested"],
+        json!({"all": false, "seasons": [2, 3], "episodes": [{"season": 1, "episode": 2}]})
+    );
 
     // The title being in the library doesn't finish a partial request; the files do.
-    tachyon_api::requests::tick(t.cat.pool(), None).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
     assert_eq!(t.get("/requests").await["items"][0]["status"], "approved");
-    let src = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
+    let src = t
+        .cat
+        .upsert_source("near", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
     let add = |s: i32, e: i32| {
         let cat = t.cat.clone();
         async move {
             let sid: i64 = sqlx::query_scalar("SELECT se.id FROM titles se JOIN titles sh ON sh.id = se.parent_id WHERE sh.tmdb_id = 900 AND se.season_number = $1").bind(s).fetch_one(cat.pool()).await.unwrap();
             let season = TitleId(sid);
-            let ep = cat.upsert_episode(season, e, &NewTitle::new(format!("E{e}"))).await.unwrap();
-            let f = cat.upsert_file(src, &format!("/x/s{s}e{e}.mkv"), 1_000_000, None, None, &json!({})).await.unwrap();
+            let ep = cat
+                .upsert_episode(season, e, &NewTitle::new(format!("E{e}")))
+                .await
+                .unwrap();
+            let f = cat
+                .upsert_file(
+                    src,
+                    &format!("/x/s{s}e{e}.mkv"),
+                    1_000_000,
+                    None,
+                    None,
+                    &json!({}),
+                )
+                .await
+                .unwrap();
             cat.attach_file_to_title(f, ep).await.unwrap();
         }
     };
     add(1, 2).await;
-    tachyon_api::requests::tick(t.cat.pool(), None).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
     let r = t.get("/requests").await["items"][0].clone();
-    assert_eq!((r["fulfilled"].clone(), r["status"].clone()), (json!(["S1E2"]), json!("approved")));
+    assert_eq!(
+        (r["fulfilled"].clone(), r["status"].clone()),
+        (json!(["S1E2"]), json!("approved"))
+    );
     add(2, 2).await;
-    tachyon_api::requests::tick(t.cat.pool(), None).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
     let r = t.get("/requests").await["items"][0].clone();
-    assert_eq!(r["fulfilled"], json!(["S2", "S1E2"]), "season 2 is complete");
+    assert_eq!(
+        r["fulfilled"],
+        json!(["S2", "S1E2"]),
+        "season 2 is complete"
+    );
     assert_eq!(r["status"], "approved", "season 3 is still missing");
-    let src2 = t.cat.upsert_source("far", SourceKind::Local, &json!({})).await.unwrap();
-    let s3 = t.cat.upsert_season(TitleId(show), 3, &NewTitle::new("")).await.unwrap();
-    let e = t.cat.upsert_episode(s3, 1, &NewTitle::new("E1")).await.unwrap();
-    let f = t.cat.upsert_file(src2, "/x/s3e1.mkv", 1_000_000, None, None, &json!({})).await.unwrap();
+    let src2 = t
+        .cat
+        .upsert_source("far", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let s3 = t
+        .cat
+        .upsert_season(TitleId(show), 3, &NewTitle::new(""))
+        .await
+        .unwrap();
+    let e = t
+        .cat
+        .upsert_episode(s3, 1, &NewTitle::new("E1"))
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src2, "/x/s3e1.mkv", 1_000_000, None, None, &json!({}))
+        .await
+        .unwrap();
     t.cat.attach_file_to_title(f, e).await.unwrap();
     // Season 3 counts once its aired episode is there (the unaired one is not needed).
-    tachyon_api::requests::tick(t.cat.pool(), None).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
     assert_eq!(t.get("/requests").await["items"][0]["status"], "available");
-    assert_eq!(t.get(&format!("/titles/{show}/missing")).await["requested"]["seasons"], json!([]), "finished requests aren't open");
+    assert_eq!(
+        t.get(&format!("/titles/{show}/missing")).await["requested"]["seasons"],
+        json!([]),
+        "finished requests aren't open"
+    );
 
     // Asking for more after it finished starts it over.
-    t.post_ok("/requests", json!({"mediaType": "tv", "tmdbId": 900, "episodes": [{"season": 1, "episode": 1}]})).await;
+    t.post_ok(
+        "/requests",
+        json!({"mediaType": "tv", "tmdbId": 900, "episodes": [{"season": 1, "episode": 1}]}),
+    )
+    .await;
     let r = t.get("/requests").await["items"][0].clone();
-    assert_eq!((r["status"].clone(), r["fulfilled"].clone(), r["seasons"].clone()), (json!("approved"), json!([]), Value::Null));
+    assert_eq!(
+        (
+            r["status"].clone(),
+            r["fulfilled"].clone(),
+            r["seasons"].clone()
+        ),
+        (json!("approved"), json!([]), Value::Null)
+    );
     t.finish().await;
 }
 
@@ -276,7 +507,19 @@ async fn limited_profiles_cant_request_seasons() {
     let t = t!();
     let _ = t.show().await;
     native_config(&t).await;
-    sqlx::query("UPDATE profiles SET max_rating = 'PG'").execute(t.cat.pool()).await.unwrap();
-    assert_eq!(t.call("POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [3]}))).await.0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE profiles SET max_rating = 'PG'")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        t.call(
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [3]}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     t.finish().await;
 }

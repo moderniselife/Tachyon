@@ -36,7 +36,11 @@ impl Secret {
 
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.is_set() { "Secret(****)" } else { "Secret(unset)" })
+        f.write_str(if self.is_set() {
+            "Secret(****)"
+        } else {
+            "Secret(unset)"
+        })
     }
 }
 
@@ -57,7 +61,14 @@ pub enum Feature {
     Posters,
 }
 
-pub const FEATURES: [Feature; 6] = [Feature::Subtitles, Feature::Translation, Feature::Organise, Feature::Search, Feature::Recap, Feature::Posters];
+pub const FEATURES: [Feature; 6] = [
+    Feature::Subtitles,
+    Feature::Translation,
+    Feature::Organise,
+    Feature::Search,
+    Feature::Recap,
+    Feature::Posters,
+];
 
 impl Feature {
     pub fn as_str(self) -> &'static str {
@@ -247,11 +258,17 @@ fn llm_ready(l: &LlmSettings) -> bool {
     if l.model.is_empty() {
         return false;
     }
-    if k.is_official() { l.api_key.is_set() } else { !l.base_url.is_empty() }
+    if k.is_official() {
+        l.api_key.is_set()
+    } else {
+        !l.base_url.is_empty()
+    }
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
-    v.get(k).and_then(Value::as_str).map(|x| x.trim().to_owned())
+    v.get(k)
+        .and_then(Value::as_str)
+        .map(|x| x.trim().to_owned())
 }
 
 pub fn default_base(kind: LlmKind) -> &'static str {
@@ -269,7 +286,11 @@ impl Settings {
         let st = stored.unwrap_or(&empty);
         let llm = st.get("llm").unwrap_or(&empty);
         let stt = st.get("stt").unwrap_or(&empty);
-        let pick = |a: Option<String>, b: &Option<String>| a.filter(|x| !x.is_empty()).or_else(|| b.clone().filter(|x| !x.trim().is_empty())).unwrap_or_default();
+        let pick = |a: Option<String>, b: &Option<String>| {
+            a.filter(|x| !x.is_empty())
+                .or_else(|| b.clone().filter(|x| !x.trim().is_empty()))
+                .unwrap_or_default()
+        };
         me.llm.kind = LlmKind::parse(&pick(s(llm, "provider"), &file.provider));
         me.llm.base_url = pick(s(llm, "baseUrl"), &file.base_url);
         me.llm.model = pick(s(llm, "model"), &file.model);
@@ -284,10 +305,25 @@ impl Settings {
         me.stt.model = pick(s(stt, "model"), &file.stt_model);
         me.stt.api_key = Secret::new(pick(s(stt, "apiKey"), &file.stt_api_key));
         me.stt.language = pick(s(stt, "language"), &file.stt_language);
-        me.kill_switch = st.get("killSwitch").and_then(Value::as_bool).unwrap_or(false);
-        me.timeout_secs = st.get("timeoutSecs").and_then(Value::as_u64).or(file.timeout_secs).unwrap_or(me.timeout_secs);
-        me.stt_timeout_secs = st.get("sttTimeoutSecs").and_then(Value::as_u64).unwrap_or(me.stt_timeout_secs);
-        me.retries = st.get("retries").and_then(Value::as_u64).map(|r| r as u32).or(file.retries).unwrap_or(me.retries);
+        me.kill_switch = st
+            .get("killSwitch")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        me.timeout_secs = st
+            .get("timeoutSecs")
+            .and_then(Value::as_u64)
+            .or(file.timeout_secs)
+            .unwrap_or(me.timeout_secs);
+        me.stt_timeout_secs = st
+            .get("sttTimeoutSecs")
+            .and_then(Value::as_u64)
+            .unwrap_or(me.stt_timeout_secs);
+        me.retries = st
+            .get("retries")
+            .and_then(Value::as_u64)
+            .map(|r| r as u32)
+            .or(file.retries)
+            .unwrap_or(me.retries);
         if let Some(f) = st.get("features").and_then(Value::as_object) {
             for ft in FEATURES {
                 if let Some(b) = f.get(ft.as_str()).and_then(Value::as_bool) {
@@ -310,7 +346,11 @@ impl Settings {
         }
         if let Some(a) = st.get("autoApply") {
             me.auto_apply = a.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-            me.auto_apply_threshold = a.get("threshold").and_then(Value::as_f64).unwrap_or(0.95).clamp(0.5, 1.0);
+            me.auto_apply_threshold = a
+                .get("threshold")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.95)
+                .clamp(0.5, 1.0);
         }
         me
     }
@@ -421,7 +461,11 @@ impl Settings {
 }
 
 fn check_url(v: &str) -> Result<(), String> {
-    if v.is_empty() || ((v.starts_with("http://") || v.starts_with("https://")) && v.len() < 300 && !v.contains(char::is_whitespace)) {
+    if v.is_empty()
+        || ((v.starts_with("http://") || v.starts_with("https://"))
+            && v.len() < 300
+            && !v.contains(char::is_whitespace))
+    {
         Ok(())
     } else {
         Err("base URL must start with http:// or https://".into())
@@ -429,50 +473,97 @@ fn check_url(v: &str) -> Result<(), String> {
 }
 
 fn section(stored: &mut Map<String, Value>, name: &str) -> Map<String, Value> {
-    stored.get(name).and_then(Value::as_object).cloned().unwrap_or_default()
+    stored
+        .get(name)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Apply an admin's update to the stored settings value. Only known keys are read; an
 /// `apiKey` that is absent or empty keeps the saved key, `clearKey: true` removes it.
 /// Returns the new stored value or a message naming what is wrong.
 pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, String> {
-    let mut out: Map<String, Value> = stored.and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut out: Map<String, Value> = stored
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let b = body.as_object().ok_or("the body must be a JSON object")?;
     if let Some(v) = b.get("killSwitch") {
-        out.insert("killSwitch".into(), json!(v.as_bool().ok_or("killSwitch must be true or false")?));
+        out.insert(
+            "killSwitch".into(),
+            json!(v.as_bool().ok_or("killSwitch must be true or false")?),
+        );
     }
     for (name, kinds) in [
-        ("llm", &["anthropic", "openai", "openai-compatible", "anthropic-compatible"][..]),
-        ("posterLlm", &["anthropic", "openai", "openai-compatible", "anthropic-compatible"][..]),
+        (
+            "llm",
+            &[
+                "anthropic",
+                "openai",
+                "openai-compatible",
+                "anthropic-compatible",
+            ][..],
+        ),
+        (
+            "posterLlm",
+            &[
+                "anthropic",
+                "openai",
+                "openai-compatible",
+                "anthropic-compatible",
+            ][..],
+        ),
         ("stt", &["openai", "openai-compatible", "whisper-cpp"][..]),
     ] {
         let Some(sec) = b.get(name) else { continue };
-        let sec = sec.as_object().ok_or_else(|| format!("{name} must be an object"))?;
+        let sec = sec
+            .as_object()
+            .ok_or_else(|| format!("{name} must be an object"))?;
         let mut cur = section(&mut out, name);
         if let Some(v) = sec.get("provider") {
             let p = v.as_str().ok_or("provider must be text")?;
             if !p.is_empty() && !kinds.contains(&p) {
-                return Err(format!("{name} provider must be one of {}", kinds.join(", ")));
+                return Err(format!(
+                    "{name} provider must be one of {}",
+                    kinds.join(", ")
+                ));
             }
             cur.insert("provider".into(), json!(p));
         }
         if let Some(v) = sec.get("baseUrl") {
-            let u = v.as_str().ok_or("baseUrl must be text")?.trim().trim_end_matches('/');
+            let u = v
+                .as_str()
+                .ok_or("baseUrl must be text")?
+                .trim()
+                .trim_end_matches('/');
             check_url(u)?;
             cur.insert("baseUrl".into(), json!(u));
         }
         for k in ["model", "language"] {
             if let Some(v) = sec.get(k) {
-                let t = v.as_str().ok_or_else(|| format!("{k} must be text"))?.trim();
+                let t = v
+                    .as_str()
+                    .ok_or_else(|| format!("{k} must be text"))?
+                    .trim();
                 if t.len() > 120 {
                     return Err(format!("{k} is too long"));
                 }
                 cur.insert(k.into(), json!(t));
             }
         }
-        if sec.get("clearKey").and_then(Value::as_bool).unwrap_or(false) {
+        if sec
+            .get("clearKey")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             cur.remove("apiKey");
-        } else if let Some(k) = sec.get("apiKey").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()) {
+        } else if let Some(k) = sec
+            .get("apiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
             if k.len() > 500 || k.contains(char::is_whitespace) {
                 return Err("that does not look like an API key".into());
             }
@@ -480,9 +571,15 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
         }
         out.insert(name.into(), Value::Object(cur));
     }
-    for (k, lo, hi) in [("timeoutSecs", 5u64, 600u64), ("sttTimeoutSecs", 10, 1800), ("retries", 0, 6)] {
+    for (k, lo, hi) in [
+        ("timeoutSecs", 5u64, 600u64),
+        ("sttTimeoutSecs", 10, 1800),
+        ("retries", 0, 6),
+    ] {
         if let Some(v) = b.get(k) {
-            let n = v.as_u64().ok_or_else(|| format!("{k} must be a whole number"))?;
+            let n = v
+                .as_u64()
+                .ok_or_else(|| format!("{k} must be a whole number"))?;
             if !(lo..=hi).contains(&n) {
                 return Err(format!("{k} must be between {lo} and {hi}"));
             }
@@ -494,7 +591,12 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
         let mut cur = section(&mut out, "features");
         for (k, v) in f {
             let ft = Feature::parse(k).ok_or_else(|| format!("unknown feature {k}"))?;
-            cur.insert(ft.as_str().into(), json!(v.as_bool().ok_or_else(|| format!("features.{k} must be true or false"))?));
+            cur.insert(
+                ft.as_str().into(),
+                json!(v
+                    .as_bool()
+                    .ok_or_else(|| format!("features.{k} must be true or false"))?),
+            );
         }
         out.insert("features".into(), Value::Object(cur));
     }
@@ -505,7 +607,12 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
             let ft = Feature::parse(k).ok_or_else(|| format!("unknown feature {k}"))?;
             match v {
                 Value::Null => cur.insert(ft.as_str().into(), Value::Null),
-                v => cur.insert(ft.as_str().into(), json!(v.as_u64().ok_or_else(|| format!("budgets.{k} must be a whole number or null"))?)),
+                v => cur.insert(
+                    ft.as_str().into(),
+                    json!(v
+                        .as_u64()
+                        .ok_or_else(|| format!("budgets.{k} must be a whole number or null"))?),
+                ),
             };
         }
         out.insert("budgets".into(), Value::Object(cur));
@@ -514,7 +621,12 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
         let a = a.as_object().ok_or("autoApply must be an object")?;
         let mut cur = section(&mut out, "autoApply");
         if let Some(v) = a.get("enabled") {
-            cur.insert("enabled".into(), json!(v.as_bool().ok_or("autoApply.enabled must be true or false")?));
+            cur.insert(
+                "enabled".into(),
+                json!(v
+                    .as_bool()
+                    .ok_or("autoApply.enabled must be true or false")?),
+            );
         }
         if let Some(v) = a.get("threshold") {
             let t = v.as_f64().ok_or("autoApply.threshold must be a number")?;
@@ -570,10 +682,16 @@ mod tests {
         assert_eq!(s.llm.api_key.expose(), "sk-ant-secret");
         assert!(s.feature_on(Feature::Search) && !s.feature_on(Feature::Recap));
         let public = s.public().to_string();
-        assert!(!public.contains("sk-ant-secret") && public.contains("\"hasKey\":true"), "{public}");
+        assert!(
+            !public.contains("sk-ant-secret") && public.contains("\"hasKey\":true"),
+            "{public}"
+        );
         assert!(!format!("{s:?}").contains("sk-ant-secret"));
         let cleared = apply_update(Some(&v2), &json!({"llm": {"clearKey": true}})).unwrap();
-        assert!(!Settings::build(&FileConfig::default(), Some(&cleared)).llm.api_key.is_set());
+        assert!(!Settings::build(&FileConfig::default(), Some(&cleared))
+            .llm
+            .api_key
+            .is_set());
     }
 
     #[test]
@@ -588,10 +706,18 @@ mod tests {
 
     #[test]
     fn kill_switch_and_file_config() {
-        let file = FileConfig { provider: Some("openai-compatible".into()), base_url: Some("http://localhost:1234/v1".into()), model: Some("qwen".into()), ..Default::default() };
+        let file = FileConfig {
+            provider: Some("openai-compatible".into()),
+            base_url: Some("http://localhost:1234/v1".into()),
+            model: Some("qwen".into()),
+            ..Default::default()
+        };
         let stored = json!({"features": {"search": true}});
         let mut s = Settings::build(&file, Some(&stored));
-        assert!(s.feature_on(Feature::Search), "keyless local endpoint is enough");
+        assert!(
+            s.feature_on(Feature::Search),
+            "keyless local endpoint is enough"
+        );
         s.kill_switch = true;
         assert!(!s.feature_on(Feature::Search));
     }

@@ -98,7 +98,9 @@ pub fn parse_ratings(body: &[u8]) -> Result<Option<Ratings>, OmdbError> {
         match x.source.as_str() {
             "Internet Movie Database" if r.imdb.is_none() => r.imdb = number(&x.value),
             "Rotten Tomatoes" => r.rotten_tomatoes = number(&x.value).map(|v| v as i32),
-            "Metacritic" if r.metacritic.is_none() => r.metacritic = number(&x.value).map(|v| v as i32),
+            "Metacritic" if r.metacritic.is_none() => {
+                r.metacritic = number(&x.value).map(|v| v as i32)
+            }
             _ => {}
         }
     }
@@ -139,7 +141,15 @@ impl OmdbClient {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| OmdbError::Http(e.to_string()))?;
-        Ok(Self { base: base.unwrap_or(DEFAULT_BASE).trim_end_matches('/').to_owned(), key: key.to_owned(), http, limiter: RateLimiter::per_second(2) })
+        Ok(Self {
+            base: base
+                .unwrap_or(DEFAULT_BASE)
+                .trim_end_matches('/')
+                .to_owned(),
+            key: key.to_owned(),
+            http,
+            limiter: RateLimiter::per_second(2),
+        })
     }
 
     /// The raw response for an IMDb id (what the cache stores).
@@ -153,7 +163,10 @@ impl OmdbClient {
             .await
             .map_err(|e| OmdbError::Http(e.to_string()))?;
         let status = r.status().as_u16();
-        let body = r.bytes().await.map_err(|e| OmdbError::Http(e.to_string()))?;
+        let body = r
+            .bytes()
+            .await
+            .map_err(|e| OmdbError::Http(e.to_string()))?;
         // The limit and a bad key are 401 with a JSON body; read it before judging the status.
         match serde_json::from_slice::<Value>(&body) {
             Ok(v) => {
@@ -186,13 +199,25 @@ mod tests {
     fn na_values_are_skipped() {
         let body = br#"{"Response":"True","imdbRating":"N/A","imdbVotes":"N/A","Metascore":"N/A","Ratings":[{"Source":"Rotten Tomatoes","Value":"91%"}]}"#;
         let r = parse_ratings(body).unwrap().unwrap();
-        assert_eq!((r.imdb, r.metacritic, r.rotten_tomatoes), (None, None, Some(91)));
+        assert_eq!(
+            (r.imdb, r.metacritic, r.rotten_tomatoes),
+            (None, None, Some(91))
+        );
     }
 
     #[test]
     fn errors_are_told_apart() {
-        assert!(matches!(parse_ratings(br#"{"Response":"False","Error":"Request limit reached!"}"#), Err(OmdbError::Limit)));
-        assert!(matches!(parse_ratings(br#"{"Response":"False","Error":"Invalid API key!"}"#), Err(OmdbError::BadKey)));
-        assert_eq!(parse_ratings(br#"{"Response":"False","Error":"Incorrect IMDb ID."}"#).unwrap(), None);
+        assert!(matches!(
+            parse_ratings(br#"{"Response":"False","Error":"Request limit reached!"}"#),
+            Err(OmdbError::Limit)
+        ));
+        assert!(matches!(
+            parse_ratings(br#"{"Response":"False","Error":"Invalid API key!"}"#),
+            Err(OmdbError::BadKey)
+        ));
+        assert_eq!(
+            parse_ratings(br#"{"Response":"False","Error":"Incorrect IMDb ID."}"#).unwrap(),
+            None
+        );
     }
 }

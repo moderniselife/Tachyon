@@ -74,7 +74,10 @@ pub struct Health {
 }
 
 fn today() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0)
 }
 
 /// What a caller may do right now.
@@ -108,7 +111,8 @@ impl Health {
 
     /// Changes the slow threshold (ms) while running.
     pub fn set_slow_ms(&self, slow_ms: u32) {
-        self.slow_ms.store(slow_ms, std::sync::atomic::Ordering::Relaxed);
+        self.slow_ms
+            .store(slow_ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn gate(&self) -> Gate {
@@ -146,7 +150,8 @@ impl Health {
         if g.ttfb.len() == WINDOW {
             g.ttfb.pop_front();
         }
-        g.ttfb.push_back(ttfb.as_millis().min(u32::MAX as u128) as u32);
+        g.ttfb
+            .push_back(ttfb.as_millis().min(u32::MAX as u128) as u32);
         Self::push(&mut g, true);
         g.consecutive = 0;
         g.open_until = None;
@@ -176,7 +181,9 @@ impl Health {
     pub fn throttled(&self, retry_after: Option<Duration>) {
         let mut g = self.inner.lock().unwrap();
         Self::push(&mut g, false);
-        let wait = retry_after.unwrap_or(Duration::from_secs(2)).min(MAX_BACKOFF);
+        let wait = retry_after
+            .unwrap_or(Duration::from_secs(2))
+            .min(MAX_BACKOFF);
         let until = Instant::now() + wait;
         if g.backoff_until.is_none_or(|u| u < until) {
             g.backoff_until = Some(until);
@@ -203,15 +210,24 @@ impl Health {
         let g = self.inner.lock().unwrap();
         let mut sorted: Vec<u32> = g.ttfb.iter().copied().collect();
         sorted.sort_unstable();
-        let pct = |p: f64| (!sorted.is_empty()).then(|| sorted[((sorted.len() - 1) as f64 * p).round() as usize]);
+        let pct = |p: f64| {
+            (!sorted.is_empty()).then(|| sorted[((sorted.len() - 1) as f64 * p).round() as usize])
+        };
         let errors = g.outcomes.iter().filter(|ok| !**ok).count();
-        let error_rate = if g.outcomes.is_empty() { 0.0 } else { errors as f64 / g.outcomes.len() as f64 };
+        let error_rate = if g.outcomes.is_empty() {
+            0.0
+        } else {
+            errors as f64 / g.outcomes.len() as f64
+        };
         let now = Instant::now();
         let circuit_open = g.open_until.is_some_and(|u| now < u);
         let p95 = pct(0.95);
         let state = if circuit_open {
             State::Down
-        } else if error_rate > 0.2 || p95.is_some_and(|p| p > self.slow_ms.load(std::sync::atomic::Ordering::Relaxed)) || g.backoff_until.is_some_and(|u| now < u) {
+        } else if error_rate > 0.2
+            || p95.is_some_and(|p| p > self.slow_ms.load(std::sync::atomic::Ordering::Relaxed))
+            || g.backoff_until.is_some_and(|u| now < u)
+        {
             State::Degraded
         } else {
             State::Healthy
@@ -225,7 +241,10 @@ impl Health {
             failures: g.failures,
             consecutive_failures: g.consecutive,
             circuit_open,
-            backing_off_ms: g.backoff_until.map(|u| u.saturating_duration_since(now).as_millis() as u64).unwrap_or(0),
+            backing_off_ms: g
+                .backoff_until
+                .map(|u| u.saturating_duration_since(now).as_millis() as u64)
+                .unwrap_or(0),
             bytes_today: g.bytes_today,
         }
     }
@@ -264,7 +283,11 @@ mod tests {
         assert_eq!(h.gate_at(later), Gate::Go, "one test request");
         assert_eq!(h.gate_at(later), Gate::Open, "only one at a time");
         h.failure_at(later);
-        assert_eq!(h.gate_at(later + Duration::from_secs(1)), Gate::Open, "test failed: open again");
+        assert_eq!(
+            h.gate_at(later + Duration::from_secs(1)),
+            Gate::Open,
+            "test failed: open again"
+        );
         let much_later = later + OPEN_FOR * 2;
         assert_eq!(h.gate_at(much_later), Gate::Go);
         h.success(Duration::from_millis(100));
@@ -279,7 +302,10 @@ mod tests {
         assert!(matches!(h.gate(), Gate::Wait(d) if d > Duration::from_secs(4)));
         assert_eq!(h.snapshot().state, State::Degraded);
         h.throttled(Some(Duration::from_secs(600)));
-        assert!(matches!(h.gate(), Gate::Wait(d) if d <= MAX_BACKOFF), "capped");
+        assert!(
+            matches!(h.gate(), Gate::Wait(d) if d <= MAX_BACKOFF),
+            "capped"
+        );
     }
 
     #[test]

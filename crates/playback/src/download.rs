@@ -31,7 +31,12 @@ pub struct Rung {
 }
 
 impl Quality {
-    pub const ALL: [Quality; 4] = [Quality::Original, Quality::High, Quality::Medium, Quality::Low];
+    pub const ALL: [Quality; 4] = [
+        Quality::Original,
+        Quality::High,
+        Quality::Medium,
+        Quality::Low,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -56,9 +61,21 @@ impl Quality {
     pub fn rung(self) -> Option<Rung> {
         match self {
             Self::Original => None,
-            Self::High => Some(Rung { max_height: 1080, video_kbps: 8000, audio_kbps: 128 }),
-            Self::Medium => Some(Rung { max_height: 720, video_kbps: 4000, audio_kbps: 128 }),
-            Self::Low => Some(Rung { max_height: 480, video_kbps: 1500, audio_kbps: 96 }),
+            Self::High => Some(Rung {
+                max_height: 1080,
+                video_kbps: 8000,
+                audio_kbps: 128,
+            }),
+            Self::Medium => Some(Rung {
+                max_height: 720,
+                video_kbps: 4000,
+                audio_kbps: 128,
+            }),
+            Self::Low => Some(Rung {
+                max_height: 480,
+                video_kbps: 1500,
+                audio_kbps: 96,
+            }),
         }
     }
 }
@@ -66,7 +83,8 @@ impl Quality {
 impl std::str::FromStr for Quality {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
-        Self::parse(s).ok_or_else(|| format!("unknown quality {s:?}; use original, high, medium or low"))
+        Self::parse(s)
+            .ok_or_else(|| format!("unknown quality {s:?}; use original, high, medium or low"))
     }
 }
 
@@ -105,7 +123,10 @@ impl DownloadPlan {
 /// Whether the device can play the file as it is.
 pub fn can_direct_play(media: &MediaInfo, profile: &ClientProfile) -> bool {
     // a device that can't play HLS still needs a *playable* file here, so judge the file alone
-    let p = ClientProfile { hls: true, ..profile.clone() };
+    let p = ClientProfile {
+        hls: true,
+        ..profile.clone()
+    };
     decide(media, &p, &Selection::default()).method == Method::Direct
 }
 
@@ -117,13 +138,30 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
     if requested == Quality::Original && !can_direct_play(media, profile) {
         quality = Quality::High;
         upgraded = true;
-        reasons.push("this device cannot play the original file, so it is converted (high quality)".into());
+        reasons.push(
+            "this device cannot play the original file, so it is converted (high quality)".into(),
+        );
     }
     let audio_index = media.default_audio().map(|a| a.index);
     let Some(rung) = quality.rung() else {
-        return DownloadPlan { quality, requested, upgraded, hevc: false, max_height: 0, video_kbps: 0, audio_kbps: 0, audio_index, tonemap: false, reasons };
+        return DownloadPlan {
+            quality,
+            requested,
+            upgraded,
+            hevc: false,
+            max_height: 0,
+            video_kbps: 0,
+            audio_kbps: 0,
+            audio_index,
+            tonemap: false,
+            reasons,
+        };
     };
-    let src_h = media.video.as_ref().and_then(|v| v.height).filter(|h| *h > 0);
+    let src_h = media
+        .video
+        .as_ref()
+        .and_then(|v| v.height)
+        .filter(|h| *h > 0);
     let mut max_height = rung.max_height;
     if let Some(h) = src_h {
         max_height = max_height.min(h);
@@ -138,10 +176,17 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
     // a picture scaled down needs proportionally fewer bits than the cap assumes
     if let Some(h) = src_h {
         if max_height < rung.max_height && h < rung.max_height {
-            video_kbps = video_kbps.min(rung.video_kbps * (max_height as i64).pow(2) / (rung.max_height as i64).pow(2)).max(400);
+            video_kbps = video_kbps
+                .min(rung.video_kbps * (max_height as i64).pow(2) / (rung.max_height as i64).pow(2))
+                .max(400);
         }
     }
-    if let Some(src) = media.video.as_ref().and_then(|v| v.bitrate_kbps).filter(|b| *b > 0) {
+    if let Some(src) = media
+        .video
+        .as_ref()
+        .and_then(|v| v.bitrate_kbps)
+        .filter(|b| *b > 0)
+    {
         // never ask for more than the source had
         video_kbps = video_kbps.min(src.max(400));
     }
@@ -150,11 +195,27 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
         // HEVC holds the same picture in about 70% of the bits
         video_kbps = (video_kbps * 7 / 10).max(300);
     }
-    let tonemap = media.video.as_ref().and_then(|v| v.hdr.as_deref()).is_some_and(is_hdr) && !profile.hdr;
+    let tonemap = media
+        .video
+        .as_ref()
+        .and_then(|v| v.hdr.as_deref())
+        .is_some_and(is_hdr)
+        && !profile.hdr;
     if tonemap {
         reasons.push("HDR is tone-mapped to SDR".into());
     }
-    DownloadPlan { quality, requested, upgraded, hevc, max_height, video_kbps, audio_kbps: rung.audio_kbps, audio_index, tonemap, reasons }
+    DownloadPlan {
+        quality,
+        requested,
+        upgraded,
+        hevc,
+        max_height,
+        video_kbps,
+        audio_kbps: rung.audio_kbps,
+        audio_index,
+        tonemap,
+        reasons,
+    }
 }
 
 /// Estimated size of the finished file, in bytes. `source_bytes` is the original's size.
@@ -180,25 +241,53 @@ pub fn text_tracks(media: &MediaInfo) -> Vec<TextTrack> {
     media
         .subs
         .iter()
-        .filter(|s| !is_image_subtitle(&s.codec) && !matches!(norm_codec(&s.codec).as_str(), "eia_608" | "cc_dec"))
+        .filter(|s| {
+            !is_image_subtitle(&s.codec)
+                && !matches!(norm_codec(&s.codec).as_str(), "eia_608" | "cc_dec")
+        })
         .take(12)
-        .map(|s| TextTrack { index: s.index, language: s.language.clone() })
+        .map(|s| TextTrack {
+            index: s.index,
+            language: s.language.clone(),
+        })
         .collect()
 }
 
 /// ffmpeg arguments for a transcoded download: `input` is a URL or a path. Progress goes to
 /// stdout as `key=value` lines (`out_time_us=`).
-pub fn build_args(cfg: &FfmpegConfig, plan: &DownloadPlan, input: &str, out: &Path, tracks: &[TextTrack]) -> Vec<String> {
+pub fn build_args(
+    cfg: &FfmpegConfig,
+    plan: &DownloadPlan,
+    input: &str,
+    out: &Path,
+    tracks: &[TextTrack],
+) -> Vec<String> {
     let mut a: Vec<String> = vec![];
     let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
-    push(&["-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"]);
+    push(&[
+        "-hide_banner",
+        "-loglevel",
+        "warning",
+        "-nostdin",
+        "-y",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+    ]);
     let codec = plan.codec();
     let hw = effective_hw(cfg, codec);
     let d = crate::decision::Decision {
         method: Method::Transcode,
         reasons: vec![],
-        video: crate::decision::VideoPlan::Encode { codec, max_height: Some(plan.max_height), bitrate_kbps: plan.video_kbps },
-        audio: crate::decision::AudioPlan::Aac { channels: 2, bitrate_kbps: plan.audio_kbps as u32 },
+        video: crate::decision::VideoPlan::Encode {
+            codec,
+            max_height: Some(plan.max_height),
+            bitrate_kbps: plan.video_kbps,
+        },
+        audio: crate::decision::AudioPlan::Aac {
+            channels: 2,
+            bitrate_kbps: plan.audio_kbps as u32,
+        },
         audio_index: plan.audio_index,
         burn_subtitle: None,
         tonemap: plan.tonemap,
@@ -208,16 +297,42 @@ pub fn build_args(cfg: &FfmpegConfig, plan: &DownloadPlan, input: &str, out: &Pa
     match hw {
         Hwaccel::Vaapi => {
             let dev = cfg.device.as_deref().unwrap_or("/dev/dri/renderD128");
-            push(&["-init_hw_device", &format!("vaapi=hw:{dev}"), "-filter_hw_device", "hw"]);
+            push(&[
+                "-init_hw_device",
+                &format!("vaapi=hw:{dev}"),
+                "-filter_hw_device",
+                "hw",
+            ]);
             if hw_decode {
-                push(&["-hwaccel", "vaapi", "-hwaccel_device", "hw", "-hwaccel_output_format", "vaapi"]);
+                push(&[
+                    "-hwaccel",
+                    "vaapi",
+                    "-hwaccel_device",
+                    "hw",
+                    "-hwaccel_output_format",
+                    "vaapi",
+                ]);
             }
         }
         Hwaccel::Qsv => {
             let dev = cfg.device.as_deref().unwrap_or("/dev/dri/renderD128");
-            push(&["-init_hw_device", &format!("vaapi=va:{dev}"), "-init_hw_device", "qsv=hw@va", "-filter_hw_device", "hw"]);
+            push(&[
+                "-init_hw_device",
+                &format!("vaapi=va:{dev}"),
+                "-init_hw_device",
+                "qsv=hw@va",
+                "-filter_hw_device",
+                "hw",
+            ]);
             if hw_decode {
-                push(&["-hwaccel", "qsv", "-hwaccel_device", "hw", "-hwaccel_output_format", "qsv"]);
+                push(&[
+                    "-hwaccel",
+                    "qsv",
+                    "-hwaccel_device",
+                    "hw",
+                    "-hwaccel_output_format",
+                    "qsv",
+                ]);
             }
         }
         Hwaccel::Nvenc => {
@@ -242,33 +357,113 @@ pub fn build_args(cfg: &FfmpegConfig, plan: &DownloadPlan, input: &str, out: &Pa
     let b = plan.video_kbps;
     let (maxrate, bufsize) = (format!("{b}k"), format!("{}k", b * 2));
     match (hw, codec) {
-        (Hwaccel::None, VideoCodecOut::H264) => push(&["-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "23", "-maxrate", &maxrate, "-bufsize", &bufsize, "-pix_fmt", "yuv420p"]),
-        (Hwaccel::None, VideoCodecOut::Hevc) => push(&["-c:v", "libx265", "-preset", "veryfast", "-crf", "25", "-maxrate", &maxrate, "-bufsize", &bufsize, "-pix_fmt", "yuv420p"]),
-        (Hwaccel::Vaapi, c) => push(&["-c:v", if c == VideoCodecOut::H264 { "h264_vaapi" } else { "hevc_vaapi" }, "-b:v", &maxrate, "-maxrate", &maxrate]),
-        (Hwaccel::Qsv, c) => push(&["-c:v", if c == VideoCodecOut::H264 { "h264_qsv" } else { "hevc_qsv" }, "-preset", "veryfast", "-b:v", &maxrate, "-maxrate", &maxrate]),
-        (Hwaccel::Nvenc, c) => push(&["-c:v", if c == VideoCodecOut::H264 { "h264_nvenc" } else { "hevc_nvenc" }, "-preset", "p4", "-rc", "vbr", "-b:v", &maxrate, "-maxrate", &maxrate, "-bufsize", &bufsize]),
+        (Hwaccel::None, VideoCodecOut::H264) => push(&[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-profile:v",
+            "high",
+            "-crf",
+            "23",
+            "-maxrate",
+            &maxrate,
+            "-bufsize",
+            &bufsize,
+            "-pix_fmt",
+            "yuv420p",
+        ]),
+        (Hwaccel::None, VideoCodecOut::Hevc) => push(&[
+            "-c:v", "libx265", "-preset", "veryfast", "-crf", "25", "-maxrate", &maxrate,
+            "-bufsize", &bufsize, "-pix_fmt", "yuv420p",
+        ]),
+        (Hwaccel::Vaapi, c) => push(&[
+            "-c:v",
+            if c == VideoCodecOut::H264 {
+                "h264_vaapi"
+            } else {
+                "hevc_vaapi"
+            },
+            "-b:v",
+            &maxrate,
+            "-maxrate",
+            &maxrate,
+        ]),
+        (Hwaccel::Qsv, c) => push(&[
+            "-c:v",
+            if c == VideoCodecOut::H264 {
+                "h264_qsv"
+            } else {
+                "hevc_qsv"
+            },
+            "-preset",
+            "veryfast",
+            "-b:v",
+            &maxrate,
+            "-maxrate",
+            &maxrate,
+        ]),
+        (Hwaccel::Nvenc, c) => push(&[
+            "-c:v",
+            if c == VideoCodecOut::H264 {
+                "h264_nvenc"
+            } else {
+                "hevc_nvenc"
+            },
+            "-preset",
+            "p4",
+            "-rc",
+            "vbr",
+            "-b:v",
+            &maxrate,
+            "-maxrate",
+            &maxrate,
+            "-bufsize",
+            &bufsize,
+        ]),
     }
     if codec == VideoCodecOut::Hevc {
         push(&["-tag:v", "hvc1"]);
     }
     if plan.audio_index.is_some() {
-        push(&["-c:a", "aac", "-ac", "2", "-b:a", &format!("{}k", plan.audio_kbps)]);
+        push(&[
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-b:a",
+            &format!("{}k", plan.audio_kbps),
+        ]);
     }
     if !tracks.is_empty() {
         push(&["-c:s", "mov_text"]);
         for (k, t) in tracks.iter().enumerate() {
-            let lang = t.language.as_deref().filter(|l| !l.is_empty()).unwrap_or("und");
+            let lang = t
+                .language
+                .as_deref()
+                .filter(|l| !l.is_empty())
+                .unwrap_or("und");
             push(&[&format!("-metadata:s:s:{k}"), &format!("language={lang}")]);
         }
     }
-    push(&["-max_muxing_queue_size", "2048", "-movflags", "+faststart", "-f", "mp4"]);
+    push(&[
+        "-max_muxing_queue_size",
+        "2048",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "mp4",
+    ]);
     a.push(out.to_string_lossy().into_owned());
     a
 }
 
 /// Seconds of output written, from one `-progress` line (`out_time_us=1234`).
 pub fn progress_seconds(line: &str) -> Option<f64> {
-    let v = line.trim().strip_prefix("out_time_us=").or_else(|| line.trim().strip_prefix("out_time_ms="))?;
+    let v = line
+        .trim()
+        .strip_prefix("out_time_us=")
+        .or_else(|| line.trim().strip_prefix("out_time_ms="))?;
     let n: f64 = v.trim().parse().ok()?;
     (n >= 0.0).then_some(n / 1_000_000.0)
 }
@@ -284,24 +479,71 @@ mod tests {
             container: "mkv".into(),
             duration_ms: Some(3_600_000),
             bitrate_kbps: Some(12_000),
-            video: Some(VideoStream { index: 0, codec: vcodec.into(), width: Some(h * 16 / 9), height: Some(h), bitrate_kbps: Some(11_000), hdr: hdr.map(str::to_owned) }),
-            audio: vec![AudioStream { index: 1, codec: "dts".into(), language: Some("eng".into()), title: None, channels: Some(6), bitrate_kbps: Some(1500), default: true }],
+            video: Some(VideoStream {
+                index: 0,
+                codec: vcodec.into(),
+                width: Some(h * 16 / 9),
+                height: Some(h),
+                bitrate_kbps: Some(11_000),
+                hdr: hdr.map(str::to_owned),
+            }),
+            audio: vec![AudioStream {
+                index: 1,
+                codec: "dts".into(),
+                language: Some("eng".into()),
+                title: None,
+                channels: Some(6),
+                bitrate_kbps: Some(1500),
+                default: true,
+            }],
             subs: vec![
-                SubStream { index: 2, codec: "subrip".into(), language: Some("eng".into()), title: None, default: false, forced: false },
-                SubStream { index: 3, codec: "hdmv_pgs_subtitle".into(), language: Some("eng".into()), title: None, default: false, forced: false },
+                SubStream {
+                    index: 2,
+                    codec: "subrip".into(),
+                    language: Some("eng".into()),
+                    title: None,
+                    default: false,
+                    forced: false,
+                },
+                SubStream {
+                    index: 3,
+                    codec: "hdmv_pgs_subtitle".into(),
+                    language: Some("eng".into()),
+                    title: None,
+                    default: false,
+                    forced: false,
+                },
             ],
         }
     }
     fn browser() -> ClientProfile {
-        ClientProfile { containers: vec!["mp4".into()], video_codecs: vec!["h264".into()], audio_codecs: vec!["aac".into()], ..Default::default() }
+        ClientProfile {
+            containers: vec!["mp4".into()],
+            video_codecs: vec!["h264".into()],
+            audio_codecs: vec!["aac".into()],
+            ..Default::default()
+        }
     }
     fn phone() -> ClientProfile {
-        ClientProfile { containers: vec!["mp4".into(), "mkv".into()], video_codecs: vec!["h264".into(), "hevc".into()], audio_codecs: vec!["aac".into(), "ac3".into(), "dts".into()], hdr: true, ..Default::default() }
+        ClientProfile {
+            containers: vec!["mp4".into(), "mkv".into()],
+            video_codecs: vec!["h264".into(), "hevc".into()],
+            audio_codecs: vec!["aac".into(), "ac3".into(), "dts".into()],
+            hdr: true,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn ladder() {
-        assert_eq!(Quality::High.rung(), Some(Rung { max_height: 1080, video_kbps: 8000, audio_kbps: 128 }));
+        assert_eq!(
+            Quality::High.rung(),
+            Some(Rung {
+                max_height: 1080,
+                video_kbps: 8000,
+                audio_kbps: 128
+            })
+        );
         assert_eq!(Quality::Medium.rung().unwrap().max_height, 720);
         assert_eq!(Quality::Low.rung().unwrap().video_kbps, 1500);
         assert_eq!(Quality::Original.rung(), None);
@@ -331,14 +573,21 @@ mod tests {
         let mid = plan(&m, &browser(), Quality::Medium);
         assert_eq!((mid.max_height, mid.video_kbps), (720, 4000));
         let low = plan(&m, &browser(), Quality::Low);
-        assert_eq!((low.max_height, low.video_kbps, low.audio_kbps), (480, 1500, 96));
+        assert_eq!(
+            (low.max_height, low.video_kbps, low.audio_kbps),
+            (480, 1500, 96)
+        );
         // never upscale or exceed the source
         let small = media(480, "h264", None);
         let p = plan(&small, &browser(), Quality::High);
         assert_eq!(p.max_height, 480);
         assert!(p.video_kbps < 8000);
         // the device's own limits count too
-        let limited = ClientProfile { max_height: Some(540), max_bitrate_kbps: Some(2000), ..browser() };
+        let limited = ClientProfile {
+            max_height: Some(540),
+            max_bitrate_kbps: Some(2000),
+            ..browser()
+        };
         let p = plan(&m, &limited, Quality::High);
         assert_eq!(p.max_height, 540);
         assert!(p.video_kbps <= 1872);
@@ -362,21 +611,41 @@ mod tests {
         // (1500 + 96) kbps for an hour is about 718 MB, plus overhead
         assert!((700_000_000..780_000_000).contains(&est), "{est}");
         let o = plan(&m, &phone(), Quality::Original);
-        assert_eq!(estimate_bytes(&o, Some(3_600_000), 5_000_000_000), 5_000_000_000);
+        assert_eq!(
+            estimate_bytes(&o, Some(3_600_000), 5_000_000_000),
+            5_000_000_000
+        );
     }
 
     #[test]
     fn text_subtitles_only() {
         let t = text_tracks(&media(1080, "h264", None));
-        assert_eq!(t, vec![TextTrack { index: 2, language: Some("eng".into()) }]);
+        assert_eq!(
+            t,
+            vec![TextTrack {
+                index: 2,
+                language: Some("eng".into())
+            }]
+        );
     }
 
     #[test]
     fn args_make_one_mp4_with_subs_and_chapters() {
-        let cfg = FfmpegConfig { path: "ffmpeg".into(), hwaccel: Hwaccel::None, device: None, caps: FfmpegCaps::all() };
+        let cfg = FfmpegConfig {
+            path: "ffmpeg".into(),
+            hwaccel: Hwaccel::None,
+            device: None,
+            caps: FfmpegCaps::all(),
+        };
         let m = media(1080, "h264", None);
         let p = plan(&m, &browser(), Quality::Medium);
-        let a = build_args(&cfg, &p, "http://x/stream/a.mkv", Path::new("/tmp/o.mp4"), &text_tracks(&m));
+        let a = build_args(
+            &cfg,
+            &p,
+            "http://x/stream/a.mkv",
+            Path::new("/tmp/o.mp4"),
+            &text_tracks(&m),
+        );
         let s = a.join(" ");
         assert!(s.contains("-map 0:v:0 -map 0:1 -map 0:2"), "{s}");
         assert!(s.contains("-map_chapters 0"));
@@ -387,7 +656,10 @@ mod tests {
         assert!(s.contains("+faststart"));
         assert_eq!(a.last().unwrap(), "/tmp/o.mp4");
         // hardware encoders are used when configured
-        let hw = FfmpegConfig { hwaccel: Hwaccel::Nvenc, ..cfg.clone() };
+        let hw = FfmpegConfig {
+            hwaccel: Hwaccel::Nvenc,
+            ..cfg.clone()
+        };
         let p = plan(&m, &phone(), Quality::High);
         let s = build_args(&hw, &p, "x", Path::new("/tmp/o.mp4"), &[]).join(" ");
         assert!(s.contains("hevc_nvenc") && s.contains("hvc1"), "{s}");

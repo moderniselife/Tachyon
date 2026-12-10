@@ -59,8 +59,12 @@ impl Settings {
 }
 
 async fn settings(pool: &PgPool) -> Result<Settings, sqlx::Error> {
-    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(KEY).fetch_optional(pool).await?;
-    Ok(v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+        .bind(KEY)
+        .fetch_optional(pool)
+        .await?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default())
 }
 
 fn public(s: &Settings) -> Value {
@@ -75,18 +79,35 @@ fn public(s: &Settings) -> Value {
 fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
     let mut s = cur.clone();
     if let Some(v) = b.get("enabled") {
-        s.enabled = v.as_bool().ok_or_else(|| ApiError::bad_request("enabled must be true or false"))?;
+        s.enabled = v
+            .as_bool()
+            .ok_or_else(|| ApiError::bad_request("enabled must be true or false"))?;
     }
     if let Some(v) = b.get("clientId") {
-        s.client_id = v.as_str().ok_or_else(|| ApiError::bad_request("clientId must be text"))?.trim().to_string();
+        s.client_id = v
+            .as_str()
+            .ok_or_else(|| ApiError::bad_request("clientId must be text"))?
+            .trim()
+            .to_string();
     }
     if let Some(v) = b.get("clientSecret") {
-        s.client_secret = v.as_str().ok_or_else(|| ApiError::bad_request("clientSecret must be text"))?.trim().to_string();
+        s.client_secret = v
+            .as_str()
+            .ok_or_else(|| ApiError::bad_request("clientSecret must be text"))?
+            .trim()
+            .to_string();
     }
     if let Some(v) = b.get("baseUrl") {
-        let u = v.as_str().ok_or_else(|| ApiError::bad_request("baseUrl must be text"))?.trim().trim_end_matches('/').to_string();
+        let u = v
+            .as_str()
+            .ok_or_else(|| ApiError::bad_request("baseUrl must be text"))?
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
         if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) {
-            return Err(ApiError::bad_request("baseUrl must start with http:// or https://"));
+            return Err(ApiError::bad_request(
+                "baseUrl must start with http:// or https://",
+            ));
         }
         s.base_url = u;
     }
@@ -131,27 +152,63 @@ struct Tk {
 
 impl Tk {
     fn new(s: Settings) -> Self {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(20)).user_agent("Tachyon").build().unwrap_or_default();
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent("Tachyon")
+            .build()
+            .unwrap_or_default();
         Self { s, http }
     }
 
     /// One request. Never puts a secret or a URL in an error.
-    async fn send(&self, method: Method, path: &str, token: Option<&str>, body: Option<&Value>) -> Result<Reply, TErr> {
-        let mut req = self.http.request(method, format!("{}{path}", self.s.base())).header("trakt-api-version", "2").header("trakt-api-key", &self.s.client_id);
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<Reply, TErr> {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.s.base()))
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &self.s.client_id);
         if let Some(t) = token {
             req = req.bearer_auth(t);
         }
         if let Some(b) = body {
-            req = req.header(reqwest::header::CONTENT_TYPE, "application/json").body(b.to_string());
+            req = req
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(b.to_string());
         }
-        let res = req.send().await.map_err(|e| TErr::Retry(format!("Trakt is unreachable: {}", e.without_url())))?;
+        let res = req
+            .send()
+            .await
+            .map_err(|e| TErr::Retry(format!("Trakt is unreachable: {}", e.without_url())))?;
         let status = res.status().as_u16();
-        let retry_after = res.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
-        let bytes = res.bytes().await.map_err(|e| TErr::Retry(format!("Trakt is unreachable: {}", e.without_url())))?;
-        Ok(Reply { status, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), retry_after })
+        let retry_after = res
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse().ok());
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| TErr::Retry(format!("Trakt is unreachable: {}", e.without_url())))?;
+        Ok(Reply {
+            status,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            retry_after,
+        })
     }
 
-    async fn api(&self, method: Method, path: &str, token: Option<&str>, body: Option<&Value>) -> Result<Value, TErr> {
+    async fn api(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<Value, TErr> {
         classify(self.send(method, path, token, body).await?)
     }
 
@@ -188,9 +245,16 @@ static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// The profile's access token, refreshed first when it expires within `margin` seconds.
 async fn token_for(pool: &PgPool, tk: &Tk, profile: i64, margin: i64) -> Result<String, TErr> {
     let _guard = REFRESH.lock().await;
-    let row: Option<(String, String, DateTime<Utc>)> =
-        sqlx::query_as("SELECT access_token, refresh_token, expires_at FROM trakt_links WHERE profile_id = $1").bind(profile).fetch_optional(pool).await.map_err(db)?;
-    let Some((access, refresh, expires)) = row else { return Err(TErr::Fatal("this profile is not linked to Trakt".into())) };
+    let row: Option<(String, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT access_token, refresh_token, expires_at FROM trakt_links WHERE profile_id = $1",
+    )
+    .bind(profile)
+    .fetch_optional(pool)
+    .await
+    .map_err(db)?;
+    let Some((access, refresh, expires)) = row else {
+        return Err(TErr::Fatal("this profile is not linked to Trakt".into()));
+    };
     if expires > Utc::now() + chrono::Duration::seconds(margin) {
         return Ok(access);
     }
@@ -198,10 +262,15 @@ async fn token_for(pool: &PgPool, tk: &Tk, profile: i64, margin: i64) -> Result<
         "refresh_token": refresh, "client_id": tk.s.client_id, "client_secret": tk.s.client_secret,
         "redirect_uri": "urn:ietf:wg:oauth:2.0:oob", "grant_type": "refresh_token",
     });
-    let r = tk.send(Method::POST, "/oauth/token", None, Some(&body)).await?;
+    let r = tk
+        .send(Method::POST, "/oauth/token", None, Some(&body))
+        .await?;
     match r.status {
         200..=299 => {
-            let (Some(a), Some(rt)) = (r.body["access_token"].as_str(), r.body["refresh_token"].as_str()) else {
+            let (Some(a), Some(rt)) = (
+                r.body["access_token"].as_str(),
+                r.body["refresh_token"].as_str(),
+            ) else {
                 return Err(TErr::Retry("Trakt sent no tokens".into()));
             };
             let secs = r.body["expires_in"].as_i64().unwrap_or(86_400);
@@ -216,10 +285,16 @@ async fn token_for(pool: &PgPool, tk: &Tk, profile: i64, margin: i64) -> Result<
             Ok(a.to_string())
         }
         400 | 401 | 403 => {
-            let _ = sqlx::query("UPDATE trakt_links SET error = $2 WHERE profile_id = $1").bind(profile).bind("Trakt refused the saved login; link this profile again").execute(pool).await;
+            let _ = sqlx::query("UPDATE trakt_links SET error = $2 WHERE profile_id = $1")
+                .bind(profile)
+                .bind("Trakt refused the saved login; link this profile again")
+                .execute(pool)
+                .await;
             Err(TErr::Auth)
         }
-        _ => Err(classify(r).err().unwrap_or(TErr::Retry("Trakt did not refresh the login".into()))),
+        _ => Err(classify(r)
+            .err()
+            .unwrap_or(TErr::Retry("Trakt did not refresh the login".into()))),
     }
 }
 
@@ -247,11 +322,19 @@ struct Ids {
 
 impl Ids {
     fn new(tmdb: Option<i64>, imdb: Option<String>, tvdb: Option<i64>) -> Self {
-        Self { tmdb, imdb: imdb.filter(|s| !s.is_empty()), tvdb }
+        Self {
+            tmdb,
+            imdb: imdb.filter(|s| !s.is_empty()),
+            tvdb,
+        }
     }
     fn from_trakt(v: &Value) -> Self {
         let ids = &v["ids"];
-        Self::new(ids["tmdb"].as_i64(), ids["imdb"].as_str().map(str::to_owned), ids["tvdb"].as_i64())
+        Self::new(
+            ids["tmdb"].as_i64(),
+            ids["imdb"].as_str().map(str::to_owned),
+            ids["tvdb"].as_i64(),
+        )
     }
     fn is_empty(&self) -> bool {
         self.tmdb.is_none() && self.imdb.is_none() && self.tvdb.is_none()
@@ -284,7 +367,21 @@ impl Ids {
     }
 }
 
-type ScrobbleRow = (String, String, Option<i32>, Option<i64>, Option<String>, Option<i64>, Option<i32>, Option<i32>, Option<String>, Option<i32>, Option<i64>, Option<String>, Option<i64>);
+type ScrobbleRow = (
+    String,
+    String,
+    Option<i32>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+    Option<i32>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+);
 
 /// The Trakt object for a movie or episode (without progress), or none for other kinds.
 async fn trakt_object(pool: &PgPool, title: i64) -> Result<Option<Value>, sqlx::Error> {
@@ -300,7 +397,24 @@ async fn trakt_object(pool: &PgPool, title: i64) -> Result<Option<Value>, sqlx::
     .bind(title)
     .fetch_optional(pool)
     .await?;
-    let Some((kind, name, year, tmdb, imdb, tvdb, number, season, sname, syear, stmdb, simdb, stvdb)) = r else { return Ok(None) };
+    let Some((
+        kind,
+        name,
+        year,
+        tmdb,
+        imdb,
+        tvdb,
+        number,
+        season,
+        sname,
+        syear,
+        stmdb,
+        simdb,
+        stvdb,
+    )) = r
+    else {
+        return Ok(None);
+    };
     let with_ids = |name: &str, year: Option<i32>, ids: &Ids| {
         let mut o = json!({ "title": name });
         if let Some(y) = year {
@@ -314,8 +428,12 @@ async fn trakt_object(pool: &PgPool, title: i64) -> Result<Option<Value>, sqlx::
     Ok(match kind.as_str() {
         "movie" => Some(json!({ "movie": with_ids(&name, year, &Ids::new(tmdb, imdb, tvdb)) })),
         "episode" => {
-            let (Some(season), Some(number), Some(sname)) = (season, number, sname) else { return Ok(None) };
-            Some(json!({ "show": with_ids(&sname, syear, &Ids::new(stmdb, simdb, stvdb)), "episode": { "season": season, "number": number } }))
+            let (Some(season), Some(number), Some(sname)) = (season, number, sname) else {
+                return Ok(None);
+            };
+            Some(
+                json!({ "show": with_ids(&sname, syear, &Ids::new(stmdb, simdb, stvdb)), "episode": { "season": season, "number": number } }),
+            )
         }
         _ => None,
     })
@@ -343,7 +461,14 @@ impl Phase {
 
 /// Reports a playback event to Trakt's queue without waiting and without ever failing:
 /// call it from the playback handlers. Profiles that aren't linked cost one lookup.
-pub fn scrobble(pool: &PgPool, profile: i64, title: i64, phase: Phase, position_ms: i64, duration_ms: Option<i64>) {
+pub fn scrobble(
+    pool: &PgPool,
+    profile: i64,
+    title: i64,
+    phase: Phase,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+) {
     let pool = pool.clone();
     tokio::spawn(async move {
         if let Err(e) = record(&pool, profile, title, phase, position_ms, duration_ms).await {
@@ -354,11 +479,22 @@ pub fn scrobble(pool: &PgPool, profile: i64, title: i64, phase: Phase, position_
 
 /// Queues the scrobble for an event, unless the profile isn't linked, scrobbling is off, or the
 /// event repeats the last one (progress reports arrive every few seconds; Trakt wants state changes).
-pub async fn record(pool: &PgPool, profile: i64, title: i64, phase: Phase, position_ms: i64, duration_ms: Option<i64>) -> Result<bool, sqlx::Error> {
+pub async fn record(
+    pool: &PgPool,
+    profile: i64,
+    title: i64,
+    phase: Phase,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+) -> Result<bool, sqlx::Error> {
     let link: Option<(bool, Option<String>, Option<i64>, Option<DateTime<Utc>>)> =
         sqlx::query_as("SELECT scrobble, last_action, last_title_id, last_sent_at FROM trakt_links WHERE profile_id = $1").bind(profile).fetch_optional(pool).await?;
-    let Some((on, last_action, last_title, last_at)) = link else { return Ok(false) };
-    let Some(duration) = duration_ms.filter(|d| *d > 0) else { return Ok(false) };
+    let Some((on, last_action, last_title, last_at)) = link else {
+        return Ok(false);
+    };
+    let Some(duration) = duration_ms.filter(|d| *d > 0) else {
+        return Ok(false);
+    };
     if !on {
         return Ok(false);
     }
@@ -366,13 +502,24 @@ pub async fn record(pool: &PgPool, profile: i64, title: i64, phase: Phase, posit
     let repeat = phase != Phase::Stop
         && same_title
         && last_action.as_deref() == Some(phase.name())
-        && (phase == Phase::Pause || last_at.is_some_and(|t| Utc::now() - t < chrono::Duration::minutes(10)));
+        && (phase == Phase::Pause
+            || last_at.is_some_and(|t| Utc::now() - t < chrono::Duration::minutes(10)));
     if repeat {
         return Ok(false);
     }
-    let Some(mut body) = trakt_object(pool, title).await? else { return Ok(false) };
-    body["progress"] = json!(((position_ms.max(0) as f64 * 10_000.0 / duration as f64).round() / 100.0).clamp(0.0, 100.0));
-    sqlx::query("INSERT INTO trakt_queue (profile_id, action, payload) VALUES ($1, $2, $3)").bind(profile).bind(phase.name()).bind(body).execute(pool).await?;
+    let Some(mut body) = trakt_object(pool, title).await? else {
+        return Ok(false);
+    };
+    body["progress"] = json!(
+        ((position_ms.max(0) as f64 * 10_000.0 / duration as f64).round() / 100.0)
+            .clamp(0.0, 100.0)
+    );
+    sqlx::query("INSERT INTO trakt_queue (profile_id, action, payload) VALUES ($1, $2, $3)")
+        .bind(profile)
+        .bind(phase.name())
+        .bind(body)
+        .execute(pool)
+        .await?;
     if phase == Phase::Stop {
         sqlx::query("UPDATE trakt_links SET last_action = NULL, last_title_id = NULL, last_sent_at = NULL WHERE profile_id = $1").bind(profile).execute(pool).await?;
     } else {
@@ -388,25 +535,45 @@ enum Outcome {
     Retry(String),
 }
 
-async fn send_scrobble(pool: &PgPool, tk: &Tk, profile: i64, action: &str, payload: &Value) -> Outcome {
+async fn send_scrobble(
+    pool: &PgPool,
+    tk: &Tk,
+    profile: i64,
+    action: &str,
+    payload: &Value,
+) -> Outcome {
     let path = format!("/scrobble/{action}");
     let mut forced = false;
     loop {
-        let token = match token_for(pool, tk, profile, if forced { MARGIN_FORCE } else { MARGIN_USE }).await {
+        let token = match token_for(
+            pool,
+            tk,
+            profile,
+            if forced { MARGIN_FORCE } else { MARGIN_USE },
+        )
+        .await
+        {
             Ok(t) => t,
             Err(TErr::Auth) => return Outcome::Drop("login refused".into()),
             Err(TErr::Fatal(m)) => return Outcome::Drop(m),
             Err(TErr::Rate(s)) => return Outcome::Rate(s),
             Err(TErr::Retry(m)) => return Outcome::Retry(m),
         };
-        match tk.send(Method::POST, &path, Some(&token), Some(payload)).await {
+        match tk
+            .send(Method::POST, &path, Some(&token), Some(payload))
+            .await
+        {
             Err(TErr::Retry(m)) => return Outcome::Retry(m),
             Err(e) => return Outcome::Retry(e.msg()),
             Ok(r) => match r.status {
                 200..=299 | 409 => return Outcome::Done,
                 401 if !forced => forced = true,
                 401 | 403 => {
-                    let _ = sqlx::query("UPDATE trakt_links SET error = $2 WHERE profile_id = $1").bind(profile).bind("Trakt refused the saved login; link this profile again").execute(pool).await;
+                    let _ = sqlx::query("UPDATE trakt_links SET error = $2 WHERE profile_id = $1")
+                        .bind(profile)
+                        .bind("Trakt refused the saved login; link this profile again")
+                        .execute(pool)
+                        .await;
                     return Outcome::Drop("login refused".into());
                 }
                 429 => return Outcome::Rate(r.retry_after.unwrap_or(10).clamp(1, 3600)),
@@ -422,7 +589,9 @@ async fn send_scrobble(pool: &PgPool, tk: &Tk, profile: i64, action: &str, paylo
 /// left the queue.
 pub async fn process_queue(pool: &PgPool) -> usize {
     let _ = sqlx::query("DELETE FROM trakt_queue WHERE created_at < now() - interval '24 hours' OR (action <> 'stop' AND created_at < now() - interval '30 minutes')").execute(pool).await;
-    let Ok(s) = settings(pool).await else { return 0 };
+    let Ok(s) = settings(pool).await else {
+        return 0;
+    };
     if !s.ready() {
         return 0;
     }
@@ -456,12 +625,18 @@ pub async fn process_queue(pool: &PgPool) -> usize {
         };
         match delay {
             None => {
-                let _ = sqlx::query("DELETE FROM trakt_queue WHERE id = $1").bind(id).execute(pool).await;
+                let _ = sqlx::query("DELETE FROM trakt_queue WHERE id = $1")
+                    .bind(id)
+                    .execute(pool)
+                    .await;
                 done += 1;
             }
             Some((secs, rate)) => {
                 if attempts + 1 >= MAX_ATTEMPTS {
-                    let _ = sqlx::query("DELETE FROM trakt_queue WHERE id = $1").bind(id).execute(pool).await;
+                    let _ = sqlx::query("DELETE FROM trakt_queue WHERE id = $1")
+                        .bind(id)
+                        .execute(pool)
+                        .await;
                     done += 1;
                 } else {
                     let _ = sqlx::query("UPDATE trakt_queue SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2) WHERE id = $1").bind(id).bind(secs as f64).execute(pool).await;
@@ -501,20 +676,38 @@ struct TraktShow {
 }
 
 fn when(v: &Value) -> Option<DateTime<Utc>> {
-    v["last_watched_at"].as_str().or_else(|| v["listed_at"].as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc))
+    v["last_watched_at"]
+        .as_str()
+        .or_else(|| v["listed_at"].as_str())
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc))
 }
 
 fn parse_movies(v: &Value) -> Vec<(Ids, Option<DateTime<Utc>>)> {
-    v.as_array().map(|a| a.iter().map(|i| (Ids::from_trakt(&i["movie"]), when(i))).filter(|(ids, _)| !ids.is_empty()).collect()).unwrap_or_default()
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|i| (Ids::from_trakt(&i["movie"]), when(i)))
+                .filter(|(ids, _)| !ids.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_shows(v: &Value) -> Vec<TraktShow> {
-    let Some(a) = v.as_array() else { return Vec::new() };
+    let Some(a) = v.as_array() else {
+        return Vec::new();
+    };
     a.iter()
         .map(|i| {
-            let mut s = TraktShow { ids: Ids::from_trakt(&i["show"]), episodes: Vec::new() };
+            let mut s = TraktShow {
+                ids: Ids::from_trakt(&i["show"]),
+                episodes: Vec::new(),
+            };
             for season in i["seasons"].as_array().into_iter().flatten() {
-                let Some(sn) = season["number"].as_i64() else { continue };
+                let Some(sn) = season["number"].as_i64() else {
+                    continue;
+                };
                 for e in season["episodes"].as_array().into_iter().flatten() {
                     if let Some(en) = e["number"].as_i64() {
                         s.episodes.push((sn as i32, en as i32, when(e)));
@@ -540,7 +733,11 @@ fn id_lists(all: &[&Ids]) -> (Vec<i64>, Vec<String>, Vec<i64>) {
 }
 
 /// Library titles of `kind` that any of the Trakt ids point at: id key -> title id.
-async fn local_by_ids(pool: &PgPool, kind: &str, all: &[&Ids]) -> Result<HashMap<IdKey, i64>, sqlx::Error> {
+async fn local_by_ids(
+    pool: &PgPool,
+    kind: &str,
+    all: &[&Ids],
+) -> Result<HashMap<IdKey, i64>, sqlx::Error> {
     let (tmdb, imdb, tvdb) = id_lists(all);
     let rows: Vec<(i64, Option<i64>, Option<String>, Option<i64>)> = sqlx::query_as(
         "SELECT id, tmdb_id, COALESCE(imdb_id, metadata->>'imdbId'), tvdb_id FROM titles
@@ -566,13 +763,20 @@ fn find(m: &HashMap<IdKey, i64>, ids: &Ids) -> Option<i64> {
     ids.keys().iter().find_map(|k| m.get(k).copied())
 }
 
-async fn import_played(pool: &PgPool, profile: i64, items: &[(i64, Option<DateTime<Utc>>)]) -> Result<i64, sqlx::Error> {
+async fn import_played(
+    pool: &PgPool,
+    profile: i64,
+    items: &[(i64, Option<DateTime<Utc>>)],
+) -> Result<i64, sqlx::Error> {
     let mut seen = HashSet::new();
     let items: Vec<_> = items.iter().filter(|(t, _)| seen.insert(*t)).collect();
     let mut n = 0;
     for chunk in items.chunks(2000) {
         let ids: Vec<i64> = chunk.iter().map(|(t, _)| *t).collect();
-        let at: Vec<DateTime<Utc>> = chunk.iter().map(|(_, w)| w.unwrap_or_else(Utc::now)).collect();
+        let at: Vec<DateTime<Utc>> = chunk
+            .iter()
+            .map(|(_, w)| w.unwrap_or_else(Utc::now))
+            .collect();
         n += sqlx::query(
             "INSERT INTO watch_state (profile_id, title_id, position_ms, played, play_count, last_played)
              SELECT $1, x.t, 0, true, 1, x.w FROM unnest($2::bigint[], $3::timestamptz[]) AS x(t, w)
@@ -603,17 +807,35 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
         return Err("Trakt is not set up on this server".into());
     }
     let tk = Tk::new(s);
-    let watchlist: bool = sqlx::query_scalar("SELECT sync_watchlist FROM trakt_links WHERE profile_id = $1").bind(profile).fetch_optional(pool).await.map_err(|e| e.to_string())?.ok_or("this profile is not linked to Trakt")?;
-    let token = token_for(pool, &tk, profile, MARGIN_USE).await.map_err(err_text)?;
+    let watchlist: bool =
+        sqlx::query_scalar("SELECT sync_watchlist FROM trakt_links WHERE profile_id = $1")
+            .bind(profile)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("this profile is not linked to Trakt")?;
+    let token = token_for(pool, &tk, profile, MARGIN_USE)
+        .await
+        .map_err(err_text)?;
     let dberr = |e: sqlx::Error| format!("database: {e}");
     let mut out = SyncResult::default();
 
-    let t_movies = parse_movies(&tk.get("/sync/watched/movies", &token).await.map_err(err_text)?);
-    let t_shows = parse_shows(&tk.get("/sync/watched/shows", &token).await.map_err(err_text)?);
+    let t_movies = parse_movies(
+        &tk.get("/sync/watched/movies", &token)
+            .await
+            .map_err(err_text)?,
+    );
+    let t_shows = parse_shows(
+        &tk.get("/sync/watched/shows", &token)
+            .await
+            .map_err(err_text)?,
+    );
 
     // -- import: what Trakt has watched, for titles in this library
     let movie_ids: Vec<&Ids> = t_movies.iter().map(|m| &m.0).collect();
-    let local_movies = local_by_ids(pool, "movie", &movie_ids).await.map_err(dberr)?;
+    let local_movies = local_by_ids(pool, "movie", &movie_ids)
+        .await
+        .map_err(dberr)?;
     let mut play: Vec<(i64, Option<DateTime<Utc>>)> = Vec::new();
     for (ids, at) in &t_movies {
         match find(&local_movies, ids) {
@@ -625,7 +847,12 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
 
     let show_ids: Vec<&Ids> = t_shows.iter().map(|m| &m.ids).collect();
     let local_shows = local_by_ids(pool, "show", &show_ids).await.map_err(dberr)?;
-    let wanted: Vec<i64> = local_shows.values().copied().collect::<HashSet<_>>().into_iter().collect();
+    let wanted: Vec<i64> = local_shows
+        .values()
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
     let eps: Vec<(i64, i32, i32, i64)> = sqlx::query_as(
         "SELECT CASE WHEN p.kind = 'season' THEN p.parent_id ELSE p.id END,
                 CASE WHEN p.kind = 'season' THEN p.season_number ELSE e.season_number END, e.episode_number, e.id
@@ -639,7 +866,10 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
     .into_iter()
     .filter_map(|(sh, se, en, id): (i64, Option<i32>, Option<i32>, i64)| Some((sh, se?, en?, id)))
     .collect();
-    let by_num: HashMap<(i64, i32, i32), i64> = eps.iter().map(|(sh, se, en, id)| ((*sh, *se, *en), *id)).collect();
+    let by_num: HashMap<(i64, i32, i32), i64> = eps
+        .iter()
+        .map(|(sh, se, en, id)| ((*sh, *se, *en), *id))
+        .collect();
     let mut play: Vec<(i64, Option<DateTime<Utc>>)> = Vec::new();
     for sh in &t_shows {
         match find(&local_shows, &sh.ids) {
@@ -661,10 +891,16 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
     let mut have_eps: HashMap<IdKey, HashSet<(i32, i32)>> = HashMap::new();
     for sh in &t_shows {
         for k in sh.ids.keys() {
-            have_eps.entry(k).or_default().extend(sh.episodes.iter().map(|(s, e, _)| (*s, *e)));
+            have_eps
+                .entry(k)
+                .or_default()
+                .extend(sh.episodes.iter().map(|(s, e, _)| (*s, *e)));
         }
     }
-    let iso = |d: Option<DateTime<Utc>>| d.unwrap_or_else(Utc::now).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let iso = |d: Option<DateTime<Utc>>| {
+        d.unwrap_or_else(Utc::now)
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
 
     let played_movies: Vec<(Option<i64>, Option<String>, Option<i64>, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT t.tmdb_id, COALESCE(t.imdb_id, t.metadata->>'imdbId'), t.tvdb_id, w.last_played FROM watch_state w JOIN titles t ON t.id = w.title_id
@@ -699,18 +935,30 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
     let mut episodes_out = 0usize;
     for (tmdb, imdb, tvdb, season, number, at) in played_eps {
         let ids = Ids::new(tmdb, imdb, tvdb);
-        let (Some(season), Some(number)) = (season, number) else { continue };
+        let (Some(season), Some(number)) = (season, number) else {
+            continue;
+        };
         if ids.is_empty() {
             out.skipped += 1;
             continue;
         }
-        let known = ids.keys().iter().any(|k| have_eps.get(k).is_some_and(|set| set.contains(&(season, number))));
+        let known = ids.keys().iter().any(|k| {
+            have_eps
+                .get(k)
+                .is_some_and(|set| set.contains(&(season, number)))
+        });
         if known {
             continue;
         }
         episodes_out += 1;
-        let entry = shows_out.entry(ids.json().to_string()).or_insert_with(|| (ids.clone(), BTreeMap::new()));
-        entry.1.entry(season).or_default().push(json!({ "number": number, "watched_at": iso(at) }));
+        let entry = shows_out
+            .entry(ids.json().to_string())
+            .or_insert_with(|| (ids.clone(), BTreeMap::new()));
+        entry
+            .1
+            .entry(season)
+            .or_default()
+            .push(json!({ "number": number, "watched_at": iso(at) }));
     }
     for chunk in movies_out.chunks(CHUNK) {
         let added = history_add(&tk, &token, json!({ "movies": chunk })).await?;
@@ -725,23 +973,52 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
             .iter()
             .map(|(ids, seasons)| json!({ "ids": ids.json(), "seasons": seasons.iter().map(|(n, e)| json!({ "number": n, "episodes": e })).collect::<Vec<_>>() }))
             .collect();
-        let n: i64 = chunk.iter().map(|(_, s)| s.values().map(|e| e.len() as i64).sum::<i64>()).sum();
+        let n: i64 = chunk
+            .iter()
+            .map(|(_, s)| s.values().map(|e| e.len() as i64).sum::<i64>())
+            .sum();
         let added = history_add(&tk, &token, json!({ "shows": shows })).await?;
         had_count |= added.1.is_some();
         added_eps += added.1.unwrap_or(n);
     }
-    out.exported_episodes = if show_list.is_empty() { 0 } else if had_count { added_eps } else { sent_eps };
+    out.exported_episodes = if show_list.is_empty() {
+        0
+    } else if had_count {
+        added_eps
+    } else {
+        sent_eps
+    };
 
     // -- the watchlist, import only
     if watchlist {
         let mut wanted: Vec<(Ids, &str)> = Vec::new();
-        let m = tk.get("/sync/watchlist/movies", &token).await.map_err(err_text)?;
-        wanted.extend(m.as_array().into_iter().flatten().map(|i| (Ids::from_trakt(&i["movie"]), "movie")));
-        let sh = tk.get("/sync/watchlist/shows", &token).await.map_err(err_text)?;
-        wanted.extend(sh.as_array().into_iter().flatten().map(|i| (Ids::from_trakt(&i["show"]), "show")));
+        let m = tk
+            .get("/sync/watchlist/movies", &token)
+            .await
+            .map_err(err_text)?;
+        wanted.extend(
+            m.as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| (Ids::from_trakt(&i["movie"]), "movie")),
+        );
+        let sh = tk
+            .get("/sync/watchlist/shows", &token)
+            .await
+            .map_err(err_text)?;
+        wanted.extend(
+            sh.as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| (Ids::from_trakt(&i["show"]), "show")),
+        );
         let mut titles = Vec::new();
         for kind in ["movie", "show"] {
-            let ids: Vec<&Ids> = wanted.iter().filter(|w| w.1 == kind && !w.0.is_empty()).map(|w| &w.0).collect();
+            let ids: Vec<&Ids> = wanted
+                .iter()
+                .filter(|w| w.1 == kind && !w.0.is_empty())
+                .map(|w| &w.0)
+                .collect();
             let local = local_by_ids(pool, kind, &ids).await.map_err(dberr)?;
             titles.extend(ids.iter().filter_map(|i| find(&local, i)));
         }
@@ -759,10 +1036,17 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
 }
 
 /// POST /sync/history; returns Trakt's `added` counts (movies, episodes) when it sends them.
-async fn history_add(tk: &Tk, token: &str, body: Value) -> Result<(Option<i64>, Option<i64>), String> {
+async fn history_add(
+    tk: &Tk,
+    token: &str,
+    body: Value,
+) -> Result<(Option<i64>, Option<i64>), String> {
     let mut tries = 0;
     let v = loop {
-        match tk.api(Method::POST, "/sync/history", Some(token), Some(&body)).await {
+        match tk
+            .api(Method::POST, "/sync/history", Some(token), Some(&body))
+            .await
+        {
             Err(TErr::Rate(s)) if tries < 3 => {
                 tries += 1;
                 tokio::time::sleep(Duration::from_secs(s.clamp(1, 30))).await;
@@ -770,7 +1054,10 @@ async fn history_add(tk: &Tk, token: &str, body: Value) -> Result<(Option<i64>, 
             r => break r.map_err(err_text)?,
         }
     };
-    Ok((v.pointer("/added/movies").and_then(Value::as_i64), v.pointer("/added/episodes").and_then(Value::as_i64)))
+    Ok((
+        v.pointer("/added/movies").and_then(Value::as_i64),
+        v.pointer("/added/episodes").and_then(Value::as_i64),
+    ))
 }
 
 /// Runs a claimed sync (`sync_started_at` set) and records its result on the link.
@@ -862,7 +1149,9 @@ pub(crate) fn router() -> Router<ApiState> {
 }
 
 pub(crate) fn admin_router() -> Router<ApiState> {
-    Router::new().route("/trakt/config", get(admin_config).put(admin_put_config)).route("/trakt/test", post(admin_test))
+    Router::new()
+        .route("/trakt/config", get(admin_config).put(admin_put_config))
+        .route("/trakt/test", post(admin_test))
 }
 
 async fn configured(pool: &PgPool) -> Result<Tk, ApiError> {
@@ -875,13 +1164,23 @@ async fn configured(pool: &PgPool) -> Result<Tk, ApiError> {
 
 fn gateway(e: TErr) -> ApiError {
     match e {
-        TErr::Rate(s) => ApiError::too_many_requests("Trakt is rate limiting; try again shortly", s),
+        TErr::Rate(s) => {
+            ApiError::too_many_requests("Trakt is rate limiting; try again shortly", s)
+        }
         TErr::Auth => ApiError::bad_gateway("Trakt refused the client ID or secret"),
         TErr::Fatal(m) | TErr::Retry(m) => ApiError::bad_gateway(&m),
     }
 }
 
-type LinkRow = (Option<String>, bool, bool, Option<DateTime<Utc>>, Option<Value>, Option<String>, bool);
+type LinkRow = (
+    Option<String>,
+    bool,
+    bool,
+    Option<DateTime<Utc>>,
+    Option<Value>,
+    Option<String>,
+    bool,
+);
 
 async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
@@ -905,8 +1204,18 @@ async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>,
 async fn link_start(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let tk = configured(pool).await?;
-    let v = tk.api(Method::POST, "/oauth/device/code", None, Some(&json!({ "client_id": tk.s.client_id }))).await.map_err(gateway)?;
-    let (Some(device), Some(user)) = (v["device_code"].as_str(), v["user_code"].as_str()) else { return Err(ApiError::bad_gateway("Trakt sent no device code")) };
+    let v = tk
+        .api(
+            Method::POST,
+            "/oauth/device/code",
+            None,
+            Some(&json!({ "client_id": tk.s.client_id })),
+        )
+        .await
+        .map_err(gateway)?;
+    let (Some(device), Some(user)) = (v["device_code"].as_str(), v["user_code"].as_str()) else {
+        return Err(ApiError::bad_gateway("Trakt sent no device code"));
+    };
     let expires = v["expires_in"].as_i64().unwrap_or(600);
     let interval = v["interval"].as_i64().unwrap_or(5).clamp(1, 60);
     sqlx::query(
@@ -920,29 +1229,60 @@ async fn link_start(State(state): State<ApiState>, a: Authed) -> Result<Json<Val
     .bind(interval as i32)
     .execute(pool)
     .await?;
-    let url = v["verification_url"].as_str().unwrap_or("https://trakt.tv/activate");
-    Ok(Json(json!({ "userCode": user, "verificationUrl": url, "expiresIn": expires, "interval": interval })))
+    let url = v["verification_url"]
+        .as_str()
+        .unwrap_or("https://trakt.tv/activate");
+    Ok(Json(
+        json!({ "userCode": user, "verificationUrl": url, "expiresIn": expires, "interval": interval }),
+    ))
 }
 
 /// One check of the pending code: `pending`, `slow_down`, `linked`, `expired` or `denied`.
 async fn link_poll(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let tk = configured(pool).await?;
-    let code: Option<(String, bool)> = sqlx::query_as("SELECT device_code, expires_at < now() FROM trakt_device_codes WHERE profile_id = $1").bind(a.profile.0).fetch_optional(pool).await?;
-    let Some((device, expired)) = code else { return Err(ApiError::bad_request("start linking first")) };
-    let clear = || async { sqlx::query("DELETE FROM trakt_device_codes WHERE profile_id = $1").bind(a.profile.0).execute(pool).await };
+    let code: Option<(String, bool)> = sqlx::query_as(
+        "SELECT device_code, expires_at < now() FROM trakt_device_codes WHERE profile_id = $1",
+    )
+    .bind(a.profile.0)
+    .fetch_optional(pool)
+    .await?;
+    let Some((device, expired)) = code else {
+        return Err(ApiError::bad_request("start linking first"));
+    };
+    let clear = || async {
+        sqlx::query("DELETE FROM trakt_device_codes WHERE profile_id = $1")
+            .bind(a.profile.0)
+            .execute(pool)
+            .await
+    };
     if expired {
         clear().await?;
         return Ok(Json(json!({ "status": "expired" })));
     }
-    let body = json!({ "code": device, "client_id": tk.s.client_id, "client_secret": tk.s.client_secret });
-    let r = tk.send(Method::POST, "/oauth/device/token", None, Some(&body)).await.map_err(gateway)?;
+    let body =
+        json!({ "code": device, "client_id": tk.s.client_id, "client_secret": tk.s.client_secret });
+    let r = tk
+        .send(Method::POST, "/oauth/device/token", None, Some(&body))
+        .await
+        .map_err(gateway)?;
     let status = match r.status {
         200..=299 => {
-            let (Some(access), Some(refresh)) = (r.body["access_token"].as_str(), r.body["refresh_token"].as_str()) else { return Err(ApiError::bad_gateway("Trakt sent no tokens")) };
+            let (Some(access), Some(refresh)) = (
+                r.body["access_token"].as_str(),
+                r.body["refresh_token"].as_str(),
+            ) else {
+                return Err(ApiError::bad_gateway("Trakt sent no tokens"));
+            };
             let secs = r.body["expires_in"].as_i64().unwrap_or(86_400);
-            let username = match tk.api(Method::GET, "/users/settings", Some(access), None).await {
-                Ok(v) => v.pointer("/user/username").and_then(Value::as_str).map(str::to_owned),
+            let username = match tk
+                .api(Method::GET, "/users/settings", Some(access), None)
+                .await
+            {
+                Ok(v) => v
+                    .pointer("/user/username")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 Err(_) => None,
             };
             sqlx::query(
@@ -976,18 +1316,33 @@ async fn link_poll(State(state): State<ApiState>, a: Authed) -> Result<Json<Valu
 
 async fn unlink(State(state): State<ApiState>, a: Authed) -> Result<StatusCode, ApiError> {
     let pool = state.catalog.pool();
-    let token: Option<String> = sqlx::query_scalar("SELECT access_token FROM trakt_links WHERE profile_id = $1").bind(a.profile.0).fetch_optional(pool).await?;
+    let token: Option<String> =
+        sqlx::query_scalar("SELECT access_token FROM trakt_links WHERE profile_id = $1")
+            .bind(a.profile.0)
+            .fetch_optional(pool)
+            .await?;
     // Revoking is best effort: the link goes away here either way.
     if let (Some(token), Ok(s)) = (token, settings(pool).await) {
         if s.ready() {
             let tk = Tk::new(s);
             let body = json!({ "token": token, "client_id": tk.s.client_id, "client_secret": tk.s.client_secret });
-            let _ = tk.send(Method::POST, "/oauth/revoke", Some(&token), Some(&body)).await;
+            let _ = tk
+                .send(Method::POST, "/oauth/revoke", Some(&token), Some(&body))
+                .await;
         }
     }
-    sqlx::query("DELETE FROM trakt_queue WHERE profile_id = $1").bind(a.profile.0).execute(pool).await?;
-    sqlx::query("DELETE FROM trakt_device_codes WHERE profile_id = $1").bind(a.profile.0).execute(pool).await?;
-    sqlx::query("DELETE FROM trakt_links WHERE profile_id = $1").bind(a.profile.0).execute(pool).await?;
+    sqlx::query("DELETE FROM trakt_queue WHERE profile_id = $1")
+        .bind(a.profile.0)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM trakt_device_codes WHERE profile_id = $1")
+        .bind(a.profile.0)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM trakt_links WHERE profile_id = $1")
+        .bind(a.profile.0)
+        .execute(pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -998,7 +1353,11 @@ struct Prefs {
     sync_watchlist: Option<bool>,
 }
 
-async fn put_prefs(State(state): State<ApiState>, a: Authed, Json(b): Json<Prefs>) -> Result<Json<Value>, ApiError> {
+async fn put_prefs(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<Prefs>,
+) -> Result<Json<Value>, ApiError> {
     let r = sqlx::query("UPDATE trakt_links SET scrobble = COALESCE($2, scrobble), sync_watchlist = COALESCE($3, sync_watchlist) WHERE profile_id = $1")
         .bind(a.profile.0)
         .bind(b.scrobble)
@@ -1012,10 +1371,17 @@ async fn put_prefs(State(state): State<ApiState>, a: Authed, Json(b): Json<Prefs
 }
 
 /// Starts a sync in the background (202); poll `GET /trakt/status` for `syncing` and `lastSync`.
-async fn sync_now(State(state): State<ApiState>, a: Authed) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn sync_now(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let pool = state.catalog.pool().clone();
     configured(&pool).await?;
-    let linked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trakt_links WHERE profile_id = $1)").bind(a.profile.0).fetch_one(&pool).await?;
+    let linked: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trakt_links WHERE profile_id = $1)")
+            .bind(a.profile.0)
+            .fetch_one(&pool)
+            .await?;
     if !linked {
         return Err(ApiError::not_found("this profile is not linked to Trakt"));
     }
@@ -1027,11 +1393,18 @@ async fn sync_now(State(state): State<ApiState>, a: Authed) -> Result<(StatusCod
     Ok((StatusCode::ACCEPTED, Json(json!({ "started": true }))))
 }
 
-async fn admin_config(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn admin_config(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     Ok(Json(public(&settings(state.catalog.pool()).await?)))
 }
 
-async fn admin_put_config(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+async fn admin_put_config(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let s = merged(&settings(pool).await?, &b)?;
     sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()")
@@ -1044,18 +1417,36 @@ async fn admin_put_config(State(state): State<ApiState>, _a: AdminAuthed, Json(b
 
 /// Checks `{clientId?, baseUrl?}` (falling back to the saved ones): Trakt hands out a device
 /// code only to a valid client id. (The secret can't be checked without a user.)
-async fn admin_test(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+async fn admin_test(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
     let s = merged(&settings(state.catalog.pool()).await?, &b)?;
     if s.client_id.is_empty() || s.client_secret.is_empty() {
-        return Err(ApiError::bad_request("set the Trakt client ID and secret first"));
+        return Err(ApiError::bad_request(
+            "set the Trakt client ID and secret first",
+        ));
     }
     let tk = Tk::new(s);
-    Ok(Json(match tk.api(Method::POST, "/oauth/device/code", None, Some(&json!({ "client_id": tk.s.client_id }))).await {
-        Ok(v) if v["device_code"].is_string() => json!({ "ok": true }),
-        Ok(_) => json!({ "ok": false, "error": "Trakt answered without a device code" }),
-        Err(TErr::Auth) | Err(TErr::Fatal(_)) => json!({ "ok": false, "error": "Trakt refused the client ID" }),
-        Err(e) => json!({ "ok": false, "error": e.msg() }),
-    }))
+    Ok(Json(
+        match tk
+            .api(
+                Method::POST,
+                "/oauth/device/code",
+                None,
+                Some(&json!({ "client_id": tk.s.client_id })),
+            )
+            .await
+        {
+            Ok(v) if v["device_code"].is_string() => json!({ "ok": true }),
+            Ok(_) => json!({ "ok": false, "error": "Trakt answered without a device code" }),
+            Err(TErr::Auth) | Err(TErr::Fatal(_)) => {
+                json!({ "ok": false, "error": "Trakt refused the client ID" })
+            }
+            Err(e) => json!({ "ok": false, "error": e.msg() }),
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -1064,11 +1455,24 @@ mod tests {
 
     #[test]
     fn config_merge_validates_and_keeps_secret() {
-        let cur = Settings { enabled: true, client_id: "id".into(), client_secret: "sec".into(), base_url: String::new() };
+        let cur = Settings {
+            enabled: true,
+            client_id: "id".into(),
+            client_secret: "sec".into(),
+            base_url: String::new(),
+        };
         let s = merged(&cur, &json!({"clientId": " abc "})).unwrap();
-        assert_eq!((s.client_id.as_str(), s.client_secret.as_str()), ("abc", "sec"));
+        assert_eq!(
+            (s.client_id.as_str(), s.client_secret.as_str()),
+            ("abc", "sec")
+        );
         assert!(merged(&cur, &json!({"baseUrl": "ftp://x"})).is_err());
-        assert_eq!(merged(&cur, &json!({"clientSecret": ""})).unwrap().client_secret, "");
+        assert_eq!(
+            merged(&cur, &json!({"clientSecret": ""}))
+                .unwrap()
+                .client_secret,
+            ""
+        );
         assert_eq!(public(&cur)["hasSecret"], true);
         assert!(public(&cur).get("clientSecret").is_none());
         assert_eq!(cur.base(), "https://api.trakt.tv");
@@ -1076,18 +1480,26 @@ mod tests {
 
     #[test]
     fn parses_trakt_history() {
-        let m = parse_movies(&json!([{ "plays": 1, "last_watched_at": "2024-05-01T10:00:00.000Z", "movie": { "title": "X", "ids": { "tmdb": 603, "imdb": "tt0133093" } } }, { "movie": { "ids": {} } }]));
+        let m = parse_movies(
+            &json!([{ "plays": 1, "last_watched_at": "2024-05-01T10:00:00.000Z", "movie": { "title": "X", "ids": { "tmdb": 603, "imdb": "tt0133093" } } }, { "movie": { "ids": {} } }]),
+        );
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].0.tmdb, Some(603));
         assert!(m[0].1.is_some());
-        let s = parse_shows(&json!([{ "show": { "ids": { "tvdb": 81189 } }, "seasons": [{ "number": 1, "episodes": [{ "number": 1, "plays": 2, "last_watched_at": "2024-05-01T10:00:00.000Z" }, { "number": 2 }] }] }]));
+        let s = parse_shows(
+            &json!([{ "show": { "ids": { "tvdb": 81189 } }, "seasons": [{ "number": 1, "episodes": [{ "number": 1, "plays": 2, "last_watched_at": "2024-05-01T10:00:00.000Z" }, { "number": 2 }] }] }]),
+        );
         assert_eq!(s[0].episodes.len(), 2);
         assert_eq!(s[0].ids.tvdb, Some(81189));
     }
 
     #[test]
     fn classifies_statuses() {
-        let r = |status, retry_after| Reply { status, body: Value::Null, retry_after };
+        let r = |status, retry_after| Reply {
+            status,
+            body: Value::Null,
+            retry_after,
+        };
         assert!(matches!(classify(r(429, Some(7))), Err(TErr::Rate(7))));
         assert!(matches!(classify(r(401, None)), Err(TErr::Auth)));
         assert!(matches!(classify(r(503, None)), Err(TErr::Retry(_))));

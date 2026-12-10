@@ -37,7 +37,10 @@ pub struct Derived {
 }
 
 fn known(key: &str, name: &str) -> Derived {
-    Derived { key: key.into(), name: name.into() }
+    Derived {
+        key: key.into(),
+        name: name.into(),
+    }
 }
 
 /// `Channel 9 (Newcastle)` -> `Channel 9`.
@@ -75,17 +78,25 @@ pub fn slug(s: &str) -> String {
 
 /// `lower` starts with the word `w` (and the word ends there: "nine" but not "ninety").
 fn word(lower: &str, w: &str) -> bool {
-    lower.strip_prefix(w).is_some_and(|r| r.chars().next().is_none_or(|c| !c.is_alphanumeric()))
+    lower
+        .strip_prefix(w)
+        .is_some_and(|r| r.chars().next().is_none_or(|c| !c.is_alphanumeric()))
 }
 
 /// `lower` starts with the number `n` and the number ends there: "9", "9gem", "9go!", not "90".
 fn number(lower: &str, n: &str) -> bool {
-    lower.strip_prefix(n).is_some_and(|r| r.chars().next().is_none_or(|c| !c.is_ascii_digit()))
+    lower
+        .strip_prefix(n)
+        .is_some_and(|r| r.chars().next().is_none_or(|c| !c.is_ascii_digit()))
 }
 
 /// The "channel N" / "network N" forms, by number or word.
 fn channel_n(lower: &str, n: &str, w: &str) -> bool {
-    ["channel ", "network "].iter().any(|p| lower.strip_prefix(p).is_some_and(|r| number(r, n) || word(r, w)))
+    ["channel ", "network "].iter().any(|p| {
+        lower
+            .strip_prefix(p)
+            .is_some_and(|r| number(r, n) || word(r, w))
+    })
 }
 
 /// The network of a channel by rules.
@@ -95,7 +106,13 @@ pub fn derive(name: &str, group: Option<&str>, tuner_name: &str, tuner_kind: &st
 
 /// The network of a channel by rules, also reading its stream address: an IPTV playlist such as
 /// i.mjh.nz names its streams by network ("10-shockwave", "sbs-sbs-chill", "...-fast").
-pub fn derive_with_stream(name: &str, group: Option<&str>, tuner_name: &str, tuner_kind: &str, stream_url: &str) -> Derived {
+pub fn derive_with_stream(
+    name: &str,
+    group: Option<&str>,
+    tuner_name: &str,
+    tuner_kind: &str,
+    stream_url: &str,
+) -> Derived {
     let tn = tuner_name.to_lowercase();
     if tuner_kind == "virtual" || tn.contains("tunarr") || tn.contains("tachyon") {
         return known(YOUR_CHANNELS, "Your channels");
@@ -116,14 +133,23 @@ pub fn derive_with_stream(name: &str, group: Option<&str>, tuner_name: &str, tun
     if is_mjh(stream_url) && !group.is_some_and(|g| g.trim().eq_ignore_ascii_case("world")) {
         return known("more", "More channels");
     }
-    let other = group.map(str::trim).filter(|g| !g.is_empty()).unwrap_or(tuner_name.trim());
+    let other = group
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .unwrap_or(tuner_name.trim());
     let other = if other.is_empty() { "Other" } else { other };
-    Derived { key: slug(other), name: other.to_string() }
+    Derived {
+        key: slug(other),
+        name: other.to_string(),
+    }
 }
 
 fn is_mjh(url: &str) -> bool {
     let url = url.split('|').next().unwrap_or("").trim().to_lowercase();
-    url.split("://").nth(1).and_then(|r| r.split('/').next()).is_some_and(|h| h == "mjh.nz" || h.ends_with(".mjh.nz"))
+    url.split("://")
+        .nth(1)
+        .and_then(|r| r.split('/').next())
+        .is_some_and(|h| h == "mjh.nz" || h.ends_with(".mjh.nz"))
 }
 
 /// The Australian networks by a channel's (or a tuner's) name.
@@ -131,7 +157,9 @@ fn by_name(name: &str) -> Option<Derived> {
     let base = strip_parens(name);
     let lower = base.to_lowercase();
     // "ABC" and "SBS" lead a word that may carry on ("ABCNews", "SBS Viceland") but not "Abcdef".
-    let acronym = |a: &str| lower.starts_with(a) && !base.chars().nth(a.len()).is_some_and(char::is_lowercase);
+    let acronym = |a: &str| {
+        lower.starts_with(a) && !base.chars().nth(a.len()).is_some_and(char::is_lowercase)
+    };
     if number(&lower, "7") || word(&lower, "seven") || channel_n(&lower, "7", "seven") {
         return Some(known("seven", "Seven"));
     }
@@ -140,7 +168,9 @@ fn by_name(name: &str) -> Option<Derived> {
     }
     if number(&lower, "10")
         || lower == "ten"
-        || ["bold", "peach", "shake", "comedy", "drama"].iter().any(|s| lower.strip_prefix("ten ").is_some_and(|r| word(r, s)))
+        || ["bold", "peach", "shake", "comedy", "drama"]
+            .iter()
+            .any(|s| lower.strip_prefix("ten ").is_some_and(|r| word(r, s)))
         || channel_n(&lower, "10", "ten")
         || word(&lower, "nickelodeon")
         || lower.starts_with("nick jr")
@@ -264,16 +294,28 @@ impl Resolver {
     /// (network key, derived name) of a channel.
     fn place(&self, c: &Channel) -> (String, String) {
         if let Some(k) = self.overrides.get(&c.id) {
-            let n = self.meta.get(k).and_then(|m| m.name.clone()).unwrap_or_else(|| k.clone());
+            let n = self
+                .meta
+                .get(k)
+                .and_then(|m| m.name.clone())
+                .unwrap_or_else(|| k.clone());
             return (k.clone(), n);
         }
-        let (tn, tk) = self.tuners.get(&c.tuner_id).cloned().unwrap_or((c.tuner_name.clone(), String::new()));
+        let (tn, tk) = self
+            .tuners
+            .get(&c.tuner_id)
+            .cloned()
+            .unwrap_or((c.tuner_name.clone(), String::new()));
         let d = derive_with_stream(&c.name, c.group_title.as_deref(), &tn, &tk, &c.stream_url);
         (d.key, d.name)
     }
 
     fn name(&self, key: &str, derived: &str) -> String {
-        self.meta.get(key).and_then(|m| m.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| derived.to_string())
+        self.meta
+            .get(key)
+            .and_then(|m| m.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| derived.to_string())
     }
 
     /// Admin colour, else the fixed one, else the one from the logo (when it is for this logo).
@@ -281,16 +323,31 @@ impl Resolver {
         let m = self.meta.get(key);
         m.and_then(|m| m.colour.clone())
             .or_else(|| fixed_colour(key).map(str::to_owned))
-            .or_else(|| m.and_then(|m| (m.logo_source.as_deref() == logo && logo.is_some()).then(|| m.logo_colour.clone()).flatten()))
+            .or_else(|| {
+                m.and_then(|m| {
+                    (m.logo_source.as_deref() == logo && logo.is_some())
+                        .then(|| m.logo_colour.clone())
+                        .flatten()
+                })
+            })
     }
 }
 
 impl LiveTv {
     async fn resolver(&self) -> Result<Resolver, LiveTvError> {
         let pool = &self.core.store.pool;
-        let tuners: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, name, kind FROM tv_tuners").fetch_all(pool).await?;
-        let overrides: Vec<(i64, String)> = sqlx::query_as("SELECT channel_id, network_key FROM tv_channel_networks").fetch_all(pool).await?;
-        let meta: Vec<Meta> = sqlx::query_as("SELECT key, name, colour, logo_colour, logo_source FROM tv_networks").fetch_all(pool).await?;
+        let tuners: Vec<(i64, String, String)> =
+            sqlx::query_as("SELECT id, name, kind FROM tv_tuners")
+                .fetch_all(pool)
+                .await?;
+        let overrides: Vec<(i64, String)> =
+            sqlx::query_as("SELECT channel_id, network_key FROM tv_channel_networks")
+                .fetch_all(pool)
+                .await?;
+        let meta: Vec<Meta> =
+            sqlx::query_as("SELECT key, name, colour, logo_colour, logo_source FROM tv_networks")
+                .fetch_all(pool)
+                .await?;
         Ok(Resolver {
             tuners: tuners.into_iter().map(|(i, n, k)| (i, (n, k))).collect(),
             overrides: overrides.into_iter().collect(),
@@ -303,33 +360,74 @@ impl LiveTv {
         let r = self.resolver().await?;
         for c in chans {
             let (key, derived) = r.place(c);
-            let colour = r.colour(&key, c.logo.as_deref()).or_else(|| r.meta.get(&key).and_then(|m| m.logo_colour.clone()));
-            c.network = Some(ChannelNetwork { name: r.name(&key, &derived), id: key, colour });
+            let colour = r
+                .colour(&key, c.logo.as_deref())
+                .or_else(|| r.meta.get(&key).and_then(|m| m.logo_colour.clone()));
+            c.network = Some(ChannelNetwork {
+                name: r.name(&key, &derived),
+                id: key,
+                colour,
+            });
         }
         Ok(())
     }
 
     /// Every network with channels, in display order.
     pub async fn networks(&self, profile: i64) -> Result<Vec<NetworkSummary>, LiveTvError> {
-        Ok(self.network_groups(profile).await?.into_iter().map(|g| g.0).collect())
+        Ok(self
+            .network_groups(profile)
+            .await?
+            .into_iter()
+            .map(|g| g.0)
+            .collect())
     }
 
     /// A network and its channels with what is on now and next.
     pub async fn network(&self, profile: i64, id: &str) -> Result<NetworkDetail, LiveTvError> {
-        let (network, chans, nn) = self.network_groups(profile).await?.into_iter().find(|g| g.0.id == id).ok_or(LiveTvError::NotFound("network"))?;
-        let channels = chans.into_iter().map(|c| ChannelNowNext { now: nn.get(&c.id).and_then(|n| n.now.clone()), next: nn.get(&c.id).and_then(|n| n.next.clone()), channel: c }).collect();
+        let (network, chans, nn) = self
+            .network_groups(profile)
+            .await?
+            .into_iter()
+            .find(|g| g.0.id == id)
+            .ok_or(LiveTvError::NotFound("network"))?;
+        let channels = chans
+            .into_iter()
+            .map(|c| ChannelNowNext {
+                now: nn.get(&c.id).and_then(|n| n.now.clone()),
+                next: nn.get(&c.id).and_then(|n| n.next.clone()),
+                channel: c,
+            })
+            .collect();
         Ok(NetworkDetail { network, channels })
     }
 
-    async fn network_groups(&self, profile: i64) -> Result<Vec<(NetworkSummary, Vec<Channel>, HashMap<i64, NowNext>)>, LiveTvError> {
+    async fn network_groups(
+        &self,
+        profile: i64,
+    ) -> Result<Vec<(NetworkSummary, Vec<Channel>, HashMap<i64, NowNext>)>, LiveTvError> {
         let mut chans = self.core.store.channels(profile, true).await?;
         let r = self.resolver().await?;
-        let nn: HashMap<i64, NowNext> = self.core.store.now_next(Utc::now(), &[]).await?.into_iter().map(|n| (n.channel_id, n)).collect();
+        let nn: HashMap<i64, NowNext> = self
+            .core
+            .store
+            .now_next(Utc::now(), &[])
+            .await?
+            .into_iter()
+            .map(|n| (n.channel_id, n))
+            .collect();
         let mut groups: BTreeMap<String, (String, Vec<Channel>)> = BTreeMap::new();
         for mut c in chans.drain(..) {
             let (key, derived) = r.place(&c);
-            c.network = Some(ChannelNetwork { id: key.clone(), name: r.name(&key, &derived), colour: r.colour(&key, c.logo.as_deref()) });
-            groups.entry(key).or_insert_with(|| (derived, Vec::new())).1.push(c);
+            c.network = Some(ChannelNetwork {
+                id: key.clone(),
+                name: r.name(&key, &derived),
+                colour: r.colour(&key, c.logo.as_deref()),
+            });
+            groups
+                .entry(key)
+                .or_insert_with(|| (derived, Vec::new()))
+                .1
+                .push(c);
         }
         let mut out: Vec<_> = groups
             .into_iter()
@@ -338,13 +436,44 @@ impl LiveTv {
                 let want = norm_name(&name);
                 // a broadcaster can wear its main channel's logo; a shelf of assorted channels (FAST,
                 // "Your channels", a playlist group) would only wear one of them, so it has none
-                let lead = chans.iter().find(|c| c.logo.is_some() && norm_name(&c.name) == want).or_else(|| chans.iter().find(|c| c.logo.is_some()).filter(|_| ORDER.contains(&key.as_str())));
+                let lead = chans
+                    .iter()
+                    .find(|c| c.logo.is_some() && norm_name(&c.name) == want)
+                    .or_else(|| {
+                        chans
+                            .iter()
+                            .find(|c| c.logo.is_some())
+                            .filter(|_| ORDER.contains(&key.as_str()))
+                    });
                 let logo = lead.and_then(|c| c.logo.clone());
                 let colour = r.colour(&key, logo.as_deref());
-                let colour_pending = (colour.is_none() && key != YOUR_CHANNELS).then(|| logo.clone().filter(|l| l.starts_with("http://") || l.starts_with("https://"))).flatten();
-                let live: Vec<_> = chans.iter().filter_map(|c| nn.get(&c.id).and_then(|n| n.now.as_ref())).collect();
-                let thumbs = live.iter().filter_map(|p| p.icon.clone()).filter(|i| !i.is_empty()).take(3).collect();
-                let summary = NetworkSummary { id: key, name, colour, logo, logo_channel_id: lead.map(|c| c.id), channel_count: chans.len(), on_now_count: live.len(), thumbs, colour_pending };
+                let colour_pending = (colour.is_none() && key != YOUR_CHANNELS)
+                    .then(|| {
+                        logo.clone()
+                            .filter(|l| l.starts_with("http://") || l.starts_with("https://"))
+                    })
+                    .flatten();
+                let live: Vec<_> = chans
+                    .iter()
+                    .filter_map(|c| nn.get(&c.id).and_then(|n| n.now.as_ref()))
+                    .collect();
+                let thumbs = live
+                    .iter()
+                    .filter_map(|p| p.icon.clone())
+                    .filter(|i| !i.is_empty())
+                    .take(3)
+                    .collect();
+                let summary = NetworkSummary {
+                    id: key,
+                    name,
+                    colour,
+                    logo,
+                    logo_channel_id: lead.map(|c| c.id),
+                    channel_count: chans.len(),
+                    on_now_count: live.len(),
+                    thumbs,
+                    colour_pending,
+                };
                 (summary, chans, nn.clone())
             })
             .collect();
@@ -353,7 +482,12 @@ impl LiveTv {
     }
 
     /// Keeps the colour worked out from a network's logo.
-    pub async fn set_network_logo_colour(&self, key: &str, source: &str, colour: &str) -> Result<(), LiveTvError> {
+    pub async fn set_network_logo_colour(
+        &self,
+        key: &str,
+        source: &str,
+        colour: &str,
+    ) -> Result<(), LiveTvError> {
         sqlx::query(
             "INSERT INTO tv_networks (key, logo_colour, logo_source) VALUES ($1,$2,$3) \
              ON CONFLICT (key) DO UPDATE SET logo_colour = EXCLUDED.logo_colour, logo_source = EXCLUDED.logo_source",
@@ -367,39 +501,70 @@ impl LiveTv {
     }
 
     /// Admin: puts a channel in the network called `network` (created if new), or back to the derived one with `None`.
-    pub async fn set_channel_network(&self, channel: i64, network: Option<&str>) -> Result<(), LiveTvError> {
+    pub async fn set_channel_network(
+        &self,
+        channel: i64,
+        network: Option<&str>,
+    ) -> Result<(), LiveTvError> {
         let pool = &self.core.store.pool;
         let Some(name) = network.map(str::trim).filter(|n| !n.is_empty()) else {
-            sqlx::query("DELETE FROM tv_channel_networks WHERE channel_id = $1").bind(channel).execute(pool).await?;
+            sqlx::query("DELETE FROM tv_channel_networks WHERE channel_id = $1")
+                .bind(channel)
+                .execute(pool)
+                .await?;
             return Ok(());
         };
         if name.chars().count() > 60 {
-            return Err(LiveTvError::Invalid("a network name is at most 60 characters".into()));
+            return Err(LiveTvError::Invalid(
+                "a network name is at most 60 characters".into(),
+            ));
         }
         let key = slug(name);
         // A name that matches an existing network's id joins it as it is; otherwise the name is kept.
-        sqlx::query("INSERT INTO tv_networks (key, name) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING").bind(&key).bind(name).execute(pool).await?;
+        sqlx::query(
+            "INSERT INTO tv_networks (key, name) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING",
+        )
+        .bind(&key)
+        .bind(name)
+        .execute(pool)
+        .await?;
         let done = sqlx::query("INSERT INTO tv_channel_networks (channel_id, network_key) VALUES ($1,$2) ON CONFLICT (channel_id) DO UPDATE SET network_key = EXCLUDED.network_key, updated_at = now()")
             .bind(channel)
             .bind(&key)
             .execute(pool)
             .await;
         match done {
-            Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => Err(LiveTvError::NotFound("channel")),
+            Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
+                Err(LiveTvError::NotFound("channel"))
+            }
             r => r.map(|_| ()).map_err(Into::into),
         }
     }
 
     /// Admin: renames and recolours a network. `None` leaves a field alone; `Some(None)` clears it.
-    pub async fn update_network(&self, id: &str, name: Option<Option<String>>, colour: Option<Option<String>>) -> Result<(), LiveTvError> {
+    pub async fn update_network(
+        &self,
+        id: &str,
+        name: Option<Option<String>>,
+        colour: Option<Option<String>>,
+    ) -> Result<(), LiveTvError> {
         let name = name.map(|n| n.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()));
-        if name.as_ref().and_then(|n| n.as_ref()).is_some_and(|n| n.chars().count() > 60) {
-            return Err(LiveTvError::Invalid("a network name is at most 60 characters".into()));
+        if name
+            .as_ref()
+            .and_then(|n| n.as_ref())
+            .is_some_and(|n| n.chars().count() > 60)
+        {
+            return Err(LiveTvError::Invalid(
+                "a network name is at most 60 characters".into(),
+            ));
         }
         let colour = match colour {
             Some(Some(c)) => {
                 let c = c.trim().to_lowercase();
-                if c.len() != 7 || !c.starts_with('#') || !c[1..].chars().all(|d| d.is_ascii_hexdigit()) {
+                if c.len() != 7
+                    || !c.starts_with('#')
+                    || !c[1..].chars().all(|d| d.is_ascii_hexdigit())
+                {
                     return Err(LiveTvError::Invalid("colour must look like #d80018".into()));
                 }
                 Some(Some(c))
@@ -410,12 +575,23 @@ impl LiveTv {
             return Err(LiveTvError::NotFound("network"));
         }
         let pool = &self.core.store.pool;
-        sqlx::query("INSERT INTO tv_networks (key) VALUES ($1) ON CONFLICT (key) DO NOTHING").bind(id).execute(pool).await?;
+        sqlx::query("INSERT INTO tv_networks (key) VALUES ($1) ON CONFLICT (key) DO NOTHING")
+            .bind(id)
+            .execute(pool)
+            .await?;
         if let Some(n) = name {
-            sqlx::query("UPDATE tv_networks SET name = $2, updated_at = now() WHERE key = $1").bind(id).bind(n).execute(pool).await?;
+            sqlx::query("UPDATE tv_networks SET name = $2, updated_at = now() WHERE key = $1")
+                .bind(id)
+                .bind(n)
+                .execute(pool)
+                .await?;
         }
         if let Some(c) = colour {
-            sqlx::query("UPDATE tv_networks SET colour = $2, updated_at = now() WHERE key = $1").bind(id).bind(c).execute(pool).await?;
+            sqlx::query("UPDATE tv_networks SET colour = $2, updated_at = now() WHERE key = $1")
+                .bind(id)
+                .bind(c)
+                .execute(pool)
+                .await?;
         }
         Ok(())
     }
@@ -425,7 +601,12 @@ impl LiveTv {
         let mut chans = self.core.store.channels(0, false).await?;
         let r = self.resolver().await?;
         chans.iter_mut().for_each(|c| c.network = None);
-        Ok(chans.iter().map(|c| r.place(c).0).collect::<std::collections::BTreeSet<_>>().into_iter().collect())
+        Ok(chans
+            .iter()
+            .map(|c| r.place(c).0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect())
     }
 }
 
@@ -439,19 +620,65 @@ mod tests {
 
     #[test]
     fn australian_networks_by_name() {
-        for n in ["7", "7two", "7mate", "7flix", "7Bravo", "7AFL", "7plus FAST Cricket", "Seven", "Channel 7", "7 (Regional)"] {
+        for n in [
+            "7",
+            "7two",
+            "7mate",
+            "7flix",
+            "7Bravo",
+            "7AFL",
+            "7plus FAST Cricket",
+            "Seven",
+            "Channel 7",
+            "7 (Regional)",
+        ] {
             assert_eq!(d(n), "seven", "{n}");
         }
-        for n in ["Channel 9", "9Gem", "9Go!", "9Life", "9Rush", "9Crime", "9Now", "Nine", "Channel 9 (Newcastle)", "9HD"] {
+        for n in [
+            "Channel 9",
+            "9Gem",
+            "9Go!",
+            "9Life",
+            "9Rush",
+            "9Crime",
+            "9Now",
+            "Nine",
+            "Channel 9 (Newcastle)",
+            "9HD",
+        ] {
             assert_eq!(d(n), "nine", "{n}");
         }
-        for n in ["10", "10 Comedy", "10 Drama", "Nickelodeon", "10 Peach", "10 Bold", "Channel 10", "Ten", "10 HD (Brisbane)"] {
+        for n in [
+            "10",
+            "10 Comedy",
+            "10 Drama",
+            "Nickelodeon",
+            "10 Peach",
+            "10 Bold",
+            "Channel 10",
+            "Ten",
+            "10 HD (Brisbane)",
+        ] {
             assert_eq!(d(n), "ten", "{n}");
         }
-        for n in ["ABC", "ABC Kids", "ABC ME", "ABC News", "ABCNews", "ABC TV Plus (Perth)"] {
+        for n in [
+            "ABC",
+            "ABC Kids",
+            "ABC ME",
+            "ABC News",
+            "ABCNews",
+            "ABC TV Plus (Perth)",
+        ] {
             assert_eq!(d(n), "abc", "{n}");
         }
-        for n in ["SBS", "SBS Viceland", "SBS World Movies", "SBS Food", "NITV", "SBSHD"] {
+        for n in [
+            "SBS",
+            "SBS Viceland",
+            "SBS World Movies",
+            "SBS Food",
+            "NITV",
+            "SBSHD",
+        ] {
             assert_eq!(d(n), "sbs", "{n}");
         }
     }
@@ -462,34 +689,102 @@ mod tests {
         assert_eq!(derive("100 Hits", None, "Foxtel", "m3u").key, "foxtel");
         assert_eq!(derive("Ninety", None, "Foxtel", "m3u").key, "foxtel");
         assert_eq!(derive("Abcdef", None, "Foxtel", "m3u").key, "foxtel");
-        assert_eq!(derive("Tennis Channel", None, "Foxtel", "m3u").key, "foxtel");
+        assert_eq!(
+            derive("Tennis Channel", None, "Foxtel", "m3u").key,
+            "foxtel"
+        );
     }
 
     #[test]
     fn network_apps_and_iptv_streams() {
         // FAST channels on a network's own tuner join that network
-        assert_eq!(derive("Surveillance Central", None, "7plus", "hdhomerun").key, "seven");
-        assert_eq!(derive("Jamie Oliver", None, "10 Play", "hdhomerun").key, "ten");
-        assert_eq!(derive("Married at First Sight", None, "9Now", "hdhomerun").key, "nine");
+        assert_eq!(
+            derive("Surveillance Central", None, "7plus", "hdhomerun").key,
+            "seven"
+        );
+        assert_eq!(
+            derive("Jamie Oliver", None, "10 Play", "hdhomerun").key,
+            "ten"
+        );
+        assert_eq!(
+            derive("Married at First Sight", None, "9Now", "hdhomerun").key,
+            "nine"
+        );
         // i.mjh.nz names its streams by network
-        let m = |name: &str, url: &str| derive_with_stream(name, Some("Au"), "Free-to-air (i.mjh.nz Sydney)", "m3u", url).key;
-        assert_eq!(m("Shockwave", "https://i.mjh.nz/.r/10-shockwave.m3u8|User-Agent=x"), "ten");
+        let m = |name: &str, url: &str| {
+            derive_with_stream(
+                name,
+                Some("Au"),
+                "Free-to-air (i.mjh.nz Sydney)",
+                "m3u",
+                url,
+            )
+            .key
+        };
+        assert_eq!(
+            m(
+                "Shockwave",
+                "https://i.mjh.nz/.r/10-shockwave.m3u8|User-Agent=x"
+            ),
+            "ten"
+        );
         assert_eq!(m("Insight", "https://i.mjh.nz/.r/sbs-sb02.m3u8"), "sbs");
         assert_eq!(m("ABC TV", "https://c.mjh.nz/abc-nsw.m3u8"), "abc");
-        assert_eq!(m("Mystery", "https://i.mjh.nz/.r/9mysteryparanormal-fast.m3u8"), "nine");
-        assert_eq!(m("Water Rats", "https://i.mjh.nz/.r/waterrats-fast.m3u8"), "fast");
-        assert_eq!(m("Sky Racing #2", "https://i.mjh.nz/.r/sky-racing-2.m3u8"), "more");
-        assert_eq!(derive_with_stream("DW English", Some("World"), "x", "m3u", "https://i.mjh.nz/.r/dw.m3u8").key, "world");
+        assert_eq!(
+            m(
+                "Mystery",
+                "https://i.mjh.nz/.r/9mysteryparanormal-fast.m3u8"
+            ),
+            "nine"
+        );
+        assert_eq!(
+            m("Water Rats", "https://i.mjh.nz/.r/waterrats-fast.m3u8"),
+            "fast"
+        );
+        assert_eq!(
+            m("Sky Racing #2", "https://i.mjh.nz/.r/sky-racing-2.m3u8"),
+            "more"
+        );
+        assert_eq!(
+            derive_with_stream(
+                "DW English",
+                Some("World"),
+                "x",
+                "m3u",
+                "https://i.mjh.nz/.r/dw.m3u8"
+            )
+            .key,
+            "world"
+        );
         // other hosts are not read
-        assert_eq!(derive_with_stream("Shockwave", Some("Pay TV"), "x", "m3u", "https://example.com/10-shockwave.m3u8").key, "pay-tv");
+        assert_eq!(
+            derive_with_stream(
+                "Shockwave",
+                Some("Pay TV"),
+                "x",
+                "m3u",
+                "https://example.com/10-shockwave.m3u8"
+            )
+            .key,
+            "pay-tv"
+        );
         // a tuner named for no network changes nothing
-        assert_eq!(derive("Some Channel", None, "HDHomeRun", "hdhomerun").key, "hdhomerun");
+        assert_eq!(
+            derive("Some Channel", None, "HDHomeRun", "hdhomerun").key,
+            "hdhomerun"
+        );
     }
 
     #[test]
     fn own_channels_and_fallbacks() {
-        assert_eq!(derive("Tunarr Sitcoms", None, "Tunarr", "m3u").key, YOUR_CHANNELS);
-        assert_eq!(derive("Seven", None, "Tachyon channels", "virtual").key, YOUR_CHANNELS);
+        assert_eq!(
+            derive("Tunarr Sitcoms", None, "Tunarr", "m3u").key,
+            YOUR_CHANNELS
+        );
+        assert_eq!(
+            derive("Seven", None, "Tachyon channels", "virtual").key,
+            YOUR_CHANNELS
+        );
         let g = derive("Some Channel", Some(" Movies "), "Pay TV", "m3u");
         assert_eq!((g.key.as_str(), g.name.as_str()), ("movies", "Movies"));
         assert_eq!(derive("Some Channel", None, "Pay TV", "m3u").name, "Pay TV");
@@ -500,20 +795,51 @@ mod tests {
     fn slugs_and_order() {
         assert_eq!(slug("  Pay  TV! "), "pay-tv");
         assert_eq!(slug("!!!"), "other");
-        let mut v = [("your-channels", "Your channels"), ("foxtel", "Foxtel"), ("sbs", "SBS"), ("seven", "Seven"), ("abc", "ABC")];
+        let mut v = [
+            ("your-channels", "Your channels"),
+            ("foxtel", "Foxtel"),
+            ("sbs", "SBS"),
+            ("seven", "Seven"),
+            ("abc", "ABC"),
+        ];
         v.sort_by_key(|(k, n)| rank(k, n));
-        assert_eq!(v.iter().map(|x| x.0).collect::<Vec<_>>(), ["seven", "abc", "sbs", "foxtel", "your-channels"]);
+        assert_eq!(
+            v.iter().map(|x| x.0).collect::<Vec<_>>(),
+            ["seven", "abc", "sbs", "foxtel", "your-channels"]
+        );
     }
 
     #[test]
     fn colour_precedence() {
         let mut meta = HashMap::new();
-        meta.insert("foxtel".into(), Meta { key: "foxtel".into(), logo_colour: Some("#112233".into()), logo_source: Some("http://x/l.png".into()), ..Default::default() });
-        meta.insert("seven".into(), Meta { key: "seven".into(), colour: Some("#000001".into()), ..Default::default() });
-        let r = Resolver { tuners: HashMap::new(), overrides: HashMap::new(), meta };
+        meta.insert(
+            "foxtel".into(),
+            Meta {
+                key: "foxtel".into(),
+                logo_colour: Some("#112233".into()),
+                logo_source: Some("http://x/l.png".into()),
+                ..Default::default()
+            },
+        );
+        meta.insert(
+            "seven".into(),
+            Meta {
+                key: "seven".into(),
+                colour: Some("#000001".into()),
+                ..Default::default()
+            },
+        );
+        let r = Resolver {
+            tuners: HashMap::new(),
+            overrides: HashMap::new(),
+            meta,
+        };
         assert_eq!(r.colour("seven", None).as_deref(), Some("#000001"));
         assert_eq!(r.colour("nine", None).as_deref(), Some("#3090d8"));
-        assert_eq!(r.colour("foxtel", Some("http://x/l.png")).as_deref(), Some("#112233"));
+        assert_eq!(
+            r.colour("foxtel", Some("http://x/l.png")).as_deref(),
+            Some("#112233")
+        );
         assert_eq!(r.colour("foxtel", Some("http://x/other.png")), None);
         assert_eq!(r.colour(YOUR_CHANNELS, None), None);
     }

@@ -279,7 +279,9 @@ impl VersionDto {
             bitrate_kbps: v.kbps,
             preferred,
             hidden: v.hidden(),
-            reason: v.hidden().then(|| tachyon_catalog::REASON_COPIED_LOCALLY.to_owned()),
+            reason: v
+                .hidden()
+                .then(|| tachyon_catalog::REASON_COPIED_LOCALLY.to_owned()),
             copied_locally: false,
             friend_server: v.on_friend.then(|| v.friend_server.clone()).flatten(),
         }
@@ -301,14 +303,21 @@ impl VersionDto {
             d.copied_locally = local(v.file_id);
             vis.push(d);
         }
-        let hid = all.iter().filter(|v| more(v)).map(|v| Self::from_version(v, false)).collect();
+        let hid = all
+            .iter()
+            .filter(|v| more(v))
+            .map(|v| Self::from_version(v, false))
+            .collect();
         (vis, hid)
     }
 
     /// DTOs of a title's versions (best first), flagging the default pick.
     pub fn list(versions: &[tachyon_catalog::Version]) -> Vec<Self> {
         let first = tachyon_catalog::pick(versions, |_| true).map(|v| v.file_id);
-        versions.iter().map(|v| Self::from_version(v, Some(v.file_id) == first)).collect()
+        versions
+            .iter()
+            .map(|v| Self::from_version(v, Some(v.file_id) == first))
+            .collect()
     }
 }
 
@@ -411,18 +420,44 @@ pub fn markers_from_chapters(chapters: &[ChapterDto]) -> Option<Markers> {
     let norm = |c: &ChapterDto| c.title.as_deref().unwrap_or("").trim().to_ascii_lowercase();
     let is_intro = |t: &str| {
         let t = t.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
-        matches!(t, "intro" | "opening" | "op" | "opening credits" | "opening song" | "title sequence" | "theme song" | "main titles")
+        matches!(
+            t,
+            "intro"
+                | "opening"
+                | "op"
+                | "opening credits"
+                | "opening song"
+                | "title sequence"
+                | "theme song"
+                | "main titles"
+        )
     };
     let is_credits = |t: &str| {
         let t = t.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
-        matches!(t, "credits" | "ending" | "ed" | "end credits" | "ending credits" | "closing credits" | "ending song" | "outro")
+        matches!(
+            t,
+            "credits"
+                | "ending"
+                | "ed"
+                | "end credits"
+                | "ending credits"
+                | "closing credits"
+                | "ending song"
+                | "outro"
+        )
     };
-    let intro = chapters.iter().find(|c| is_intro(&norm(c)) && c.end_ms - c.start_ms <= 240_000);
+    let intro = chapters
+        .iter()
+        .find(|c| is_intro(&norm(c)) && c.end_ms - c.start_ms <= 240_000);
     let credits = chapters.iter().rev().find(|c| is_credits(&norm(c)));
     if intro.is_none() && credits.is_none() {
         return None;
     }
-    Some(Markers { intro_start_ms: intro.map(|c| c.start_ms), intro_end_ms: intro.map(|c| c.end_ms), credits_start_ms: credits.map(|c| c.start_ms) })
+    Some(Markers {
+        intro_start_ms: intro.map(|c| c.start_ms),
+        intro_end_ms: intro.map(|c| c.end_ms),
+        credits_start_ms: credits.map(|c| c.start_ms),
+    })
 }
 
 /// Scrub previews: `thumbCount` thumbnails of `tileWidth` x `tileHeight`, one every
@@ -539,16 +574,44 @@ mod chapter_tests {
     use super::*;
 
     fn ch(s: i64, e: i64, t: &str) -> ChapterDto {
-        ChapterDto { start_ms: s, end_ms: e, title: Some(t.into()) }
+        ChapterDto {
+            start_ms: s,
+            end_ms: e,
+            title: Some(t.into()),
+        }
     }
 
     #[test]
     fn markers_come_from_chapter_names() {
-        let c = vec![ch(0, 60_000, "Prologue"), ch(60_000, 150_000, "Opening"), ch(150_000, 1_200_000, "Part A"), ch(1_200_000, 1_290_000, "Ending"), ch(1_290_000, 1_300_000, "Preview")];
-        assert_eq!(markers_from_chapters(&c), Some(Markers { intro_start_ms: Some(60_000), intro_end_ms: Some(150_000), credits_start_ms: Some(1_200_000) }));
-        assert_eq!(markers_from_chapters(&[ch(0, 600_000, "Chapter 1"), ch(600_000, 1_200_000, "Chapter 2")]), None);
+        let c = vec![
+            ch(0, 60_000, "Prologue"),
+            ch(60_000, 150_000, "Opening"),
+            ch(150_000, 1_200_000, "Part A"),
+            ch(1_200_000, 1_290_000, "Ending"),
+            ch(1_290_000, 1_300_000, "Preview"),
+        ];
+        assert_eq!(
+            markers_from_chapters(&c),
+            Some(Markers {
+                intro_start_ms: Some(60_000),
+                intro_end_ms: Some(150_000),
+                credits_start_ms: Some(1_200_000)
+            })
+        );
+        assert_eq!(
+            markers_from_chapters(&[
+                ch(0, 600_000, "Chapter 1"),
+                ch(600_000, 1_200_000, "Chapter 2")
+            ]),
+            None
+        );
         // an "intro" that runs for ten minutes is a story chapter, not a title sequence
         assert_eq!(markers_from_chapters(&[ch(0, 600_000, "Intro")]), None);
-        assert_eq!(markers_from_chapters(&[ch(0, 90_000, "OP"), ch(90_000, 100_000, "Credits 2")]).unwrap().credits_start_ms, Some(90_000));
+        assert_eq!(
+            markers_from_chapters(&[ch(0, 90_000, "OP"), ch(90_000, 100_000, "Credits 2")])
+                .unwrap()
+                .credits_start_ms,
+            Some(90_000)
+        );
     }
 }

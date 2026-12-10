@@ -29,7 +29,9 @@ pub struct MediaState {
 
 impl Default for MediaState {
     fn default() -> Self {
-        Self { transcodes: Arc::new(tokio::sync::Semaphore::new(4)) }
+        Self {
+            transcodes: Arc::new(tokio::sync::Semaphore::new(4)),
+        }
     }
 }
 
@@ -46,9 +48,15 @@ pub fn routes() -> Router<ApiState> {
         .route("/music/search", get(music_search))
         .route("/music/queue", post(music_queue))
         .route("/music/playlists", get(mpl_list).post(mpl_create))
-        .route("/music/playlists/:id", get(mpl_get).patch(mpl_update).delete(mpl_delete))
+        .route(
+            "/music/playlists/:id",
+            get(mpl_get).patch(mpl_update).delete(mpl_delete),
+        )
         .route("/music/playlists/:id/tracks", post(mpl_add))
-        .route("/music/playlists/:id/tracks/:item", axum::routing::delete(mpl_remove))
+        .route(
+            "/music/playlists/:id/tracks/:item",
+            axum::routing::delete(mpl_remove),
+        )
         .route("/music/playlists/:id/order", put(mpl_order))
         .route("/photos", get(photos))
         .route("/photos/months", get(photo_months))
@@ -64,7 +72,10 @@ pub fn routes() -> Router<ApiState> {
         .route("/books/:id/file", get(book_file))
         .route("/books/:id/parts/:n", get(book_part))
         .route("/books/:id/pages/:n", get(book_page))
-        .route("/books/:id/progress", put(put_progress).delete(delete_progress))
+        .route(
+            "/books/:id/progress",
+            put(put_progress).delete(delete_progress),
+        )
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -77,7 +88,11 @@ struct Ctx {
 
 async fn ctx(state: &ApiState, a: &Authed) -> Result<Ctx, ApiError> {
     let q = state.qa(a).await?;
-    Ok(Ctx { pool: state.catalog.pool().clone(), allowed: q.allowed, profile: a.profile })
+    Ok(Ctx {
+        pool: state.catalog.pool().clone(),
+        allowed: q.allowed,
+        profile: a.profile,
+    })
 }
 
 impl Ctx {
@@ -88,7 +103,9 @@ impl Ctx {
     /// Pushes ` AND <col> = ANY(allowed)` and the optional library filter.
     fn scope(&self, qb: &mut QueryBuilder<'_, Postgres>, col: &str, library: Option<i64>) {
         if let Some(a) = &self.allowed {
-            qb.push(format!(" AND {col} = ANY(")).push_bind(a.clone()).push(")");
+            qb.push(format!(" AND {col} = ANY("))
+                .push_bind(a.clone())
+                .push(")");
         }
         if let Some(l) = library {
             qb.push(format!(" AND {col} = ")).push_bind(l);
@@ -101,7 +118,12 @@ fn pid(s: &str, what: &str) -> Result<i64, ApiError> {
 }
 
 fn like(q: &str) -> String {
-    format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+    format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
 }
 
 #[derive(Deserialize, Default)]
@@ -126,7 +148,11 @@ struct ListQuery {
 
 impl ListQuery {
     fn library(&self) -> Result<Option<i64>, ApiError> {
-        self.library.as_deref().filter(|s| !s.is_empty()).map(|s| s.parse().map_err(|_| ApiError::bad_request("bad library"))).transpose()
+        self.library
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse().map_err(|_| ApiError::bad_request("bad library")))
+            .transpose()
     }
     fn paging(&self) -> Result<(i64, i64), ApiError> {
         let limit = self.limit.unwrap_or(60).clamp(1, 200);
@@ -141,12 +167,21 @@ impl ListQuery {
 fn page<T>(mut items: Vec<T>, limit: i64, offset: i64) -> Page<T> {
     let more = items.len() as i64 > limit;
     items.truncate(limit as usize);
-    Page { items, next_cursor: more.then(|| (offset + limit).to_string()) }
+    Page {
+        items,
+        next_cursor: more.then(|| (offset + limit).to_string()),
+    }
 }
 
 fn art_for(key: Option<&str>, name: &str) -> Art {
     let (bg, ink) = art::colours(name);
-    Art { poster: key.map(|k| format!("/api/v1/art/{k}")), backdrop: None, thumb: None, bg: bg.into(), ink: ink.into() }
+    Art {
+        poster: key.map(|k| format!("/api/v1/art/{k}")),
+        backdrop: None,
+        thumb: None,
+        bg: bg.into(),
+        ink: ink.into(),
+    }
 }
 
 fn thousands(n: i64) -> String {
@@ -229,7 +264,13 @@ fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>,
         (size.saturating_sub(n), size.saturating_sub(1))
     } else {
         let start: u64 = a.parse().map_err(|_| ())?;
-        let end = if b.is_empty() { size.saturating_sub(1) } else { b.parse::<u64>().map_err(|_| ())?.min(size.saturating_sub(1)) };
+        let end = if b.is_empty() {
+            size.saturating_sub(1)
+        } else {
+            b.parse::<u64>()
+                .map_err(|_| ())?
+                .min(size.saturating_sub(1))
+        };
         (start, end)
     };
     if start > end || start >= size {
@@ -239,11 +280,25 @@ fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>,
 }
 
 /// Serves a file of a source with Range support, straight from the source client.
-async fn serve_source(state: &ApiState, source: &str, path: &str, size: i64, headers: &HeaderMap, content_type: &str) -> Result<Response, ApiError> {
-    let src = state.hooks.source(source).ok_or_else(|| ApiError::bad_gateway("source is not available"))?;
+async fn serve_source(
+    state: &ApiState,
+    source: &str,
+    path: &str,
+    size: i64,
+    headers: &HeaderMap,
+    content_type: &str,
+) -> Result<Response, ApiError> {
+    let src = state
+        .hooks
+        .source(source)
+        .ok_or_else(|| ApiError::bad_gateway("source is not available"))?;
     let size = size.max(0) as u64;
     let range = parse_range(headers.get(header::RANGE), size).map_err(|_| {
-        (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{size}"))]).into_response()
+        (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+        )
+            .into_response()
     });
     let range = match range {
         Ok(r) => r,
@@ -258,29 +313,56 @@ async fn serve_source(state: &ApiState, source: &str, path: &str, size: i64, hea
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CACHE_CONTROL, "private, max-age=3600")
-        .header(header::CONTENT_LENGTH, if size == 0 { 0 } else { end - start + 1 });
+        .header(
+            header::CONTENT_LENGTH,
+            if size == 0 { 0 } else { end - start + 1 },
+        );
     if status == StatusCode::PARTIAL_CONTENT {
         res = res.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
     if size == 0 {
-        return res.body(Body::empty()).map_err(|e| ApiError::internal(&e.to_string()));
+        return res
+            .body(Body::empty())
+            .map_err(|e| ApiError::internal(&e.to_string()));
     }
-    let stream = src.stream(path, start, Some(end)).await.map_err(|e| ApiError::bad_gateway(&e.to_string()))?;
+    let stream = src
+        .stream(path, start, Some(end))
+        .await
+        .map_err(|e| ApiError::bad_gateway(&e.to_string()))?;
     let body = Body::from_stream(stream.map(|r| r.map_err(std::io::Error::other)));
-    res.body(body).map_err(|e| ApiError::internal(&e.to_string()))
+    res.body(body)
+        .map_err(|e| ApiError::internal(&e.to_string()))
 }
 
 fn immutable(headers: &HeaderMap, v: tachyon_metadata::Variant) -> Result<Response, ApiError> {
-    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
+    let cache = (
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
+    );
     let etag = HeaderValue::from_str(&v.etag).map_err(|e| ApiError::internal(&e.to_string()))?;
     let hit = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|h| h.to_str().ok())
-        .is_some_and(|inm| inm.split(',').any(|t| t.trim().trim_start_matches("W/") == v.etag || t.trim() == "*"));
+        .is_some_and(|inm| {
+            inm.split(',')
+                .any(|t| t.trim().trim_start_matches("W/") == v.etag || t.trim() == "*")
+        });
     if hit {
         return Ok((StatusCode::NOT_MODIFIED, [cache, (header::ETAG, etag)]).into_response());
     }
-    Ok((StatusCode::OK, [cache, (header::ETAG, etag), (header::CONTENT_TYPE, HeaderValue::from_static(v.content_type))], v.bytes).into_response())
+    Ok((
+        StatusCode::OK,
+        [
+            cache,
+            (header::ETAG, etag),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(v.content_type),
+            ),
+        ],
+        v.bytes,
+    )
+        .into_response())
 }
 
 // ---- music ----------------------------------------------------------------------------------
@@ -311,7 +393,10 @@ impl AlbumRow {
         }
         AlbumCard {
             id: self.id.to_string(),
-            art: art_for(self.art_key.as_deref(), &format!("{} {}", self.artist, self.title)),
+            art: art_for(
+                self.art_key.as_deref(),
+                &format!("{} {}", self.artist, self.title),
+            ),
             title: self.title,
             artist: self.artist,
             artist_id: self.artist_id.to_string(),
@@ -341,8 +426,13 @@ impl Ctx {
         .bind(ids)
         .fetch_all(&self.pool)
         .await?;
-        let mut by: std::collections::HashMap<i64, AlbumRow> = rows.into_iter().map(|r| (r.id, r)).collect();
-        Ok(ids.iter().filter_map(|i| by.remove(i)).map(AlbumRow::card).collect())
+        let mut by: std::collections::HashMap<i64, AlbumRow> =
+            rows.into_iter().map(|r| (r.id, r)).collect();
+        Ok(ids
+            .iter()
+            .filter_map(|i| by.remove(i))
+            .map(AlbumRow::card)
+            .collect())
     }
 
     async fn artist_cards(&self, ids: &[i64]) -> Result<Vec<ArtistCard>, ApiError> {
@@ -369,14 +459,19 @@ impl Ctx {
         .bind(ids)
         .fetch_all(&self.pool)
         .await?;
-        let mut by: std::collections::HashMap<i64, ArtistRow> = rows.into_iter().map(|r| (r.id, r)).collect();
+        let mut by: std::collections::HashMap<i64, ArtistRow> =
+            rows.into_iter().map(|r| (r.id, r)).collect();
         Ok(ids
             .iter()
             .filter_map(|i| by.remove(i))
             .map(|r| ArtistCard {
                 id: r.id.to_string(),
                 art: art_for(r.art_key.as_deref(), &r.name),
-                meta: format!("{} · {}", plural(r.albums, "album", "albums"), plural(r.tracks, "track", "tracks")),
+                meta: format!(
+                    "{} · {}",
+                    plural(r.albums, "album", "albums"),
+                    plural(r.tracks, "track", "tracks")
+                ),
                 name: r.name,
                 album_count: r.albums,
                 track_count: r.tracks,
@@ -427,7 +522,10 @@ impl TrackRow {
         TrackDto {
             id: self.file_id.to_string(),
             title: self.title.clone(),
-            artist: self.track_artist.clone().unwrap_or_else(|| self.artist.clone()),
+            artist: self
+                .track_artist
+                .clone()
+                .unwrap_or_else(|| self.artist.clone()),
             album_artist: self.artist.clone(),
             artist_id: self.artist_id.to_string(),
             album: self.album.clone(),
@@ -447,11 +545,19 @@ impl TrackRow {
     }
     fn gain(&self) -> Option<ReplayGain> {
         let any = self.rg_track_gain.is_some() || self.rg_album_gain.is_some();
-        any.then_some(ReplayGain { track_gain: self.rg_track_gain, track_peak: self.rg_track_peak, album_gain: self.rg_album_gain, album_peak: self.rg_album_peak })
+        any.then_some(ReplayGain {
+            track_gain: self.rg_track_gain,
+            track_peak: self.rg_track_peak,
+            album_gain: self.rg_album_gain,
+            album_peak: self.rg_album_peak,
+        })
     }
     fn gapless(&self) -> Option<Gapless> {
-        (self.encoder_delay.is_some() || self.encoder_padding.is_some())
-            .then_some(Gapless { encoder_delay: self.encoder_delay, encoder_padding: self.encoder_padding, sample_rate: self.sample_rate })
+        (self.encoder_delay.is_some() || self.encoder_padding.is_some()).then_some(Gapless {
+            encoder_delay: self.encoder_delay,
+            encoder_padding: self.encoder_padding,
+            sample_rate: self.sample_rate,
+        })
     }
 }
 
@@ -461,16 +567,23 @@ impl Ctx {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {TRACK_COLS}{TRACK_FROM} WHERE t.file_id = ANY("));
+        let mut qb = QueryBuilder::<Postgres>::new(format!(
+            "SELECT {TRACK_COLS}{TRACK_FROM} WHERE t.file_id = ANY("
+        ));
         qb.push_bind(ids.to_vec()).push(")");
         self.scope(&mut qb, "t.library_id", None);
         let rows: Vec<TrackRow> = qb.build_query_as().fetch_all(&self.pool).await?;
-        let mut by: std::collections::HashMap<i64, TrackRow> = rows.into_iter().map(|r| (r.file_id, r)).collect();
+        let mut by: std::collections::HashMap<i64, TrackRow> =
+            rows.into_iter().map(|r| (r.file_id, r)).collect();
         Ok(ids.iter().filter_map(|i| by.remove(i)).collect())
     }
 }
 
-async fn artists(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Page<ArtistCard>>, ApiError> {
+async fn artists(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Page<ArtistCard>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let (limit, offset) = lq.paging()?;
     let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT ar.id FROM music_artists ar WHERE EXISTS (SELECT 1 FROM music_albums a WHERE a.artist_id = ar.id AND {AVAILABLE_TRACK})"));
@@ -478,44 +591,73 @@ async fn artists(State(state): State<ApiState>, a: Authed, Query(lq): Query<List
     if let Some(q) = lq.q.as_deref().filter(|q| !q.is_empty()) {
         qb.push(" AND ar.name ILIKE ").push_bind(like(q));
     }
-    qb.push(" ORDER BY ar.sort_name, ar.id LIMIT ").push_bind(limit + 1).push(" OFFSET ").push_bind(offset);
+    qb.push(" ORDER BY ar.sort_name, ar.id LIMIT ")
+        .push_bind(limit + 1)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&c.pool).await?;
     let more = ids.len() as i64 > limit;
     let ids: Vec<i64> = ids.into_iter().take(limit as usize).collect();
     let items = c.artist_cards(&ids).await?;
-    Ok(Json(Page { items, next_cursor: more.then(|| (offset + limit).to_string()) }))
+    Ok(Json(Page {
+        items,
+        next_cursor: more.then(|| (offset + limit).to_string()),
+    }))
 }
 
-async fn artist_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<ArtistDetail>, ApiError> {
+async fn artist_detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<ArtistDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = pid(&id, "no such artist")?;
-    let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM music_artists WHERE id = $1").bind(id).fetch_optional(&c.pool).await?;
+    let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM music_artists WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&c.pool)
+        .await?;
     if !lib.is_some_and(|l| c.lib_ok(l)) {
         return Err(ApiError::not_found("no such artist"));
     }
-    let artist = c.artist_cards(&[id]).await?.pop().ok_or_else(|| ApiError::not_found("no such artist"))?;
+    let artist = c
+        .artist_cards(&[id])
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::not_found("no such artist"))?;
     let ids: Vec<i64> = sqlx::query_scalar(&format!(
         "SELECT a.id FROM music_albums a WHERE a.artist_id = $1 AND {AVAILABLE_TRACK} ORDER BY a.year NULLS LAST, a.sort_title, a.id"
     ))
     .bind(id)
     .fetch_all(&c.pool)
     .await?;
-    Ok(Json(ArtistDetail { artist, albums: c.album_cards(&ids).await? }))
+    Ok(Json(ArtistDetail {
+        artist,
+        albums: c.album_cards(&ids).await?,
+    }))
 }
 
-async fn albums(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Page<AlbumCard>>, ApiError> {
+async fn albums(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Page<AlbumCard>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let (limit, offset) = lq.paging()?;
     let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT a.id FROM music_albums a JOIN music_artists ar ON ar.id = a.artist_id WHERE {AVAILABLE_TRACK}"));
     c.scope(&mut qb, "a.library_id", lq.library()?);
     if let Some(ar) = lq.artist.as_deref().filter(|s| !s.is_empty()) {
-        qb.push(" AND a.artist_id = ").push_bind(pid(ar, "no such artist")?);
+        qb.push(" AND a.artist_id = ")
+            .push_bind(pid(ar, "no such artist")?);
     }
     if let Some(g) = lq.genre.as_deref().filter(|s| !s.is_empty()) {
         qb.push(" AND a.genre ILIKE ").push_bind(like(g));
     }
     if let Some(q) = lq.q.as_deref().filter(|q| !q.is_empty()) {
-        qb.push(" AND (a.title ILIKE ").push_bind(like(q)).push(" OR ar.name ILIKE ").push_bind(like(q)).push(")");
+        qb.push(" AND (a.title ILIKE ")
+            .push_bind(like(q))
+            .push(" OR ar.name ILIKE ")
+            .push_bind(like(q))
+            .push(")");
     }
     qb.push(match lq.sort.as_deref() {
         None | Some("title") => " ORDER BY a.sort_title, a.id",
@@ -524,61 +666,128 @@ async fn albums(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQ
         Some("artist") => " ORDER BY ar.sort_name, a.year NULLS LAST, a.sort_title, a.id",
         _ => return Err(ApiError::bad_request("unknown sort")),
     });
-    qb.push(" LIMIT ").push_bind(limit + 1).push(" OFFSET ").push_bind(offset);
+    qb.push(" LIMIT ")
+        .push_bind(limit + 1)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&c.pool).await?;
     let more = ids.len() as i64 > limit;
     let ids: Vec<i64> = ids.into_iter().take(limit as usize).collect();
-    Ok(Json(Page { items: c.album_cards(&ids).await?, next_cursor: more.then(|| (offset + limit).to_string()) }))
+    Ok(Json(Page {
+        items: c.album_cards(&ids).await?,
+        next_cursor: more.then(|| (offset + limit).to_string()),
+    }))
 }
 
-async fn album_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<AlbumDetail>, ApiError> {
+async fn album_detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<AlbumDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = pid(&id, "no such album")?;
-    let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM music_albums WHERE id = $1").bind(id).fetch_optional(&c.pool).await?;
+    let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM music_albums WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&c.pool)
+        .await?;
     if !lib.is_some_and(|l| c.lib_ok(l)) {
         return Err(ApiError::not_found("no such album"));
     }
-    let album = c.album_cards(&[id]).await?.pop().ok_or_else(|| ApiError::not_found("no such album"))?;
+    let album = c
+        .album_cards(&[id])
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::not_found("no such album"))?;
     let rows: Vec<TrackRow> = sqlx::query_as(&format!("SELECT {TRACK_COLS}{TRACK_FROM} WHERE t.album_id = $1 ORDER BY t.disc, t.track NULLS LAST, f.path"))
         .bind(id)
         .fetch_all(&c.pool)
         .await?;
     let discs = rows.iter().map(|r| r.disc).max().unwrap_or(1);
-    Ok(Json(AlbumDetail { album, discs, tracks: rows.iter().map(TrackRow::dto).collect() }))
+    Ok(Json(AlbumDetail {
+        album,
+        discs,
+        tracks: rows.iter().map(TrackRow::dto).collect(),
+    }))
 }
 
-async fn tracks(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Page<TrackDto>>, ApiError> {
+async fn tracks(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Page<TrackDto>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let (limit, offset) = lq.paging()?;
-    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {TRACK_COLS}{TRACK_FROM} WHERE true"));
+    let mut qb =
+        QueryBuilder::<Postgres>::new(format!("SELECT {TRACK_COLS}{TRACK_FROM} WHERE true"));
     c.scope(&mut qb, "t.library_id", lq.library()?);
     if let Some(q) = lq.q.as_deref().filter(|q| !q.is_empty()) {
-        qb.push(" AND (t.title ILIKE ").push_bind(like(q)).push(" OR a.title ILIKE ").push_bind(like(q)).push(" OR ar.name ILIKE ").push_bind(like(q)).push(")");
+        qb.push(" AND (t.title ILIKE ")
+            .push_bind(like(q))
+            .push(" OR a.title ILIKE ")
+            .push_bind(like(q))
+            .push(" OR ar.name ILIKE ")
+            .push_bind(like(q))
+            .push(")");
     }
     if let Some(g) = lq.genre.as_deref().filter(|s| !s.is_empty()) {
         qb.push(" AND t.genre ILIKE ").push_bind(like(g));
     }
     qb.push(" ORDER BY ar.sort_name, a.year NULLS LAST, a.sort_title, t.disc, t.track NULLS LAST, t.file_id LIMIT ").push_bind(limit + 1).push(" OFFSET ").push_bind(offset);
     let rows: Vec<TrackRow> = qb.build_query_as().fetch_all(&c.pool).await?;
-    Ok(Json(page(rows.iter().map(TrackRow::dto).collect(), limit, offset)))
+    Ok(Json(page(
+        rows.iter().map(TrackRow::dto).collect(),
+        limit,
+        offset,
+    )))
 }
 
-async fn track_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<TrackDetail>, ApiError> {
+async fn track_detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<TrackDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
-    let r = c.tracks_by_ids(&[pid(&id, "no such track")?]).await?.pop().ok_or_else(|| ApiError::not_found("no such track"))?;
-    Ok(Json(TrackDetail { track: r.dto(), lyrics: r.lyrics.clone(), replay_gain: r.gain(), gapless: r.gapless(), mbid: r.mbid.clone(), path: r.path.clone() }))
+    let r = c
+        .tracks_by_ids(&[pid(&id, "no such track")?])
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::not_found("no such track"))?;
+    Ok(Json(TrackDetail {
+        track: r.dto(),
+        lyrics: r.lyrics.clone(),
+        replay_gain: r.gain(),
+        gapless: r.gapless(),
+        mbid: r.mbid.clone(),
+        path: r.path.clone(),
+    }))
 }
 
-async fn track_lyrics(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<crate::lyrics::Lyrics>, ApiError> {
+async fn track_lyrics(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<crate::lyrics::Lyrics>, ApiError> {
     let c = ctx(&state, &a).await?;
-    let r = c.tracks_by_ids(&[pid(&id, "no such track")?]).await?.pop().ok_or_else(|| ApiError::not_found("no such track"))?;
-    let source: Option<String> = sqlx::query_scalar("SELECT s.name FROM files f JOIN sources s ON s.id = f.source_id WHERE f.id = $1")
-        .bind(r.file_id)
-        .fetch_optional(&c.pool)
-        .await?;
+    let r = c
+        .tracks_by_ids(&[pid(&id, "no such track")?])
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::not_found("no such track"))?;
+    let source: Option<String> = sqlx::query_scalar(
+        "SELECT s.name FROM files f JOIN sources s ON s.id = f.source_id WHERE f.id = $1",
+    )
+    .bind(r.file_id)
+    .fetch_optional(&c.pool)
+    .await?;
     let src = source.and_then(|s| state.hooks.source(&s));
     let artist = r.track_artist.clone().unwrap_or_else(|| r.artist.clone());
-    let t = crate::lyrics::Track { file_id: r.file_id, title: &r.title, artist: &artist, album: &r.album, duration_ms: r.duration_ms };
+    let t = crate::lyrics::Track {
+        file_id: r.file_id,
+        title: &r.title,
+        artist: &artist,
+        album: &r.album,
+        duration_ms: r.duration_ms,
+    };
     let read = |p: String| {
         let src = src.clone();
         async move {
@@ -591,35 +800,59 @@ async fn track_lyrics(State(state): State<ApiState>, a: Authed, Path(id): Path<S
             Some(String::from_utf8_lossy(&bytes).into_owned())
         }
     };
-    Ok(Json(crate::lyrics::resolve(&c.pool, &t, r.lyrics.as_deref(), &r.path, read).await))
+    Ok(Json(
+        crate::lyrics::resolve(&c.pool, &t, r.lyrics.as_deref(), &r.path, read).await,
+    ))
 }
 
-async fn music_search(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<MusicSearch>, ApiError> {
+async fn music_search(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<MusicSearch>, ApiError> {
     let c = ctx(&state, &a).await?;
     let q = lq.q.as_deref().unwrap_or("").trim().to_string();
     if q.is_empty() {
-        return Ok(Json(MusicSearch { artists: vec![], albums: vec![], tracks: vec![] }));
+        return Ok(Json(MusicSearch {
+            artists: vec![],
+            albums: vec![],
+            tracks: vec![],
+        }));
     }
     let lib = lq.library()?;
     let pat = like(&q);
-    let mut qb = QueryBuilder::<Postgres>::new("SELECT ar.id FROM music_artists ar WHERE ar.name ILIKE ");
+    let mut qb =
+        QueryBuilder::<Postgres>::new("SELECT ar.id FROM music_artists ar WHERE ar.name ILIKE ");
     qb.push_bind(pat.clone()).push(format!(" AND EXISTS (SELECT 1 FROM music_albums a WHERE a.artist_id = ar.id AND {AVAILABLE_TRACK})"));
     c.scope(&mut qb, "ar.library_id", lib);
-    qb.push(" ORDER BY similarity(ar.name, ").push_bind(q.clone()).push(") DESC, ar.sort_name LIMIT 12");
+    qb.push(" ORDER BY similarity(ar.name, ")
+        .push_bind(q.clone())
+        .push(") DESC, ar.sort_name LIMIT 12");
     let artist_ids: Vec<i64> = qb.build_query_scalar().fetch_all(&c.pool).await?;
 
     let mut qb = QueryBuilder::<Postgres>::new("SELECT a.id FROM music_albums a JOIN music_artists ar ON ar.id = a.artist_id WHERE (a.title ILIKE ");
-    qb.push_bind(pat.clone()).push(format!(") AND {AVAILABLE_TRACK}"));
+    qb.push_bind(pat.clone())
+        .push(format!(") AND {AVAILABLE_TRACK}"));
     c.scope(&mut qb, "a.library_id", lib);
-    qb.push(" ORDER BY similarity(a.title, ").push_bind(q.clone()).push(") DESC, a.sort_title LIMIT 24");
+    qb.push(" ORDER BY similarity(a.title, ")
+        .push_bind(q.clone())
+        .push(") DESC, a.sort_title LIMIT 24");
     let album_ids: Vec<i64> = qb.build_query_scalar().fetch_all(&c.pool).await?;
 
-    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {TRACK_COLS}{TRACK_FROM} WHERE t.title ILIKE "));
+    let mut qb = QueryBuilder::<Postgres>::new(format!(
+        "SELECT {TRACK_COLS}{TRACK_FROM} WHERE t.title ILIKE "
+    ));
     qb.push_bind(pat);
     c.scope(&mut qb, "t.library_id", lib);
-    qb.push(" ORDER BY similarity(t.title, ").push_bind(q).push(") DESC, t.file_id LIMIT 30");
+    qb.push(" ORDER BY similarity(t.title, ")
+        .push_bind(q)
+        .push(") DESC, t.file_id LIMIT 30");
     let rows: Vec<TrackRow> = qb.build_query_as().fetch_all(&c.pool).await?;
-    Ok(Json(MusicSearch { artists: c.artist_cards(&artist_ids).await?, albums: c.album_cards(&album_ids).await?, tracks: rows.iter().map(TrackRow::dto).collect() }))
+    Ok(Json(MusicSearch {
+        artists: c.artist_cards(&artist_ids).await?,
+        albums: c.album_cards(&album_ids).await?,
+        tracks: rows.iter().map(TrackRow::dto).collect(),
+    }))
 }
 
 /// Whether the client lists a codec it can play (an empty list means "anything").
@@ -630,12 +863,20 @@ fn client_plays(profile: &AudioProfile, codec: &str) -> bool {
     let c = codec.to_ascii_lowercase();
     profile.audio_codecs.iter().any(|p| {
         let p = p.to_ascii_lowercase();
-        p == c || (c == "pcm" && (p == "wav" || p == "pcm")) || (c == "vorbis" && p == "ogg") || (c == "mp3" && p == "mpeg")
+        p == c
+            || (c == "pcm" && (p == "wav" || p == "pcm"))
+            || (c == "vorbis" && p == "ogg")
+            || (c == "mp3" && p == "mpeg")
     })
 }
 
 fn transcode_target(profile: &AudioProfile, caps_opus: bool) -> &'static str {
-    let lists = |n: &str| profile.audio_codecs.iter().any(|p| p.eq_ignore_ascii_case(n));
+    let lists = |n: &str| {
+        profile
+            .audio_codecs
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(n))
+    };
     if lists("opus") && caps_opus && !lists("aac") {
         "opus"
     } else {
@@ -643,7 +884,11 @@ fn transcode_target(profile: &AudioProfile, caps_opus: bool) -> &'static str {
     }
 }
 
-async fn music_queue(State(state): State<ApiState>, a: Authed, Json(req): Json<QueueRequest>) -> Result<Json<Queue>, ApiError> {
+async fn music_queue(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(req): Json<QueueRequest>,
+) -> Result<Json<Queue>, ApiError> {
     let c = ctx(&state, &a).await?;
     let limit = req.limit.unwrap_or(500).clamp(1, 2000) as i64;
     let mut ids: Vec<i64> = if let Some(pl) = &req.playlist_id {
@@ -666,24 +911,41 @@ async fn music_queue(State(state): State<ApiState>, a: Authed, Json(req): Json<Q
             .fetch_all(&c.pool)
             .await?
     } else if let Some(t) = &req.track_ids {
-        t.iter().take(limit as usize).map(|s| pid(s, "no such track")).collect::<Result<_, _>>()?
+        t.iter()
+            .take(limit as usize)
+            .map(|s| pid(s, "no such track"))
+            .collect::<Result<_, _>>()?
     } else if let Some(lib) = &req.library_id {
         // A shuffled library queue samples the whole library, not just its first `limit` tracks.
-        let order = if req.shuffle { "random()" } else { "ar.sort_name, a.year NULLS LAST, a.sort_title, t.disc, t.track NULLS LAST, f.path" };
-        sqlx::query_scalar(&format!("SELECT t.file_id{TRACK_FROM} WHERE t.library_id = $1 ORDER BY {order} LIMIT $2"))
-            .bind(pid(lib, "no such library")?)
-            .bind(limit)
-            .fetch_all(&c.pool)
-            .await?
+        let order = if req.shuffle {
+            "random()"
+        } else {
+            "ar.sort_name, a.year NULLS LAST, a.sort_title, t.disc, t.track NULLS LAST, f.path"
+        };
+        sqlx::query_scalar(&format!(
+            "SELECT t.file_id{TRACK_FROM} WHERE t.library_id = $1 ORDER BY {order} LIMIT $2"
+        ))
+        .bind(pid(lib, "no such library")?)
+        .bind(limit)
+        .fetch_all(&c.pool)
+        .await?
     } else {
-        return Err(ApiError::bad_request("give albumId, artistId, playlistId, trackIds or libraryId"));
+        return Err(ApiError::bad_request(
+            "give albumId, artistId, playlistId, trackIds or libraryId",
+        ));
     };
     let mut rows = c.tracks_by_ids(&ids).await?;
     ids = rows.iter().map(|r| r.file_id).collect();
     if rows.is_empty() {
-        return Ok(Json(Queue { items: vec![], index: 0 }));
+        return Ok(Json(Queue {
+            items: vec![],
+            index: 0,
+        }));
     }
-    let start = req.start_track_id.as_deref().and_then(|s| s.parse::<i64>().ok());
+    let start = req
+        .start_track_id
+        .as_deref()
+        .and_then(|s| s.parse::<i64>().ok());
     if req.shuffle {
         use rand::seq::SliceRandom;
         rows.shuffle(&mut rand::thread_rng());
@@ -693,10 +955,18 @@ async fn music_queue(State(state): State<ApiState>, a: Authed, Json(req): Json<Q
             }
         }
     }
-    let index = if req.shuffle { 0 } else { start.and_then(|s| ids.iter().position(|i| *i == s)).unwrap_or(0) };
+    let index = if req.shuffle {
+        0
+    } else {
+        start
+            .and_then(|s| ids.iter().position(|i| *i == s))
+            .unwrap_or(0)
+    };
     let profile = req.profile.unwrap_or_default();
     let svc = state.hooks.playback();
-    let caps_opus = svc.as_ref().is_some_and(|s| s.config().ffmpeg.caps.has_encoder("libopus"));
+    let caps_opus = svc
+        .as_ref()
+        .is_some_and(|s| s.config().ffmpeg.caps.has_encoder("libopus"));
     let kbps = profile.max_bitrate_kbps.unwrap_or(160).clamp(48, 320);
     let mut items = Vec::with_capacity(rows.len());
     for (i, r) in rows.iter().enumerate() {
@@ -705,15 +975,29 @@ async fn music_queue(State(state): State<ApiState>, a: Authed, Json(req): Json<Q
         let (url, mime, method) = if transcode {
             let target = transcode_target(&profile, caps_opus);
             (
-                format!("/api/v1/music/tracks/{}/stream?codec={target}&bitrate={kbps}", r.file_id),
-                if target == "opus" { "audio/ogg; codecs=opus" } else { "audio/mp4" }.to_string(),
+                format!(
+                    "/api/v1/music/tracks/{}/stream?codec={target}&bitrate={kbps}",
+                    r.file_id
+                ),
+                if target == "opus" {
+                    "audio/ogg; codecs=opus"
+                } else {
+                    "audio/mp4"
+                }
+                .to_string(),
                 "transcode",
             )
         } else {
-            (format!("/api/v1/music/tracks/{}/stream", r.file_id), audio_mime(&r.path).to_string(), "direct")
+            (
+                format!("/api/v1/music/tracks/{}/stream", r.file_id),
+                audio_mime(&r.path).to_string(),
+                "direct",
+            )
         };
         let continues = rows.get(i + 1).is_some_and(|n| {
-            n.album_id == r.album_id && ((n.disc == r.disc && n.track.zip(r.track).is_some_and(|(b, a)| b == a + 1)) || (n.disc == r.disc + 1 && n.track == Some(1)))
+            n.album_id == r.album_id
+                && ((n.disc == r.disc && n.track.zip(r.track).is_some_and(|(b, a)| b == a + 1))
+                    || (n.disc == r.disc + 1 && n.track == Some(1)))
         }) && !req.shuffle;
         items.push(QueueItem {
             track: r.dto(),
@@ -752,29 +1036,67 @@ async fn track_stream(
     .bind(id)
     .fetch_optional(&c.pool)
     .await?;
-    let Some((source, path, size, lib)) = row.filter(|r| c.lib_ok(r.3)) else { return Err(ApiError::not_found("no such track")) };
+    let Some((source, path, size, lib)) = row.filter(|r| c.lib_ok(r.3)) else {
+        return Err(ApiError::not_found("no such track"));
+    };
     let Some(codec) = sq.codec.as_deref().filter(|s| !s.is_empty()) else {
         return serve_source(&state, &source, &path, size, &headers, audio_mime(&path)).await;
     };
     let _ = lib;
-    let svc = state.hooks.playback().ok_or_else(|| ApiError::unavailable("transcoding is not set up on this server (ffmpeg)"))?;
+    let svc = state.hooks.playback().ok_or_else(|| {
+        ApiError::unavailable("transcoding is not set up on this server (ffmpeg)")
+    })?;
     let opus = match codec {
         "opus" if svc.config().ffmpeg.caps.has_encoder("libopus") => true,
         "opus" | "aac" => false,
         _ => return Err(ApiError::bad_request("codec must be opus or aac")),
     };
-    let permit = state.media.transcodes.clone().try_acquire_owned().map_err(|_| ApiError::unavailable("too many audio transcodes are running"))?;
+    let permit = state
+        .media
+        .transcodes
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::unavailable("too many audio transcodes are running"))?;
     let kbps = sq.bitrate.unwrap_or(160).clamp(48, 320);
     let input = svc.loopback_url(&source, &path);
-    let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostdin".into()];
+    let mut args: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-nostdin".into(),
+    ];
     if let Some(s) = sq.start.filter(|s| *s > 0.0) {
         args.extend(["-ss".into(), format!("{s:.3}")]);
     }
-    args.extend(["-i".into(), input, "-vn".into(), "-map".into(), "0:a:0".into(), "-map_metadata".into(), "-1".into()]);
+    args.extend([
+        "-i".into(),
+        input,
+        "-vn".into(),
+        "-map".into(),
+        "0:a:0".into(),
+        "-map_metadata".into(),
+        "-1".into(),
+    ]);
     if opus {
-        args.extend(["-c:a".into(), "libopus".into(), "-b:a".into(), format!("{kbps}k"), "-f".into(), "ogg".into()]);
+        args.extend([
+            "-c:a".into(),
+            "libopus".into(),
+            "-b:a".into(),
+            format!("{kbps}k"),
+            "-f".into(),
+            "ogg".into(),
+        ]);
     } else {
-        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{kbps}k"), "-movflags".into(), "frag_keyframe+empty_moov+default_base_moof".into(), "-f".into(), "mp4".into()]);
+        args.extend([
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            format!("{kbps}k"),
+            "-movflags".into(),
+            "frag_keyframe+empty_moov+default_base_moof".into(),
+            "-f".into(),
+            "mp4".into(),
+        ]);
     }
     args.push("pipe:1".into());
     let mut child = tokio::process::Command::new(&svc.config().ffmpeg.path)
@@ -784,12 +1106,25 @@ async fn track_stream(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| ApiError::unavailable(&format!("cannot run ffmpeg: {e}")))?;
-    let stdout = child.stdout.take().ok_or_else(|| ApiError::internal("no ffmpeg output"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| ApiError::internal("no ffmpeg output"))?;
     let stream = tokio_util::io::ReaderStream::new(stdout);
     // the process dies with the response body; the permit is held until then
     let body = Body::from_stream(async_stream_hold(stream, child, permit));
     Ok((
-        [(header::CONTENT_TYPE, if opus { "audio/ogg; codecs=opus" } else { "audio/mp4" }), (header::CACHE_CONTROL, "private, no-store")],
+        [
+            (
+                header::CONTENT_TYPE,
+                if opus {
+                    "audio/ogg; codecs=opus"
+                } else {
+                    "audio/mp4"
+                },
+            ),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
         body,
     )
         .into_response())
@@ -801,7 +1136,9 @@ fn async_stream_hold(
     child: tokio::process::Child,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> impl futures::Stream<Item = std::io::Result<bytes::Bytes>> {
-    futures::stream::unfold((stream, child, permit), |(mut s, c, p)| async move { s.next().await.map(|item| (item, (s, c, p))) })
+    futures::stream::unfold((stream, child, permit), |(mut s, c, p)| async move {
+        s.next().await.map(|item| (item, (s, c, p)))
+    })
 }
 
 // ---- photos ---------------------------------------------------------------------------------
@@ -832,20 +1169,32 @@ struct PhotoRow {
 
 const PHOTO_COLS: &str = "p.file_id, p.taken_at, p.taken_exif, p.folder, p.camera_make, p.camera_model, p.lens, p.iso, p.f_number, p.exposure,
     p.focal_length, p.latitude, p.longitude, p.altitude, p.width, p.height, p.orientation, p.exif, f.path, f.size";
-const PHOTO_FROM: &str = " FROM photos p JOIN files f ON f.id = p.file_id AND f.state = 'available' ";
+const PHOTO_FROM: &str =
+    " FROM photos p JOIN files f ON f.id = p.file_id AND f.state = 'available' ";
 
 impl PhotoRow {
     fn card(&self) -> PhotoCard {
         let swap = self.orientation >= 5;
-        let (w, h) = if swap { (self.height, self.width) } else { (self.width, self.height) };
+        let (w, h) = if swap {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        };
         PhotoCard {
             id: self.file_id.to_string(),
-            taken_at: self.taken_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            taken_at: self
+                .taken_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             taken_exif: self.taken_exif,
             width: w,
             height: h,
             folder: self.folder.clone(),
-            name: self.path.rsplit('/').next().unwrap_or(&self.path).to_string(),
+            name: self
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&self.path)
+                .to_string(),
             thumb: format!("/api/v1/photos/{}/thumb", self.file_id),
         }
     }
@@ -853,28 +1202,56 @@ impl PhotoRow {
 
 fn month_range(s: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let d = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d").ok()?;
-    let next = if d.month() == 12 { NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)? } else { NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1)? };
-    Some((d.and_hms_opt(0, 0, 0)?.and_utc(), next.and_hms_opt(0, 0, 0)?.and_utc()))
+    let next = if d.month() == 12 {
+        NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)?
+    } else {
+        NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1)?
+    };
+    Some((
+        d.and_hms_opt(0, 0, 0)?.and_utc(),
+        next.and_hms_opt(0, 0, 0)?.and_utc(),
+    ))
 }
 
 fn day_range(s: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-    Some((d.and_hms_opt(0, 0, 0)?.and_utc(), d.succ_opt()?.and_hms_opt(0, 0, 0)?.and_utc()))
+    Some((
+        d.and_hms_opt(0, 0, 0)?.and_utc(),
+        d.succ_opt()?.and_hms_opt(0, 0, 0)?.and_utc(),
+    ))
 }
 
-fn photo_filters(c: &Ctx, qb: &mut QueryBuilder<'_, Postgres>, lq: &ListQuery) -> Result<(), ApiError> {
+fn photo_filters(
+    c: &Ctx,
+    qb: &mut QueryBuilder<'_, Postgres>,
+    lq: &ListQuery,
+) -> Result<(), ApiError> {
     c.scope(qb, "p.library_id", lq.library()?);
-    let range = match (lq.day.as_deref().filter(|s| !s.is_empty()), lq.month.as_deref().filter(|s| !s.is_empty())) {
-        (Some(d), _) => Some(day_range(d).ok_or_else(|| ApiError::bad_request("day must be YYYY-MM-DD"))?),
-        (None, Some(m)) => Some(month_range(m).ok_or_else(|| ApiError::bad_request("month must be YYYY-MM"))?),
+    let range = match (
+        lq.day.as_deref().filter(|s| !s.is_empty()),
+        lq.month.as_deref().filter(|s| !s.is_empty()),
+    ) {
+        (Some(d), _) => {
+            Some(day_range(d).ok_or_else(|| ApiError::bad_request("day must be YYYY-MM-DD"))?)
+        }
+        (None, Some(m)) => {
+            Some(month_range(m).ok_or_else(|| ApiError::bad_request("month must be YYYY-MM"))?)
+        }
         _ => None,
     };
     if let Some((from, to)) = range {
-        qb.push(" AND p.taken_at >= ").push_bind(from).push(" AND p.taken_at < ").push_bind(to);
+        qb.push(" AND p.taken_at >= ")
+            .push_bind(from)
+            .push(" AND p.taken_at < ")
+            .push_bind(to);
     }
     if let Some(f) = &lq.folder {
         if lq.deep.unwrap_or(false) && !f.is_empty() {
-            qb.push(" AND (p.folder = ").push_bind(f.clone()).push(" OR p.folder LIKE ").push_bind(format!("{}/%", like(f).trim_matches('%'))).push(")");
+            qb.push(" AND (p.folder = ")
+                .push_bind(f.clone())
+                .push(" OR p.folder LIKE ")
+                .push_bind(format!("{}/%", like(f).trim_matches('%')))
+                .push(")");
         } else if lq.deep != Some(true) {
             qb.push(" AND p.folder = ").push_bind(f.clone());
         }
@@ -882,15 +1259,31 @@ fn photo_filters(c: &Ctx, qb: &mut QueryBuilder<'_, Postgres>, lq: &ListQuery) -
     Ok(())
 }
 
-async fn photos(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Page<PhotoCard>>, ApiError> {
+async fn photos(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Page<PhotoCard>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let (limit, offset) = lq.paging()?;
-    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {PHOTO_COLS}{PHOTO_FROM} WHERE true"));
+    let mut qb =
+        QueryBuilder::<Postgres>::new(format!("SELECT {PHOTO_COLS}{PHOTO_FROM} WHERE true"));
     photo_filters(&c, &mut qb, &lq)?;
-    qb.push(if lq.sort.as_deref() == Some("oldest") { " ORDER BY p.taken_at, p.file_id" } else { " ORDER BY p.taken_at DESC, p.file_id DESC" });
-    qb.push(" LIMIT ").push_bind(limit + 1).push(" OFFSET ").push_bind(offset);
+    qb.push(if lq.sort.as_deref() == Some("oldest") {
+        " ORDER BY p.taken_at, p.file_id"
+    } else {
+        " ORDER BY p.taken_at DESC, p.file_id DESC"
+    });
+    qb.push(" LIMIT ")
+        .push_bind(limit + 1)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let rows: Vec<PhotoRow> = qb.build_query_as().fetch_all(&c.pool).await?;
-    Ok(Json(page(rows.iter().map(PhotoRow::card).collect(), limit, offset)))
+    Ok(Json(page(
+        rows.iter().map(PhotoRow::card).collect(),
+        limit,
+        offset,
+    )))
 }
 
 async fn buckets(c: &Ctx, lq: &ListQuery, fmt: &str) -> Result<Vec<PhotoBucket>, ApiError> {
@@ -898,31 +1291,62 @@ async fn buckets(c: &Ctx, lq: &ListQuery, fmt: &str) -> Result<Vec<PhotoBucket>,
     photo_filters(c, &mut qb, lq)?;
     qb.push(" GROUP BY 1 ORDER BY 1 DESC");
     let rows: Vec<(String, i64)> = qb.build_query_as().fetch_all(&c.pool).await?;
-    Ok(rows.into_iter().map(|(key, count)| PhotoBucket { key, count }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(key, count)| PhotoBucket { key, count })
+        .collect())
 }
 
-async fn photo_months(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Vec<PhotoBucket>>, ApiError> {
+async fn photo_months(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Vec<PhotoBucket>>, ApiError> {
     let c = ctx(&state, &a).await?;
-    Ok(Json(buckets(&c, &ListQuery { month: None, day: None, ..lq }, "YYYY-MM").await?))
+    Ok(Json(
+        buckets(
+            &c,
+            &ListQuery {
+                month: None,
+                day: None,
+                ..lq
+            },
+            "YYYY-MM",
+        )
+        .await?,
+    ))
 }
 
-async fn photo_days(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Vec<PhotoBucket>>, ApiError> {
+async fn photo_days(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Vec<PhotoBucket>>, ApiError> {
     let c = ctx(&state, &a).await?;
     Ok(Json(buckets(&c, &lq, "YYYY-MM-DD").await?))
 }
 
-async fn photo_folders(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Vec<PhotoFolder>>, ApiError> {
+async fn photo_folders(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Vec<PhotoFolder>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let mut qb = QueryBuilder::<Postgres>::new(format!(
         "SELECT p.folder, count(*), max(p.taken_at), (array_agg(p.file_id ORDER BY p.taken_at DESC, p.file_id DESC))[1]{PHOTO_FROM} WHERE true"
     ));
     c.scope(&mut qb, "p.library_id", lq.library()?);
     qb.push(" GROUP BY p.folder ORDER BY p.folder");
-    let rows: Vec<(String, i64, DateTime<Utc>, i64)> = qb.build_query_as().fetch_all(&c.pool).await?;
+    let rows: Vec<(String, i64, DateTime<Utc>, i64)> =
+        qb.build_query_as().fetch_all(&c.pool).await?;
     Ok(Json(
         rows.into_iter()
             .map(|(path, count, latest, cover)| PhotoFolder {
-                name: if path.is_empty() { "Library root".into() } else { path.rsplit('/').next().unwrap_or(&path).to_string() },
+                name: if path.is_empty() {
+                    "Library root".into()
+                } else {
+                    path.rsplit('/').next().unwrap_or(&path).to_string()
+                },
                 path,
                 count,
                 latest: latest.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
@@ -933,7 +1357,10 @@ async fn photo_folders(State(state): State<ApiState>, a: Authed, Query(lq): Quer
     ))
 }
 
-async fn photo_row(c: &Ctx, id: &str) -> Result<(PhotoRow, String, Option<DateTime<Utc>>), ApiError> {
+async fn photo_row(
+    c: &Ctx,
+    id: &str,
+) -> Result<(PhotoRow, String, Option<DateTime<Utc>>), ApiError> {
     let id = pid(id, "no such photo")?;
     let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {PHOTO_COLS}, s.name AS source, f.mtime FROM photos p JOIN files f ON f.id = p.file_id AND f.state = 'available' JOIN sources s ON s.id = f.source_id WHERE p.file_id = "));
     qb.push_bind(id);
@@ -945,11 +1372,19 @@ async fn photo_row(c: &Ctx, id: &str) -> Result<(PhotoRow, String, Option<DateTi
         source: String,
         mtime: Option<DateTime<Utc>>,
     }
-    let r: PhotoJoin = qb.build_query_as().fetch_optional(&c.pool).await?.ok_or_else(|| ApiError::not_found("no such photo"))?;
+    let r: PhotoJoin = qb
+        .build_query_as()
+        .fetch_optional(&c.pool)
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such photo"))?;
     Ok((r.p, r.source, r.mtime))
 }
 
-async fn photo_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<PhotoDetail>, ApiError> {
+async fn photo_detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<PhotoDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let (p, _, _) = photo_row(&c, &id).await?;
     Ok(Json(PhotoDetail {
@@ -963,7 +1398,14 @@ async fn photo_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<S
         f_number: p.f_number,
         exposure: p.exposure.clone(),
         focal_length: p.focal_length,
-        gps: p.latitude.zip(p.longitude).map(|(latitude, longitude)| Gps { latitude, longitude, altitude: p.altitude }),
+        gps: p
+            .latitude
+            .zip(p.longitude)
+            .map(|(latitude, longitude)| Gps {
+                latitude,
+                longitude,
+                altitude: p.altitude,
+            }),
         orientation: p.orientation,
         exif: p.exif.clone(),
         original: format!("/api/v1/photos/{}/image", p.file_id),
@@ -973,7 +1415,13 @@ async fn photo_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<S
 
 const MAX_ORIGINAL: i64 = 96 << 20;
 
-async fn photo_thumb(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Query(q): Query<WidthQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn photo_thumb(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Query(q): Query<WidthQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     photo_resized(&state, &a, &id, q.w.unwrap_or(320), &headers).await
 }
 
@@ -982,36 +1430,72 @@ struct WidthQuery {
     w: Option<u32>,
 }
 
-async fn photo_resized(state: &ApiState, a: &Authed, id: &str, w: u32, headers: &HeaderMap) -> Result<Response, ApiError> {
+async fn photo_resized(
+    state: &ApiState,
+    a: &Authed,
+    id: &str,
+    w: u32,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let c = ctx(state, a).await?;
     let (p, source, mtime) = photo_row(&c, id).await?;
-    let store = state.art.as_ref().ok_or_else(|| ApiError::not_found("no artwork store"))?;
-    let src = state.hooks.source(&source).ok_or_else(|| ApiError::bad_gateway("source is not available"))?;
+    let store = state
+        .art
+        .as_ref()
+        .ok_or_else(|| ApiError::not_found("no artwork store"))?;
+    let src = state
+        .hooks
+        .source(&source)
+        .ok_or_else(|| ApiError::bad_gateway("source is not available"))?;
     if p.size > MAX_ORIGINAL {
         return Err(ApiError::unsupported("the photo is too large to resize"));
     }
-    let cache_id = format!("{}-{}-{}", p.file_id, p.size, mtime.map(|m| m.timestamp()).unwrap_or(0));
+    let cache_id = format!(
+        "{}-{}-{}",
+        p.file_id,
+        p.size,
+        mtime.map(|m| m.timestamp()).unwrap_or(0)
+    );
     let (path, size) = (p.path.clone(), p.size.max(0) as usize);
     let v = store
         .photo_variant(&cache_id, w, p.orientation.clamp(1, 8) as u8, async move {
-            src.read(&path, 0, size).await.map(|b| b.to_vec()).map_err(|e| ArtError::Download(e.to_string()))
+            src.read(&path, 0, size)
+                .await
+                .map(|b| b.to_vec())
+                .map_err(|e| ArtError::Download(e.to_string()))
         })
         .await
         .map_err(|e| match e {
-            ArtError::NotAnImage(_) => ApiError::unsupported("this image format cannot be resized; use the original"),
+            ArtError::NotAnImage(_) => {
+                ApiError::unsupported("this image format cannot be resized; use the original")
+            }
             ArtError::Download(m) => ApiError::bad_gateway(&m),
             other => ApiError::internal(&other.to_string()),
         })?;
     immutable(headers, v)
 }
 
-async fn photo_image(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Query(q): Query<WidthQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn photo_image(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Query(q): Query<WidthQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     if let Some(w) = q.w {
         return photo_resized(&state, &a, &id, w, &headers).await;
     }
     let c = ctx(&state, &a).await?;
     let (p, source, _) = photo_row(&c, &id).await?;
-    serve_source(&state, &source, &p.path, p.size, &headers, image_mime(&p.path)).await
+    serve_source(
+        &state,
+        &source,
+        &p.path,
+        p.size,
+        &headers,
+        image_mime(&p.path),
+    )
+    .await
 }
 
 // ---- books ----------------------------------------------------------------------------------
@@ -1053,7 +1537,9 @@ impl BookRow {
         let fmt = self.format.to_uppercase();
         let meta = match (self.kind.as_str(), self.pages, self.duration_ms) {
             ("audiobook", _, Some(d)) if d > 0 => format!("{fmt} · {}", duration_label(d)),
-            (_, Some(p), _) if p > 0 => format!("{fmt} · {}", plural(i64::from(p), "page", "pages")),
+            (_, Some(p), _) if p > 0 => {
+                format!("{fmt} · {}", plural(i64::from(p), "page", "pages"))
+            }
             _ => fmt,
         };
         let progress = self.percent.filter(|p| *p > 0.0);
@@ -1068,7 +1554,10 @@ impl BookRow {
             year: self.year,
             pages: self.pages,
             duration_ms: self.duration_ms,
-            art: art_for(self.art_key.as_deref(), &format!("{} {}", self.author.as_deref().unwrap_or(""), self.title)),
+            art: art_for(
+                self.art_key.as_deref(),
+                &format!("{} {}", self.author.as_deref().unwrap_or(""), self.title),
+            ),
             meta,
             progress,
             finished: self.finished.unwrap_or(false),
@@ -1076,7 +1565,11 @@ impl BookRow {
     }
 }
 
-async fn books(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Page<BookCard>>, ApiError> {
+async fn books(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Page<BookCard>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let (limit, offset) = lq.paging()?;
     let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
@@ -1084,7 +1577,9 @@ async fn books(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQu
     c.scope(&mut qb, "b.library_id", lq.library()?);
     if let Some(k) = lq.kind.as_deref().filter(|s| !s.is_empty()) {
         if !["ebook", "comic", "audiobook"].contains(&k) {
-            return Err(ApiError::bad_request("kind must be ebook, comic or audiobook"));
+            return Err(ApiError::bad_request(
+                "kind must be ebook, comic or audiobook",
+            ));
         }
         qb.push(" AND b.kind = ").push_bind(k.to_string());
     }
@@ -1095,7 +1590,13 @@ async fn books(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQu
         qb.push(" AND b.author = ").push_bind(s.to_string());
     }
     if let Some(q) = lq.q.as_deref().filter(|q| !q.is_empty()) {
-        qb.push(" AND (b.title ILIKE ").push_bind(like(q)).push(" OR b.author ILIKE ").push_bind(like(q)).push(" OR b.series ILIKE ").push_bind(like(q)).push(")");
+        qb.push(" AND (b.title ILIKE ")
+            .push_bind(like(q))
+            .push(" OR b.author ILIKE ")
+            .push_bind(like(q))
+            .push(" OR b.series ILIKE ")
+            .push_bind(like(q))
+            .push(")");
     }
     match lq.filter.as_deref() {
         None | Some("") | Some("all") => {}
@@ -1118,12 +1619,23 @@ async fn books(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQu
         Some("recent") => " ORDER BY bp.updated_at DESC NULLS LAST, b.id DESC",
         _ => return Err(ApiError::bad_request("unknown sort")),
     });
-    qb.push(" LIMIT ").push_bind(limit + 1).push(" OFFSET ").push_bind(offset);
+    qb.push(" LIMIT ")
+        .push_bind(limit + 1)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let rows: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
-    Ok(Json(page(rows.iter().map(BookRow::card).collect(), limit, offset)))
+    Ok(Json(page(
+        rows.iter().map(BookRow::card).collect(),
+        limit,
+        offset,
+    )))
 }
 
-async fn books_continue(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Vec<BookCard>>, ApiError> {
+async fn books_continue(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Vec<BookCard>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
     book_from(c.profile)(&mut qb);
@@ -1133,7 +1645,11 @@ async fn books_continue(State(state): State<ApiState>, a: Authed, Query(lq): Que
     Ok(Json(rows.iter().map(BookRow::card).collect()))
 }
 
-async fn book_series(State(state): State<ApiState>, a: Authed, Query(lq): Query<ListQuery>) -> Result<Json<Vec<SeriesCard>>, ApiError> {
+async fn book_series(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<Vec<SeriesCard>>, ApiError> {
     let c = ctx(&state, &a).await?;
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT b.series, count(*), min(b.author), (array_agg(b.art_key ORDER BY b.series_index NULLS LAST, b.id) FILTER (WHERE b.art_key IS NOT NULL))[1]
@@ -1144,8 +1660,18 @@ async fn book_series(State(state): State<ApiState>, a: Authed, Query(lq): Query<
         qb.push(" AND b.kind = ").push_bind(k.to_string());
     }
     qb.push(" GROUP BY b.series ORDER BY lower(b.series)");
-    let rows: Vec<(String, i64, Option<String>, Option<String>)> = qb.build_query_as().fetch_all(&c.pool).await?;
-    Ok(Json(rows.into_iter().map(|(name, count, author, key)| SeriesCard { art: art_for(key.as_deref(), &name), name, count, author }).collect()))
+    let rows: Vec<(String, i64, Option<String>, Option<String>)> =
+        qb.build_query_as().fetch_all(&c.pool).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(name, count, author, key)| SeriesCard {
+                art: art_for(key.as_deref(), &name),
+                name,
+                count,
+                author,
+            })
+            .collect(),
+    ))
 }
 
 async fn book_row(c: &Ctx, id: &str) -> Result<BookRow, ApiError> {
@@ -1154,7 +1680,10 @@ async fn book_row(c: &Ctx, id: &str) -> Result<BookRow, ApiError> {
     book_from(c.profile)(&mut qb);
     qb.push(" AND b.id = ").push_bind(id);
     c.scope(&mut qb, "b.library_id", None);
-    qb.build_query_as().fetch_optional(&c.pool).await?.ok_or_else(|| ApiError::not_found("no such book"))
+    qb.build_query_as()
+        .fetch_optional(&c.pool)
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such book"))
 }
 
 #[derive(FromRow)]
@@ -1178,11 +1707,20 @@ async fn book_files(c: &Ctx, book: i64) -> Result<Vec<BookFileRow>, ApiError> {
     .await?)
 }
 
-async fn book_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<BookDetail>, ApiError> {
+async fn book_detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<BookDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let r = book_row(&c, &id).await?;
     let files = book_files(&c, r.id).await?;
-    let chapters: Vec<(i32, String, i64, Option<i64>)> = sqlx::query_as("SELECT idx, title, start_ms, end_ms FROM book_chapters WHERE book_id = $1 ORDER BY idx").bind(r.id).fetch_all(&c.pool).await?;
+    let chapters: Vec<(i32, String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT idx, title, start_ms, end_ms FROM book_chapters WHERE book_id = $1 ORDER BY idx",
+    )
+    .bind(r.id)
+    .fetch_all(&c.pool)
+    .await?;
     let progress: Option<(String, f32, bool, DateTime<Utc>)> =
         sqlx::query_as("SELECT position, percent, finished, updated_at FROM book_progress WHERE profile_id = $1 AND book_id = $2").bind(c.profile.0).bind(r.id).fetch_optional(&c.pool).await?;
     let first_path = files.first().map(|f| f.path.clone()).unwrap_or_default();
@@ -1211,71 +1749,182 @@ async fn book_detail(State(state): State<ApiState>, a: Authed, Path(id): Path<St
         isbn: r.isbn.clone(),
         file_url: (!multi && !files.is_empty()).then(|| format!("/api/v1/books/{}/file", r.id)),
         mime: book_mime(&first_path, &r.format).into(),
-        pages_url: (r.kind == "comic" && r.format == "cbz").then(|| format!("/api/v1/books/{}/pages/{{n}}", r.id)),
-        chapters: chapters.into_iter().map(|(index, title, start_ms, end_ms)| ChapterDto { index, title, start_ms, end_ms }).collect(),
+        pages_url: (r.kind == "comic" && r.format == "cbz")
+            .then(|| format!("/api/v1/books/{}/pages/{{n}}", r.id)),
+        chapters: chapters
+            .into_iter()
+            .map(|(index, title, start_ms, end_ms)| ChapterDto {
+                index,
+                title,
+                start_ms,
+                end_ms,
+            })
+            .collect(),
         parts,
-        resume: progress.map(|(position, percent, finished, at)| BookProgress { position, percent, finished, updated_at: at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true) }),
+        resume: progress.map(|(position, percent, finished, at)| BookProgress {
+            position,
+            percent,
+            finished,
+            updated_at: at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        }),
     }))
 }
 
-async fn book_file(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn book_file(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let c = ctx(&state, &a).await?;
     let r = book_row(&c, &id).await?;
-    let f = book_files(&c, r.id).await?.into_iter().next().ok_or_else(|| ApiError::not_found("the book has no file"))?;
-    serve_source(&state, &f.source, &f.path, f.size, &headers, book_mime(&f.path, &r.format)).await
+    let f = book_files(&c, r.id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::not_found("the book has no file"))?;
+    serve_source(
+        &state,
+        &f.source,
+        &f.path,
+        f.size,
+        &headers,
+        book_mime(&f.path, &r.format),
+    )
+    .await
 }
 
-async fn book_part(State(state): State<ApiState>, a: Authed, Path((id, n)): Path<(String, usize)>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn book_part(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path((id, n)): Path<(String, usize)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let c = ctx(&state, &a).await?;
     let r = book_row(&c, &id).await?;
     let files = book_files(&c, r.id).await?;
-    let f = files.get(n).ok_or_else(|| ApiError::not_found("no such part"))?;
-    serve_source(&state, &f.source, &f.path, f.size, &headers, audio_mime(&f.path)).await
+    let f = files
+        .get(n)
+        .ok_or_else(|| ApiError::not_found("no such part"))?;
+    serve_source(
+        &state,
+        &f.source,
+        &f.path,
+        f.size,
+        &headers,
+        audio_mime(&f.path),
+    )
+    .await
 }
 
-async fn book_page(State(state): State<ApiState>, a: Authed, Path((id, n)): Path<(String, usize)>, Query(q): Query<WidthQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn book_page(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path((id, n)): Path<(String, usize)>,
+    Query(q): Query<WidthQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let c = ctx(&state, &a).await?;
     let r = book_row(&c, &id).await?;
     if r.kind != "comic" || r.format != "cbz" {
         return Err(ApiError::unsupported("only CBZ comics have page images"));
     }
-    let meta: Value = sqlx::query_scalar("SELECT meta FROM books WHERE id = $1").bind(r.id).fetch_one(&c.pool).await?;
-    let name = meta.get("pages").and_then(Value::as_array).and_then(|p| p.get(n)).and_then(Value::as_str).ok_or_else(|| ApiError::not_found("no such page"))?.to_string();
-    let f = book_files(&c, r.id).await?.into_iter().next().ok_or_else(|| ApiError::not_found("the book has no file"))?;
-    let src: Arc<tachyon_source::Source> = state.hooks.source(&f.source).ok_or_else(|| ApiError::bad_gateway("source is not available"))?;
-    let (path, size, entry, handle) = (f.path.clone(), f.size.max(0) as u64, name.clone(), tokio::runtime::Handle::current());
+    let meta: Value = sqlx::query_scalar("SELECT meta FROM books WHERE id = $1")
+        .bind(r.id)
+        .fetch_one(&c.pool)
+        .await?;
+    let name = meta
+        .get("pages")
+        .and_then(Value::as_array)
+        .and_then(|p| p.get(n))
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::not_found("no such page"))?
+        .to_string();
+    let f = book_files(&c, r.id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::not_found("the book has no file"))?;
+    let src: Arc<tachyon_source::Source> = state
+        .hooks
+        .source(&f.source)
+        .ok_or_else(|| ApiError::bad_gateway("source is not available"))?;
+    let (path, size, entry, handle) = (
+        f.path.clone(),
+        f.size.max(0) as u64,
+        name.clone(),
+        tokio::runtime::Handle::current(),
+    );
     let load = async move {
         tokio::task::spawn_blocking(move || {
-            let r = tachyon_media::RangeReader::new(src, &path, size, tachyon_media::ReadBudget::new(96 << 20), handle);
+            let r = tachyon_media::RangeReader::new(
+                src,
+                &path,
+                size,
+                tachyon_media::ReadBudget::new(96 << 20),
+                handle,
+            );
             tachyon_media::comic::read_entry(r, &entry)
         })
         .await
         .map_err(|e| ArtError::Download(e.to_string()))?
         .map_err(|e| ArtError::Download(e.to_string()))
     };
-    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"));
+    let cache = (
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
     match q.w {
         Some(w) => {
-            let store = state.art.as_ref().ok_or_else(|| ApiError::not_found("no artwork store"))?;
+            let store = state
+                .art
+                .as_ref()
+                .ok_or_else(|| ApiError::not_found("no artwork store"))?;
             let id = format!("book{}-{}-{}", r.id, f.size, name);
-            let v = store.photo_variant(&id, w, 1, load).await.map_err(|e| match e {
-                ArtError::NotAnImage(_) => ApiError::unsupported("this page cannot be resized; use the original"),
-                ArtError::Download(m) => ApiError::bad_gateway(&m),
-                other => ApiError::internal(&other.to_string()),
-            })?;
+            let v = store
+                .photo_variant(&id, w, 1, load)
+                .await
+                .map_err(|e| match e {
+                    ArtError::NotAnImage(_) => {
+                        ApiError::unsupported("this page cannot be resized; use the original")
+                    }
+                    ArtError::Download(m) => ApiError::bad_gateway(&m),
+                    other => ApiError::internal(&other.to_string()),
+                })?;
             immutable(&headers, v)
         }
         None => {
-            let bytes = load.await.map_err(|e| ApiError::bad_gateway(&e.to_string()))?;
-            Ok(([cache, (header::CONTENT_TYPE, HeaderValue::from_static(image_mime(&name)))], bytes).into_response())
+            let bytes = load
+                .await
+                .map_err(|e| ApiError::bad_gateway(&e.to_string()))?;
+            Ok((
+                [
+                    cache,
+                    (
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static(image_mime(&name)),
+                    ),
+                ],
+                bytes,
+            )
+                .into_response())
         }
     }
 }
 
-async fn put_progress(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(p): Json<ProgressPut>) -> Result<StatusCode, ApiError> {
+async fn put_progress(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(p): Json<ProgressPut>,
+) -> Result<StatusCode, ApiError> {
     let c = ctx(&state, &a).await?;
     let r = book_row(&c, &id).await?;
-    let percent = if p.percent.is_finite() { p.percent.clamp(0.0, 1.0) } else { 0.0 };
+    let percent = if p.percent.is_finite() {
+        p.percent.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let finished = p.finished.unwrap_or(percent >= 0.98);
     sqlx::query(
         "INSERT INTO book_progress (profile_id, book_id, position, percent, finished, updated_at) VALUES ($1, $2, $3, $4, $5, now())
@@ -1292,10 +1941,18 @@ async fn put_progress(State(state): State<ApiState>, a: Authed, Path(id): Path<S
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_progress(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn delete_progress(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
     let c = ctx(&state, &a).await?;
     let r = book_row(&c, &id).await?;
-    sqlx::query("DELETE FROM book_progress WHERE profile_id = $1 AND book_id = $2").bind(c.profile.0).bind(r.id).execute(&c.pool).await?;
+    sqlx::query("DELETE FROM book_progress WHERE profile_id = $1 AND book_id = $2")
+        .bind(c.profile.0)
+        .bind(r.id)
+        .execute(&c.pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1304,11 +1961,13 @@ async fn delete_progress(State(state): State<ApiState>, a: Authed, Path(id): Pat
 /// A playlist id of the caller's profile (others' answer 404).
 async fn mpl_owned(c: &Ctx, id: &str) -> Result<i64, ApiError> {
     let id = pid(id, "no such playlist")?;
-    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM music_playlists WHERE id = $1 AND profile_id = $2)")
-        .bind(id)
-        .bind(c.profile.0)
-        .fetch_one(&c.pool)
-        .await?;
+    let ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM music_playlists WHERE id = $1 AND profile_id = $2)",
+    )
+    .bind(id)
+    .bind(c.profile.0)
+    .fetch_one(&c.pool)
+    .await?;
     if !ok {
         return Err(ApiError::not_found("no such playlist"));
     }
@@ -1380,7 +2039,9 @@ struct MplCreate {
 fn mpl_name(n: &str) -> Result<String, ApiError> {
     let n = n.trim();
     if n.is_empty() || n.chars().count() > 120 {
-        return Err(ApiError::bad_request("a playlist needs a name of 1 to 120 characters"));
+        return Err(ApiError::bad_request(
+            "a playlist needs a name of 1 to 120 characters",
+        ));
     }
     Ok(n.to_string())
 }
@@ -1390,7 +2051,10 @@ async fn mpl_tracks(c: &Ctx, ids: &[String]) -> Result<Vec<i64>, ApiError> {
     if ids.len() > 2000 {
         return Err(ApiError::bad_request("at most 2000 tracks at once"));
     }
-    let ids: Vec<i64> = ids.iter().map(|s| pid(s, "no such track")).collect::<Result<_, _>>()?;
+    let ids: Vec<i64> = ids
+        .iter()
+        .map(|s| pid(s, "no such track"))
+        .collect::<Result<_, _>>()?;
     let found = c.tracks_by_ids(&ids).await?;
     if found.len() != ids.len() {
         return Err(ApiError::not_found("no such track"));
@@ -1400,9 +2064,15 @@ async fn mpl_tracks(c: &Ctx, ids: &[String]) -> Result<Vec<i64>, ApiError> {
 
 async fn mpl_insert(c: &Ctx, pl: i64, ids: &[i64], at: Option<i32>) -> Result<(), ApiError> {
     let mut tx = c.pool.begin().await?;
-    let len: i64 = sqlx::query_scalar("SELECT count(*) FROM music_playlist_items WHERE playlist_id = $1").bind(pl).fetch_one(&mut *tx).await?;
+    let len: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM music_playlist_items WHERE playlist_id = $1")
+            .bind(pl)
+            .fetch_one(&mut *tx)
+            .await?;
     if len + ids.len() as i64 > 10_000 {
-        return Err(ApiError::bad_request("a playlist holds at most 10000 tracks"));
+        return Err(ApiError::bad_request(
+            "a playlist holds at most 10000 tracks",
+        ));
     }
     let at = at.map(|p| p.clamp(0, len as i32)).unwrap_or(len as i32);
     // Renumber densely, leaving a gap for the new tracks.
@@ -1416,14 +2086,28 @@ async fn mpl_insert(c: &Ctx, pl: i64, ids: &[i64], at: Option<i32>) -> Result<()
     .execute(&mut *tx)
     .await?;
     for (k, f) in ids.iter().enumerate() {
-        sqlx::query("INSERT INTO music_playlist_items (playlist_id, file_id, position) VALUES ($1, $2, $3)").bind(pl).bind(f).bind(at + k as i32).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO music_playlist_items (playlist_id, file_id, position) VALUES ($1, $2, $3)",
+        )
+        .bind(pl)
+        .bind(f)
+        .bind(at + k as i32)
+        .execute(&mut *tx)
+        .await?;
     }
-    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1").bind(pl).execute(&mut *tx).await?;
+    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1")
+        .bind(pl)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
 
-async fn mpl_create(State(state): State<ApiState>, a: Authed, Json(b): Json<MplCreate>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+async fn mpl_create(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<MplCreate>,
+) -> Result<Json<MusicPlaylistDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let name = mpl_name(&b.name)?;
     let ids = mpl_tracks(&c, &b.track_ids).await?;
@@ -1440,19 +2124,47 @@ async fn mpl_create(State(state): State<ApiState>, a: Authed, Json(b): Json<MplC
 }
 
 async fn mpl_detail(c: &Ctx, id: i64) -> Result<MusicPlaylistDetail, ApiError> {
-    let row: MplRow = sqlx::query_as("SELECT id, name, description, updated_at FROM music_playlists WHERE id = $1").bind(id).fetch_one(&c.pool).await?;
-    let entries: Vec<(i64, i64)> = sqlx::query_as("SELECT id, file_id FROM music_playlist_items WHERE playlist_id = $1 ORDER BY position, id").bind(id).fetch_all(&c.pool).await?;
+    let row: MplRow = sqlx::query_as(
+        "SELECT id, name, description, updated_at FROM music_playlists WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&c.pool)
+    .await?;
+    let entries: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT id, file_id FROM music_playlist_items WHERE playlist_id = $1 ORDER BY position, id",
+    )
+    .bind(id)
+    .fetch_all(&c.pool)
+    .await?;
     let ids: Vec<i64> = entries.iter().map(|e| e.1).collect();
-    let tracks: std::collections::HashMap<i64, TrackDto> = c.tracks_by_ids(&ids).await?.iter().map(|t| (t.file_id, t.dto())).collect();
+    let tracks: std::collections::HashMap<i64, TrackDto> = c
+        .tracks_by_ids(&ids)
+        .await?
+        .iter()
+        .map(|t| (t.file_id, t.dto()))
+        .collect();
     let items = entries
         .iter()
-        .filter_map(|(item, f)| tracks.get(f).map(|t| MusicPlaylistItem { item_id: item.to_string(), track: t.clone() }))
+        .filter_map(|(item, f)| {
+            tracks.get(f).map(|t| MusicPlaylistItem {
+                item_id: item.to_string(),
+                track: t.clone(),
+            })
+        })
         .collect();
-    let card = c.mpl_cards(vec![row]).await?.pop().expect("one row in, one card out");
+    let card = c
+        .mpl_cards(vec![row])
+        .await?
+        .pop()
+        .expect("one row in, one card out");
     Ok(MusicPlaylistDetail { card, items })
 }
 
-async fn mpl_get(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+async fn mpl_get(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<MusicPlaylistDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = mpl_owned(&c, &id).await?;
     Ok(Json(mpl_detail(&c, id).await?))
@@ -1464,23 +2176,45 @@ struct MplPatch {
     description: Option<String>,
 }
 
-async fn mpl_update(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<MplPatch>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+async fn mpl_update(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<MplPatch>,
+) -> Result<Json<MusicPlaylistDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = mpl_owned(&c, &id).await?;
     if let Some(n) = &b.name {
-        sqlx::query("UPDATE music_playlists SET name = $2, updated_at = now() WHERE id = $1").bind(id).bind(mpl_name(n)?).execute(&c.pool).await?;
+        sqlx::query("UPDATE music_playlists SET name = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(mpl_name(n)?)
+            .execute(&c.pool)
+            .await?;
     }
     if let Some(d) = &b.description {
         let d = Some(d.trim()).filter(|d| !d.is_empty());
-        sqlx::query("UPDATE music_playlists SET description = $2, updated_at = now() WHERE id = $1").bind(id).bind(d).execute(&c.pool).await?;
+        sqlx::query(
+            "UPDATE music_playlists SET description = $2, updated_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(d)
+        .execute(&c.pool)
+        .await?;
     }
     Ok(Json(mpl_detail(&c, id).await?))
 }
 
-async fn mpl_delete(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn mpl_delete(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = mpl_owned(&c, &id).await?;
-    sqlx::query("DELETE FROM music_playlists WHERE id = $1").bind(id).execute(&c.pool).await?;
+    sqlx::query("DELETE FROM music_playlists WHERE id = $1")
+        .bind(id)
+        .execute(&c.pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1492,7 +2226,12 @@ struct MplAdd {
     position: Option<i32>,
 }
 
-async fn mpl_add(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<MplAdd>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+async fn mpl_add(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<MplAdd>,
+) -> Result<Json<MusicPlaylistDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = mpl_owned(&c, &id).await?;
     if b.track_ids.is_empty() {
@@ -1503,15 +2242,27 @@ async fn mpl_add(State(state): State<ApiState>, a: Authed, Path(id): Path<String
     Ok(Json(mpl_detail(&c, id).await?))
 }
 
-async fn mpl_remove(State(state): State<ApiState>, a: Authed, Path((id, item)): Path<(String, String)>) -> Result<StatusCode, ApiError> {
+async fn mpl_remove(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path((id, item)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = mpl_owned(&c, &id).await?;
     let item = pid(&item, "no such playlist entry")?;
-    let n = sqlx::query("DELETE FROM music_playlist_items WHERE id = $1 AND playlist_id = $2").bind(item).bind(id).execute(&c.pool).await?.rows_affected();
+    let n = sqlx::query("DELETE FROM music_playlist_items WHERE id = $1 AND playlist_id = $2")
+        .bind(item)
+        .bind(id)
+        .execute(&c.pool)
+        .await?
+        .rows_affected();
     if n == 0 {
         return Err(ApiError::not_found("no such playlist entry"));
     }
-    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1").bind(id).execute(&c.pool).await?;
+    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&c.pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1522,22 +2273,44 @@ struct MplOrder {
     item_ids: Vec<String>,
 }
 
-async fn mpl_order(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<MplOrder>) -> Result<Json<MusicPlaylistDetail>, ApiError> {
+async fn mpl_order(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<MplOrder>,
+) -> Result<Json<MusicPlaylistDetail>, ApiError> {
     let c = ctx(&state, &a).await?;
     let id = mpl_owned(&c, &id).await?;
-    let want: Vec<i64> = b.item_ids.iter().map(|s| pid(s, "no such playlist entry")).collect::<Result<_, _>>()?;
-    let mut have: Vec<i64> = sqlx::query_scalar("SELECT id FROM music_playlist_items WHERE playlist_id = $1").bind(id).fetch_all(&c.pool).await?;
+    let want: Vec<i64> = b
+        .item_ids
+        .iter()
+        .map(|s| pid(s, "no such playlist entry"))
+        .collect::<Result<_, _>>()?;
+    let mut have: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM music_playlist_items WHERE playlist_id = $1")
+            .bind(id)
+            .fetch_all(&c.pool)
+            .await?;
     let mut sorted = want.clone();
     sorted.sort_unstable();
     have.sort_unstable();
     if sorted != have {
-        return Err(ApiError::bad_request("itemIds must list every entry of the playlist exactly once"));
+        return Err(ApiError::bad_request(
+            "itemIds must list every entry of the playlist exactly once",
+        ));
     }
     let mut tx = c.pool.begin().await?;
     for (pos, item) in want.iter().enumerate() {
-        sqlx::query("UPDATE music_playlist_items SET position = $2 WHERE id = $1").bind(item).bind(pos as i32).execute(&mut *tx).await?;
+        sqlx::query("UPDATE music_playlist_items SET position = $2 WHERE id = $1")
+            .bind(item)
+            .bind(pos as i32)
+            .execute(&mut *tx)
+            .await?;
     }
-    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE music_playlists SET updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(Json(mpl_detail(&c, id).await?))
 }

@@ -51,10 +51,20 @@ pub struct Perms {
 }
 
 /// The permission keys a user's `requests` object may hold.
-pub const BOOL_KEYS: [&str; 7] = ["requestMovies", "requestSeries", "autoApproveMovies", "autoApproveSeries", "manageRequests", "reportIssues", "manageIssues"];
+pub const BOOL_KEYS: [&str; 7] = [
+    "requestMovies",
+    "requestSeries",
+    "autoApproveMovies",
+    "autoApproveSeries",
+    "manageRequests",
+    "reportIssues",
+    "manageIssues",
+];
 
 fn flag(v: &Value, k: &str, default: bool) -> bool {
-    v.pointer(&format!("/requests/{k}")).and_then(Value::as_bool).unwrap_or(default)
+    v.pointer(&format!("/requests/{k}"))
+        .and_then(Value::as_bool)
+        .unwrap_or(default)
 }
 
 fn quota(v: &Value, k: &str, default: Quota) -> Quota {
@@ -96,12 +106,21 @@ impl Perms {
         if self.admin {
             return self.auto_approve_admins;
         }
-        self.manage_requests || if media_type == "movie" { self.auto_approve_movies } else { self.auto_approve_series }
+        self.manage_requests
+            || if media_type == "movie" {
+                self.auto_approve_movies
+            } else {
+                self.auto_approve_series
+            }
     }
 
     /// Admins and request managers are never limited.
     pub fn quota_for(&self, media_type: &str) -> Option<Quota> {
-        let q = if media_type == "movie" { self.movie_quota } else { self.series_quota };
+        let q = if media_type == "movie" {
+            self.movie_quota
+        } else {
+            self.series_quota
+        };
         (!self.manage_requests && q.active()).then_some(q)
     }
 
@@ -140,7 +159,13 @@ pub struct QuotaState {
 
 pub fn quota_state(q: Quota, used: i64) -> QuotaState {
     let remaining = (q.limit - used).max(0);
-    QuotaState { limit: q.limit, days: q.days, used, remaining, restricted: remaining == 0 }
+    QuotaState {
+        limit: q.limit,
+        days: q.days,
+        used,
+        remaining,
+        restricted: remaining == 0,
+    }
 }
 
 /// How much of the quota the user has used in the window (declined requests are given back).
@@ -158,7 +183,9 @@ pub async fn used(pool: &PgPool, user: i64, media_type: &str, days: i64) -> Resu
         .into_iter()
         .map(|(s, e)| {
             let seasons: Option<Vec<i32>> = s.and_then(|v| serde_json::from_value(v).ok());
-            let eps: Vec<crate::missing::Ep> = e.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+            let eps: Vec<crate::missing::Ep> = e
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
             let eps: Vec<(i32, i32)> = eps.iter().map(|e| (e.season, e.episode)).collect();
             cost(media_type, seasons.as_deref(), &eps)
         })
@@ -169,17 +196,24 @@ pub async fn used(pool: &PgPool, user: i64, media_type: &str, days: i64) -> Resu
 pub async fn quota_status(pool: &PgPool, user: i64, p: &Perms) -> Result<Value, ApiError> {
     let mut m = Map::new();
     for t in ["movie", "tv"] {
-        m.insert(t.into(), match p.quota_for(t) {
-            Some(q) => json!(quota_state(q, used(pool, user, t, q.days).await?)),
-            None => Value::Null,
-        });
+        m.insert(
+            t.into(),
+            match p.quota_for(t) {
+                Some(q) => json!(quota_state(q, used(pool, user, t, q.days).await?)),
+                None => Value::Null,
+            },
+        );
     }
     Ok(Value::Object(m))
 }
 
 /// "2 of 5 requests left this week" (None when there is no limit).
 pub fn quota_text(kind: &str, s: &QuotaState) -> String {
-    let what = if kind == "movie" { "movie requests" } else { "season requests" };
+    let what = if kind == "movie" {
+        "movie requests"
+    } else {
+        "season requests"
+    };
     let when = match s.days {
         1 => "today".to_string(),
         7 => "this week".to_string(),
@@ -190,27 +224,57 @@ pub fn quota_text(kind: &str, s: &QuotaState) -> String {
 }
 
 pub async fn defaults(pool: &PgPool) -> Result<Defaults, ApiError> {
-    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'requests'").fetch_optional(pool).await?;
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'requests'")
+        .fetch_optional(pool)
+        .await?;
     let v = v.unwrap_or(Value::Null);
-    let q = |k: &str| v.get(k).and_then(|q| serde_json::from_value::<Quota>(q.clone()).ok()).unwrap_or_default();
-    Ok(Defaults { movie_quota: q("movieQuota"), series_quota: q("seriesQuota"), auto_approve_admins: v.get("autoApproveAdmins").and_then(Value::as_bool).unwrap_or(true) })
+    let q = |k: &str| {
+        v.get(k)
+            .and_then(|q| serde_json::from_value::<Quota>(q.clone()).ok())
+            .unwrap_or_default()
+    };
+    Ok(Defaults {
+        movie_quota: q("movieQuota"),
+        series_quota: q("seriesQuota"),
+        auto_approve_admins: v
+            .get("autoApproveAdmins")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    })
 }
 
 pub async fn perms_of(pool: &PgPool, user: i64) -> Result<Perms, ApiError> {
-    let v = crate::admin_queries::permissions_of(pool, user).await?.ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
+    let v = crate::admin_queries::permissions_of(pool, user)
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
     Ok(Perms::from_value(&v, &defaults(pool).await?))
 }
 
 /// Keeps a user's request permissions when their `permissions` object is rebuilt, applying the
 /// `requests` object of the update (`{ requestMovies: false, movieQuota: {limit, days}, ... }`;
 /// a `null` quota clears the override).
-pub fn carry(perms: &mut Value, current: &Value, update: &Map<String, Value>) -> Result<(), ApiError> {
-    let mut r: Map<String, Value> = current.get("requests").and_then(Value::as_object).cloned().unwrap_or_default();
+pub fn carry(
+    perms: &mut Value,
+    current: &Value,
+    update: &Map<String, Value>,
+) -> Result<(), ApiError> {
+    let mut r: Map<String, Value> = current
+        .get("requests")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     if let Some(u) = update.get("requests") {
-        let u = u.as_object().ok_or_else(|| ApiError::bad_request("requests must be an object"))?;
+        let u = u
+            .as_object()
+            .ok_or_else(|| ApiError::bad_request("requests must be an object"))?;
         for k in BOOL_KEYS {
             if let Some(v) = u.get(k) {
-                r.insert(k.into(), json!(v.as_bool().ok_or_else(|| ApiError::bad_request(&format!("{k} must be true or false")))?));
+                r.insert(
+                    k.into(),
+                    json!(v.as_bool().ok_or_else(|| ApiError::bad_request(&format!(
+                        "{k} must be true or false"
+                    )))?),
+                );
             }
         }
         for k in ["movieQuota", "seriesQuota"] {
@@ -220,9 +284,13 @@ pub fn carry(perms: &mut Value, current: &Value, update: &Map<String, Value>) ->
                     r.remove(k);
                 }
                 Some(q) => {
-                    let q: Quota = serde_json::from_value(q.clone()).map_err(|_| ApiError::bad_request(&format!("{k} must be {{limit, days}}")))?;
+                    let q: Quota = serde_json::from_value(q.clone()).map_err(|_| {
+                        ApiError::bad_request(&format!("{k} must be {{limit, days}}"))
+                    })?;
                     if q.limit < 0 || q.days < 0 || q.limit > 1000 || q.days > 3650 {
-                        return Err(ApiError::bad_request(&format!("{k}: limit and days must be sensible positive numbers")));
+                        return Err(ApiError::bad_request(&format!(
+                            "{k}: limit and days must be sensible positive numbers"
+                        )));
                     }
                     r.insert(k.into(), json!(q));
                 }
@@ -306,14 +374,19 @@ mod tests {
     use super::*;
 
     fn d() -> Defaults {
-        Defaults { auto_approve_admins: true, ..Default::default() }
+        Defaults {
+            auto_approve_admins: true,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn defaults_allow_requests_but_not_auto_approval() {
         let p = Perms::from_value(&json!({}), &d());
         assert!(p.can_request("movie") && p.can_request("tv"));
-        assert!(!p.auto_approves("movie") && !p.manage_requests && p.report_issues && !p.manage_issues);
+        assert!(
+            !p.auto_approves("movie") && !p.manage_requests && p.report_issues && !p.manage_issues
+        );
     }
 
     #[test]
@@ -332,19 +405,38 @@ mod tests {
     fn per_type_request_permissions() {
         let p = Perms::from_value(&json!({"requests": {"requestSeries": false}}), &d());
         assert!(p.can_request("movie") && !p.can_request("tv"));
-        let admin = Perms::from_value(&json!({"admin": true, "requests": {"requestSeries": false}}), &d());
+        let admin = Perms::from_value(
+            &json!({"admin": true, "requests": {"requestSeries": false}}),
+            &d(),
+        );
         assert!(admin.can_request("tv"), "admins can always request");
     }
 
     #[test]
     fn quotas_use_the_user_override_then_the_default_and_skip_managers() {
-        let dd = Defaults { movie_quota: Quota { limit: 5, days: 7 }, ..d() };
-        assert_eq!(Perms::from_value(&json!({}), &dd).quota_for("movie"), Some(Quota { limit: 5, days: 7 }));
+        let dd = Defaults {
+            movie_quota: Quota { limit: 5, days: 7 },
+            ..d()
+        };
+        assert_eq!(
+            Perms::from_value(&json!({}), &dd).quota_for("movie"),
+            Some(Quota { limit: 5, days: 7 })
+        );
         assert_eq!(Perms::from_value(&json!({}), &dd).quota_for("tv"), None);
         let own = json!({"requests": {"movieQuota": {"limit": 2, "days": 1}}});
-        assert_eq!(Perms::from_value(&own, &dd).quota_for("movie"), Some(Quota { limit: 2, days: 1 }));
-        assert_eq!(Perms::from_value(&json!({"admin": true}), &dd).quota_for("movie"), None);
-        assert_eq!(Perms::from_value(&json!({"requests": {"manageRequests": true}}), &dd).quota_for("movie"), None);
+        assert_eq!(
+            Perms::from_value(&own, &dd).quota_for("movie"),
+            Some(Quota { limit: 2, days: 1 })
+        );
+        assert_eq!(
+            Perms::from_value(&json!({"admin": true}), &dd).quota_for("movie"),
+            None
+        );
+        assert_eq!(
+            Perms::from_value(&json!({"requests": {"manageRequests": true}}), &dd)
+                .quota_for("movie"),
+            None
+        );
     }
 
     #[test]
@@ -358,7 +450,10 @@ mod tests {
     fn quota_text_reads_like_seerr() {
         let s = quota_state(Quota { limit: 5, days: 7 }, 3);
         assert_eq!((s.remaining, s.restricted), (2, false));
-        assert_eq!(quota_text("movie", &s), "2 of 5 movie requests left this week");
+        assert_eq!(
+            quota_text("movie", &s),
+            "2 of 5 movie requests left this week"
+        );
         assert!(quota_state(Quota { limit: 1, days: 30 }, 4).restricted);
     }
 
@@ -392,7 +487,10 @@ mod tests {
         let mut next = json!({"admin": false});
         let upd = json!({"requests": {"manageRequests": true, "movieQuota": null}});
         carry(&mut next, &current, upd.as_object().unwrap()).unwrap();
-        assert_eq!(next["requests"], json!({"requestMovies": false, "manageRequests": true}));
+        assert_eq!(
+            next["requests"],
+            json!({"requestMovies": false, "manageRequests": true})
+        );
         let bad = json!({"requests": {"requestMovies": "yes"}});
         assert!(carry(&mut json!({}), &current, bad.as_object().unwrap()).is_err());
     }

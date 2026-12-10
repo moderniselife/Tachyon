@@ -22,7 +22,9 @@ impl Fonts {
             bebas: f(include_bytes!("../fonts/BebasNeue_400Regular.ttf")),
             oswald: f(include_bytes!("../fonts/Oswald_600SemiBold.ttf")),
             playfair: f(include_bytes!("../fonts/PlayfairDisplay_900Black.ttf")),
-            playfair_italic: f(include_bytes!("../fonts/PlayfairDisplay_500Medium_Italic.ttf")),
+            playfair_italic: f(include_bytes!(
+                "../fonts/PlayfairDisplay_500Medium_Italic.ttf"
+            )),
             cormorant: f(include_bytes!("../fonts/CormorantGaramond_500Medium.ttf")),
             archivo: f(include_bytes!("../fonts/ArchivoBlack_400Regular.ttf")),
         }
@@ -64,13 +66,18 @@ fn sat(c: [f32; 3]) -> f32 {
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 pub fn palette(img: &RgbImage) -> Palette {
     let s = imageops::resize(img, 96, 54, imageops::FilterType::Triangle);
     // Coarse colour histogram (4 bits a channel).
-    let mut bins: std::collections::HashMap<u16, (u32, [f32; 3])> = std::collections::HashMap::new();
+    let mut bins: std::collections::HashMap<u16, (u32, [f32; 3])> =
+        std::collections::HashMap::new();
     let mut px: Vec<[f32; 3]> = Vec::with_capacity((s.width() * s.height()) as usize);
     for p in s.pixels() {
         let c = to_f(p.0);
@@ -82,7 +89,10 @@ pub fn palette(img: &RgbImage) -> Palette {
             e.1[i] += c[i];
         }
     }
-    let mut common: Vec<(u32, [f32; 3])> = bins.into_values().map(|(n, s)| (n, s.map(|v| v / n as f32))).collect();
+    let mut common: Vec<(u32, [f32; 3])> = bins
+        .into_values()
+        .map(|(n, s)| (n, s.map(|v| v / n as f32)))
+        .collect();
     common.sort_by_key(|c| std::cmp::Reverse(c.0));
     common.truncate(24);
     px.sort_by(|a, b| lum(*a).total_cmp(&lum(*b)));
@@ -100,7 +110,9 @@ pub fn palette(img: &RgbImage) -> Palette {
     let accent = common
         .iter()
         .filter(|(_, c)| lum(*c) > 0.25 && lum(*c) < 0.85)
-        .max_by(|a, b| (sat(a.1) * (a.0 as f32).sqrt()).total_cmp(&(sat(b.1) * (b.0 as f32).sqrt())))
+        .max_by(|a, b| {
+            (sat(a.1) * (a.0 as f32).sqrt()).total_cmp(&(sat(b.1) * (b.0 as f32).sqrt()))
+        })
         .map(|(_, c)| *c)
         .unwrap_or([0.85, 0.75, 0.55]);
     // Push the accent to a confident, readable tone.
@@ -110,7 +122,11 @@ pub fn palette(img: &RgbImage) -> Palette {
         mix(lifted, [1.0, 1.0, 1.0], 0.08)
     };
     let light = mix([0.96, 0.95, 0.92], accent, 0.08);
-    Palette { shadow, accent, light }
+    Palette {
+        shadow,
+        accent,
+        light,
+    }
 }
 
 /// A filmic grade: a gentle S-curve, shadows pulled towards the palette's shadow colour and
@@ -132,7 +148,11 @@ pub fn grade(img: &mut RgbImage, pal: &Palette, strength: f32) {
         let shadow_w = ((0.45 - l) / 0.45).clamp(0.0, 1.0) * 0.22 * strength;
         let high_w = ((l - 0.6) / 0.4).clamp(0.0, 1.0) * 0.12 * strength;
         o = mix(o, mix(o, tint_low, 1.0), shadow_w);
-        o = [o[0] * mix([1.0; 3], tint_high, high_w)[0], o[1] * mix([1.0; 3], tint_high, high_w)[1], o[2] * mix([1.0; 3], tint_high, high_w)[2]];
+        o = [
+            o[0] * mix([1.0; 3], tint_high, high_w)[0],
+            o[1] * mix([1.0; 3], tint_high, high_w)[1],
+            o[2] * mix([1.0; 3], tint_high, high_w)[2],
+        ];
         *p = to_u8(o);
     }
 }
@@ -225,7 +245,15 @@ pub fn text_width(font: &FontRef, size: f32, text: &str, tracking: f32) -> f32 {
 }
 
 /// Draws `text` into a coverage mask with its left edge at `x` and its baseline at `y`.
-pub fn draw_mask(mask: &mut GrayImage, font: &FontRef, size: f32, text: &str, x: f32, y: f32, tracking: f32) {
+pub fn draw_mask(
+    mask: &mut GrayImage,
+    font: &FontRef,
+    size: f32,
+    text: &str,
+    x: f32,
+    y: f32,
+    tracking: f32,
+) {
     let f = font.as_scaled(PxScale::from(size));
     let mut pen = x;
     let mut prev = None;
@@ -283,7 +311,16 @@ pub struct Block {
 
 /// `fit`, then smaller if the block would be taller than `max_height`.
 #[allow(clippy::too_many_arguments)]
-pub fn fit_within(font: &FontRef, text: &str, width: f32, max_height: f32, max_lines: usize, max_size: f32, tracking: f32, leading: f32) -> Block {
+pub fn fit_within(
+    font: &FontRef,
+    text: &str,
+    width: f32,
+    max_height: f32,
+    max_lines: usize,
+    max_size: f32,
+    tracking: f32,
+    leading: f32,
+) -> Block {
     let mut b = fit(font, text, width, max_lines, max_size, tracking, leading);
     let h = block_height(font, &b);
     if h > max_height && h > 0.0 {
@@ -296,12 +333,24 @@ pub fn fit_within(font: &FontRef, text: &str, width: f32, max_height: f32, max_l
 
 /// Breaks `text` into at most `max_lines` balanced lines and finds the largest size (up to
 /// `max_size`) at which every line fits `width`. Fewer lines win unless more are much bigger.
-pub fn fit(font: &FontRef, text: &str, width: f32, max_lines: usize, max_size: f32, tracking: f32, leading: f32) -> Block {
+pub fn fit(
+    font: &FontRef,
+    text: &str,
+    width: f32,
+    max_lines: usize,
+    max_size: f32,
+    tracking: f32,
+    leading: f32,
+) -> Block {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut best: Option<(f32, Vec<String>)> = None;
     for lines in 1..=max_lines.min(words.len().max(1)) {
         let split = balanced(font, &words, lines, tracking);
-        let widest = split.iter().map(|l| text_width(font, 100.0, l, tracking)).fold(0.0, f32::max).max(1.0);
+        let widest = split
+            .iter()
+            .map(|l| text_width(font, 100.0, l, tracking))
+            .fold(0.0, f32::max)
+            .max(1.0);
         let size = (width / widest * 100.0).min(max_size);
         // A line more only if it buys at least a fifth more size.
         if best.as_ref().is_none_or(|(s, _)| size > s * 1.2) {
@@ -309,7 +358,11 @@ pub fn fit(font: &FontRef, text: &str, width: f32, max_lines: usize, max_size: f
         }
     }
     let (size, lines) = best.unwrap_or((max_size, vec![text.to_string()]));
-    Block { lines, size, line_height: size * leading }
+    Block {
+        lines,
+        size,
+        line_height: size * leading,
+    }
 }
 
 /// Splits words into `n` lines of as even a width as possible.
@@ -321,7 +374,15 @@ fn balanced(font: &FontRef, words: &[&str], n: usize, tracking: f32) -> Vec<Stri
     // Small inputs: try every split point combination (titles are short).
     let mut best: (f32, Vec<String>) = (f32::MAX, vec![words.join(" ")]);
     let mut cuts = vec![0usize; n - 1];
-    fn rec(font: &FontRef, words: &[&str], cuts: &mut Vec<usize>, i: usize, start: usize, tracking: f32, best: &mut (f32, Vec<String>)) {
+    fn rec(
+        font: &FontRef,
+        words: &[&str],
+        cuts: &mut Vec<usize>,
+        i: usize,
+        start: usize,
+        tracking: f32,
+        best: &mut (f32, Vec<String>),
+    ) {
         if i == cuts.len() {
             let mut lines = Vec::new();
             let mut s = 0;
@@ -330,7 +391,10 @@ fn balanced(font: &FontRef, words: &[&str], n: usize, tracking: f32) -> Vec<Stri
                 s = c;
             }
             lines.push(words[s..].join(" "));
-            let widest = lines.iter().map(|l| text_width(font, 100.0, l, tracking)).fold(0.0, f32::max);
+            let widest = lines
+                .iter()
+                .map(|l| text_width(font, 100.0, l, tracking))
+                .fold(0.0, f32::max);
             if widest < best.0 {
                 *best = (widest, lines);
             }
@@ -347,7 +411,16 @@ fn balanced(font: &FontRef, words: &[&str], n: usize, tracking: f32) -> Vec<Stri
 
 /// Draws a fitted block; `top` is the top of the first line's capitals. Returns the bottom.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_block(mask: &mut GrayImage, font: &FontRef, b: &Block, x: f32, width: f32, top: f32, align: Align, tracking: f32) -> f32 {
+pub fn draw_block(
+    mask: &mut GrayImage,
+    font: &FontRef,
+    b: &Block,
+    x: f32,
+    width: f32,
+    top: f32,
+    align: Align,
+    tracking: f32,
+) -> f32 {
     let cap = cap_height(font, b.size);
     let mut baseline = top + cap;
     for line in &b.lines {
@@ -365,7 +438,9 @@ pub fn draw_block(mask: &mut GrayImage, font: &FontRef, b: &Block, x: f32, width
 /// Height of capital letters at `size` (from the "H" glyph).
 pub fn cap_height(font: &FontRef, size: f32) -> f32 {
     let g = font.glyph_id('H').with_scale(PxScale::from(size));
-    font.outline_glyph(g).map(|o| o.px_bounds().height()).unwrap_or(size * 0.7)
+    font.outline_glyph(g)
+        .map(|o| o.px_bounds().height())
+        .unwrap_or(size * 0.7)
 }
 
 /// Height of a block from the top of its first capitals to its last baseline.

@@ -73,11 +73,25 @@ mod tests {
             tracing::info!(source = "rd", n = 3, "layer-test indexed {}", "a.mkv");
             tracing::warn!(target: "tachyon::probe", "layer-test slow");
         });
-        let lines = LogBuffer::global().query(&LogFilter { text: Some("layer-test".into()), ..Default::default() }, 10);
+        let lines = LogBuffer::global().query(
+            &LogFilter {
+                text: Some("layer-test".into()),
+                ..Default::default()
+            },
+            10,
+        );
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].level, Level::Info);
-        assert!(lines[0].message.starts_with("layer-test indexed a.mkv"), "{}", lines[0].message);
-        assert!(lines[0].message.contains("source=\"rd\"") || lines[0].message.contains("source=rd"), "{}", lines[0].message);
+        assert!(
+            lines[0].message.starts_with("layer-test indexed a.mkv"),
+            "{}",
+            lines[0].message
+        );
+        assert!(
+            lines[0].message.contains("source=\"rd\"") || lines[0].message.contains("source=rd"),
+            "{}",
+            lines[0].message
+        );
         assert!(lines[0].message.contains("n=3"));
         assert_eq!(lines[1].level, Level::Warn);
         assert_eq!(lines[1].target, "tachyon::probe");

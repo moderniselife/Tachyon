@@ -19,8 +19,6 @@ pub mod reader;
 
 pub use audio::{read_audio, AudioMeta, Cover};
 
-
-
 pub use comic::{read_comic, ComicMeta};
 pub use epub::{read_epub, EpubMeta};
 pub use exif_meta::{read_photo, PhotoMeta};

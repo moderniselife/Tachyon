@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tachyon_playback::ffmpeg::FfmpegConfig;
-use tachyon_playback::live::{decide_live, interlaced_from_field_order, live_hls_args, LiveAudio, LiveDecision, LiveJob, LiveSource, LiveVideo};
+use tachyon_playback::live::{
+    decide_live, interlaced_from_field_order, live_hls_args, LiveAudio, LiveDecision, LiveJob,
+    LiveSource, LiveVideo,
+};
 use tachyon_playback::probe::{run_ffprobe, run_ffprobe_with};
 use tachyon_playback::{ClientProfile, FetchError};
 use tokio::process::{Child, Command};
@@ -37,7 +40,16 @@ pub struct LiveConfig {
 
 impl LiveConfig {
     pub fn new(ffmpeg: FfmpegConfig, ffprobe: String, work_dir: PathBuf) -> Self {
-        Self { ffmpeg, ffprobe, work_dir, segment_secs: 2, list_size: 8, start_timeout: Duration::from_secs(45), session_idle: Duration::from_secs(30), run_grace: Duration::from_secs(10) }
+        Self {
+            ffmpeg,
+            ffprobe,
+            work_dir,
+            segment_secs: 2,
+            list_size: 8,
+            start_timeout: Duration::from_secs(45),
+            session_idle: Duration::from_secs(30),
+            run_grace: Duration::from_secs(10),
+        }
     }
 }
 
@@ -60,7 +72,11 @@ pub struct ChannelRef {
 #[derive(Debug)]
 pub enum LiveError {
     /// Every tuner slot is in use by other channels.
-    Busy { tuner: String, in_use: usize, count: usize },
+    Busy {
+        tuner: String,
+        in_use: usize,
+        count: usize,
+    },
     /// The device itself says its tuners are taken (HTTP 503, `X-HDHomeRun-Error` 805, 806, 807).
     TunerBusy(String),
     Failed(String),
@@ -69,7 +85,14 @@ pub enum LiveError {
 impl std::fmt::Display for LiveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy { tuner, in_use, count } => write!(f, "all {count} tuner slots of {tuner} are busy ({in_use} in use)"),
+            Self::Busy {
+                tuner,
+                in_use,
+                count,
+            } => write!(
+                f,
+                "all {count} tuner slots of {tuner} are busy ({in_use} in use)"
+            ),
             Self::TunerBusy(m) | Self::Failed(m) => write!(f, "{m}"),
         }
     }
@@ -143,13 +166,28 @@ fn profile_sig(p: Option<&ClientProfile>) -> String {
     match p {
         None => "default".into(),
         Some(p) => {
-            let mut v: Vec<String> = p.video_codecs.iter().map(|c| tachyon_playback::profile::norm_codec(c)).collect();
+            let mut v: Vec<String> = p
+                .video_codecs
+                .iter()
+                .map(|c| tachyon_playback::profile::norm_codec(c))
+                .collect();
             v.sort();
             v.dedup();
             // only the audio codecs that change the decision (AC-3 and E-AC-3 are copied when listed)
-            let mut a: Vec<String> = ["ac3", "eac3"].into_iter().filter(|c| p.lists_audio(c)).map(str::to_string).collect();
+            let mut a: Vec<String> = ["ac3", "eac3"]
+                .into_iter()
+                .filter(|c| p.lists_audio(c))
+                .map(str::to_string)
+                .collect();
             a.sort();
-            format!("{}|{:?}|{:?}|{}|{}", v.join(","), p.max_height, p.max_bitrate_kbps, p.hls, a.join(","))
+            format!(
+                "{}|{:?}|{:?}|{}|{}",
+                v.join(","),
+                p.max_height,
+                p.max_bitrate_kbps,
+                p.hls,
+                a.join(",")
+            )
         }
     }
 }
@@ -157,7 +195,10 @@ fn profile_sig(p: Option<&ClientProfile>) -> String {
 fn valid_file(name: &str) -> bool {
     name == "index.m3u8"
         || name == "init.mp4"
-        || name.strip_prefix("seg_").and_then(|n| n.strip_suffix(".m4s")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || name
+            .strip_prefix("seg_")
+            .and_then(|n| n.strip_suffix(".m4s"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 async fn kill_child(child: Option<Child>) {
@@ -168,7 +209,13 @@ async fn kill_child(child: Option<Child>) {
 
 impl LiveManager {
     pub fn new(cfg: LiveConfig, slots: Arc<Slots>) -> Arc<Self> {
-        Arc::new(Self { cfg, slots, state: Mutex::new(State::default()), probes: Mutex::new(HashMap::new()), http: reqwest::Client::new() })
+        Arc::new(Self {
+            cfg,
+            slots,
+            state: Mutex::new(State::default()),
+            probes: Mutex::new(HashMap::new()),
+            http: reqwest::Client::new(),
+        })
     }
 
     pub fn config(&self) -> &LiveConfig {
@@ -177,12 +224,22 @@ impl LiveManager {
 
     /// Channels with a live run on this tuner.
     pub fn live_channels(&self, tuner: i64) -> HashSet<i64> {
-        self.state.lock().unwrap().runs.values().filter(|r| r.tuner_id == tuner).map(|r| r.channel_id).collect()
+        self.state
+            .lock()
+            .unwrap()
+            .runs
+            .values()
+            .filter(|r| r.tuner_id == tuner)
+            .map(|r| r.channel_id)
+            .collect()
     }
 
     pub fn viewers(&self, tuner: i64) -> usize {
         let st = self.state.lock().unwrap();
-        st.sessions.values().filter(|s| s.run.tuner_id == tuner).count()
+        st.sessions
+            .values()
+            .filter(|s| s.run.tuner_id == tuner)
+            .count()
     }
 
     pub fn runs(&self) -> Vec<RunInfo> {
@@ -192,14 +249,26 @@ impl LiveManager {
             .map(|r| RunInfo {
                 channel_id: r.channel_id.to_string(),
                 tuner_id: r.tuner_id.to_string(),
-                viewers: st.sessions.values().filter(|s| Arc::ptr_eq(&s.run, r)).count(),
-                method: r.decision.get().map(|d| d.method().to_string()).unwrap_or_else(|| "starting".into()),
+                viewers: st
+                    .sessions
+                    .values()
+                    .filter(|s| Arc::ptr_eq(&s.run, r))
+                    .count(),
+                method: r
+                    .decision
+                    .get()
+                    .map(|d| d.method().to_string())
+                    .unwrap_or_else(|| "starting".into()),
                 started_secs_ago: r.started.elapsed().as_secs(),
             })
             .collect()
     }
 
-    pub async fn play(self: &Arc<Self>, ch: &ChannelRef, profile: Option<&ClientProfile>) -> Result<LiveSession, LiveError> {
+    pub async fn play(
+        self: &Arc<Self>,
+        ch: &ChannelRef,
+        profile: Option<&ClientProfile>,
+    ) -> Result<LiveSession, LiveError> {
         let key = format!("{}:{}", ch.id, profile_sig(profile));
         let run = {
             let mut st = self.state.lock().unwrap();
@@ -207,10 +276,19 @@ impl LiveManager {
                 Some(r) => r.clone(),
                 None => {
                     // a new ffmpeg needs a slot, unless this channel already holds one on the tuner
-                    let mut used: HashSet<i64> = st.runs.values().filter(|r| r.tuner_id == ch.tuner_id).map(|r| r.channel_id).collect();
+                    let mut used: HashSet<i64> = st
+                        .runs
+                        .values()
+                        .filter(|r| r.tuner_id == ch.tuner_id)
+                        .map(|r| r.channel_id)
+                        .collect();
                     used.extend(self.slots.channels(ch.tuner_id));
                     if !used.contains(&ch.id) && used.len() >= ch.tuner_count {
-                        return Err(LiveError::Busy { tuner: ch.tuner_name.clone(), in_use: used.len(), count: ch.tuner_count });
+                        return Err(LiveError::Busy {
+                            tuner: ch.tuner_name.clone(),
+                            in_use: used.len(),
+                            count: ch.tuner_count,
+                        });
                     }
                     let id = hex::encode(rand::random::<[u8; 8]>());
                     let run = Arc::new(Run {
@@ -232,16 +310,33 @@ impl LiveManager {
         let sid = hex::encode(rand::random::<[u8; 12]>());
         {
             let mut st = self.state.lock().unwrap();
-            st.sessions.insert(sid.clone(), Sess { run: run.clone(), last_seen: Instant::now() });
+            st.sessions.insert(
+                sid.clone(),
+                Sess {
+                    run: run.clone(),
+                    last_seen: Instant::now(),
+                },
+            );
             *run.empty_since.lock().unwrap() = None;
         }
         let me = self.clone();
         let (r2, ch2, p2) = (run.clone(), ch.clone(), profile.cloned());
-        let res = run.ready.get_or_init(|| async move { me.start_run(&r2, &ch2, p2.as_ref()).await }).await;
+        let res = run
+            .ready
+            .get_or_init(|| async move { me.start_run(&r2, &ch2, p2.as_ref()).await })
+            .await;
         match res {
             Ok(()) => {
-                let d = run.decision.get().expect("decision set when the run started");
-                Ok(LiveSession { id: sid, channel_id: ch.id, method: d.method(), reasons: d.reasons.clone() })
+                let d = run
+                    .decision
+                    .get()
+                    .expect("decision set when the run started");
+                Ok(LiveSession {
+                    id: sid,
+                    channel_id: ch.id,
+                    method: d.method(),
+                    reasons: d.reasons.clone(),
+                })
             }
             Err(e) => {
                 self.stop(&sid).await;
@@ -256,7 +351,10 @@ impl LiveManager {
 
     fn cached_probe(&self, ch: &ChannelRef) -> Option<LiveSource> {
         let probes = self.probes.lock().unwrap();
-        probes.get(&ch.id).filter(|(at, _)| at.elapsed() < PROBE_TTL).map(|(_, s)| s.clone())
+        probes
+            .get(&ch.id)
+            .filter(|(at, _)| at.elapsed() < PROBE_TTL)
+            .map(|(_, s)| s.clone())
     }
 
     /// Probes the first local output (fast, no tuner connection): the playlist, whose frames
@@ -265,19 +363,35 @@ impl LiveManager {
     async fn probe_local(&self, run: &Run) -> Option<LiveSource> {
         for name in ["index.m3u8", "init.mp4"] {
             let path = run.dir.join(name);
-            match run_ffprobe(&self.cfg.ffprobe, &path.to_string_lossy(), Duration::from_secs(5)).await {
+            match run_ffprobe(
+                &self.cfg.ffprobe,
+                &path.to_string_lossy(),
+                Duration::from_secs(5),
+            )
+            .await
+            {
                 Ok(p) => return source_from_probe(&p),
                 Err(e) => tracing::debug!(channel = run.channel_id, "probing {name} failed: {e}"),
             }
         }
-        tracing::warn!(channel = run.channel_id, "probing the first segment failed; keeping the decision made from the lineup");
+        tracing::warn!(
+            channel = run.channel_id,
+            "probing the first segment failed; keeping the decision made from the lineup"
+        );
         None
     }
 
     /// Probes the tuner's own stream (used only after a start failed, when ffmpeg no longer holds a tuner).
     async fn probe_input(&self, ch: &ChannelRef) -> Option<LiveSource> {
         let (url, headers) = split_stream_url(&ch.url);
-        match run_ffprobe_with(&self.cfg.ffprobe, &url, &ffmpeg_header_args(&headers), Duration::from_secs(12)).await {
+        match run_ffprobe_with(
+            &self.cfg.ffprobe,
+            &url,
+            &ffmpeg_header_args(&headers),
+            Duration::from_secs(12),
+        )
+        .await
+        {
             Ok(p) => source_from_probe(&p),
             Err(e) => {
                 tracing::debug!(channel = ch.id, "probing the stream failed: {e}");
@@ -299,20 +413,48 @@ impl LiveManager {
         }
         let res = req.send().await.ok()?;
         let status = res.status().as_u16();
-        let header = res.headers().get("x-hdhomerun-error").and_then(|v| v.to_str().ok()).map(str::to_string);
-        let body = if status >= 400 { res.text().await.unwrap_or_default() } else { String::new() };
+        let header = res
+            .headers()
+            .get("x-hdhomerun-error")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let body = if status >= 400 {
+            res.text().await.unwrap_or_default()
+        } else {
+            String::new()
+        };
         match map_tuner_error(status, header.as_deref(), &body)? {
             TunerError::Busy(m) => Some(StartErr::Busy(format!("{}: {m}", ch.tuner_name))),
-            TunerError::Failed(m) => Some(StartErr::Failed(format!("{} ({}): {m}", ch.name, ch.tuner_name))),
+            TunerError::Failed(m) => Some(StartErr::Failed(format!(
+                "{} ({}): {m}",
+                ch.name, ch.tuner_name
+            ))),
         }
     }
 
-    async fn spawn(&self, run: &Run, ch: &ChannelRef, decision: &LiveDecision) -> Result<(), String> {
+    async fn spawn(
+        &self,
+        run: &Run,
+        ch: &ChannelRef,
+        decision: &LiveDecision,
+    ) -> Result<(), String> {
         let _ = tokio::fs::remove_dir_all(&run.dir).await;
-        tokio::fs::create_dir_all(&run.dir).await.map_err(|e| format!("creating {}: {e}", run.dir.display()))?;
+        tokio::fs::create_dir_all(&run.dir)
+            .await
+            .map_err(|e| format!("creating {}: {e}", run.dir.display()))?;
         // playlist-specified request headers (user agent, referer, cookie) go in front of the input
         let (input_url, headers) = split_stream_url(&ch.url);
-        let mut args = live_hls_args(&self.cfg.ffmpeg, &LiveJob { input_url: &input_url, out_dir: &run.dir, video: &decision.video, audio: &decision.audio, segment_secs: self.cfg.segment_secs, list_size: self.cfg.list_size });
+        let mut args = live_hls_args(
+            &self.cfg.ffmpeg,
+            &LiveJob {
+                input_url: &input_url,
+                out_dir: &run.dir,
+                video: &decision.video,
+                audio: &decision.audio,
+                segment_secs: self.cfg.segment_secs,
+                list_size: self.cfg.list_size,
+            },
+        );
         insert_input_args(&mut args, ffmpeg_header_args(&headers));
         let log = std::fs::File::create(run.dir.join("ffmpeg.log")).map_err(|e| e.to_string())?;
         let child = Command::new(&self.cfg.ffmpeg.path)
@@ -323,7 +465,11 @@ impl LiveManager {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("cannot run {}: {e}", self.cfg.ffmpeg.path))?;
-        tracing::info!(channel = ch.id, method = decision.method(), "live run started");
+        tracing::info!(
+            channel = ch.id,
+            method = decision.method(),
+            "live run started"
+        );
         *run.child.lock().unwrap() = Some(child);
         Ok(())
     }
@@ -332,8 +478,15 @@ impl LiveManager {
     async fn wait_ready(&self, run: &Run, ch: &ChannelRef) -> Result<(), String> {
         let deadline = Instant::now() + self.cfg.start_timeout;
         loop {
-            let exited = run.child.lock().unwrap().as_mut().and_then(|c| c.try_wait().ok().flatten());
-            let playlist = tokio::fs::read_to_string(run.dir.join("index.m3u8")).await.unwrap_or_default();
+            let exited = run
+                .child
+                .lock()
+                .unwrap()
+                .as_mut()
+                .and_then(|c| c.try_wait().ok().flatten());
+            let playlist = tokio::fs::read_to_string(run.dir.join("index.m3u8"))
+                .await
+                .unwrap_or_default();
             if playlist.matches("#EXTINF").count() >= READY_SEGMENTS {
                 return Ok(());
             }
@@ -342,22 +495,42 @@ impl LiveManager {
                 if log.contains("Invalid data found when processing input") {
                     return Err(format!("{} ({}) answered but sent nothing playable; the channel may be off air right now. ({log})", ch.name, ch.tuner_name));
                 }
-                return Err(format!("{} ({}): ffmpeg exited ({status}) before the stream started: {log}", ch.name, ch.tuner_name));
+                return Err(format!(
+                    "{} ({}): ffmpeg exited ({status}) before the stream started: {log}",
+                    ch.name, ch.tuner_name
+                ));
             }
             if Instant::now() > deadline {
-                return Err(format!("{} ({}) didn't send any video within {} s: {}", ch.name, ch.tuner_name, self.cfg.start_timeout.as_secs(), tail_log(&run.dir).await));
+                return Err(format!(
+                    "{} ({}) didn't send any video within {} s: {}",
+                    ch.name,
+                    ch.tuner_name,
+                    self.cfg.start_timeout.as_secs(),
+                    tail_log(&run.dir).await
+                ));
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
     }
 
-    async fn start_run(&self, run: &Arc<Run>, ch: &ChannelRef, profile: Option<&ClientProfile>) -> Result<(), StartErr> {
+    async fn start_run(
+        &self,
+        run: &Arc<Run>,
+        ch: &ChannelRef,
+        profile: Option<&ClientProfile>,
+    ) -> Result<(), StartErr> {
         // What is known up front: a probe from an earlier run, else the lineup's hints, else
         // nothing (H.264 is assumed and checked on the first local segment).
-        let hinted = LiveSource { video_codec: ch.video_hint.clone(), audio_codec: ch.audio_hint.clone(), ..Default::default() };
+        let hinted = LiveSource {
+            video_codec: ch.video_hint.clone(),
+            audio_codec: ch.audio_hint.clone(),
+            ..Default::default()
+        };
         let cached = self.cached_probe(ch);
         let mut decision = decide_live(profile, cached.as_ref().unwrap_or(&hinted));
-        self.spawn(run, ch, &decision).await.map_err(StartErr::Failed)?;
+        self.spawn(run, ch, &decision)
+            .await
+            .map_err(StartErr::Failed)?;
         if let Err(first) = self.wait_ready(run, ch).await {
             let old = run.child.lock().unwrap().take();
             kill_child(old).await;
@@ -367,15 +540,25 @@ impl LiveManager {
             // ffmpeg may have choked on something the fMP4 muxer can't carry: look at the stream itself
             let better = match (&cached, self.probe_input(ch).await) {
                 (None, Some(src)) => {
-                    self.probes.lock().unwrap().insert(ch.id, (Instant::now(), src.clone()));
+                    self.probes
+                        .lock()
+                        .unwrap()
+                        .insert(ch.id, (Instant::now(), src.clone()));
                     Some(decide_live(profile, &src)).filter(|d| *d != decision)
                 }
                 _ => None,
             };
-            let Some(better) = better else { return Err(StartErr::Failed(first)) };
-            tracing::info!(channel = ch.id, "restarting the live run: the stream is not what was assumed");
+            let Some(better) = better else {
+                return Err(StartErr::Failed(first));
+            };
+            tracing::info!(
+                channel = ch.id,
+                "restarting the live run: the stream is not what was assumed"
+            );
             decision = better;
-            self.spawn(run, ch, &decision).await.map_err(StartErr::Failed)?;
+            self.spawn(run, ch, &decision)
+                .await
+                .map_err(StartErr::Failed)?;
             self.wait_ready(run, ch).await.map_err(StartErr::Failed)?;
         } else if cached.is_none() && matches!(decision.video, LiveVideo::Copy { .. }) {
             if let Some(mut probed) = self.probe_local(run).await {
@@ -384,13 +567,18 @@ impl LiveManager {
                     LiveAudio::Copy { codec } => Some(codec.clone()),
                     LiveAudio::Aac => None,
                 });
-                self.probes.lock().unwrap().insert(ch.id, (Instant::now(), probed.clone()));
+                self.probes
+                    .lock()
+                    .unwrap()
+                    .insert(ch.id, (Instant::now(), probed.clone()));
                 if let Some(better) = restart_with(&decision, profile, &probed) {
                     tracing::info!(channel = ch.id, codec = ?probed.video_codec, interlaced = ?probed.interlaced, "restarting the live run: the stream is not what was assumed");
                     let old = run.child.lock().unwrap().take();
                     kill_child(old).await;
                     decision = better;
-                    self.spawn(run, ch, &decision).await.map_err(StartErr::Failed)?;
+                    self.spawn(run, ch, &decision)
+                        .await
+                        .map_err(StartErr::Failed)?;
                     self.wait_ready(run, ch).await.map_err(StartErr::Failed)?;
                 }
             }
@@ -428,7 +616,11 @@ impl LiveManager {
     }
 
     /// A playlist, init segment or media segment of a session's run.
-    pub async fn file(&self, session: &str, name: &str) -> Result<(Bytes, &'static str), FetchError> {
+    pub async fn file(
+        &self,
+        session: &str,
+        name: &str,
+    ) -> Result<(Bytes, &'static str), FetchError> {
         if !valid_file(name) {
             return Err(FetchError::NotFound);
         }
@@ -438,8 +630,14 @@ impl LiveManager {
             s.last_seen = Instant::now();
             s.run.dir.clone()
         };
-        let bytes = tokio::fs::read(dir.join(name)).await.map_err(|_| FetchError::NotFound)?;
-        let ct = if name.ends_with(".m3u8") { "application/vnd.apple.mpegurl" } else { "video/mp4" };
+        let bytes = tokio::fs::read(dir.join(name))
+            .await
+            .map_err(|_| FetchError::NotFound)?;
+        let ct = if name.ends_with(".m3u8") {
+            "application/vnd.apple.mpegurl"
+        } else {
+            "video/mp4"
+        };
         Ok((Bytes::from(bytes), ct))
     }
 
@@ -449,16 +647,28 @@ impl LiveManager {
         loop {
             let victim = {
                 let st = self.state.lock().unwrap();
-                let mut used: HashSet<i64> = st.runs.values().filter(|r| r.tuner_id == tuner).map(|r| r.channel_id).collect();
+                let mut used: HashSet<i64> = st
+                    .runs
+                    .values()
+                    .filter(|r| r.tuner_id == tuner)
+                    .map(|r| r.channel_id)
+                    .collect();
                 used.extend(self.slots.channels(tuner));
                 if used.contains(&keep_channel) || used.len() < count {
                     return;
                 }
-                st.runs.values().filter(|r| r.tuner_id == tuner && r.channel_id != keep_channel).min_by_key(|r| r.started).cloned()
+                st.runs
+                    .values()
+                    .filter(|r| r.tuner_id == tuner && r.channel_id != keep_channel)
+                    .min_by_key(|r| r.started)
+                    .cloned()
             };
             match victim {
                 Some(r) => {
-                    tracing::info!(channel = r.channel_id, "stopping live viewers: a recording needs the tuner");
+                    tracing::info!(
+                        channel = r.channel_id,
+                        "stopping live viewers: a recording needs the tuner"
+                    );
                     self.remove_run(&r).await;
                 }
                 None => return,
@@ -476,7 +686,12 @@ impl LiveManager {
             let runs: Vec<Arc<Run>> = st.runs.values().cloned().collect();
             for r in runs {
                 let viewers = st.sessions.values().any(|s| Arc::ptr_eq(&s.run, &r));
-                let exited = r.ready.get().is_some_and(|ok| ok.is_ok()) && r.child.lock().unwrap().as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
+                let exited = r.ready.get().is_some_and(|ok| ok.is_ok())
+                    && r.child
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
                 let mut empty = r.empty_since.lock().unwrap();
                 if viewers {
                     *empty = None;
@@ -508,7 +723,11 @@ const READY_SEGMENTS: usize = 1;
 
 /// Given what the first segment revealed about the source, `Some(decision)` when the run must
 /// restart with it, `None` when the current decision still holds.
-fn restart_with(current: &LiveDecision, profile: Option<&ClientProfile>, src: &LiveSource) -> Option<LiveDecision> {
+fn restart_with(
+    current: &LiveDecision,
+    profile: Option<&ClientProfile>,
+    src: &LiveSource,
+) -> Option<LiveDecision> {
     let better = decide_live(profile, src);
     (&better != current).then_some(better)
 }
@@ -520,12 +739,18 @@ fn source_from_probe(p: &tachyon_playback::probe::ProbeResult) -> Option<LiveSou
         video_codec: Some(v.codec.clone()),
         height: v.height,
         interlaced: interlaced_from_field_order(v.field_order.as_deref()),
-        audio_codec: p.streams.iter().find(|s| s.kind == "audio").map(|s| s.codec.clone()),
+        audio_codec: p
+            .streams
+            .iter()
+            .find(|s| s.kind == "audio")
+            .map(|s| s.codec.clone()),
     })
 }
 
 async fn tail_log(dir: &std::path::Path) -> String {
-    let log = tokio::fs::read_to_string(dir.join("ffmpeg.log")).await.unwrap_or_default();
+    let log = tokio::fs::read_to_string(dir.join("ffmpeg.log"))
+        .await
+        .unwrap_or_default();
     let lines: Vec<&str> = log.lines().rev().take(3).collect();
     lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
@@ -537,36 +762,100 @@ mod tests {
     #[test]
     fn file_names_are_checked() {
         assert!(valid_file("index.m3u8") && valid_file("init.mp4") && valid_file("seg_00012.m4s"));
-        assert!(!valid_file("../index.m3u8") && !valid_file("seg_.m4s") && !valid_file("seg_1a.m4s") && !valid_file("ffmpeg.log") && !valid_file("a/b.m4s"));
+        assert!(
+            !valid_file("../index.m3u8")
+                && !valid_file("seg_.m4s")
+                && !valid_file("seg_1a.m4s")
+                && !valid_file("ffmpeg.log")
+                && !valid_file("a/b.m4s")
+        );
     }
 
     #[test]
     fn profiles_share_a_run_when_equivalent() {
-        let a = ClientProfile { video_codecs: vec!["H264".into(), "avc".into()], hls: true, ..Default::default() };
-        let b = ClientProfile { video_codecs: vec!["h264".into()], hls: true, ..Default::default() };
+        let a = ClientProfile {
+            video_codecs: vec!["H264".into(), "avc".into()],
+            hls: true,
+            ..Default::default()
+        };
+        let b = ClientProfile {
+            video_codecs: vec!["h264".into()],
+            hls: true,
+            ..Default::default()
+        };
         assert_eq!(profile_sig(Some(&a)), profile_sig(Some(&b)));
         assert_ne!(profile_sig(Some(&a)), profile_sig(None));
     }
 
     fn src(v: Option<&str>, h: Option<i32>, interlaced: Option<bool>) -> LiveSource {
-        LiveSource { video_codec: v.map(str::to_string), height: h, interlaced, audio_codec: None }
+        LiveSource {
+            video_codec: v.map(str::to_string),
+            height: h,
+            interlaced,
+            audio_codec: None,
+        }
     }
 
     #[test]
     fn restart_only_when_the_decision_changes() {
-        let p = ClientProfile { video_codecs: vec!["h264".into()], hls: true, max_height: Some(720), ..Default::default() };
+        let p = ClientProfile {
+            video_codecs: vec!["h264".into()],
+            hls: true,
+            max_height: Some(720),
+            ..Default::default()
+        };
         let current = decide_live(Some(&p), &LiveSource::default());
         assert_eq!(current.method(), "remux");
-        assert!(restart_with(&current, Some(&p), &src(Some("h264"), Some(576), Some(false))).is_none());
-        assert_eq!(restart_with(&current, Some(&p), &src(Some("h264"), Some(1080), None)).unwrap().method(), "transcode");
-        assert_eq!(restart_with(&current, Some(&p), &src(Some("hevc"), Some(720), None)).unwrap().method(), "transcode");
+        assert!(restart_with(
+            &current,
+            Some(&p),
+            &src(Some("h264"), Some(576), Some(false))
+        )
+        .is_none());
+        assert_eq!(
+            restart_with(&current, Some(&p), &src(Some("h264"), Some(1080), None))
+                .unwrap()
+                .method(),
+            "transcode"
+        );
+        assert_eq!(
+            restart_with(&current, Some(&p), &src(Some("hevc"), Some(720), None))
+                .unwrap()
+                .method(),
+            "transcode"
+        );
         // interlaced H.264 that was assumed progressive: restart with deinterlacing
-        let d = restart_with(&current, Some(&p), &src(Some("h264"), Some(576), Some(true))).unwrap();
-        assert!(matches!(d.video, LiveVideo::Encode { deinterlace: true, .. }));
-        let any = ClientProfile { video_codecs: vec!["h264".into(), "hevc".into()], hls: true, ..Default::default() };
+        let d = restart_with(
+            &current,
+            Some(&p),
+            &src(Some("h264"), Some(576), Some(true)),
+        )
+        .unwrap();
+        assert!(matches!(
+            d.video,
+            LiveVideo::Encode {
+                deinterlace: true,
+                ..
+            }
+        ));
+        let any = ClientProfile {
+            video_codecs: vec!["h264".into(), "hevc".into()],
+            hls: true,
+            ..Default::default()
+        };
         let cur = decide_live(Some(&any), &LiveSource::default());
-        assert_eq!(restart_with(&cur, Some(&any), &src(Some("hevc"), None, None)).unwrap().video, LiveVideo::Copy { hevc: true });
-        assert!(restart_with(&cur, Some(&any), &src(Some("h264"), Some(1080), Some(false))).is_none());
+        assert_eq!(
+            restart_with(&cur, Some(&any), &src(Some("hevc"), None, None))
+                .unwrap()
+                .video,
+            LiveVideo::Copy { hevc: true }
+        );
+        assert!(restart_with(
+            &cur,
+            Some(&any),
+            &src(Some("h264"), Some(1080), Some(false))
+        )
+        .is_none());
     }
 
     #[test]
@@ -578,14 +867,32 @@ mod tests {
         )
         .unwrap();
         let s = source_from_probe(&p).unwrap();
-        assert_eq!((s.video_codec.as_deref(), s.height, s.interlaced, s.audio_codec.as_deref()), (Some("h264"), Some(1080), Some(true), Some("ac3")));
+        assert_eq!(
+            (
+                s.video_codec.as_deref(),
+                s.height,
+                s.interlaced,
+                s.audio_codec.as_deref()
+            ),
+            (Some("h264"), Some(1080), Some(true), Some("ac3"))
+        );
     }
 
     #[test]
     fn audio_codecs_split_runs() {
-        let a = ClientProfile { video_codecs: vec!["h264".into()], hls: true, ..Default::default() };
-        let b = ClientProfile { audio_codecs: vec!["aac".into(), "ac3".into()], ..a.clone() };
-        let c = ClientProfile { audio_codecs: vec!["aac".into(), "opus".into()], ..a.clone() };
+        let a = ClientProfile {
+            video_codecs: vec!["h264".into()],
+            hls: true,
+            ..Default::default()
+        };
+        let b = ClientProfile {
+            audio_codecs: vec!["aac".into(), "ac3".into()],
+            ..a.clone()
+        };
+        let c = ClientProfile {
+            audio_codecs: vec!["aac".into(), "opus".into()],
+            ..a.clone()
+        };
         assert_ne!(profile_sig(Some(&a)), profile_sig(Some(&b)));
         assert_eq!(profile_sig(Some(&a)), profile_sig(Some(&c)));
     }

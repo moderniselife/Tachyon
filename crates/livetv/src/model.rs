@@ -229,13 +229,19 @@ pub struct Recording {
 impl Recording {
     /// When the recorder starts and stops (programme times plus padding).
     pub fn window(&self) -> (DateTime<Utc>, DateTime<Utc>) {
-        (self.start_at - chrono::Duration::seconds(self.pad_before_secs as i64), self.stop_at + chrono::Duration::seconds(self.pad_after_secs as i64))
+        (
+            self.start_at - chrono::Duration::seconds(self.pad_before_secs as i64),
+            self.stop_at + chrono::Duration::seconds(self.pad_after_secs as i64),
+        )
     }
 }
 
 /// Normalised channel name for guide matching: lower-case letters and digits only.
 pub fn norm_name(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 /// A numeric sort key for channel numbers: "10" < "10.1" < "11"; unparsable ones go last.

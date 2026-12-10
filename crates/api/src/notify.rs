@@ -116,8 +116,12 @@ pub const DEFAULT_TEMPLATE: &str = r#"{
 }"#;
 
 pub async fn config(pool: &PgPool) -> Result<Config, ApiError> {
-    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(KEY).fetch_optional(pool).await?;
-    Ok(v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+        .bind(KEY)
+        .fetch_optional(pool)
+        .await?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default())
 }
 
 fn public(c: &Config) -> Value {
@@ -131,17 +135,35 @@ fn public(c: &Config) -> Value {
 }
 
 fn text(o: &Value, k: &str) -> Result<Option<String>, ApiError> {
-    o.get(k).map(|v| v.as_str().map(|x| x.trim().to_string()).ok_or_else(|| ApiError::bad_request(&format!("{k} must be text")))).transpose()
+    o.get(k)
+        .map(|v| {
+            v.as_str()
+                .map(|x| x.trim().to_string())
+                .ok_or_else(|| ApiError::bad_request(&format!("{k} must be text")))
+        })
+        .transpose()
 }
 
 fn flag(o: &Value, k: &str) -> Result<Option<bool>, ApiError> {
-    o.get(k).map(|v| v.as_bool().ok_or_else(|| ApiError::bad_request(&format!("{k} must be true or false")))).transpose()
+    o.get(k)
+        .map(|v| {
+            v.as_bool()
+                .ok_or_else(|| ApiError::bad_request(&format!("{k} must be true or false")))
+        })
+        .transpose()
 }
 
 fn types(o: &Value) -> Result<Option<Vec<String>>, ApiError> {
-    let Some(v) = o.get("types") else { return Ok(None) };
-    let a = v.as_array().ok_or_else(|| ApiError::bad_request("types must be a list"))?;
-    let t: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect();
+    let Some(v) = o.get("types") else {
+        return Ok(None);
+    };
+    let a = v
+        .as_array()
+        .ok_or_else(|| ApiError::bad_request("types must be a list"))?;
+    let t: Vec<String> = a
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_owned))
+        .collect();
     if t.iter().any(|k| !known_kind(k)) {
         return Err(ApiError::bad_request("unknown notification type"));
     }
@@ -150,7 +172,9 @@ fn types(o: &Value) -> Result<Option<Vec<String>>, ApiError> {
 
 fn url(u: String) -> Result<String, ApiError> {
     if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) {
-        return Err(ApiError::bad_request("urls must start with http:// or https://"));
+        return Err(ApiError::bad_request(
+            "urls must start with http:// or https://",
+        ));
     }
     Ok(u)
 }
@@ -169,7 +193,11 @@ pub fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
             c.smtp.host = v;
         }
         if let Some(p) = o.get("port") {
-            c.smtp.port = p.as_u64().filter(|p| (1..=65535).contains(p)).ok_or_else(|| ApiError::bad_request("port must be 1 to 65535"))? as u16;
+            c.smtp.port = p
+                .as_u64()
+                .filter(|p| (1..=65535).contains(p))
+                .ok_or_else(|| ApiError::bad_request("port must be 1 to 65535"))?
+                as u16;
         }
         if let Some(v) = text(o, "user")? {
             c.smtp.user = v;
@@ -185,7 +213,9 @@ pub fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
         }
         if let Some(v) = text(o, "security")? {
             if !matches!(v.as_str(), "starttls" | "tls" | "none") {
-                return Err(ApiError::bad_request("security must be starttls, tls or none"));
+                return Err(ApiError::bad_request(
+                    "security must be starttls, tls or none",
+                ));
             }
             c.smtp.security = v;
         }
@@ -215,13 +245,21 @@ pub fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
             c.webhook.auth_header = v;
         }
         if let Some(v) = o.get("template") {
-            let t = v.as_str().ok_or_else(|| ApiError::bad_request("template must be text"))?.trim().to_string();
+            let t = v
+                .as_str()
+                .ok_or_else(|| ApiError::bad_request("template must be text"))?
+                .trim()
+                .to_string();
             if t == DEFAULT_TEMPLATE.trim() {
                 c.webhook.template.clear();
             } else {
                 if !t.is_empty() {
                     let sample = render_template(&t, &sample_event().vars_for_template(&c));
-                    serde_json::from_str::<Value>(&sample).map_err(|e| ApiError::bad_request(&format!("the template is not valid JSON once filled in: {e}")))?;
+                    serde_json::from_str::<Value>(&sample).map_err(|e| {
+                        ApiError::bad_request(&format!(
+                            "the template is not valid JSON once filled in: {e}"
+                        ))
+                    })?;
                 }
                 c.webhook.template = t;
             }
@@ -231,7 +269,9 @@ pub fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
         }
     }
     if c.smtp.enabled && (c.smtp.host.is_empty() || c.smtp.from.is_empty()) {
-        return Err(ApiError::bad_request("email needs a host and a from address"));
+        return Err(ApiError::bad_request(
+            "email needs a host and a from address",
+        ));
     }
     if c.discord.enabled && c.discord.url.is_empty() {
         return Err(ApiError::bad_request("Discord needs a webhook URL"));
@@ -263,7 +303,9 @@ pub fn render_template(tpl: &str, vars: &BTreeMap<String, String>) -> String {
                 let name = after[..j].trim();
                 match name {
                     "media" | "request" | "issue" => out.push_str(name),
-                    _ => out.push_str(&json_escape(vars.get(name).map(String::as_str).unwrap_or(""))),
+                    _ => out.push_str(&json_escape(
+                        vars.get(name).map(String::as_str).unwrap_or(""),
+                    )),
                 }
                 rest = &after[j + 2..];
             }
@@ -292,17 +334,37 @@ impl Event {
 
     pub fn abs_link(&self, c: &Config) -> Option<String> {
         let l = self.link.as_deref()?;
-        Some(if c.app_url.is_empty() || l.starts_with("http") { l.to_string() } else { format!("{}{l}", c.app_url) })
+        Some(if c.app_url.is_empty() || l.starts_with("http") {
+            l.to_string()
+        } else {
+            format!("{}{l}", c.app_url)
+        })
     }
 }
 
 pub fn label(kind: &str) -> &'static str {
-    KINDS.iter().find(|k| k.0 == kind).map(|k| k.1).unwrap_or("Notification")
+    KINDS
+        .iter()
+        .find(|k| k.0 == kind)
+        .map(|k| k.1)
+        .unwrap_or("Notification")
 }
 
 fn sample_event() -> Event {
-    let mut e = Event { kind: "request_approved".into(), subject: "Dune".into(), message: "Your request was approved".into(), link: Some("/requests".into()), ..Default::default() };
-    for (k, v) in [("media_type", "movie"), ("media_tmdbid", "438631"), ("media_title", "Dune"), ("request_id", "1"), ("requestedBy_username", "joe")] {
+    let mut e = Event {
+        kind: "request_approved".into(),
+        subject: "Dune".into(),
+        message: "Your request was approved".into(),
+        link: Some("/requests".into()),
+        ..Default::default()
+    };
+    for (k, v) in [
+        ("media_type", "movie"),
+        ("media_tmdbid", "438631"),
+        ("media_title", "Dune"),
+        ("request_id", "1"),
+        ("requestedBy_username", "joe"),
+    ] {
         e.vars.insert(k.into(), v.into());
     }
     e
@@ -319,7 +381,9 @@ pub trait Mailer: Send + Sync {
 #[axum::async_trait]
 impl Mailer for Smtp {
     async fn send(&self, to: &str, subject: &str, body: &str) -> Result<(), String> {
-        tokio::time::timeout(Duration::from_secs(30), smtp_send(self, to, subject, body)).await.map_err(|_| "the mail server took too long".to_string())?
+        tokio::time::timeout(Duration::from_secs(30), smtp_send(self, to, subject, body))
+            .await
+            .map_err(|_| "the mail server took too long".to_string())?
     }
 }
 
@@ -331,11 +395,13 @@ fn clean_header(s: &str) -> String {
 fn tls_connector() -> tokio_rustls::TlsConnector {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("tls versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("tls versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     tokio_rustls::TlsConnector::from(Arc::new(cfg))
 }
 
@@ -351,7 +417,10 @@ async fn reply<S: tokio::io::AsyncRead + Unpin>(r: &mut Rd<S>) -> Result<(u16, S
             return Err("the mail server hung up".into());
         }
         let line = line.trim_end();
-        let code: u16 = line.get(..3).and_then(|c| c.parse().ok()).ok_or_else(|| format!("unexpected reply: {line}"))?;
+        let code: u16 = line
+            .get(..3)
+            .and_then(|c| c.parse().ok())
+            .ok_or_else(|| format!("unexpected reply: {line}"))?;
         text.push_str(line.get(4..).unwrap_or(""));
         text.push('\n');
         if line.as_bytes().get(3) != Some(&b'-') {
@@ -360,24 +429,47 @@ async fn reply<S: tokio::io::AsyncRead + Unpin>(r: &mut Rd<S>) -> Result<(u16, S
     }
 }
 
-async fn cmd<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(r: &mut Rd<S>, line: &str, ok: &[u16]) -> Result<String, String> {
+async fn cmd<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    r: &mut Rd<S>,
+    line: &str,
+    ok: &[u16],
+) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
-    r.get_mut().write_all(format!("{line}\r\n").as_bytes()).await.map_err(|e| e.to_string())?;
+    r.get_mut()
+        .write_all(format!("{line}\r\n").as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     let (code, text) = reply(r).await?;
     if !ok.contains(&code) {
-        let shown = if line.starts_with("AUTH") { "AUTH" } else { line };
-        return Err(format!("the mail server answered {code} to {shown}: {}", text.trim()));
+        let shown = if line.starts_with("AUTH") {
+            "AUTH"
+        } else {
+            line
+        };
+        return Err(format!(
+            "the mail server answered {code} to {shown}: {}",
+            text.trim()
+        ));
     }
     Ok(text)
 }
 
 /// The conversation after the greeting: login, envelope and message.
-async fn session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(r: &mut Rd<S>, c: &Smtp, to: &str, subject: &str, body: &str) -> Result<(), String> {
+async fn session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    r: &mut Rd<S>,
+    c: &Smtp,
+    to: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
     use base64::Engine;
     use tokio::io::AsyncWriteExt;
     if !c.user.is_empty() {
-        let tok = base64::engine::general_purpose::STANDARD.encode(format!("\0{}\0{}", c.user, c.password));
-        cmd(r, &format!("AUTH PLAIN {tok}"), &[235]).await.map_err(|_| "the mail server refused the login".to_string())?;
+        let tok = base64::engine::general_purpose::STANDARD
+            .encode(format!("\0{}\0{}", c.user, c.password));
+        cmd(r, &format!("AUTH PLAIN {tok}"), &[235])
+            .await
+            .map_err(|_| "the mail server refused the login".to_string())?;
     }
     cmd(r, &format!("MAIL FROM:<{}>", clean_header(&c.from)), &[250]).await?;
     cmd(r, &format!("RCPT TO:<{}>", clean_header(to)), &[250, 251]).await?;
@@ -397,7 +489,10 @@ async fn session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(r: &mu
         msg.push_str("\r\n");
     }
     msg.push_str(".\r\n");
-    r.get_mut().write_all(msg.as_bytes()).await.map_err(|e| e.to_string())?;
+    r.get_mut()
+        .write_all(msg.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     let (code, text) = reply(r).await?;
     if code != 250 {
         return Err(format!("the mail server answered {code}: {}", text.trim()));
@@ -410,13 +505,27 @@ async fn smtp_send(c: &Smtp, to: &str, subject: &str, body: &str) -> Result<(), 
     if c.host.is_empty() || c.from.is_empty() {
         return Err("email is not set up".into());
     }
-    let port = if c.port == 0 { if c.security == "tls" { 465 } else { 587 } } else { c.port };
-    let tcp = tokio::net::TcpStream::connect((c.host.as_str(), port)).await.map_err(|e| format!("can't reach {}:{port}: {e}", c.host))?;
-    let name = rustls::pki_types::ServerName::try_from(c.host.clone()).map_err(|_| "the host name is not valid".to_string())?;
+    let port = if c.port == 0 {
+        if c.security == "tls" {
+            465
+        } else {
+            587
+        }
+    } else {
+        c.port
+    };
+    let tcp = tokio::net::TcpStream::connect((c.host.as_str(), port))
+        .await
+        .map_err(|e| format!("can't reach {}:{port}: {e}", c.host))?;
+    let name = rustls::pki_types::ServerName::try_from(c.host.clone())
+        .map_err(|_| "the host name is not valid".to_string())?;
     let ehlo = "EHLO tachyon";
     match c.security.as_str() {
         "tls" => {
-            let tls = tls_connector().connect(name, tcp).await.map_err(|e| format!("TLS failed: {e}"))?;
+            let tls = tls_connector()
+                .connect(name, tcp)
+                .await
+                .map_err(|e| format!("TLS failed: {e}"))?;
             let mut r = Rd::new(tls);
             reply(&mut r).await?;
             cmd(&mut r, ehlo, &[250]).await?;
@@ -427,7 +536,10 @@ async fn smtp_send(c: &Smtp, to: &str, subject: &str, body: &str) -> Result<(), 
             reply(&mut r).await?;
             cmd(&mut r, ehlo, &[250]).await?;
             cmd(&mut r, "STARTTLS", &[220]).await?;
-            let tls = tls_connector().connect(name, r.into_inner()).await.map_err(|e| format!("TLS failed: {e}"))?;
+            let tls = tls_connector()
+                .connect(name, r.into_inner())
+                .await
+                .map_err(|e| format!("TLS failed: {e}"))?;
             let mut r = Rd::new(tls);
             cmd(&mut r, ehlo, &[250]).await?;
             session(&mut r, c, to, subject, body).await
@@ -445,7 +557,11 @@ async fn smtp_send(c: &Smtp, to: &str, subject: &str, body: &str) -> Result<(), 
 
 /// Who manages requests (`requests = true`) or issues: admins and people with that permission.
 pub async fn managers(pool: &PgPool, requests: bool) -> Result<Vec<i64>, ApiError> {
-    let key = if requests { "manageRequests" } else { "manageIssues" };
+    let key = if requests {
+        "manageRequests"
+    } else {
+        "manageIssues"
+    };
     Ok(sqlx::query_scalar("SELECT id FROM users WHERE permissions->>'admin' = 'true' OR permissions #>> ARRAY['requests', $1] = 'true'").bind(key).fetch_all(pool).await?)
 }
 
@@ -461,19 +577,28 @@ pub struct Prefs {
 
 impl Prefs {
     pub fn wants(&self, channel: &str, kind: &str) -> bool {
-        self.channels.get(channel).copied().unwrap_or(true) && self.types.get(kind).copied().unwrap_or(true)
+        self.channels.get(channel).copied().unwrap_or(true)
+            && self.types.get(kind).copied().unwrap_or(true)
     }
 }
 
 async fn prefs_of(pool: &PgPool, user: i64) -> Result<Prefs, ApiError> {
-    let v: Option<Value> = sqlx::query_scalar("SELECT prefs FROM notification_prefs WHERE user_id = $1").bind(user).fetch_optional(pool).await?;
-    Ok(v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    let v: Option<Value> =
+        sqlx::query_scalar("SELECT prefs FROM notification_prefs WHERE user_id = $1")
+            .bind(user)
+            .fetch_optional(pool)
+            .await?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default())
 }
 
 /// Records the event for each recipient who wants it in the app; returns who got one.
 pub async fn deliver_in_app(pool: &PgPool, ev: &Event) -> Result<Vec<i64>, ApiError> {
     let mut got = Vec::new();
-    for &u in dedup(&ev.recipients).iter().filter(|u| Some(**u) != ev.actor) {
+    for &u in dedup(&ev.recipients)
+        .iter()
+        .filter(|u| Some(**u) != ev.actor)
+    {
         if !prefs_of(pool, u).await?.wants("inApp", &ev.kind) {
             continue;
         }
@@ -503,7 +628,10 @@ fn dedup(v: &[i64]) -> Vec<i64> {
 }
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(10)).build().unwrap_or_default()
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_default()
 }
 
 fn wants_type(list: &[String], kind: &str) -> bool {
@@ -523,24 +651,44 @@ pub async fn send_discord(c: &Config, ev: &Event) -> Result<(), String> {
     if let Some(i) = ev.image.as_ref().filter(|i| i.starts_with("http")) {
         embed["thumbnail"] = json!({ "url": i });
     }
-    let name = if c.discord.username.is_empty() { "Tachyon" } else { &c.discord.username };
-    post_json(&c.discord.url, None, json!({ "username": name, "embeds": [embed] }).to_string()).await
+    let name = if c.discord.username.is_empty() {
+        "Tachyon"
+    } else {
+        &c.discord.username
+    };
+    post_json(
+        &c.discord.url,
+        None,
+        json!({ "username": name, "embeds": [embed] }).to_string(),
+    )
+    .await
 }
 
 pub async fn send_webhook(c: &Config, ev: &Event) -> Result<(), String> {
-    let tpl = if c.webhook.template.is_empty() { DEFAULT_TEMPLATE } else { &c.webhook.template };
+    let tpl = if c.webhook.template.is_empty() {
+        DEFAULT_TEMPLATE
+    } else {
+        &c.webhook.template
+    };
     let body = render_template(tpl, &ev.vars_for_template(c));
-    serde_json::from_str::<Value>(&body).map_err(|e| format!("the template is not valid JSON: {e}"))?;
+    serde_json::from_str::<Value>(&body)
+        .map_err(|e| format!("the template is not valid JSON: {e}"))?;
     let auth = Some(c.webhook.auth_header.as_str()).filter(|a| !a.is_empty());
     post_json(&c.webhook.url, auth, body).await
 }
 
 async fn post_json(url: &str, auth: Option<&str>, body: String) -> Result<(), String> {
-    let mut req = http().post(url).header(reqwest::header::CONTENT_TYPE, "application/json").body(body);
+    let mut req = http()
+        .post(url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body);
     if let Some(a) = auth {
         req = req.header(reqwest::header::AUTHORIZATION, a);
     }
-    let res = req.send().await.map_err(|e| format!("can't reach it: {}", e.without_url()))?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("can't reach it: {}", e.without_url()))?;
     if !res.status().is_success() {
         return Err(format!("it answered {}", res.status()));
     }
@@ -556,12 +704,19 @@ fn email_body(c: &Config, ev: &Event) -> String {
 }
 
 /// Email, Discord and the webhook. Failures are logged and don't stop the others.
-pub async fn deliver_external(pool: &PgPool, ev: &Event, mailer: Option<&dyn Mailer>) -> Result<(), ApiError> {
+pub async fn deliver_external(
+    pool: &PgPool,
+    ev: &Event,
+    mailer: Option<&dyn Mailer>,
+) -> Result<(), ApiError> {
     let c = config(pool).await?;
     if c.smtp.enabled {
         let default: &dyn Mailer = &c.smtp;
         let m = mailer.unwrap_or(default);
-        for &u in dedup(&ev.recipients).iter().filter(|u| Some(**u) != ev.actor) {
+        for &u in dedup(&ev.recipients)
+            .iter()
+            .filter(|u| Some(**u) != ev.actor)
+        {
             let p = prefs_of(pool, u).await?;
             if p.email.is_empty() || !p.wants("email", &ev.kind) {
                 continue;
@@ -610,7 +765,9 @@ pub(crate) fn router() -> Router<ApiState> {
 }
 
 pub(crate) fn admin_router() -> Router<ApiState> {
-    Router::new().route("/notifications/config", get(admin_config).put(admin_put)).route("/notifications/test", post(admin_test))
+    Router::new()
+        .route("/notifications/config", get(admin_config).put(admin_put))
+        .route("/notifications/test", post(admin_test))
 }
 
 #[derive(Deserialize)]
@@ -620,8 +777,22 @@ struct ListQ {
     unread_only: Option<bool>,
 }
 
-async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) -> Result<Json<Value>, ApiError> {
-    type R = (i64, String, String, String, Option<String>, Option<String>, Value, Option<chrono::DateTime<chrono::Utc>>, chrono::DateTime<chrono::Utc>);
+async fn list(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(q): Query<ListQ>,
+) -> Result<Json<Value>, ApiError> {
+    type R = (
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Value,
+        Option<chrono::DateTime<chrono::Utc>>,
+        chrono::DateTime<chrono::Utc>,
+    );
     let rows: Vec<R> = sqlx::query_as(
         "SELECT id, kind, title, body, link, image, data, read_at, created_at FROM notifications
          WHERE user_id = $1 AND ($2 = false OR read_at IS NULL) ORDER BY created_at DESC, id DESC LIMIT $3",
@@ -631,7 +802,12 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
     .bind(q.limit.unwrap_or(30).clamp(1, 100))
     .fetch_all(state.catalog.pool())
     .await?;
-    let unread: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL").bind(a.user).fetch_one(state.catalog.pool()).await?;
+    let unread: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL",
+    )
+    .bind(a.user)
+    .fetch_one(state.catalog.pool())
+    .await?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|r| json!({ "id": r.0.to_string(), "kind": r.1, "title": r.2, "body": r.3, "link": r.4, "image": r.5, "data": r.6, "read": r.7.is_some(), "createdAt": r.8 }))
@@ -640,20 +816,36 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
 }
 
 async fn count(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
-    let unread: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL").bind(a.user).fetch_one(state.catalog.pool()).await?;
+    let unread: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL",
+    )
+    .bind(a.user)
+    .fetch_one(state.catalog.pool())
+    .await?;
     Ok(Json(json!({ "unread": unread })))
 }
 
-async fn read_all(State(state): State<ApiState>, a: Authed) -> Result<axum::http::StatusCode, ApiError> {
-    sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL").bind(a.user).execute(state.catalog.pool()).await?;
+async fn read_all(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<axum::http::StatusCode, ApiError> {
+    sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL")
+        .bind(a.user)
+        .execute(state.catalog.pool())
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 fn id_of(s: &str) -> Result<i64, ApiError> {
-    s.parse().map_err(|_| ApiError::not_found("no such notification"))
+    s.parse()
+        .map_err(|_| ApiError::not_found("no such notification"))
 }
 
-async fn read_one(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
+async fn read_one(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
     let n = sqlx::query("UPDATE notifications SET read_at = COALESCE(read_at, now()) WHERE id = $1 AND user_id = $2").bind(id_of(&id)?).bind(a.user).execute(state.catalog.pool()).await?;
     if n.rows_affected() == 0 {
         return Err(ApiError::not_found("no such notification"));
@@ -661,8 +853,16 @@ async fn read_one(State(state): State<ApiState>, a: Authed, Path(id): Path<Strin
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-async fn remove(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
-    let n = sqlx::query("DELETE FROM notifications WHERE id = $1 AND user_id = $2").bind(id_of(&id)?).bind(a.user).execute(state.catalog.pool()).await?;
+async fn remove(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let n = sqlx::query("DELETE FROM notifications WHERE id = $1 AND user_id = $2")
+        .bind(id_of(&id)?)
+        .bind(a.user)
+        .execute(state.catalog.pool())
+        .await?;
     if n.rows_affected() == 0 {
         return Err(ApiError::not_found("no such notification"));
     }
@@ -694,12 +894,18 @@ async fn get_prefs(State(state): State<ApiState>, a: Authed) -> Result<Json<Valu
 }
 
 /// `{ email?, channels?: {inApp, email}, types?: {kind: bool} }`
-async fn put_prefs(State(state): State<ApiState>, a: Authed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+async fn put_prefs(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let mut p = prefs_of(pool, a.user).await?;
     if let Some(e) = text(&b, "email")? {
         if !e.is_empty() && (!e.contains('@') || e.contains(char::is_whitespace) || e.len() > 200) {
-            return Err(ApiError::bad_request("that doesn't look like an email address"));
+            return Err(ApiError::bad_request(
+                "that doesn't look like an email address",
+            ));
         }
         p.email = e;
     }
@@ -708,7 +914,11 @@ async fn put_prefs(State(state): State<ApiState>, a: Authed, Json(b): Json<Value
             if !matches!(k.as_str(), "inApp" | "email") {
                 return Err(ApiError::bad_request("unknown channel"));
             }
-            p.channels.insert(k.clone(), v.as_bool().ok_or_else(|| ApiError::bad_request("channels are true or false"))?);
+            p.channels.insert(
+                k.clone(),
+                v.as_bool()
+                    .ok_or_else(|| ApiError::bad_request("channels are true or false"))?,
+            );
         }
     }
     if let Some(o) = b.get("types").and_then(Value::as_object) {
@@ -716,18 +926,29 @@ async fn put_prefs(State(state): State<ApiState>, a: Authed, Json(b): Json<Value
             if !known_kind(k) {
                 return Err(ApiError::bad_request("unknown notification type"));
             }
-            p.types.insert(k.clone(), v.as_bool().ok_or_else(|| ApiError::bad_request("types are true or false"))?);
+            p.types.insert(
+                k.clone(),
+                v.as_bool()
+                    .ok_or_else(|| ApiError::bad_request("types are true or false"))?,
+            );
         }
     }
     sqlx::query("INSERT INTO notification_prefs (user_id, prefs) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET prefs = $2").bind(a.user).bind(json!(p)).execute(pool).await?;
     Ok(Json(prefs_json(pool, a.user).await?))
 }
 
-async fn admin_config(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn admin_config(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
     Ok(Json(public(&config(state.catalog.pool()).await?)))
 }
 
-async fn admin_put(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+async fn admin_put(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let c = merged(&config(pool).await?, &b)?;
     sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()")
@@ -739,7 +960,11 @@ async fn admin_put(State(state): State<ApiState>, _a: AdminAuthed, Json(b): Json
 }
 
 /// `{ channel: "email"|"discord"|"webhook", to? }` plus any unsaved settings; sends a test.
-async fn admin_test(State(state): State<ApiState>, a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+async fn admin_test(
+    State(state): State<ApiState>,
+    a: AdminAuthed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let c = merged(&config(pool).await?, &b)?;
     let mut ev = sample_event();
@@ -752,14 +977,20 @@ async fn admin_test(State(state): State<ApiState>, a: AdminAuthed, Json(b): Json
                 None => prefs_of(pool, a.0.user).await?.email,
             };
             if to.is_empty() {
-                return Err(ApiError::bad_request("enter an address to send the test to"));
+                return Err(ApiError::bad_request(
+                    "enter an address to send the test to",
+                ));
             }
             c.smtp.send(&to, &ev.subject, &email_body(&c, &ev)).await
         }
         Some("discord") if !c.discord.url.is_empty() => send_discord(&c, &ev).await,
         Some("webhook") if !c.webhook.url.is_empty() => send_webhook(&c, &ev).await,
         Some("discord" | "webhook") => Err("add the URL first".into()),
-        _ => return Err(ApiError::bad_request("channel must be email, discord or webhook")),
+        _ => {
+            return Err(ApiError::bad_request(
+                "channel must be email, discord or webhook",
+            ))
+        }
     };
     Ok(Json(match r {
         Ok(()) => json!({ "ok": true }),
@@ -775,7 +1006,10 @@ mod tests {
     fn templates_escape_values_and_keep_keys() {
         let mut v = BTreeMap::new();
         v.insert("subject".to_string(), "Say \"hi\"\nnow".to_string());
-        let out = render_template(r#"{"s": "{{subject}}", "{{media}}": {"x": "{{missing}}"}}"#, &v);
+        let out = render_template(
+            r#"{"s": "{{subject}}", "{{media}}": {"x": "{{missing}}"}}"#,
+            &v,
+        );
         let j: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(j["s"], "Say \"hi\"\nnow");
         assert_eq!(j["media"]["x"], "");
@@ -794,7 +1028,10 @@ mod tests {
     fn config_merge_validates_and_keeps_secrets() {
         let c = merged(&Config::default(), &json!({"smtp": {"enabled": true, "host": "mail", "from": "t@x.io", "password": "pw", "security": "none"}, "discord": {"url": "https://d/x", "types": ["request_failed"]}})).unwrap();
         let c = merged(&c, &json!({"smtp": {"host": "mail2"}})).unwrap();
-        assert_eq!((c.smtp.host.as_str(), c.smtp.password.as_str()), ("mail2", "pw"));
+        assert_eq!(
+            (c.smtp.host.as_str(), c.smtp.password.as_str()),
+            ("mail2", "pw")
+        );
         assert!(!public(&c).to_string().contains("\"pw\""));
         assert!(!public(&c).to_string().contains("https://d/x"));
         assert!(merged(&c, &json!({"smtp": {"security": "ssl"}})).is_err());
@@ -809,6 +1046,10 @@ mod tests {
         assert!(p.wants("email", "request_approved"));
         p.types.insert("request_approved".into(), false);
         p.channels.insert("email".into(), false);
-        assert!(!p.wants("inApp", "request_approved") && !p.wants("email", "request_declined") && p.wants("inApp", "request_declined"));
+        assert!(
+            !p.wants("inApp", "request_approved")
+                && !p.wants("email", "request_declined")
+                && p.wants("inApp", "request_declined")
+        );
     }
 }

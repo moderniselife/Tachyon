@@ -53,7 +53,10 @@ mod tests {
     #[test]
     fn finds_json() {
         assert_eq!(extract("{\"a\": 1}"), Some(json!({"a": 1})));
-        assert_eq!(extract("Sure!\n```json\n[{\"n\":1,\"t\":\"x ] y\"}]\n```\nDone."), Some(json!([{"n": 1, "t": "x ] y"}])));
+        assert_eq!(
+            extract("Sure!\n```json\n[{\"n\":1,\"t\":\"x ] y\"}]\n```\nDone."),
+            Some(json!([{"n": 1, "t": "x ] y"}]))
+        );
         assert_eq!(extract("no json here"), None);
         assert_eq!(extract("{broken"), None);
     }

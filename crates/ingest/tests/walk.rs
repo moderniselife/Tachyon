@@ -56,11 +56,20 @@ fn parses_multistatus_with_encoded_names() {
     assert!(!e[2].is_dir);
     assert_eq!(e[2].size, Some(1_234_567_890));
     assert_eq!(e[2].etag.as_deref(), Some("abc123"));
-    assert_eq!(e[2].modified.unwrap().to_rfc3339(), "2026-03-03T10:15:30+00:00");
-    assert_eq!(e[3].href, "http://host:8085/dav/Movies/100% Wolf [2020].mp4");
+    assert_eq!(
+        e[2].modified.unwrap().to_rfc3339(),
+        "2026-03-03T10:15:30+00:00"
+    );
+    assert_eq!(
+        e[3].href,
+        "http://host:8085/dav/Movies/100% Wolf [2020].mp4"
+    );
     assert_eq!(e[3].size, Some(42));
     assert_eq!(e[3].etag.as_deref(), Some("weak"));
-    assert_eq!(e[3].modified, None, "an empty property from a 404 propstat is not a date");
+    assert_eq!(
+        e[3].modified, None,
+        "an empty property from a 404 propstat is not a date"
+    );
 }
 
 #[test]
@@ -70,7 +79,10 @@ fn parses_lowercase_and_unprefixed_namespaces() {
         <d:response xmlns:d="DAV:"><d:href>/a/c/</d:href><d:propstat><d:prop>
         <d:resourcetype><d:collection></d:collection></d:resourcetype></d:prop></d:propstat></d:response></multistatus>"#;
     let e = parse_multistatus(xml).unwrap();
-    assert_eq!((e[0].href.as_str(), e[0].size, e[0].is_dir), ("/a/b.mkv", Some(7), false));
+    assert_eq!(
+        (e[0].href.as_str(), e[0].size, e[0].is_dir),
+        ("/a/b.mkv", Some(7), false)
+    );
     assert_eq!((e[1].href.as_str(), e[1].is_dir), ("/a/c", true));
 }
 
@@ -124,26 +136,62 @@ async fn dav_handler(State(s): State<Dav>, method: Method, uri: Uri) -> impl Int
         return (StatusCode::SERVICE_UNAVAILABLE, String::new());
     }
 
-    let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8_lossy().into_owned();
-    let rel = path.trim_start_matches("/dav").trim_matches('/').to_string();
+    let path = percent_encoding::percent_decode_str(uri.path())
+        .decode_utf8_lossy()
+        .into_owned();
+    let rel = path
+        .trim_start_matches("/dav")
+        .trim_matches('/')
+        .to_string();
     let mut body = String::from("<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\">");
-    let me = if rel.is_empty() { "/dav/".to_string() } else { format!("/dav/{}/", rel.split('/').map(enc).collect::<Vec<_>>().join("/")) };
+    let me = if rel.is_empty() {
+        "/dav/".to_string()
+    } else {
+        format!(
+            "/dav/{}/",
+            rel.split('/').map(enc).collect::<Vec<_>>().join("/")
+        )
+    };
     body.push_str(&dir_entry(&me));
     if rel.is_empty() {
         for d in 0..s.dirs {
-            body.push_str(&dir_entry(&format!("/dav/{}/", enc(&format!("Show {d} (20{:02})", d % 30)))));
+            body.push_str(&dir_entry(&format!(
+                "/dav/{}/",
+                enc(&format!("Show {d} (20{:02})", d % 30))
+            )));
         }
         body.push_str(&dir_entry("/dav/Samples/"));
         body.push_str(&dir_entry("/dav/.hidden/"));
         body.push_str(&file_entry("/dav/readme.txt", 5));
     } else if rel.starts_with("Show ") && !rel.contains('/') {
         for f in 0..s.files {
-            body.push_str(&file_entry(&format!("/dav/{}/{}", rel.split('/').map(enc).collect::<Vec<_>>().join("/"), enc(&format!("Show S01E{:02}.mkv", f + 1))), 1000 + f as u64));
+            body.push_str(&file_entry(
+                &format!(
+                    "/dav/{}/{}",
+                    rel.split('/').map(enc).collect::<Vec<_>>().join("/"),
+                    enc(&format!("Show S01E{:02}.mkv", f + 1))
+                ),
+                1000 + f as u64,
+            ));
         }
-        body.push_str(&file_entry(&format!("/dav/{}/{}", enc(&rel), enc("Show S01E01.sample.mkv")), 9));
-        body.push_str(&dir_entry(&format!("/dav/{}/{}/", enc(&rel), enc("Season 02"))));
+        body.push_str(&file_entry(
+            &format!("/dav/{}/{}", enc(&rel), enc("Show S01E01.sample.mkv")),
+            9,
+        ));
+        body.push_str(&dir_entry(&format!(
+            "/dav/{}/{}/",
+            enc(&rel),
+            enc("Season 02")
+        )));
     } else if rel.ends_with("Season 02") {
-        body.push_str(&file_entry(&format!("/dav/{}/{}", rel.split('/').map(enc).collect::<Vec<_>>().join("/"), enc("Show S02E01 & more.mkv")), 77));
+        body.push_str(&file_entry(
+            &format!(
+                "/dav/{}/{}",
+                rel.split('/').map(enc).collect::<Vec<_>>().join("/"),
+                enc("Show S02E01 & more.mkv")
+            ),
+            77,
+        ));
     } else {
         return (StatusCode::NOT_FOUND, String::new());
     }
@@ -187,9 +235,17 @@ async fn webdav_walk_recurses_decodes_and_filters() {
     assert_eq!(paths.len(), 20, "{paths:?}");
     assert!(paths.contains("Show 0 (2000)/Show S01E01.mkv"));
     assert!(paths.contains("Show 4 (2004)/Season 02/Show S02E01 & more.mkv"));
-    assert!(paths.iter().all(|p| !p.contains("sample") && !p.contains("Samples") && !p.contains("hidden")));
-    let e = evs.iter().find(|e| e.path == "Show 1 (2001)/Show S01E02.mkv").unwrap();
-    assert_eq!((e.kind, e.source.as_str(), e.size), (FileEventKind::Added, "dav", Some(1001)));
+    assert!(paths
+        .iter()
+        .all(|p| !p.contains("sample") && !p.contains("Samples") && !p.contains("hidden")));
+    let e = evs
+        .iter()
+        .find(|e| e.path == "Show 1 (2001)/Show S01E02.mkv")
+        .unwrap();
+    assert_eq!(
+        (e.kind, e.source.as_str(), e.size),
+        (FileEventKind::Added, "dav", Some(1001))
+    );
     assert_eq!(e.etag.as_deref(), Some("e1001"));
     assert_eq!(e.mtime.unwrap().to_rfc3339(), "2026-03-03T10:15:30+00:00");
     // root + 5 shows + 5 season folders
@@ -231,10 +287,12 @@ async fn webdav_unreachable_folder_is_an_error_item() {
 async fn walk_source_dispatches_on_kind() {
     let url = serve(new_dav(1, 1)).await;
     let cfg: tachyon_source::SourceConfig =
-        serde_json::from_value(serde_json::json!({"name": "d", "kind": "http", "base_url": url})).unwrap();
+        serde_json::from_value(serde_json::json!({"name": "d", "kind": "http", "base_url": url}))
+            .unwrap();
     let (evs, _) = collect(walk_source(&cfg).unwrap()).await;
     assert_eq!(evs.len(), 2);
-    let bad: tachyon_source::SourceConfig = serde_json::from_value(serde_json::json!({"name": "d", "kind": "local"})).unwrap();
+    let bad: tachyon_source::SourceConfig =
+        serde_json::from_value(serde_json::json!({"name": "d", "kind": "local"})).unwrap();
     assert!(walk_source(&bad).is_err());
 }
 
@@ -265,7 +323,10 @@ async fn local_walk_filters_and_reports_sizes() {
     touch(r, "Shows/Dark/Season 1/Dark.S01E05.m4v", 60);
     let (evs, errs) = collect(walk_local(r.to_path_buf(), "nas".into())).await;
     assert_eq!(errs, 0);
-    let got: Vec<(String, u64)> = evs.iter().map(|e| (e.path.clone(), e.size.unwrap())).collect();
+    let got: Vec<(String, u64)> = evs
+        .iter()
+        .map(|e| (e.path.clone(), e.size.unwrap()))
+        .collect();
     assert_eq!(
         got,
         vec![
@@ -277,7 +338,9 @@ async fn local_walk_filters_and_reports_sizes() {
             ("Shows/Dark/Season 1/Dark.S01E05.m4v".into(), 60),
         ]
     );
-    assert!(evs.iter().all(|e| e.source == "nas" && e.mtime.is_some() && e.mtime.unwrap().timestamp_subsec_nanos() == 0));
+    assert!(evs.iter().all(|e| e.source == "nas"
+        && e.mtime.is_some()
+        && e.mtime.unwrap().timestamp_subsec_nanos() == 0));
 }
 
 #[tokio::test]
@@ -304,10 +367,23 @@ async fn local_walk_follows_file_symlinks_but_not_folder_loops() {
 
 #[test]
 fn path_list_lines() {
-    assert_eq!(parse_list_line("Movies/A (2020)/a.mkv"), Some((None, "Movies/A (2020)/a.mkv".into())));
-    assert_eq!(parse_list_line("1234\t/Movies/b.mp4\r"), Some((Some(1234), "Movies/b.mp4".into())));
-    assert_eq!(parse_list_line("./Shows\\X\\x.S01E01.mkv"), Some((None, "Shows/X/x.S01E01.mkv".into())));
-    assert_eq!(parse_list_line("a\tb/c.mkv"), Some((None, "a\tb/c.mkv".into())), "a non-numeric first field is part of the path");
+    assert_eq!(
+        parse_list_line("Movies/A (2020)/a.mkv"),
+        Some((None, "Movies/A (2020)/a.mkv".into()))
+    );
+    assert_eq!(
+        parse_list_line("1234\t/Movies/b.mp4\r"),
+        Some((Some(1234), "Movies/b.mp4".into()))
+    );
+    assert_eq!(
+        parse_list_line("./Shows\\X\\x.S01E01.mkv"),
+        Some((None, "Shows/X/x.S01E01.mkv".into()))
+    );
+    assert_eq!(
+        parse_list_line("a\tb/c.mkv"),
+        Some((None, "a\tb/c.mkv".into())),
+        "a non-numeric first field is part of the path"
+    );
     assert_eq!(parse_list_line(""), None);
     assert_eq!(parse_list_line("# comment"), None);
     assert_eq!(parse_list_line("Movies/readme.txt"), None);
@@ -319,7 +395,11 @@ fn path_list_lines() {
 #[tokio::test]
 async fn path_list_stream_and_file() {
     let text = "# bulk import\n100\tMovies/A (2020)/a.mkv\nShows/B/b.S01E01.mkv\n\nnotes.txt\n";
-    let (evs, errs) = collect(walk_path_list("bulk".into(), std::io::Cursor::new(text.as_bytes().to_vec()))).await;
+    let (evs, errs) = collect(walk_path_list(
+        "bulk".into(),
+        std::io::Cursor::new(text.as_bytes().to_vec()),
+    ))
+    .await;
     assert_eq!(errs, 0);
     assert_eq!(evs.len(), 2);
     assert_eq!((evs[0].size, evs[0].source.as_str()), (Some(100), "bulk"));
@@ -330,7 +410,11 @@ async fn path_list_stream_and_file() {
     std::fs::write(&f, text).unwrap();
     let (evs, errs) = collect(walk_path_list_file("bulk".into(), &f)).await;
     assert_eq!((evs.len(), errs), (2, 0));
-    let (evs, errs) = collect(walk_path_list_file("bulk".into(), &dir.path().join("nope.txt"))).await;
+    let (evs, errs) = collect(walk_path_list_file(
+        "bulk".into(),
+        &dir.path().join("nope.txt"),
+    ))
+    .await;
     assert_eq!((evs.len(), errs), (0, 1));
 }
 
@@ -345,9 +429,14 @@ fn nats_payload_decoding() {
 
     // aliases, unix seconds and milliseconds, missing optionals
     let ev = decode_nats_payload(br#"{"kind":"deleted","source":"sd","path":"a.mkv"}"#).unwrap();
-    assert_eq!((ev.kind, ev.size, ev.mtime), (FileEventKind::Removed, None, None));
-    let a = decode_nats_payload(br#"{"event":"modified","path":"a.mkv","mtime":1772532000}"#).unwrap();
-    let b = decode_nats_payload(br#"{"event":"changed","path":"a.mkv","mtime":1772532000000}"#).unwrap();
+    assert_eq!(
+        (ev.kind, ev.size, ev.mtime),
+        (FileEventKind::Removed, None, None)
+    );
+    let a =
+        decode_nats_payload(br#"{"event":"modified","path":"a.mkv","mtime":1772532000}"#).unwrap();
+    let b = decode_nats_payload(br#"{"event":"changed","path":"a.mkv","mtime":1772532000000}"#)
+        .unwrap();
     assert_eq!(a.mtime, b.mtime);
     assert_eq!(a.kind, FileEventKind::Changed);
 
@@ -359,11 +448,19 @@ fn nats_payload_decoding() {
 #[test]
 fn nats_subject_fills_missing_source_and_round_trips() {
     assert_eq!(subject_for_source("debrid.a"), "tachyon.files.debrid.a");
-    assert_eq!(source_from_subject("tachyon.files.debrid.a"), Some("debrid.a"));
+    assert_eq!(
+        source_from_subject("tachyon.files.debrid.a"),
+        Some("debrid.a")
+    );
     assert_eq!(source_from_subject("other.files.x"), None);
-    let ev = decode_nats_message("tachyon.files.nas", br#"{"event":"added","path":"a.mkv"}"#).unwrap();
+    let ev =
+        decode_nats_message("tachyon.files.nas", br#"{"event":"added","path":"a.mkv"}"#).unwrap();
     assert_eq!(ev.source, "nas");
-    let ev = decode_nats_message("tachyon.files.nas", br#"{"event":"added","source":"x","path":"a.mkv"}"#).unwrap();
+    let ev = decode_nats_message(
+        "tachyon.files.nas",
+        br#"{"event":"added","source":"x","path":"a.mkv"}"#,
+    )
+    .unwrap();
     assert_eq!(ev.source, "x");
 
     let out = FileEvent::added("nas", "a.mkv", Some(5)).with_etag("e");

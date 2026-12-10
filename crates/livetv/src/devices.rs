@@ -23,7 +23,10 @@ pub struct SignalReport {
 
 /// `host:port` of a URL without the scheme and a default port, lower-cased, for comparing addresses.
 fn host_key(url: &str) -> String {
-    let u = url.trim().trim_start_matches("http://").trim_start_matches("https://");
+    let u = url
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
     let u = u.split('/').next().unwrap_or("");
     u.trim_end_matches(":80").to_ascii_lowercase()
 }
@@ -60,21 +63,38 @@ impl LiveTv {
         let mut found: Vec<DiscoveredDevice> = vec![];
         while let Some(r) = tasks.join_next().await {
             if let Ok(Some(d)) = r {
-                if !found.iter().any(|f| f.device_id.eq_ignore_ascii_case(&d.device_id) || host_key(&f.base_url) == host_key(&d.base_url)) {
+                if !found.iter().any(|f| {
+                    f.device_id.eq_ignore_ascii_case(&d.device_id)
+                        || host_key(&f.base_url) == host_key(&d.base_url)
+                }) {
                     found.push(d);
                 }
             }
         }
         found.sort_by(|a, b| a.device_id.cmp(&b.device_id));
-        let urls: Vec<String> = self.core.store.tuners().await?.into_iter().map(|t| t.url).collect();
+        let urls: Vec<String> = self
+            .core
+            .store
+            .tuners()
+            .await?
+            .into_iter()
+            .map(|t| t.url)
+            .collect();
         mark_added(&mut found, &urls);
         Ok(found)
     }
 
     async fn hdhr_base(&self, id: i64) -> Result<String> {
-        let t = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        let t = self
+            .core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
         if t.kind != "hdhomerun" {
-            return Err(LiveTvError::Invalid("only HDHomeRun tuners can scan for channels".into()));
+            return Err(LiveTvError::Invalid(
+                "only HDHomeRun tuners can scan for channels".into(),
+            ));
         }
         Ok(t.url.trim_end_matches('/').to_string())
     }
@@ -82,7 +102,8 @@ impl LiveTv {
     /// Starts a channel scan on the device (`source`: Antenna or Cable).
     pub async fn scan_start(&self, id: i64, source: &str) -> Result<ScanStatus> {
         let base = self.hdhr_base(id).await?;
-        let source = scan_source(source).ok_or_else(|| LiveTvError::Invalid("source must be Antenna or Cable".into()))?;
+        let source = scan_source(source)
+            .ok_or_else(|| LiveTvError::Invalid("source must be Antenna or Cable".into()))?;
         let res = self
             .core
             .http
@@ -92,7 +113,10 @@ impl LiveTv {
             .await
             .map_err(|e| LiveTvError::Failed(format!("the tuner didn't answer: {e}")))?;
         if !res.status().is_success() {
-            return Err(LiveTvError::Failed(format!("the tuner refused to scan (HTTP {}); it may not support scanning or be busy", res.status().as_u16())));
+            return Err(LiveTvError::Failed(format!(
+                "the tuner refused to scan (HTTP {}); it may not support scanning or be busy",
+                res.status().as_u16()
+            )));
         }
         self.core.scanning.lock().unwrap().insert(id);
         let mut st = self.scan_status(id).await.unwrap_or_default();
@@ -113,8 +137,12 @@ impl LiveTv {
             .await
             .and_then(|r| r.error_for_status())
             .map_err(|e| LiveTvError::Failed(format!("the tuner has no scan status: {e}")))?;
-        let body = res.text().await.map_err(|e| LiveTvError::Failed(e.to_string()))?;
-        let st = parse_lineup_status(&body).map_err(|e| LiveTvError::Failed(format!("unreadable scan status: {e}")))?;
+        let body = res
+            .text()
+            .await
+            .map_err(|e| LiveTvError::Failed(e.to_string()))?;
+        let st = parse_lineup_status(&body)
+            .map_err(|e| LiveTvError::Failed(format!("unreadable scan status: {e}")))?;
         if !st.scanning && self.core.scanning.lock().unwrap().remove(&id) {
             self.refresh_in_background(Some(id));
             self.core.dvr_dirty.store(true, Ordering::Relaxed);
@@ -124,17 +152,49 @@ impl LiveTv {
 
     /// Per-tuner status of the device: channel, signal strength and quality, who is streaming.
     pub async fn tuner_signal(&self, id: i64) -> Result<SignalReport> {
-        let t = self.core.store.tuner(id).await?.ok_or(LiveTvError::NotFound("tuner"))?;
+        let t = self
+            .core
+            .store
+            .tuner(id)
+            .await?
+            .ok_or(LiveTvError::NotFound("tuner"))?;
         if t.kind != "hdhomerun" {
-            return Ok(SignalReport { supported: false, tuners: vec![], error: None });
+            return Ok(SignalReport {
+                supported: false,
+                tuners: vec![],
+                error: None,
+            });
         }
         let url = format!("{}/status.json", t.url.trim_end_matches('/'));
-        let body = async { self.core.http.get(&url).timeout(Duration::from_secs(5)).send().await?.error_for_status()?.text().await }.await;
+        let body = async {
+            self.core
+                .http
+                .get(&url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await
+        }
+        .await;
         Ok(match body {
-            Err(e) => SignalReport { supported: false, tuners: vec![], error: Some(format!("the tuner didn't answer: {e}")) },
+            Err(e) => SignalReport {
+                supported: false,
+                tuners: vec![],
+                error: Some(format!("the tuner didn't answer: {e}")),
+            },
             Ok(b) => match parse_status(&b) {
-                Ok(tuners) => SignalReport { supported: true, tuners, error: None },
-                Err(_) => SignalReport { supported: false, tuners: vec![], error: None },
+                Ok(tuners) => SignalReport {
+                    supported: true,
+                    tuners,
+                    error: None,
+                },
+                Err(_) => SignalReport {
+                    supported: false,
+                    tuners: vec![],
+                    error: None,
+                },
             },
         })
     }
@@ -146,9 +206,27 @@ mod tests {
 
     #[test]
     fn added_devices_are_recognised_by_address() {
-        let mk = |id: &str, url: &str| DiscoveredDevice { device_id: id.into(), base_url: url.into(), ..Default::default() };
-        let mut d = vec![mk("A", "http://192.168.1.50"), mk("B", "http://192.168.1.51:80"), mk("C", "http://192.168.1.52:5004")];
-        mark_added(&mut d, &["http://192.168.1.50:80/".into(), "http://192.168.1.52".into(), "http://192.168.1.51/".into()]);
-        assert_eq!(d.iter().map(|d| d.added).collect::<Vec<_>>(), [true, true, false]);
+        let mk = |id: &str, url: &str| DiscoveredDevice {
+            device_id: id.into(),
+            base_url: url.into(),
+            ..Default::default()
+        };
+        let mut d = vec![
+            mk("A", "http://192.168.1.50"),
+            mk("B", "http://192.168.1.51:80"),
+            mk("C", "http://192.168.1.52:5004"),
+        ];
+        mark_added(
+            &mut d,
+            &[
+                "http://192.168.1.50:80/".into(),
+                "http://192.168.1.52".into(),
+                "http://192.168.1.51/".into(),
+            ],
+        );
+        assert_eq!(
+            d.iter().map(|d| d.added).collect::<Vec<_>>(),
+            [true, true, false]
+        );
     }
 }

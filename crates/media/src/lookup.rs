@@ -66,7 +66,11 @@ impl Lookup {
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(8))
             .build()?;
-        Ok(Self { http, cfg, last: Arc::new(Mutex::new(None)) })
+        Ok(Self {
+            http,
+            cfg,
+            last: Arc::new(Mutex::new(None)),
+        })
     }
 
     async fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<reqwest::Response> {
@@ -93,11 +97,20 @@ impl Lookup {
         let res = self.get(url, query).await?;
         match res.status().as_u16() {
             200 => {
-                let b = res.bytes().await.map_err(|e| LookupError::Offline(e.to_string()))?;
-                serde_json::from_slice(&b).map(Some).map_err(|e| LookupError::Other(e.to_string()))
+                let b = res
+                    .bytes()
+                    .await
+                    .map_err(|e| LookupError::Offline(e.to_string()))?;
+                serde_json::from_slice(&b)
+                    .map(Some)
+                    .map_err(|e| LookupError::Other(e.to_string()))
             }
             404 => Ok(None),
-            503 | 429 => Err(LookupError::Offline(format!("{} answered {}", url, res.status()))),
+            503 | 429 => Err(LookupError::Offline(format!(
+                "{} answered {}",
+                url,
+                res.status()
+            ))),
             s => Err(LookupError::Other(format!("{url} answered {s}"))),
         }
     }
@@ -106,11 +119,17 @@ impl Lookup {
         let res = self.get(url, query).await?;
         match res.status().as_u16() {
             200 => {
-                let bytes = res.bytes().await.map_err(|e| LookupError::Offline(e.to_string()))?;
+                let bytes = res
+                    .bytes()
+                    .await
+                    .map_err(|e| LookupError::Offline(e.to_string()))?;
                 Ok(Some(bytes.to_vec()).filter(|b| !b.is_empty() && b.len() <= MAX_COVER))
             }
             404 => Ok(None),
-            503 | 429 => Err(LookupError::Offline(format!("{url} answered {}", res.status()))),
+            503 | 429 => Err(LookupError::Offline(format!(
+                "{url} answered {}",
+                res.status()
+            ))),
             s => Err(LookupError::Other(format!("{url} answered {s}"))),
         }
     }
@@ -118,40 +137,86 @@ impl Lookup {
     /// The best MusicBrainz release for an artist and album title.
     pub async fn find_release(&self, artist: &str, album: &str) -> Result<Option<Release>> {
         let clean = |s: &str| s.replace(['"', '\\'], " ");
-        let q = format!("release:\"{}\" AND artist:\"{}\"", clean(album), clean(artist));
-        let url = format!("{}/ws/2/release/", self.cfg.musicbrainz.trim_end_matches('/'));
-        let Some(v) = self.json(&url, &[("query", &q), ("fmt", "json"), ("limit", "3")]).await? else { return Ok(None) };
+        let q = format!(
+            "release:\"{}\" AND artist:\"{}\"",
+            clean(album),
+            clean(artist)
+        );
+        let url = format!(
+            "{}/ws/2/release/",
+            self.cfg.musicbrainz.trim_end_matches('/')
+        );
+        let Some(v) = self
+            .json(&url, &[("query", &q), ("fmt", "json"), ("limit", "3")])
+            .await?
+        else {
+            return Ok(None);
+        };
         Ok(v.get("releases")
             .and_then(Value::as_array)
-            .and_then(|a| a.iter().find(|r| r.get("score").and_then(Value::as_u64).unwrap_or(0) >= 90))
+            .and_then(|a| {
+                a.iter()
+                    .find(|r| r.get("score").and_then(Value::as_u64).unwrap_or(0) >= 90)
+            })
             .and_then(|r| r.get("id").and_then(Value::as_str))
-            .map(|id| Release { mbid: id.to_string() }))
+            .map(|id| Release {
+                mbid: id.to_string(),
+            }))
     }
 
     /// Front cover of a MusicBrainz release from the Cover Art Archive (500 px).
     pub async fn caa_front(&self, mbid: &str) -> Result<Option<Vec<u8>>> {
-        let url = format!("{}/release/{}/front-500", self.cfg.cover_art_archive.trim_end_matches('/'), mbid);
+        let url = format!(
+            "{}/release/{}/front-500",
+            self.cfg.cover_art_archive.trim_end_matches('/'),
+            mbid
+        );
         self.image(&url, &[]).await
     }
 
     /// Cover art for an album by name: MusicBrainz, then the Cover Art Archive.
-    pub async fn album_cover(&self, artist: &str, album: &str) -> Result<Option<(String, Vec<u8>)>> {
-        let Some(rel) = self.find_release(artist, album).await? else { return Ok(None) };
+    pub async fn album_cover(
+        &self,
+        artist: &str,
+        album: &str,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        let Some(rel) = self.find_release(artist, album).await? else {
+            return Ok(None);
+        };
         Ok(self.caa_front(&rel.mbid).await?.map(|b| (rel.mbid, b)))
     }
 
     /// Cover of a book from Open Library, by title and (optional) author.
     pub async fn book_cover(&self, title: &str, author: Option<&str>) -> Result<Option<Vec<u8>>> {
-        let url = format!("{}/search.json", self.cfg.open_library.trim_end_matches('/'));
-        let mut q = vec![("title", title), ("limit", "1"), ("fields", "cover_i,title")];
+        let url = format!(
+            "{}/search.json",
+            self.cfg.open_library.trim_end_matches('/')
+        );
+        let mut q = vec![
+            ("title", title),
+            ("limit", "1"),
+            ("fields", "cover_i,title"),
+        ];
         if let Some(a) = author {
             q.push(("author", a));
         }
-        let Some(v) = self.json(&url, &q).await? else { return Ok(None) };
-        let Some(id) = v.get("docs").and_then(Value::as_array).and_then(|d| d.first()).and_then(|d| d.get("cover_i")).and_then(Value::as_i64) else {
+        let Some(v) = self.json(&url, &q).await? else {
             return Ok(None);
         };
-        let url = format!("{}/b/id/{}-L.jpg", self.cfg.open_library_covers.trim_end_matches('/'), id);
+        let Some(id) = v
+            .get("docs")
+            .and_then(Value::as_array)
+            .and_then(|d| d.first())
+            .and_then(|d| d.get("cover_i"))
+            .and_then(Value::as_i64)
+        else {
+            return Ok(None);
+        };
+        let url = format!(
+            "{}/b/id/{}-L.jpg",
+            self.cfg.open_library_covers.trim_end_matches('/'),
+            id
+        );
         self.image(&url, &[("default", "false")]).await
     }
 }
@@ -170,7 +235,13 @@ mod tests {
             interval: Duration::from_millis(1),
         };
         let l = Lookup::new("Tachyon-test/0 (+https://example.invalid)", cfg).unwrap();
-        assert!(matches!(l.album_cover("a", "b").await, Err(LookupError::Offline(_))));
-        assert!(matches!(l.book_cover("t", None).await, Err(LookupError::Offline(_))));
+        assert!(matches!(
+            l.album_cover("a", "b").await,
+            Err(LookupError::Offline(_))
+        ));
+        assert!(matches!(
+            l.book_cover("t", None).await,
+            Err(LookupError::Offline(_))
+        ));
     }
 }

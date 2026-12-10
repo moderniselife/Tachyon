@@ -40,10 +40,18 @@ const LANGS: &[(&str, &[&str], &str)] = &[
     ("ru", &["rus", "russian"], "Russian"),
     ("ja", &["jpn", "japanese"], "Japanese"),
     ("ko", &["kor", "korean"], "Korean"),
-    ("zh", &["chi", "zho", "cmn", "yue", "cn", "chinese"], "Chinese"),
+    (
+        "zh",
+        &["chi", "zho", "cmn", "yue", "cn", "chinese"],
+        "Chinese",
+    ),
     ("sv", &["swe", "swedish"], "Swedish"),
     ("da", &["dan", "danish"], "Danish"),
-    ("no", &["nor", "nob", "nno", "nb", "nn", "norwegian"], "Norwegian"),
+    (
+        "no",
+        &["nor", "nob", "nno", "nb", "nn", "norwegian"],
+        "Norwegian",
+    ),
     ("fi", &["fin", "finnish"], "Finnish"),
     ("pl", &["pol", "polish"], "Polish"),
     ("tr", &["tur", "turkish"], "Turkish"),
@@ -64,14 +72,27 @@ const LANGS: &[(&str, &[&str], &str)] = &[
 pub fn norm(s: &str) -> Option<String> {
     let s = s.trim().to_ascii_lowercase();
     let base = s.split(['-', '_']).next().unwrap_or("");
-    if matches!(base, "" | "und" | "mul" | "mis" | "zxx" | "qaa" | "unknown" | "undefined") {
+    if matches!(
+        base,
+        "" | "und" | "mul" | "mis" | "zxx" | "qaa" | "unknown" | "undefined"
+    ) {
         return None;
     }
-    Some(LANGS.iter().find(|(c, al, _)| *c == base || al.contains(&base)).map(|(c, _, _)| (*c).to_string()).unwrap_or_else(|| base.to_string()))
+    Some(
+        LANGS
+            .iter()
+            .find(|(c, al, _)| *c == base || al.contains(&base))
+            .map(|(c, _, _)| (*c).to_string())
+            .unwrap_or_else(|| base.to_string()),
+    )
 }
 
 pub fn lang_name(code: &str) -> String {
-    LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, n)| (*n).to_string()).unwrap_or_else(|| code.to_string())
+    LANGS
+        .iter()
+        .find(|(c, _, _)| *c == code)
+        .map(|(_, _, n)| (*n).to_string())
+        .unwrap_or_else(|| code.to_string())
 }
 
 /// Every spelling of the codes, for matching track languages in SQL.
@@ -101,7 +122,13 @@ pub enum Verdict {
 /// `original` the title's original language. Unknown track languages fall back to the release
 /// name, then to the original language; original-language audio is never a dub, and a copy
 /// whose language can't be told is left alone.
-pub fn classify(tracks: &[String], release_langs: &[String], dual: bool, original: Option<&str>, preferred: &[String]) -> Verdict {
+pub fn classify(
+    tracks: &[String],
+    release_langs: &[String],
+    dual: bool,
+    original: Option<&str>,
+    preferred: &[String],
+) -> Verdict {
     let mut known: Vec<String> = Vec::new();
     let mut unknown = tracks.is_empty();
     for t in tracks {
@@ -121,14 +148,20 @@ pub fn classify(tracks: &[String], release_langs: &[String], dual: bool, origina
             return Verdict::Fine;
         }
         let named: Vec<String> = release_langs.iter().filter_map(|l| norm(l)).collect();
-        let fill = if named.is_empty() { original.iter().cloned().collect() } else { named };
+        let fill = if named.is_empty() {
+            original.iter().cloned().collect()
+        } else {
+            named
+        };
         for c in fill {
             if !known.contains(&c) {
                 known.push(c);
             }
         }
     }
-    let Some(orig) = original else { return Verdict::Fine };
+    let Some(orig) = original else {
+        return Verdict::Fine;
+    };
     if known.is_empty() || wanted(&known) || known.contains(&orig) {
         return Verdict::Fine;
     }
@@ -162,13 +195,22 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { preferred: vec!["en".into()], replace: "ask".into(), keep_old: false }
+        Self {
+            preferred: vec!["en".into()],
+            replace: "ask".into(),
+            keep_old: false,
+        }
     }
 }
 
 pub async fn config(pool: &PgPool) -> Result<Config, ApiError> {
-    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1").bind(KEY).fetch_optional(pool).await?;
-    let mut c: Config = v.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+        .bind(KEY)
+        .fetch_optional(pool)
+        .await?;
+    let mut c: Config = v
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
     if c.preferred.is_empty() {
         c.preferred = vec!["en".into()];
     }
@@ -178,22 +220,29 @@ pub async fn config(pool: &PgPool) -> Result<Config, ApiError> {
 pub(crate) fn merged(cur: &Config, b: &Value) -> Result<Config, ApiError> {
     let mut c = cur.clone();
     if let Some(p) = b.get("preferred") {
-        let list: Vec<String> = serde_json::from_value(p.clone()).map_err(|_| ApiError::bad_request("preferred must be a list of language codes"))?;
+        let list: Vec<String> = serde_json::from_value(p.clone())
+            .map_err(|_| ApiError::bad_request("preferred must be a list of language codes"))?;
         let mut out: Vec<String> = Vec::new();
         for l in list {
-            let code = norm(&l).filter(|c| LANGS.iter().any(|(x, _, _)| x == c)).ok_or_else(|| ApiError::bad_request(&format!("unknown language {l:?}")))?;
+            let code = norm(&l)
+                .filter(|c| LANGS.iter().any(|(x, _, _)| x == c))
+                .ok_or_else(|| ApiError::bad_request(&format!("unknown language {l:?}")))?;
             if !out.contains(&code) {
                 out.push(code);
             }
         }
         if out.is_empty() {
-            return Err(ApiError::bad_request("pick at least one preferred language"));
+            return Err(ApiError::bad_request(
+                "pick at least one preferred language",
+            ));
         }
         c.preferred = out;
     }
     if let Some(r) = b.get("replace").and_then(Value::as_str) {
         if !matches!(r, "off" | "ask" | "automatic") {
-            return Err(ApiError::bad_request("replace must be off, ask or automatic"));
+            return Err(ApiError::bad_request(
+                "replace must be off, ask or automatic",
+            ));
         }
         c.replace = r.into();
     }
@@ -210,7 +259,10 @@ pub(crate) fn known_code(l: &str) -> Option<String> {
 
 /// The language list for the settings screens.
 pub(crate) fn language_list() -> Vec<Value> {
-    LANGS.iter().map(|(c, _, n)| json!({"code": c, "name": n})).collect()
+    LANGS
+        .iter()
+        .map(|(c, _, n)| json!({"code": c, "name": n}))
+        .collect()
 }
 
 pub(crate) async fn save_config(pool: &PgPool, c: &Config) -> Result<(), ApiError> {
@@ -241,7 +293,11 @@ struct Row {
 
 /// Finds the flagged movies and seasons, library-wide or (with `scope`, a movie or show id) for one
 /// title. Titles that have any copy with a wanted-language track or name never leave SQL.
-pub async fn detect(pool: &PgPool, cfg: &Config, scope: Option<i64>) -> Result<Vec<Unit>, ApiError> {
+pub async fn detect(
+    pool: &PgPool,
+    cfg: &Config,
+    scope: Option<i64>,
+) -> Result<Vec<Unit>, ApiError> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT f.id AS file_id, t.id AS leaf_id, root.id AS root_id, se.season_number AS season, t.episode_number AS episode,
                 root.metadata->>'originalLanguage' AS orig, f.release,
@@ -272,21 +328,49 @@ pub async fn detect(pool: &PgPool, cfg: &Config, scope: Option<i64>) -> Result<V
     }
     let mut leaves: BTreeMap<i64, Leaf> = BTreeMap::new();
     for r in rows {
-        let langs: Vec<String> = r.release.get("languages").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-        let dual = r.release.get("dualAudio").and_then(Value::as_bool).unwrap_or(false);
-        let l = leaves.entry(r.leaf_id).or_insert(Leaf { root: r.root_id, season: r.season, episode: r.episode, files: vec![], found: BTreeSet::new(), wrong: 0 });
+        let langs: Vec<String> = r
+            .release
+            .get("languages")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let dual = r
+            .release
+            .get("dualAudio")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let l = leaves.entry(r.leaf_id).or_insert(Leaf {
+            root: r.root_id,
+            season: r.season,
+            episode: r.episode,
+            files: vec![],
+            found: BTreeSet::new(),
+            wrong: 0,
+        });
         l.files.push(r.file_id);
-        if let Verdict::Wrong(f) = classify(&r.tracks, &langs, dual, r.orig.as_deref(), &cfg.preferred) {
+        if let Verdict::Wrong(f) =
+            classify(&r.tracks, &langs, dual, r.orig.as_deref(), &cfg.preferred)
+        {
             l.wrong += 1;
             l.found.extend(f);
         }
     }
     // The prefilter only saw titles without a wanted track; leaves with a copy that classifies
     // fine (unknown language, original audio) are dropped here.
-    let flagged: Vec<(i64, Leaf)> = leaves.into_iter().filter(|(_, l)| l.wrong == l.files.len()).collect();
+    let flagged: Vec<(i64, Leaf)> = leaves
+        .into_iter()
+        .filter(|(_, l)| l.wrong == l.files.len())
+        .collect();
     let mut by: BTreeMap<(i64, Option<i32>), Unit> = BTreeMap::new();
     for (leaf, l) in flagged {
-        let u = by.entry((l.root, l.season)).or_insert(Unit { root: l.root, season: l.season, episodes: vec![], whole: l.season.is_none(), found: vec![], files: vec![], leaves: vec![] });
+        let u = by.entry((l.root, l.season)).or_insert(Unit {
+            root: l.root,
+            season: l.season,
+            episodes: vec![],
+            whole: l.season.is_none(),
+            found: vec![],
+            files: vec![],
+            leaves: vec![],
+        });
         u.episodes.extend(l.episode);
         u.files.extend(l.files);
         u.leaves.push(leaf);
@@ -314,7 +398,9 @@ pub async fn detect(pool: &PgPool, cfg: &Config, scope: Option<i64>) -> Result<V
         u.episodes.sort_unstable();
         u.episodes.dedup();
         if let Some(s) = u.season {
-            u.whole = have.get(&(u.root, s)).is_some_and(|n| *n as usize == u.episodes.len());
+            u.whole = have
+                .get(&(u.root, s))
+                .is_some_and(|n| *n as usize == u.episodes.len());
         }
     }
     Ok(out)
@@ -332,7 +418,12 @@ struct ItemKey {
 /// Runs detection and brings `language_items` in line: new findings open, replaced ones close
 /// (hiding the old copy unless `keep_old`), ones that fixed themselves go away. `manual` marks
 /// the findings as raised by an admin (they always go to review). Returns the findings.
-pub async fn scan(pool: &PgPool, cfg: &Config, scope: Option<i64>, manual: bool) -> Result<Vec<Unit>, ApiError> {
+pub async fn scan(
+    pool: &PgPool,
+    cfg: &Config,
+    scope: Option<i64>,
+    manual: bool,
+) -> Result<Vec<Unit>, ApiError> {
     let units = detect(pool, cfg, scope).await?;
     for u in &units {
         sqlx::query(
@@ -357,20 +448,33 @@ pub async fn scan(pool: &PgPool, cfg: &Config, scope: Option<i64>, manual: bool)
         .execute(pool)
         .await?;
     }
-    let flagged_leaves: HashSet<i64> = units.iter().flat_map(|u| u.leaves.iter().copied()).collect();
-    let present: HashSet<(i64, i32)> = units.iter().map(|u| (u.root, u.season.unwrap_or(-1))).collect();
+    let flagged_leaves: HashSet<i64> = units
+        .iter()
+        .flat_map(|u| u.leaves.iter().copied())
+        .collect();
+    let present: HashSet<(i64, i32)> = units
+        .iter()
+        .map(|u| (u.root, u.season.unwrap_or(-1)))
+        .collect();
     let items: Vec<ItemKey> = sqlx::query_as("SELECT id, title_id, season, status, file_ids FROM language_items WHERE ($1::bigint IS NULL OR title_id = $1)").bind(scope).fetch_all(pool).await?;
     for it in items {
         let still = present.contains(&(it.title_id, it.season.unwrap_or(-1)));
         if it.status == "sent" {
             let kept = retire(pool, &it, &flagged_leaves, cfg.keep_old).await?;
             if still {
-                sqlx::query("UPDATE language_items SET file_ids = $2 WHERE id = $1").bind(it.id).bind(kept).execute(pool).await?;
+                sqlx::query("UPDATE language_items SET file_ids = $2 WHERE id = $1")
+                    .bind(it.id)
+                    .bind(kept)
+                    .execute(pool)
+                    .await?;
             } else {
                 sqlx::query("UPDATE language_items SET status = 'closed', detail = 'Replaced', file_ids = $2, next_try_at = NULL, updated_at = now() WHERE id = $1").bind(it.id).bind(kept).execute(pool).await?;
             }
         } else if !still && it.status != "closed" {
-            sqlx::query("DELETE FROM language_items WHERE id = $1").bind(it.id).execute(pool).await?;
+            sqlx::query("DELETE FROM language_items WHERE id = $1")
+                .bind(it.id)
+                .execute(pool)
+                .await?;
         }
     }
     sqlx::query("DELETE FROM language_items WHERE status = 'closed' AND updated_at < now() - interval '14 days'").execute(pool).await?;
@@ -379,20 +483,42 @@ pub async fn scan(pool: &PgPool, cfg: &Config, scope: Option<i64>, manual: bool)
 
 /// Hides the old copies of episodes (or the movie) that now have a right-language copy. Returns
 /// the file ids still covered by the item.
-async fn retire(pool: &PgPool, it: &ItemKey, flagged_leaves: &HashSet<i64>, keep_old: bool) -> Result<Vec<i64>, ApiError> {
-    let old: Vec<(i64, i64)> = sqlx::query_as("SELECT id, title_id FROM files WHERE id = ANY($1) AND state = 'available'").bind(&it.file_ids).fetch_all(pool).await?;
-    let mut gone: Vec<i64> = it.file_ids.iter().filter(|f| !old.iter().any(|(id, _)| id == *f)).copied().collect();
+async fn retire(
+    pool: &PgPool,
+    it: &ItemKey,
+    flagged_leaves: &HashSet<i64>,
+    keep_old: bool,
+) -> Result<Vec<i64>, ApiError> {
+    let old: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT id, title_id FROM files WHERE id = ANY($1) AND state = 'available'")
+            .bind(&it.file_ids)
+            .fetch_all(pool)
+            .await?;
+    let mut gone: Vec<i64> = it
+        .file_ids
+        .iter()
+        .filter(|f| !old.iter().any(|(id, _)| id == *f))
+        .copied()
+        .collect();
     for (file, leaf) in old {
         if flagged_leaves.contains(&leaf) {
             continue;
         }
         let replaced: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM files g WHERE g.title_id = $1 AND g.state = 'available' AND g.id <> ALL($2))").bind(leaf).bind(&it.file_ids).fetch_one(pool).await?;
         if replaced && !keep_old {
-            sqlx::query("UPDATE files SET state = 'dead', suppressed = true WHERE id = $1").bind(file).execute(pool).await?;
+            sqlx::query("UPDATE files SET state = 'dead', suppressed = true WHERE id = $1")
+                .bind(file)
+                .execute(pool)
+                .await?;
             gone.push(file);
         }
     }
-    Ok(it.file_ids.iter().filter(|f| !gone.contains(f)).copied().collect())
+    Ok(it
+        .file_ids
+        .iter()
+        .filter(|f| !gone.contains(f))
+        .copied()
+        .collect())
 }
 
 // ---- finding and sending replacements --------------------------------------------------------
@@ -431,32 +557,58 @@ struct TitleInfo {
 /// Searches the indexer for what an item needs: a movie, a season pack (whole seasons), else
 /// single episodes.
 async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, String> {
-    let (ix, _, quality) = crate::requests::native_backend(pool).await.map_err(|e| e.message)?.ok_or("native requests (indexer and download client) are not set up")?;
+    let (ix, _, quality) = crate::requests::native_backend(pool)
+        .await
+        .map_err(|e| e.message)?
+        .ok_or("native requests (indexer and download client) are not set up")?;
     let t: TitleInfo = sqlx::query_as("SELECT name, year, metadata->>'originalTitle' AS orig_title, metadata->>'originalLanguage' AS orig_lang FROM titles WHERE id = $1")
         .bind(it.title_id)
         .fetch_optional(pool)
         .await
         .map_err(|e| e.to_string())?
         .ok_or("the title is gone")?;
-    let alt: Vec<String> = t.orig_title.iter().filter(|o| **o != t.name && o.is_ascii()).cloned().collect();
-    let pref = LangPref { preferred: cfg.preferred.clone(), original: t.orig_lang.as_deref().and_then(norm) };
+    let alt: Vec<String> = t
+        .orig_title
+        .iter()
+        .filter(|o| **o != t.name && o.is_ascii())
+        .cloned()
+        .collect();
+    let pref = LangPref {
+        preferred: cfg.preferred.clone(),
+        original: t.orig_lang.as_deref().and_then(norm),
+    };
     let tried: Vec<String> = serde_json::from_value(it.tried.clone()).unwrap_or_default();
     let mut out: Vec<Proposed> = Vec::new();
     fn add(out: &mut Vec<Proposed>, label: String, r: &Release) {
         if !out.iter().any(|p| p.release.title == r.title) {
-            out.push(Proposed { label, release: r.clone() });
+            out.push(Proposed {
+                label,
+                release: r.clone(),
+            });
         }
     }
     let Some(season) = it.season else {
-        let want = Want::Movie { title: t.name, alt, year: t.year };
+        let want = Want::Movie {
+            title: t.name,
+            alt,
+            year: t.year,
+        };
         let rs = crate::fulfil::search(&ix, &query(&want), true).await?;
         let (best, why) = pick_with(&rs, &want, &quality, &tried, Some(&pref));
-        add(&mut out, "Movie".into(), best.ok_or_else(|| why.unwrap_or_default())?);
+        add(
+            &mut out,
+            "Movie".into(),
+            best.ok_or_else(|| why.unwrap_or_default())?,
+        );
         return Ok(out);
     };
     let mut why_not = String::new();
     if it.whole {
-        let want = Want::Season { title: t.name.clone(), alt: alt.clone(), season };
+        let want = Want::Season {
+            title: t.name.clone(),
+            alt: alt.clone(),
+            season,
+        };
         let rs = crate::fulfil::search(&ix, &query(&want), false).await?;
         let (best, why) = pick_with(&rs, &want, &quality, &tried, Some(&pref));
         match best {
@@ -471,24 +623,38 @@ async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, S
         if searched >= MAX_SEARCHES {
             break;
         }
-        let want = Want::Episode { title: t.name.clone(), alt: alt.clone(), season, episode: *ep };
+        let want = Want::Episode {
+            title: t.name.clone(),
+            alt: alt.clone(),
+            season,
+            episode: *ep,
+        };
         let rs = crate::fulfil::search(&ix, &query(&want), false).await?;
         let (best, why) = pick_with(&rs, &want, &quality, &tried, Some(&pref));
         match best {
             Some(r) => add(&mut out, format!("S{season:02}E{ep:02}"), r),
-            None if why_not.is_empty() => why_not = format!("S{season:02}E{ep:02}: {}", why.unwrap_or_default()),
+            None if why_not.is_empty() => {
+                why_not = format!("S{season:02}E{ep:02}: {}", why.unwrap_or_default())
+            }
             None => {}
         }
     }
     if out.is_empty() {
-        return Err(if why_not.is_empty() { "no fitting release".into() } else { why_not });
+        return Err(if why_not.is_empty() {
+            "no fitting release".into()
+        } else {
+            why_not
+        });
     }
     Ok(out)
 }
 
 /// Sends the proposed releases to the download client; the names sent.
 async fn send_all(pool: &PgPool, proposal: &[Proposed]) -> Result<Vec<String>, String> {
-    let (_, client, _) = crate::requests::native_backend(pool).await.map_err(|e| e.message)?.ok_or("native requests (indexer and download client) are not set up")?;
+    let (_, client, _) = crate::requests::native_backend(pool)
+        .await
+        .map_err(|e| e.message)?
+        .ok_or("native requests (indexer and download client) are not set up")?;
     let mut sent = Vec::new();
     for p in proposal {
         crate::fulfil::send(&client, &p.release).await?;
@@ -542,12 +708,17 @@ async fn work(pool: &PgPool, cfg: &Config, it: &Item) -> Result<(), ApiError> {
     }
 }
 
-const ITEM_COLS: &str = "id, title_id, season, episodes, whole, status, manual, proposal, tried, attempts";
+const ITEM_COLS: &str =
+    "id, title_id, season, episodes, whole, status, manual, proposal, tried, attempts";
 
 /// One pass of the worker: closes what arrived, re-searches what never did, and works open items.
 pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
     let cfg = config(pool).await?;
-    let roots: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT title_id FROM language_items WHERE status = 'sent' LIMIT 20").fetch_all(pool).await?;
+    let roots: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT title_id FROM language_items WHERE status = 'sent' LIMIT 20",
+    )
+    .fetch_all(pool)
+    .await?;
     for r in roots {
         scan(pool, &cfg, Some(r), false).await?;
     }
@@ -576,7 +747,10 @@ pub fn spawn_worker(pool: PgPool) {
                 let cfg = config(&pool).await?;
                 if cfg.replace != "off" {
                     let now: i64 = sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM files WHERE state = 'available' AND probed_at IS NULL LIMIT 500) x").fetch_one(&pool).await?;
-                    if last_scan.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(86_400)) || (backlog > 0 && now == 0) {
+                    if last_scan
+                        .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(86_400))
+                        || (backlog > 0 && now == 0)
+                    {
                         scan(&pool, &cfg, None, false).await?;
                         last_scan = Some(std::time::Instant::now());
                     }
@@ -608,7 +782,11 @@ async fn get_config(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<
     Ok(Json(config_json(&config(st.catalog.pool()).await?)))
 }
 
-async fn put_config(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+async fn put_config(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
     let c = merged(&config(st.catalog.pool()).await?, &b)?;
     sqlx::query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value").bind(KEY).bind(serde_json::to_value(&c).unwrap_or_default()).execute(st.catalog.pool()).await?;
     Ok(Json(config_json(&c)))
@@ -616,10 +794,17 @@ async fn put_config(State(st): State<ApiState>, _a: AdminAuthed, Json(b): Json<V
 
 /// "Season 2: 10 episodes German only", "German audio only".
 pub fn summary(season: Option<i32>, episodes: usize, found: &[String]) -> String {
-    let langs = found.iter().map(|c| lang_name(c)).collect::<Vec<_>>().join(" and ");
+    let langs = found
+        .iter()
+        .map(|c| lang_name(c))
+        .collect::<Vec<_>>()
+        .join(" and ");
     match season {
         None => format!("{langs} audio only"),
-        Some(s) => format!("Season {s}: {episodes} episode{} {langs} only", if episodes == 1 { "" } else { "s" }),
+        Some(s) => format!(
+            "Season {s}: {episodes} episode{} {langs} only",
+            if episodes == 1 { "" } else { "s" }
+        ),
     }
 }
 
@@ -673,10 +858,20 @@ async fn rescan(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Valu
     Ok(Json(json!({ "found": units.len() })))
 }
 
-async fn act(State(st): State<ApiState>, _a: AdminAuthed, Path((id, action)): Path<(i64, String)>) -> Result<Json<Value>, ApiError> {
+async fn act(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path((id, action)): Path<(i64, String)>,
+) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
     let cfg = config(pool).await?;
-    let it: Item = sqlx::query_as(&format!("SELECT {ITEM_COLS} FROM language_items WHERE id = $1")).bind(id).fetch_optional(pool).await?.ok_or_else(|| ApiError::not_found("no such item"))?;
+    let it: Item = sqlx::query_as(&format!(
+        "SELECT {ITEM_COLS} FROM language_items WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| ApiError::not_found("no such item"))?;
     match action.as_str() {
         "ignore" => {
             sqlx::query("UPDATE language_items SET status = 'ignored', proposal = '[]', next_try_at = NULL, updated_at = now() WHERE id = $1").bind(id).execute(pool).await?;
@@ -685,26 +880,39 @@ async fn act(State(st): State<ApiState>, _a: AdminAuthed, Path((id, action)): Pa
             sqlx::query("UPDATE language_items SET status = 'open', attempts = 0, next_try_at = NULL, manual = true, updated_at = now() WHERE id = $1 AND status <> 'closed'").bind(id).execute(pool).await?;
         }
         "replace" => {
-            let proposal: Vec<Proposed> = serde_json::from_value(it.proposal.clone()).unwrap_or_default();
+            let proposal: Vec<Proposed> =
+                serde_json::from_value(it.proposal.clone()).unwrap_or_default();
             if it.status != "review" || proposal.is_empty() {
                 return Err(ApiError::conflict("there is no proposed release to send"));
             }
-            let sent = send_all(pool, &proposal).await.map_err(|e| ApiError::bad_gateway(&e))?;
+            let sent = send_all(pool, &proposal)
+                .await
+                .map_err(|e| ApiError::bad_gateway(&e))?;
             mark_sent(pool, &it, &sent).await?;
         }
         "another" => {
-            let mut tried: Vec<String> = serde_json::from_value(it.tried.clone()).unwrap_or_default();
-            let proposal: Vec<Proposed> = serde_json::from_value(it.proposal.clone()).unwrap_or_default();
+            let mut tried: Vec<String> =
+                serde_json::from_value(it.tried.clone()).unwrap_or_default();
+            let proposal: Vec<Proposed> =
+                serde_json::from_value(it.proposal.clone()).unwrap_or_default();
             tried.extend(proposal.into_iter().map(|p| p.release.title));
             sqlx::query("UPDATE language_items SET status = 'open', proposal = '[]', tried = $2, attempts = 0, next_try_at = NULL, manual = true, updated_at = now() WHERE id = $1 AND status <> 'closed'").bind(id).bind(json!(tried)).execute(pool).await?;
-            let again: Item = sqlx::query_as(&format!("SELECT {ITEM_COLS} FROM language_items WHERE id = $1")).bind(id).fetch_one(pool).await?;
+            let again: Item = sqlx::query_as(&format!(
+                "SELECT {ITEM_COLS} FROM language_items WHERE id = $1"
+            ))
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
             if again.status == "open" {
                 work(pool, &cfg, &again).await?;
             }
         }
         _ => return Err(ApiError::not_found("unknown action")),
     }
-    let r: ListRow = sqlx::query_as(&format!("{LIST_SQL} WHERE i.id = $1")).bind(id).fetch_one(pool).await?;
+    let r: ListRow = sqlx::query_as(&format!("{LIST_SQL} WHERE i.id = $1"))
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
     Ok(Json(item_json(&r)))
 }
 
@@ -717,15 +925,25 @@ async fn root_of(pool: &PgPool, id: i64) -> Result<i64, ApiError> {
     .bind(id)
     .fetch_optional(pool)
     .await?;
-    r.flatten().ok_or_else(|| ApiError::not_found("no such title"))
+    r.flatten()
+        .ok_or_else(|| ApiError::not_found("no such title"))
 }
 
-async fn title_status(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+async fn title_status(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
     let cfg = config(pool).await?;
     let root = root_of(pool, id).await?;
     let units = detect(pool, &cfg, Some(root)).await?;
-    let rows: Vec<ListRow> = sqlx::query_as(&format!("{LIST_SQL} WHERE i.title_id = $1 AND i.status <> 'closed' ORDER BY i.season NULLS FIRST")).bind(root).fetch_all(pool).await?;
+    let rows: Vec<ListRow> = sqlx::query_as(&format!(
+        "{LIST_SQL} WHERE i.title_id = $1 AND i.status <> 'closed' ORDER BY i.season NULLS FIRST"
+    ))
+    .bind(root)
+    .fetch_all(pool)
+    .await?;
     let mut found: Vec<String> = Vec::new();
     for u in &units {
         for f in &u.found {
@@ -743,7 +961,11 @@ async fn title_status(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Pat
     })))
 }
 
-async fn title_find(State(st): State<ApiState>, _a: AdminAuthed, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+async fn title_find(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
     let cfg = config(pool).await?;
     let root = root_of(pool, id).await?;
@@ -782,47 +1004,116 @@ mod tests {
     #[test]
     fn dubs_are_wrong_original_audio_is_not() {
         // A German-only copy of an English title is a dub.
-        assert_eq!(classify(&s(&["ger"]), &[], false, Some("en"), &en()), Verdict::Wrong(s(&["de"])));
-        assert_eq!(classify(&s(&["fre", "ger"]), &[], false, Some("en"), &en()), Verdict::Wrong(s(&["fr", "de"])));
+        assert_eq!(
+            classify(&s(&["ger"]), &[], false, Some("en"), &en()),
+            Verdict::Wrong(s(&["de"]))
+        );
+        assert_eq!(
+            classify(&s(&["fre", "ger"]), &[], false, Some("en"), &en()),
+            Verdict::Wrong(s(&["fr", "de"]))
+        );
         // Any English track is fine.
-        assert_eq!(classify(&s(&["ger", "eng"]), &[], false, Some("en"), &en()), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["ger", "eng"]), &[], false, Some("en"), &en()),
+            Verdict::Fine
+        );
         // A Korean drama in Korean is the original; a German dub of it is not.
-        assert_eq!(classify(&s(&["kor"]), &[], false, Some("ko"), &en()), Verdict::Fine);
-        assert_eq!(classify(&s(&["ger"]), &[], false, Some("ko"), &en()), Verdict::Wrong(s(&["de"])));
-        assert_eq!(classify(&s(&["ger", "kor"]), &[], false, Some("ko"), &en()), Verdict::Fine, "the original is among the tracks");
+        assert_eq!(
+            classify(&s(&["kor"]), &[], false, Some("ko"), &en()),
+            Verdict::Fine
+        );
+        assert_eq!(
+            classify(&s(&["ger"]), &[], false, Some("ko"), &en()),
+            Verdict::Wrong(s(&["de"]))
+        );
+        assert_eq!(
+            classify(&s(&["ger", "kor"]), &[], false, Some("ko"), &en()),
+            Verdict::Fine,
+            "the original is among the tracks"
+        );
         // A German original with German audio is not a dub either.
-        assert_eq!(classify(&s(&["ger"]), &[], false, Some("de"), &en()), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["ger"]), &[], false, Some("de"), &en()),
+            Verdict::Fine
+        );
         // Unknown track language: an English original passes, whatever the release says nothing about.
-        assert_eq!(classify(&s(&["und"]), &[], false, Some("en"), &en()), Verdict::Fine);
-        assert_eq!(classify(&[], &[], false, Some("en"), &en()), Verdict::Fine, "never probed, nothing known");
+        assert_eq!(
+            classify(&s(&["und"]), &[], false, Some("en"), &en()),
+            Verdict::Fine
+        );
+        assert_eq!(
+            classify(&[], &[], false, Some("en"), &en()),
+            Verdict::Fine,
+            "never probed, nothing known"
+        );
         // ... but the release name speaks up when the track doesn't.
-        assert_eq!(classify(&s(&["und"]), &s(&["de"]), false, Some("en"), &en()), Verdict::Wrong(s(&["de"])));
-        assert_eq!(classify(&[], &s(&["fr"]), false, Some("en"), &en()), Verdict::Wrong(s(&["fr"])));
-        assert_eq!(classify(&s(&["und"]), &s(&["en"]), false, Some("fr"), &en()), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["und"]), &s(&["de"]), false, Some("en"), &en()),
+            Verdict::Wrong(s(&["de"]))
+        );
+        assert_eq!(
+            classify(&[], &s(&["fr"]), false, Some("en"), &en()),
+            Verdict::Wrong(s(&["fr"]))
+        );
+        assert_eq!(
+            classify(&s(&["und"]), &s(&["en"]), false, Some("fr"), &en()),
+            Verdict::Fine
+        );
         // MULTi and dual audio are acceptable.
-        assert_eq!(classify(&s(&["und"]), &s(&["multi", "fr"]), false, Some("en"), &en()), Verdict::Fine);
-        assert_eq!(classify(&[], &s(&["de"]), true, Some("en"), &en()), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["und"]), &s(&["multi", "fr"]), false, Some("en"), &en()),
+            Verdict::Fine
+        );
+        assert_eq!(
+            classify(&[], &s(&["de"]), true, Some("en"), &en()),
+            Verdict::Fine
+        );
         // Unknown track of a foreign original: it is taken to be the original audio.
-        assert_eq!(classify(&s(&["und"]), &[], false, Some("ko"), &en()), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["und"]), &[], false, Some("ko"), &en()),
+            Verdict::Fine
+        );
         // Without a known original language nothing can be called a dub.
-        assert_eq!(classify(&s(&["ger"]), &[], false, None, &en()), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["ger"]), &[], false, None, &en()),
+            Verdict::Fine
+        );
         // Other preferred languages.
-        assert_eq!(classify(&s(&["ger"]), &[], false, Some("en"), &s(&["en", "de"])), Verdict::Fine);
+        assert_eq!(
+            classify(&s(&["ger"]), &[], false, Some("en"), &s(&["en", "de"])),
+            Verdict::Fine
+        );
     }
 
     #[test]
     fn summaries_read_well() {
-        assert_eq!(summary(Some(2), 10, &s(&["de"])), "Season 2: 10 episodes German only");
-        assert_eq!(summary(Some(1), 1, &s(&["fr", "de"])), "Season 1: 1 episode French and German only");
+        assert_eq!(
+            summary(Some(2), 10, &s(&["de"])),
+            "Season 2: 10 episodes German only"
+        );
+        assert_eq!(
+            summary(Some(1), 1, &s(&["fr", "de"])),
+            "Season 1: 1 episode French and German only"
+        );
         assert_eq!(summary(None, 0, &s(&["de"])), "German audio only");
     }
 
     #[test]
     fn config_merges_and_validates() {
         let c = Config::default();
-        assert_eq!((c.replace.as_str(), c.keep_old, c.preferred.clone()), ("ask", false, s(&["en"])));
-        let m = merged(&c, &json!({"preferred": ["eng", "German", "de"], "replace": "automatic", "keepOld": true})).unwrap();
-        assert_eq!((m.preferred, m.replace.as_str(), m.keep_old), (s(&["en", "de"]), "automatic", true));
+        assert_eq!(
+            (c.replace.as_str(), c.keep_old, c.preferred.clone()),
+            ("ask", false, s(&["en"]))
+        );
+        let m = merged(
+            &c,
+            &json!({"preferred": ["eng", "German", "de"], "replace": "automatic", "keepOld": true}),
+        )
+        .unwrap();
+        assert_eq!(
+            (m.preferred, m.replace.as_str(), m.keep_old),
+            (s(&["en", "de"]), "automatic", true)
+        );
         assert!(merged(&c, &json!({"preferred": []})).is_err());
         assert!(merged(&c, &json!({"preferred": ["klingon"]})).is_err());
         assert!(merged(&c, &json!({"replace": "sometimes"})).is_err());

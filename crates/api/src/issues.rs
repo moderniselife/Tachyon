@@ -54,27 +54,79 @@ struct Subject {
     episode: Option<i32>,
 }
 
-async fn subject(pool: &PgPool, id: i64, season: Option<i32>, episode: Option<i32>) -> Result<Subject, ApiError> {
-    type R = (String, String, Option<i64>, Option<i64>, Option<i32>, Option<i32>);
+async fn subject(
+    pool: &PgPool,
+    id: i64,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> Result<Subject, ApiError> {
+    type R = (
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i32>,
+        Option<i32>,
+    );
     let r: Option<R> = sqlx::query_as("SELECT kind, name, tmdb_id, parent_id, season_number, episode_number FROM titles WHERE id = $1").bind(id).fetch_optional(pool).await?;
-    let Some((kind, name, tmdb, parent, sn, en)) = r else { return Err(ApiError::not_found("no such title")) };
+    let Some((kind, name, tmdb, parent, sn, en)) = r else {
+        return Err(ApiError::not_found("no such title"));
+    };
     let show = |id: i64| async move {
-        let r: Option<(String, Option<i64>, String, Option<i64>)> = sqlx::query_as("SELECT name, tmdb_id, kind, parent_id FROM titles WHERE id = $1").bind(id).fetch_optional(pool).await?;
+        let r: Option<(String, Option<i64>, String, Option<i64>)> =
+            sqlx::query_as("SELECT name, tmdb_id, kind, parent_id FROM titles WHERE id = $1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?;
         r.ok_or_else(|| ApiError::not_found("no such title"))
     };
     Ok(match kind.as_str() {
-        "movie" => Subject { id, name, media_type: "movie", tmdb_id: tmdb, season: None, episode: None },
-        "show" => Subject { id, name, media_type: "tv", tmdb_id: tmdb, season, episode: episode.filter(|_| season.is_some()) },
+        "movie" => Subject {
+            id,
+            name,
+            media_type: "movie",
+            tmdb_id: tmdb,
+            season: None,
+            episode: None,
+        },
+        "show" => Subject {
+            id,
+            name,
+            media_type: "tv",
+            tmdb_id: tmdb,
+            season,
+            episode: episode.filter(|_| season.is_some()),
+        },
         "season" => {
-            let (n, t, _, _) = show(parent.ok_or_else(|| ApiError::not_found("no such title"))?).await?;
-            Subject { id: parent.unwrap_or(id), name: n, media_type: "tv", tmdb_id: t, season: sn, episode: None }
+            let (n, t, _, _) =
+                show(parent.ok_or_else(|| ApiError::not_found("no such title"))?).await?;
+            Subject {
+                id: parent.unwrap_or(id),
+                name: n,
+                media_type: "tv",
+                tmdb_id: t,
+                season: sn,
+                episode: None,
+            }
         }
         _ => {
-            let (_, _, _, grand) = show(parent.ok_or_else(|| ApiError::not_found("no such title"))?).await?;
-            let psn: Option<i32> = sqlx::query_scalar("SELECT season_number FROM titles WHERE id = $1").bind(parent).fetch_one(pool).await?;
+            let (_, _, _, grand) =
+                show(parent.ok_or_else(|| ApiError::not_found("no such title"))?).await?;
+            let psn: Option<i32> =
+                sqlx::query_scalar("SELECT season_number FROM titles WHERE id = $1")
+                    .bind(parent)
+                    .fetch_one(pool)
+                    .await?;
             let gid = grand.ok_or_else(|| ApiError::not_found("no such title"))?;
             let (n, t, _, _) = show(gid).await?;
-            Subject { id: gid, name: n, media_type: "tv", tmdb_id: t, season: psn, episode: en }
+            Subject {
+                id: gid,
+                name: n,
+                media_type: "tv",
+                tmdb_id: t,
+                season: psn,
+                episode: en,
+            }
         }
     })
 }
@@ -87,23 +139,34 @@ fn place(season: Option<i32>, episode: Option<i32>) -> String {
     }
 }
 
-async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewIssue>) -> Result<Json<Value>, ApiError> {
+async fn create(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<NewIssue>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let p = crate::reqperm::perms_of(pool, a.user).await?;
     if !p.report_issues {
         return Err(ApiError::forbidden("you can't report issues"));
     }
     if !KINDS.contains(&b.kind.as_str()) {
-        return Err(ApiError::bad_request("kind must be video, audio, subtitle or other"));
+        return Err(ApiError::bad_request(
+            "kind must be video, audio, subtitle or other",
+        ));
     }
     let message = b.message.trim();
     if message.is_empty() || message.chars().count() > 2000 {
-        return Err(ApiError::bad_request("describe the problem (2000 characters at most)"));
+        return Err(ApiError::bad_request(
+            "describe the problem (2000 characters at most)",
+        ));
     }
     if b.season.is_some_and(|s| s < 0) || b.episode.is_some_and(|e| e < 1) {
         return Err(ApiError::bad_request("season and episode are not valid"));
     }
-    let tid: i64 = b.title_id.parse().map_err(|_| ApiError::not_found("no such title"))?;
+    let tid: i64 = b
+        .title_id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such title"))?;
     if state.qa(&a).await?.visible(vec![tid]).await?.is_empty() {
         return Err(ApiError::not_found("no such title"));
     }
@@ -121,7 +184,12 @@ async fn create(State(state): State<ApiState>, a: Authed, Json(b): Json<NewIssue
     .bind(&b.kind)
     .fetch_one(pool)
     .await?;
-    sqlx::query("INSERT INTO issue_comments (issue_id, user_id, body) VALUES ($1, $2, $3)").bind(id).bind(a.user).bind(message).execute(pool).await?;
+    sqlx::query("INSERT INTO issue_comments (issue_id, user_id, body) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(a.user)
+        .bind(message)
+        .execute(pool)
+        .await?;
     notify_issue(pool, id, "issue_created", a.user, Some(message)).await;
     Ok(Json(json!({ "id": id.to_string(), "status": "open" })))
 }
@@ -136,7 +204,23 @@ struct ListQ {
     title_id: Option<String>,
 }
 
-type Row = (i64, i64, String, Option<i64>, String, String, Option<i64>, Option<i32>, Option<i32>, String, String, Option<String>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>, i64);
+type Row = (
+    i64,
+    i64,
+    String,
+    Option<i64>,
+    String,
+    String,
+    Option<i64>,
+    Option<i32>,
+    Option<i32>,
+    String,
+    String,
+    Option<String>,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+    i64,
+);
 const COLS: &str = "i.id, i.user_id, u.name, i.title_id, i.title, i.media_type, i.tmdb_id, i.season, i.episode, i.kind, i.status,
     (SELECT r.name FROM users r WHERE r.id = i.resolved_by), i.created_at, i.updated_at, (SELECT count(*) FROM issue_comments c WHERE c.issue_id = i.id)";
 
@@ -147,7 +231,11 @@ fn row_json(r: &Row, viewer: i64) -> Value {
     })
 }
 
-async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) -> Result<Json<Value>, ApiError> {
+async fn list(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(q): Query<ListQ>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let p = crate::reqperm::perms_of(pool, a.user).await?;
     let all = q.scope.as_deref() == Some("all");
@@ -158,9 +246,17 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
         None | Some("open") => Some("open"),
         Some("resolved") => Some("resolved"),
         Some("all") => None,
-        _ => return Err(ApiError::bad_request("status must be open, resolved or all")),
+        _ => {
+            return Err(ApiError::bad_request(
+                "status must be open, resolved or all",
+            ))
+        }
     };
-    let title: Option<i64> = q.title_id.as_deref().map(|t| t.parse().map_err(|_| ApiError::not_found("no such title"))).transpose()?;
+    let title: Option<i64> = q
+        .title_id
+        .as_deref()
+        .map(|t| t.parse().map_err(|_| ApiError::not_found("no such title")))
+        .transpose()?;
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT {COLS} FROM issues i JOIN users u ON u.id = i.user_id
          WHERE ($1 OR i.user_id = $2) AND ($3::text IS NULL OR i.status = $3) AND ($4::bigint IS NULL OR i.title_id = $4)
@@ -172,15 +268,25 @@ async fn list(State(state): State<ApiState>, a: Authed, Query(q): Query<ListQ>) 
     .bind(title)
     .fetch_all(pool)
     .await?;
-    Ok(Json(json!({ "items": rows.iter().map(|r| row_json(r, a.user)).collect::<Vec<_>>(), "canManage": p.manage_issues })))
+    Ok(Json(
+        json!({ "items": rows.iter().map(|r| row_json(r, a.user)).collect::<Vec<_>>(), "canManage": p.manage_issues }),
+    ))
 }
 
 /// `GET /issues/count`: open issues (everyone's for people who manage issues, else the caller's).
 async fn count(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let p = crate::reqperm::perms_of(pool, a.user).await?;
-    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM issues WHERE status = 'open' AND ($1 OR user_id = $2)").bind(p.manage_issues).bind(a.user).fetch_one(pool).await?;
-    Ok(Json(json!({ "open": open, "canManage": p.manage_issues, "canReport": p.report_issues })))
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM issues WHERE status = 'open' AND ($1 OR user_id = $2)",
+    )
+    .bind(p.manage_issues)
+    .bind(a.user)
+    .fetch_one(pool)
+    .await?;
+    Ok(Json(
+        json!({ "open": open, "canManage": p.manage_issues, "canReport": p.report_issues }),
+    ))
 }
 
 fn id_of(s: &str) -> Result<i64, ApiError> {
@@ -189,7 +295,12 @@ fn id_of(s: &str) -> Result<i64, ApiError> {
 
 /// The issue when the caller may see it (their own, or any for people who manage issues).
 async fn visible(pool: &PgPool, a: &Authed, id: i64) -> Result<(Row, bool), ApiError> {
-    let r: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM issues i JOIN users u ON u.id = i.user_id WHERE i.id = $1")).bind(id).fetch_optional(pool).await?;
+    let r: Option<Row> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM issues i JOIN users u ON u.id = i.user_id WHERE i.id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
     let manage = crate::reqperm::perms_of(pool, a.user).await?.manage_issues;
     match r {
         Some(r) if manage || r.1 == a.user => Ok((r, manage)),
@@ -197,10 +308,20 @@ async fn visible(pool: &PgPool, a: &Authed, id: i64) -> Result<(Row, bool), ApiE
     }
 }
 
-async fn detail(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn detail(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let (r, manage) = visible(pool, &a, id_of(&id)?).await?;
-    type Comment = (i64, Option<i64>, Option<String>, String, chrono::DateTime<chrono::Utc>);
+    type Comment = (
+        i64,
+        Option<i64>,
+        Option<String>,
+        String,
+        chrono::DateTime<chrono::Utc>,
+    );
     let cs: Vec<Comment> =
         sqlx::query_as("SELECT c.id, c.user_id, u.name, c.body, c.created_at FROM issue_comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.issue_id = $1 ORDER BY c.created_at, c.id")
             .bind(r.0)
@@ -217,21 +338,40 @@ struct CommentBody {
     message: String,
 }
 
-async fn comment(State(state): State<ApiState>, a: Authed, Path(id): Path<String>, Json(b): Json<CommentBody>) -> Result<Json<Value>, ApiError> {
+async fn comment(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<CommentBody>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let (r, _) = visible(pool, &a, id_of(&id)?).await?;
     let m = b.message.trim();
     if m.is_empty() || m.chars().count() > 2000 {
-        return Err(ApiError::bad_request("write a comment (2000 characters at most)"));
+        return Err(ApiError::bad_request(
+            "write a comment (2000 characters at most)",
+        ));
     }
-    sqlx::query("INSERT INTO issue_comments (issue_id, user_id, body) VALUES ($1, $2, $3)").bind(r.0).bind(a.user).bind(m).execute(pool).await?;
-    sqlx::query("UPDATE issues SET updated_at = now() WHERE id = $1").bind(r.0).execute(pool).await?;
+    sqlx::query("INSERT INTO issue_comments (issue_id, user_id, body) VALUES ($1, $2, $3)")
+        .bind(r.0)
+        .bind(a.user)
+        .bind(m)
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE issues SET updated_at = now() WHERE id = $1")
+        .bind(r.0)
+        .execute(pool)
+        .await?;
     notify_issue(pool, r.0, "issue_comment", a.user, Some(m)).await;
     Ok(Json(json!({ "ok": true })))
 }
 
 /// `POST /issues/{id}/resolve|reopen`: people who manage issues, and the reporter for their own.
-async fn set_status(State(state): State<ApiState>, a: Authed, Path((id, action)): Path<(String, String)>) -> Result<Json<Value>, ApiError> {
+async fn set_status(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path((id, action)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let (r, _) = visible(pool, &a, id_of(&id)?).await?;
     let (next, kind) = match action.as_str() {
@@ -240,7 +380,11 @@ async fn set_status(State(state): State<ApiState>, a: Authed, Path((id, action))
         _ => return Err(ApiError::not_found("unknown action")),
     };
     if r.10 == next {
-        return Err(ApiError::conflict(if next == "open" { "already open" } else { "already resolved" }));
+        return Err(ApiError::conflict(if next == "open" {
+            "already open"
+        } else {
+            "already resolved"
+        }));
     }
     sqlx::query("UPDATE issues SET status = $2, resolved_by = CASE WHEN $2 = 'resolved' THEN $3 ELSE NULL END, resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE NULL END, updated_at = now() WHERE id = $1")
         .bind(r.0)
@@ -252,13 +396,22 @@ async fn set_status(State(state): State<ApiState>, a: Authed, Path((id, action))
     Ok(Json(json!({ "id": r.0.to_string(), "status": next })))
 }
 
-async fn remove(State(state): State<ApiState>, a: Authed, Path(id): Path<String>) -> Result<axum::http::StatusCode, ApiError> {
+async fn remove(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
     let pool = state.catalog.pool();
     let (r, manage) = visible(pool, &a, id_of(&id)?).await?;
     if !manage {
-        return Err(ApiError::forbidden("only people who manage issues can delete them"));
+        return Err(ApiError::forbidden(
+            "only people who manage issues can delete them",
+        ));
     }
-    sqlx::query("DELETE FROM issues WHERE id = $1").bind(r.0).execute(pool).await?;
+    sqlx::query("DELETE FROM issues WHERE id = $1")
+        .bind(r.0)
+        .execute(pool)
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -270,8 +423,26 @@ async fn notify_issue(pool: &PgPool, id: i64, kind: &str, actor: i64, text: Opti
     }
 }
 
-async fn try_notify(pool: &PgPool, id: i64, kind: &str, actor: i64, text: Option<&str>) -> Result<(), ApiError> {
-    type R = (i64, String, String, Option<Value>, Option<i32>, Option<i32>, String, String, Option<i64>, Option<i64>, String);
+async fn try_notify(
+    pool: &PgPool,
+    id: i64,
+    kind: &str,
+    actor: i64,
+    text: Option<&str>,
+) -> Result<(), ApiError> {
+    type R = (
+        i64,
+        String,
+        String,
+        Option<Value>,
+        Option<i32>,
+        Option<i32>,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        String,
+    );
     let r: Option<R> = sqlx::query_as(
         "SELECT i.user_id, u.name, i.title, NULL::jsonb, i.season, i.episode, i.kind, i.media_type, i.tmdb_id, i.title_id, (SELECT a.name FROM users a WHERE a.id = $2)
          FROM issues i JOIN users u ON u.id = i.user_id WHERE i.id = $1",
@@ -280,13 +451,52 @@ async fn try_notify(pool: &PgPool, id: i64, kind: &str, actor: i64, text: Option
     .bind(actor)
     .fetch_optional(pool)
     .await?;
-    let Some((reporter, reporter_name, title, _, season, episode, problem, media_type, tmdb_id, title_id, actor_name)) = r else { return Ok(()) };
+    let Some((
+        reporter,
+        reporter_name,
+        title,
+        _,
+        season,
+        episode,
+        problem,
+        media_type,
+        tmdb_id,
+        title_id,
+        actor_name,
+    )) = r
+    else {
+        return Ok(());
+    };
     let shown = format!("{title}{}", place(season, episode));
     let (subject, message, to_managers, to_reporter) = match kind {
-        "issue_created" => (format!("New issue: {shown}"), format!("{reporter_name} reported a {}: {}", kind_label(&problem).to_lowercase(), text.unwrap_or("")), true, false),
-        "issue_comment" => (format!("New comment on {shown}"), format!("{actor_name}: {}", text.unwrap_or("")), true, true),
-        "issue_resolved" => (format!("Resolved: {shown}"), format!("{actor_name} marked the issue as resolved."), true, true),
-        "issue_reopened" => (format!("Reopened: {shown}"), format!("{actor_name} reopened the issue."), true, true),
+        "issue_created" => (
+            format!("New issue: {shown}"),
+            format!(
+                "{reporter_name} reported a {}: {}",
+                kind_label(&problem).to_lowercase(),
+                text.unwrap_or("")
+            ),
+            true,
+            false,
+        ),
+        "issue_comment" => (
+            format!("New comment on {shown}"),
+            format!("{actor_name}: {}", text.unwrap_or("")),
+            true,
+            true,
+        ),
+        "issue_resolved" => (
+            format!("Resolved: {shown}"),
+            format!("{actor_name} marked the issue as resolved."),
+            true,
+            true,
+        ),
+        "issue_reopened" => (
+            format!("Reopened: {shown}"),
+            format!("{actor_name} reopened the issue."),
+            true,
+            true,
+        ),
         _ => return Ok(()),
     };
     let mut recipients = Vec::new();
@@ -296,16 +506,31 @@ async fn try_notify(pool: &PgPool, id: i64, kind: &str, actor: i64, text: Option
     if to_reporter {
         recipients.push(reporter);
     }
-    let mut ev = Event { kind: kind.into(), subject, message, link: Some(format!("/issues?open={id}")), image: None, recipients, actor: Some(actor), vars: Default::default() };
+    let mut ev = Event {
+        kind: kind.into(),
+        subject,
+        message,
+        link: Some(format!("/issues?open={id}")),
+        image: None,
+        recipients,
+        actor: Some(actor),
+        vars: Default::default(),
+    };
     for (k, v) in [
         ("media_type", media_type),
-        ("media_tmdbid", tmdb_id.map(|t| t.to_string()).unwrap_or_default()),
+        (
+            "media_tmdbid",
+            tmdb_id.map(|t| t.to_string()).unwrap_or_default(),
+        ),
         ("media_title", title),
         ("issue_id", id.to_string()),
         ("issue_type", problem),
         ("reportedBy_username", reporter_name),
         ("comment_message", text.unwrap_or("").to_string()),
-        ("title_id", title_id.map(|t| t.to_string()).unwrap_or_default()),
+        (
+            "title_id",
+            title_id.map(|t| t.to_string()).unwrap_or_default(),
+        ),
     ] {
         ev.vars.insert(k.into(), v);
     }

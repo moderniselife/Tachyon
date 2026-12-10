@@ -20,7 +20,10 @@ pub fn image_size<R: Read + Seek>(r: &mut R) -> Option<(u32, u32)> {
         return Some((u32be(&h[16..20]), u32be(&h[20..24])));
     }
     if h.len() >= 10 && (h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a")) {
-        return Some((u16::from_le_bytes([h[6], h[7]]) as u32, u16::from_le_bytes([h[8], h[9]]) as u32));
+        return Some((
+            u16::from_le_bytes([h[6], h[7]]) as u32,
+            u16::from_le_bytes([h[8], h[9]]) as u32,
+        ));
     }
     if h.len() >= 26 && h.starts_with(b"BM") {
         let w = i32::from_le_bytes([h[18], h[19], h[20], h[21]]);
@@ -29,12 +32,18 @@ pub fn image_size<R: Read + Seek>(r: &mut R) -> Option<(u32, u32)> {
     }
     if h.len() >= 30 && h.starts_with(b"RIFF") && &h[8..12] == b"WEBP" {
         return match &h[12..16] {
-            b"VP8X" => Some((1 + (h[24] as u32 | (h[25] as u32) << 8 | (h[26] as u32) << 16), 1 + (h[27] as u32 | (h[28] as u32) << 8 | (h[29] as u32) << 16))),
+            b"VP8X" => Some((
+                1 + (h[24] as u32 | (h[25] as u32) << 8 | (h[26] as u32) << 16),
+                1 + (h[27] as u32 | (h[28] as u32) << 8 | (h[29] as u32) << 16),
+            )),
             b"VP8L" => {
                 let b = u32::from_le_bytes([h[21], h[22], h[23], h[24]]);
                 Some((1 + (b & 0x3FFF), 1 + ((b >> 14) & 0x3FFF)))
             }
-            b"VP8 " => Some(((u16::from_le_bytes([h[26], h[27]]) & 0x3FFF) as u32, (u16::from_le_bytes([h[28], h[29]]) & 0x3FFF) as u32)),
+            b"VP8 " => Some((
+                (u16::from_le_bytes([h[26], h[27]]) & 0x3FFF) as u32,
+                (u16::from_le_bytes([h[28], h[29]]) & 0x3FFF) as u32,
+            )),
             _ => None,
         };
     }
@@ -109,9 +118,14 @@ mod tests {
         assert_eq!(image_size(&mut Cursor::new(gif)), Some((320, 200)));
 
         // SOI, APP0 (len 4), SOF0: len 11, precision 8, height 480, width 640
-        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0, 0, 0xFF, 0xC0, 0x00, 0x0B, 8];
+        let mut jpg = vec![
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0, 0, 0xFF, 0xC0, 0x00, 0x0B, 8,
+        ];
         jpg.extend([0x01, 0xE0, 0x02, 0x80, 3, 0, 0, 0]);
         assert_eq!(image_size(&mut Cursor::new(jpg)), Some((640, 480)));
-        assert_eq!(image_size(&mut Cursor::new(b"not an image at all".to_vec())), None);
+        assert_eq!(
+            image_size(&mut Cursor::new(b"not an image at all".to_vec())),
+            None
+        );
     }
 }

@@ -7,7 +7,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tachyon_catalog::{Catalog, LibraryKind};
 use tachyon_ingest::{FileEvent, Ingester};
-use tachyon_livetv::playout::{ChannelFormat, PickHint, PlayoutBackend, PlayoutConfig, PlayoutManager, SourceMedia, SystemClock};
+use tachyon_livetv::playout::{
+    ChannelFormat, PickHint, PlayoutBackend, PlayoutConfig, PlayoutManager, SourceMedia,
+    SystemClock,
+};
 use tachyon_livetv::virt::PgSchedule;
 use tachyon_livetv::{Container, LiveConfig, LiveTv, RecordingSink, Settings, TunerConfig};
 use tachyon_playback::PlaybackService;
@@ -115,7 +118,9 @@ pub fn recordings_source(dir: &std::path::Path) -> SourceConfig {
         password: None,
         max_connections: 4,
         start_chunk_seconds: None,
-        slow_ms: None, link_cache_secs: None, requests_per_minute: None,
+        slow_ms: None,
+        link_cache_secs: None,
+        requests_per_minute: None,
     }
 }
 
@@ -135,17 +140,33 @@ impl RecordingSink for IngestSink {
     }
 
     async fn removed(&self, rel_path: &str) {
-        if let Err(e) = self.ingester.ingest_events(vec![FileEvent::removed(RECORDINGS_SOURCE, rel_path)]).await {
-            tracing::warn!(path = rel_path, "removing the recording from the catalog failed: {e}");
+        if let Err(e) = self
+            .ingester
+            .ingest_events(vec![FileEvent::removed(RECORDINGS_SOURCE, rel_path)])
+            .await
+        {
+            tracing::warn!(
+                path = rel_path,
+                "removing the recording from the catalog failed: {e}"
+            );
         }
     }
 }
 
 /// Creates the "Recordings" TV library when no library takes files of the recordings source yet.
 pub async fn ensure_library(catalog: &Catalog) -> anyhow::Result<()> {
-    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM libraries WHERE rules::text LIKE $1").bind(format!("%\"{RECORDINGS_SOURCE}\"%")).fetch_one(catalog.pool()).await?;
+    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM libraries WHERE rules::text LIKE $1")
+        .bind(format!("%\"{RECORDINGS_SOURCE}\"%"))
+        .fetch_one(catalog.pool())
+        .await?;
     if taken == 0 {
-        catalog.upsert_library("Recordings", LibraryKind::Shows, &serde_json::json!({ "rules": [{ "sources": [RECORDINGS_SOURCE] }] })).await?;
+        catalog
+            .upsert_library(
+                "Recordings",
+                LibraryKind::Shows,
+                &serde_json::json!({ "rules": [{ "sources": [RECORDINGS_SOURCE] }] }),
+            )
+            .await?;
         tracing::info!("created the Recordings library");
     }
     Ok(())
@@ -162,20 +183,39 @@ pub struct ChannelsBackend {
 
 #[async_trait]
 impl PlayoutBackend for ChannelsBackend {
-    async fn resolve(&self, title_id: i64, file_id: Option<i64>, hint: PickHint) -> anyhow::Result<SourceMedia> {
-        let mut versions = tachyon_catalog::versions(self.catalog.pool(), &[title_id]).await?.remove(&title_id).unwrap_or_default();
-        anyhow::ensure!(!versions.is_empty(), "title {title_id} has no available file");
+    async fn resolve(
+        &self,
+        title_id: i64,
+        file_id: Option<i64>,
+        hint: PickHint,
+    ) -> anyhow::Result<SourceMedia> {
+        let mut versions = tachyon_catalog::versions(self.catalog.pool(), &[title_id])
+            .await?
+            .remove(&title_id)
+            .unwrap_or_default();
+        anyhow::ensure!(
+            !versions.is_empty(),
+            "title {title_id} has no available file"
+        );
         // live source health rather than the value stored every minute
         for v in versions.iter_mut() {
             v.source_down = self.app.source_down(&v.source);
         }
-        let pinned = file_id.and_then(|f| versions.iter().find(|v| v.file_id == f && !v.source_down));
+        let pinned =
+            file_id.and_then(|f| versions.iter().find(|v| v.file_id == f && !v.source_down));
         let v = match pinned {
             Some(v) => v,
             // among healthy sources a version the channel can copy (H.264 at or below its height) comes first
-            None => tachyon_catalog::pick(&versions, |v| v.vcodec.as_deref() == Some("h264") && v.tier.is_some_and(|t| t as u32 <= hint.height)).expect("not empty"),
+            None => tachyon_catalog::pick(&versions, |v| {
+                v.vcodec.as_deref() == Some("h264")
+                    && v.tier.is_some_and(|t| t as u32 <= hint.height)
+            })
+            .expect("not empty"),
         };
-        anyhow::ensure!(!v.source_down, "every copy of title {title_id} is on a source that is down");
+        anyhow::ensure!(
+            !v.source_down,
+            "every copy of title {title_id} is on a source that is down"
+        );
         let path = v.path.trim_start_matches('/').to_string();
         // build the open index first so ffprobe and ffmpeg read from the cache
         if !self.app.has_index(&v.source, &path).await {
@@ -183,16 +223,40 @@ impl PlayoutBackend for ChannelsBackend {
                 tracing::debug!(source = %v.source, path, "index before playout failed: {e}");
             }
         }
-        Ok(SourceMedia { lease: None, file_id: v.file_id, input: self.playback.loopback_url(&v.source, &path), source: v.source.clone(), path })
+        Ok(SourceMedia {
+            lease: None,
+            file_id: v.file_id,
+            input: self.playback.loopback_url(&v.source, &path),
+            source: v.source.clone(),
+            path,
+        })
     }
 
-    async fn resolve_remote(&self, r: &tachyon_channels::model::RemoteRef, vchannel: i64) -> anyhow::Result<SourceMedia> {
-        let friends = self.app.friends.get().ok_or_else(|| anyhow::anyhow!("streaming from friends' Plex servers is not set up"))?;
-        let allowed: Option<bool> = sqlx::query_scalar("SELECT allow_friend_servers FROM vchannels WHERE id = $1").bind(vchannel).fetch_optional(self.catalog.pool()).await?;
-        anyhow::ensure!(allowed == Some(true), "this channel does not use friends' servers");
-        let m = friends.remote_media(&r.machine_identifier, &r.rating_key).await?;
+    async fn resolve_remote(
+        &self,
+        r: &tachyon_channels::model::RemoteRef,
+        vchannel: i64,
+    ) -> anyhow::Result<SourceMedia> {
+        let friends =
+            self.app.friends.get().ok_or_else(|| {
+                anyhow::anyhow!("streaming from friends' Plex servers is not set up")
+            })?;
+        let allowed: Option<bool> =
+            sqlx::query_scalar("SELECT allow_friend_servers FROM vchannels WHERE id = $1")
+                .bind(vchannel)
+                .fetch_optional(self.catalog.pool())
+                .await?;
+        anyhow::ensure!(
+            allowed == Some(true),
+            "this channel does not use friends' servers"
+        );
+        let m = friends
+            .remote_media(&r.machine_identifier, &r.rating_key)
+            .await?;
         // a slot on the friend's server for as long as this airing plays
-        let lease = friends.lease(&r.machine_identifier, &format!("channel:{vchannel}")).await?;
+        let lease = friends
+            .lease(&r.machine_identifier, &format!("channel:{vchannel}"))
+            .await?;
         let path = m.path.clone();
         if !self.app.has_index(&m.source, &path).await {
             if let Err(e) = self.app.build_index(&m.source, &path, None).await {
@@ -207,19 +271,36 @@ impl PlayoutBackend for ChannelsBackend {
             -((h.finish() & 0x3fff_ffff_ffff_ffff) as i64) - 1
         };
         tracing::info!(channel = vchannel, server = %m.server_name, "playing from a friend's server");
-        Ok(SourceMedia { lease: Some(tachyon_livetv::playout::MediaLease(Arc::new(lease))), file_id, input: self.playback.loopback_url(&m.source, &path), source: m.source, path })
+        Ok(SourceMedia {
+            lease: Some(tachyon_livetv::playout::MediaLease(Arc::new(lease))),
+            file_id,
+            input: self.playback.loopback_url(&m.source, &path),
+            source: m.source,
+            path,
+        })
     }
 
     /// The catalog's streams table instead of an ffprobe over a slow remote. It has no frame rate
     /// or field order, so the rate is left unknown (0): the file is re-encoded, never copied.
-    async fn stream_info(&self, media: &SourceMedia) -> Option<tachyon_livetv::playout::SourceProbe> {
+    async fn stream_info(
+        &self,
+        media: &SourceMedia,
+    ) -> Option<tachyon_livetv::playout::SourceProbe> {
         if media.file_id <= 0 {
             return None;
         }
         let rows: Vec<(String, Option<String>, Option<i32>, Option<i32>)> =
             sqlx::query_as("SELECT kind, codec, width, height FROM streams WHERE file_id = $1 ORDER BY is_default DESC, idx").bind(media.file_id).fetch_all(self.catalog.pool()).await.ok()?;
-        let video = rows.iter().find(|r| r.0 == "video" && r.1.is_some() && r.2.unwrap_or(0) > 0 && r.3.unwrap_or(0) > 0)?;
-        let duration_ms: Option<i64> = sqlx::query_scalar("SELECT duration_ms FROM files WHERE id = $1").bind(media.file_id).fetch_optional(self.catalog.pool()).await.ok()?.flatten();
+        let video = rows.iter().find(|r| {
+            r.0 == "video" && r.1.is_some() && r.2.unwrap_or(0) > 0 && r.3.unwrap_or(0) > 0
+        })?;
+        let duration_ms: Option<i64> =
+            sqlx::query_scalar("SELECT duration_ms FROM files WHERE id = $1")
+                .bind(media.file_id)
+                .fetch_optional(self.catalog.pool())
+                .await
+                .ok()?
+                .flatten();
         Some(tachyon_livetv::playout::SourceProbe {
             vcodec: tachyon_playback::profile::norm_codec(video.1.as_deref().unwrap_or_default()),
             width: video.2.unwrap_or(0),
@@ -233,10 +314,22 @@ impl PlayoutBackend for ChannelsBackend {
     }
 
     async fn warm(&self, media: &SourceMedia, offset_ms: i64) {
-        let Ok(file) = self.app.open(&media.source, &media.path).await else { return };
-        let duration = self.app.cache.get(&media.source, &media.path).await.ok().flatten().and_then(|e| e.meta.duration_ms).filter(|d| *d > 0);
+        let Ok(file) = self.app.open(&media.source, &media.path).await else {
+            return;
+        };
+        let duration = self
+            .app
+            .cache
+            .get(&media.source, &media.path)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|e| e.meta.duration_ms)
+            .filter(|d| *d > 0);
         let offset = match duration {
-            Some(d) if offset_ms > 0 => (file.size as f64 * (offset_ms as f64 / d as f64)).min(file.size as f64) as u64,
+            Some(d) if offset_ms > 0 => {
+                (file.size as f64 * (offset_ms as f64 / d as f64)).min(file.size as f64) as u64
+            }
             _ => 0,
         };
         file.warm_from(offset.min(file.size.saturating_sub(1)));
@@ -248,7 +341,12 @@ pub async fn hdhr_key(s: &LiveTvSettings, catalog: &Catalog) -> Option<String> {
     if !s.channels_hdhr_enabled {
         return None;
     }
-    if let Some(k) = s.channels_hdhr_key.as_deref().map(str::trim).filter(|k| k.len() >= 16) {
+    if let Some(k) = s
+        .channels_hdhr_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| k.len() >= 16)
+    {
         return Some(k.to_string());
     }
     let key = tachyon_livetv::hdhr_out::generate_key();
@@ -286,7 +384,9 @@ pub async fn start(
         LiveConfig::new(c.ffmpeg.clone(), c.ffprobe_path.clone(), dir)
     });
     if live.is_none() {
-        tracing::warn!("ffmpeg is not available: live TV playback is disabled (recording needs ffmpeg too)");
+        tracing::warn!(
+            "ffmpeg is not available: live TV playback is disabled (recording needs ffmpeg too)"
+        );
     }
     let settings = Settings {
         tuners: s.tuners.clone(),
@@ -299,22 +399,48 @@ pub async fn start(
         pad_after_secs: s.dvr_pad_after_secs,
         ffmpeg_path: ffmpeg_path.to_string(),
     };
-    let sink: Option<Arc<dyn RecordingSink>> = s.recordings_dir.is_some().then(|| Arc::new(IngestSink { ingester }) as Arc<dyn RecordingSink>);
+    let sink: Option<Arc<dyn RecordingSink>> = s
+        .recordings_dir
+        .is_some()
+        .then(|| Arc::new(IngestSink { ingester }) as Arc<dyn RecordingSink>);
     let tv = LiveTv::new(catalog.pool().clone(), settings, live, sink);
     // The built-in channels: the "Tachyon channels" tuner, played from the schedule.
     let playout = playback.map(|pb| {
         let c = pb.config();
-        let dir = s.live_dir.clone().unwrap_or_else(|| cache_dir.join("live")).join("playout");
+        let dir = s
+            .live_dir
+            .clone()
+            .unwrap_or_else(|| cache_dir.join("live"))
+            .join("playout");
         let _ = std::fs::create_dir_all(&dir);
         let mut cfg = PlayoutConfig::new(c.ffmpeg.clone(), c.ffprobe_path.clone(), dir);
-        cfg.format = ChannelFormat { width: s.channels_width.max(160) & !1, height: s.channels_height.max(90) & !1, fps: s.channels_fps.clamp(10, 60) };
+        cfg.format = ChannelFormat {
+            width: s.channels_width.max(160) & !1,
+            height: s.channels_height.max(90) & !1,
+            fps: s.channels_fps.clamp(10, 60),
+        };
         cfg.allow_copy = s.channels_copy;
-        let backend = Arc::new(ChannelsBackend { app, playback: pb, catalog: catalog.clone() });
-        PlayoutManager::new(cfg, Arc::new(PgSchedule::new(catalog.pool().clone())), backend, Arc::new(SystemClock))
+        let backend = Arc::new(ChannelsBackend {
+            app,
+            playback: pb,
+            catalog: catalog.clone(),
+        });
+        PlayoutManager::new(
+            cfg,
+            Arc::new(PgSchedule::new(catalog.pool().clone())),
+            backend,
+            Arc::new(SystemClock),
+        )
     });
     tv.enable_virtual(Arc::new(PgSchedule::new(catalog.pool().clone())), playout);
-    tv.start().await.map_err(|e| anyhow::anyhow!("starting live TV: {e}"))?;
-    tracing::info!(tuners = s.tuners.len(), recordings = s.recordings_dir.is_some(), "live TV enabled");
+    tv.start()
+        .await
+        .map_err(|e| anyhow::anyhow!("starting live TV: {e}"))?;
+    tracing::info!(
+        tuners = s.tuners.len(),
+        recordings = s.recordings_dir.is_some(),
+        "live TV enabled"
+    );
     Ok(Arc::new(tv))
 }
 
@@ -347,6 +473,9 @@ mod tests {
         assert_eq!(s.tuners[0].xmltv_url, None);
         assert_eq!(s.recording_container, Container::Ts);
         assert_eq!(s.dvr_pad_after_secs, 180);
-        assert_eq!(recordings_source(std::path::Path::new("/r")).name, "recordings");
+        assert_eq!(
+            recordings_source(std::path::Path::new("/r")).name,
+            "recordings"
+        );
     }
 }

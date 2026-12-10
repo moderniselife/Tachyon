@@ -4,12 +4,32 @@
 use sqlx::{Postgres, Transaction};
 
 /// Move everything of `from` onto `into` and delete `from`; children are merged by number.
-pub fn merge_titles<'a>(tx: &'a mut Transaction<'_, Postgres>, from: i64, into: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
+pub fn merge_titles<'a>(
+    tx: &'a mut Transaction<'_, Postgres>,
+    from: i64,
+    into: i64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
     Box::pin(async move {
-        sqlx::query("UPDATE files SET title_id = $2 WHERE title_id = $1").bind(from).bind(into).execute(&mut **tx).await?;
-        sqlx::query("UPDATE trickplay SET title_id = $2 WHERE title_id = $1").bind(from).bind(into).execute(&mut **tx).await?;
-        sqlx::query("UPDATE play_history SET title_id = $2 WHERE title_id = $1").bind(from).bind(into).execute(&mut **tx).await?;
-        sqlx::query("UPDATE playlist_items SET title_id = $2 WHERE title_id = $1").bind(from).bind(into).execute(&mut **tx).await?;
+        sqlx::query("UPDATE files SET title_id = $2 WHERE title_id = $1")
+            .bind(from)
+            .bind(into)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE trickplay SET title_id = $2 WHERE title_id = $1")
+            .bind(from)
+            .bind(into)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE play_history SET title_id = $2 WHERE title_id = $1")
+            .bind(from)
+            .bind(into)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE playlist_items SET title_id = $2 WHERE title_id = $1")
+            .bind(from)
+            .bind(into)
+            .execute(&mut **tx)
+            .await?;
         sqlx::query("UPDATE media_markers SET title_id = $2 WHERE title_id = $1 AND NOT EXISTS (SELECT 1 FROM media_markers WHERE title_id = $2)").bind(from).bind(into).execute(&mut **tx).await?;
         // Watch state: the furthest progress, played if either was, plays added up.
         sqlx::query(
@@ -51,12 +71,23 @@ pub fn merge_titles<'a>(tx: &'a mut Transaction<'_, Postgres>, from: i64, into: 
             match twin {
                 Some(t) => merge_titles(tx, child, t).await?,
                 None => {
-                    sqlx::query("UPDATE titles SET parent_id = $2 WHERE id = $1").bind(child).bind(into).execute(&mut **tx).await?;
+                    sqlx::query("UPDATE titles SET parent_id = $2 WHERE id = $1")
+                        .bind(child)
+                        .bind(into)
+                        .execute(&mut **tx)
+                        .await?;
                 }
             }
         }
-        sqlx::query("UPDATE ai_proposals SET current_title_id = $2 WHERE current_title_id = $1").bind(from).bind(into).execute(&mut **tx).await?;
-        sqlx::query("DELETE FROM titles WHERE id = $1").bind(from).execute(&mut **tx).await?;
+        sqlx::query("UPDATE ai_proposals SET current_title_id = $2 WHERE current_title_id = $1")
+            .bind(from)
+            .bind(into)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM titles WHERE id = $1")
+            .bind(from)
+            .execute(&mut **tx)
+            .await?;
         Ok(())
     })
 }

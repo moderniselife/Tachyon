@@ -134,8 +134,17 @@ impl Limits {
     pub fn sql(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(libs) = &self.libraries {
-            let list = if libs.is_empty() { "NULL".to_string() } else { libs.iter().map(i64::to_string).collect::<Vec<_>>().join(",") };
-            out.push(format!("coalesce(t.library_id, p.library_id, g.library_id) IN ({list})"));
+            let list = if libs.is_empty() {
+                "NULL".to_string()
+            } else {
+                libs.iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            out.push(format!(
+                "coalesce(t.library_id, p.library_id, g.library_id) IN ({list})"
+            ));
         }
         if let Some(age) = self.max_age {
             out.push(format!(
@@ -152,11 +161,20 @@ impl Limits {
 }
 
 pub async fn limits_for(pool: &PgPool, profile: i64) -> JfResult<Limits> {
-    let perms: Option<serde_json::Value> =
-        sqlx::query_scalar("SELECT u.permissions FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = $1").bind(profile).fetch_optional(pool).await?;
+    let perms: Option<serde_json::Value> = sqlx::query_scalar(
+        "SELECT u.permissions FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = $1",
+    )
+    .bind(profile)
+    .fetch_optional(pool)
+    .await?;
     let perms = perms.unwrap_or_default();
-    let max_age = tachyon_api::parental::limit_for(pool, &perms, profile).await.map_err(|e| crate::error::JfError::internal(e.message))?;
-    Ok(Limits { libraries: tachyon_api::admin::allowed_libraries(&perms), max_age })
+    let max_age = tachyon_api::parental::limit_for(pool, &perms, profile)
+        .await
+        .map_err(|e| crate::error::JfError::internal(e.message))?;
+    Ok(Limits {
+        libraries: tachyon_api::admin::allowed_libraries(&perms),
+        max_age,
+    })
 }
 
 pub async fn items_by_ids(pool: &PgPool, profile: i64, ids: &[i64]) -> JfResult<Vec<ItemRow>> {
@@ -228,7 +246,11 @@ pub async fn streams_for(pool: &PgPool, files: &[i64]) -> JfResult<HashMap<i64, 
 /// The libraries a profile may see.
 pub async fn libraries_for(pool: &PgPool, profile: i64) -> JfResult<Vec<LibraryRow>> {
     let limits = limits_for(pool, profile).await?;
-    Ok(libraries(pool).await?.into_iter().filter(|l| limits.library_ok(l.id)).collect())
+    Ok(libraries(pool)
+        .await?
+        .into_iter()
+        .filter(|l| limits.library_ok(l.id))
+        .collect())
 }
 
 pub async fn libraries(pool: &PgPool) -> JfResult<Vec<LibraryRow>> {
@@ -247,11 +269,19 @@ pub async fn library(pool: &PgPool, id: i64) -> JfResult<Option<LibraryRow>> {
 
 /// `(kind, library, name)` of a title; the cheap lookup for routing a GUID.
 pub async fn title_kind(pool: &PgPool, id: i64) -> JfResult<Option<String>> {
-    Ok(sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1").bind(id).fetch_optional(pool).await?)
+    Ok(sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?)
 }
 
 /// Marks a movie/episode (or a whole show/season) played or unplayed for a profile.
-pub async fn set_played_tree(pool: &PgPool, profile: i64, title: i64, played: bool) -> JfResult<()> {
+pub async fn set_played_tree(
+    pool: &PgPool,
+    profile: i64,
+    title: i64,
+    played: bool,
+) -> JfResult<()> {
     const TREE: &str = "WITH RECURSIVE d AS (SELECT id, kind FROM titles WHERE id = $1
                         UNION ALL SELECT t.id, t.kind FROM titles t JOIN d ON t.parent_id = d.id)";
     let sql = if played {
@@ -266,7 +296,11 @@ pub async fn set_played_tree(pool: &PgPool, profile: i64, title: i64, played: bo
     } else {
         format!("{TREE} DELETE FROM watch_state WHERE profile_id = $2 AND title_id IN (SELECT id FROM d)")
     };
-    sqlx::query(&sql).bind(title).bind(profile).execute(pool).await?;
+    sqlx::query(&sql)
+        .bind(title)
+        .bind(profile)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -278,7 +312,11 @@ pub async fn set_favorite(pool: &PgPool, profile: i64, title: i64, favorite: boo
             .execute(pool)
             .await?;
     } else {
-        sqlx::query("DELETE FROM user_favorites WHERE profile_id = $1 AND title_id = $2").bind(profile).bind(title).execute(pool).await?;
+        sqlx::query("DELETE FROM user_favorites WHERE profile_id = $1 AND title_id = $2")
+            .bind(profile)
+            .bind(title)
+            .execute(pool)
+            .await?;
     }
     Ok(())
 }
@@ -301,7 +339,10 @@ pub async fn following_n(pool: &PgPool, id: i64, n: i64) -> JfResult<Vec<i64>> {
 }
 
 /// What the image endpoint needs of a title: `(kind, name, metadata, show metadata)`.
-pub async fn image_meta(pool: &PgPool, id: i64) -> JfResult<Option<(String, String, Value, Option<Value>)>> {
+pub async fn image_meta(
+    pool: &PgPool,
+    id: i64,
+) -> JfResult<Option<(String, String, Value, Option<Value>)>> {
     Ok(sqlx::query_as(
         "SELECT t.kind, t.name, t.metadata,
                 CASE t.kind WHEN 'episode' THEN g.metadata WHEN 'season' THEN p.metadata END
@@ -317,20 +358,42 @@ pub async fn image_meta(pool: &PgPool, id: i64) -> JfResult<Option<(String, Stri
 pub async fn profile_account(pool: &PgPool, profile: i64) -> JfResult<Option<(String, i64, bool)>> {
     let row: Option<(String, i64, Value)> =
         sqlx::query_as("SELECT p.name, u.id, u.permissions FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = $1").bind(profile).fetch_optional(pool).await?;
-    Ok(row.map(|(name, user, perms)| (name, user, perms.get("admin").and_then(Value::as_bool).unwrap_or(false))))
+    Ok(row.map(|(name, user, perms)| {
+        (
+            name,
+            user,
+            perms.get("admin").and_then(Value::as_bool).unwrap_or(false),
+        )
+    }))
 }
 
 pub async fn profile_belongs(pool: &PgPool, profile: i64, user: i64) -> JfResult<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE id = $1 AND user_id = $2)").bind(profile).bind(user).fetch_one(pool).await?)
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE id = $1 AND user_id = $2)")
+            .bind(profile)
+            .bind(user)
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 pub async fn user_by_name(pool: &PgPool, name: &str) -> JfResult<Option<(i64, String)>> {
-    Ok(sqlx::query_as("SELECT id, password_hash FROM users WHERE lower(name) = lower($1)").bind(name.trim()).fetch_optional(pool).await?)
+    Ok(
+        sqlx::query_as("SELECT id, password_hash FROM users WHERE lower(name) = lower($1)")
+            .bind(name.trim())
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 /// Profiles of an account in creation order: `(id, name)`.
 pub async fn profiles_of(pool: &PgPool, user: i64) -> JfResult<Vec<(i64, String)>> {
-    Ok(sqlx::query_as("SELECT id, name FROM profiles WHERE user_id = $1 ORDER BY id").bind(user).fetch_all(pool).await?)
+    Ok(
+        sqlx::query_as("SELECT id, name FROM profiles WHERE user_id = $1 ORDER BY id")
+            .bind(user)
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 /// `(kind, duration in ms)` of a title, the duration from its longest available file or the metadata runtime.
@@ -350,15 +413,32 @@ mod tests {
     use super::*;
 
     fn file(id: i64, source: &str) -> FileRow {
-        FileRow { id, title_id: 1, path: "m/F.mkv".into(), size: 1, container: None, duration_ms: None, source: source.into(), label: None }
+        FileRow {
+            id,
+            title_id: 1,
+            path: "m/F.mkv".into(),
+            size: 1,
+            container: None,
+            duration_ms: None,
+            source: source.into(),
+            label: None,
+        }
     }
 
     #[test]
     fn healthy_sources_come_first_and_keep_their_order() {
         // best first as the catalog lists them: the 4K remux is on a source that just died
-        let mut files = vec![file(1, "dead"), file(2, "ok-a"), file(3, "dead"), file(4, "ok-b")];
+        let mut files = vec![
+            file(1, "dead"),
+            file(2, "ok-a"),
+            file(3, "dead"),
+            file(4, "ok-b"),
+        ];
         healthy_first(&mut files, |s| s == "dead");
-        assert_eq!(files.iter().map(|f| f.id).collect::<Vec<_>>(), vec![2, 4, 1, 3]);
+        assert_eq!(
+            files.iter().map(|f| f.id).collect::<Vec<_>>(),
+            vec![2, 4, 1, 3]
+        );
         // all healthy: untouched
         let mut files = vec![file(1, "a"), file(2, "b")];
         healthy_first(&mut files, |_| false);

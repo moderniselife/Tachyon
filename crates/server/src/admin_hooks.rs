@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use serde_json::{json, Value};
-use tachyon_api::admin::{record_probe, AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo};
+use tachyon_api::admin::{
+    record_probe, AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo,
+};
 use tachyon_catalog::Catalog;
 use tachyon_ingest::{IngestStats, Ingester, LibraryRules};
 use tachyon_source::{Source, SourceConfig, SourceKind};
@@ -41,10 +43,30 @@ pub struct Tasks {
 }
 
 impl Tasks {
-    pub fn register(&self, id: &'static str, name: &'static str, description: &'static str, schedule: &'static str, interval: Option<Duration>, runnable: bool) {
+    pub fn register(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        description: &'static str,
+        schedule: &'static str,
+        interval: Option<Duration>,
+        runnable: bool,
+    ) {
         self.inner.lock().unwrap().insert(
             id,
-            TaskRec { name, description, schedule, interval, last_run: None, last_duration_ms: None, last_result: None, next_run: None, running: false, started: None, runnable },
+            TaskRec {
+                name,
+                description,
+                schedule,
+                interval,
+                last_run: None,
+                last_duration_ms: None,
+                last_result: None,
+                next_run: None,
+                running: false,
+                started: None,
+                runnable,
+            },
         );
     }
 
@@ -63,7 +85,10 @@ impl Tasks {
             t.last_run = Some(Utc::now());
             t.last_duration_ms = t.started.take().map(|s| s.elapsed().as_millis() as u64);
             t.last_result = Some(result);
-            t.next_run = t.interval.and_then(|i| chrono::Duration::from_std(i).ok()).map(|i| Utc::now() + i);
+            t.next_run = t
+                .interval
+                .and_then(|i| chrono::Duration::from_std(i).ok())
+                .map(|i| Utc::now() + i);
         }
     }
 
@@ -89,7 +114,14 @@ impl Tasks {
                 last_duration_ms: t.last_duration_ms,
                 last_result: t.last_result.clone(),
                 next_run: t.next_run,
-                state: if t.running { "running" } else if t.schedule == "interval" && t.interval.is_none() { "disabled" } else { "idle" }.into(),
+                state: if t.running {
+                    "running"
+                } else if t.schedule == "interval" && t.interval.is_none() {
+                    "disabled"
+                } else {
+                    "idle"
+                }
+                .into(),
                 runnable: t.runnable,
             })
             .collect()
@@ -134,9 +166,24 @@ impl ServerAdmin {
     pub fn new(i: Init) -> Arc<Self> {
         let tasks = Arc::new(Tasks::default());
         tasks.register("indexer", "Index builder", "Builds open indexes in the order people are likely to press Play: next up, new arrivals, then everything else.", "continuous", None, false);
-        let every = (i.reconcile_hours > 0.0).then(|| Duration::from_secs_f64(i.reconcile_hours * 3600.0));
-        tasks.register("reconcile", "Re-sync sources", "Walks every source and catches files no event told us about.", "interval", every, true);
-        tasks.register("source-health", "Source health check", "Probes every source's root and records latency.", "interval", Some(Duration::from_secs(60)), true);
+        let every =
+            (i.reconcile_hours > 0.0).then(|| Duration::from_secs_f64(i.reconcile_hours * 3600.0));
+        tasks.register(
+            "reconcile",
+            "Re-sync sources",
+            "Walks every source and catches files no event told us about.",
+            "interval",
+            every,
+            true,
+        );
+        tasks.register(
+            "source-health",
+            "Source health check",
+            "Probes every source's root and records latency.",
+            "interval",
+            Some(Duration::from_secs(60)),
+            true,
+        );
         Arc::new(Self {
             catalog: i.catalog,
             ingester: i.ingester,
@@ -177,7 +224,10 @@ impl ServerAdmin {
                         tracing::warn!(source = %s.name, "recording health failed: {}", e.message);
                     }
                 }
-                me.tasks.finish("source-health", format!("{up} of {total} sources reachable"));
+                me.tasks.finish(
+                    "source-health",
+                    format!("{up} of {total} sources reachable"),
+                );
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                     _ = me.probe_now.notified() => {}
@@ -199,7 +249,11 @@ impl ServerAdmin {
     /// Walks one source like `Ingester::sync_source`, counting files as it goes.
     async fn run_job(&self, id: u64, cfg: &SourceConfig) -> anyhow::Result<IngestStats> {
         const BATCH: usize = 2000;
-        let source = self.catalog.source_by_name(&cfg.name).await?.ok_or_else(|| anyhow::anyhow!("{} is not in the catalog", cfg.name))?;
+        let source = self
+            .catalog
+            .source_by_name(&cfg.name)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("{} is not in the catalog", cfg.name))?;
         self.ingester.refresh_libraries().await?;
         let mut stats = IngestStats::default();
         let mut seen: HashSet<String> = HashSet::new();
@@ -231,9 +285,18 @@ impl ServerAdmin {
         if errors > 0 {
             anyhow::bail!("the walk had {errors} errors, so missing files were not marked (the files it did find were added)");
         }
-        let gone: Vec<String> = self.catalog.available_paths(source.id).await?.into_iter().filter(|p| !seen.contains(p)).collect();
+        let gone: Vec<String> = self
+            .catalog
+            .available_paths(source.id)
+            .await?
+            .into_iter()
+            .filter(|p| !seen.contains(p))
+            .collect();
         for part in gone.chunks(BATCH) {
-            stats.removed += self.catalog.mark_files_missing_batch(source.id, part).await?;
+            stats.removed += self
+                .catalog
+                .mark_files_missing_batch(source.id, part)
+                .await?;
         }
         Ok(stats)
     }
@@ -254,38 +317,72 @@ pub(crate) fn supervised() -> bool {
 
 /// A message with URLs' credentials and query strings removed.
 fn scrub(msg: &str) -> String {
-    msg.split_whitespace().map(|w| if w.contains("://") { tachyon_api::admin::redact_url(w.trim_matches(['(', ')', '"', '\'', ','])) } else { w.to_owned() }).collect::<Vec<_>>().join(" ")
+    msg.split_whitespace()
+        .map(|w| {
+            if w.contains("://") {
+                tachyon_api::admin::redact_url(w.trim_matches(['(', ')', '"', '\'', ',']))
+            } else {
+                w.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub async fn probe(cfg: &SourceConfig) -> ProbeResult {
     let t = Instant::now();
     let checked_at = Utc::now();
-    let done = |ok: bool, health: &str, status: Option<u16>, error: Option<String>, method: &str| ProbeResult {
-        ok,
-        health: health.into(),
-        status,
-        latency_ms: t.elapsed().as_millis() as u64,
-        error: error.map(|e| scrub(&e)),
-        method: method.into(),
-        checked_at,
-    };
+    let done =
+        |ok: bool, health: &str, status: Option<u16>, error: Option<String>, method: &str| {
+            ProbeResult {
+                ok,
+                health: health.into(),
+                status,
+                latency_ms: t.elapsed().as_millis() as u64,
+                error: error.map(|e| scrub(&e)),
+                method: method.into(),
+                checked_at,
+            }
+        };
     // A local folder answering slowly means a struggling disk or mount; a remote WebDAV root
     // (a debrid bridge listing thousands of torrents, a cloud host) normally takes seconds.
     // Degraded is for real trouble: errors, throttling, or a root that barely answers.
-    let slow_ms: u128 = if cfg.kind == SourceKind::Local { 1500 } else { 6000 };
+    let slow_ms: u128 = if cfg.kind == SourceKind::Local {
+        1500
+    } else {
+        6000
+    };
     let grade = move |ms: u128| if ms > slow_ms { "degraded" } else { "healthy" };
     match cfg.kind {
         SourceKind::Local => {
-            let Some(root) = cfg.root.clone() else { return done(false, "down", None, Some("no root folder configured".into()), "stat") };
+            let Some(root) = cfg.root.clone() else {
+                return done(
+                    false,
+                    "down",
+                    None,
+                    Some("no root folder configured".into()),
+                    "stat",
+                );
+            };
             let r = tokio::time::timeout(Duration::from_secs(8), tokio::fs::read_dir(root)).await;
             match r {
                 Ok(Ok(_)) => done(true, grade(t.elapsed().as_millis()), None, None, "stat"),
                 Ok(Err(e)) => done(false, "down", None, Some(e.to_string()), "stat"),
-                Err(_) => done(false, "down", None, Some("timed out after 8 s (a hung mount?)".into()), "stat"),
+                Err(_) => done(
+                    false,
+                    "down",
+                    None,
+                    Some("timed out after 8 s (a hung mount?)".into()),
+                    "stat",
+                ),
             }
         }
         SourceKind::Http => {
-            let client = match reqwest::Client::builder().timeout(Duration::from_secs(8)).redirect(reqwest::redirect::Policy::limited(3)).build() {
+            let client = match reqwest::Client::builder()
+                .timeout(Duration::from_secs(8))
+                .redirect(reqwest::redirect::Policy::limited(3))
+                .build()
+            {
                 Ok(c) => c,
                 Err(e) => return done(false, "down", None, Some(e.to_string()), "PROPFIND"),
             };
@@ -308,13 +405,43 @@ pub async fn probe(cfg: &SourceConfig) -> ProbeResult {
                 Ok(r) => {
                     let s = r.status().as_u16();
                     match s {
-                        200..=399 => done(true, grade(t.elapsed().as_millis()), Some(s), None, method),
-                        401 | 403 => done(false, "degraded", Some(s), Some(format!("the source answered {s}: check the credentials")), method),
-                        404 => done(false, "degraded", Some(s), Some("the root answered 404 Not Found".into()), method),
-                        _ => done(false, "down", Some(s), Some(format!("the source answered {s}")), method),
+                        200..=399 => {
+                            done(true, grade(t.elapsed().as_millis()), Some(s), None, method)
+                        }
+                        401 | 403 => done(
+                            false,
+                            "degraded",
+                            Some(s),
+                            Some(format!("the source answered {s}: check the credentials")),
+                            method,
+                        ),
+                        404 => done(
+                            false,
+                            "degraded",
+                            Some(s),
+                            Some("the root answered 404 Not Found".into()),
+                            method,
+                        ),
+                        _ => done(
+                            false,
+                            "down",
+                            Some(s),
+                            Some(format!("the source answered {s}")),
+                            method,
+                        ),
                     }
                 }
-                Err(e) => done(false, "down", None, Some(if e.is_timeout() { "timed out after 8 s".into() } else { e.without_url().to_string() }), method),
+                Err(e) => done(
+                    false,
+                    "down",
+                    None,
+                    Some(if e.is_timeout() {
+                        "timed out after 8 s".into()
+                    } else {
+                        e.without_url().to_string()
+                    }),
+                    method,
+                ),
             }
         }
     }
@@ -343,32 +470,48 @@ impl AdminHooks for ServerAdmin {
 
     fn indexer_stats(&self) -> Option<Value> {
         let s = self.indexer.stats();
-        Some(json!({ "queued": s.queued, "queuedByPriority": s.queued_by_priority, "running": s.running, "built": s.built, "failed": s.failed, "perMinute": s.per_minute, "waiting": s.waiting, "sourcesDown": s.sources_down }))
+        Some(
+            json!({ "queued": s.queued, "queuedByPriority": s.queued_by_priority, "running": s.running, "built": s.built, "failed": s.failed, "perMinute": s.per_minute, "waiting": s.waiting, "sourcesDown": s.sources_down }),
+        )
     }
 
     fn source_info(&self, name: &str) -> Option<SourceInfo> {
         let c = self.cfg(name)?;
         let max = c.max_connections;
-        let free = self.live.get(name).map(|s| s.free_connections()).unwrap_or(max);
+        let free = self
+            .live
+            .get(name)
+            .map(|s| s.free_connections())
+            .unwrap_or(max);
         Some(SourceInfo {
             kind: match c.kind {
                 SourceKind::Http => "http",
                 SourceKind::Local => "local",
             }
             .into(),
-            base_url: (c.kind == SourceKind::Http).then(|| tachyon_api::admin::redact_url(&c.base_url)),
+            base_url: (c.kind == SourceKind::Http)
+                .then(|| tachyon_api::admin::redact_url(&c.base_url)),
             root: c.root.as_ref().map(|r| r.display().to_string()),
             has_auth: c.user.is_some() || c.password.is_some(),
             max_connections: max,
             connections_in_use: max.saturating_sub(free),
-            start_chunk_seconds: self.live.get(name).map(|s| s.tuning().start_chunk_seconds).unwrap_or(c.start_chunk_seconds),
-            learned_requests_per_minute: self.live.get(name).and_then(|s| s.learned_requests_per_minute()),
+            start_chunk_seconds: self
+                .live
+                .get(name)
+                .map(|s| s.tuning().start_chunk_seconds)
+                .unwrap_or(c.start_chunk_seconds),
+            learned_requests_per_minute: self
+                .live
+                .get(name)
+                .and_then(|s| s.learned_requests_per_minute()),
             file_tuning: tachyon_api::ops::SourceTuning::of_config(c),
         })
     }
 
     fn apply_source_tuning(&self, name: &str, t: &tachyon_api::ops::SourceTuning) -> bool {
-        let Some(src) = self.live.get(name) else { return false };
+        let Some(src) = self.live.get(name) else {
+            return false;
+        };
         src.tune(tachyon_source::Tuning {
             requests_per_minute: t.requests_per_minute,
             start_chunk_seconds: t.start_chunk_seconds,
@@ -409,7 +552,8 @@ impl AdminHooks for ServerAdmin {
     }
 
     fn start_sync(&self, sources: Option<Vec<String>>) -> Result<Vec<SyncJob>, String> {
-        let names: Vec<String> = sources.unwrap_or_else(|| self.sources.iter().map(|s| s.name.clone()).collect());
+        let names: Vec<String> =
+            sources.unwrap_or_else(|| self.sources.iter().map(|s| s.name.clone()).collect());
         if names.is_empty() {
             return Err("no sources are configured".into());
         }
@@ -420,7 +564,10 @@ impl AdminHooks for ServerAdmin {
                 if self.cfg(n).is_none() {
                     return Err(format!("{n} is not a configured source"));
                 }
-                if jobs.iter().any(|j| &j.source == n && (j.state == "queued" || j.state == "running")) {
+                if jobs
+                    .iter()
+                    .any(|j| &j.source == n && (j.state == "queued" || j.state == "running"))
+                {
                     continue;
                 }
                 let job = SyncJob {
@@ -457,7 +604,9 @@ impl AdminHooks for ServerAdmin {
         tokio::spawn(async move {
             // One walk at a time: a walk can read millions of paths.
             for (id, name) in ids {
-                let Some(cfg) = me.cfg(&name).cloned() else { continue };
+                let Some(cfg) = me.cfg(&name).cloned() else {
+                    continue;
+                };
                 let now = Utc::now();
                 Self::set_job(&me.jobs, id, |j| {
                     j.state = "running".into();
@@ -501,7 +650,10 @@ impl AdminHooks for ServerAdmin {
     }
 
     async fn refresh_libraries(&self) -> Result<Value, String> {
-        self.ingester.refresh_libraries().await.map_err(|e| e.to_string())?;
+        self.ingester
+            .refresh_libraries()
+            .await
+            .map_err(|e| e.to_string())?;
         let libs = self.catalog.libraries().await.map_err(|e| e.to_string())?;
         let rules = LibraryRules::from_libraries(&libs);
         // One file per top-level title decides its library: the first library whose rules match it.
@@ -550,8 +702,18 @@ impl AdminHooks for ServerAdmin {
         let mut list = self.tasks.list();
         let s = self.indexer.stats();
         for t in list.iter_mut().filter(|t| t.id == "indexer") {
-            t.state = if self.indexer_workers_off() { "disabled" } else if s.running > 0 { "running" } else { "idle" }.into();
-            t.last_result = Some(format!("{} queued, {} running, {} built, {} failed ({:.1}/min)", s.queued, s.running, s.built, s.failed, s.per_minute));
+            t.state = if self.indexer_workers_off() {
+                "disabled"
+            } else if s.running > 0 {
+                "running"
+            } else {
+                "idle"
+            }
+            .into();
+            t.last_result = Some(format!(
+                "{} queued, {} running, {} built, {} failed ({:.1}/min)",
+                s.queued, s.running, s.built, s.failed, s.per_minute
+            ));
         }
         list
     }
@@ -559,7 +721,12 @@ impl AdminHooks for ServerAdmin {
     fn run_task(&self, id: &str) -> Result<(), String> {
         match id {
             "reconcile" => {
-                if self.tasks.list().iter().any(|t| t.id == "reconcile" && t.state == "running") {
+                if self
+                    .tasks
+                    .list()
+                    .iter()
+                    .any(|t| t.id == "reconcile" && t.state == "running")
+                {
                     return Err("a re-sync is already running".into());
                 }
                 self.reconcile_now.notify_one();
@@ -586,7 +753,10 @@ impl ServerAdmin {
 
     /// An `Arc` of self for background tasks (jobs outlive the request).
     fn me(&self) -> Arc<ServerAdmin> {
-        self.me.get().and_then(|w| w.upgrade()).expect("ServerAdmin::install was called")
+        self.me
+            .get()
+            .and_then(|w| w.upgrade())
+            .expect("ServerAdmin::install was called")
     }
 
     /// Call once after `new`, so jobs can hold the hooks.
@@ -602,7 +772,11 @@ impl ServerAdmin {
 
 /// The config file as the admin panel shows it: read only, secrets replaced by "set" / "not set".
 pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
-    let e = |key: &str, value: Value, note: &str| ConfigEntry { key: key.into(), value, note: note.into() };
+    let e = |key: &str, value: Value, note: &str| ConfigEntry {
+        key: key.into(),
+        value,
+        note: note.into(),
+    };
     let secret = |set: bool| json!(if set { "set" } else { "not set" });
     vec![
         e("listen", json!(cfg.listen), "Address and port the server listens on."),

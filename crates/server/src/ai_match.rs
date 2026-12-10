@@ -44,7 +44,9 @@ pub fn spawn(ai: Arc<AiService>, enricher: Enricher, pool: PgPool, tasks: Arc<Ta
             if ai.feature_on(Feature::Organise) {
                 tasks.start("ai-match");
                 let r = match pass(&ai, &enricher, &pool).await {
-                    Ok((looked, matched, merged)) => format!("looked at {looked}, matched {matched}, merged {merged}"),
+                    Ok((looked, matched, merged)) => {
+                        format!("looked at {looked}, matched {matched}, merged {merged}")
+                    }
                     Err(e) => format!("stopped: {e}"),
                 };
                 tasks.finish("ai-match", r);
@@ -64,7 +66,11 @@ struct Unmatched {
     paths: Vec<String>,
 }
 
-async fn pass(ai: &AiService, e: &Enricher, pool: &PgPool) -> anyhow::Result<(usize, usize, usize)> {
+async fn pass(
+    ai: &AiService,
+    e: &Enricher,
+    pool: &PgPool,
+) -> anyhow::Result<(usize, usize, usize)> {
     // Most files first: one fix there is worth the most. Each title is asked about once a month.
     let rows: Vec<Unmatched> = sqlx::query_as(
         "SELECT t.id, t.kind, t.name, t.year, l.name AS library,
@@ -90,7 +96,10 @@ async fn pass(ai: &AiService, e: &Enricher, pool: &PgPool) -> anyhow::Result<(us
             Err(err) => {
                 let msg = err.to_string();
                 // Out of budget, switched off, the model unreachable: stop the pass, try later.
-                if msg.contains("budget") || msg.contains("switched off") || msg.contains("not set up") {
+                if msg.contains("budget")
+                    || msg.contains("switched off")
+                    || msg.contains("not set up")
+                {
                     anyhow::bail!(msg);
                 }
                 tracing::info!(title = t.id, "AI match: {msg}");
@@ -129,21 +138,50 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
     let user = json!({ "libraryTitle": t.name, "year": t.year, "kind": t.kind, "library": t.library, "files": t.paths }).to_string();
     let guess = ai
         .complete_json(Feature::Organise, GUESS_SYSTEM, &user, 1024, 2, |v| {
-            let title = v.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("title is missing")?;
-            Ok((title.to_owned(), v.get("year").and_then(Value::as_i64).map(|y| y as i32), v.get("kind").and_then(Value::as_str).unwrap_or("").to_owned(), v.get("alternatives").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).take(3).collect::<Vec<_>>()).unwrap_or_default()))
+            let title = v
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("title is missing")?;
+            Ok((
+                title.to_owned(),
+                v.get("year").and_then(Value::as_i64).map(|y| y as i32),
+                v.get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                v.get("alternatives")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .take(3)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+            ))
         })
         .await?;
     let (title, year, kind, alts) = guess;
     // The library decides movie or show; the model's kind only matters when it agrees.
     let is_show = t.kind == "show";
     if !kind.is_empty() && (kind == "show") != is_show {
-        return Ok(json!({ "guess": title, "skipped": format!("the model thinks it is a {kind}") }));
+        return Ok(
+            json!({ "guess": title, "skipped": format!("the model thinks it is a {kind}") }),
+        );
     }
     let tmdb = e.tmdb();
     let mut hits: Vec<SearchHit> = Vec::new();
     for q in std::iter::once(&title).chain(alts.iter()) {
         for y in [year, None] {
-            let found = if is_show { tmdb.search_tv(q, y).await } else { tmdb.search_movie(q, y).await }.unwrap_or_default();
+            let found = if is_show {
+                tmdb.search_tv(q, y).await
+            } else {
+                tmdb.search_movie(q, y).await
+            }
+            .unwrap_or_default();
             for h in found.into_iter().take(5) {
                 if !hits.iter().any(|x| x.id == h.id) {
                     hits.push(h);
@@ -169,12 +207,26 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
                     return Err(format!("{id} is not one of the candidates"));
                 }
             }
-            let c = v.get("confidence").and_then(Value::as_f64).ok_or("confidence is missing")?;
-            Ok((id, c.clamp(0.0, 1.0), v.get("reason").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>()))
+            let c = v
+                .get("confidence")
+                .and_then(Value::as_f64)
+                .ok_or("confidence is missing")?;
+            Ok((
+                id,
+                c.clamp(0.0, 1.0),
+                v.get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(300)
+                    .collect::<String>(),
+            ))
         })
         .await?;
     let mut note = json!({ "guess": title, "tmdbId": pick, "confidence": confidence, "reason": reason, "model": ai.settings().llm.model });
-    let Some(tmdb_id) = pick.filter(|_| confidence >= APPLY_AT) else { return Ok(note) };
+    let Some(tmdb_id) = pick.filter(|_| confidence >= APPLY_AT) else {
+        return Ok(note);
+    };
     // Already another title's match: this is that film or show.
     let owner: Option<i64> = sqlx::query_scalar(
         "SELECT o.id FROM titles o JOIN titles t ON t.id = $1 WHERE o.kind = t.kind AND o.tmdb_id = $2 AND o.id <> t.id AND (t.library_id IS NULL OR o.library_id IS NOT DISTINCT FROM t.library_id) LIMIT 1",
@@ -187,7 +239,12 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
         let mut tx = pool.begin().await?;
         tachyon_catalog::merge_titles(&mut tx, t.id, into).await?;
         tx.commit().await?;
-        tracing::info!(title = t.id, into, "AI match: \"{}\" is the same as title {into}; merged", t.name);
+        tracing::info!(
+            title = t.id,
+            into,
+            "AI match: \"{}\" is the same as title {into}; merged",
+            t.name
+        );
         note["applied"] = json!("merged");
         return Ok(note);
     }
@@ -197,7 +254,13 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
         .bind(confidence)
         .execute(pool)
         .await?;
-    tracing::info!(title = t.id, tmdb_id, confidence, "AI match: \"{}\" matched", t.name);
+    tracing::info!(
+        title = t.id,
+        tmdb_id,
+        confidence,
+        "AI match: \"{}\" matched",
+        t.name
+    );
     note["applied"] = json!("matched");
     Ok(note)
 }

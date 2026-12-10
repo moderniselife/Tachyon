@@ -37,7 +37,13 @@ pub struct Segment {
 impl Segment {
     fn new(start: u64, len: u64) -> Arc<Self> {
         let (progress, _) = watch::channel((0, Status::Loading));
-        Arc::new(Self { start, len, data: RwLock::new(Vec::with_capacity(len as usize)), progress, claimed: AtomicBool::new(false) })
+        Arc::new(Self {
+            start,
+            len,
+            data: RwLock::new(Vec::with_capacity(len as usize)),
+            progress,
+            claimed: AtomicBool::new(false),
+        })
     }
 
     fn is_claimed(&self) -> bool {
@@ -45,7 +51,9 @@ impl Segment {
     }
 
     fn claim(&self) -> bool {
-        self.claimed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
+        self.claimed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     fn append(&self, chunk: &[u8]) {
@@ -120,7 +128,13 @@ pub struct OpenFile {
 }
 
 impl OpenFile {
-    pub fn new(source: Arc<Source>, path: String, size: u64, index: Option<Arc<Entry>>, cfg: Arc<ReadaheadConfig>) -> Arc<Self> {
+    pub fn new(
+        source: Arc<Source>,
+        path: String,
+        size: u64,
+        index: Option<Arc<Entry>>,
+        cfg: Arc<ReadaheadConfig>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             source,
             path,
@@ -156,7 +170,12 @@ impl OpenFile {
 
     /// Where the kept tail starts (the file's size when there is none).
     pub fn tail_start(&self) -> u64 {
-        self.tail.read().unwrap().as_ref().map(|(o, _)| *o).unwrap_or(self.size)
+        self.tail
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|(o, _)| *o)
+            .unwrap_or(self.size)
     }
 
     pub fn segment_bytes(&self) -> u64 {
@@ -169,7 +188,10 @@ impl OpenFile {
 
     /// Bytes not cached in the index at `offset`: where the next cached range starts.
     pub fn uncached_until(&self, offset: u64) -> u64 {
-        self.index.as_ref().and_then(|i| i.next_cached_after(offset)).unwrap_or(self.size)
+        self.index
+            .as_ref()
+            .and_then(|i| i.next_cached_after(offset))
+            .unwrap_or(self.size)
     }
 
     /// The segment entry for `n`, created if needed (not fetched yet).
@@ -187,7 +209,11 @@ impl OpenFile {
             let lo = n.saturating_sub(2);
             let hi = n + self.cfg.window + 2;
             // Stale: not near this segment, nor in any recent reader's window.
-            let stale: Vec<u64> = segs.keys().copied().filter(|k| (*k < lo || *k > hi) && !self.wanted(*k)).collect();
+            let stale: Vec<u64> = segs
+                .keys()
+                .copied()
+                .filter(|k| (*k < lo || *k > hi) && !self.wanted(*k))
+                .collect();
             let excess = segs.len() - self.cfg.keep;
             for k in stale.into_iter().take(excess) {
                 segs.remove(&k);
@@ -239,13 +265,16 @@ impl OpenFile {
         }
     }
 
-/// A reader read segment `n`: move the reader that was reading near it, or add one.
+    /// A reader read segment `n`: move the reader that was reading near it, or add one.
     fn note_reader(&self, n: u64) {
         let now = Instant::now();
         let mut r = self.readers.lock().unwrap();
         r.retain(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(60));
         let near = self.cfg.window + 2;
-        match r.iter_mut().find(|(at, _)| n + near >= *at && n <= *at + near) {
+        match r
+            .iter_mut()
+            .find(|(at, _)| n + near >= *at && n <= *at + near)
+        {
             Some(e) => *e = (n, now),
             None => {
                 if r.len() >= 8 {
@@ -259,11 +288,11 @@ impl OpenFile {
     /// Whether segment `n` is within the window ahead of (or just behind) any recent reader.
     fn wanted(&self, n: u64) -> bool {
         let now = Instant::now();
-        self.readers
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(at, t)| now.duration_since(*t) < std::time::Duration::from_secs(60) && n + 2 >= *at && n <= at + self.cfg.window)
+        self.readers.lock().unwrap().iter().any(|(at, t)| {
+            now.duration_since(*t) < std::time::Duration::from_secs(60)
+                && n + 2 >= *at
+                && n <= at + self.cfg.window
+        })
     }
 
     fn fully_cached(&self, start: u64, end: u64) -> bool {
@@ -284,7 +313,13 @@ impl OpenFile {
         *self.last_used.lock().unwrap() = Instant::now();
         self.note_reader(n);
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
-        let mut started = self.filling.lock().unwrap().range(n + 1..=n + self.cfg.window).next().is_some();
+        let mut started = self
+            .filling
+            .lock()
+            .unwrap()
+            .range(n + 1..=n + self.cfg.window)
+            .next()
+            .is_some();
         for i in n..=(n + self.cfg.window).min(last) {
             let start = i * self.cfg.segment_bytes;
             let end = (start + self.cfg.segment_bytes).min(self.size);
@@ -327,11 +362,19 @@ impl OpenFile {
     /// way too. A segment someone else is already fetching ends the run.
     async fn fetch(self: Arc<Self>, seg: Arc<Segment>, opened: Option<(RangeStream, bool)>) {
         let me = self.clone();
-        let current = Arc::new(std::sync::atomic::AtomicU64::new(seg.start / self.cfg.segment_bytes));
+        let current = Arc::new(std::sync::atomic::AtomicU64::new(
+            seg.start / self.cfg.segment_bytes,
+        ));
         let cur = current.clone();
-        self.filling.lock().unwrap().insert(current.load(std::sync::atomic::Ordering::Relaxed));
+        self.filling
+            .lock()
+            .unwrap()
+            .insert(current.load(std::sync::atomic::Ordering::Relaxed));
         let _filling = scopeguard(move || {
-            me.filling.lock().unwrap().remove(&cur.load(std::sync::atomic::Ordering::Relaxed));
+            me.filling
+                .lock()
+                .unwrap()
+                .remove(&cur.load(std::sync::atomic::Ordering::Relaxed));
         });
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
         let mut seg = seg;
@@ -347,7 +390,8 @@ impl OpenFile {
                     return;
                 }
                 if !leftover.is_empty() {
-                    let take = leftover.split_to(leftover.len().min((seg.len - seg.filled()) as usize));
+                    let take =
+                        leftover.split_to(leftover.len().min((seg.len - seg.filled()) as usize));
                     seg.append(&take);
                     continue;
                 }
@@ -360,7 +404,9 @@ impl OpenFile {
                         }
                         Err(e) => {
                             attempts += 1;
-                            if attempts >= 3 || matches!(e, tachyon_source::SourceError::NotFound(_)) {
+                            if attempts >= 3
+                                || matches!(e, tachyon_source::SourceError::NotFound(_))
+                            {
                                 seg.finish(Status::Failed(e.to_string()));
                                 return;
                             }
@@ -407,7 +453,9 @@ impl OpenFile {
             // Only while some reader will want it (a seek elsewhere leaves this run without one).
             let waited = Instant::now();
             while !self.wanted(next) {
-                if waited.elapsed() > std::time::Duration::from_secs(20) || Arc::strong_count(&seg) <= 1 {
+                if waited.elapsed() > std::time::Duration::from_secs(20)
+                    || Arc::strong_count(&seg) <= 1
+                {
                     return;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -463,7 +511,10 @@ mod tests {
                 user: None,
                 password: None,
                 max_connections: 4,
-                start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None,
+                start_chunk_seconds: None,
+                slow_ms: None,
+                link_cache_secs: None,
+                requests_per_minute: None,
             })
             .unwrap(),
         )
@@ -475,8 +526,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let data: Vec<u8> = (0..1_000_000u32).map(|i| (i % 253) as u8).collect();
         std::fs::write(dir.join("f.bin"), &data).unwrap();
-        let cfg = Arc::new(ReadaheadConfig { segment_bytes: 100_000, window: 3, parallel: 2, keep: 8 });
-        let f = OpenFile::new(local_source(&dir), "f.bin".into(), data.len() as u64, None, cfg);
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 100_000,
+            window: 3,
+            parallel: 2,
+            keep: 8,
+        });
+        let f = OpenFile::new(
+            local_source(&dir),
+            "f.bin".into(),
+            data.len() as u64,
+            None,
+            cfg,
+        );
         let mut got = Vec::new();
         let mut pos = 250_000u64;
         while pos < 650_000 {
@@ -497,8 +559,19 @@ mod tests {
     #[tokio::test]
     async fn a_missing_file_fails_the_read_instead_of_hanging() {
         let dir = std::env::temp_dir();
-        let cfg = Arc::new(ReadaheadConfig { segment_bytes: 1000, window: 0, parallel: 1, keep: 4 });
-        let f = OpenFile::new(local_source(&dir), "definitely-missing.bin".into(), 5000, None, cfg);
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 1000,
+            window: 0,
+            parallel: 1,
+            keep: 4,
+        });
+        let f = OpenFile::new(
+            local_source(&dir),
+            "definitely-missing.bin".into(),
+            5000,
+            None,
+            cfg,
+        );
         let seg = f.segment(0);
         assert!(seg.read(0, 10).await.is_err());
     }
@@ -511,19 +584,33 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let data: Arc<Vec<u8>> = Arc::new((0..2_000_000u32).map(|i| (i % 251) as u8).collect());
         let hits = Arc::new(AtomicUsize::new(0));
-        async fn serve(State((data, hits)): State<(Arc<Vec<u8>>, Arc<AtomicUsize>)>, h: HeaderMap) -> axum::response::Response {
+        async fn serve(
+            State((data, hits)): State<(Arc<Vec<u8>>, Arc<AtomicUsize>)>,
+            h: HeaderMap,
+        ) -> axum::response::Response {
             hits.fetch_add(1, Ordering::SeqCst);
-            let r = h.get("range").and_then(|v| v.to_str().ok()).unwrap_or("bytes=0-").trim_start_matches("bytes=").to_string();
+            let r = h
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("bytes=0-")
+                .trim_start_matches("bytes=")
+                .to_string();
             let (a, b) = r.split_once('-').unwrap();
             let a: usize = a.parse().unwrap();
-            let b: usize = if b.is_empty() { data.len() - 1 } else { b.parse::<usize>().unwrap().min(data.len() - 1) };
+            let b: usize = if b.is_empty() {
+                data.len() - 1
+            } else {
+                b.parse::<usize>().unwrap().min(data.len() - 1)
+            };
             axum::response::Response::builder()
                 .status(206)
                 .header("content-range", format!("bytes {a}-{b}/{}", data.len()))
                 .body(axum::body::Body::from(data[a..=b].to_vec()))
                 .unwrap()
         }
-        let app = Router::new().route("/f.bin", get(serve)).with_state((data.clone(), hits.clone()));
+        let app = Router::new()
+            .route("/f.bin", get(serve))
+            .with_state((data.clone(), hits.clone()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -536,11 +623,19 @@ mod tests {
                 user: None,
                 password: None,
                 max_connections: 4,
-                start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None,
+                start_chunk_seconds: None,
+                slow_ms: None,
+                link_cache_secs: None,
+                requests_per_minute: None,
             })
             .unwrap(),
         );
-        let cfg = Arc::new(ReadaheadConfig { segment_bytes: 100_000, window: 4, parallel: 1, keep: 12 });
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 100_000,
+            window: 4,
+            parallel: 1,
+            keep: 12,
+        });
         let f = OpenFile::new(src, "f.bin".into(), data.len() as u64, None, cfg);
         let mut got = Vec::new();
         let mut pos = 0u64;

@@ -47,7 +47,10 @@ re!(
     r"(NF|AMZN|DSNP|DNSP|HMAX|MAX|ATVP|HULU|PCOK|PMTP|CR|VRV|FUNI|HIDIVE|STAN|iP|iT|ITVX|ALL4|9NOW|7PLUS|TVNZ|CRAV|SHO|DCU|ROKU|TUBI|Netflix|Amazon)"
 );
 re!(RE_DUAL, r"(?i)(dual[ ._\-]?audio|dual)");
-re!(RE_MULTISUB, r"(?i)(multi[ ._\-]?subs?|multiple[ ._\-]?subs?|msubs?)");
+re!(
+    RE_MULTISUB,
+    r"(?i)(multi[ ._\-]?subs?|multiple[ ._\-]?subs?|msubs?)"
+);
 re!(
     RE_LANG,
     r"(?i)(english|eng|german|ger|deu|french|truefrench|vostfr|vff|vfq|vfi|italian|ita|spanish|spa|latino|castellano|japanese|jap|jpn|korean|kor|russian|rus|portuguese|por|hindi|chinese|mandarin|cantonese|dutch|swedish|norwegian|danish|finnish|polish|turkish|arabic|thai|hebrew|czech|hungarian|greek|ukrainian|vietnamese|tamil|telugu|nordic|esp|pl|dubbed|dub|subbed|multi)"
@@ -58,7 +61,10 @@ re!(RE_OVA, r"(?-i:(OVA|OAD|ONA)s?)(?:[ ._\-]?(\d{1,3}))?");
 
 re!(RE_SXE, r"(?i)s(\d{1,3})[ ._\-]?e(\d{1,4})");
 re!(RE_NXM, r"(?i)(\d{1,2})x(\d{2,3})");
-re!(RE_SEASON, r"(?i)(?:season[ ._\-]?|series[ ._\-]?|s)(\d{1,3})");
+re!(
+    RE_SEASON,
+    r"(?i)(?:season[ ._\-]?|series[ ._\-]?|s)(\d{1,3})"
+);
 re!(
     RE_SEASON_RANGE,
     r"(?i)^(?:[ ._]?[-~–][ ._]?(?:season[ ._]?|s)\d{1,3}|[-~–]\d{1,3})"
@@ -71,7 +77,10 @@ re!(
 re!(RE_ABS, r"[ ._]-[ ._](\d{1,4})(?:v(\d))?");
 re!(RE_ABS2, r"[ ._](\d{1,4})(?:v(\d))?[ ._]?[\[(]");
 // A Plex-style movie folder: "Title (Year)", optionally followed by `{tmdb-1}` / `[imdbid-tt1]` tags.
-re!(RE_PLEX_MOVIE_DIR, r"^(.+?) \(((?:18|19|20)\d\d)\)(?:\s*[\[{][^\]}]*[\]}])*$");
+re!(
+    RE_PLEX_MOVIE_DIR,
+    r"^(.+?) \(((?:18|19|20)\d\d)\)(?:\s*[\[{][^\]}]*[\]}])*$"
+);
 re!(RE_LEADING_EP, r"^(\d{1,3})(?:[ ._]*-[ ._]*|\.\s+)(\S.*)$");
 re!(RE_VER, r"(?i)(?:s\d{1,3})?(?:e|ep)?\d{1,4}v(\d)");
 re!(RE_AIR_YMD, r"((?:19|20)\d{2})[ ._\-](\d{2})[ ._\-](\d{2})");
@@ -83,24 +92,32 @@ re!(RE_LEAD_GROUP, r"^\[([^\]]{1,60})\]\s*");
 re!(RE_CRC, r"[\[(]([0-9A-Fa-f]{8})[\])]");
 re!(RE_TRAIL_BRACKET, r"\s*[\[(]([^\[\]()]*)[\])]\s*$");
 re!(RE_BRACKET_BLOCK, r"\[[^\]]*\]|\{[^}]*\}");
-re!(
-    RE_ACRONYM,
-    r"\b[A-Za-z](?:\.[A-Za-z])+(?:\.|\b)"
-);
+re!(RE_ACRONYM, r"\b[A-Za-z](?:\.[A-Za-z])+(?:\.|\b)");
 re!(RE_ACRONYM_TAIL, r"\b[A-Za-z](?:\.[A-Za-z])+$");
 // "Vikings Complete Series Mp4 1080p", "Bones The Complete Collection": a pack's label, not the show's name.
 // "www UIndex org - ", "www.Torrenting.com - ", "[ www.site.to ] -": a site's tag in front of the name.
-re!(RE_SITE_PREFIX, r"(?i)^\s*\[?\s*(?:www\s+)?[a-z0-9-]+\s+(?:org|com|net|to|me|cc|io|tv|ws|se|info|lol|xyz)\s*\]?\s*-\s+");
-re!(RE_PACK_TAIL, r"(?i)\s+(?:the\s+)?complete\s+(?:series|collection|seasons?|box\s*set|show)\b.*$");
+re!(
+    RE_SITE_PREFIX,
+    r"(?i)^\s*\[?\s*(?:www\s+)?[a-z0-9-]+\s+(?:org|com|net|to|me|cc|io|tv|ws|se|info|lol|xyz)\s*\]?\s*-\s+"
+);
+re!(
+    RE_PACK_TAIL,
+    r"(?i)\s+(?:the\s+)?complete\s+(?:series|collection|seasons?|box\s*set|show)\b.*$"
+);
 re!(RE_CONTAINER_TAIL, r"(?i)\s+(?:mp4|mkv|avi|m4v)$");
 
 /// True if the bytes around `start..end` are not ASCII alphanumerics.
 pub(crate) fn start_ok(s: &str, start: usize) -> bool {
-    start == 0 || s.as_bytes().get(start - 1).is_none_or(|b| !b.is_ascii_alphanumeric())
+    start == 0
+        || s.as_bytes()
+            .get(start - 1)
+            .is_none_or(|b| !b.is_ascii_alphanumeric())
 }
 
 pub(crate) fn end_ok(s: &str, end: usize) -> bool {
-    s.as_bytes().get(end).is_none_or(|b| !b.is_ascii_alphanumeric())
+    s.as_bytes()
+        .get(end)
+        .is_none_or(|b| !b.is_ascii_alphanumeric())
 }
 
 pub(crate) fn bounded(s: &str, start: usize, end: usize) -> bool {

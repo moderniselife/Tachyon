@@ -19,7 +19,10 @@ pub use webdav::{parse_multistatus, walk_webdav, DavEntry, Pace, WebDavConfig};
 pub fn walk_source(cfg: &SourceConfig) -> Result<BoxStream<'static, Result<FileEvent>>> {
     match cfg.kind {
         SourceKind::Local => {
-            let root = cfg.root.clone().ok_or_else(|| IngestError::Config(format!("{}: root is required", cfg.name)))?;
+            let root = cfg
+                .root
+                .clone()
+                .ok_or_else(|| IngestError::Config(format!("{}: root is required", cfg.name)))?;
             Ok(Box::pin(walk_local(root, cfg.name.clone())))
         }
         SourceKind::Http => {
@@ -36,11 +39,21 @@ pub fn walk_source_all(cfg: &SourceConfig) -> Result<BoxStream<'static, Result<F
 }
 
 /// [`walk_source_all`] that awaits `pace` before each WebDAV folder listing.
-pub fn walk_source_all_paced(cfg: &SourceConfig, pace: Option<Pace>) -> Result<BoxStream<'static, Result<FileEvent>>> {
+pub fn walk_source_all_paced(
+    cfg: &SourceConfig,
+    pace: Option<Pace>,
+) -> Result<BoxStream<'static, Result<FileEvent>>> {
     match cfg.kind {
         SourceKind::Local => {
-            let root = cfg.root.clone().ok_or_else(|| IngestError::Config(format!("{}: root is required", cfg.name)))?;
-            Ok(Box::pin(walk_local_with(root, cfg.name.clone(), crate::filter::skip_file_any)))
+            let root = cfg
+                .root
+                .clone()
+                .ok_or_else(|| IngestError::Config(format!("{}: root is required", cfg.name)))?;
+            Ok(Box::pin(walk_local_with(
+                root,
+                cfg.name.clone(),
+                crate::filter::skip_file_any,
+            )))
         }
         SourceKind::Http => {
             let mut dav = WebDavConfig::from_source(cfg)?;
@@ -54,7 +67,9 @@ pub fn walk_source_all_paced(cfg: &SourceConfig, pace: Option<Pace>) -> Result<B
 /// Build a [`SourceConfig`] from a catalog source row: its `config` json plus the row's name and kind.
 pub fn source_config_from_row(row: &tachyon_catalog::Source) -> Result<SourceConfig> {
     let mut v = row.config.clone();
-    let obj = v.as_object_mut().ok_or_else(|| IngestError::Config(format!("{}: config is not an object", row.name)))?;
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| IngestError::Config(format!("{}: config is not an object", row.name)))?;
     obj.insert("name".into(), row.name.clone().into());
     obj.insert("kind".into(), row.kind.as_str().into());
     if row.kind == tachyon_catalog::SourceKind::Http && !obj.contains_key("base_url") {

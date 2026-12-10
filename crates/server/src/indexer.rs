@@ -114,7 +114,11 @@ impl Indexer {
     }
 
     fn on_remote_mount(&self, source: &str, path: &str) -> bool {
-        self.remote_mounts.lock().unwrap().iter().any(|(s, p)| s == source && (path == p || path.starts_with(&format!("{p}/"))))
+        self.remote_mounts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(s, p)| s == source && (path == p || path.starts_with(&format!("{p}/"))))
     }
 
     /// Queue a file. A higher priority replaces a queued lower one.
@@ -123,7 +127,11 @@ impl Indexer {
             return;
         }
         let mut q = self.q.lock().unwrap();
-        if q.running.contains(&file) || q.failed.get(&file).is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)) {
+        if q.running.contains(&file)
+            || q.failed
+                .get(&file)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(86_400))
+        {
             return;
         }
         if q.queued.get(&file).is_some_and(|p| *p >= prio) {
@@ -131,7 +139,13 @@ impl Indexer {
         }
         q.queued.insert(file, prio);
         let seq = std::cmp::Reverse(self.seq.fetch_add(1, Relaxed));
-        q.heap.push(Job { prio, seq, file, source: source.into(), path: path.into() });
+        q.heap.push(Job {
+            prio,
+            seq,
+            file,
+            source: source.into(),
+            path: path.into(),
+        });
         drop(q);
         self.notify.notify_one();
     }
@@ -161,31 +175,50 @@ impl Indexer {
 
     /// Whether anyone read from `source` for playback in the last minute.
     fn watching_from(&self, source: &str) -> bool {
-        self.app.open.lock().unwrap().iter().any(|((s, _), f)| s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60))
+        self.app.open.lock().unwrap().iter().any(|((s, _), f)| {
+            s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60)
+        })
     }
 
     /// Nobody has streamed anything for ten minutes: background work may use the source's
     /// whole request budget (less the viewer reserve) instead of half of it.
     fn idle(&self) -> bool {
-        !self.app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(600))
+        !self
+            .app
+            .open
+            .lock()
+            .unwrap()
+            .values()
+            .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(600))
     }
 
     /// Whether anyone streamed in the last two minutes.
     fn busy(&self) -> bool {
-        self.app.open.lock().unwrap().values().any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+        self.app
+            .open
+            .lock()
+            .unwrap()
+            .values()
+            .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
     }
 
     fn pop(&self) -> Option<Job> {
         let mut q = self.q.lock().unwrap();
         // A source back from its rest gets its parked jobs back.
         let now = Instant::now();
-        let back: Vec<String> = q.resting.iter().filter(|(_, until)| **until <= now).map(|(k, _)| k.clone()).collect();
+        let back: Vec<String> = q
+            .resting
+            .iter()
+            .filter(|(_, until)| **until <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
         if !back.is_empty() {
             for k in &back {
                 q.resting.remove(k);
             }
             let parked = std::mem::take(&mut q.parked);
-            let (wake, keep): (Vec<Job>, Vec<Job>) = parked.into_iter().partition(|j| back.contains(&j.source));
+            let (wake, keep): (Vec<Job>, Vec<Job>) =
+                parked.into_iter().partition(|j| back.contains(&j.source));
             q.parked = keep;
             for j in wake {
                 q.queued.insert(j.file, j.prio);
@@ -255,13 +288,20 @@ impl Indexer {
         if job.prio == Priority::Now {
             return true;
         }
-        let Some(src) = self.app.sources.get(&job.source).cloned() else { return true };
+        let Some(src) = self.app.sources.get(&job.source).cloned() else {
+            return true;
+        };
         let want = src.config().max_connections.div_ceil(2);
         let started = Instant::now();
         // Also while the source is rate-limiting us (its limit is shared with playback), and
         // while anyone is watching something from this source: a slow provider answers one
         // request after another, so an index build there makes the viewer's next segment wait.
-        while (src.free_connections() < want || src.health().backing_off_ms > 0 || src.recently_busy() || self.watching_from(&job.source)) && started.elapsed() < Duration::from_secs(600) {
+        while (src.free_connections() < want
+            || src.health().backing_off_ms > 0
+            || src.recently_busy()
+            || self.watching_from(&job.source))
+            && started.elapsed() < Duration::from_secs(600)
+        {
             if self.peek_prio().is_some_and(|p| p > job.prio) {
                 return false;
             }
@@ -280,24 +320,52 @@ impl Indexer {
         // an indexed file without one is built again with it (one round trip).
         let wants_chunk = job.prio >= Priority::NextUp;
         if let Some(chunk) = self.app.indexed_start_chunk(&job.source, &job.path).await {
-            let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;
+            let _ = self
+                .catalog
+                .record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key)
+                .await;
             if chunk > 0 {
-                let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::StartChunk, chunk as i64, &key).await;
+                let _ = self
+                    .catalog
+                    .record_index_entry(FileId(job.file), IndexKind::StartChunk, chunk as i64, &key)
+                    .await;
             }
             if !wants_chunk || chunk > 0 {
                 return false;
             }
         }
-        match tokio::time::timeout(Duration::from_secs(600), self.app.build_index(&job.source, &job.path, wants_chunk.then(|| self.app.warm_chunk(&job.source)))).await {
+        match tokio::time::timeout(
+            Duration::from_secs(600),
+            self.app.build_index(
+                &job.source,
+                &job.path,
+                wants_chunk.then(|| self.app.warm_chunk(&job.source)),
+            ),
+        )
+        .await
+        {
             Ok(Ok(r)) => {
                 self.built.fetch_add(1, Relaxed);
-                let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, r.index_bytes as i64, &key).await;
+                let _ = self
+                    .catalog
+                    .record_index_entry(
+                        FileId(job.file),
+                        IndexKind::OpenIndex,
+                        r.index_bytes as i64,
+                        &key,
+                    )
+                    .await;
                 // Recorded even when empty (a file shorter than the chunk): it was tried, so the
                 // next-up feed doesn't queue the file again every five minutes.
                 if r.start_chunk_bytes > 0 || wants_chunk {
                     let _ = self
                         .catalog
-                        .record_index_entry(FileId(job.file), IndexKind::StartChunk, r.start_chunk_bytes as i64, &key)
+                        .record_index_entry(
+                            FileId(job.file),
+                            IndexKind::StartChunk,
+                            r.start_chunk_bytes as i64,
+                            &key,
+                        )
                         .await;
                 }
                 tracing::debug!(prio = ?job.prio, path = %job.path, ms = r.ms, "indexed");
@@ -333,13 +401,21 @@ impl Indexer {
         if *e < until {
             *e = until;
         }
-        tracing::info!(source, secs = for_.as_secs(), "indexer: source is down, its jobs wait");
+        tracing::info!(
+            source,
+            secs = for_.as_secs(),
+            "indexer: source is down, its jobs wait"
+        );
     }
 
     fn fail(&self, job: &Job, why: &str) {
         self.failures.fetch_add(1, Relaxed);
         tracing::warn!(prio = ?job.prio, source = %job.source, path = %job.path, "index failed: {why}");
-        self.q.lock().unwrap().failed.insert(job.file, Instant::now());
+        self.q
+            .lock()
+            .unwrap()
+            .failed
+            .insert(job.file, Instant::now());
         // The source refused this file (a dead debrid torrent answers 503, a removed file 404):
         // counted, and a copy that keeps being refused is retired so another copy plays.
         if refused(why) {
@@ -488,7 +564,11 @@ impl Indexer {
     /// After a title page asked for warm-up: once its file is indexed, probe it (streams,
     /// duration, chapters) and keep the result, so Play starts without a probe of its own (four
     /// round trips to the source, five seconds on a busy WebDAV server).
-    pub async fn probe_when_indexed(&self, title: i64, playback: Arc<tachyon_playback::PlaybackService>) {
+    pub async fn probe_when_indexed(
+        &self,
+        title: i64,
+        playback: Arc<tachyon_playback::PlaybackService>,
+    ) {
         let file: Option<(i64, String, String)> = sqlx::query_as(
             "SELECT f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
              WHERE f.title_id = $1 AND f.state = 'available' AND f.probed_at IS NULL ORDER BY f.size DESC LIMIT 1",
@@ -498,7 +578,9 @@ impl Indexer {
         .await
         .ok()
         .flatten();
-        let Some((id, source, path)) = file else { return };
+        let Some((id, source, path)) = file else {
+            return;
+        };
         let started = Instant::now();
         while !self.app.has_index(&source, &path).await {
             if started.elapsed() > Duration::from_secs(180) {
@@ -509,8 +591,21 @@ impl Indexer {
         match playback.probe(&source, &path).await {
             Ok(p) => {
                 let streams = tachyon_api::stream_infos(&p);
-                if self.catalog.record_probe(FileId(id), p.duration_ms.unwrap_or(0), &p.container, &streams).await.is_ok() {
-                    let _ = self.catalog.record_chapters(FileId(id), &tachyon_api::chapter_rows(&p)).await;
+                if self
+                    .catalog
+                    .record_probe(
+                        FileId(id),
+                        p.duration_ms.unwrap_or(0),
+                        &p.container,
+                        &streams,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    let _ = self
+                        .catalog
+                        .record_chapters(FileId(id), &tachyon_api::chapter_rows(&p))
+                        .await;
                     tracing::debug!(%path, "probed ahead of play");
                 }
             }
@@ -520,7 +615,11 @@ impl Indexer {
 
     pub async fn want_titles(&self, titles: &[i64], prio: Priority) {
         // Urgent work also wants the start chunk, so a file indexed in the background still qualifies.
-        let kind = if prio >= Priority::NextUp { "start_chunk" } else { "open_index" };
+        let kind = if prio >= Priority::NextUp {
+            "start_chunk"
+        } else {
+            "open_index"
+        };
         let rows: Result<Vec<(i64, String, String)>, _> = sqlx::query_as(
             "SELECT DISTINCT ON (f.title_id) f.id, s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id
              WHERE f.title_id = ANY($1) AND f.state = 'available'
@@ -541,7 +640,17 @@ impl Indexer {
 
 /// Whether the source refused this one file (as opposed to a timeout or a source-wide problem).
 fn refused(why: &str) -> bool {
-    !source_down(why) && (["answered 404", "answered 410", "answered 500", "answered 502", "answered 503"].iter().any(|s| why.contains(s)) || why.starts_with("not found"))
+    !source_down(why)
+        && ([
+            "answered 404",
+            "answered 410",
+            "answered 500",
+            "answered 502",
+            "answered 503",
+        ]
+        .iter()
+        .any(|s| why.contains(s))
+            || why.starts_with("not found"))
 }
 
 /// Whether an index build failed because the source itself is down rather than the file: its
@@ -555,8 +664,13 @@ fn source_down(why: &str) -> bool {
 mod tests {
     #[test]
     fn a_source_that_is_down_is_not_the_files_fault() {
-        assert!(super::source_down("rd is failing; not trying it for a while"));
-        assert!(!super::source_down("http://127.0.0.1:9116/x answered 503"), "one dead link");
+        assert!(super::source_down(
+            "rd is failing; not trying it for a while"
+        ));
+        assert!(
+            !super::source_down("http://127.0.0.1:9116/x answered 503"),
+            "one dead link"
+        );
         assert!(!super::source_down("http://127.0.0.1:9116/x answered 404"));
         assert!(!super::source_down("not found: movies/x.mkv"));
         assert!(super::refused("http://127.0.0.1:9115/x answered 503"));
@@ -570,7 +684,13 @@ mod tests {
     #[test]
     fn job_order() {
         let mut h = BinaryHeap::new();
-        let j = |prio, seq, file| Job { prio, seq: std::cmp::Reverse(seq), file, source: String::new(), path: String::new() };
+        let j = |prio, seq, file| Job {
+            prio,
+            seq: std::cmp::Reverse(seq),
+            file,
+            source: String::new(),
+            path: String::new(),
+        };
         h.push(j(Priority::Background, 0, 1));
         h.push(j(Priority::NextUp, 2, 2));
         h.push(j(Priority::NextUp, 1, 3));

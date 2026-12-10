@@ -34,8 +34,21 @@ pub use limit::{background, background_while_idle};
 
 /// Characters escaped in a path segment.
 const SEGMENT: &AsciiSet = &CONTROLS
-    .add(b' ').add(b'"').add(b'#').add(b'%').add(b'<').add(b'>').add(b'?')
-    .add(b'`').add(b'{').add(b'}').add(b'[').add(b']').add(b'^').add(b'|').add(b'\\');
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}')
+    .add(b'[')
+    .add(b']')
+    .add(b'^')
+    .add(b'|')
+    .add(b'\\');
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -150,15 +163,26 @@ pub struct Tuning {
 impl Tuning {
     /// What a config carries.
     pub fn of(cfg: &SourceConfig) -> Self {
-        Self { requests_per_minute: cfg.requests_per_minute, start_chunk_seconds: cfg.start_chunk_seconds, slow_ms: cfg.slow_ms, link_cache_secs: cfg.link_cache_secs }
+        Self {
+            requests_per_minute: cfg.requests_per_minute,
+            start_chunk_seconds: cfg.start_chunk_seconds,
+            slow_ms: cfg.slow_ms,
+            link_cache_secs: cfg.link_cache_secs,
+        }
     }
 }
 
 impl Source {
     pub fn new(cfg: SourceConfig) -> anyhow::Result<Self> {
         match cfg.kind {
-            SourceKind::Http => anyhow::ensure!(!cfg.base_url.is_empty(), "source {}: base_url is required", cfg.name),
-            SourceKind::Local => anyhow::ensure!(cfg.root.is_some(), "source {}: root is required", cfg.name),
+            SourceKind::Http => anyhow::ensure!(
+                !cfg.base_url.is_empty(),
+                "source {}: base_url is required",
+                cfg.name
+            ),
+            SourceKind::Local => {
+                anyhow::ensure!(cfg.root.is_some(), "source {}: root is required", cfg.name)
+            }
         }
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -169,7 +193,18 @@ impl Source {
         let health = Arc::new(health::Health::new(cfg.slow_ms.unwrap_or(8000)));
         let limit = limit::Limiter::with_rate(cfg.requests_per_minute);
         let tuning = std::sync::RwLock::new(Tuning::of(&cfg));
-        Ok(Self { cfg, client, permits, health, links: Default::default(), limit, learner: Default::default(), tuning, upstream: Default::default(), extra_headers: Vec::new() })
+        Ok(Self {
+            cfg,
+            client,
+            permits,
+            health,
+            links: Default::default(),
+            limit,
+            learner: Default::default(),
+            tuning,
+            upstream: Default::default(),
+            extra_headers: Vec::new(),
+        })
     }
 
     /// Headers to send with every read to the source (never to a redirect target).
@@ -251,11 +286,27 @@ impl Source {
 
     /// One read straight from a cached CDN link; any failure forgets the link (the caller then
     /// asks the source again).
-    async fn send_direct(&self, path: &str, link: &str, range: &str) -> Option<(reqwest::Response, OwnedSemaphorePermit)> {
-        let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+    async fn send_direct(
+        &self,
+        path: &str,
+        link: &str,
+        range: &str,
+    ) -> Option<(reqwest::Response, OwnedSemaphorePermit)> {
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("semaphore never closes");
         let sent = Instant::now();
         // No source credentials: the link is a different host.
-        match self.client.get(link).header(reqwest::header::RANGE, range).send().await {
+        match self
+            .client
+            .get(link)
+            .header(reqwest::header::RANGE, range)
+            .send()
+            .await
+        {
             Ok(res) if matches!(res.status().as_u16(), 200 | 206) => {
                 self.health.success(sent.elapsed());
                 Some((res, permit))
@@ -272,13 +323,20 @@ impl Source {
         self.upstream.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    async fn send(&self, path: &str, range: String) -> Result<(reqwest::Response, OwnedSemaphorePermit)> {
+    async fn send(
+        &self,
+        path: &str,
+        range: String,
+    ) -> Result<(reqwest::Response, OwnedSemaphorePermit)> {
         // `..` would climb out of the source's base path on its host (URLs resolve dot segments),
         // and control characters have no business in a path.
         if !safe_remote_path(path) {
             return Err(SourceError::BadPath(path.to_string()));
         }
-        let n = self.upstream.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let n = self
+            .upstream
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         tracing::debug!(source = %self.cfg.name, path, %range, n, "upstream range request");
         if let Some(link) = self.cached_link(path) {
             if let Some(hit) = self.send_direct(path, &link, &range).await {
@@ -295,7 +353,12 @@ impl Source {
                 health::Gate::Go => {}
             }
             self.pace().await;
-            let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+            let permit = self
+                .permits
+                .clone()
+                .acquire_owned()
+                .await
+                .expect("semaphore never closes");
             let sent = Instant::now();
             self.note_request();
             match self.request(&url, &range).send().await {
@@ -330,7 +393,10 @@ impl Source {
                     }
                     drop(permit);
                     if attempt < ATTEMPTS {
-                        tokio::time::sleep(retry_after.unwrap_or(delay).min(Duration::from_secs(10))).await;
+                        tokio::time::sleep(
+                            retry_after.unwrap_or(delay).min(Duration::from_secs(10)),
+                        )
+                        .await;
                     }
                 }
                 Err(e) => {
@@ -401,12 +467,18 @@ impl Source {
     /// builds, scans) should leave the whole budget to playback until it has been calm a while:
     /// the limit is usually per account, shared with whatever else (Plex, Tunarr) uses it.
     pub fn recently_busy(&self) -> bool {
-        self.learner.lock().unwrap().busy_within(Instant::now(), std::time::Duration::from_secs(600))
+        self.learner
+            .lock()
+            .unwrap()
+            .busy_within(Instant::now(), std::time::Duration::from_secs(600))
     }
 
     /// Requests this source has sent in the last minute (what the learned budget is measured against).
     pub fn requests_last_minute(&self) -> u32 {
-        self.learner.lock().unwrap().requests_last_minute(Instant::now())
+        self.learner
+            .lock()
+            .unwrap()
+            .requests_last_minute(Instant::now())
     }
 
     /// Counts a request (from here or from a walk) toward the learned budget.
@@ -449,9 +521,16 @@ impl Source {
 
     /// The file on disk for a local source; `..` and absolute paths are refused.
     pub fn local_path(&self, path: &str) -> Result<std::path::PathBuf> {
-        let root = self.cfg.root.as_ref().ok_or_else(|| SourceError::BadPath(path.to_string()))?;
+        let root = self
+            .cfg
+            .root
+            .as_ref()
+            .ok_or_else(|| SourceError::BadPath(path.to_string()))?;
         let rel = std::path::Path::new(path.trim_start_matches('/'));
-        if rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        if rel
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
             return Err(SourceError::BadPath(path.to_string()));
         }
         Ok(root.join(rel))
@@ -461,7 +540,12 @@ impl Source {
     pub async fn size(&self, path: &str) -> Result<u64> {
         if self.cfg.kind == SourceKind::Local {
             let file = self.local_path(path)?;
-            let _permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+            let _permit = self
+                .permits
+                .clone()
+                .acquire_owned()
+                .await
+                .expect("semaphore never closes");
             return blocking(path, move || std::fs::metadata(&file).map(|m| m.len())).await;
         }
         let (res, _permit) = self.send(path, "bytes=0-0".into()).await?;
@@ -473,14 +557,23 @@ impl Source {
             .and_then(|v| v.parse::<u64>().ok());
         match (res.status().as_u16(), total) {
             (206, Some(t)) => Ok(t),
-            (200, _) => res.content_length().ok_or_else(|| SourceError::NoSize(path.to_string())),
+            (200, _) => res
+                .content_length()
+                .ok_or_else(|| SourceError::NoSize(path.to_string())),
             _ => Err(SourceError::NoSize(path.to_string())),
         }
     }
 
     /// Reads `len` bytes at `offset`, and the file's total size when the source says.
-    pub async fn read_with_total(&self, path: &str, offset: u64, len: usize) -> Result<(Bytes, Option<u64>)> {
-        let mut stream = self.stream(path, offset, Some(offset + len.max(1) as u64 - 1)).await?;
+    pub async fn read_with_total(
+        &self,
+        path: &str,
+        offset: u64,
+        len: usize,
+    ) -> Result<(Bytes, Option<u64>)> {
+        let mut stream = self
+            .stream(path, offset, Some(offset + len.max(1) as u64 - 1))
+            .await?;
         let total = stream.total_size();
         let mut buf = Vec::with_capacity(len);
         while let Some(chunk) = stream.next().await {
@@ -525,7 +618,11 @@ impl Source {
         };
         let (res, permit) = self.send(path, range).await?;
         // A server that ignores Range sends the whole file from byte 0
-        let skip = if res.status().as_u16() == 200 { offset } else { 0 };
+        let skip = if res.status().as_u16() == 200 {
+            offset
+        } else {
+            0
+        };
         let total = if res.status().as_u16() == 200 {
             res.content_length()
         } else {
@@ -546,7 +643,12 @@ impl Source {
                 r.map_err(|e| SourceError::Request(url.clone(), e.to_string()))
             })
             .boxed();
-        Ok(RangeStream { inner, _permit: permit, skip, total })
+        Ok(RangeStream {
+            inner,
+            _permit: permit,
+            skip,
+            total,
+        })
     }
 }
 
@@ -555,7 +657,12 @@ impl Source {
     /// block over as it arrives. Stops when the reader is dropped.
     async fn stream_local(&self, path: &str, offset: u64, end: Option<u64>) -> Result<RangeStream> {
         let file = self.local_path(path)?;
-        let permit = self.permits.clone().acquire_owned().await.expect("semaphore never closes");
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("semaphore never closes");
         let name = path.to_string();
         let (f, total) = blocking(path, move || {
             let f = std::fs::File::open(&file)?;
@@ -588,12 +695,20 @@ impl Source {
             }
         });
         let inner = tokio_stream_from(rx);
-        Ok(RangeStream { inner, _permit: permit, skip: 0, total: Some(total) })
+        Ok(RangeStream {
+            inner,
+            _permit: permit,
+            skip: 0,
+            total: Some(total),
+        })
     }
 }
 
 /// Runs a filesystem call on a blocking thread, mapping "not found".
-async fn blocking<T: Send + 'static>(path: &str, f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Result<T> {
+async fn blocking<T: Send + 'static>(
+    path: &str,
+    f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T> {
     let name = path.to_string();
     match tokio::task::spawn_blocking(f).await {
         Ok(Ok(v)) => Ok(v),
@@ -603,7 +718,9 @@ async fn blocking<T: Send + 'static>(path: &str, f: impl FnOnce() -> std::io::Re
     }
 }
 
-fn tokio_stream_from(mut rx: tokio::sync::mpsc::Receiver<Result<Bytes>>) -> Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>> {
+fn tokio_stream_from(
+    mut rx: tokio::sync::mpsc::Receiver<Result<Bytes>>,
+) -> Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>> {
     futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed()
 }
 
@@ -647,7 +764,20 @@ mod tests {
     use super::*;
 
     fn source(base: &str) -> Source {
-        Source::new(SourceConfig { name: "t".into(), kind: SourceKind::Http, base_url: base.into(), root: None, user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None }).unwrap()
+        Source::new(SourceConfig {
+            name: "t".into(),
+            kind: SourceKind::Http,
+            base_url: base.into(),
+            root: None,
+            user: None,
+            password: None,
+            max_connections: 2,
+            start_chunk_seconds: None,
+            slow_ms: None,
+            link_cache_secs: None,
+            requests_per_minute: None,
+        })
+        .unwrap()
     }
 
     /// Learning a published limit sets the rate, which locks the learner again: this used to
@@ -664,16 +794,35 @@ mod tests {
             s.learn_from(200, &reqwest::header::HeaderMap::new());
             let _ = tx.send(s.learned_requests_per_minute());
         });
-        let learned = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("learn_from must not deadlock");
+        let learned = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("learn_from must not deadlock");
         assert!(learned.is_some());
     }
 
     fn local(root: &std::path::Path) -> Source {
-        Source::new(SourceConfig { name: "l".into(), kind: SourceKind::Local, base_url: String::new(), root: Some(root.into()), user: None, password: None, max_connections: 2, start_chunk_seconds: None, slow_ms: None, link_cache_secs: None, requests_per_minute: None }).unwrap()
+        Source::new(SourceConfig {
+            name: "l".into(),
+            kind: SourceKind::Local,
+            base_url: String::new(),
+            root: Some(root.into()),
+            user: None,
+            password: None,
+            max_connections: 2,
+            start_chunk_seconds: None,
+            slow_ms: None,
+            link_cache_secs: None,
+            requests_per_minute: None,
+        })
+        .unwrap()
     }
 
     /// A bridge that redirects every file to a CDN path, and the CDN, which can be told to fail.
-    async fn redirecting_server() -> (String, Arc<std::sync::atomic::AtomicUsize>, Arc<std::sync::atomic::AtomicBool>) {
+    async fn redirecting_server() -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
         use axum::http::{header, HeaderMap, StatusCode};
         use axum::response::IntoResponse;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -682,26 +831,49 @@ mod tests {
         let (hits, down) = (bridge_hits.clone(), cdn_down.clone());
         let data: Arc<Vec<u8>> = Arc::new((0..100_000u32).map(|i| (i % 253) as u8).collect());
         let app = axum::Router::new()
-            .route("/dav/*p", axum::routing::get(move |axum::extract::Path(p): axum::extract::Path<String>| {
-                let hits = hits.clone();
-                async move {
-                    hits.fetch_add(1, Ordering::SeqCst);
-                    (StatusCode::FOUND, [(header::LOCATION, format!("/cdn/{p}?sig=abc"))]).into_response()
-                }
-            }))
-            .route("/cdn/*p", axum::routing::get(move |headers: HeaderMap| {
-                let (down, data) = (down.clone(), data.clone());
-                async move {
-                    if down.load(Ordering::SeqCst) {
-                        return StatusCode::FORBIDDEN.into_response();
+            .route(
+                "/dav/*p",
+                axum::routing::get(move |axum::extract::Path(p): axum::extract::Path<String>| {
+                    let hits = hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::FOUND,
+                            [(header::LOCATION, format!("/cdn/{p}?sig=abc"))],
+                        )
+                            .into_response()
                     }
-                    let r = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("bytes=0-").trim_start_matches("bytes=").to_string();
-                    let (a, b) = r.split_once('-').unwrap();
-                    let a: usize = a.parse().unwrap();
-                    let b: usize = b.parse().unwrap_or(data.len() - 1).min(data.len() - 1);
-                    (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, format!("bytes {a}-{b}/{}", data.len()))], data[a..=b].to_vec()).into_response()
-                }
-            }));
+                }),
+            )
+            .route(
+                "/cdn/*p",
+                axum::routing::get(move |headers: HeaderMap| {
+                    let (down, data) = (down.clone(), data.clone());
+                    async move {
+                        if down.load(Ordering::SeqCst) {
+                            return StatusCode::FORBIDDEN.into_response();
+                        }
+                        let r = headers
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("bytes=0-")
+                            .trim_start_matches("bytes=")
+                            .to_string();
+                        let (a, b) = r.split_once('-').unwrap();
+                        let a: usize = a.parse().unwrap();
+                        let b: usize = b.parse().unwrap_or(data.len() - 1).min(data.len() - 1);
+                        (
+                            StatusCode::PARTIAL_CONTENT,
+                            [(
+                                header::CONTENT_RANGE,
+                                format!("bytes {a}-{b}/{}", data.len()),
+                            )],
+                            data[a..=b].to_vec(),
+                        )
+                            .into_response()
+                    }
+                }),
+            );
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/dav", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
@@ -713,10 +885,17 @@ mod tests {
         use std::sync::atomic::Ordering;
         let (base, hits, down) = redirecting_server().await;
         let s = source(&base);
-        assert_eq!(&s.read("shows/a.mkv", 10, 5).await.unwrap()[..], &[10, 11, 12, 13, 14]);
+        assert_eq!(
+            &s.read("shows/a.mkv", 10, 5).await.unwrap()[..],
+            &[10, 11, 12, 13, 14]
+        );
         assert_eq!(s.read("shows/a.mkv", 300, 3).await.unwrap().len(), 3);
         assert_eq!(s.size("shows/a.mkv").await.unwrap(), 100_000);
-        assert_eq!(hits.load(Ordering::SeqCst), 1, "later reads go straight to the CDN link");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "later reads go straight to the CDN link"
+        );
         // the link stops working: the source is asked again, and the new link is used
         down.store(true, Ordering::SeqCst);
         assert!(s.read("shows/a.mkv", 0, 4).await.is_err());
@@ -738,11 +917,17 @@ mod tests {
         std::fs::write(dir.join("shows/ep 1.mkv"), &data).unwrap();
         let s = local(&dir);
         assert_eq!(s.size("shows/ep 1.mkv").await.unwrap(), 3_000_000);
-        let got = s.read("/shows/ep 1.mkv", 1_500_000, 1_200_000).await.unwrap();
+        let got = s
+            .read("/shows/ep 1.mkv", 1_500_000, 1_200_000)
+            .await
+            .unwrap();
         assert_eq!(&got[..], &data[1_500_000..2_700_000]);
         let tail = s.read("shows/ep 1.mkv", 2_999_990, 100).await.unwrap();
         assert_eq!(&tail[..], &data[2_999_990..]);
-        assert!(matches!(s.size("shows/missing.mkv").await, Err(SourceError::NotFound(_))));
+        assert!(matches!(
+            s.size("shows/missing.mkv").await,
+            Err(SourceError::NotFound(_))
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -751,7 +936,17 @@ mod tests {
         assert!(safe_remote_path("tvs/Show/S01E01.mkv"));
         assert!(safe_remote_path("/movies/A (2020)/a.mkv"));
         assert!(safe_remote_path("movies/Mr. Robot/x..y.mkv"));
-        for bad in ["../etc/passwd", "tvs/../../admin", "a/./b", "%2e%2e/x", "a/%2E%2E/b", "a%2Fb", "x\u{0}y", "a\r\nb", "a/..%2f..%2fb"] {
+        for bad in [
+            "../etc/passwd",
+            "tvs/../../admin",
+            "a/./b",
+            "%2e%2e/x",
+            "a/%2E%2E/b",
+            "a%2Fb",
+            "x\u{0}y",
+            "a\r\nb",
+            "a/..%2f..%2fb",
+        ] {
             assert!(!safe_remote_path(bad), "{bad}");
         }
     }
@@ -761,7 +956,10 @@ mod tests {
         let s = local(std::path::Path::new("/media"));
         assert!(s.local_path("../etc/passwd").is_err());
         assert!(s.local_path("shows/../../etc").is_err());
-        assert_eq!(s.local_path("/shows/a.mkv").unwrap(), std::path::PathBuf::from("/media/shows/a.mkv"));
+        assert_eq!(
+            s.local_path("/shows/a.mkv").unwrap(),
+            std::path::PathBuf::from("/media/shows/a.mkv")
+        );
     }
 
     #[test]

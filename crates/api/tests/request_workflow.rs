@@ -31,7 +31,6 @@ impl MediaHooks for Hooks {
     }
 }
 
-
 async fn mock_movie(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> Response {
     if q.get("api_key").map(String::as_str) != Some("key") {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -123,48 +122,115 @@ impl T {
             }
         };
         let opts = PgConnectOptions::from_str(&url).unwrap();
-        let admin = match PgPoolOptions::new().max_connections(2).connect_with(opts.clone()).await {
+        let admin = match PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+        {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: {e}");
                 return None;
             }
         };
-        let name = format!("tachyon_reqflow_{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
-        sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
-        let pool = PgPoolOptions::new().max_connections(8).connect_with(opts.database(&name)).await.unwrap();
+        let name = format!(
+            "tachyon_reqflow_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
         let art_dir = tempfile::tempdir().unwrap();
         let art = ArtStore::new(art_dir.path()).unwrap();
-        let base = serve(Router::new().route("/3/movie/:id", get(mock_movie)).route("/3/tv/:id", get(mock_tv))).await;
-        let tmdb = TmdbClient::new("key", Some(&format!("{base}/3")), Some(&format!("{base}/t/p"))).unwrap();
+        let base = serve(
+            Router::new()
+                .route("/3/movie/:id", get(mock_movie))
+                .route("/3/tv/:id", get(mock_tv)),
+        )
+        .await;
+        let tmdb = TmdbClient::new(
+            "key",
+            Some(&format!("{base}/3")),
+            Some(&format!("{base}/t/p")),
+        )
+        .unwrap();
         let e = Enricher::new(cat.pool().clone(), tmdb, art.clone());
-        let state = ApiState::new(cat.clone(), Tokens::new(b"test-key".to_vec(), 3600), Arc::new(Hooks)).with_art(art).with_enricher(e);
-        let mut t = Self { app: Router::new().nest("/api/v1", router(state)), cat, admin, name, token: String::new(), _art_dir: art_dir };
-        let (_, v) = t.call("POST", "/auth/setup", Some(json!({"username": "joe", "password": "correct horse"}))).await;
+        let state = ApiState::new(
+            cat.clone(),
+            Tokens::new(b"test-key".to_vec(), 3600),
+            Arc::new(Hooks),
+        )
+        .with_art(art)
+        .with_enricher(e);
+        let mut t = Self {
+            app: Router::new().nest("/api/v1", router(state)),
+            cat,
+            admin,
+            name,
+            token: String::new(),
+            _art_dir: art_dir,
+        };
+        let (_, v) = t
+            .call(
+                "POST",
+                "/auth/setup",
+                Some(json!({"username": "joe", "password": "correct horse"})),
+            )
+            .await;
         t.token = v["token"].as_str().unwrap().to_owned();
         Some(t)
     }
 
     async fn finish(self) {
         self.cat.pool().close().await;
-        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name)).execute(&self.admin).await;
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&self.admin)
+        .await;
     }
 
-    async fn call_as(&self, token: &str, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-        let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
+    async fn call_as(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"));
         if !token.is_empty() {
             req = req.header("authorization", format!("Bearer {token}"));
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (status, if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) })
+        (
+            status,
+            if bytes.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+            },
+        )
     }
 
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -179,9 +245,23 @@ impl T {
 
     /// A signed-in ordinary user: (id, token).
     async fn user(&self, name: &str) -> (String, String) {
-        let v = self.ok_as(&self.token, "POST", "/admin/users", Some(json!({"name": name, "password": "pw resu 2026"}))).await;
+        let v = self
+            .ok_as(
+                &self.token,
+                "POST",
+                "/admin/users",
+                Some(json!({"name": name, "password": "pw resu 2026"})),
+            )
+            .await;
         let id = v["id"].as_str().unwrap().to_owned();
-        let l = self.ok_as("", "POST", "/auth/login", Some(json!({"username": name, "password": "pw resu 2026"}))).await;
+        let l = self
+            .ok_as(
+                "",
+                "POST",
+                "/auth/login",
+                Some(json!({"username": name, "password": "pw resu 2026"})),
+            )
+            .await;
         (id, l["token"].as_str().unwrap().to_owned())
     }
 
@@ -195,11 +275,20 @@ impl T {
     }
 
     async fn set_perms(&self, user: &str, requests: Value) {
-        self.ok_as(&self.token, "PATCH", &format!("/admin/users/{user}"), Some(json!({"requests": requests}))).await;
+        self.ok_as(
+            &self.token,
+            "PATCH",
+            &format!("/admin/users/{user}"),
+            Some(json!({"requests": requests})),
+        )
+        .await;
     }
 
     async fn notifications(&self, token: &str) -> Vec<Value> {
-        self.ok_as(token, "GET", "/notifications", None).await["items"].as_array().unwrap().clone()
+        self.ok_as(token, "GET", "/notifications", None).await["items"]
+            .as_array()
+            .unwrap()
+            .clone()
     }
 }
 
@@ -213,7 +302,13 @@ macro_rules! t {
 }
 
 fn status_of(v: &Value, id: &str) -> String {
-    v["items"].as_array().unwrap().iter().find(|r| r["id"] == id).map(|r| r["status"].as_str().unwrap().to_owned()).unwrap_or_default()
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .map(|r| r["status"].as_str().unwrap().to_owned())
+        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -223,73 +318,266 @@ async fn permissions_approval_decline_and_retry() {
     let (ann, tok) = t.user("ann").await;
 
     // Everyone may request by default, but nothing is approved for them.
-    let r = t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 603}))).await;
-    assert_eq!((r["status"].as_str(), r["lifecycle"].as_str()), (Some("pending"), Some("pending")));
+    let r = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 603})),
+        )
+        .await;
+    assert_eq!(
+        (r["status"].as_str(), r["lifecycle"].as_str()),
+        (Some("pending"), Some("pending"))
+    );
     let id = r["id"].as_str().unwrap().to_owned();
     let me = t.ok_as(&tok, "GET", "/requests/me", None).await;
-    assert_eq!((me["canManage"].clone(), me["canRequestMovies"].clone()), (json!(false), json!(true)));
+    assert_eq!(
+        (me["canManage"].clone(), me["canRequestMovies"].clone()),
+        (json!(false), json!(true))
+    );
 
     // Only managers see the queue and decide.
-    assert_eq!(t.call_as(&tok, "GET", "/requests?scope=all", None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(t.call_as(&tok, "POST", &format!("/requests/{id}/approve"), Some(json!({}))).await.0, StatusCode::FORBIDDEN);
-    let queue = t.ok_as(&t.token, "GET", "/requests?scope=all&status=pending", None).await;
+    assert_eq!(
+        t.call_as(&tok, "GET", "/requests?scope=all", None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "POST",
+            &format!("/requests/{id}/approve"),
+            Some(json!({}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let queue = t
+        .ok_as(&t.token, "GET", "/requests?scope=all&status=pending", None)
+        .await;
     assert_eq!(queue["items"].as_array().unwrap().len(), 1);
     assert_eq!(queue["items"][0]["user"], "ann");
-    assert_eq!(t.ok_as(&t.token, "GET", "/requests/me", None).await["pending"], 1);
+    assert_eq!(
+        t.ok_as(&t.token, "GET", "/requests/me", None).await["pending"],
+        1
+    );
     // The admin was told about it.
     let n = t.notifications(&t.token).await;
     assert_eq!(n[0]["kind"], "request_pending");
 
     // Approve: the requester is told, and the lifecycle moves on.
-    let a = t.ok_as(&t.token, "POST", &format!("/requests/{id}/approve"), Some(json!({}))).await;
-    assert_eq!((a["status"].as_str(), a["lifecycle"].as_str()), (Some("approved"), Some("approved")));
-    assert_eq!(t.call("POST", &format!("/requests/{id}/approve"), Some(json!({}))).await.0, StatusCode::CONFLICT);
+    let a = t
+        .ok_as(
+            &t.token,
+            "POST",
+            &format!("/requests/{id}/approve"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        (a["status"].as_str(), a["lifecycle"].as_str()),
+        (Some("approved"), Some("approved"))
+    );
+    assert_eq!(
+        t.call("POST", &format!("/requests/{id}/approve"), Some(json!({})))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
     let n = t.notifications(&tok).await;
     assert_eq!(n[0]["kind"], "request_approved");
-    assert_eq!(t.ok_as(&tok, "GET", "/notifications/count", None).await["unread"], 1);
-    t.ok_as(&tok, "POST", &format!("/notifications/{}/read", n[0]["id"].as_str().unwrap()), None).await;
-    assert_eq!(t.ok_as(&tok, "GET", "/notifications/count", None).await["unread"], 0);
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/notifications/count", None).await["unread"],
+        1
+    );
+    t.ok_as(
+        &tok,
+        "POST",
+        &format!("/notifications/{}/read", n[0]["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/notifications/count", None).await["unread"],
+        0
+    );
 
     // Decline with a reason; the requester sees it, and an admin can approve it later.
-    let r2 = t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 604}))).await;
+    let r2 = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 604})),
+        )
+        .await;
     let id2 = r2["id"].as_str().unwrap().to_owned();
-    t.ok_as(&t.token, "POST", &format!("/requests/{id2}/decline"), Some(json!({"reason": "Too many already"}))).await;
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/requests/{id2}/decline"),
+        Some(json!({"reason": "Too many already"})),
+    )
+    .await;
     let mine = t.ok_as(&tok, "GET", "/requests", None).await;
-    let item = mine["items"].as_array().unwrap().iter().find(|r| r["id"] == id2.as_str()).unwrap().clone();
-    assert_eq!((item["status"].clone(), item["declineReason"].clone()), (json!("declined"), json!("Too many already")));
+    let item = mine["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id2.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (item["status"].clone(), item["declineReason"].clone()),
+        (json!("declined"), json!("Too many already"))
+    );
     let n = t.notifications(&tok).await;
     assert_eq!(n[0]["kind"], "request_declined");
     assert!(n[0]["body"].as_str().unwrap().contains("Too many already"));
-    assert_eq!(t.call("POST", &format!("/requests/{id2}/decline"), Some(json!({}))).await.0, StatusCode::CONFLICT);
-    t.ok_as(&t.token, "POST", &format!("/requests/{id2}/approve"), Some(json!({}))).await;
+    assert_eq!(
+        t.call("POST", &format!("/requests/{id2}/decline"), Some(json!({})))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/requests/{id2}/approve"),
+        Some(json!({})),
+    )
+    .await;
 
     // Failed requests are retried; stuck ones too; pending ones are not.
-    sqlx::query("UPDATE media_requests SET status = 'failed', detail = 'no release' WHERE id = $1").bind(id2.parse::<i64>().unwrap()).execute(t.cat.pool()).await.unwrap();
+    sqlx::query("UPDATE media_requests SET status = 'failed', detail = 'no release' WHERE id = $1")
+        .bind(id2.parse::<i64>().unwrap())
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
     let l = t.ok_as(&t.token, "GET", "/requests?scope=all", None).await;
-    assert_eq!(l["items"].as_array().unwrap().iter().find(|r| r["id"] == id2.as_str()).unwrap()["canRetry"], true);
-    assert_eq!(t.ok_as(&t.token, "POST", &format!("/requests/{id2}/retry"), Some(json!({}))).await["status"], "approved");
-    assert_eq!(t.call("POST", &format!("/requests/{id2}/retry"), Some(json!({}))).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id2.as_str())
+            .unwrap()["canRetry"],
+        true
+    );
+    assert_eq!(
+        t.ok_as(
+            &t.token,
+            "POST",
+            &format!("/requests/{id2}/retry"),
+            Some(json!({}))
+        )
+        .await["status"],
+        "approved"
+    );
+    assert_eq!(
+        t.call("POST", &format!("/requests/{id2}/retry"), Some(json!({})))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
 
     // Per-type permissions and auto-approval.
-    t.set_perms(&ann, json!({"requestSeries": false, "autoApproveMovies": true})).await;
-    assert_eq!(t.call_as(&tok, "POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 900}))).await.0, StatusCode::FORBIDDEN);
-    let r3 = t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 605}))).await;
+    t.set_perms(
+        &ann,
+        json!({"requestSeries": false, "autoApproveMovies": true}),
+    )
+    .await;
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "tv", "tmdbId": 900}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let r3 = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 605})),
+        )
+        .await;
     assert_eq!(r3["status"], "approved", "auto-approve movies");
     let users = t.ok_as(&t.token, "GET", "/admin/users", None).await;
-    let u = users["users"].as_array().unwrap().iter().find(|u| u["name"] == "ann").unwrap().clone();
-    assert_eq!((u["requests"]["requestSeries"].clone(), u["requests"]["autoApproveMovies"].clone()), (json!(false), json!(true)));
+    let u = users["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["name"] == "ann")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (
+            u["requests"]["requestSeries"].clone(),
+            u["requests"]["autoApproveMovies"].clone()
+        ),
+        (json!(false), json!(true))
+    );
     // Changing something else on the user keeps the permissions.
-    t.ok_as(&t.token, "PATCH", &format!("/admin/users/{ann}"), Some(json!({"maxRating": null}))).await;
-    assert_eq!(t.ok_as(&tok, "GET", "/requests/me", None).await["canRequestSeries"], false);
+    t.ok_as(
+        &t.token,
+        "PATCH",
+        &format!("/admin/users/{ann}"),
+        Some(json!({"maxRating": null})),
+    )
+    .await;
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/requests/me", None).await["canRequestSeries"],
+        false
+    );
     // Managing requests implies auto-approval for everything.
-    t.set_perms(&ann, json!({"requestSeries": true, "manageRequests": true})).await;
-    assert_eq!(t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 900}))).await["status"], "approved");
-    assert_eq!(t.ok_as(&tok, "GET", "/requests?scope=all", None).await["items"].as_array().unwrap().len(), 4);
+    t.set_perms(&ann, json!({"requestSeries": true, "manageRequests": true}))
+        .await;
+    assert_eq!(
+        t.ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "tv", "tmdbId": 900}))
+        )
+        .await["status"],
+        "approved"
+    );
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/requests?scope=all", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
 
     // Admin requests follow the global switch.
-    assert_eq!(t.ok_as(&t.token, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 606}))).await["status"], "approved");
+    assert_eq!(
+        t.ok_as(
+            &t.token,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 606}))
+        )
+        .await["status"],
+        "approved"
+    );
     t.native(json!({"autoApproveAdmins": false})).await;
-    assert_eq!(t.ok_as(&t.token, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 607}))).await["status"], "pending");
+    assert_eq!(
+        t.ok_as(
+            &t.token,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 607}))
+        )
+        .await["status"],
+        "pending"
+    );
     t.finish().await;
 }
 
@@ -300,61 +588,258 @@ async fn bulk_actions_and_editing_seasons() {
     let (_, tok) = t.user("ann").await;
     let mut ids = Vec::new();
     for m in [603, 604, 605] {
-        ids.push(t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": m}))).await["id"].as_str().unwrap().to_owned());
+        ids.push(
+            t.ok_as(
+                &tok,
+                "POST",
+                "/requests",
+                Some(json!({"mediaType": "movie", "tmdbId": m})),
+            )
+            .await["id"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
     }
-    let tv = t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1]}))).await["id"].as_str().unwrap().to_owned();
-    assert_eq!(t.call_as(&tok, "POST", "/requests/bulk", Some(json!({"ids": ids, "action": "approve"}))).await.0, StatusCode::FORBIDDEN);
-    let v = t.ok_as(&t.token, "POST", "/requests/bulk", Some(json!({"ids": [ids[0], ids[1], "999999"], "action": "approve"}))).await;
-    assert_eq!((v["done"].as_array().unwrap().len(), v["failed"].as_array().unwrap().len()), (2, 1));
-    let v = t.ok_as(&t.token, "POST", "/requests/bulk", Some(json!({"ids": [ids[2], ids[0]], "action": "decline", "reason": "no"}))).await;
+    let tv = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1]})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "POST",
+            "/requests/bulk",
+            Some(json!({"ids": ids, "action": "approve"}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let v = t
+        .ok_as(
+            &t.token,
+            "POST",
+            "/requests/bulk",
+            Some(json!({"ids": [ids[0], ids[1], "999999"], "action": "approve"})),
+        )
+        .await;
+    assert_eq!(
+        (
+            v["done"].as_array().unwrap().len(),
+            v["failed"].as_array().unwrap().len()
+        ),
+        (2, 1)
+    );
+    let v = t
+        .ok_as(
+            &t.token,
+            "POST",
+            "/requests/bulk",
+            Some(json!({"ids": [ids[2], ids[0]], "action": "decline", "reason": "no"})),
+        )
+        .await;
     assert_eq!(v["done"].as_array().unwrap().len(), 2);
     let all = t.ok_as(&t.token, "GET", "/requests?scope=all", None).await;
-    assert_eq!((status_of(&all, &ids[0]), status_of(&all, &ids[1]), status_of(&all, &ids[2])), ("declined".into(), "approved".into(), "declined".into()));
+    assert_eq!(
+        (
+            status_of(&all, &ids[0]),
+            status_of(&all, &ids[1]),
+            status_of(&all, &ids[2])
+        ),
+        ("declined".into(), "approved".into(), "declined".into())
+    );
 
     // The requester can edit their pending show request; a manager can too, after approval.
-    let e = t.ok_as(&tok, "PUT", &format!("/requests/{tv}"), Some(json!({"seasons": [1, 2]}))).await;
+    let e = t
+        .ok_as(
+            &tok,
+            "PUT",
+            &format!("/requests/{tv}"),
+            Some(json!({"seasons": [1, 2]})),
+        )
+        .await;
     assert_eq!(e["seasons"], json!([1, 2]));
-    t.ok_as(&t.token, "POST", &format!("/requests/{tv}/approve"), Some(json!({}))).await;
-    assert_eq!(t.call_as(&tok, "PUT", &format!("/requests/{tv}"), Some(json!({"seasons": [3]}))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(t.ok_as(&t.token, "PUT", &format!("/requests/{tv}"), Some(json!({"seasons": [3]}))).await["seasons"], json!([3]));
-    assert_eq!(t.call("PUT", &format!("/requests/{}", ids[1]), Some(json!({"seasons": [1]}))).await.0, StatusCode::BAD_REQUEST);
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/requests/{tv}/approve"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "PUT",
+            &format!("/requests/{tv}"),
+            Some(json!({"seasons": [3]}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        t.ok_as(
+            &t.token,
+            "PUT",
+            &format!("/requests/{tv}"),
+            Some(json!({"seasons": [3]}))
+        )
+        .await["seasons"],
+        json!([3])
+    );
+    assert_eq!(
+        t.call(
+            "PUT",
+            &format!("/requests/{}", ids[1]),
+            Some(json!({"seasons": [1]}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
 
     // Title lookups for the state chips: managers see who asked, others only their own.
     let f = t.ok_as(&t.token, "GET", "/requests/for/tv/900", None).await;
-    assert_eq!((f["items"][0]["requestedBy"].clone(), f["canManage"].clone()), (json!("ann"), json!(true)));
+    assert_eq!(
+        (f["items"][0]["requestedBy"].clone(), f["canManage"].clone()),
+        (json!("ann"), json!(true))
+    );
     let (_, tok2) = t.user("bob").await;
     let f = t.ok_as(&tok2, "GET", "/requests/for/tv/900", None).await;
-    assert_eq!((f["items"][0]["requestedBy"].clone(), f["items"][0]["mine"].clone()), (Value::Null, json!(false)));
+    assert_eq!(
+        (
+            f["items"][0]["requestedBy"].clone(),
+            f["items"][0]["mine"].clone()
+        ),
+        (Value::Null, json!(false))
+    );
     t.finish().await;
 }
 
 #[tokio::test]
 async fn quotas_count_requests_and_seasons_and_are_shown() {
     let t = t!();
-    t.native(json!({"movieQuota": {"limit": 2, "days": 7}})).await;
-    assert_eq!(t.call("PUT", "/admin/requests/config", Some(json!({"movieQuota": {"limit": 2, "days": 0}}))).await.0, StatusCode::BAD_REQUEST);
+    t.native(json!({"movieQuota": {"limit": 2, "days": 7}}))
+        .await;
+    assert_eq!(
+        t.call(
+            "PUT",
+            "/admin/requests/config",
+            Some(json!({"movieQuota": {"limit": 2, "days": 0}}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
     let (ann, tok) = t.user("ann").await;
     let me = t.ok_as(&tok, "GET", "/requests/me", None).await;
-    assert_eq!(me["quotaText"]["movie"], "2 of 2 movie requests left this week");
+    assert_eq!(
+        me["quotaText"]["movie"],
+        "2 of 2 movie requests left this week"
+    );
     assert_eq!(me["quota"]["tv"], Value::Null);
-    t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 603}))).await;
-    let second = t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 604}))).await["id"].as_str().unwrap().to_owned();
-    assert_eq!(t.ok_as(&tok, "GET", "/requests/me", None).await["quotaText"]["movie"], "0 of 2 movie requests left this week");
-    let (s, v) = t.call_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 605}))).await;
+    t.ok_as(
+        &tok,
+        "POST",
+        "/requests",
+        Some(json!({"mediaType": "movie", "tmdbId": 603})),
+    )
+    .await;
+    let second = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 604})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/requests/me", None).await["quotaText"]["movie"],
+        "0 of 2 movie requests left this week"
+    );
+    let (s, v) = t
+        .call_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 605})),
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
-    assert!(v["error"].to_string().contains("request limit") || v.to_string().contains("request limit"), "{v}");
+    assert!(
+        v["error"].to_string().contains("request limit") || v.to_string().contains("request limit"),
+        "{v}"
+    );
     // A declined request gives its place back; admins are never limited.
-    t.ok_as(&t.token, "POST", &format!("/requests/{second}/decline"), Some(json!({}))).await;
-    t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 605}))).await;
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/requests/{second}/decline"),
+        Some(json!({})),
+    )
+    .await;
+    t.ok_as(
+        &tok,
+        "POST",
+        "/requests",
+        Some(json!({"mediaType": "movie", "tmdbId": 605})),
+    )
+    .await;
     for m in [610, 611, 612] {
-        t.ok_as(&t.token, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": m}))).await;
+        t.ok_as(
+            &t.token,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": m})),
+        )
+        .await;
     }
     // A user's own limit overrides the default, and series count seasons.
-    t.set_perms(&ann, json!({"movieQuota": {"limit": 0, "days": 0}, "seriesQuota": {"limit": 1, "days": 30}})).await;
-    t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 620}))).await;
-    assert_eq!(t.call_as(&tok, "POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1, 2]}))).await.0, StatusCode::FORBIDDEN);
-    t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1]}))).await;
-    assert_eq!(t.ok_as(&tok, "GET", "/requests/me", None).await["quotaText"]["tv"], "0 of 1 season requests left this month");
+    t.set_perms(
+        &ann,
+        json!({"movieQuota": {"limit": 0, "days": 0}, "seriesQuota": {"limit": 1, "days": 30}}),
+    )
+    .await;
+    t.ok_as(
+        &tok,
+        "POST",
+        "/requests",
+        Some(json!({"mediaType": "movie", "tmdbId": 620})),
+    )
+    .await;
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1, 2]}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    t.ok_as(
+        &tok,
+        "POST",
+        "/requests",
+        Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1]})),
+    )
+    .await;
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/requests/me", None).await["quotaText"]["tv"],
+        "0 of 1 season requests left this month"
+    );
     t.finish().await;
 }
 
@@ -366,13 +851,23 @@ struct Hooked(Arc<Mutex<Vec<(String, String, String)>>>);
 #[axum::async_trait]
 impl tachyon_api::notify::Mailer for Hooked {
     async fn send(&self, to: &str, subject: &str, body: &str) -> std::result::Result<(), String> {
-        self.0.lock().unwrap().push((to.into(), subject.into(), body.into()));
+        self.0
+            .lock()
+            .unwrap()
+            .push((to.into(), subject.into(), body.into()));
         Ok(())
     }
 }
 
 fn event(kind: &str, to: Vec<i64>) -> tachyon_api::notify::Event {
-    let mut e = tachyon_api::notify::Event { kind: kind.into(), subject: "Approved: Dune \"2021\"".into(), message: "Your request was approved.".into(), link: Some("/requests".into()), recipients: to, ..Default::default() };
+    let mut e = tachyon_api::notify::Event {
+        kind: kind.into(),
+        subject: "Approved: Dune \"2021\"".into(),
+        message: "Your request was approved.".into(),
+        link: Some("/requests".into()),
+        recipients: to,
+        ..Default::default()
+    };
     e.vars.insert("media_tmdbid".into(), "438631".into());
     e
 }
@@ -385,71 +880,194 @@ async fn notifications_reach_email_webhook_and_discord_and_respect_preferences()
 
     // Mock webhook receivers.
     let hooks: Hooks3 = Arc::default();
-    async fn hook(State(h): State<Hooks3>, uri: axum::http::Uri, headers: axum::http::HeaderMap, Json(b): Json<Value>) -> StatusCode {
-        h.lock().unwrap().push((uri.path().to_string(), headers.get("authorization").map(|v| v.to_str().unwrap().to_string()), b));
+    async fn hook(
+        State(h): State<Hooks3>,
+        uri: axum::http::Uri,
+        headers: axum::http::HeaderMap,
+        Json(b): Json<Value>,
+    ) -> StatusCode {
+        h.lock().unwrap().push((
+            uri.path().to_string(),
+            headers
+                .get("authorization")
+                .map(|v| v.to_str().unwrap().to_string()),
+            b,
+        ));
         StatusCode::NO_CONTENT
     }
-    let base = serve(Router::new().route("/wh", axum::routing::post(hook)).route("/discord", axum::routing::post(hook)).with_state(hooks.clone())).await;
+    let base = serve(
+        Router::new()
+            .route("/wh", axum::routing::post(hook))
+            .route("/discord", axum::routing::post(hook))
+            .with_state(hooks.clone()),
+    )
+    .await;
     let (port, mails) = smtp_sink().await;
 
     // Settings: secrets don't come back; bad templates are refused.
     let cfg = json!({"appUrl": "https://tachyon.example", "smtp": {"enabled": true, "host": "127.0.0.1", "port": port, "from": "tachyon@example.com", "security": "none", "password": "hunter2"},
                      "discord": {"enabled": true, "url": format!("{base}/discord"), "types": ["request_approved"]},
                      "webhook": {"enabled": true, "url": format!("{base}/wh"), "authHeader": "Bearer s3", "template": r#"{"type": "{{notification_type}}", "subject": "{{subject}}", "tmdb": "{{media_tmdbid}}", "link": "{{link}}"}"#}});
-    let v = t.ok_as(&t.token, "PUT", "/admin/notifications/config", Some(cfg)).await;
-    assert_eq!((v["smtp"]["hasPassword"].clone(), v["discord"]["hasUrl"].clone()), (json!(true), json!(true)));
+    let v = t
+        .ok_as(&t.token, "PUT", "/admin/notifications/config", Some(cfg))
+        .await;
+    assert_eq!(
+        (
+            v["smtp"]["hasPassword"].clone(),
+            v["discord"]["hasUrl"].clone()
+        ),
+        (json!(true), json!(true))
+    );
     assert!(!v.to_string().contains("hunter2") && !v["discord"].to_string().contains("http"));
-    assert_eq!(t.call("PUT", "/admin/notifications/config", Some(json!({"webhook": {"template": "{ not json {{subject}}"}}))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(t.call_as(&tok, "GET", "/admin/notifications/config", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        t.call(
+            "PUT",
+            "/admin/notifications/config",
+            Some(json!({"webhook": {"template": "{ not json {{subject}}"}}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        t.call_as(&tok, "GET", "/admin/notifications/config", None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
 
     // Ann's preferences: an address, and no "declined" messages.
-    t.ok_as(&tok, "PUT", "/notifications/prefs", Some(json!({"email": "ann@example.com", "types": {"request_declined": false}}))).await;
-    assert_eq!(t.call_as(&tok, "PUT", "/notifications/prefs", Some(json!({"email": "nope"}))).await.0, StatusCode::BAD_REQUEST);
+    t.ok_as(
+        &tok,
+        "PUT",
+        "/notifications/prefs",
+        Some(json!({"email": "ann@example.com", "types": {"request_declined": false}})),
+    )
+    .await;
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "PUT",
+            "/notifications/prefs",
+            Some(json!({"email": "nope"}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
 
     let pool = t.cat.pool();
     let ev = event("request_approved", vec![ann_id]);
-    assert_eq!(tachyon_api::notify::deliver_in_app(pool, &ev).await.unwrap(), vec![ann_id]);
-    tachyon_api::notify::deliver_external(pool, &ev, None).await.unwrap();
+    assert_eq!(
+        tachyon_api::notify::deliver_in_app(pool, &ev)
+            .await
+            .unwrap(),
+        vec![ann_id]
+    );
+    tachyon_api::notify::deliver_external(pool, &ev, None)
+        .await
+        .unwrap();
     // The real SMTP client talked to the sink.
     let m = mails.lock().unwrap().clone();
     assert_eq!(m.len(), 1, "{m:?}");
-    assert!(m[0].contains("RCPT TO:<ann@example.com>") && m[0].contains("MAIL FROM:<tachyon@example.com>"), "{}", m[0]);
-    assert!(m[0].contains("Subject: Approved: Dune") && m[0].contains("https://tachyon.example/requests"), "{}", m[0]);
+    assert!(
+        m[0].contains("RCPT TO:<ann@example.com>")
+            && m[0].contains("MAIL FROM:<tachyon@example.com>"),
+        "{}",
+        m[0]
+    );
+    assert!(
+        m[0].contains("Subject: Approved: Dune")
+            && m[0].contains("https://tachyon.example/requests"),
+        "{}",
+        m[0]
+    );
     // Webhook: templated, JSON-escaped, with the header; Discord: an embed.
     let h = hooks.lock().unwrap().clone();
     let wh = h.iter().find(|x| x.0 == "/wh").unwrap();
     assert_eq!(wh.1.as_deref(), Some("Bearer s3"));
-    assert_eq!(wh.2, json!({"type": "REQUEST_APPROVED", "subject": "Approved: Dune \"2021\"", "tmdb": "438631", "link": "https://tachyon.example/requests"}));
+    assert_eq!(
+        wh.2,
+        json!({"type": "REQUEST_APPROVED", "subject": "Approved: Dune \"2021\"", "tmdb": "438631", "link": "https://tachyon.example/requests"})
+    );
     let d = h.iter().find(|x| x.0 == "/discord").unwrap();
     assert_eq!(d.2["embeds"][0]["title"], "Approved: Dune \"2021\"");
     assert_eq!(t.notifications(&tok).await.len(), 1);
 
     // A type ann switched off is skipped in-app and by email; Discord only takes its chosen types.
     let ev = event("request_declined", vec![ann_id]);
-    assert!(tachyon_api::notify::deliver_in_app(pool, &ev).await.unwrap().is_empty());
-    tachyon_api::notify::deliver_external(pool, &ev, None).await.unwrap();
+    assert!(tachyon_api::notify::deliver_in_app(pool, &ev)
+        .await
+        .unwrap()
+        .is_empty());
+    tachyon_api::notify::deliver_external(pool, &ev, None)
+        .await
+        .unwrap();
     assert_eq!(mails.lock().unwrap().len(), 1);
     let h = hooks.lock().unwrap().clone();
-    assert_eq!((h.iter().filter(|x| x.0 == "/wh").count(), h.iter().filter(|x| x.0 == "/discord").count()), (2, 1));
+    assert_eq!(
+        (
+            h.iter().filter(|x| x.0 == "/wh").count(),
+            h.iter().filter(|x| x.0 == "/discord").count()
+        ),
+        (2, 1)
+    );
     // The actor isn't told about their own action.
     let mut ev = event("request_approved", vec![ann_id]);
     ev.actor = Some(ann_id);
-    assert!(tachyon_api::notify::deliver_in_app(pool, &ev).await.unwrap().is_empty());
+    assert!(tachyon_api::notify::deliver_in_app(pool, &ev)
+        .await
+        .unwrap()
+        .is_empty());
 
     // Channel switches, and a recording mailer instead of SMTP.
-    t.ok_as(&tok, "PUT", "/notifications/prefs", Some(json!({"channels": {"inApp": false}, "types": {"request_declined": true}}))).await;
+    t.ok_as(
+        &tok,
+        "PUT",
+        "/notifications/prefs",
+        Some(json!({"channels": {"inApp": false}, "types": {"request_declined": true}})),
+    )
+    .await;
     let rec = Hooked::default();
     let ev = event("request_declined", vec![ann_id]);
-    assert!(tachyon_api::notify::deliver_in_app(pool, &ev).await.unwrap().is_empty());
-    tachyon_api::notify::deliver_external(pool, &ev, Some(&rec)).await.unwrap();
+    assert!(tachyon_api::notify::deliver_in_app(pool, &ev)
+        .await
+        .unwrap()
+        .is_empty());
+    tachyon_api::notify::deliver_external(pool, &ev, Some(&rec))
+        .await
+        .unwrap();
     assert_eq!(rec.0.lock().unwrap()[0].0, "ann@example.com");
 
     // The admin test buttons.
-    let r = t.ok_as(&t.token, "POST", "/admin/notifications/test", Some(json!({"channel": "email", "to": "me@example.com"}))).await;
+    let r = t
+        .ok_as(
+            &t.token,
+            "POST",
+            "/admin/notifications/test",
+            Some(json!({"channel": "email", "to": "me@example.com"})),
+        )
+        .await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(mails.lock().unwrap().len(), 2);
-    assert_eq!(t.ok_as(&t.token, "POST", "/admin/notifications/test", Some(json!({"channel": "webhook"}))).await["ok"], true);
-    let bad = t.ok_as(&t.token, "POST", "/admin/notifications/test", Some(json!({"channel": "email", "to": "x@y.z", "smtp": {"port": 9}}))).await;
+    assert_eq!(
+        t.ok_as(
+            &t.token,
+            "POST",
+            "/admin/notifications/test",
+            Some(json!({"channel": "webhook"}))
+        )
+        .await["ok"],
+        true
+    );
+    let bad = t
+        .ok_as(
+            &t.token,
+            "POST",
+            "/admin/notifications/test",
+            Some(json!({"channel": "email", "to": "x@y.z", "smtp": {"port": 9}})),
+        )
+        .await;
     assert_eq!(bad["ok"], false);
     t.finish().await;
 }
@@ -459,23 +1077,73 @@ async fn api_flow_creates_in_app_notifications_for_available_and_failed() {
     let t = t!();
     t.native(json!({})).await;
     let (_, tok) = t.user("ann").await;
-    let id = t.ok_as(&tok, "POST", "/requests", Some(json!({"mediaType": "movie", "tmdbId": 603}))).await["id"].as_str().unwrap().to_owned();
-    t.ok_as(&t.token, "POST", &format!("/requests/{id}/approve"), Some(json!({}))).await;
+    let id = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 603})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/requests/{id}/approve"),
+        Some(json!({})),
+    )
+    .await;
     // The movie turns up in the library: the next worker pass finishes the request and tells ann.
-    let movie = t.cat.upsert_movie(&NewTitle { year: Some(2010), tmdb_id: Some(603), ..NewTitle::new("Movie 603") }).await.unwrap();
-    let src = t.cat.upsert_source("near", SourceKind::Local, &json!({})).await.unwrap();
-    let f = t.cat.upsert_file(src, "/x/m.mkv", 1_000_000, None, None, &json!({})).await.unwrap();
+    let movie = t
+        .cat
+        .upsert_movie(&NewTitle {
+            year: Some(2010),
+            tmdb_id: Some(603),
+            ..NewTitle::new("Movie 603")
+        })
+        .await
+        .unwrap();
+    let src = t
+        .cat
+        .upsert_source("near", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src, "/x/m.mkv", 1_000_000, None, None, &json!({}))
+        .await
+        .unwrap();
     t.cat.attach_file_to_title(f, movie).await.unwrap();
-    tachyon_api::requests::tick(t.cat.pool(), None).await.unwrap();
-    tachyon_api::requests::tick(t.cat.pool(), None).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
     let list = t.ok_as(&tok, "GET", "/requests", None).await;
     assert_eq!(status_of(&list, &id), "available");
     let n = t.notifications(&tok).await;
-    assert_eq!(n.iter().filter(|x| x["kind"] == "request_available").count(), 1, "told once: {n:?}");
+    assert_eq!(
+        n.iter()
+            .filter(|x| x["kind"] == "request_available")
+            .count(),
+        1,
+        "told once: {n:?}"
+    );
     assert_eq!(n[0]["link"], format!("/title/{}", movie.0));
     t.ok_as(&tok, "POST", "/notifications/read-all", None).await;
-    assert_eq!(t.ok_as(&tok, "GET", "/notifications/count", None).await["unread"], 0);
-    assert_eq!(t.call_as(&tok, "POST", "/notifications/99999/read", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/notifications/count", None).await["unread"],
+        0
+    );
+    assert_eq!(
+        t.call_as(&tok, "POST", "/notifications/99999/read", None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     t.finish().await;
 }
 
@@ -483,9 +1151,27 @@ async fn api_flow_creates_in_app_notifications_for_available_and_failed() {
 async fn issues_are_reported_discussed_and_resolved() {
     let t = t!();
     let (ann, tok) = t.user("ann").await;
-    let movie = t.cat.upsert_movie(&NewTitle { year: Some(2010), tmdb_id: Some(603), ..NewTitle::new("The Movie") }).await.unwrap().0.to_string();
-    for bad in [json!({"titleId": movie, "kind": "smell", "message": "x"}), json!({"titleId": movie, "kind": "audio", "message": "  "}), json!({"titleId": "999999", "kind": "audio", "message": "x"})] {
-        assert!(t.call_as(&tok, "POST", "/issues", Some(bad)).await.0.is_client_error());
+    let movie = t
+        .cat
+        .upsert_movie(&NewTitle {
+            year: Some(2010),
+            tmdb_id: Some(603),
+            ..NewTitle::new("The Movie")
+        })
+        .await
+        .unwrap()
+        .0
+        .to_string();
+    for bad in [
+        json!({"titleId": movie, "kind": "smell", "message": "x"}),
+        json!({"titleId": movie, "kind": "audio", "message": "  "}),
+        json!({"titleId": "999999", "kind": "audio", "message": "x"}),
+    ] {
+        assert!(t
+            .call_as(&tok, "POST", "/issues", Some(bad))
+            .await
+            .0
+            .is_client_error());
     }
     let created = t.ok_as(&tok, "POST", "/issues", Some(json!({"titleId": movie, "kind": "subtitle", "message": "Subtitles are out of sync"}))).await;
     let id = created["id"].as_str().unwrap().to_owned();
@@ -495,31 +1181,108 @@ async fn issues_are_reported_discussed_and_resolved() {
     assert!(n[0]["body"].as_str().unwrap().contains("out of sync"));
     assert!(t.notifications(&tok).await.is_empty());
     // Visibility: mine only, unless you manage issues.
-    assert_eq!(t.call_as(&tok, "GET", "/issues?scope=all", None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(t.ok_as(&tok, "GET", "/issues", None).await["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        t.call_as(&tok, "GET", "/issues?scope=all", None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/issues", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let (_, other) = t.user("bob").await;
-    assert_eq!(t.call_as(&other, "GET", &format!("/issues/{id}"), None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(t.ok_as(&t.token, "GET", "/issues?scope=all", None).await["items"][0]["reportedBy"], "ann");
-    assert_eq!(t.ok_as(&t.token, "GET", &format!("/issues?scope=all&titleId={movie}"), None).await["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        t.call_as(&other, "GET", &format!("/issues/{id}"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        t.ok_as(&t.token, "GET", "/issues?scope=all", None).await["items"][0]["reportedBy"],
+        "ann"
+    );
+    assert_eq!(
+        t.ok_as(
+            &t.token,
+            "GET",
+            &format!("/issues?scope=all&titleId={movie}"),
+            None
+        )
+        .await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     // Admin comments; ann hears; the thread has both comments.
-    t.ok_as(&t.token, "POST", &format!("/issues/{id}/comments"), Some(json!({"message": "Looking into it"}))).await;
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/issues/{id}/comments"),
+        Some(json!({"message": "Looking into it"})),
+    )
+    .await;
     assert_eq!(t.notifications(&tok).await[0]["kind"], "issue_comment");
     let d = t.ok_as(&tok, "GET", &format!("/issues/{id}"), None).await;
     assert_eq!(d["thread"].as_array().unwrap().len(), 2);
     // Resolve and reopen.
-    t.ok_as(&t.token, "POST", &format!("/issues/{id}/resolve"), None).await;
+    t.ok_as(&t.token, "POST", &format!("/issues/{id}/resolve"), None)
+        .await;
     assert_eq!(t.notifications(&tok).await[0]["kind"], "issue_resolved");
-    assert_eq!(t.call_as(&tok, "POST", &format!("/issues/{id}/resolve"), None).await.0, StatusCode::CONFLICT);
-    assert_eq!(t.ok_as(&tok, "GET", "/issues", None).await["items"].as_array().unwrap().len(), 0);
-    assert_eq!(t.ok_as(&tok, "GET", "/issues?status=resolved", None).await["items"][0]["resolvedBy"], "joe");
-    t.ok_as(&tok, "POST", &format!("/issues/{id}/reopen"), None).await;
+    assert_eq!(
+        t.call_as(&tok, "POST", &format!("/issues/{id}/resolve"), None)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/issues", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/issues?status=resolved", None).await["items"][0]["resolvedBy"],
+        "joe"
+    );
+    t.ok_as(&tok, "POST", &format!("/issues/{id}/reopen"), None)
+        .await;
     assert_eq!(t.notifications(&t.token).await[0]["kind"], "issue_reopened");
     // Permissions: reporting can be taken away, and managing given.
     t.set_perms(&ann, json!({"reportIssues": false})).await;
-    assert_eq!(t.call_as(&tok, "POST", "/issues", Some(json!({"titleId": movie, "kind": "video", "message": "x"}))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(t.call_as(&tok, "DELETE", &format!("/issues/{id}"), None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        t.call_as(
+            &tok,
+            "POST",
+            "/issues",
+            Some(json!({"titleId": movie, "kind": "video", "message": "x"}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        t.call_as(&tok, "DELETE", &format!("/issues/{id}"), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     t.set_perms(&ann, json!({"manageIssues": true})).await;
-    assert_eq!(t.ok_as(&tok, "GET", "/issues?scope=all", None).await["items"].as_array().unwrap().len(), 1);
-    assert_eq!(t.call_as(&tok, "DELETE", &format!("/issues/{id}"), None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.ok_as(&tok, "GET", "/issues?scope=all", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        t.call_as(&tok, "DELETE", &format!("/issues/{id}"), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
     t.finish().await;
 }

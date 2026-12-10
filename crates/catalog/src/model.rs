@@ -121,7 +121,10 @@ pub struct NewTitle {
 
 impl NewTitle {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), ..Default::default() }
+        Self {
+            name: name.into(),
+            ..Default::default()
+        }
     }
 }
 

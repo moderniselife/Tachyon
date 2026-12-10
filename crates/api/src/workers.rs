@@ -12,7 +12,9 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use bytes::Bytes;
 use serde::Deserialize;
-use tachyon_playback::worker::{FinishRequest, RegisterRequest, RegisterResponse, UploadError, WorkerHub, WorkerMsg};
+use tachyon_playback::worker::{
+    FinishRequest, RegisterRequest, RegisterResponse, UploadError, WorkerHub, WorkerMsg,
+};
 
 use crate::ApiError;
 
@@ -36,8 +38,16 @@ where
             .headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
-            .or_else(|| parts.headers.get("x-worker-key").and_then(|v| v.to_str().ok()))
+            .and_then(|h| {
+                h.strip_prefix("Bearer ")
+                    .or_else(|| h.strip_prefix("bearer "))
+            })
+            .or_else(|| {
+                parts
+                    .headers
+                    .get("x-worker-key")
+                    .and_then(|v| v.to_str().ok())
+            })
             .ok_or_else(|| ApiError::unauthorized("missing worker key"))?;
         if hub.key_matches(presented) {
             Ok(WorkerAuth(hub))
@@ -56,12 +66,18 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>(hub: Arc<WorkerHub>) -> R
         .route("/workers/register", post(register))
         .route("/workers/:id/heartbeat", post(heartbeat))
         .route("/workers/:id/poll", get(poll))
-        .route("/workers/jobs/:job/segments/:name", put(upload).layer(DefaultBodyLimit::max(MAX_SEGMENT_BYTES)))
+        .route(
+            "/workers/jobs/:job/segments/:name",
+            put(upload).layer(DefaultBodyLimit::max(MAX_SEGMENT_BYTES)),
+        )
         .route("/workers/jobs/:job/finish", post(finish))
         .with_state(HubState(hub))
 }
 
-async fn register(WorkerAuth(hub): WorkerAuth, Json(req): Json<RegisterRequest>) -> Result<Json<RegisterResponse>, ApiError> {
+async fn register(
+    WorkerAuth(hub): WorkerAuth,
+    Json(req): Json<RegisterRequest>,
+) -> Result<Json<RegisterResponse>, ApiError> {
     if req.name.trim().is_empty() || req.server_url.trim().is_empty() {
         return Err(ApiError::bad_request("name and serverUrl are required"));
     }
@@ -74,7 +90,10 @@ async fn register(WorkerAuth(hub): WorkerAuth, Json(req): Json<RegisterRequest>)
     Ok(Json(res))
 }
 
-async fn heartbeat(WorkerAuth(hub): WorkerAuth, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn heartbeat(
+    WorkerAuth(hub): WorkerAuth,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
     if hub.heartbeat(&id) {
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -88,22 +107,39 @@ struct PollQuery {
     wait: Option<u64>,
 }
 
-async fn poll(WorkerAuth(hub): WorkerAuth, Path(id): Path<String>, Query(q): Query<PollQuery>) -> Result<Json<Vec<WorkerMsg>>, ApiError> {
+async fn poll(
+    WorkerAuth(hub): WorkerAuth,
+    Path(id): Path<String>,
+    Query(q): Query<PollQuery>,
+) -> Result<Json<Vec<WorkerMsg>>, ApiError> {
     let wait = Duration::from_secs(q.wait.unwrap_or(10).min(30));
-    hub.poll(&id, wait).await.map(Json).ok_or_else(|| ApiError::not_found("unknown worker: register again"))
+    hub.poll(&id, wait)
+        .await
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("unknown worker: register again"))
 }
 
-async fn upload(WorkerAuth(hub): WorkerAuth, Path((job, name)): Path<(String, String)>, body: Bytes) -> Result<StatusCode, ApiError> {
+async fn upload(
+    WorkerAuth(hub): WorkerAuth,
+    Path((job, name)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
     match hub.upload(&job, &name, body).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(UploadError::UnknownJob) => Err(ApiError::not_found("no such job")),
         Err(UploadError::Gone) => Err(ApiError::gone("the job was cancelled: stop ffmpeg")),
-        Err(UploadError::BadName) => Err(ApiError::bad_request("segment names look like raw_00012.mp4 and start at the job's first segment")),
+        Err(UploadError::BadName) => Err(ApiError::bad_request(
+            "segment names look like raw_00012.mp4 and start at the job's first segment",
+        )),
         Err(UploadError::Io(e)) => Err(ApiError::internal(&e)),
     }
 }
 
-async fn finish(WorkerAuth(hub): WorkerAuth, Path(job): Path<String>, Json(b): Json<FinishRequest>) -> Result<StatusCode, ApiError> {
+async fn finish(
+    WorkerAuth(hub): WorkerAuth,
+    Path(job): Path<String>,
+    Json(b): Json<FinishRequest>,
+) -> Result<StatusCode, ApiError> {
     if hub.finish(&job, b.ok, b.error) {
         Ok(StatusCode::NO_CONTENT)
     } else {

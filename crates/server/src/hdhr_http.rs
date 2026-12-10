@@ -27,7 +27,10 @@ pub fn routes(tv: Arc<LiveTv>, key: String) -> Router {
         .route("/hdhr/:key/lineup_status.json", get(lineup_status))
         .route("/hdhr/:key/xmltv.xml", get(xmltv))
         .route("/hdhr/:key/auto/:chan", get(stream))
-        .with_state(Hdhr { tv, key: Arc::new(key) })
+        .with_state(Hdhr {
+            tv,
+            key: Arc::new(key),
+        })
 }
 
 fn authed(h: &Hdhr, key: &str) -> Result<(), Response> {
@@ -40,13 +43,25 @@ fn authed(h: &Hdhr, key: &str) -> Result<(), Response> {
 
 /// `http://host:port/hdhr/<key>` as the client reached us.
 fn base_url(headers: &HeaderMap, key: &str) -> String {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("localhost");
-    let scheme = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).filter(|s| *s == "https" || *s == "http").unwrap_or("http");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost");
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| *s == "https" || *s == "http")
+        .unwrap_or("http");
     format!("{scheme}://{host}/hdhr/{key}")
 }
 
 fn identity(h: &Hdhr, headers: &HeaderMap, key: &str) -> HdhrIdentity {
-    HdhrIdentity { base_url: base_url(headers, key), device_id: hdhr_out::device_id(&h.key), friendly_name: "Tachyon channels".into(), tuner_count: 4 }
+    HdhrIdentity {
+        base_url: base_url(headers, key),
+        device_id: hdhr_out::device_id(&h.key),
+        friendly_name: "Tachyon channels".into(),
+        tuner_count: 4,
+    }
 }
 
 fn error(e: LiveTvError) -> Response {
@@ -91,13 +106,27 @@ async fn xmltv(State(h): State<Hdhr>, Path(key): Path<String>) -> Response {
         let channels = h.tv.virtual_channels().await?;
         let ids: Vec<i64> = channels.iter().map(|c| c.id).collect();
         let now = chrono::Utc::now();
-        let guide = if ids.is_empty() { vec![] } else { h.tv.guide(now - chrono::Duration::hours(2), now + chrono::Duration::hours(70), &ids).await?.channels };
+        let guide = if ids.is_empty() {
+            vec![]
+        } else {
+            h.tv.guide(
+                now - chrono::Duration::hours(2),
+                now + chrono::Duration::hours(70),
+                &ids,
+            )
+            .await?
+            .channels
+        };
         let programmes: Vec<_> = guide.into_iter().flat_map(|c| c.programmes).collect();
         Ok::<_, LiveTvError>(hdhr_out::xmltv(&channels, &programmes))
     }
     .await;
     match result {
-        Ok(x) => ([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], x).into_response(),
+        Ok(x) => (
+            [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+            x,
+        )
+            .into_response(),
         Err(e) => error(e),
     }
 }
@@ -107,7 +136,9 @@ async fn stream(State(h): State<Hdhr>, Path((key, chan)): Path<(String, String)>
     if let Err(r) = authed(&h, &key) {
         return r;
     }
-    let Some(number) = chan.strip_prefix('v').filter(|n| !n.is_empty()) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(number) = chan.strip_prefix('v').filter(|n| !n.is_empty()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let mut ts = match h.tv.virtual_ts(number).await {
         Ok(t) => t,
         Err(e) => return error(e),
@@ -117,5 +148,12 @@ async fn stream(State(h): State<Hdhr>, Path((key, chan)): Path<(String, String)>
             yield Ok::<_, std::io::Error>(c);
         }
     });
-    ([(header::CONTENT_TYPE, "video/mp2t"), (header::CACHE_CONTROL, "no-store")], body).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "video/mp2t"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response()
 }

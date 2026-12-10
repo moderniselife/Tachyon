@@ -29,9 +29,16 @@ pub struct Pin {
 
 /// The link a person opens (on any device) to approve the PIN.
 pub fn auth_url(client_id: &str, code: &str) -> String {
-    const Q: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
+    const Q: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.');
     let enc = |s: &str| percent_encoding::utf8_percent_encode(s, Q).to_string();
-    format!("{AUTH_APP}#?clientID={}&code={}&context%5Bdevice%5D%5Bproduct%5D=Tachyon", enc(client_id), enc(code))
+    format!(
+        "{AUTH_APP}#?clientID={}&code={}&context%5Bdevice%5D%5Bproduct%5D=Tachyon",
+        enc(client_id),
+        enc(code)
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,14 +104,22 @@ impl Resource {
 
 /// The servers among the account's resources. `owned == false` are the friends' servers.
 pub fn parse_resources(body: &[u8]) -> Result<Vec<Resource>, AccountError> {
-    let all: Vec<Resource> = serde_json::from_slice(body).map_err(|e| AccountError::Parse(e.to_string()))?;
-    Ok(all.into_iter().filter(|r| r.is_server() && !r.client_identifier.is_empty()).collect())
+    let all: Vec<Resource> =
+        serde_json::from_slice(body).map_err(|e| AccountError::Parse(e.to_string()))?;
+    Ok(all
+        .into_iter()
+        .filter(|r| r.is_server() && !r.client_identifier.is_empty())
+        .collect())
 }
 
 /// Connections in the order to try them: direct HTTPS first (a local one before a remote one),
 /// then direct plain HTTP, relays last; IPv6 after IPv4 within each step.
 pub fn order_connections(conns: &[Connection]) -> Vec<Connection> {
-    let mut v: Vec<Connection> = conns.iter().filter(|c| !c.uri.is_empty()).cloned().collect();
+    let mut v: Vec<Connection> = conns
+        .iter()
+        .filter(|c| !c.uri.is_empty())
+        .cloned()
+        .collect();
     v.sort_by_key(|c| (c.relay, !c.https(), !c.local, c.ipv6));
     v.dedup_by(|a, b| a.uri == b.uri);
     v
@@ -125,15 +140,29 @@ impl PlexTv {
 
     /// Tests point both at a mock.
     pub fn with_bases(identity: Identity, base: &str, clients_base: &str) -> Self {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(20)).connect_timeout(Duration::from_secs(8)).build().expect("http client");
-        Self { base: base.trim_end_matches('/').to_owned(), clients_base: clients_base.trim_end_matches('/').to_owned(), identity, http }
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(8))
+            .build()
+            .expect("http client");
+        Self {
+            base: base.trim_end_matches('/').to_owned(),
+            clients_base: clients_base.trim_end_matches('/').to_owned(),
+            identity,
+            http,
+        }
     }
 
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
 
-    fn req(&self, method: reqwest::Method, url: &str, token: Option<&str>) -> reqwest::RequestBuilder {
+    fn req(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        token: Option<&str>,
+    ) -> reqwest::RequestBuilder {
         let mut r = self.http.request(method, url);
         for (k, v) in self.identity.headers("Tachyon", token) {
             r = r.header(k, v);
@@ -142,40 +171,74 @@ impl PlexTv {
     }
 
     async fn send(&self, r: reqwest::RequestBuilder) -> Result<bytes::Bytes, AccountError> {
-        let res = r.send().await.map_err(|e| AccountError::Http(e.without_url().to_string()))?;
+        let res = r
+            .send()
+            .await
+            .map_err(|e| AccountError::Http(e.without_url().to_string()))?;
         let status = res.status();
         if !status.is_success() {
             return Err(AccountError::Status(status.as_u16()));
         }
-        res.bytes().await.map_err(|e| AccountError::Http(e.without_url().to_string()))
+        res.bytes()
+            .await
+            .map_err(|e| AccountError::Http(e.without_url().to_string()))
     }
 
     /// `POST /api/v2/pins?strong=true`.
     pub async fn create_pin(&self) -> Result<Pin, AccountError> {
-        let body = self.send(self.req(reqwest::Method::POST, &format!("{}/api/v2/pins?strong=true", self.base), None)).await?;
-        let p: PinJson = serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
-        Ok(Pin { id: p.id, code: p.code })
+        let body = self
+            .send(self.req(
+                reqwest::Method::POST,
+                &format!("{}/api/v2/pins?strong=true", self.base),
+                None,
+            ))
+            .await?;
+        let p: PinJson =
+            serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
+        Ok(Pin {
+            id: p.id,
+            code: p.code,
+        })
     }
 
     /// `GET /api/v2/pins/{id}`: the account token once the person approved the PIN, else None.
     pub async fn poll_pin(&self, pin: &Pin) -> Result<Option<String>, AccountError> {
         let url = format!("{}/api/v2/pins/{}?code={}", self.base, pin.id, pin.code);
-        let body = self.send(self.req(reqwest::Method::GET, &url, None)).await?;
-        let p: PinJson = serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
+        let body = self
+            .send(self.req(reqwest::Method::GET, &url, None))
+            .await?;
+        let p: PinJson =
+            serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
         Ok(p.auth_token.filter(|t| !t.is_empty()))
     }
 
     /// The account's user name, which also proves the token works.
     pub async fn username(&self, token: &str) -> Result<String, AccountError> {
-        let body = self.send(self.req(reqwest::Method::GET, &format!("{}/api/v2/user", self.base), Some(token))).await?;
-        let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
-        Ok(v.get("username").or_else(|| v.get("title")).and_then(|x| x.as_str()).unwrap_or_default().to_owned())
+        let body = self
+            .send(self.req(
+                reqwest::Method::GET,
+                &format!("{}/api/v2/user", self.base),
+                Some(token),
+            ))
+            .await?;
+        let v: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
+        Ok(v.get("username")
+            .or_else(|| v.get("title"))
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_owned())
     }
 
     /// `GET /api/v2/resources?includeHttps=1&includeRelay=1`.
     pub async fn resources(&self, token: &str) -> Result<Vec<Resource>, AccountError> {
-        let url = format!("{}/api/v2/resources?includeHttps=1&includeRelay=1", self.clients_base);
-        let body = self.send(self.req(reqwest::Method::GET, &url, Some(token))).await?;
+        let url = format!(
+            "{}/api/v2/resources?includeHttps=1&includeRelay=1",
+            self.clients_base
+        );
+        let body = self
+            .send(self.req(reqwest::Method::GET, &url, Some(token)))
+            .await?;
         parse_resources(&body)
     }
 }
@@ -200,7 +263,10 @@ mod tests {
     #[test]
     fn resources_keep_servers_and_tell_owned_from_shared() {
         let rs = parse_resources(RESOURCES.as_bytes()).unwrap();
-        assert_eq!(rs.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Sam's Plex", "Mine"]);
+        assert_eq!(
+            rs.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Sam's Plex", "Mine"]
+        );
         let sam = &rs[0];
         assert!(!sam.owned);
         assert_eq!(sam.access_token.as_deref(), Some("friend-token"));
@@ -214,7 +280,10 @@ mod tests {
     #[test]
     fn connections_prefer_direct_https_then_http_and_relay_last() {
         let rs = parse_resources(RESOURCES.as_bytes()).unwrap();
-        let uris: Vec<String> = order_connections(&rs[0].connections).into_iter().map(|c| c.uri).collect();
+        let uris: Vec<String> = order_connections(&rs[0].connections)
+            .into_iter()
+            .map(|c| c.uri)
+            .collect();
         assert_eq!(
             uris,
             [

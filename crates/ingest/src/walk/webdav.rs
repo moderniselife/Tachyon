@@ -14,7 +14,11 @@ use crate::error::{IngestError, Result};
 use crate::event::FileEvent;
 use crate::filter::{skip_dir, skip_file};
 
-const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>"#;
 
@@ -66,7 +70,10 @@ impl WebDavConfig {
 
     pub fn from_source(cfg: &SourceConfig) -> Result<Self> {
         if cfg.base_url.is_empty() {
-            return Err(IngestError::Config(format!("{}: base_url is required", cfg.name)));
+            return Err(IngestError::Config(format!(
+                "{}: base_url is required",
+                cfg.name
+            )));
         }
         let mut c = Self::new(cfg.base_url.clone());
         c.user = cfg.user.clone();
@@ -111,7 +118,13 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
                 let name = e.local_name();
                 match name.as_ref() {
                     b"response" => {
-                        cur = Some(DavEntry { href: String::new(), is_dir: false, size: None, etag: None, modified: None });
+                        cur = Some(DavEntry {
+                            href: String::new(),
+                            is_dir: false,
+                            size: None,
+                            etag: None,
+                            modified: None,
+                        });
                         href.clear();
                     }
                     b"href" => field = Some(Field::Href),
@@ -150,7 +163,8 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
                 match name.as_ref() {
                     b"response" => {
                         if let Some(mut c) = cur.take() {
-                            let decoded = percent_decode_str(&href).decode_utf8_lossy().into_owned();
+                            let decoded =
+                                percent_decode_str(&href).decode_utf8_lossy().into_owned();
                             if decoded.ends_with('/') {
                                 c.is_dir = true;
                             }
@@ -220,11 +234,18 @@ fn dir_url(base_url: &str, rel: &str) -> String {
     if rel.is_empty() {
         return format!("{base}/");
     }
-    let enc: Vec<String> = rel.split('/').map(|s| utf8_percent_encode(s, SEGMENT).to_string()).collect();
+    let enc: Vec<String> = rel
+        .split('/')
+        .map(|s| utf8_percent_encode(s, SEGMENT).to_string())
+        .collect();
     format!("{base}/{}/", enc.join("/"))
 }
 
-async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Result<Vec<DavEntry>> {
+async fn propfind(
+    client: &reqwest::Client,
+    cfg: &WebDavConfig,
+    rel: &str,
+) -> Result<Vec<DavEntry>> {
     let url = dir_url(&cfg.base_url, rel);
     let method = reqwest::Method::from_bytes(b"PROPFIND").expect("valid method");
     let mut delay = Duration::from_millis(250);
@@ -254,7 +275,9 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
                     // A big folder's listing (tens of thousands of entries) can take minutes to
                     // arrive from a slow server; a body that broke off is worth another try.
                     match res.text().await {
-                        Ok(body) => return parse_multistatus(&body).map_err(|e| IngestError::walk(&url, e)),
+                        Ok(body) => {
+                            return parse_multistatus(&body).map_err(|e| IngestError::walk(&url, e))
+                        }
                         Err(e) => {
                             last = format!("listing broke off: {e}");
                             continue;
@@ -269,7 +292,12 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
                         busy += 1;
                         delay = delay.max(Duration::from_secs(5));
                     }
-                    if let Some(s) = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()) {
+                    if let Some(s) = res
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                    {
                         delay = Duration::from_secs(s.min(60));
                     }
                     last = format!("answered {status}");
@@ -287,7 +315,10 @@ async fn propfind(client: &reqwest::Client, cfg: &WebDavConfig, rel: &str) -> Re
 /// a time. Reports video files (size, etag and last-modified when the server gives them) as
 /// `Added` events; hidden and sample entries are skipped. A folder that fails after retries is
 /// reported as an `Err` item and the walk carries on.
-pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
+pub fn walk_webdav(
+    source: String,
+    cfg: WebDavConfig,
+) -> impl Stream<Item = Result<FileEvent>> + Send + 'static {
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
     tokio::spawn(async move {
         // `timeout` is how long the server may go quiet, not how long a listing may take: the
@@ -295,7 +326,11 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
         // ("error decoding response body"), so those folders were never re-read.
         let client = match reqwest::Client::builder()
             .read_timeout(cfg.timeout)
-            .timeout(cfg.timeout.saturating_mul(30).max(Duration::from_secs(1800)))
+            .timeout(
+                cfg.timeout
+                    .saturating_mul(30)
+                    .max(Duration::from_secs(1800)),
+            )
             .connect_timeout(Duration::from_secs(10))
             .build()
         {
@@ -305,7 +340,9 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
                 return;
             }
         };
-        let base_path = percent_decode_str(url_path(&cfg.base_url)).decode_utf8_lossy().into_owned();
+        let base_path = percent_decode_str(url_path(&cfg.base_url))
+            .decode_utf8_lossy()
+            .into_owned();
         let mut pending: VecDeque<String> = VecDeque::from([String::new()]);
         let mut seen: HashSet<String> = HashSet::from([String::new()]);
         let mut inflight = FuturesUnordered::new();
@@ -317,17 +354,24 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
                 if let Some(p) = &cfg.pace {
                     (p.0)().await;
                 }
-                let Some(dir) = pending.pop_front() else { break };
+                let Some(dir) = pending.pop_front() else {
+                    break;
+                };
                 let (client, cfg) = (&client, &cfg);
                 inflight.push(async move {
                     let r = propfind(client, cfg, &dir).await;
                     (dir, r)
                 });
             }
-            let Some((dir, res)) = inflight.next().await else { break };
+            let Some((dir, res)) = inflight.next().await else {
+                break;
+            };
             match res {
                 Err(e) => {
-                    let e = IngestError::Folder { dir: dir.clone(), message: e.to_string() };
+                    let e = IngestError::Folder {
+                        dir: dir.clone(),
+                        message: e.to_string(),
+                    };
                     if tx.send(Err(e)).await.is_err() {
                         return;
                     }
@@ -343,7 +387,11 @@ pub fn walk_webdav(source: String, cfg: WebDavConfig) -> impl Stream<Item = Resu
                             if !skip_dir(name) && seen.insert(rel.clone()) {
                                 pending.push_back(rel);
                             }
-                        } else if !(if cfg.all_media { crate::filter::skip_file_any(name) } else { skip_file(name) }) {
+                        } else if !(if cfg.all_media {
+                            crate::filter::skip_file_any(name)
+                        } else {
+                            skip_file(name)
+                        }) {
                             let mut ev = FileEvent::added(source.clone(), rel, e.size);
                             ev.etag = e.etag;
                             ev.mtime = e.modified;

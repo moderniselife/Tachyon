@@ -33,7 +33,16 @@ pub struct Stitcher {
 
 impl Stitcher {
     pub fn new(window: usize, min_target_secs: u32) -> Self {
-        Self { window: window.max(2), min_target: min_target_secs.max(1), entries: VecDeque::new(), seq: 0, disc_seq: 0, item_start: false, started: false, map: String::new() }
+        Self {
+            window: window.max(2),
+            min_target: min_target_secs.max(1),
+            entries: VecDeque::new(),
+            seq: 0,
+            disc_seq: 0,
+            item_start: false,
+            started: false,
+            map: String::new(),
+        }
     }
 
     /// The next segment belongs to a new item whose init segment is `init_uri`.
@@ -46,7 +55,12 @@ impl Stitcher {
     /// segments nothing in the window uses any more).
     pub fn push(&mut self, uri: &str, dur: f64) -> Vec<String> {
         let disc = self.item_start && self.started;
-        self.entries.push_back(Entry { uri: uri.to_string(), dur, map: self.map.clone(), disc });
+        self.entries.push_back(Entry {
+            uri: uri.to_string(),
+            dur,
+            map: self.map.clone(),
+            disc,
+        });
         self.item_start = false;
         self.started = true;
         let mut gone = vec![];
@@ -82,18 +96,34 @@ impl Stitcher {
 
     /// Every file the playlist (and the item being written) refers to.
     pub fn live_files(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.entries.iter().flat_map(|e| [e.uri.clone(), e.map.clone()]).collect();
+        let mut v: Vec<String> = self
+            .entries
+            .iter()
+            .flat_map(|e| [e.uri.clone(), e.map.clone()])
+            .collect();
         v.sort();
         v.dedup();
         v
     }
 
     pub fn render(&self) -> String {
-        let target = self.entries.iter().map(|e| e.dur.ceil() as u32).max().unwrap_or(0).max(self.min_target);
+        let target = self
+            .entries
+            .iter()
+            .map(|e| e.dur.ceil() as u32)
+            .max()
+            .unwrap_or(0)
+            .max(self.min_target);
         let mut s = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
-        s.push_str(&format!("#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{}\n", self.seq));
+        s.push_str(&format!(
+            "#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{}\n",
+            self.seq
+        ));
         if self.disc_seq > 0 {
-            s.push_str(&format!("#EXT-X-DISCONTINUITY-SEQUENCE:{}\n", self.disc_seq));
+            s.push_str(&format!(
+                "#EXT-X-DISCONTINUITY-SEQUENCE:{}\n",
+                self.disc_seq
+            ));
         }
         let mut prev_map: Option<&str> = None;
         for e in &self.entries {
@@ -149,7 +179,10 @@ mod tests {
         let text = s.render();
         assert!(text.contains("#EXT-X-MEDIA-SEQUENCE:1\n"));
         assert!(!text.contains(&seg(0)) && text.contains(&seg(3)));
-        assert!(!text.contains("DISCONTINUITY"), "one item has no discontinuity");
+        assert!(
+            !text.contains("DISCONTINUITY"),
+            "one item has no discontinuity"
+        );
         assert_eq!(text.matches("#EXT-X-MAP").count(), 1);
         assert!(text.contains("#EXT-X-TARGETDURATION:2\n"));
     }
@@ -165,7 +198,10 @@ mod tests {
         s.push("a2_seg_00001.m4s", 2.0);
         let t = s.render();
         let lines: Vec<&str> = t.lines().collect();
-        let d = lines.iter().position(|l| *l == "#EXT-X-DISCONTINUITY").expect("discontinuity");
+        let d = lines
+            .iter()
+            .position(|l| *l == "#EXT-X-DISCONTINUITY")
+            .expect("discontinuity");
         assert!(lines[d + 1].starts_with("#EXT-X-MAP:URI=\"a2_init.mp4\""));
         assert!(lines[d + 3] == "a2_seg_00000.m4s");
         assert_eq!(t.matches("#EXT-X-DISCONTINUITY\n").count(), 1);
@@ -182,13 +218,20 @@ mod tests {
         s.push("a2_seg_00000.m4s", 2.0);
         s.push("a2_seg_00001.m4s", 2.0);
         s.push("a2_seg_00002.m4s", 2.0); // a1's only segment leaves
-        assert_eq!(s.discontinuity_sequence(), 0, "the first item had no discontinuity tag");
+        assert_eq!(
+            s.discontinuity_sequence(),
+            0,
+            "the first item had no discontinuity tag"
+        );
         let gone = s.push("a2_seg_00003.m4s", 2.0); // the segment that carried the discontinuity leaves
         assert_eq!(s.discontinuity_sequence(), 1);
         assert_eq!(gone, vec!["a2_seg_00000.m4s".to_string()]);
         let t = s.render();
         assert!(t.contains("#EXT-X-DISCONTINUITY-SEQUENCE:1\n"));
-        assert!(t.contains("#EXT-X-MAP:URI=\"a2_init.mp4\""), "the window's first segment still has its map");
+        assert!(
+            t.contains("#EXT-X-MAP:URI=\"a2_init.mp4\""),
+            "the window's first segment still has its map"
+        );
     }
 
     #[test]
@@ -199,7 +242,10 @@ mod tests {
         s.begin_item("a2_init.mp4");
         s.push("a2_seg_00000.m4s", 2.0);
         let gone = s.push("a2_seg_00001.m4s", 2.0);
-        assert_eq!(gone, vec!["a1_seg_00000.m4s".to_string(), "a1_init.mp4".to_string()]);
+        assert_eq!(
+            gone,
+            vec!["a1_seg_00000.m4s".to_string(), "a1_init.mp4".to_string()]
+        );
         assert!(s.live_files().contains(&"a2_init.mp4".to_string()));
     }
 
@@ -215,6 +261,12 @@ mod tests {
     #[test]
     fn parses_ffmpegs_playlist() {
         let t = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"a1_init.mp4\"\n#EXTINF:2.000000,\na1_seg_00000.m4s\n#EXTINF:1.960000,\na1_seg_00001.m4s\n#EXT-X-ENDLIST\n";
-        assert_eq!(parse_media_playlist(t), vec![("a1_seg_00000.m4s".to_string(), 2.0), ("a1_seg_00001.m4s".to_string(), 1.96)]);
+        assert_eq!(
+            parse_media_playlist(t),
+            vec![
+                ("a1_seg_00000.m4s".to_string(), 2.0),
+                ("a1_seg_00001.m4s".to_string(), 1.96)
+            ]
+        );
     }
 }

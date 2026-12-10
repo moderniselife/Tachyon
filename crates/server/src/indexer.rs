@@ -494,6 +494,12 @@ impl Indexer {
     }
 }
 
+/// Whether an index build failed because the source itself is down rather than the file: its
+/// circuit is open, or it answered 500, 502, 503 or 504.
+fn source_down(why: &str) -> bool {
+    why.contains("is failing; not trying it for a while") || ["answered 500", "answered 502", "answered 503", "answered 504"].iter().any(|s| why.contains(s))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -517,10 +523,4 @@ mod tests {
         let order: Vec<i64> = std::iter::from_fn(|| h.pop().map(|j| j.file)).collect();
         assert_eq!(order, [4, 3, 2, 1], "priority first, then first in");
     }
-}
-
-/// Whether an index build failed because the source itself is down rather than the file: its
-/// circuit is open, or it answered 500, 502, 503 or 504.
-fn source_down(why: &str) -> bool {
-    why.contains("is failing; not trying it for a while") || ["answered 500", "answered 502", "answered 503", "answered 504"].iter().any(|s| why.contains(s))
 }

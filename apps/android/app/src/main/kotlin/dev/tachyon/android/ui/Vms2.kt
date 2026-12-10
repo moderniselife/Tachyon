@@ -71,6 +71,9 @@ class TitleActionsVm(private val app: AppContainer, private val id: String) : Vi
     var playlists by mutableStateOf<List<PlaylistSummary>>(emptyList()); private set
     var message by mutableStateOf<String?>(null)
 
+    // Ask the server to get the file ready while the page is read, so Play starts at once.
+    init { viewModelScope.launch { runCatching { app.api.warm(id) } } }
+
     fun sync(d: TitleDetail) { inWatchlist = d.inWatchlist; favorite = d.favorite }
 
     fun toggleWatchlist() {

@@ -144,10 +144,11 @@ impl MediaHooks for Hooks {
             w.insert(title, std::time::Instant::now());
         }
         if let Some(ix) = self.indexer.get().cloned() {
-            // NextUp: ahead of new arrivals and the backlog. The indexer's own rules apply: it
-            // waits for an idle source (not recently busy, nobody watching from it, free
-            // connections) and keeps to the source's request budget.
-            tokio::spawn(async move { ix.want_titles(&[title], crate::indexer::Priority::NextUp).await });
+            // Now, like a play: someone opened the title page and is about to press Play, and
+            // the open index plus start chunk take one round trip to the source. Waiting for an
+            // idle source (the NextUp rules) meant the warm-up often had not started by then.
+            // It still keeps to the source's background request budget.
+            tokio::spawn(async move { ix.want_titles(&[title], crate::indexer::Priority::Now).await });
         }
     }
 

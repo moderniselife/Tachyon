@@ -137,6 +137,10 @@ struct TitleView: View {
             }
         }
         .background { AmbientBackdrop(art: model.detail?.art) }
+        .task {
+            // Get the file ready on the server while the page is read, so Play starts at once.
+            try? await app.client?.warm(id: id)
+        }
         .task(id: app.refreshToken) {
             // Folding or unfolding rebuilds the shell; pick the already-loaded page back up instead of refetching.
             if let cached = app.titleModels[id], cached !== model { model = cached }

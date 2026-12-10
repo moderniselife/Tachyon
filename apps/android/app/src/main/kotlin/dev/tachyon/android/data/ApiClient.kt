@@ -172,6 +172,8 @@ class ApiClient(
     suspend fun marks() = get("/marks", Marks.serializer())
     suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
     suspend fun setWatchlist(id: String, on: Boolean) = if (on) putUnit("/titles/$id/watchlist") else call("DELETE", "/titles/$id/watchlist") { }
+    /** The title page opened: the server prepares the file Play would start (one round trip to a slow source). */
+    suspend fun warm(id: String) = postUnit("/titles/$id/warm")
     suspend fun setFavorite(id: String, on: Boolean) = if (on) putUnit("/titles/$id/favorite") else call("DELETE", "/titles/$id/favorite") { }
     /** Marks the copies of a movie, episode, season or show as the wrong language and asks for the English version. */
     suspend fun markWrongLanguage(id: String) = post("/titles/$id/wrong-language", WrongLanguageResult.serializer(), "{\"request\":true}")

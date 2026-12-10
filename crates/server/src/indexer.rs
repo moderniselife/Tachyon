@@ -208,24 +208,32 @@ impl Indexer {
 
     /// Wait until the source has at least half its connections free, so plays never queue
     /// behind indexing. Work for something being played right now doesn't wait.
-    async fn wait_for_headroom(&self, job: &Job) {
+    /// False: more urgent work was queued meanwhile, so this job should go back in the queue
+    /// and let this worker take that one (a title page opened while every worker was waiting).
+    async fn wait_for_headroom(&self, job: &Job) -> bool {
         if job.prio == Priority::Now {
-            return;
+            return true;
         }
-        let Some(src) = self.app.sources.get(&job.source).cloned() else { return };
+        let Some(src) = self.app.sources.get(&job.source).cloned() else { return true };
         let want = src.config().max_connections.div_ceil(2);
         let started = Instant::now();
         // Also while the source is rate-limiting us (its limit is shared with playback), and
         // while anyone is watching something from this source: a slow provider answers one
         // request after another, so an index build there makes the viewer's next segment wait.
         while (src.free_connections() < want || src.health().backing_off_ms > 0 || src.recently_busy() || self.watching_from(&job.source)) && started.elapsed() < Duration::from_secs(600) {
+            if self.peek_prio().is_some_and(|p| p > job.prio) {
+                return false;
+            }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
+        true
     }
 
     /// Builds one index. True: the source was throttling, so the job should be queued again.
     async fn run(&self, job: &Job) -> bool {
-        self.wait_for_headroom(job).await;
+        if !self.wait_for_headroom(job).await {
+            return true;
+        }
         let key = IndexCache::key(&job.source, &job.path);
         if self.app.has_index(&job.source, &job.path).await {
             let _ = self.catalog.record_index_entry(FileId(job.file), IndexKind::OpenIndex, 0, &key).await;

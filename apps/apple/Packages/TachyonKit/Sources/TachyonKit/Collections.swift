@@ -137,6 +137,12 @@ public extension TachyonClient {
         try await send(on ? "PUT" : "DELETE", "/titles/\(Self.segment(id))/watchlist", body: on ? Data("{}".utf8) : nil)
     }
 
+    /// The title page opened: the server prepares the file Play would start (one round trip to a
+    /// slow source), so pressing Play a few seconds later starts at once.
+    func warm(id: String) async throws {
+        try await send("POST", "/titles/\(Self.segment(id))/warm")
+    }
+
     func setFavorite(id: String, on: Bool) async throws {
         try await send(on ? "PUT" : "DELETE", "/titles/\(Self.segment(id))/favorite", body: on ? Data("{}".utf8) : nil)
     }

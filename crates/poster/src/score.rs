@@ -397,7 +397,7 @@ mod tests {
         // three lines of "letters": thin bright strokes in rows on a flat dark ground
         for (row, y0) in [200u32, 330, 460].iter().enumerate() {
             for x0 in (300..980).step_by(22) {
-                if (x0 / 22 + row as u32) % 7 == 0 {
+                if (x0 / 22 + row as u32).is_multiple_of(7) {
                     continue; // word gaps
                 }
                 for y in *y0..y0 + 48 {

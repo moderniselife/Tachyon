@@ -83,7 +83,7 @@ pub fn palette(img: &RgbImage) -> Palette {
         }
     }
     let mut common: Vec<(u32, [f32; 3])> = bins.into_values().map(|(n, s)| (n, s.map(|v| v / n as f32))).collect();
-    common.sort_by(|a, b| b.0.cmp(&a.0));
+    common.sort_by_key(|c| std::cmp::Reverse(c.0));
     common.truncate(24);
     px.sort_by(|a, b| lum(*a).total_cmp(&lum(*b)));
     let dark_n = (px.len() / 5).max(1);
@@ -282,6 +282,7 @@ pub struct Block {
 }
 
 /// `fit`, then smaller if the block would be taller than `max_height`.
+#[allow(clippy::too_many_arguments)]
 pub fn fit_within(font: &FontRef, text: &str, width: f32, max_height: f32, max_lines: usize, max_size: f32, tracking: f32, leading: f32) -> Block {
     let mut b = fit(font, text, width, max_lines, max_size, tracking, leading);
     let h = block_height(font, &b);
@@ -303,7 +304,7 @@ pub fn fit(font: &FontRef, text: &str, width: f32, max_lines: usize, max_size: f
         let widest = split.iter().map(|l| text_width(font, 100.0, l, tracking)).fold(0.0, f32::max).max(1.0);
         let size = (width / widest * 100.0).min(max_size);
         // A line more only if it buys at least a fifth more size.
-        if best.as_ref().map_or(true, |(s, _)| size > s * 1.2) {
+        if best.as_ref().is_none_or(|(s, _)| size > s * 1.2) {
             best = Some((size, split));
         }
     }
@@ -345,6 +346,7 @@ fn balanced(font: &FontRef, words: &[&str], n: usize, tracking: f32) -> Vec<Stri
 }
 
 /// Draws a fitted block; `top` is the top of the first line's capitals. Returns the bottom.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_block(mask: &mut GrayImage, font: &FontRef, b: &Block, x: f32, width: f32, top: f32, align: Align, tracking: f32) -> f32 {
     let cap = cap_height(font, b.size);
     let mut baseline = top + cap;

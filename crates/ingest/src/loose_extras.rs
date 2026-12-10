@@ -33,7 +33,7 @@ pub fn extras_in_folder(dir: &str, files: &[Loose]) -> Vec<i64> {
     }
     let film_words: Vec<&str> = film.split_whitespace().collect();
     let keys: Vec<String> = files.iter().map(|f| normalize_title(&parse(&f.path).title)).collect();
-    if !keys.iter().any(|k| *k == film) {
+    if !keys.contains(&film) {
         return Vec::new();
     }
     files

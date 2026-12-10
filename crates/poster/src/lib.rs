@@ -348,7 +348,7 @@ fn duotone_sheet(frame: &RgbImage, pal: &Palette, info: &Info, fonts: &Fonts) ->
 
 fn framed(frame: &RgbImage, pal: &Palette, info: &Info, fonts: &Fonts, seed: u64) -> RgbImage {
     // Paper: warm off-white, or near-black for every other title.
-    let light_paper = seed % 2 == 0;
+    let light_paper = seed.is_multiple_of(2);
     let paper = if light_paper { [0.93, 0.91, 0.86] } else { mix_f(pal.shadow, [0.05, 0.05, 0.06], 0.5) };
     let ink = if light_paper { mix_f([0.10, 0.09, 0.08], pal.shadow, 0.3) } else { [0.93, 0.91, 0.86] };
     let mut img = RgbImage::from_pixel(W, H, to_rgb(paper));

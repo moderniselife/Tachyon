@@ -115,7 +115,10 @@ struct LibraryView: View {
             await loadMore()
         }
         #endif
+        #if os(iOS)
+        // On Apple TV the page's own heading is the title; a navigation title would repeat it.
         .navigationTitle(library.name)
+        #endif
     }
 
     private func reload() {
@@ -202,6 +205,12 @@ struct LibraryKindView: View {
                 LibraryView(library: current, ambient: false).id(current.id)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if libs.count > 1 {
+                            #if os(tvOS)
+                            // The same chips as the filters below: a segmented control is a wide
+                            // grey slab on a TV.
+                            ChipBar(options: libs.map { ($0.id, $0.name) }, selection: Binding(get: { current.id }, set: { chosen = $0 }))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            #else
                             Picker("Library", selection: Binding(get: { current.id }, set: { chosen = $0 })) {
                                 ForEach(libs) { Text($0.name).tag($0.id) }
                             }
@@ -210,6 +219,7 @@ struct LibraryKindView: View {
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity)
                             .background(.ultraThinMaterial, ignoresSafeAreaEdges: .top)
+                            #endif
                         }
                     }
                 .ambientPage()

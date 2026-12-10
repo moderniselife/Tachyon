@@ -107,6 +107,13 @@ pub struct Release {
     /// Lowercase ISO 639-1 codes, plus `"multi"` for MULTi releases.
     pub languages: Vec<String>,
     pub dual_audio: bool,
+    /// DUBBED: the audio was dubbed (into the language named beside it, if any).
+    #[serde(default)]
+    pub dubbed: bool,
+    /// VOSTFR, SUBBED, "English subtitles": original audio with subtitles in the language named
+    /// (that language is *not* the audio).
+    #[serde(default)]
+    pub subbed: bool,
     pub multi_sub: bool,
     pub group: Option<String>,
     /// Anime CRC32 in upper case.

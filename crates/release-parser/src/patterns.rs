@@ -50,7 +50,7 @@ re!(RE_DUAL, r"(?i)(dual[ ._\-]?audio|dual)");
 re!(RE_MULTISUB, r"(?i)(multi[ ._\-]?subs?|multiple[ ._\-]?subs?|msubs?)");
 re!(
     RE_LANG,
-    r"(?i)(english|eng|german|ger|deu|french|truefrench|vostfr|vff|vfq|vfi|italian|ita|spanish|spa|latino|castellano|japanese|jap|jpn|korean|kor|russian|rus|portuguese|por|hindi|chinese|mandarin|cantonese|dutch|swedish|norwegian|danish|finnish|polish|turkish|arabic|thai|hebrew|czech|hungarian|greek|ukrainian|vietnamese|multi)"
+    r"(?i)(english|eng|german|ger|deu|french|truefrench|vostfr|vff|vfq|vfi|italian|ita|spanish|spa|latino|castellano|japanese|jap|jpn|korean|kor|russian|rus|portuguese|por|hindi|chinese|mandarin|cantonese|dutch|swedish|norwegian|danish|finnish|polish|turkish|arabic|thai|hebrew|czech|hungarian|greek|ukrainian|vietnamese|tamil|telugu|nordic|esp|pl|dubbed|dub|subbed|multi)"
 );
 re!(RE_OVA, r"(?-i:(OVA|OAD|ONA)s?)(?:[ ._\-]?(\d{1,3}))?");
 

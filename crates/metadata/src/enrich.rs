@@ -142,7 +142,7 @@ pub fn valid_image_path(p: &str) -> bool {
 /// whose field is not locked.
 const MATCH_KEYS: &[&str] = &[
     "tmdbMatched", "tmdbDepth", "enrichedAt", "status", "cast", "genres", "networks", "studios", "contentRating", "certifications", "keywords", "videos",
-    "recommendations", "similar", "originalTitle", "originalLanguage", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate",
+    "recommendations", "similar", "originalTitle", "originalLanguage", "spokenLanguages", "originCountry", "collection", "localizedTitle", "runtimeMs", "rating", "releaseDate", "lastAirDate",
     "tagline", "poster", "backdrop", "logo", "bg", "ink", "tmdbDuplicateOf", "matchConfidence", "matchSource", "matchReviewed", "ratings", "ratingsAt",
     "fanartAt", "clearlogo", "clearart", "banner", "anilistAt", "anime",
 ];
@@ -763,6 +763,14 @@ impl Enricher {
         }
         if let Some(l) = d.original_language.as_deref().filter(|l| !l.is_empty()) {
             set.insert("originalLanguage".into(), json!(l));
+        }
+        let spoken = d.spoken_language_codes();
+        if !spoken.is_empty() {
+            set.insert("spokenLanguages".into(), json!(spoken));
+        }
+        let countries = d.country_codes();
+        if !countries.is_empty() {
+            set.insert("originCountry".into(), json!(countries));
         }
         if let Some(c) = &d.belongs_to_collection {
             set.insert("collection".into(), json!({"id": c.id, "name": c.name}));

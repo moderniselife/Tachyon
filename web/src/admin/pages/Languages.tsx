@@ -9,18 +9,25 @@ import {
   hiddenSummary,
   hidingDraftState,
   proposalText,
+  requestAllConfirm,
+  REASON_LABEL,
   ruleFor,
   setLibraryMode,
+  SOURCE_LABEL,
+  sourceBreakdown,
   STATUS_LABEL,
   toggleCode,
+  unknownBreakdown,
   useHidingAction,
   useHidingConfig,
+  useHidingLanguages,
   useHidingTitles,
   useLanguageAction,
   useLanguageConfig,
   useLanguageItems,
   useLanguageScan,
   useRecheckHiding,
+  useRequestAll,
   useSaveHiding,
   useSaveLanguageConfig,
   type AnimeRule,
@@ -99,12 +106,18 @@ function HidingSwitch({ c }: { c: HidingConfig }) {
         checked={c.enabled}
         onChange={(enabled) => save.mutate({ enabled })}
         label={c.enabled ? 'On: titles without audio in a wanted language are hidden' : 'Off: nothing is hidden'}
-        description="A movie, show or episode is hidden when none of its copies has an audio track in one of your wanted languages (a MULTi file with English is fine). Audio that can’t be told is never hidden. Hidden titles count as missing, so they can be requested in English."
+        description="A movie, show or episode is hidden when none of its copies has audio in one of your wanted languages. That is worked out without reading your files: from probed audio tracks, tags in the file and folder names (GERMAN, iTALiAN, MULTi, kdrama/ ...), TMDB’s original language and country, and the rest of the show. Anything with no signal at all is never hidden. Hidden titles count as missing, so they can be requested in English."
       />
       <p className="ad-muted" aria-live="polite">
         {c.enabled ? (checking ? `Checking your library… ${c.counts.pending.toLocaleString('en-US')} left. ` : '') + hiddenSummary(c.counts) : 'Turn it on to start; nothing changes until you do.'}
-        {c.enabled && c.counts.unknown > 0 && ` · ${c.counts.unknown.toLocaleString('en-US')} with audio that can’t be told (shown, listed below)`}
+        {c.enabled && c.counts.unknown > 0 && ` · ${c.counts.unknown.toLocaleString('en-US')} can’t be told yet (shown, listed below)`}
       </p>
+      {c.enabled && c.counts.unknown > 0 && (
+        <ul className="ad-muted" aria-label="Why these can’t be told">
+          {unknownBreakdown(c.counts).map((l) => <li key={l}>{l}</li>)}
+        </ul>
+      )}
+      {c.enabled && sourceBreakdown(c.counts).length > 0 && <p className="ad-muted">Decided without reading any file: {sourceBreakdown(c.counts).join(', ')}.</p>}
       <div className="ad-actions">
         <button type="button" className="btn focusable" disabled={!c.enabled || recheck.isPending || checking} onClick={() => recheck.mutate()}>{checking ? 'Checking…' : 'Re-check now'}</button>
       </div>
@@ -206,6 +219,87 @@ function HidingRules({ c }: { c: HidingConfig }) {
   );
 }
 
+/** Asking for English versions on its own: for English titles whose only copy is a dub. */
+function AutoRequest({ c }: { c: HidingConfig }) {
+  const save = useSaveHiding();
+  const [perHour, setPerHour] = useState(String(c.autoRequestsPerHour));
+  useEffect(() => setPerHour(String(c.autoRequestsPerHour)), [c.autoRequestsPerHour]);
+  const n = Number(perHour);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 1000;
+  return (
+    <Card title="Request the English version automatically">
+      <Toggle
+        checked={c.autoRequestEnglish}
+        onChange={(autoRequestEnglish) => save.mutate({ autoRequestEnglish })}
+        label={c.autoRequestEnglish ? 'On: English titles that only exist as a dub are requested in English' : 'Off: nothing is requested on its own'}
+        description="When a title is hidden because its file is in another language but the title itself is English (an English film whose only copy is a German dub), Tachyon files a request for the English version, once per title. It goes through the normal request system as the first admin, so request limits and approvals apply, and the search only accepts releases with English audio."
+      />
+      {c.autoRequestEnglish && !c.requestsNative && <p className="req-error" role="alert">Requests are not set to native fulfilment, so nothing will be requested. Change that under Requests.</p>}
+      <form
+        className="ad-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) save.mutate({ autoRequestsPerHour: n });
+        }}
+      >
+        <Field label="Most automatic requests per hour" hint={`${c.autoRequestsLastHour} made in the last hour.`}>
+          <input className="ad-input" type="number" min={1} max={1000} value={perHour} onChange={(e) => setPerHour(e.target.value)} />
+        </Field>
+        <div className="ad-actions">
+          <button type="submit" className="btn btn-sm focusable" disabled={!valid || n === c.autoRequestsPerHour || save.isPending}>Save</button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Hidden titles grouped by language, with one button per language. */
+function RequestByLanguage() {
+  const q = useHidingLanguages();
+  const all = useRequestAll();
+  return (
+    <Card title="Request English versions by language">
+      <Async q={q}>
+        {(d) =>
+          d.languages.length === 0 ? (
+            <Empty>Nothing is hidden, so there is nothing to request.</Empty>
+          ) : (
+            <ul className="dup-list">
+              {d.languages.map((g) => (
+                <li key={g.code || 'unknown'} className="dup-item">
+                  <div className="dup-head">
+                    <strong>{g.name}</strong>
+                    <Pill tone="warn">{g.titles.toLocaleString('en-US')} {g.titles === 1 ? 'title' : 'titles'}</Pill>
+                  </div>
+                  <p className="ad-muted">
+                    {g.movies > 0 && `${g.movies.toLocaleString('en-US')} ${g.movies === 1 ? 'film' : 'films'}`}
+                    {g.movies > 0 && g.titles > g.movies && ', '}
+                    {g.titles > g.movies && `${(g.titles - g.movies).toLocaleString('en-US')} shows (${g.episodes.toLocaleString('en-US')} episodes)`}
+                    {g.requested > 0 && ` · ${g.requested.toLocaleString('en-US')} already requested`}
+                    {g.noTmdb > 0 && ` · ${g.noTmdb.toLocaleString('en-US')} with no TMDB match`}
+                  </p>
+                  <div className="ad-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm focusable"
+                      disabled={all.isPending || g.requestable === 0 || g.code === ''}
+                      onClick={() => {
+                        if (window.confirm(requestAllConfirm(g))) all.mutate(g.code);
+                      }}
+                    >
+                      {g.requestable === 0 ? 'All requested' : `Request all in ${g.name} (${g.requestable.toLocaleString('en-US')})`}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Async>
+    </Card>
+  );
+}
+
 function HiddenRow({ t, exempt }: { t: HiddenTitle; exempt?: boolean }) {
   const act = useHidingAction();
   const busy = act.isPending;
@@ -215,14 +309,18 @@ function HiddenRow({ t, exempt }: { t: HiddenTitle; exempt?: boolean }) {
       <div className="dup-head">
         <Link to={`/title/${t.id}`} className="focusable"><strong>{t.title}{t.year ? ` (${t.year})` : ''}</strong></Link>
         {!exempt && <Pill tone={t.kept ? 'muted' : 'warn'}>{t.kept ? 'Kept hidden' : 'Hidden'}</Pill>}
+        {!exempt && t.requested && <Pill tone="accent">English requested</Pill>}
       </div>
-      <p className="ad-muted">{exempt ? 'Marked as fine: always shown.' : t.kind === 'show' ? `${t.summary} (${t.hiddenEpisodes} episodes)` : t.summary}</p>
+      <p className="ad-muted">
+        {exempt ? 'Marked as fine: always shown.' : t.kind === 'show' ? `${t.summary} (${t.hiddenEpisodes} episodes)` : t.summary}
+        {!exempt && t.source && ` · decided by ${SOURCE_LABEL[t.source].toLowerCase()}`}
+      </p>
       <div className="ad-actions">
         {exempt ? (
           <button type="button" className="btn btn-sm focusable" disabled={busy} onClick={() => go('unexempt')}>Apply the rules again</button>
         ) : (
           <>
-            <button type="button" className="btn btn-primary btn-sm focusable" disabled={busy || !canRequest(t)} title={canRequest(t) ? undefined : 'No TMDB match to request'} onClick={() => go('request')}>Request English</button>
+            <button type="button" className="btn btn-primary btn-sm focusable" disabled={busy || !canRequest(t) || t.requested} title={canRequest(t) ? undefined : 'No TMDB match to request'} onClick={() => go('request')}>{t.requested ? 'Requested' : 'Request English version'}</button>
             {!t.kept && <button type="button" className="btn btn-sm focusable" disabled={busy} onClick={() => go('keep')}>Keep</button>}
             {t.kept && <button type="button" className="btn btn-sm focusable" disabled={busy} onClick={() => go('unkeep')}>Ask again</button>}
             <button type="button" className="btn btn-sm focusable" disabled={busy} onClick={() => go('exempt')}>Mark as fine</button>
@@ -243,13 +341,14 @@ function NotInYourLanguage() {
             {d.hidden.length === 0 ? <Empty>No hidden movies or shows.</Empty> : <ul className="dup-list">{d.hidden.map((t) => <HiddenRow key={t.id} t={t} />)}</ul>}
             {d.unknown.length > 0 && (
               <>
-                <h3>Audio can’t be told ({d.unknown.length})</h3>
-                <p className="ad-muted">These are shown. Their audio tracks have no language and nothing in the name says which.</p>
+                <h3>Can’t be told ({d.counts.unknown.toLocaleString('en-US')})</h3>
+                <p className="ad-muted">These are shown. None of the signals (audio tracks, names, folders, TMDB, the rest of the show) says which language they are in. The first {d.unknown.length} are listed.</p>
                 <ul className="dup-list">
                   {d.unknown.map((u) => (
                     <li key={u.id} className="dup-item">
                       <Link to={`/title/${u.id}`} className="focusable">{u.title}{u.year ? ` (${u.year})` : ''}</Link>
                       {u.unknownEpisodes ? <span className="ad-muted"> · {u.unknownEpisodes} episodes</span> : null}
+                      {u.reason ? <span className="ad-muted"> · {REASON_LABEL[u.reason]}</span> : null}
                     </li>
                   ))}
                 </ul>
@@ -276,6 +375,8 @@ function Hiding() {
         <>
           <HidingSwitch c={c} />
           <HidingRules c={c} />
+          {c.enabled && <AutoRequest c={c} />}
+          {c.enabled && <RequestByLanguage />}
           {c.enabled && <NotInYourLanguage />}
         </>
       )}

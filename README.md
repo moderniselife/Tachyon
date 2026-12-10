@@ -1,4 +1,22 @@
-# Tachyon
+<p align="center">
+  <img src="docs/brand/readme-hero.jpg" alt="Tachyon: every film you own, one press away" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/brand/icon-256.png" alt="" width="96"><br>
+  <b>Every film you own. One press away.</b><br>
+  A media server for libraries too big for anything else: it starts any title in about a second,
+  wherever the file lives, on every screen in the house.
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="docs/install-apps.md">Apps</a> ·
+  <a href="docs/site/src/index.md">User guide</a> ·
+  <a href="docs/roadmap.md">Roadmap</a>
+</p>
+
+---
 
 Tachyon is a media server for very large libraries (aiming at 10 PB and millions of files) whose
 files mostly live on remote sources: debrid services, WebDAV servers, rclone mounts and plain
@@ -10,6 +28,14 @@ and a Jellyfin-compatible API.
 **Status:** pre-release, running daily on a 1.5 PB home library (517k files). The
 [roadmap](docs/roadmap.md) lists what is done and what is left; the user guide is in
 [docs/site](docs/site/src/index.md).
+
+<p align="center">
+  <img src="docs/brand/readme-features.jpg" alt="Films and shows, live TV, and every screen" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/brand/readme-phones.jpg" alt="Tachyon on iPhone: home, a film, live TV and search" width="100%">
+</p>
 
 ## How it starts a title fast
 
@@ -180,6 +206,14 @@ apps/android/      Android and Android TV app (Compose)
 deploy/            installer, Docker Compose, example configuration, systemd unit
 docs/              roadmap, API notes, user guide (docs/site)
 ```
+
+## Credits
+
+The screenshots show films from the Blender Foundation's open movie projects (Sintel, Tears of
+Steel, Big Buck Bunny, Elephants Dream, Cosmos Laundromat, Spring, Sprite Fright, Charge,
+Caminandes and Glass Half), © Blender Foundation, www.blender.org, used under Creative Commons
+Attribution licences. Details are in [docs/site/marketing/CREDITS.md](docs/site/marketing/CREDITS.md).
+The brand files and App Store images are in [docs/brand](docs/brand).
 
 ## License
 

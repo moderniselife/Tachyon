@@ -60,6 +60,9 @@ private struct PagerKey: Hashable {
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     let library: Library
+    /// Draw the ambient backdrop; off when a parent (the Shows tab with its library switcher)
+    /// draws one behind both, so there is no band between them.
+    var ambient = true
     @State private var filter: LibraryFilter = .all
     @State private var sort: LibrarySort = .title
     @State private var pager = LibraryPager()
@@ -101,7 +104,7 @@ struct LibraryView: View {
             }
             .padding(.bottom, 40)
         }
-        .ambientPage()
+        .background { if ambient { AmbientBackdrop(art: app.ambient) } }
         .task(id: key) {
             pager.reset()
             await loadMore()
@@ -194,17 +197,22 @@ struct LibraryKindView: View {
                 .ambientPage()
             } else {
                 let current = libs.first { $0.id == chosen } ?? libs[0]
-                VStack(spacing: 0) {
-                    if libs.count > 1 {
-                        Picker("Library", selection: Binding(get: { current.id }, set: { chosen = $0 })) {
-                            ForEach(libs) { Text($0.name).tag($0.id) }
+                // The switcher floats over the grid on frosted glass, so the page scrolls under it
+                // and the backdrop runs to the top edge, the same as a library with no switcher.
+                LibraryView(library: current, ambient: false).id(current.id)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if libs.count > 1 {
+                            Picker("Library", selection: Binding(get: { current.id }, set: { chosen = $0 })) {
+                                ForEach(libs) { Text($0.name).tag($0.id) }
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(.horizontal, Metrics.gutter)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity)
+                            .background(.ultraThinMaterial, ignoresSafeAreaEdges: .top)
                         }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, Metrics.gutter)
-                        .padding(.top, 8)
                     }
-                    LibraryView(library: current).id(current.id)
-                }
+                .ambientPage()
             }
         }
         .task { if app.libraries.isEmpty { await app.loadLibraries() } }

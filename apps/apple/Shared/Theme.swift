@@ -95,7 +95,9 @@ enum Metrics {
         if let forced = regularWidthOverride { return forced }
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         let window = windows.first(where: \.isKeyWindow) ?? windows.first
-        return window?.traitCollection.horizontalSizeClass == .regular
+        // A large iPhone on its side is regular width but compact height: it keeps phone sizes.
+        guard let t = window?.traitCollection else { return false }
+        return t.horizontalSizeClass == .regular && t.verticalSizeClass != .compact
     }
     #else
     static var isRegularWidth: Bool { false }

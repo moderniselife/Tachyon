@@ -1,13 +1,14 @@
 import SwiftUI
 import TachyonKit
 
-/// Compact width (iPhone, a foldable's outer display): bottom tab bar. Regular width (iPad, a foldable's
-/// inner display): sidebar split view. The selected section and each section's navigation stack live
+/// Compact width (iPhone in any orientation, a foldable's outer display): bottom tab bar. Regular width
+/// (iPad, a foldable's inner display): sidebar split view. The selected section and each section's navigation stack live
 /// here, above the switch, so folding or unfolding keeps the user where they were.
 struct MainShell: View {
     @Environment(AppModel.self) private var app
     @Environment(OfflineManager.self) private var offline
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var selection: AppSection = .home
     @State private var paths: [AppSection: NavigationPath] = [:]
 
@@ -20,7 +21,9 @@ struct MainShell: View {
         Group {
             if app.offlineOnly {
                 OfflineShell()
-            } else if sizeClass == .regular {
+            } else if sizeClass == .regular && heightClass != .compact {
+                // A large iPhone on its side reports regular width too, but compact height: a
+                // sidebar would take half its short screen, so it keeps the tab bar.
                 SidebarShell(selection: $selection, path: path(for:))
             } else {
                 PhoneTabs(selection: $selection, path: path(for:))

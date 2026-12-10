@@ -194,18 +194,27 @@ struct HeroView: View {
     }
 
     var body: some View {
-        ArtView(art: hero.card.art, title: "", shape: .backdrop, pixelWidth: Metrics.isTV ? 1920 : 1000)
-            .containerRelativeFrame(.vertical) { h, _ in h * (Metrics.isTV ? 0.78 : 0.68) }
+        // The billboard is as tall as most of the screen, but never shorter than its text (a
+        // phone on its side is short). The picture sits behind, edge to edge past the notch; the
+        // text stays inside the safe area.
+        Color.clear
+            .containerRelativeFrame(.vertical) { h, _ in Metrics.isTV ? h * 0.78 : max(h * 0.68, Metrics.pick(440, pad: 520, tv: 0)) }
             .frame(maxWidth: .infinity)
-            .overlay {
-                // Bottom-left scrim so the text always reads, fading into the night canvas below.
-                ZStack {
-                    LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Palette.night.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
-                    LinearGradient(colors: [Palette.night.opacity(0.65), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.75, y: 0.5))
-                }
+            .background {
+                ArtView(art: hero.card.art, title: "", shape: .backdrop, pixelWidth: Metrics.isTV ? 1920 : 1000)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .overlay {
+                        // Bottom-left scrim so the text always reads, fading into the night canvas below.
+                        ZStack {
+                            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Palette.night.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
+                            LinearGradient(colors: [Palette.night.opacity(0.65), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.75, y: 0.5))
+                        }
+                    }
+                    // Art and scrim fade out together into the ambient wash below rather than ending on an edge.
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .ignoresSafeArea(edges: .horizontal)
             }
-            // Art and scrim fade out together into the ambient wash below rather than ending on an edge.
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .overlay(alignment: .bottomLeading) { text }
             .ignoresSafeArea(edges: .top)
             .padding(.bottom, -Metrics.pick(48, tv: 72))

@@ -66,6 +66,12 @@ targets:
       - path: tvOS
     dependencies:
       - package: TachyonKit
+      - target: TachyonTVTopShelf
+    entitlements:
+      path: Config/TachyonTV.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.mojolayers.tachyon.shared
     info:
       path: Config/Tachyon-tvOS-Info.plist
       properties:
@@ -80,11 +86,47 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
         ITSAppUsesNonExemptEncryption: false
+        # The top shelf extension reads the session from this Keychain group (TopShelfStore).
+        TachyonSharedKeychainGroup: $(AppIdentifierPrefix)com.mojolayers.tachyon.shared
+        # Top shelf items open tachyon://title/{id} and tachyon://play/{id}.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.mojolayers.tachyon
+            CFBundleURLSchemes: [tachyon]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mojolayers.tachyon
         PRODUCT_NAME: Tachyon
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
+  TachyonTVTopShelf:
+    type: tv-app-extension
+    platform: tvOS
+    sources:
+      - path: TopShelf
+    dependencies:
+      - package: TachyonKit
+      - sdk: TVServices.framework
+    entitlements:
+      path: Config/TachyonTVTopShelf.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.mojolayers.tachyon.shared
+    info:
+      path: Config/TachyonTVTopShelf-Info.plist
+      properties:
+        CFBundleDisplayName: Tachyon
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        TachyonSharedKeychainGroup: $(AppIdentifierPrefix)com.mojolayers.tachyon.shared
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.tv-top-shelf
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ContentProvider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mojolayers.tachyon.topshelf
+        PRODUCT_NAME: TachyonTopShelf
+        APPLICATION_EXTENSION_API_ONLY: YES
   TachyonKitTests:
     type: bundle.unit-test
     platform: iOS

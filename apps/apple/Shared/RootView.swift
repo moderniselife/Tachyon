@@ -21,8 +21,11 @@ struct RootView: View {
         .tint(app.accentColor)
         .preferredColorScheme(.dark)
         .task { await app.bootstrap() }
-        .task(id: app.phase) { if app.phase == .ready { await app.loadServerFeatures() } }
-        .fullScreenCover(item: $bindable.playing, onDismiss: { app.refreshToken += 1 }) { target in
+        .task(id: app.phase) {
+            app.syncTopShelf()
+            if app.phase == .ready { await app.loadServerFeatures() }
+        }
+        .fullScreenCover(item: $bindable.playing, onDismiss: { app.refreshToken += 1; app.syncTopShelf() }) { target in
             PlayerScreen(titleId: target.titleId, queue: target.queue, fileId: target.fileId)
                 .environment(app)
                 .environment(\.accent, app.accentColor)

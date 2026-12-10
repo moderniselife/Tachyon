@@ -13,6 +13,7 @@ struct TachyonTVApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .onOpenURL { model.open(url: $0) }
         }
     }
 }

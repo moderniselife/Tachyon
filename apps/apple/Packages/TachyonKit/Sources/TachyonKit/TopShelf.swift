@@ -1,0 +1,143 @@
+import Foundation
+import Security
+
+/// What the Apple TV top shelf extension needs to show the signed-in person's rows.
+public struct TopShelfSession: Codable, Equatable, Sendable {
+    public let server: String
+    public let token: String
+    public let profileId: String?
+
+    public init(server: String, token: String, profileId: String?) {
+        self.server = server
+        self.token = token
+        self.profileId = profileId
+    }
+}
+
+/// Keeps the session in a Keychain group the app and its top shelf extension both belong to.
+/// The group comes from the `TachyonSharedKeychainGroup` Info.plist key, so it carries the team prefix.
+public enum TopShelfStore {
+    static let service = "app.tachyon.topshelf"
+    static let account = "session"
+
+    public static var sharedGroup: String? {
+        Bundle.main.object(forInfoDictionaryKey: "TachyonSharedKeychainGroup") as? String
+    }
+
+    private static func query(_ group: String?) -> [String: Any] {
+        var q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        if let group, !group.isEmpty { q[kSecAttrAccessGroup as String] = group }
+        return q
+    }
+
+    /// Saves the session, or removes it when `nil` (signed out). Returns whether the Keychain accepted it.
+    @discardableResult
+    public static func save(_ session: TopShelfSession?, accessGroup: String? = sharedGroup) -> Bool {
+        SecItemDelete(query(accessGroup) as CFDictionary)
+        guard let session, let data = try? JSONEncoder().encode(session) else { return true }
+        var q = query(accessGroup)
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    public static func load(accessGroup: String? = sharedGroup) -> TopShelfSession? {
+        var q = query(accessGroup)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return try? JSONDecoder().decode(TopShelfSession.self, from: data)
+    }
+}
+
+/// Links the top shelf opens the app with: `tachyon://title/{id}` and `tachyon://play/{id}`.
+public enum TopShelfLink: Equatable, Sendable {
+    case title(String)
+    case play(String)
+
+    public static let scheme = "tachyon"
+
+    public init?(url: URL) {
+        guard url.scheme?.lowercased() == Self.scheme, let host = url.host?.lowercased() else { return nil }
+        let id = url.pathComponents.filter { $0 != "/" }.first ?? ""
+        guard !id.isEmpty else { return nil }
+        switch host {
+        case "title": self = .title(id)
+        case "play": self = .play(id)
+        default: return nil
+        }
+    }
+
+    public var url: URL {
+        var c = URLComponents()
+        c.scheme = Self.scheme
+        switch self {
+        case .title(let id): c.host = "title"; c.path = "/" + id
+        case .play(let id): c.host = "play"; c.path = "/" + id
+        }
+        return c.url!
+    }
+}
+
+/// One item on the top shelf, worked out from a home row card. Kept free of TVServices so it can be tested.
+public struct TopShelfEntry: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let image1x: URL?
+    public let image2x: URL?
+    public let progress: Double?
+    public let open: URL
+    public let play: URL?
+}
+
+/// One titled row of the top shelf.
+public struct TopShelfSectionModel: Equatable, Sendable {
+    public let title: String
+    public let entries: [TopShelfEntry]
+}
+
+public enum TopShelfBuilder {
+    /// How many items each row holds; the top shelf shows only a screen or two of them.
+    public static let perRow = 12
+
+    /// "Continue watching" first, then the first "Recently added" row, each in landscape art.
+    public static func sections(from home: HomeData, client: TachyonClient) -> [TopShelfSectionModel] {
+        var out: [TopShelfSectionModel] = []
+        if let row = home.rows.first(where: { $0.id == "continue" }) {
+            let entries = row.items.prefix(perRow).map { entry(for: $0, client: client) }
+            if !entries.isEmpty { out.append(TopShelfSectionModel(title: row.title, entries: Array(entries))) }
+        }
+        if let row = home.rows.first(where: { $0.id.hasPrefix("recently-added") }) {
+            let entries = row.items.prefix(perRow).map { entry(for: $0, client: client) }
+            if !entries.isEmpty { out.append(TopShelfSectionModel(title: row.title, entries: Array(entries))) }
+        }
+        return out
+    }
+
+    static func entry(for card: MediaCard, client: TachyonClient) -> TopShelfEntry {
+        let art: String?
+        let title: String
+        if let e = card.episode {
+            art = e.art.thumb ?? e.art.backdrop ?? e.art.poster
+            title = e.code.isEmpty ? e.showTitle : "\(e.showTitle) · \(e.code)"
+        } else {
+            art = card.art.backdrop ?? card.art.thumb ?? card.art.poster
+            title = card.title
+        }
+        let progress = card.progress.flatMap { $0 > 0 && $0 < 1 ? $0 : nil }
+        return TopShelfEntry(
+            id: card.id,
+            title: title,
+            image1x: client.mediaURL(art, width: 640),
+            image2x: client.mediaURL(art, width: 1280),
+            progress: progress,
+            open: TopShelfLink.title(card.id).url,
+            play: card.playable ? TopShelfLink.play(card.id).url : nil
+        )
+    }
+}

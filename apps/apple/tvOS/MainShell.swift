@@ -5,10 +5,11 @@ import TachyonKit
 struct MainShell: View {
     @Environment(AppModel.self) private var app
     @State private var selection: AppSection = .home
+    @State private var path = NavigationPath()
     @Namespace private var heroNamespace
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             SectionContent(section: selection)
                 .id(selection)
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -18,6 +19,22 @@ struct MainShell: View {
                 .focusScope(heroNamespace)
                 .environment(\.heroNamespace, heroNamespace)
                 .tachyonDestinations()
+        }
+        .onAppear(perform: openPendingLink)
+        .onChange(of: app.pendingLink) { openPendingLink() }
+    }
+
+    /// A top shelf item: its title page, or straight into playback.
+    private func openPendingLink() {
+        guard let link = app.pendingLink else { return }
+        app.pendingLink = nil
+        switch link {
+        case .title(let id):
+            selection = .home
+            path = NavigationPath()
+            path.append(Route.title(id))
+        case .play(let id):
+            app.play(id)
         }
     }
 }

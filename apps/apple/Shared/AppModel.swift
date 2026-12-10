@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(tvOS)
+import TVServices
+#endif
 import TachyonKit
 import Observation
 
@@ -64,6 +67,8 @@ final class AppModel {
     let audiobook = AudiobookController()
     /// Bumped when playback ends so screens refresh their progress.
     var refreshToken = 0
+    /// A top shelf link waiting for the main screen (Apple TV): opened once the person is signed in.
+    var pendingLink: TopShelfLink?
 
     /// Title pages already loaded, so folding or unfolding (which rebuilds the shell) does not refetch them.
     @ObservationIgnored var titleModels: [String: TitleModel] = [:]
@@ -375,6 +380,25 @@ final class AppModel {
         music.pause()
         audiobook.pause()
         offlinePlaying = item
+    }
+
+    /// `tachyon://` links from the Apple TV top shelf.
+    func open(url: URL) {
+        guard let link = TopShelfLink(url: url) else { return }
+        pendingLink = link
+    }
+
+    /// Hands the session to the Apple TV top shelf extension, or takes it away after signing out,
+    /// and asks tvOS to load the shelf again.
+    func syncTopShelf() {
+        #if os(tvOS)
+        var session: TopShelfSession?
+        if phase == .ready, let client, let token = client.token {
+            session = TopShelfSession(server: client.baseURL.absoluteString, token: token, profileId: client.profileId)
+        }
+        TopShelfStore.save(session)
+        TVTopShelfContentProvider.topShelfContentDidChange()
+        #endif
     }
 
     func play(_ titleId: String, fileId: String? = nil) {

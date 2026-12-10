@@ -83,6 +83,29 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
 
+      # The archive is unsigned, so it carries no entitlements, and the export signs with the
+      # entitlements it finds. Sign the archived bundles ad hoc with the entitlements files first
+      # (the Apple TV app and its top shelf extension share a Keychain group), innermost first.
+      - name: Embed entitlements
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/app.xcarchive/Products/Applications/Tachyon.app"
+          sign() {
+            local bundle="$1" ents="$2" bundle_id="$3" out="$RUNNER_TEMP/$(basename "$ents").resolved"
+            sed 's/\$(AppIdentifierPrefix)/8PC26TP9ZH./g' "$ents" > "$out"
+            /usr/libexec/PlistBuddy -c "Add :application-identifier string 8PC26TP9ZH.$bundle_id" "$out"
+            /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string 8PC26TP9ZH" "$out"
+            codesign --force --sign - --entitlements "$out" "$bundle"
+            echo "$bundle:"; codesign -d --entitlements - --xml "$bundle" | plutil -p -
+          }
+          if [ -f Config/TachyonTVTopShelf.entitlements ] && [ -d "$app/PlugIns/TachyonTopShelf.appex" ] && [ "${{ matrix.platform }}" = tvOS ]; then
+            sign "$app/PlugIns/TachyonTopShelf.appex" Config/TachyonTVTopShelf.entitlements com.mojolayers.tachyon.topshelf
+          fi
+          if [ "${{ matrix.platform }}" = tvOS ]; then
+            sign "$app" Config/TachyonTV.entitlements com.mojolayers.tachyon
+            codesign -d --entitlements - --xml "$app" | grep -q com.mojolayers.tachyon.shared || { echo "::error::Apple TV app lost its Keychain group"; exit 1; }
+          fi
+
       - name: Upload to App Store Connect
         run: |
           set -o pipefail

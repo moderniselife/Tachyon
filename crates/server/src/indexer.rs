@@ -304,7 +304,7 @@ impl Indexer {
             }
             Ok(Err(e)) => {
                 let why = e.to_string();
-                // The source is down (its circuit is open, or it answered 5xx): nothing wrong
+                // The source is down (its circuit is open): nothing wrong
                 // with the file. Park every job for that source until it has had a rest, instead
                 // of failing each one in turn (which marked 2,000 files failed for a day).
                 if source_down(&why) {
@@ -495,9 +495,10 @@ impl Indexer {
 }
 
 /// Whether an index build failed because the source itself is down rather than the file: its
-/// circuit is open, or it answered 500, 502, 503 or 504.
+/// circuit is open (after a run of failures). A single 5xx stays the file's own failure: a debrid
+/// source answers 503 for one dead link while the rest of it works.
 fn source_down(why: &str) -> bool {
-    why.contains("is failing; not trying it for a while") || ["answered 500", "answered 502", "answered 503", "answered 504"].iter().any(|s| why.contains(s))
+    why.contains("is failing; not trying it for a while")
 }
 
 #[cfg(test)]
@@ -505,7 +506,7 @@ mod tests {
     #[test]
     fn a_source_that_is_down_is_not_the_files_fault() {
         assert!(super::source_down("rd is failing; not trying it for a while"));
-        assert!(super::source_down("http://127.0.0.1:9116/x answered 503"));
+        assert!(!super::source_down("http://127.0.0.1:9116/x answered 503"), "one dead link");
         assert!(!super::source_down("http://127.0.0.1:9116/x answered 404"));
         assert!(!super::source_down("not found: movies/x.mkv"));
     }

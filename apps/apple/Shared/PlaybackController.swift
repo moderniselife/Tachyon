@@ -175,6 +175,10 @@ final class PlaybackController {
         case .play(let url, let isHLS):
             modeLabel = isHLS ? ((s.method ?? "").isEmpty ? "HLS" : (s.method ?? "").capitalized + " (HLS)") : "Direct play"
             attach(url: url)
+            // Ask to play now: the player shows its loading spinner (not a play button) and starts
+            // by itself once ready. An HLS stream already begins at the resume point (the playlist
+            // says where); a plain file resuming part-way waits for the seek instead.
+            if isHLS || s.startMs <= 5_000 { player.play() }
             phase = .playing
             startProgressReports()
             installNowPlaying(art: s.title.art, client: client)

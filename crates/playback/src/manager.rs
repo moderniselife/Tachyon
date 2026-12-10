@@ -679,7 +679,7 @@ impl PlaybackService {
 
     pub fn media_playlist(&self, id: &str) -> Result<String, FetchError> {
         let s = self.hls_session(id)?;
-        Ok(hls::media_playlist(&s.plan))
+        Ok(hls::media_playlist(&s.plan, s.start_segment))
     }
 
     /// Whether this session's next run goes to a remote worker.

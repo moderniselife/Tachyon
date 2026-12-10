@@ -23,12 +23,18 @@ pub fn master_playlist(r: &Rendition, index_uri: &str) -> String {
 }
 
 /// The full VOD playlist: every segment is listed up front, so a client can seek anywhere
-/// and the server starts producing from there.
-pub fn media_playlist(plan: &SegmentPlan) -> String {
+/// and the server starts producing from there. `start` is the segment playback resumes at: the
+/// playlist says so (`EXT-X-START`), so a player begins there instead of loading the opening
+/// segments first and seeking afterwards (which would start the encoder twice).
+pub fn media_playlist(plan: &SegmentPlan, start: usize) -> String {
     let target = plan.max_duration().ceil().max(1.0) as u64;
     let mut s = format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n"
     );
+    if let Some(seg) = plan.segments.get(start).filter(|_| start > 0) {
+        s += &format!("#EXT-X-START:TIME-OFFSET={:.3},PRECISE=YES\n", seg.start);
+    }
+    s += "#EXT-X-MAP:URI=\"init.mp4\"\n";
     for (i, seg) in plan.segments.iter().enumerate() {
         s += &format!("#EXTINF:{:.3},\n{i}.m4s\n", seg.dur);
     }
@@ -54,8 +60,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_resumed_playlist_says_where_to_start() {
+        let plan = SegmentPlan::grid(40.0);
+        assert!(!media_playlist(&plan, 0).contains("EXT-X-START"));
+        let p = media_playlist(&plan, 3);
+        let at = plan.segments[3].start;
+        assert!(p.contains(&format!("#EXT-X-START:TIME-OFFSET={at:.3},PRECISE=YES\n")), "{p}");
+        assert!(p.find("EXT-X-START").unwrap() < p.find("EXT-X-MAP").unwrap());
+    }
+
+    #[test]
     fn media_playlist_lists_every_segment() {
-        let p = media_playlist(&SegmentPlan::grid(9.5));
+        let p = media_playlist(&SegmentPlan::grid(9.5), 0);
         let lines: Vec<&str> = p.lines().collect();
         assert_eq!(lines[0], "#EXTM3U");
         assert!(p.contains("#EXT-X-TARGETDURATION:4\n"));
@@ -69,7 +85,7 @@ mod tests {
     #[test]
     fn keyframe_plans_use_their_own_durations() {
         let plan = SegmentPlan::from_keyframes(&[0.0, 5.5, 11.0], 14.0, 4.0).unwrap();
-        let p = media_playlist(&plan);
+        let p = media_playlist(&plan, 0);
         assert!(p.contains("#EXTINF:5.500,\n0.m4s"));
         assert!(p.contains("#EXTINF:3.000,\n2.m4s"));
         assert!(p.contains("#EXT-X-TARGETDURATION:6\n"));

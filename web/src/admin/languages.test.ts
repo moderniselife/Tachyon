@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canRequest, hiddenSummary, hidingDraftState, noticeText, proposalText, ruleFor, setLibraryMode, toggleCode, type HidingConfig } from './languages';
+import { canRequest, hiddenSummary, hidingDraftState, noticeText, proposalText, requestAllConfirm, ruleFor, setLibraryMode, sourceBreakdown, toggleCode, unknownBreakdown, type HidingConfig, type HidingCounts } from './languages';
 
 describe('languages', () => {
   it('words the title notice', () => {
@@ -19,9 +19,13 @@ const saved: HidingConfig = {
   animeLanguages: ['ja', 'en'],
   libraries: {},
   whenReplaced: 'keep',
+  autoRequestEnglish: false,
+  autoRequestsPerHour: 20,
+  autoRequestsLastHour: 0,
+  requestsNative: true,
   languages: [],
   libraryList: [],
-  counts: { episodes: 0, films: 0, shows: 0, unknown: 0, exempt: 0, pending: 0 },
+  counts: { episodes: 0, films: 0, shows: 0, unknown: 0, exempt: 0, pending: 0, unknownReasons: { noSignal: 0, unlabelledTracks: 0, multiUnproven: 0, dubbedUnnamed: 0, mixedLanguages: 0 }, sources: {} },
 };
 const draft = (over: Partial<Pick<HidingConfig, 'enabled' | 'anime' | 'animeLanguages' | 'libraries' | 'whenReplaced'>> = {}) => ({ enabled: saved.enabled, anime: saved.anime, animeLanguages: saved.animeLanguages, libraries: saved.libraries, whenReplaced: saved.whenReplaced, ...over });
 
@@ -53,5 +57,18 @@ describe('language hiding settings', () => {
   it('only offers Request English for titles TMDB knows', () => {
     expect(canRequest({ tmdbId: 12 })).toBe(true);
     expect(canRequest({ tmdbId: null })).toBe(false);
+  });
+  it('breaks the undecided titles down by reason and the decided ones by signal', () => {
+    const c: Pick<HidingCounts, 'unknownReasons' | 'sources'> = {
+      unknownReasons: { noSignal: 98_000, unlabelledTracks: 0, multiUnproven: 12, dubbedUnnamed: 1, mixedLanguages: 0 },
+      sources: { release: 5, audio: 1_200, show: 3 },
+    };
+    expect(unknownBreakdown(c)).toEqual(['98,000 never probed, no tag in the name, no language from TMDB', '12 MULTi release of a foreign title, English not proven', '1 DUBBED, but not into which language']);
+    expect(sourceBreakdown(c)).toEqual(['1,200 by audio tracks', '5 by release name', '3 by rest of the show']);
+    expect(unknownBreakdown({ unknownReasons: saved.counts.unknownReasons })).toEqual([]);
+  });
+  it('words the request-all confirmation with the count', () => {
+    expect(requestAllConfirm({ name: 'German', requestable: 12, episodes: 40 })).toContain('12 titles that are in German');
+    expect(requestAllConfirm({ name: 'French', requestable: 1, episodes: 0 })).toContain('1 title that');
   });
 });

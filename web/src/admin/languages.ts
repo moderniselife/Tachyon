@@ -96,6 +96,11 @@ export interface LibraryRule {
   languages: string[];
 }
 
+/** The signals a verdict can come from, most trusted first. */
+export type LangSource = 'audio' | 'release' | 'folder' | 'tmdb' | 'country' | 'season' | 'show';
+/** Why a title is still undecided. */
+export type UnknownReason = 'noSignal' | 'unlabelledTracks' | 'multiUnproven' | 'dubbedUnnamed' | 'mixedLanguages';
+
 export interface HidingCounts {
   episodes: number;
   films: number;
@@ -104,6 +109,10 @@ export interface HidingCounts {
   exempt: number;
   /** Movies and episodes still waiting to be judged. */
   pending: number;
+  /** The undecided titles by reason. */
+  unknownReasons: Record<UnknownReason, number>;
+  /** Decided titles by the signal that decided them. */
+  sources: Partial<Record<LangSource, number>>;
 }
 
 export interface HidingConfig {
@@ -113,6 +122,11 @@ export interface HidingConfig {
   animeLanguages: string[];
   libraries: Record<string, LibraryRule>;
   whenReplaced: WhenReplaced;
+  autoRequestEnglish: boolean;
+  autoRequestsPerHour: number;
+  autoRequestsLastHour: number;
+  /** Requests are fulfilled natively (automatic English requests need it). */
+  requestsNative: boolean;
   languages: { code: string; name: string }[];
   libraryList: { id: string; name: string; kind: string }[];
   counts: HidingCounts;
@@ -129,6 +143,23 @@ export interface HiddenTitle {
   kept: boolean;
   exempt: boolean;
   hiddenEpisodes: number;
+  /** The signal that decided (for a show, the most common one among its hidden episodes). */
+  source: LangSource | null;
+  /** An English request for it is already open. */
+  requested: boolean;
+}
+
+export interface LanguageGroup {
+  /** ISO 639-1 ("" when the language isn't known). */
+  code: string;
+  name: string;
+  titles: number;
+  movies: number;
+  episodes: number;
+  /** Titles a "Request all" would ask for now. */
+  requestable: number;
+  requested: number;
+  noTmdb: number;
 }
 
 export interface UnknownTitle {
@@ -137,6 +168,7 @@ export interface UnknownTitle {
   title: string;
   year: number | null;
   unknownEpisodes?: number;
+  reason?: UnknownReason | null;
 }
 
 export interface HidingTitles {
@@ -153,6 +185,40 @@ export function hiddenSummary(c: Pick<HidingCounts, 'episodes' | 'films' | 'show
   const part = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many} hidden`;
   const parts = [c.episodes > 0 ? part(c.episodes, 'episode', 'episodes') : '', c.films > 0 ? part(c.films, 'film', 'films') : '', c.shows > 0 ? part(c.shows, 'show', 'shows') : ''].filter(Boolean);
   return parts.length ? parts.join(', ') : 'Nothing is hidden';
+}
+
+export const SOURCE_LABEL: Record<LangSource, string> = {
+  audio: 'Audio tracks',
+  release: 'Release name',
+  folder: 'Folder name',
+  tmdb: 'TMDB original language',
+  country: 'TMDB origin country',
+  season: 'Rest of the season',
+  show: 'Rest of the show',
+};
+
+export const REASON_LABEL: Record<UnknownReason, string> = {
+  noSignal: 'never probed, no tag in the name, no language from TMDB',
+  unlabelledTracks: 'audio tracks have no language and nothing else says',
+  multiUnproven: 'MULTi release of a foreign title, English not proven',
+  dubbedUnnamed: 'DUBBED, but not into which language',
+  mixedLanguages: 'the title speaks several languages',
+};
+
+/** "98,000 never probed, no tag ..., 1,200 DUBBED ..." for the undecided titles (zero parts left out). */
+export function unknownBreakdown(c: Pick<HidingCounts, 'unknownReasons'>): string[] {
+  return (Object.keys(REASON_LABEL) as UnknownReason[]).filter((r) => (c.unknownReasons?.[r] ?? 0) > 0).map((r) => `${c.unknownReasons[r].toLocaleString('en-US')} ${REASON_LABEL[r]}`);
+}
+
+/** "Decided from: 12,000 from audio tracks, ..." (most trusted first, zero parts left out). */
+export function sourceBreakdown(c: Pick<HidingCounts, 'sources'>): string[] {
+  return (Object.keys(SOURCE_LABEL) as LangSource[]).filter((r) => (c.sources?.[r] ?? 0) > 0).map((r) => `${(c.sources[r] ?? 0).toLocaleString('en-US')} by ${SOURCE_LABEL[r].toLowerCase()}`);
+}
+
+/** What the "Request all in <language>" confirmation says. */
+export function requestAllConfirm(g: Pick<LanguageGroup, 'name' | 'requestable' | 'episodes'>): string {
+  const n = g.requestable;
+  return `Request the English version of ${n.toLocaleString('en-US')} ${n === 1 ? 'title' : 'titles'} that are in ${g.name}? Each becomes an approved request that is searched for English audio.`;
 }
 
 /** Adds or removes a language code, keeping the list in the order picked and never empty-duplicating. */
@@ -191,10 +257,14 @@ export function canRequest(t: Pick<HiddenTitle, 'tmdbId'>): boolean {
 
 const HKEY = ['admin', 'language-hiding'];
 
+export const useHidingLanguages = () => useQuery({ queryKey: [...HKEY, 'by-language'], queryFn: ({ signal }) => api.get<{ languages: LanguageGroup[] }>('/admin/language-hiding/by-language', undefined, signal), refetchInterval: 15_000 });
+export const useRequestAll = () =>
+  useAct((language: string) => api.post<{ requested: number; counts: HidingCounts }>('/admin/language-hiding/request-all', { language }), [HKEY, ['requests']], (r) => (r.requested === 0 ? 'Nothing to request.' : `Requested ${r.requested.toLocaleString('en-US')} ${r.requested === 1 ? 'title' : 'titles'} in English.`));
+
 export const useHidingConfig = () => useQuery({ queryKey: [...HKEY, 'config'], queryFn: ({ signal }) => api.get<HidingConfig>('/admin/language-hiding', undefined, signal), refetchInterval: (q) => ((q.state.data?.counts.pending ?? 0) > 0 ? 3000 : false) });
 export const useHidingTitles = () => useQuery({ queryKey: [...HKEY, 'titles'], queryFn: ({ signal }) => api.get<HidingTitles>('/admin/language-hiding/titles', undefined, signal), refetchInterval: 15_000 });
 export const useSaveHiding = () =>
-  useAct((b: Partial<Pick<HidingConfig, 'enabled' | 'preferred' | 'anime' | 'animeLanguages' | 'libraries' | 'whenReplaced'>>) => api.put<HidingConfig>('/admin/language-hiding', b), [HKEY, KEY, ['libraries'], ['home']], (r, v) => (v.enabled === undefined || v.enabled === r.enabled ? (v.enabled === undefined ? 'Language settings saved.' : r.enabled ? 'Hiding is on. Checking your library…' : 'Hiding is off.') : 'Saved.'));
+  useAct((b: Partial<Pick<HidingConfig, 'enabled' | 'preferred' | 'anime' | 'animeLanguages' | 'libraries' | 'whenReplaced' | 'autoRequestEnglish' | 'autoRequestsPerHour'>>) => api.put<HidingConfig>('/admin/language-hiding', b), [HKEY, KEY, ['libraries'], ['home']], (r, v) => (v.enabled === undefined || v.enabled === r.enabled ? (v.enabled === undefined ? 'Language settings saved.' : r.enabled ? 'Hiding is on. Checking your library…' : 'Hiding is off.') : 'Saved.'));
 export const useRecheckHiding = () => useAct(() => api.post<{ counts: HidingCounts }>('/admin/language-hiding/recheck', {}), [HKEY], 'Checking every title again…');
 export const useHidingAction = () =>
   useAct(({ id, action }: { id: string; action: HidingAction }) => api.post<{ counts: HidingCounts }>(`/admin/language-hiding/title/${id}/${action}`, {}), [HKEY, ['libraries'], ['home']], (_r, v) =>

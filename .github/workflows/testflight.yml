@@ -91,7 +91,8 @@ jobs:
           set -euo pipefail
           app="$RUNNER_TEMP/app.xcarchive/Products/Applications/Tachyon.app"
           sign() {
-            local bundle="$1" ents="$2" bundle_id="$3" out="$RUNNER_TEMP/$(basename "$ents").resolved"
+            local bundle="$1" ents="$2" bundle_id="$3"
+            local out="$RUNNER_TEMP/$(basename "$ents").resolved"
             sed 's/\$(AppIdentifierPrefix)/8PC26TP9ZH./g' "$ents" > "$out"
             /usr/libexec/PlistBuddy -c "Add :application-identifier string 8PC26TP9ZH.$bundle_id" "$out"
             /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string 8PC26TP9ZH" "$out"

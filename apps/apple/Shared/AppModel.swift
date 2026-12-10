@@ -362,6 +362,18 @@ final class AppModel {
         libraries.filter { $0.kind == kind }
     }
 
+    /// The library a Shows, Movies or Anime tab shows: the biggest of that kind.
+    func mainLibrary(of kind: LibraryKind) -> Library? {
+        libraries(of: kind).max { ($0.count, $1.id) < ($1.count, $0.id) }
+    }
+
+    /// The other libraries of those kinds (Recordings, a second film library): listed under More
+    /// (the Libraries menu on Apple TV) rather than as a switcher inside the tab.
+    var otherLibraries: [Library] {
+        let main = Set([LibraryKind.shows, .movies, .anime].compactMap { mainLibrary(of: $0)?.id })
+        return libraries.filter { [.shows, .movies, .anime].contains($0.kind) && !main.contains($0.id) && $0.count > 0 }
+    }
+
     /// Libraries and Live TV status: decides which sections the navigation shows.
     func loadServerFeatures() async {
         guard phase == .ready, let client else { return }

@@ -125,10 +125,22 @@ private struct SidebarShell: View {
     var body: some View {
         let listSelection = Binding<AppSection?>(get: { selection }, set: { if let s = $0 { selection = s } })
         NavigationSplitView {
-            List(app.visibleSections, selection: listSelection) { section in
-                Label(section.title, systemImage: section.symbol)
-                    .tag(section)
-                    .accessibilityLabel(section.title)
+            List(selection: listSelection) {
+                ForEach(app.visibleSections) { section in
+                    Label(section.title, systemImage: section.symbol)
+                        .tag(section)
+                        .accessibilityLabel(section.title)
+                }
+                // Libraries that are not a tab of their own (Recordings): opened over the current section.
+                if !app.otherLibraries.isEmpty {
+                    Section("More libraries") {
+                        ForEach(app.otherLibraries) { lib in
+                            Button { path(selection).wrappedValue.append(Route.library(lib)) } label: {
+                                Label(lib.name, systemImage: lib.kind == .movies ? "film" : "tv")
+                            }
+                        }
+                    }
+                }
             }
             .navigationTitle("Tachyon")
             .scrollContentBackground(.hidden)
@@ -159,8 +171,22 @@ struct MoreView: View {
         return AppSection.phoneOrder.filter { visible.contains($0) && $0 != .search }
     }
 
+    private struct Entry: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let route: Route
+    }
+
+    /// Libraries that are not a tab of their own (Recordings), then the sections that don't fit.
+    private var entries: [Entry] {
+        let libs = app.otherLibraries.map { Entry(id: "lib-\($0.id)", title: $0.name, symbol: $0.kind == .movies ? "film" : "tv", route: .library($0)) }
+        let sections = Self.phoneSections(app).dropFirst(Self.barSections).map { Entry(id: $0.rawValue, title: $0.title, symbol: $0.symbol, route: .section($0)) }
+        return libs + sections
+    }
+
     var body: some View {
-        let rest = Array(Self.phoneSections(app).dropFirst(Self.barSections))
+        let rest = entries
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("More")
@@ -169,16 +195,16 @@ struct MoreView: View {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.top, 8)
                 VStack(spacing: 0) {
-                    ForEach(Array(rest.enumerated()), id: \.element) { i, section in
+                    ForEach(Array(rest.enumerated()), id: \.element.id) { i, entry in
                         // By value, like every other push: a view-built link inside a stack driven by a
                         // path is popped the moment something pushes a value (a title from Search, say).
-                        NavigationLink(value: Route.section(section)) {
+                        NavigationLink(value: entry.route) {
                             HStack(spacing: 14) {
-                                Image(systemName: section.symbol)
+                                Image(systemName: entry.symbol)
                                     .font(.system(size: 18, weight: .semibold))
                                     .foregroundStyle(app.accentColor)
                                     .frame(width: 28)
-                                Text(section.title)
+                                Text(entry.title)
                                     .bodyText(17, weight: 500, style: .body)
                                     .foregroundStyle(Palette.text)
                                 Spacer()

@@ -178,17 +178,18 @@ struct LibraryView: View {
     }
 }
 
-/// Top-level Shows / Movies / Anime tab: the libraries of one kind, with a switcher when there are several.
+/// Top-level Shows / Movies / Anime tab: the biggest library of that kind. Others of the same
+/// kind (Recordings) are under More, or the Libraries menu on Apple TV.
 struct LibraryKindView: View {
     @Environment(AppModel.self) private var app
     let kind: LibraryKind
     let name: String
-    @State private var chosen: String?
 
     var body: some View {
-        let libs = app.libraries(of: kind)
         Group {
-            if libs.isEmpty {
+            if let lib = app.mainLibrary(of: kind) {
+                LibraryView(library: lib).id(lib.id)
+            } else {
                 VStack {
                     if app.libraries.isEmpty {
                         Spinner()
@@ -197,31 +198,6 @@ struct LibraryKindView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ambientPage()
-            } else {
-                let current = libs.first { $0.id == chosen } ?? libs[0]
-                // The switcher floats over the grid on frosted glass, so the page scrolls under it
-                // and the backdrop runs to the top edge, the same as a library with no switcher.
-                LibraryView(library: current, ambient: false).id(current.id)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if libs.count > 1 {
-                            #if os(tvOS)
-                            // The same chips as the filters below: a segmented control is a wide
-                            // grey slab on a TV.
-                            ChipBar(options: libs.map { ($0.id, $0.name) }, selection: Binding(get: { current.id }, set: { chosen = $0 }))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            #else
-                            Picker("Library", selection: Binding(get: { current.id }, set: { chosen = $0 })) {
-                                ForEach(libs) { Text($0.name).tag($0.id) }
-                            }
-                            .pickerStyle(.segmented)
-                            .padding(.horizontal, Metrics.gutter)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity)
-                            .background(.ultraThinMaterial, ignoresSafeAreaEdges: .top)
-                            #endif
-                        }
-                    }
                 .ambientPage()
             }
         }

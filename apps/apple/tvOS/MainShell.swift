@@ -30,7 +30,7 @@ struct MainShell: View {
             TopBar(selection: Binding(get: { selection }, set: { s in
                 path = NavigationPath()
                 selection = s
-            }))
+            }), open: { path.append($0) })
             .focusSection()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
@@ -60,6 +60,8 @@ struct MainShell: View {
 private struct TopBar: View {
     @Environment(AppModel.self) private var app
     @Binding var selection: AppSection
+    /// Opens a page over the current section (a library from the Libraries menu).
+    let open: (Route) -> Void
     @Namespace private var highlight
 
     /// Shown in the bar itself when the server has them; the rest go in the Libraries menu.
@@ -77,9 +79,15 @@ private struct TopBar: View {
                 ForEach(bar) { section in
                     tab(section) { Text(section.title) }
                 }
-                if !menu.isEmpty {
+                if !menu.isEmpty || !app.otherLibraries.isEmpty {
                     let inMenu = menu.contains(selection)
                     Menu {
+                        // Libraries that are not a section of their own (Recordings) open over the page.
+                        ForEach(app.otherLibraries) { lib in
+                            Button { open(.library(lib)) } label: {
+                                Label(lib.name, systemImage: lib.kind == .movies ? "film" : "tv")
+                            }
+                        }
                         ForEach(menu) { section in
                             Button { withAnimation(Motion.spring) { selection = section } } label: {
                                 Label(section.title, systemImage: section.symbol)

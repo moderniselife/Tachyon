@@ -61,6 +61,13 @@ abstract class StartupBase(private val onboard: Boolean) {
         }
         server.start()
         val app = ApplicationProvider.getApplicationContext<TachyonApp>()
+        // a phone on Wi-Fi with internet (Robolectric's default network has no capabilities,
+        // which the app reads as offline and opens on Downloads)
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(caps).addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+        shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
         val login = TachyonJson.decodeFromString(LoginResponse.serializer(), fixture("login.json"))
         runBlocking {
             app.container.store.setServer(server.url("/").toString().trimEnd('/'))
@@ -80,9 +87,10 @@ abstract class StartupBase(private val onboard: Boolean) {
                 shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
                 Thread.sleep(25)
             }
-            scenario.onActivity { a -> assertTrue("the app closed", !a.isFinishing) }
+            scenario.onActivity { a -> assertTrue("the app closed; asked for $seen", !a.isFinishing) }
         }
-        assertTrue("it asked the server for home: $seen", seen.any { it.contains("/home") })
+        println("asked the server for: $seen")
+        assertTrue("it never asked the server for home; asked for $seen", seen.any { it.contains("/home") })
     }
 }
 

@@ -219,7 +219,7 @@ pub fn live_hls_args(cfg: &FfmpegConfig, job: &LiveJob) -> Vec<String> {
         "-i",
         job.input_url,
         "-map",
-        "0:v:0",
+        "0:v:0?",
         "-map",
         "0:a:0?",
         "-sn",

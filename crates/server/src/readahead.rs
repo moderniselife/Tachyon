@@ -18,6 +18,9 @@ use tachyon_index_cache::Entry;
 use tachyon_source::{RangeStream, Source};
 use tokio::sync::watch;
 
+/// How long a response may go without sending a byte before it is asked for again.
+const STALL: std::time::Duration = std::time::Duration::from_secs(12);
+
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Loading,
@@ -384,6 +387,7 @@ impl OpenFile {
         let mut leftover = Bytes::new();
         loop {
             let mut attempts = 0;
+            let mut stalls = 0;
             while seg.filled() < seg.len {
                 // Nobody holds this segment any more (evicted, file closed): stop
                 if Arc::strong_count(&seg) <= 1 {
@@ -414,7 +418,22 @@ impl OpenFile {
                         }
                     }
                 }
-                match body.as_mut().expect("opened above").next().await {
+                let next =
+                    tokio::time::timeout(STALL, body.as_mut().expect("opened above").next()).await;
+                let Ok(next) = next else {
+                    // The source stopped sending mid-response without closing it (a friend's
+                    // WebDAV sat silent for a minute while the player ran dry): ask again from
+                    // here instead of waiting for it to give up.
+                    stalls += 1;
+                    tracing::warn!(path = %self.path, at = seg.start + seg.filled(), stalls, "source went quiet mid-read; asking again");
+                    body = None;
+                    if stalls > 6 {
+                        seg.finish(Status::Failed("the source stopped sending".into()));
+                        return;
+                    }
+                    continue;
+                };
+                match next {
                     Some(Ok(mut c)) => {
                         let room = (seg.len - seg.filled()) as usize;
                         if c.len() > room {

@@ -160,26 +160,115 @@ private enum LiveTab: Hashable { case channels, guide, recordings }
 struct LiveTVView: View {
     @Environment(AppModel.self) private var app
     @State private var tab: LiveTab = .channels
-    @State private var channels = Loadable<[Channel]>()
+    @State private var networks: [LiveNetwork] = []
+    @State private var categories: [ChannelCategory] = []
+    @State private var filter = ChannelFilter()
+    @State private var search = ""
+    @State private var items: [Channel] = []
+    @State private var total = 0
+    @State private var loaded = false
+    @State private var loadingMore = false
+    @State private var error: String?
+
+    private static let page = 60
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 20)) {
             ScreenTitle("Live TV")
             ChipBar(options: [(LiveTab.channels, "Channels"), (LiveTab.guide, "Guide"), (LiveTab.recordings, "Recordings")], selection: $tab)
+            if tab != .recordings {
+                // A server can have 20,000 channels: pick a network (and a category), or search.
+                if networks.count > 1 {
+                    ChipBar(options: [("", "All networks")] + networks.map { ($0.id, $0.name) }, selection: Binding(
+                        get: { filter.network ?? "" },
+                        set: { filter = ChannelFilter(network: $0.isEmpty ? nil : $0, category: nil, query: filter.query) }
+                    ))
+                }
+                if categories.count > 1 {
+                    ChipBar(options: [("", "All")] + categories.prefix(24).map { ($0.name, "\($0.name) \($0.count)") }, selection: Binding(
+                        get: { filter.category ?? "" },
+                        set: { filter.category = $0.isEmpty ? nil : $0 }
+                    ))
+                }
+                searchField
+            }
             Group {
                 switch tab {
-                case .channels: ChannelsList(channels: channels) { await reload() }
-                case .guide: GuideView(channels: channels.value ?? [])
+                case .channels: ChannelsList(items: items, loaded: loaded, error: error, more: items.count < total, loadingMore: loadingMore, reload: { await reload() }, loadMore: { await loadMore() })
+                case .guide: GuideView(channels: items)
                 case .recordings: RecordingsView()
                 }
             }
         }
         .ambientPage()
-        .task(id: app.refreshToken) { await reload() }
+        .task(id: app.refreshToken) { await loadNetworks() }
+        .task(id: filter) { await reload() }
+        .task(id: filter.network) { await loadCategories() }
+        .task(id: search) {
+            // a moment after the last key
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled, search != filter.query { filter.query = search }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted).accessibilityHidden(true)
+            TextField("Find a channel by name or number", text: $search)
+                .bodyText(Metrics.pick(16, tv: 26))
+                .foregroundStyle(Palette.text)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                #endif
+                .accessibilityLabel("Find a channel")
+            if total > 0 { Text("\(total.formatted()) channels").bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted) }
+        }
+        .padding(.horizontal, Metrics.pick(14, tv: 24))
+        .padding(.vertical, Metrics.pick(10, tv: 16))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
+        .frame(maxWidth: Metrics.isTV ? 1100 : .infinity, alignment: .leading)
+        .padding(.horizontal, Metrics.gutter)
+    }
+
+    private func loadNetworks() async {
+        guard let client = app.client else { return }
+        networks = (try? await client.liveNetworks()) ?? []
+        await reload()
+    }
+
+    private func loadCategories() async {
+        guard let client = app.client, let n = filter.network else { categories = []; return }
+        categories = (try? await client.channelCategories(network: n)) ?? []
     }
 
     private func reload() async {
-        await channels.run(app: app) { try await $0.channels(nowNext: true) }
+        guard let client = app.client else { return }
+        do {
+            let r = try await client.channels(filter, offset: 0, limit: Self.page)
+            if Task.isCancelled { return }
+            items = r.items
+            total = r.total
+            error = nil
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
+        loaded = true
+    }
+
+    private func loadMore() async {
+        guard let client = app.client, !loadingMore, items.count < total else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let at = filter
+        if let r = try? await client.channels(at, offset: items.count, limit: Self.page), at == filter {
+            let have = Set(items.map(\.id))
+            items += r.items.filter { !have.contains($0.id) }
+            total = r.total
+        }
     }
 }
 
@@ -187,29 +276,37 @@ struct LiveTVView: View {
 
 private struct ChannelsList: View {
     @Environment(AppModel.self) private var app
-    let channels: Loadable<[Channel]>
+    let items: [Channel]
+    let loaded: Bool
+    let error: String?
+    let more: Bool
+    let loadingMore: Bool
     let reload: () async -> Void
+    let loadMore: () async -> Void
 
     var body: some View {
         ScrollView {
-            if let items = channels.value {
-                if items.isEmpty {
-                    ErrorBanner(message: "No channels yet. Add a tuner on the server and refresh the lineup.")
-                } else {
-                    LazyVStack(spacing: Metrics.pick(6, tv: 12)) {
-                        ForEach(items) { c in
-                            Button { app.playLive(c.id) } label: { ChannelRow(channel: c) }
-                                .buttonStyle(FocusRingStyle(radius: 14))
-                        }
-                    }
-                    .padding(.horizontal, Metrics.gutter)
-                    .padding(.vertical, 8)
-                    .padding(.bottom, 40)
-                }
-            } else if let e = channels.error {
+            if let e = error, items.isEmpty {
                 ErrorBanner(message: e) { Task { await reload() } }
-            } else {
+            } else if !loaded {
                 Spinner()
+            } else if items.isEmpty {
+                ErrorBanner(message: "No channels here. Add a tuner on the server, or try another search.")
+            } else {
+                LazyVStack(spacing: Metrics.pick(6, tv: 12)) {
+                    ForEach(items) { c in
+                        Button { app.playLive(c.id) } label: { ChannelRow(channel: c) }
+                            .buttonStyle(FocusRingStyle(radius: 14))
+                            .onAppear {
+                                // near the end of what came: the next page
+                                if more, c.id == items[max(0, items.count - 10)].id { Task { await loadMore() } }
+                            }
+                    }
+                    if loadingMore { Spinner() }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.vertical, 8)
+                .padding(.bottom, 40)
             }
         }
         #if os(iOS)
@@ -218,7 +315,7 @@ private struct ChannelsList: View {
     }
 }
 
-private struct ChannelRow: View {
+struct ChannelRow: View {
     @Environment(AppModel.self) private var app
     let channel: Channel
     @State private var logoLoaded = false

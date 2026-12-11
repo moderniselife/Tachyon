@@ -120,7 +120,52 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
 
 public struct ChannelList: Decodable, Sendable {
     public let items: [Channel]
+    /// How many match (a server can have 20,000): more pages when bigger than what came.
+    /// Older servers send everything at once and no total.
+    public let total: Int?
 }
+
+/// A network of channels: Seven, ABC, or a playlist (Pluto TV, IPTV.org).
+public struct LiveNetwork: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let colour: String?
+    public let channelCount: Int
+    public let onNowCount: Int
+}
+
+public struct LiveNetworkList: Decodable, Sendable {
+    public let items: [LiveNetwork]
+}
+
+/// A category of a network's channels ("News") and how many carry it.
+public struct ChannelCategory: Decodable, Hashable, Sendable {
+    public let name: String
+    public let count: Int
+}
+
+public struct LiveNetworkPage: Decodable, Sendable {
+    public let categories: [ChannelCategory]?
+}
+
+/// Which channels: a network, one of its categories, and words in the name.
+public struct ChannelFilter: Hashable, Sendable {
+    public var network: String?
+    public var category: String?
+    public var query: String
+
+    public init(network: String? = nil, category: String? = nil, query: String = "") {
+        self.network = network
+        self.category = category
+        self.query = query
+    }
+
+    var params: [String: String?] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["network": network, "category": category, "q": q.isEmpty ? nil : q]
+    }
+}
+
 
 public struct LiveTuner: Decodable, Hashable, Identifiable, Sendable {
     public let id: String
@@ -351,6 +396,33 @@ public extension TachyonClient {
     func channels(nowNext: Bool = true) async throws -> [Channel] {
         let r: ChannelList = try await get("/livetv/channels", query: ["nowNext": nowNext ? "true" : nil])
         return r.items
+    }
+
+    /// Channels a page at a time with what is on now and next. `total` is how many match (an older
+    /// server ignores the page and sends them all: then it is how many came).
+    func channels(_ filter: ChannelFilter, offset: Int, limit: Int = 60) async throws -> (items: [Channel], total: Int) {
+        var q = filter.params
+        q["nowNext"] = "true"
+        q["offset"] = String(offset)
+        q["limit"] = String(limit)
+        let r: ChannelList = try await get("/livetv/channels", query: q)
+        return (r.items, r.total ?? offset + r.items.count)
+    }
+
+    /// The networks, in order (an older server without them: none).
+    func liveNetworks() async throws -> [LiveNetwork] {
+        do {
+            let r: LiveNetworkList = try await get("/livetv/networks")
+            return r.items
+        } catch let e as ApiError where e.status == 404 {
+            return []
+        }
+    }
+
+    /// A network's categories, most channels first.
+    func channelCategories(network: String) async throws -> [ChannelCategory] {
+        let r: LiveNetworkPage = try await get("/livetv/networks/\(Self.segment(network))", query: ["limit": "1"])
+        return r.categories ?? []
     }
 
     func guide(start: Date, end: Date, channelIds: [String] = []) async throws -> Guide {

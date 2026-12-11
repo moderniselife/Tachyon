@@ -1,7 +1,8 @@
 import { ChannelLogo } from '../livetv/ChannelLogo';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { fmtDay, fmtTime, useChannels, useGuide, useLiveStatus, useNetworks, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
+import { fmtDay, fmtTime, useChannelPages, useGuide, useLiveStatus, useNetworks, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
+import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { Skel } from '../components/Skeleton';
 import { GuideGrid } from '../livetv/GuideGrid';
 import { NetworksView } from '../livetv/NetworksView';
@@ -46,8 +47,17 @@ export default function LiveTv() {
   const networkId = params.get('network');
   const navigate = useNavigate();
   const { data: status } = useLiveStatus();
-  const { data: channels, isLoading, error } = useChannels();
-  const { data: networks } = useNetworks();
+  const { data: networks, isLoading: netsLoading, error } = useNetworks();
+  const [search, setSearch] = useState('');
+  const q = useDeferredValue(search);
+  // Channels a page at a time (a server can have 20,000 of them), only for the list and the guide.
+  const pages = useChannelPages({ network: networkId, fav: favOnly, q }, view !== 'networks');
+  const list = useMemo(() => pages.data?.pages.flatMap((p) => p.items) ?? [], [pages.data]);
+  const total = pages.data?.pages[0]?.total ?? 0;
+  const more = useCallback(() => {
+    if (pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage();
+  }, [pages]);
+  const sentinel = useInfiniteSentinel(!!pages.hasNextPage, pages.isFetchingNextPage, more, list.length);
   const [dayOffset, setDayOffset] = useState(0);
   const [sel, setSel] = useState<{ p: Programme; c: Channel } | null>(null);
 
@@ -58,10 +68,11 @@ export default function LiveTv() {
     return d.getTime() + dayOffset * 24 * HOUR;
   }, [dayOffset]);
   const endMs = startMs + 24 * HOUR;
-  const guide = useGuide(new Date(startMs).toISOString(), new Date(endMs).toISOString(), view === 'guide');
+  const ids = useMemo(() => list.map((c) => c.id), [list]);
+  const guide = useGuide(new Date(startMs).toISOString(), new Date(endMs).toISOString(), view === 'guide', ids);
 
-  const list = useMemo(() => (channels ?? []).filter((c) => (!favOnly || c.favourite) && (!networkId || c.network?.id === networkId)), [channels, favOnly, networkId]);
-  const networkName = networkId ? networks?.find((n) => n.id === networkId)?.name ?? channels?.find((c) => c.network?.id === networkId)?.network?.name ?? 'Network' : null;
+  const channelCount = networks?.reduce((n, x) => n + x.channelCount, 0) ?? 0;
+  const networkName = networkId ? networks?.find((n) => n.id === networkId)?.name ?? 'Network' : null;
   const watch = useCallback((c: Channel) => navigate(`/live/${c.id}`), [navigate]);
   const closeSheet = useCallback(() => setSel(null), []);
   const set = (k: string, v: string | null) => {
@@ -81,13 +92,15 @@ export default function LiveTv() {
   };
 
   if (error) return <div className="page-error"><p>Could not load live TV: {(error as Error).message}</p></div>;
-  const empty = !isLoading && (channels?.length ?? 0) === 0;
+  const loading = view === 'networks' ? netsLoading : pages.isLoading;
+  const empty = !netsLoading && channelCount === 0;
+  const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'channel' : 'channels'}`;
   return (
     <div className="livetv">
       <div className="lib-head">
         <div className="lib-title">
           <h1>Live TV</h1>
-          <span>{view === 'networks' ? (channels && networks ? `${networks.length} ${networks.length === 1 ? 'network' : 'networks'} · ${channels.length} channels · on now across free-to-air and your own channels` : ' ') : channels ? `${channels.length} channels` : ' '}{view !== 'networks' && status?.tuners.length ? ` · ${status.tuners.map((t) => `${t.name} ${t.inUse}/${t.tunerCount}`).join(' · ')}` : ''}</span>
+          <span>{view === 'networks' ? (networks ? `${networks.length} ${networks.length === 1 ? 'network' : 'networks'} · ${count(channelCount)} · on now across free-to-air and your own channels` : ' ') : pages.data ? (q || networkName || favOnly ? `${count(total)} of ${channelCount.toLocaleString()}` : count(total)) : ' '}{view !== 'networks' && status?.tuners.length && status.tuners.length <= 6 ? ` · ${status.tuners.map((t) => `${t.name} ${t.inUse}/${t.tunerCount}`).join(' · ')}` : ''}</span>
         </div>
         <div className="chips">
           <button type="button" className={`chip focusable ${view === 'networks' ? 'is-on' : ''}`} aria-pressed={view === 'networks'} onClick={() => setView(null)}>Networks</button>
@@ -104,13 +117,33 @@ export default function LiveTv() {
           <Link to="/recordings" className="chip focusable">Recordings</Link>
         </div>
       </div>
-      {isLoading && <div className="tv-list">{Array.from({ length: 8 }, (_, i) => <Skel key={i} style={{ height: 72, borderRadius: 14 }} />)}</div>}
+      {view !== 'networks' && (
+        <div className="tv-search">
+          <input
+            type="search"
+            className="field focusable"
+            placeholder="Find a channel by name or number"
+            aria-label="Find a channel"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+      )}
+      {loading && <div className="tv-list">{Array.from({ length: 8 }, (_, i) => <Skel key={i} style={{ height: 72, borderRadius: 14 }} />)}</div>}
       {empty && <p className="empty">No channels yet. Add a tuner under Server admin, then refresh the guide.</p>}
-      {!isLoading && !empty && view !== 'networks' && list.length === 0 && <p className="empty">No favourite channels yet. Star a channel to see it here.</p>}
-      {view === 'networks' && channels && channels.length > 0 && <NetworksView channels={channels} networks={networks} status={status} />}
-      {list.length > 0 && view === 'channels' && <ChannelList channels={list} onWatch={watch} />}
+      {!loading && !empty && view !== 'networks' && pages.data && list.length === 0 && (
+        <p className="empty">{q ? `No channel matches “${q}”.` : favOnly ? 'No favourite channels yet. Star a channel to see it here.' : 'No channels here.'}</p>
+      )}
+      {view === 'networks' && networks && networks.length > 0 && <NetworksView networks={networks} status={status} />}
+      {list.length > 0 && view === 'channels' && (
+        <>
+          <ChannelList channels={list} onWatch={watch} />
+          <div ref={sentinel} aria-hidden="true" />
+          {pages.isFetchingNextPage && <p className="empty">Loading more channels…</p>}
+        </>
+      )}
       {list.length > 0 && view === 'guide' && (
-        <GuideGrid channels={list} guide={guide.data} startMs={startMs} endMs={endMs} onSelect={(p, c) => setSel({ p, c })} onWatch={watch} />
+        <GuideGrid channels={list} guide={guide.data} startMs={startMs} endMs={endMs} onSelect={(p, c) => setSel({ p, c })} onWatch={watch} onNearEnd={more} />
       )}
       {sel && <ProgrammeSheet programme={sel.p} channel={sel.c} status={status} onClose={closeSheet} onWatch={watch} />}
     </div>

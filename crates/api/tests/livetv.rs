@@ -636,6 +636,136 @@ async fn adds_playlist_links_in_bulk() {
 }
 
 #[tokio::test]
+async fn a_big_world_playlist_is_one_network_with_categories_and_pages() {
+    let t = t!(false, false);
+    // 130 channels as iptv-org writes them: several categories in one group, "Undefined",
+    // and names that look Australian
+    let mut m3u = String::from("#EXTM3U\n");
+    for i in 0..130 {
+        let (name, group) = match i {
+            0 => ("ABC 7 Chicago".to_string(), "News"),
+            1 => ("Nine Live".to_string(), "Undefined"),
+            n if n % 3 == 0 => (format!("Toon {n}"), "Animation;Kids"),
+            n if n % 3 == 1 => (format!("World News {n}"), "News"),
+            n => (format!("Film {n}"), "Movies;Classic"),
+        };
+        m3u.push_str(&format!("#EXTINF:-1 tvg-id=\"c{i}\" group-title=\"{group}\",{name}\nhttp://127.0.0.1:1/{i}.m3u8\n"));
+    }
+    let app = Router::new().route(
+        "/index.m3u",
+        get(move || {
+            let m = m3u.clone();
+            async move { m }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/index.m3u", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let v = t
+        .ok(
+            "POST",
+            "/admin/livetv/tuners",
+            Some(json!({"name": "IPTV.org", "kind": "m3u", "url": url})),
+        )
+        .await;
+    let id = v["id"].as_str().unwrap();
+    t.ok(
+        "POST",
+        &format!("/admin/livetv/tuners/{id}/refresh?wait=true"),
+        None,
+    )
+    .await;
+
+    // one network, not one per group; nothing in Seven, Nine or ABC
+    let nets = t.ok("GET", "/livetv/networks?preview=12", None).await;
+    let nets = nets["items"].as_array().unwrap();
+    assert_eq!(nets.len(), 1, "{nets:?}");
+    assert_eq!(nets[0]["id"], "iptv-org");
+    assert_eq!(nets[0]["channelCount"], 130);
+    assert_eq!(
+        nets[0]["preview"].as_array().unwrap().len(),
+        12,
+        "a shelf's worth, not all of them"
+    );
+
+    // the network page: categories with counts, a page at a time, narrowed by category and search
+    let page = t
+        .ok("GET", "/livetv/networks/iptv-org?limit=50", None)
+        .await;
+    assert_eq!(page["total"], 130);
+    assert_eq!(page["channels"].as_array().unwrap().len(), 50);
+    let cats: Vec<(String, u64)> = page["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        cats.iter().any(|(n, _)| n == "Kids") && cats.iter().any(|(n, _)| n == "Classic"),
+        "{cats:?}"
+    );
+    assert!(
+        !cats
+            .iter()
+            .any(|(n, _)| n.contains(';') || n == "Undefined"),
+        "{cats:?}"
+    );
+    let kids = t
+        .ok(
+            "GET",
+            "/livetv/networks/iptv-org?category=Kids&limit=10&offset=40",
+            None,
+        )
+        .await;
+    assert_eq!(kids["total"], 43);
+    assert_eq!(
+        kids["channels"].as_array().unwrap().len(),
+        3,
+        "the last page"
+    );
+
+    // the channel list pages and searches the same way
+    let ch = t
+        .ok(
+            "GET",
+            "/livetv/channels?limit=25&offset=0&nowNext=true",
+            None,
+        )
+        .await;
+    assert_eq!(ch["total"], 130);
+    assert_eq!(ch["items"].as_array().unwrap().len(), 25);
+    let found = t
+        .ok("GET", "/livetv/channels?q=chicago&limit=25", None)
+        .await;
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["items"][0]["network"]["id"], "iptv-org");
+    assert_eq!(found["items"][0]["categories"], json!(["News"]));
+    // the page around a channel, for flicking up and down from it
+    let mid = t.ok("GET", "/livetv/channels?limit=10", None).await["items"][5]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let around = t
+        .ok(
+            "GET",
+            &format!("/livetv/channels?limit=10&around={mid}"),
+            None,
+        )
+        .await;
+    assert_eq!(around["offset"], 0);
+    assert_eq!(around["items"][5]["id"], mid.as_str());
+    // an older app that asks for everything still gets everything
+    let all = t.ok("GET", "/livetv/channels", None).await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 130);
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn dvr_schedule_conflicts_rules() {
     let t = t!(false, true);
     let base = fake_tuner().await;

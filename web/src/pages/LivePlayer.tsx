@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
-import { fmtTime, useChannels, type LivePlaySession } from '../api/livetv';
+import { fmtTime, useNeighbours, type LivePlaySession } from '../api/livetv';
 import { CastButtons } from '../components/CastButton';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconVolume } from '../components/Icons';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
@@ -19,7 +19,8 @@ function LivePlayerInner({ id }: { id: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<LivePlaySession | null>(null);
-  const { data: channels } = useChannels();
+  // the channels either side of this one, for up and down (not the whole list: thousands)
+  const { data: channels } = useNeighbours(id, null);
   const [session, setSession] = useState<LivePlaySession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);

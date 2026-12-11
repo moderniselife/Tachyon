@@ -1,5 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
-import { fmtTime, useLiveStatus, useNetwork, useNetworks, useSchedule, type Channel } from '../api/livetv';
+import { fmtTime, useLiveStatus, useNetworkPages, useNetworks, useSchedule, type Channel } from '../api/livetv';
+import { useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { useAmbient } from '../components/Ambient';
 import { IconPlay } from '../components/Icons';
 import { Skel } from '../components/Skeleton';
@@ -53,13 +55,28 @@ function OnNowRow({ channel, now, canRecord }: { channel: Channel; now: number; 
 /** One network: its channels with what is on now and next, and the other networks to jump to. */
 export default function LiveNetwork() {
   const { id = '' } = useParams();
-  const { data: net, isLoading, error } = useNetwork(id);
+  const [category, setCategory] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const q = useDeferredValue(search);
+  // A page of channels at a time: IPTV.org alone has 11,000
+  const pages = useNetworkPages(id, { category, q });
+  const { isLoading, error } = pages;
+  const net = pages.data?.pages[0];
+  const channels = useMemo(() => pages.data?.pages.flatMap((p) => p.channels) ?? [], [pages.data]);
+  const more = useCallback(() => {
+    if (pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage();
+  }, [pages]);
+  const sentinel = useInfiniteSentinel(!!pages.hasNextPage, pages.isFetchingNextPage, more, channels.length);
+  // the categories are the network's, whatever is picked (the first page of the unfiltered list)
+  const [cats, setCats] = useState<{ id: string; list: NonNullable<typeof net>['categories'] }>({ id: '', list: [] });
+  if (net?.categories && !category && !q && cats.id !== id) setCats({ id, list: net.categories });
+  const categories = cats.id === id ? cats.list ?? [] : [];
   const { data: all } = useNetworks();
   const { data: status } = useLiveStatus();
   const [starred, toggleStar] = useFavouriteNetworks();
   const now = useNow();
   usePageTitle(net?.name ?? 'Live TV');
-  const art = net?.channels.map((c) => airing(c, now)?.icon).find(Boolean) ?? null;
+  const art = channels.map((c) => airing(c, now)?.icon).find(Boolean) ?? null;
   useAmbient(art, null);
 
   if (error) {
@@ -79,7 +96,7 @@ export default function LiveNetwork() {
         {net ? <NetworkMark network={net} className="nwp-logo" /> : <Skel style={{ width: 120, height: 64 }} />}
         <div className="nwp-name">
           <h1>{net?.name ?? ' '}</h1>
-          <p className="lt-muted">{net ? `${net.channelCount} ${net.channelCount === 1 ? 'channel' : 'channels'} · ${net.onNowCount} on now` : ' '}</p>
+          <p className="lt-muted">{net ? `${net.channelCount.toLocaleString()} ${net.channelCount === 1 ? 'channel' : 'channels'} · ${net.onNowCount.toLocaleString()} on now` : ' '}</p>
         </div>
         <div className="nwp-head-actions">
           <button type="button" className="btn focusable" aria-pressed={on} onClick={() => toggleStar(id)}>{on ? 'Favourited' : 'Favourite network'}</button>
@@ -95,11 +112,28 @@ export default function LiveNetwork() {
           ))}
         </nav>
       )}
+      {(categories.length > 1 || (net?.channelCount ?? 0) > 30) && (
+        <div className="nwp-filters">
+          <input type="search" className="field focusable" placeholder={`Find a channel in ${net?.name ?? 'this network'}`} aria-label="Find a channel" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {categories.length > 1 && (
+            <div className="chips" role="group" aria-label="Categories">
+              <button type="button" className={`chip focusable ${!category ? 'is-on' : ''}`} aria-pressed={!category} onClick={() => setCategory(null)}>All</button>
+              {categories.slice(0, 24).map((c) => (
+                <button key={c.name} type="button" className={`chip focusable ${category === c.name ? 'is-on' : ''}`} aria-pressed={category === c.name} onClick={() => setCategory(category === c.name ? null : c.name)}>
+                  {c.name} <span className="lt-dim">{c.count.toLocaleString()}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <section className="ltv-sec" aria-labelledby="nwp-on">
-        <h2 id="nwp-on" className="row-title">On now</h2>
+        <h2 id="nwp-on" className="row-title">{category ?? 'On now'}{(category || q) && net?.total !== undefined ? <span className="lt-dim"> · {net.total.toLocaleString()}</span> : null}</h2>
         {isLoading && Array.from({ length: 4 }, (_, i) => <Skel key={i} style={{ height: 120, borderRadius: 24 }} />)}
-        <div className="nwp-rows">{net?.channels.map((c) => <OnNowRow key={c.id} channel={c} now={now} canRecord={status?.canRecord ?? true} />)}</div>
-        {net && net.channels.length === 0 && <p className="empty">No channels in this network.</p>}
+        <div className="nwp-rows">{channels.map((c) => <OnNowRow key={c.id} channel={c} now={now} canRecord={status?.canRecord ?? true} />)}</div>
+        <div ref={sentinel} aria-hidden="true" />
+        {pages.isFetchingNextPage && <p className="empty">Loading more channels…</p>}
+        {net && channels.length === 0 && <p className="empty">{q ? `No channel matches “${q}”.` : 'No channels here.'}</p>}
       </section>
     </div>
   );

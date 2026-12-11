@@ -113,6 +113,10 @@ pub struct Channel {
     /// The network it belongs to (Seven, ABC, "Your channels", ...); filled in by `LiveTv`, not the database.
     #[sqlx(skip)]
     pub network: Option<crate::networks::ChannelNetwork>,
+    /// The categories its group names ("News", "Kids"); filled in with the network.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]

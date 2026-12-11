@@ -177,6 +177,7 @@ mod tests {
             video_codec: None,
             audio_codec: None,
             network: None,
+            categories: vec![],
         }
     }
 

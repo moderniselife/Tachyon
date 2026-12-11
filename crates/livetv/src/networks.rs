@@ -117,31 +117,58 @@ pub fn derive_with_stream(
     if tuner_kind == "virtual" || tn.contains("tunarr") || tn.contains("tachyon") {
         return known(YOUR_CHANNELS, "Your channels");
     }
-    if let Some(d) = by_name(name) {
-        return d;
-    }
-    if let Some(d) = by_stream(stream_url) {
-        return d;
-    }
-    // A tuner that is itself one network's app (the 7plus, 9Now or 10 Play tuners): its FAST
-    // channels belong with that network rather than under the tuner's name.
-    if let Some(d) = by_name(tuner_name) {
-        return d;
+    // The Australian networks are only looked for in Australian sources: an antenna (HDHomeRun),
+    // i.mjh.nz, or a network's own app. In a world playlist "ABC 7 Chicago" isn't the ABC and
+    // "Nine Live" isn't Nine.
+    let au_app = by_name(tuner_name);
+    let australian = tuner_kind == "hdhomerun" || is_mjh(stream_url) || au_app.is_some();
+    if australian {
+        if let Some(d) = by_name(name) {
+            return d;
+        }
+        if let Some(d) = by_stream(stream_url) {
+            return d;
+        }
+        // A tuner that is itself one network's app (the 7plus, 9Now or 10 Play tuners): its FAST
+        // channels belong with that network rather than under the tuner's name.
+        if let Some(d) = au_app {
+            return d;
+        }
     }
     // i.mjh.nz groups by region ("Au", "Sydney"), which is no network: one shelf for the rest,
     // apart from its international "World" group.
-    if is_mjh(stream_url) && !group.is_some_and(|g| g.trim().eq_ignore_ascii_case("world")) {
-        return known("more", "More channels");
+    if is_mjh(stream_url) {
+        return if group.is_some_and(|g| g.trim().eq_ignore_ascii_case("world")) {
+            known("world", "World")
+        } else {
+            known("more", "More channels")
+        };
     }
-    let other = group
-        .map(str::trim)
-        .filter(|g| !g.is_empty())
-        .unwrap_or(tuner_name.trim());
+    // Anything else is its playlist: Samsung TV Plus, Pluto TV, IPTV.org. Its groups ("News",
+    // "Animation;Kids") are categories within it, not networks of their own: one big playlist
+    // made hundreds of one-channel "networks".
+    let other = tuner_name.trim();
     let other = if other.is_empty() { "Other" } else { other };
     Derived {
         key: slug(other),
         name: other.to_string(),
     }
+}
+
+/// The categories a channel's group names: iptv-org writes several as `Animation;Kids`; some
+/// lists use `|` or `/`. "Undefined" and blanks are none.
+pub fn categories(group: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in group.unwrap_or("").split([';', '|']) {
+        let c = c.trim();
+        if c.is_empty() || c.eq_ignore_ascii_case("undefined") || c.eq_ignore_ascii_case("none") {
+            continue;
+        }
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(c)) {
+            out.push(c.to_string());
+        }
+    }
+    out
 }
 
 fn is_mjh(url: &str) -> bool {
@@ -272,6 +299,77 @@ pub struct NetworkDetail {
     #[serde(flatten)]
     pub network: NetworkSummary,
     pub channels: Vec<ChannelNowNext>,
+    /// How many channels match (all of them on one page, or more pages to fetch).
+    pub total: usize,
+    /// The network's categories, most channels first.
+    pub categories: Vec<CategoryCount>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CategoryCount {
+    pub name: String,
+    pub count: usize,
+}
+
+/// Which channels of a list, and how many: a category, words in the name, favourites only, and
+/// a page (`limit` 0: all of them).
+#[derive(Debug, Clone, Default)]
+pub struct ChannelPage {
+    pub category: Option<String>,
+    pub q: Option<String>,
+    pub favourites: bool,
+    pub network: Option<String>,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+impl ChannelPage {
+    pub fn keeps(&self, c: &Channel) -> bool {
+        if self.favourites && !c.favourite {
+            return false;
+        }
+        if let Some(n) = self.network.as_deref().filter(|n| !n.is_empty()) {
+            if c.network.as_ref().map(|x| x.id.as_str()) != Some(n) {
+                return false;
+            }
+        }
+        if let Some(cat) = self.category.as_deref().filter(|c| !c.is_empty()) {
+            if !c.categories.iter().any(|x| x.eq_ignore_ascii_case(cat)) {
+                return false;
+            }
+        }
+        if let Some(q) = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            let name = c.name.to_lowercase();
+            let q = q.to_lowercase();
+            if !(q.split_whitespace().all(|w| name.contains(w)) || c.number == q) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn slice<T>(&self, v: Vec<T>) -> Vec<T> {
+        if self.limit == 0 {
+            return v.into_iter().skip(self.offset).collect();
+        }
+        v.into_iter().skip(self.offset).take(self.limit).collect()
+    }
+}
+
+/// How many channels carry each category, most first (ties by name).
+pub fn category_counts(chans: &[Channel]) -> Vec<CategoryCount> {
+    let mut m: HashMap<String, usize> = HashMap::new();
+    for c in chans {
+        for cat in &c.categories {
+            *m.entry(cat.clone()).or_default() += 1;
+        }
+    }
+    let mut v: Vec<CategoryCount> = m
+        .into_iter()
+        .map(|(name, count)| CategoryCount { name, count })
+        .collect();
+    v.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+    v
 }
 
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
@@ -368,6 +466,7 @@ impl LiveTv {
                 id: key,
                 colour,
             });
+            c.categories = categories(c.group_title.as_deref());
         }
         Ok(())
     }
@@ -377,20 +476,64 @@ impl LiveTv {
         Ok(self
             .network_groups(profile)
             .await?
+            .0
             .into_iter()
             .map(|g| g.0)
             .collect())
     }
 
-    /// A network and its channels with what is on now and next.
-    pub async fn network(&self, profile: i64, id: &str) -> Result<NetworkDetail, LiveTvError> {
-        let (network, chans, nn) = self
-            .network_groups(profile)
-            .await?
+    /// Every network with a shelf's worth of its channels: those on now with a picture first,
+    /// then on now, then the rest, each in channel order.
+    pub async fn networks_with_preview(
+        &self,
+        profile: i64,
+        per: usize,
+    ) -> Result<Vec<(NetworkSummary, Vec<ChannelNowNext>)>, LiveTvError> {
+        let (groups, nn) = self.network_groups(profile).await?;
+        if per == 0 {
+            return Ok(groups.into_iter().map(|(s, _)| (s, vec![])).collect());
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(summary, chans)| {
+                let mut v: Vec<ChannelNowNext> = chans
+                    .into_iter()
+                    .map(|c| ChannelNowNext {
+                        now: nn.get(&c.id).and_then(|n| n.now.clone()),
+                        next: nn.get(&c.id).and_then(|n| n.next.clone()),
+                        channel: c,
+                    })
+                    .collect();
+                // stable: channel order within each rank
+                v.sort_by_key(|c| match &c.now {
+                    Some(p) if p.icon.as_deref().is_some_and(|i| !i.is_empty()) => 0,
+                    Some(_) => 1,
+                    None => 2,
+                });
+                v.truncate(per);
+                (summary, v)
+            })
+            .collect())
+    }
+
+    /// A network and its channels with what is on now and next: a page of them, narrowed to a
+    /// category or a search when asked, with the categories it has and how many each.
+    pub async fn network(
+        &self,
+        profile: i64,
+        id: &str,
+        page: &ChannelPage,
+    ) -> Result<NetworkDetail, LiveTvError> {
+        let (groups, nn) = self.network_groups(profile).await?;
+        let (network, chans) = groups
             .into_iter()
             .find(|g| g.0.id == id)
             .ok_or(LiveTvError::NotFound("network"))?;
-        let channels = chans
+        let cats = category_counts(&chans);
+        let chans: Vec<Channel> = chans.into_iter().filter(|c| page.keeps(c)).collect();
+        let total = chans.len();
+        let channels = page
+            .slice(chans)
             .into_iter()
             .map(|c| ChannelNowNext {
                 now: nn.get(&c.id).and_then(|n| n.now.clone()),
@@ -398,13 +541,19 @@ impl LiveTv {
                 channel: c,
             })
             .collect();
-        Ok(NetworkDetail { network, channels })
+        Ok(NetworkDetail {
+            network,
+            channels,
+            total,
+            categories: cats,
+        })
     }
 
+    /// The networks with their channels, and what is on now and next on every channel.
     async fn network_groups(
         &self,
         profile: i64,
-    ) -> Result<Vec<(NetworkSummary, Vec<Channel>, HashMap<i64, NowNext>)>, LiveTvError> {
+    ) -> Result<(Vec<(NetworkSummary, Vec<Channel>)>, HashMap<i64, NowNext>), LiveTvError> {
         let mut chans = self.core.store.channels(profile, true).await?;
         let r = self.resolver().await?;
         let nn: HashMap<i64, NowNext> = self
@@ -423,6 +572,7 @@ impl LiveTv {
                 name: r.name(&key, &derived),
                 colour: r.colour(&key, c.logo.as_deref()),
             });
+            c.categories = categories(c.group_title.as_deref());
             groups
                 .entry(key)
                 .or_insert_with(|| (derived, Vec::new()))
@@ -474,11 +624,11 @@ impl LiveTv {
                     thumbs,
                     colour_pending,
                 };
-                (summary, chans, nn.clone())
+                (summary, chans)
             })
             .collect();
         out.sort_by_key(|g| rank(&g.0.id, &g.0.name));
-        Ok(out)
+        Ok((out, nn))
     }
 
     /// Keeps the colour worked out from a network's logo.
@@ -685,7 +835,8 @@ mod tests {
 
     #[test]
     fn near_misses_stay_out() {
-        assert_eq!(derive("90s Rock", Some("Music"), "x", "m3u").key, "music");
+        // a playlist's group is a category, not a network
+        assert_eq!(derive("90s Rock", Some("Music"), "x", "m3u").key, "x");
         assert_eq!(derive("100 Hits", None, "Foxtel", "m3u").key, "foxtel");
         assert_eq!(derive("Ninety", None, "Foxtel", "m3u").key, "foxtel");
         assert_eq!(derive("Abcdef", None, "Foxtel", "m3u").key, "foxtel");
@@ -766,7 +917,7 @@ mod tests {
                 "https://example.com/10-shockwave.m3u8"
             )
             .key,
-            "pay-tv"
+            "x"
         );
         // a tuner named for no network changes nothing
         assert_eq!(
@@ -786,9 +937,45 @@ mod tests {
             YOUR_CHANNELS
         );
         let g = derive("Some Channel", Some(" Movies "), "Pay TV", "m3u");
-        assert_eq!((g.key.as_str(), g.name.as_str()), ("movies", "Movies"));
+        assert_eq!((g.key.as_str(), g.name.as_str()), ("pay-tv", "Pay TV"));
         assert_eq!(derive("Some Channel", None, "Pay TV", "m3u").name, "Pay TV");
         assert_eq!(derive("Some Channel", None, "", "m3u").key, "other");
+    }
+
+    #[test]
+    fn world_playlists_keep_to_themselves() {
+        // a 17,000-channel IPTV.org list: one network, whatever its names and groups say
+        for (n, g) in [
+            ("ABC 7 Chicago", "News"),
+            ("Nine Live", "Entertainment"),
+            ("SBS Turk", "General"),
+            ("7 Gold", "Animation;Classic;Entertainment"),
+            ("Ten Sports", "Sports"),
+        ] {
+            let d = derive_with_stream(n, Some(g), "IPTV.org", "m3u", "http://h/x.m3u8");
+            assert_eq!(
+                (d.key.as_str(), d.name.as_str()),
+                ("iptv-org", "IPTV.org"),
+                "{n}"
+            );
+        }
+        assert_eq!(
+            derive("Pluto TV Action", Some("Movies"), "PlutoTV", "m3u").key,
+            "plutotv"
+        );
+        // an antenna in Australia still finds the networks
+        assert_eq!(derive("ABC TV", None, "HDHomeRun", "hdhomerun").key, "abc");
+    }
+
+    #[test]
+    fn categories_split_and_skip_undefined() {
+        assert_eq!(
+            categories(Some("Animation;Classic; Entertainment")),
+            ["Animation", "Classic", "Entertainment"]
+        );
+        assert_eq!(categories(Some("Undefined")), Vec::<String>::new());
+        assert_eq!(categories(Some("News|news| ")), ["News"]);
+        assert_eq!(categories(None), Vec::<String>::new());
     }
 
     #[test]

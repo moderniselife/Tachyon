@@ -240,3 +240,11 @@ a.chip { display: inline-flex; align-items: center; }
 [data-mode='mobile'] .nwp-main { grid-column: 1; }
 [data-mode='mobile'] .nwp-actions { grid-column: 2; flex-direction: column; }
 [data-mode='mobile'] .nwp-progress { display: none; }
+
+/* Finding a channel among thousands: a search box, and a network's categories as chips. */
+.tv-search { margin: 0 0 16px; max-width: 460px; }
+.tv-search .field, .nwp-filters .field { width: 100%; }
+.nwp-filters { display: grid; gap: 12px; margin: 4px 0 20px; }
+.nwp-filters > .field { max-width: 460px; }
+.nwp-filters .chips { flex-wrap: wrap; }
+.nwp-filters .chip .lt-dim { margin-left: 4px; font-variant-numeric: tabular-nums; }

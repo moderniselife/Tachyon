@@ -438,6 +438,18 @@ impl LiveManager {
         ch: &ChannelRef,
         decision: &LiveDecision,
     ) -> Result<(), String> {
+        self.spawn_with(run, ch, decision, false).await
+    }
+
+    /// `patient`: give ffmpeg ten seconds and 20 MB to learn what the stream carries, for one that
+    /// opened on an ad break or a slow segment.
+    async fn spawn_with(
+        &self,
+        run: &Run,
+        ch: &ChannelRef,
+        decision: &LiveDecision,
+        patient: bool,
+    ) -> Result<(), String> {
         let _ = tokio::fs::remove_dir_all(&run.dir).await;
         tokio::fs::create_dir_all(&run.dir)
             .await
@@ -456,6 +468,9 @@ impl LiveManager {
             },
         );
         insert_input_args(&mut args, ffmpeg_header_args(&headers));
+        if patient {
+            patient_probe(&mut args);
+        }
         let log = std::fs::File::create(run.dir.join("ffmpeg.log")).map_err(|e| e.to_string())?;
         let child = Command::new(&self.cfg.ffmpeg.path)
             .args(&args)
@@ -536,6 +551,21 @@ impl LiveManager {
             kill_child(old).await;
             if let Some(why) = self.diagnose(ch).await {
                 return Err(why);
+            }
+            // It opened on something ffmpeg couldn't size up in two seconds (an ad break, a slow
+            // first segment): the same again, with time to look. VLC and Kodi just keep going.
+            if undetermined(&first) {
+                tracing::info!(channel = ch.id, "retrying the live run with a longer probe");
+                self.spawn_with(run, ch, &decision, true)
+                    .await
+                    .map_err(StartErr::Failed)?;
+                match self.wait_ready(run, ch).await {
+                    Ok(()) => return Ok(()),
+                    Err(_) => {
+                        let old = run.child.lock().unwrap().take();
+                        kill_child(old).await;
+                    }
+                }
             }
             // ffmpeg may have choked on something the fMP4 muxer can't carry: look at the stream itself
             let better = match (&cached, self.probe_input(ch).await) {
@@ -755,8 +785,56 @@ async fn tail_log(dir: &std::path::Path) -> String {
     lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
 
+/// ffmpeg gave up before it knew the stream's picture size or sound rate.
+fn undetermined(err: &str) -> bool {
+    [
+        "dimensions not set",
+        "sample rate not set",
+        "Could not find codec parameters",
+        "unspecified size",
+        "Could not write header",
+    ]
+    .iter()
+    .any(|m| err.contains(m))
+}
+
+/// Ten seconds and 20 MB to learn the stream, in place of the quick look.
+fn patient_probe(args: &mut [String]) {
+    for i in 0..args.len().saturating_sub(1) {
+        match args[i].as_str() {
+            "-analyzeduration" => args[i + 1] = "10000000".into(),
+            "-probesize" => args[i + 1] = "20000000".into(),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stream_that_opened_on_an_ad_gets_a_longer_look() {
+        assert!(super::undetermined("Pluto TV (PlutoTV): ffmpeg exited (exit status: 1) before the stream started: [null @ 0x1] dimensions not set"));
+        assert!(super::undetermined("x: sample rate not set"));
+        assert!(!super::undetermined("Server returned 403 Forbidden"));
+        let mut a: Vec<String> = [
+            "-fflags",
+            "+genpts",
+            "-analyzeduration",
+            "2000000",
+            "-probesize",
+            "4000000",
+            "-i",
+            "u",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        super::patient_probe(&mut a);
+        assert_eq!(a[3], "10000000");
+        assert_eq!(a[5], "20000000");
+        assert_eq!(a[7], "u");
+    }
+
     use super::*;
 
     #[test]

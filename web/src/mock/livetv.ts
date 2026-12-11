@@ -185,8 +185,22 @@ export function handleLiveTv(method: string, path: string, q: URLSearchParams, b
     return json({ enabled: true, canPlay: true, canRecord: true, tuners: [{ id: '1', name: T1_NAME, tunerCount: 2, inUse: 0, recordings: 0, enabled: true, channels: T1_COUNT }, { id: '2', name: T2_NAME, tunerCount: 4, inUse: 0, recordings: 0, enabled: true, channels: CHANNELS.length - T1_COUNT }] });
   }
   if (method === 'GET' && path === '/livetv/channels') {
+    // as the server: filters, then a page (limit/offset, or the page around a channel)
     const withNN = q.get('nowNext') === 'true';
-    return json({ items: CHANNELS.map((c) => (withNN ? { ...c, ...nowNext(c.id) } : c)) });
+    const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    let list = CHANNELS.filter(
+      (c) =>
+        (!q.get('network') || c.network?.id === q.get('network')) &&
+        (q.get('favourites') !== 'true' || c.favourite) &&
+        words.every((w) => c.name.toLowerCase().includes(w) || c.number === w),
+    );
+    const total = list.length;
+    const limit = Number(q.get('limit') ?? 0);
+    let offset = Number(q.get('offset') ?? 0);
+    const around = q.get('around');
+    if (around && limit) offset = Math.max(0, list.findIndex((c) => c.id === around) - Math.floor(limit / 2));
+    list = limit ? list.slice(offset, offset + limit) : list.slice(offset);
+    return json({ items: list.map((c) => (withNN ? { ...c, ...nowNext(c.id) } : c)), total, offset });
   }
   if (method === 'GET' && (path === '/livetv/networks' || (m = /^\/livetv\/networks\/([^/]+)$/.exec(path)))) {
     const order = MARKETING ? ['beacon', 'kestrel', 'meridian', 'harbour', 'your-channels'] : ['seven', 'nine', 'ten', 'abc', 'sbs', 'your-channels'];
@@ -200,9 +214,15 @@ export function handleLiveTv(method: string, path: string, q: URLSearchParams, b
         channels: withNow.map((x) => ({ ...x.c, now: x.now, next: x.next })),
       }];
     });
-    if (path === '/livetv/networks') return json({ items: summaries.map(({ channels: _c, ...n }) => n) });
+    const per = Number(q.get('preview') ?? 0);
+    if (path === '/livetv/networks') return json({ items: summaries.map(({ channels: c, ...n }) => (per ? { ...n, preview: c.slice(0, per) } : n)) });
     const one = summaries.find((n) => n.id === m![1]);
-    return one ? json(one) : json({ error: { code: 'not_found', message: 'no such network' } }, 404);
+    if (!one) return json({ error: { code: 'not_found', message: 'no such network' } }, 404);
+    const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = one.channels.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
+    const limit = Number(q.get('limit') ?? 0);
+    const offset = Number(q.get('offset') ?? 0);
+    return json({ ...one, channels: limit ? matching.slice(offset, offset + limit) : matching.slice(offset), total: matching.length, categories: [] });
   }
   if (method === 'GET' && (m = /^\/livetv\/guide$/.exec(path)) && m) {
     const start = Date.parse(q.get('start') ?? '') || now - HOUR;

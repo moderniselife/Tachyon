@@ -124,6 +124,31 @@ struct ChannelsQuery {
     #[serde(rename = "nowNext")]
     now_next: Option<bool>,
     favourites: Option<bool>,
+    /// Only this network's channels (its id).
+    network: Option<String>,
+    /// Only channels in this category ("News").
+    category: Option<String>,
+    /// Words in the channel's name, or its number.
+    q: Option<String>,
+    /// A page: from `offset`, at most `limit` (none: all of them).
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+    /// The page with this channel in the middle (for flicking up and down from it).
+    around: Option<String>,
+}
+
+impl ChannelsQuery {
+    fn page(&self) -> tachyon_livetv::networks::ChannelPage {
+        tachyon_livetv::networks::ChannelPage {
+            category: self.category.clone(),
+            q: self.q.clone(),
+            favourites: self.favourites == Some(true),
+            network: self.network.clone(),
+            offset: self.offset,
+            limit: self.limit.unwrap_or(0).min(1000),
+        }
+    }
 }
 
 async fn channels(
@@ -132,20 +157,38 @@ async fn channels(
     Query(q): Query<ChannelsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
-    let mut chans = tv.channels(a.profile.0, false).await?;
+    let page = q.page();
+    let chans: Vec<_> = tv
+        .channels(a.profile.0, false)
+        .await?
+        .into_iter()
+        .filter(|c| page.keeps(c))
+        .collect();
+    let total = chans.len();
+    let mut page = page;
+    if let (Some(a), true) = (q.around.as_deref(), page.limit > 0) {
+        if let Some(i) = chans.iter().position(|c| c.id.to_string() == a) {
+            page.offset = i.saturating_sub(page.limit / 2);
+        }
+    }
+    let offset = page.offset;
+    let mut chans = page.slice(chans);
     for c in chans.iter_mut() {
         c.logo = advertised_logo(c.logo.take());
-    }
-    if q.favourites == Some(true) {
-        chans.retain(|c| c.favourite);
     }
     let mut items: Vec<Value> = chans
         .iter()
         .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
         .collect();
     if q.now_next == Some(true) {
+        // only this page's channels (all of them when it isn't paged)
+        let ids: Vec<i64> = if page.limit > 0 {
+            chans.iter().map(|c| c.id).collect()
+        } else {
+            vec![]
+        };
         let nn: std::collections::HashMap<i64, _> = tv
-            .now_next(&[])
+            .now_next(&ids)
             .await?
             .into_iter()
             .map(|n| (n.channel_id, n))
@@ -158,7 +201,9 @@ async fn channels(
                 serde_json::to_value(n.and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
         }
     }
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(
+        json!({ "items": items, "total": total, "offset": offset }),
+    ))
 }
 
 async fn channel(
@@ -272,22 +317,46 @@ pub fn dominant_colour(bytes: &[u8]) -> Option<String> {
 
 /// `GET /livetv/networks`: the networks with channel and on-now counts, logo, colour and a few
 /// pictures of what is on.
-async fn networks(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+#[derive(Deserialize)]
+struct NetworksQuery {
+    /// With each network, this many of its channels (with what is on now and next) for a shelf.
+    preview: Option<usize>,
+}
+
+async fn networks(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(q): Query<NetworksQuery>,
+) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
-    let mut items = tv.networks(a.profile.0).await?;
-    for n in items.iter_mut() {
+    let per = q.preview.unwrap_or(0).min(50);
+    let mut rows = tv.networks_with_preview(a.profile.0, per).await?;
+    for (n, chans) in rows.iter_mut() {
         n.logo = advertised_logo(n.logo.take());
         if n.logo.is_none() {
             n.logo_channel_id = None;
         }
+        for c in chans.iter_mut() {
+            c.channel.logo = advertised_logo(c.channel.logo.take());
+        }
     }
-    let pending: Vec<(String, String)> = items
+    let pending: Vec<(String, String)> = rows
         .iter()
-        .filter_map(|n| n.colour_pending.clone().map(|u| (n.id.clone(), u)))
+        .filter_map(|(n, _)| n.colour_pending.clone().map(|u| (n.id.clone(), u)))
         .collect();
     if !pending.is_empty() {
         colour_networks_from_logos(tv, pending);
     }
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(n, chans)| {
+            let mut v = serde_json::to_value(n).unwrap_or(Value::Null);
+            if per > 0 {
+                v["preview"] = serde_json::to_value(chans).unwrap_or(Value::Null);
+            }
+            v
+        })
+        .collect();
     Ok(Json(json!({ "items": items })))
 }
 
@@ -296,9 +365,12 @@ async fn network(
     State(state): State<ApiState>,
     a: Authed,
     Path(nid): Path<String>,
+    Query(q): Query<ChannelsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
-    let mut d = tv.network(a.profile.0, &nid).await?;
+    let mut page = q.page();
+    page.network = None;
+    let mut d = tv.network(a.profile.0, &nid, &page).await?;
     d.network.logo = advertised_logo(d.network.logo.take());
     if d.network.logo.is_none() {
         d.network.logo_channel_id = None;
@@ -365,12 +437,57 @@ fn advertised_logo(logo: Option<String>) -> Option<String> {
     match known {
         Some(ok) => ok.then_some(logo),
         None => {
-            let url = logo.clone();
-            tokio::spawn(async move {
-                let _ = cached_logo(url).await;
-            });
+            // a few at a time: a listing of thousands of channels started a fetch for each
+            static FETCHING: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+                std::sync::OnceLock::new();
+            let sem = FETCHING
+                .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(6)))
+                .clone();
+            if let Ok(permit) = sem.try_acquire_owned() {
+                let url = logo.clone();
+                tokio::spawn(async move {
+                    let _ = cached_logo(url).await;
+                    drop(permit);
+                });
+            }
             Some(logo)
         }
+    }
+}
+
+/// Logos are shown at most this big (pixels, longest side); larger ones are scaled down once.
+const LOGO_PX: u32 = 160;
+
+/// A logo scaled down to `LOGO_PX` as PNG (transparency kept); small ones, and what isn't a
+/// picture the decoder knows (SVG), as they came.
+fn shrink_logo(ct: String, b: bytes::Bytes) -> (String, bytes::Bytes) {
+    let Ok(img) = image::load_from_memory(&b) else {
+        return (ct, b);
+    };
+    if img.width().max(img.height()) <= LOGO_PX {
+        return (ct, b);
+    }
+    let small = img.thumbnail(LOGO_PX, LOGO_PX);
+    let mut out = std::io::Cursor::new(Vec::new());
+    match small.write_to(&mut out, image::ImageFormat::Png) {
+        Ok(()) if (out.get_ref().len() as u64) < b.len() as u64 => {
+            ("image/png".into(), bytes::Bytes::from(out.into_inner()))
+        }
+        _ => (ct, b),
+    }
+}
+
+/// Keeps the logo cache to a size: the oldest third goes when it grows past it.
+fn trim_logo_cache(m: &mut std::collections::HashMap<String, LogoEntry>) {
+    const MAX: usize = 6000;
+    if m.len() <= MAX {
+        return;
+    }
+    let mut ages: Vec<(std::time::Instant, String)> =
+        m.iter().map(|(k, (at, _))| (*at, k.clone())).collect();
+    ages.sort();
+    for (_, k) in ages.into_iter().take(MAX / 3) {
+        m.remove(&k);
     }
 }
 
@@ -405,13 +522,16 @@ async fn cached_logo(url: String) -> Option<(String, bytes::Bytes)> {
                     return None;
                 }
                 let b = res.bytes().await.ok()?;
-                (b.len() <= 2 * 1024 * 1024).then_some((ct, b))
+                if b.len() > 4 * 1024 * 1024 {
+                    return None;
+                }
+                tokio::task::spawn_blocking(move || shrink_logo(ct, b))
+                    .await
+                    .ok()
             }
             .await;
             let mut m = cache.lock().await;
-            if m.len() > 2000 {
-                m.clear();
-            }
+            trim_logo_cache(&mut m);
             m.insert(url, (std::time::Instant::now(), got.clone()));
             got
         }
@@ -995,6 +1115,50 @@ async fn admin_recheck(
     Ok(Json(
         json!({ "changed": tv(&state)?.recheck_directory(id(&tid, "tuner")?).await? }),
     ))
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::*;
+
+    fn png(w: u32, h: u32) -> bytes::Bytes {
+        let img = image::RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([(x % 255) as u8, (y % 255) as u8, 90, 255])
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        bytes::Bytes::from(out.into_inner())
+    }
+
+    #[test]
+    fn big_logos_are_scaled_down_small_ones_kept() {
+        let (ct, b) = shrink_logo("image/jpeg".into(), png(1200, 600));
+        assert_eq!(ct, "image/png");
+        let img = image::load_from_memory(&b).unwrap();
+        assert_eq!((img.width(), img.height()), (160, 80));
+        let small = png(100, 50);
+        assert_eq!(shrink_logo("image/png".into(), small.clone()).1, small);
+        let svg = bytes::Bytes::from_static(b"<svg xmlns='http://www.w3.org/2000/svg'/>");
+        assert_eq!(
+            shrink_logo("image/svg+xml".into(), svg.clone()),
+            ("image/svg+xml".into(), svg)
+        );
+    }
+
+    #[test]
+    fn the_cache_drops_its_oldest_third() {
+        let mut m = std::collections::HashMap::new();
+        let t0 = std::time::Instant::now();
+        for i in 0..6001u64 {
+            m.insert(
+                format!("u{i}"),
+                (t0 + std::time::Duration::from_millis(i), None),
+            );
+        }
+        trim_logo_cache(&mut m);
+        assert_eq!(m.len(), 4001);
+        assert!(!m.contains_key("u0") && m.contains_key("u6000"));
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ interface Props {
   endMs: number;
   onSelect: (p: Programme, channel: Channel) => void;
   onWatch: (channel: Channel) => void;
+  /** Scrolled near the last channel: load more. */
+  onNearEnd?: () => void;
 }
 
 const Row = memo(function Row({
@@ -60,7 +62,7 @@ const Row = memo(function Row({
 });
 
 /** The guide: a time axis across, channels down. Rows are virtualised and each row only renders the programmes in view. */
-export function GuideGrid({ channels, guide, startMs, endMs, onSelect, onWatch }: Props) {
+export function GuideGrid({ channels, guide, startMs, endMs, onSelect, onWatch, onNearEnd }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ left: 0, top: 0, w: 1200, h: 700 });
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -110,6 +112,9 @@ export function GuideGrid({ channels, guide, startMs, endMs, onSelect, onWatch }
   const ticks = useMemo(() => timeTicks(startMs, endMs), [startMs, endMs]);
   const [first, last] = visibleRows(view.top, Math.max(0, view.h - HEADER_H), channels.length);
   const now = nowOffset(nowMs, startMs, endMs);
+  useEffect(() => {
+    if (onNearEnd && channels.length > 0 && last >= channels.length - 15) onNearEnd();
+  }, [onNearEnd, last, channels.length]);
 
   return (
     <div className="gg-wrap">

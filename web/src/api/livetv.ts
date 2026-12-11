@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 
 export interface Programme {
@@ -30,6 +30,8 @@ export interface Channel {
   enabled: boolean;
   favourite: boolean;
   network?: ChannelNetwork | null;
+  /** What its playlist group says it is ("News", "Kids"). */
+  categories?: string[];
   now?: Programme | null;
   next?: Programme | null;
 }
@@ -51,11 +53,39 @@ export interface NetworkSummary {
   onNowCount: number;
   /** Pictures of what is on now. */
   thumbs: string[];
+  /** A shelf's worth of its channels (on now with a picture first), when asked for. */
+  preview?: Channel[];
+}
+
+export interface CategoryCount {
+  name: string;
+  count: number;
 }
 
 export interface NetworkDetail extends NetworkSummary {
+  /** One page of its channels. */
   channels: Channel[];
+  /** How many match (more pages when bigger than what came). */
+  total?: number;
+  categories?: CategoryCount[];
 }
+
+/** Which channels: a network, a category, words in the name, favourites. */
+export interface ChannelFilter {
+  network?: string | null;
+  category?: string | null;
+  q?: string;
+  fav?: boolean;
+}
+
+export interface ChannelPage {
+  items: Channel[];
+  total: number;
+  offset?: number;
+}
+
+/** Channels are fetched this many at a time. */
+export const CHANNEL_PAGE = 60;
 
 export type RecordingState = 'scheduled' | 'conflict' | 'recording' | 'recorded' | 'failed' | 'cancelled';
 
@@ -143,24 +173,67 @@ export const useChannels = () =>
     staleTime: 30_000,
   });
 
-/** The networks with counts, logo, colour and a few pictures; refreshed every minute. */
+/** The networks with counts, logo, colour, a few pictures and a shelf of channels each; refreshed every minute. */
 export const useNetworks = () =>
   useQuery({
     queryKey: tvKeys.networks,
-    queryFn: ({ signal }) => api.get<{ items: NetworkSummary[] }>('/livetv/networks', undefined, signal).then((r) => r.items),
+    queryFn: ({ signal }) => api.get<{ items: NetworkSummary[] }>('/livetv/networks', { preview: 12 }, signal).then((r) => r.items),
     refetchInterval: 60_000,
     staleTime: 30_000,
   });
 
-/** One network with its channels, each with what is on now and next. */
-export const useNetwork = (id: string) =>
-  useQuery({ queryKey: tvKeys.network(id), queryFn: ({ signal }) => api.get<NetworkDetail>(`/livetv/networks/${encodeURIComponent(id)}`, undefined, signal), refetchInterval: 60_000, staleTime: 30_000, retry: false });
+/** Where the next page starts, if there is one. */
+export function nextOffset<P extends { total?: number }>(last: P, all: P[], count: (p: P) => number): number | undefined {
+  const have = all.reduce((n, p) => n + count(p), 0);
+  return have < (last.total ?? have) && count(last) > 0 ? have : undefined;
+}
 
-export const useGuide = (start: string, end: string, enabled = true) =>
-  useQuery({
+/** A network's channels a page at a time, with its categories, narrowed to a category or a search. */
+export const useNetworkPages = (id: string, f: { category?: string | null; q?: string } = {}) =>
+  useInfiniteQuery({
+    queryKey: [...tvKeys.network(id), f.category ?? '', f.q ?? ''],
+    queryFn: ({ pageParam, signal }) =>
+      api.get<NetworkDetail>(`/livetv/networks/${encodeURIComponent(id)}`, { limit: CHANNEL_PAGE, offset: pageParam, category: f.category || undefined, q: f.q?.trim() || undefined }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last, all) => nextOffset(last, all, (p) => p.channels.length),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+
+/** Channels a page at a time with what is on now and next, filtered. */
+export const useChannelPages = (f: ChannelFilter, enabled = true) =>
+  useInfiniteQuery({
     enabled,
-    queryKey: tvKeys.guide(start, end),
-    queryFn: ({ signal }) => api.get<Guide>('/livetv/guide', { start, end }, signal),
+    queryKey: [...tvKeys.channels, 'pages', f.network ?? '', f.category ?? '', f.q ?? '', !!f.fav],
+    queryFn: ({ pageParam, signal }) =>
+      api.get<ChannelPage>(
+        '/livetv/channels',
+        { nowNext: true, limit: CHANNEL_PAGE, offset: pageParam, network: f.network || undefined, category: f.category || undefined, q: f.q?.trim() || undefined, favourites: f.fav || undefined },
+        signal,
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (last, all) => nextOffset(last, all, (p) => p.items.length),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
+
+/** The channels either side of one (same network), for flicking up and down while watching. */
+export const useNeighbours = (id: string, network: string | null | undefined) =>
+  useQuery({
+    queryKey: [...tvKeys.channels, 'around', id, network ?? ''],
+    queryFn: ({ signal }) => api.get<ChannelPage>('/livetv/channels', { around: id, limit: 41, network: network || undefined }, signal).then((r) => r.items),
+    staleTime: 5 * 60_000,
+  });
+
+/** The guide between two times, for these channels (none: all of them; keep it to what is shown). */
+export const useGuide = (start: string, end: string, enabled = true, channelIds?: string[]) =>
+  useQuery({
+    enabled: enabled && (channelIds === undefined || channelIds.length > 0),
+    queryKey: [...tvKeys.guide(start, end), channelIds?.join(',') ?? 'all'],
+    queryFn: ({ signal }) => api.get<Guide>('/livetv/guide', { start, end, channelIds: channelIds?.join(',') || undefined }, signal),
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });

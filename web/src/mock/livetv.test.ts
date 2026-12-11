@@ -36,4 +36,16 @@ describe('mock networks', () => {
     expect(seven.channels.map((c) => c.name)).toEqual(['7', '7two', '7mate', '7flix']);
     expect(handleLiveTv('GET', '/livetv/networks/nope', new URLSearchParams(), undefined)!.status).toBe(404);
   });
+
+  it('pages, previews and searches like the server', () => {
+    const nets = handleLiveTv('GET', '/livetv/networks', new URLSearchParams('preview=2'), undefined)!.body as { items: { preview: unknown[] }[] };
+    expect(nets.items.every((n) => n.preview.length <= 2)).toBe(true);
+    const page = handleLiveTv('GET', '/livetv/channels', new URLSearchParams('limit=10&offset=30'), undefined)!.body as { items: { id: string }[]; total: number };
+    expect(page.total).toBe(36);
+    expect(page.items).toHaveLength(6);
+    const seven = handleLiveTv('GET', '/livetv/networks/seven', new URLSearchParams('limit=2&offset=2'), undefined)!.body as { channels: { name: string }[]; total: number };
+    expect([seven.total, seven.channels.map((c) => c.name)]).toEqual([4, ['7mate', '7flix']]);
+    const found = handleLiveTv('GET', '/livetv/channels', new URLSearchParams('q=7mate&limit=5'), undefined)!.body as { items: { name: string }[] };
+    expect(found.items.map((c) => c.name)).toEqual(['7mate']);
+  });
 });

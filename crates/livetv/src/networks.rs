@@ -7,6 +7,7 @@
 //! `tv_channel_networks`).
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use chrono::Utc;
 use serde::Serialize;
@@ -380,6 +381,63 @@ pub fn sort_by_network(chans: &mut [Channel]) {
     });
 }
 
+/// A tuner whose channel numbers mean something to its viewers: an antenna, the networks' own
+/// apps, i.mjh.nz, your own channels. Every other playlist numbers from 1 (and some repeat a
+/// number), so its channels get a block of their own.
+fn keeps_its_numbers(name: &str, kind: &str, stream_urls: &mut dyn Iterator<Item = &str>) -> bool {
+    let n = name.to_lowercase();
+    kind == "hdhomerun"
+        || kind == "virtual"
+        || n.contains("tunarr")
+        || n.contains("tachyon")
+        || by_name(name).is_some()
+        || stream_urls.take(20).any(is_mjh)
+}
+
+/// One channel as numbering needs it: (id, tuner id, its own number, name, stream address).
+pub type NumberingRow = (i64, i64, String, String, String);
+
+/// The number each channel is shown with, where it differs from its own: the playlists that
+/// don't keep theirs get a block each, from 1000, in tuner order (Pluto TV 1001-3674, Samsung TV
+/// Plus 4001-6708, ...), their channels in their own order within it.
+pub fn plan_numbers(
+    tuners: &[(i64, String, String)],
+    chans: &[NumberingRow],
+) -> HashMap<i64, String> {
+    let mut by_tuner: BTreeMap<i64, Vec<&NumberingRow>> = BTreeMap::new();
+    for c in chans {
+        by_tuner.entry(c.1).or_default().push(c);
+    }
+    let mut out = HashMap::new();
+    let mut base: u64 = 1000;
+    for (tid, name, kind) in tuners {
+        let Some(list) = by_tuner.get_mut(tid) else {
+            continue;
+        };
+        if keeps_its_numbers(name, kind, &mut list.iter().map(|c| c.4.as_str())) {
+            continue;
+        }
+        let key = |c: &NumberingRow| -> (u64, u64, String, i64) {
+            let mut p =
+                c.2.split(['.', '-'])
+                    .map(|x| x.trim().parse::<u64>().unwrap_or(u64::MAX));
+            (
+                p.next().unwrap_or(u64::MAX),
+                p.next().unwrap_or(0),
+                c.3.to_lowercase(),
+                c.0,
+            )
+        };
+        list.sort_by_cached_key(|c| key(c));
+        for (i, c) in list.iter().enumerate() {
+            out.insert(c.0, (base + 1 + i as u64).to_string());
+        }
+        // the next block starts at the next thousand after this one, with room to grow
+        base = (base + list.len() as u64 + 1).div_ceil(1000) * 1000 + 1000;
+    }
+    out
+}
+
 /// How many channels carry each category, most first (ties by name).
 pub fn category_counts(chans: &[Channel]) -> Vec<CategoryCount> {
     let mut m: HashMap<String, usize> = HashMap::new();
@@ -410,6 +468,7 @@ struct Resolver {
     tuners: HashMap<i64, (String, String)>,
     overrides: HashMap<i64, String>,
     meta: HashMap<String, Meta>,
+    numbers: Arc<HashMap<i64, String>>,
 }
 
 impl Resolver {
@@ -470,11 +529,34 @@ impl LiveTv {
             sqlx::query_as("SELECT key, name, colour, logo_colour, logo_source FROM tv_networks")
                 .fetch_all(pool)
                 .await?;
+        let numbers = self.display_numbers(&tuners).await?;
         Ok(Resolver {
             tuners: tuners.into_iter().map(|(i, n, k)| (i, (n, k))).collect(),
             overrides: overrides.into_iter().collect(),
             meta: meta.into_iter().map(|m| (m.key.clone(), m)).collect(),
+            numbers,
         })
+    }
+
+    /// The numbers channels are shown with (`plan_numbers`), worked out at most once a minute.
+    async fn display_numbers(
+        &self,
+        tuners: &[(i64, String, String)],
+    ) -> Result<Arc<HashMap<i64, String>>, LiveTvError> {
+        if let Some((at, m)) = self.core.numbers.lock().unwrap().as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(60) {
+                return Ok(m.clone());
+            }
+        }
+        let rows: Vec<NumberingRow> =
+            sqlx::query_as("SELECT id, tuner_id, number, name, stream_url FROM tv_channels")
+                .fetch_all(&self.core.store.pool)
+                .await?;
+        let mut tuners = tuners.to_vec();
+        tuners.sort_by_key(|t| t.0);
+        let m = Arc::new(plan_numbers(&tuners, &rows));
+        *self.core.numbers.lock().unwrap() = Some((std::time::Instant::now(), m.clone()));
+        Ok(m)
     }
 
     /// Fills in `network` on each channel.
@@ -491,6 +573,9 @@ impl LiveTv {
                 colour,
             });
             c.categories = categories(c.group_title.as_deref());
+            if let Some(n) = r.numbers.get(&c.id) {
+                c.number = n.clone();
+            }
         }
         Ok(())
     }
@@ -597,6 +682,9 @@ impl LiveTv {
                 colour: r.colour(&key, c.logo.as_deref()),
             });
             c.categories = categories(c.group_title.as_deref());
+            if let Some(n) = r.numbers.get(&c.id) {
+                c.number = n.clone();
+            }
             groups
                 .entry(key)
                 .or_insert_with(|| (derived, Vec::new()))
@@ -1008,7 +1096,11 @@ mod tests {
             drm: false,
             video_codec: None,
             audio_codec: None,
-            network: Some(ChannelNetwork { id: net.into(), name: name.into(), colour: None }),
+            network: Some(ChannelNetwork {
+                id: net.into(),
+                name: name.into(),
+                colour: None,
+            }),
             categories: vec![],
         };
         let mut v = vec![
@@ -1021,7 +1113,61 @@ mod tests {
             ch(7, "3", YOUR_CHANNELS, "Your channels"),
         ];
         sort_by_network(&mut v);
-        assert_eq!(v.iter().map(|c| c.id).collect::<Vec<_>>(), [4, 6, 5, 3, 2, 1, 7]);
+        assert_eq!(
+            v.iter().map(|c| c.id).collect::<Vec<_>>(),
+            [4, 6, 5, 3, 2, 1, 7]
+        );
+    }
+
+    #[test]
+    fn playlists_get_a_block_of_numbers_each() {
+        let tuners = vec![
+            (1, "10 Play".to_string(), "hdhomerun".to_string()),
+            (
+                2,
+                "Free-to-air (i.mjh.nz Sydney)".to_string(),
+                "m3u".to_string(),
+            ),
+            (3, "PlutoTV".to_string(), "m3u".to_string()),
+            (4, "tcl".to_string(), "m3u".to_string()),
+            (5, "Tachyon channels".to_string(), "virtual".to_string()),
+        ];
+        let row = |id: i64, t: i64, n: &str, url: &str| {
+            (id, t, n.to_string(), format!("c{id}"), url.to_string())
+        };
+        let mut chans = vec![
+            row(1, 1, "10", "http://hdhr/10"),
+            row(2, 2, "7", "https://i.mjh.nz/.r/7.m3u8"),
+            row(5, 5, "701", "tachyon-channel://5"),
+        ];
+        // Pluto: 1500 channels numbered 1..; tcl repeats 114
+        for i in 0..1500 {
+            chans.push(row(
+                100 + i,
+                3,
+                &(i + 1).to_string(),
+                "https://jmp2.uk/plu-x.m3u8",
+            ));
+        }
+        chans.push(row(9001, 4, "114", "https://a/x.m3u8"));
+        chans.push(row(9002, 4, "114", "https://a/y.m3u8"));
+        chans.push(row(9003, 4, "2", "https://a/z.m3u8"));
+        let m = plan_numbers(&tuners, &chans);
+        // the antenna, i.mjh.nz and your channels keep theirs
+        assert!(!m.contains_key(&1) && !m.contains_key(&2) && !m.contains_key(&5));
+        // Pluto from 1001; tcl's block starts at the next thousand after it, with room to grow
+        assert_eq!(m[&100], "1001");
+        assert_eq!(m[&1599], "2500");
+        assert_eq!(m[&9003], "4001");
+        assert_eq!(
+            (m[&9001].as_str(), m[&9002].as_str()),
+            ("4002", "4003"),
+            "the two 114s are told apart"
+        );
+        let mut all: Vec<&String> = m.values().collect();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), m.len(), "no number twice");
     }
 
     #[test]
@@ -1077,6 +1223,7 @@ mod tests {
             tuners: HashMap::new(),
             overrides: HashMap::new(),
             meta,
+            numbers: Default::default(),
         };
         assert_eq!(r.colour("seven", None).as_deref(), Some("#000001"));
         assert_eq!(r.colour("nine", None).as_deref(), Some("#3090d8"));

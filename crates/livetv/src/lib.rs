@@ -156,6 +156,9 @@ impl From<sqlx::Error> for LiveTvError {
 type Result<T> = std::result::Result<T, LiveTvError>;
 
 /// Shared state; the recorder and refresher tasks hold it too.
+/// When the display numbers were worked out, and what they are.
+pub(crate) type NumbersCache = (std::time::Instant, Arc<HashMap<i64, String>>);
+
 pub struct Core {
     pub store: Store,
     pub settings: Settings,
@@ -173,6 +176,9 @@ pub struct Core {
     pub(crate) discovered: Mutex<HashMap<i64, i32>>,
     /// Tuners with a channel scan in flight (their lineup is refreshed when it ends).
     pub(crate) scanning: Mutex<std::collections::HashSet<i64>>,
+    /// The numbers channels are shown with (every playlist starts at 1), worked out at most once
+    /// a minute.
+    pub(crate) numbers: Mutex<Option<NumbersCache>>,
 }
 
 impl Core {
@@ -298,6 +304,7 @@ impl LiveTv {
                 running: Mutex::new(HashMap::new()),
                 discovered: Mutex::new(HashMap::new()),
                 scanning: Mutex::new(Default::default()),
+                numbers: Mutex::new(None),
             }),
         }
     }

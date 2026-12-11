@@ -211,8 +211,26 @@ class ApiClient(
     suspend fun liveChannels(nowNext: Boolean = true) = get("/livetv/channels", ChannelList.serializer(), mapOf("nowNext" to nowNext.toString())).items
     suspend fun setChannelFavourite(id: String, on: Boolean) =
         if (on) call("PUT", "/livetv/channels/$id/favourite", body = "{}") { } else call("DELETE", "/livetv/channels/$id/favourite") { }
-    suspend fun liveGuide(startIso: String?, endIso: String?) =
-        get("/livetv/guide", Guide.serializer(), mapOf("start" to startIso, "end" to endIso))
+    /** Channels a page at a time (a server can have 20,000), matching [q] (name or number), in a
+     *  [network]; [around] a channel instead of from [offset] (the ones either side, for zapping). */
+    suspend fun liveChannelPage(
+        q: String? = null, network: String? = null, offset: Int = 0, limit: Int = 60,
+        nowNext: Boolean = true, around: String? = null,
+    ) = get(
+        "/livetv/channels", ChannelList.serializer(),
+        mapOf(
+            "nowNext" to nowNext.toString(), "q" to q?.trim()?.ifEmpty { null }, "network" to network,
+            "offset" to if (around == null) offset.toString() else null, "limit" to limit.toString(), "around" to around,
+        ),
+    )
+    /** The networks, in order; none from an older server. */
+    suspend fun liveNetworks(): List<LiveNetwork> = try {
+        get("/livetv/networks", LiveNetworkList.serializer()).items
+    } catch (e: ApiException) {
+        if (e.status == 404) emptyList() else throw e
+    }
+    suspend fun liveGuide(startIso: String?, endIso: String?, channelIds: List<String>? = null) =
+        get("/livetv/guide", Guide.serializer(), mapOf("start" to startIso, "end" to endIso, "channelIds" to channelIds?.joinToString(",")))
     suspend fun livePlay(channelId: String, profile: DeviceProfile) =
         post("/livetv/channels/$channelId/play", LivePlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile)))
     suspend fun liveStop(sessionId: String) = postUnit("/livetv/sessions/$sessionId/stop")

@@ -10,6 +10,12 @@ sealed interface Load<out T> {
     data class Ok<T>(val value: T) : Load<T>
 }
 
+fun <T, R> Load<T>.map(f: (T) -> R): Load<R> = when (this) {
+    is Load.Ok -> Load.Ok(f(value))
+    is Load.Err -> this
+    Load.Loading -> Load.Loading
+}
+
 suspend fun <T> loading(block: suspend () -> T): Load<T> = try {
     Load.Ok(block())
 } catch (e: kotlinx.coroutines.CancellationException) {

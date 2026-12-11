@@ -198,6 +198,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                     SearchScreen(
                         vm, open, if (features.requestsEnabled) ({ q -> nav.navigate("${Routes.REQUESTS}?q=" + android.net.Uri.encode(q)) }) else null,
                         onPlay = { nav.navigate(Routes.player(it)) }, onTellTaste = { nav.navigate(Routes.taste(edit = true)) },
+                        onWatchChannel = { nav.navigate(Routes.liveplay(it)) },
                     )
                 }
             }

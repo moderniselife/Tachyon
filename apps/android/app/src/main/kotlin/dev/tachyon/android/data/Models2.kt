@@ -114,7 +114,14 @@ data class Channel(
 )
 
 @Serializable
-data class ChannelList(val items: List<Channel> = emptyList())
+data class ChannelList(val items: List<Channel> = emptyList(), val total: Int? = null, val offset: Int? = null)
+
+/** A network of channels (Seven, Pluto TV, IPTV.org), as the server groups them. */
+@Serializable
+data class LiveNetwork(val id: String, val name: String = "", val channelCount: Int = 0)
+
+@Serializable
+data class LiveNetworkList(val items: List<LiveNetwork> = emptyList())
 
 @Serializable
 data class LiveTuner(

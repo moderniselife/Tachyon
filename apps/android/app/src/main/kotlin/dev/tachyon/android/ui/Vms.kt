@@ -13,6 +13,7 @@ import dev.tachyon.android.data.*
 import dev.tachyon.android.util.Urls
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 class VmFactory<T : ViewModel>(private val make: () -> T) : ViewModelProvider.Factory {
@@ -244,6 +245,12 @@ class SearchVm(private val app: AppContainer) : ViewModel() {
     var results by mutableStateOf<Load<List<TitleCard>>?>(null)
         private set
     private var job: Job? = null
+    /** Live TV channels matching the search. */
+    var channels by mutableStateOf<List<dev.tachyon.android.data.Channel>>(emptyList())
+        private set
+    var channelTotal by mutableStateOf(0)
+        private set
+    private var liveOn: Boolean? = null
 
     // Discover: what Search shows before anything is typed.
     var discover by mutableStateOf<Load<dev.tachyon.android.data.DiscoverPage>>(Load.Loading)
@@ -275,11 +282,19 @@ class SearchVm(private val app: AppContainer) : ViewModel() {
     fun onQuery(q: String) {
         query = q
         job?.cancel()
-        if (q.isBlank()) { results = null; return }
+        if (q.isBlank()) { results = null; channels = emptyList(); return }
         job = viewModelScope.launch {
             delay(250)
             results = Load.Loading
-            results = loading { app.api.search(q.trim()) }
+            val live = async {
+                if (liveOn == null) liveOn = runCatching { app.api.liveStatus().let { it.enabled && it.canPlay } }.getOrDefault(false)
+                if (liveOn == true) runCatching { app.api.liveChannelPage(q.trim(), limit = 8) }.getOrNull() else null
+            }
+            val r = loading { app.api.search(q.trim()) }
+            val l = live.await()
+            channels = l?.items.orEmpty()
+            channelTotal = l?.total ?: channels.size
+            results = r
         }
     }
 }

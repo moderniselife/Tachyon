@@ -112,10 +112,56 @@ class TitleActionsVm(private val app: AppContainer, private val id: String) : Vi
 
 // ---- Live TV ----
 
+/** Channels come a page at a time: a server can have 20,000 of them. */
+const val CHANNEL_PAGE = 60
+
 class ChannelsVm(private val app: AppContainer) : ViewModel() {
     var state by mutableStateOf<Load<List<Channel>>>(Load.Loading); private set
-    init { refresh() }
-    fun refresh() { viewModelScope.launch { state = loading { app.api.liveChannels() } } }
+    var total by mutableStateOf(0); private set
+    var query by mutableStateOf(""); private set
+    var network by mutableStateOf<String?>(null); private set
+    var networks by mutableStateOf<List<LiveNetwork>>(emptyList()); private set
+    var loadingMore by mutableStateOf(false); private set
+    private var job: Job? = null
+
+    init {
+        viewModelScope.launch { networks = runCatching { app.api.liveNetworks() }.getOrDefault(emptyList()) }
+        reload(0)
+    }
+
+    private val loaded get() = (state as? Load.Ok)?.value.orEmpty()
+    val hasMore get() = loaded.size < total
+
+    fun onQuery(q: String) { query = q; reload(300) }
+    fun chooseNetwork(id: String?) { network = id; reload(0) }
+    /** Fresh now/next for what is loaded (up to 1,000 channels). */
+    fun refresh() = reload(0, keep = true)
+
+    private fun reload(delayMs: Long, keep: Boolean = false) {
+        job?.cancel()
+        val limit = if (keep) loaded.size.coerceIn(CHANNEL_PAGE, 1000) else CHANNEL_PAGE
+        job = viewModelScope.launch {
+            if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
+            val r = loading { app.api.liveChannelPage(query, network, 0, limit) }
+            if (r is Load.Ok) total = r.value.total ?: r.value.items.size
+            // a failed refresh keeps the list on screen
+            if (r is Load.Ok) state = Load.Ok(r.value.items) else if (!keep || state !is Load.Ok) state = r.map { it.items }
+        }
+    }
+
+    fun loadMore() {
+        if (loadingMore || !hasMore || job?.isActive == true) return
+        loadingMore = true
+        viewModelScope.launch {
+            runCatching { app.api.liveChannelPage(query, network, loaded.size, CHANNEL_PAGE) }.onSuccess { p ->
+                val seen = loaded.map { it.id }.toHashSet()
+                state = Load.Ok(loaded + p.items.filter { it.id !in seen })
+                total = if (p.items.isEmpty()) loaded.size else p.total ?: total
+            }
+            loadingMore = false
+        }
+    }
+
     fun toggleFavourite(c: Channel) {
         viewModelScope.launch {
             runCatching { app.api.setChannelFavourite(c.id, !c.favourite) }
@@ -129,14 +175,44 @@ class GuideVm(private val app: AppContainer) : ViewModel() {
     var guide by mutableStateOf<Load<Guide>>(Load.Loading); private set
     var layout by mutableStateOf(GuideLayout.around(System.currentTimeMillis())); private set
     var message by mutableStateOf<String?>(null)
+    private var total = 0
+    private var loadingMore = false
 
     init { refresh() }
 
     fun refresh() {
         val l = GuideLayout.around(System.currentTimeMillis())
         layout = l
-        viewModelScope.launch { channels = loading { app.api.liveChannels(nowNext = false) } }
-        viewModelScope.launch { guide = loading { app.api.liveGuide(Iso.format(l.startMs), Iso.format(l.endMs)) } }
+        viewModelScope.launch {
+            val r = loading { app.api.liveChannelPage(offset = 0, limit = CHANNEL_PAGE, nowNext = false) }
+            if (r is Load.Ok) total = r.value.total ?: r.value.items.size
+            channels = r.map { it.items }
+            val ids = (channels as? Load.Ok)?.value.orEmpty().map { it.id }
+            guide = if (r is Load.Ok) loading { app.api.liveGuide(Iso.format(l.startMs), Iso.format(l.endMs), ids) } else Load.Loading
+        }
+    }
+
+    /** The next page of channels, and their guide. */
+    fun loadMore() {
+        val have = (channels as? Load.Ok)?.value ?: return
+        val g = (guide as? Load.Ok)?.value ?: return
+        if (loadingMore || have.size >= total) return
+        loadingMore = true
+        val l = layout
+        viewModelScope.launch {
+            runCatching {
+                val p = app.api.liveChannelPage(offset = have.size, limit = CHANNEL_PAGE, nowNext = false)
+                val seen = have.map { it.id }.toHashSet()
+                val fresh = p.items.filter { it.id !in seen }
+                val more = if (fresh.isEmpty()) null else app.api.liveGuide(Iso.format(l.startMs), Iso.format(l.endMs), fresh.map { it.id })
+                Triple(p, fresh, more)
+            }.onSuccess { (p, fresh, more) ->
+                total = if (p.items.isEmpty()) have.size else p.total ?: total
+                channels = Load.Ok(have + fresh)
+                if (more != null) guide = Load.Ok(g.copy(channels = g.channels + more.channels))
+            }
+            loadingMore = false
+        }
     }
 
     fun record(p: Programme, series: Boolean) {
@@ -165,13 +241,16 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     var channels by mutableStateOf<List<Channel>>(emptyList()); private set
     init {
         start(channelId)
-        viewModelScope.launch { channels = runCatching { app.api.liveChannels(nowNext = false) }.getOrDefault(emptyList()) }
     }
 
     fun start(id: String) {
         channelId = id
         session = Load.Loading
         viewModelScope.launch { session = loading { app.api.livePlay(id, app.deviceProfile) } }
+        // the channels either side, for channel up and down (not all 20,000)
+        viewModelScope.launch {
+            runCatching { app.api.liveChannelPage(around = id, limit = 41, nowNext = false).items }.onSuccess { if (it.isNotEmpty()) channels = it }
+        }
     }
 
     fun stop(sessionId: String) { app.scope.launch { runCatching { app.api.liveStop(sessionId) } } }

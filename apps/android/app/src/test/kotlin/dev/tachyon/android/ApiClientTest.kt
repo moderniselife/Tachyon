@@ -179,6 +179,19 @@ class ApiClientV2Test {
         assertEquals("/api/v1/livetv/recordings", r.path); assertEquals("{\"programmeId\":\"p2\"}", r.body.readUtf8())
     }
 
+    @Test fun liveChannelsComeAPageAtATime() = runBlocking {
+        server.enqueue(ok("""{"items":[{"id":"c1","name":"BBC News","number":"10151"}],"total":137,"offset":0}"""))
+        server.enqueue(ok("""{"items":[{"id":"n1","name":"Seven","channelCount":12}]}"""))
+        server.enqueue(MockResponse().setResponseCode(404).setBody("{}"))
+        val p = api.liveChannelPage("bbc ", limit = 8)
+        assertEquals(137, p.total ?: 0); assertEquals("10151", p.items[0].number)
+        val path = server.takeRequest().path!!
+        assertTrue(path, path.startsWith("/api/v1/livetv/channels?") && "q=bbc" in path && "limit=8" in path && "offset=0" in path)
+        assertEquals(12, api.liveNetworks()[0].channelCount)
+        server.takeRequest()
+        assertEquals("an older server has no networks", emptyList<LiveNetwork>(), api.liveNetworks())
+    }
+
     @Test fun playPostsFileId() = runBlocking {
         server.enqueue(ok(fixture("play_versions.json")))
         val dp = DeviceProfile(listOf("mp4"), listOf("h264"), listOf("aac"), 1080, false, listOf("vtt"), true)

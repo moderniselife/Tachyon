@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -97,6 +98,27 @@ private fun ChannelLogo(c: Channel, modifier: Modifier = Modifier) {
     }
 }
 
+/** One channel: logo, number and name, what's on now and next. */
+@Composable
+fun ChannelCard(c: Channel, onWatch: (String) -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    val now = System.currentTimeMillis()
+    Row(
+        modifier.tvClickable(12f, tv) { onWatch(c.id) }.clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChannelLogo(c, Modifier.size(if (tv) 52.dp else 56.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("${c.number}  ${c.name}" + if (c.hd) "  HD" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            c.now?.let { n ->
+                Text("Now: ${n.title}", fontSize = 13.sp, color = TColors.Muted2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ProgressBar(GuideLayout.progress(n, now), Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(2.dp)), 3.dp)
+            } ?: Text(c.tunerName.ifEmpty { "No guide data" }, fontSize = 13.sp, color = TColors.Dim)
+            c.next?.let { n -> Text("Next: ${n.title}  ${Iso.ms(n.start)?.let(::clock) ?: ""}", fontSize = 12.sp, color = TColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
 @Composable
 private fun ChannelsTab(vm: ChannelsVm, onWatch: (String) -> Unit) {
     val tv = LocalIsTv.current
@@ -105,30 +127,30 @@ private fun ChannelsTab(vm: ChannelsVm, onWatch: (String) -> Unit) {
     LaunchedEffect(vm.state is Load.Ok) { if (tv) runCatching { focus.requestFocus() } }
     // keep now/next fresh while the list is open
     LaunchedEffect(Unit) { while (true) { delay(60_000); vm.refresh() } }
-    LoadView(vm.state, vm::refresh) { list ->
-        if (list.isEmpty()) Text("No channels yet. Add a tuner on your server.", color = TColors.Muted, modifier = Modifier.padding(pad))
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list, key = { it.id }) { c ->
-                val now = System.currentTimeMillis()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        Modifier.weight(1f).then(if (c.id == list.first().id) Modifier.focusRequester(focus) else Modifier)
-                            .tvClickable(12f, tv) { onWatch(c.id) }.clip(RoundedCornerShape(12.dp)).background(TColors.Surface).padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ChannelLogo(c, Modifier.size(if (tv) 52.dp else 56.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("${c.number}  ${c.name}" + if (c.hd) "  HD" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            c.now?.let { n ->
-                                Text("Now: ${n.title}", fontSize = 13.sp, color = TColors.Muted2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                ProgressBar(GuideLayout.progress(n, now), Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(2.dp)), 3.dp)
-                            } ?: Text("No guide data", fontSize = 13.sp, color = TColors.Dim)
-                            c.next?.let { n -> Text("Next: ${n.title}  ${Iso.ms(n.start)?.let(::clock) ?: ""}", fontSize = 12.sp, color = TColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TTextField(vm.query, vm::onQuery, "Find a channel by name or number", Modifier.padding(horizontal = pad).widthIn(max = 640.dp))
+        if (vm.networks.size > 1) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pad).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("All", vm.network == null) { vm.chooseNetwork(null) }
+                vm.networks.forEach { n -> Chip(n.name, vm.network == n.id) { vm.chooseNetwork(n.id) } }
+            }
+        }
+        LoadView(vm.state, vm::refresh) { list ->
+            if (list.isEmpty()) Text(
+                if (vm.query.isNotBlank()) "No channel matches \"${vm.query.trim()}\"." else "No channels yet. Add a tuner on your server.",
+                color = TColors.Muted, modifier = Modifier.padding(pad),
+            )
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
+                    // near the end of what came: the next page
+                    if (i >= list.size - 10) LaunchedEffect(list.size) { vm.loadMore() }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ChannelCard(c, onWatch, Modifier.weight(1f).then(if (i == 0) Modifier.focusRequester(focus) else Modifier))
+                        Text(if (c.favourite) "Fav" else "+Fav", color = if (c.favourite) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
+                            modifier = Modifier.tvClickable(999f, tv) { vm.toggleFavourite(c) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
                     }
-                    Text(if (c.favourite) "Fav" else "+Fav", color = if (c.favourite) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
-                        modifier = Modifier.tvClickable(999f, tv) { vm.toggleFavourite(c) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
                 }
+                if (vm.loadingMore) item { Spinner() }
             }
         }
     }
@@ -172,7 +194,8 @@ private fun GuideTab(vm: GuideVm, onWatch: (String) -> Unit) {
                         }
                     }
                 }
-                items(chs.value, key = { it.id }) { ch ->
+                itemsIndexed(chs.value, key = { _, c -> c.id }) { idx, ch ->
+                    if (idx >= chs.value.size - 10) LaunchedEffect(chs.value.size) { vm.loadMore() }
                     val cells = remember(byChannel[ch.id], l) { l.cells(byChannel[ch.id].orEmpty()) }
                     Row(Modifier.fillMaxWidth().height(ROW_H).padding(vertical = 2.dp)) {
                         Row(

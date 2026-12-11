@@ -984,6 +984,7 @@ impl PlaybackService {
                 if self.fail_over(s, n, &format!("{reason}: {why}")).await {
                     run.failures = 0;
                     exited_ok = false;
+                    run.finished = false;
                     lost = false;
                 } else if s.fail.lock().unwrap().exhausted {
                     return Err(FetchError::Failed(format!(
@@ -1003,7 +1004,7 @@ impl PlaybackService {
             // restart a few seconds into playback, then the picture repeating and freezing)
             None if (exited_ok || run.finished)
                 && n >= run.first
-                && (s.raw(n).exists() || s.fin(n).exists()) =>
+                && (s.fin(n).exists() || holds_media(&s.raw(n))) =>
             {
                 return Ok(())
             }

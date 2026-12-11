@@ -54,7 +54,12 @@ export default function Channels() {
     <div className="ad-stack">
       <PageHeader
         title="Channels"
-        subtitle="Built-in TV channels that Tachyon programmes from your library."
+        subtitle={
+          <>
+            Built-in TV channels that Tachyon programmes from your library. Broadcast and streamed channels (HDHomeRun, M3U playlists,
+            web folders like i.mjh.nz) come from tuners in <Link to="/admin/livetv">Live TV</Link>.
+          </>
+        }
         actions={
           <>
             <button type="button" className="btn btn-sm focusable" disabled={replan.isPending} onClick={() => replan.mutate(null)}>{replan.isPending ? 'Replanning…' : 'Replan all'}</button>

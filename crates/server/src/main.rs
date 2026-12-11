@@ -2093,8 +2093,10 @@ async fn main() -> anyhow::Result<()> {
                     nats::spawn(n, evs.clone());
                 }
                 extra = extra.merge(events::routes(evs));
+                // Behind stream_auth with /stats: for this machine only. (It was added to `extra`,
+                // after the layer, and answered anyone.)
                 let ix = indexer.clone();
-                extra = extra.route(
+                base = base.route(
                     "/indexer",
                     get(move || {
                         let ix = ix.clone();

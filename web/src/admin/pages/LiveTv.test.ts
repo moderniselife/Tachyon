@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ago } from './LiveTv';
-import { addSummary, deviceDetail, deviceTitle, rateText, scanText, signalTone, type DiscoveredDevice } from './LiveTvDevices';
+import { addSummary, holdsNote, pickable, deviceDetail, deviceTitle, rateText, scanText, signalTone, type DiscoveredDevice } from './LiveTvDevices';
 
 describe('ago', () => {
   const now = Date.parse('2026-12-09T10:00:00Z');
@@ -39,7 +39,26 @@ describe('tuner devices', () => {
 
 describe('addSummary', () => {
   it('counts what was added', () => {
-    expect(addSummary([{ name: 'Sydney', tunerId: '1', error: null }, { name: 'Perth', tunerId: null, error: 'x' }])).toBe('1 added, 1 failed');
+    expect(addSummary([{ name: 'Sydney', tunerId: '1', error: null }, { name: 'Foxtel', tunerId: null, error: 'no channels to play' }])).toBe(
+      '1 added, 1 not added (Foxtel: no channels to play)',
+    );
     expect(addSummary([])).toBe('Nothing added');
+  });
+});
+
+describe('what an i.mjh.nz folder holds', () => {
+  it('only folders with channels can be picked', () => {
+    expect(pickable({ name: 'Sydney', url: 'u', holds: 'channels' })).toBe(true);
+    expect(pickable({ name: 'PlutoTV', url: 'u', holds: 'guide' })).toBe(false);
+    expect(pickable({ name: 'Foxtel', url: 'u', holds: 'addon' })).toBe(false);
+    expect(pickable({ name: 'au', url: 'u', holds: 'folders' })).toBe(false);
+    // an older server says nothing: as before, anything may be picked
+    expect(pickable({ name: 'x', url: 'u' })).toBe(true);
+  });
+  it('says why the others are not', () => {
+    expect(holdsNote('guide')).toMatch(/guide only/i);
+    expect(holdsNote('addon')).toMatch(/Kodi add-on/);
+    expect(holdsNote('channels')).toBeNull();
+    expect(holdsNote('folders')).toBeNull();
   });
 });

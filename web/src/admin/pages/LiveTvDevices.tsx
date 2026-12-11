@@ -230,14 +230,49 @@ export function SignalCard({ tunerId, name, onClose }: { tunerId: string; name: 
   );
 }
 
+/** What a folder holds, for a tuner (the server looks into each sub-folder). */
+export type Holds = 'channels' | 'folders' | 'guide' | 'addon' | 'nothing' | 'unreadable';
+
+export interface DirFolder {
+  name: string;
+  url: string;
+  playlist?: string | null;
+  guide?: string | null;
+  holds?: Holds;
+}
+
 export interface DirListing {
   kind: 'directory' | 'playlist';
   url: string;
-  folders: { name: string; url: string }[];
+  folders: DirFolder[];
   playlist: string | null;
   radioPlaylist: string | null;
   guide: string | null;
+  holds?: Holds;
 }
+
+/** Can a tuner be made of this folder (servers before the look-inside said nothing: yes). */
+export function pickable(f: DirFolder): boolean {
+  return f.holds === undefined || f.holds === 'channels';
+}
+
+/** Why a folder can't be picked, for the admin. */
+export function holdsNote(h: Holds | undefined): string | null {
+  switch (h) {
+    case 'guide':
+      return 'Programme guide only, no channels to play. Its guide can go on a tuner that has these channels.';
+    case 'addon':
+      return 'Data for a Kodi add-on, which signs in to the service itself. No channels to play.';
+    case 'nothing':
+      return 'No playlist or guide here.';
+    case 'unreadable':
+      return "Couldn't be read.";
+    default:
+      return null;
+  }
+}
+
+const holdsLabel: Partial<Record<Holds, string>> = { channels: 'Channels', folders: 'Folders', guide: 'Guide only', addon: 'Kodi add-on data' };
 
 interface AddResult {
   name: string;
@@ -248,8 +283,9 @@ interface AddResult {
 /** "3 added, 1 failed" style summary of adding tuners from a folder. */
 export function addSummary(items: AddResult[]): string {
   const ok = items.filter((i) => i.tunerId).length;
-  const bad = items.length - ok;
-  return [ok ? `${ok} added` : '', bad ? `${bad} failed` : ''].filter(Boolean).join(', ') || 'Nothing added';
+  const failed = items.filter((i) => !i.tunerId);
+  const why = failed.map((i) => `${i.name}: ${i.error ?? 'failed'}`).join('; ');
+  return [ok ? `${ok} added` : '', failed.length ? `${failed.length} not added (${why})` : ''].filter(Boolean).join(', ') || 'Nothing added';
 }
 
 /** Adds M3U tuners from a directory index (pick folders) or a direct playlist link. */
@@ -297,10 +333,23 @@ export function DirectoryModal({ onClose }: { onClose: () => void }) {
         <>
           {listing.playlist && <p className="ad-muted">This folder has its own playlist{listing.guide ? ' and guide' : ''}. Add it directly, or pick sub-folders.</p>}
           {listing.folders.length === 0 && !listing.playlist && <p className="ad-muted">No sub-folders or playlists found there.</p>}
+          {(listing.holds === 'guide' || listing.holds === 'addon') && <p className="ad-muted">{holdsNote(listing.holds)}{listing.guide && <> Guide: <code>{listing.guide}</code></>}</p>}
           <ul className="tv-found">
             {listing.folders.map((f) => (
               <li key={f.url}>
-                <label className="tv-pick"><input type="checkbox" checked={picked.includes(f.url)} onChange={() => toggle(f.url)} /> <strong>{f.name}</strong></label>
+                <label className="tv-pick" title={holdsNote(f.holds) ?? undefined}>
+                  <input type="checkbox" checked={picked.includes(f.url)} disabled={!pickable(f)} onChange={() => toggle(f.url)} /> <strong>{f.name}</strong>
+                  {f.holds && holdsLabel[f.holds] && <> <Pill tone={f.holds === 'channels' ? 'ok' : 'muted'}>{holdsLabel[f.holds]}</Pill></>}
+                </label>
+                {f.holds === 'folders' && (
+                  <button type="button" className="btn btn-sm focusable" onClick={() => { setUrl(f.url); look.mutate(f.url, { onSuccess: () => setPicked([]) }); }}>Open</button>
+                )}
+                {holdsNote(f.holds) && (
+                  <p className="ad-hint">
+                    {holdsNote(f.holds)}
+                    {f.holds === 'guide' && f.guide && <> <code>{f.guide}</code></>}
+                  </p>
+                )}
               </li>
             ))}
           </ul>

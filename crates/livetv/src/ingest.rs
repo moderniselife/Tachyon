@@ -160,15 +160,21 @@ pub fn pick_playlist(files: &[IndexEntry], radio: bool) -> Option<&IndexEntry> {
         .max_by_key(|f| score(f))
 }
 
-/// The guide file: `epg.xml.gz` over `epg.xml` over any other XMLTV-looking file.
+/// The guide file: `epg.xml.gz` over `epg.xml` over other `epg` files, then a folder's whole
+/// guide (`all.xml.gz`, as i.mjh.nz names it where it has one guide per country), then any
+/// other XMLTV file (`us.xml`, `za.xml`).
 pub fn pick_guide(files: &[IndexEntry]) -> Option<&IndexEntry> {
     let rank = |n: &str| -> Option<i32> {
         let n = n.to_ascii_lowercase();
         match n.as_str() {
-            "epg.xml.gz" => Some(4),
-            "epg.xml" => Some(3),
-            _ if n.contains("epg") && n.ends_with(".xml.gz") => Some(2),
-            _ if n.contains("epg") && n.ends_with(".xml") => Some(1),
+            "epg.xml.gz" => Some(8),
+            "epg.xml" => Some(7),
+            _ if n.contains("epg") && n.ends_with(".xml.gz") => Some(6),
+            _ if n.contains("epg") && n.ends_with(".xml") => Some(5),
+            "all.xml.gz" => Some(4),
+            "all.xml" => Some(3),
+            _ if n.ends_with(".xml.gz") => Some(2),
+            _ if n.ends_with(".xml") => Some(1),
             _ => None,
         }
     };
@@ -180,14 +186,64 @@ pub fn pick_guide(files: &[IndexEntry]) -> Option<&IndexEntry> {
         .map(|(_, f)| f)
 }
 
+/// What a folder holds, for a tuner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Holds {
+    /// A playlist of channels (a tuner can be made of it).
+    Channels,
+    /// More folders to look into.
+    Folders,
+    /// A programme guide (XMLTV) and no playlist: nothing to watch on its own.
+    Guide,
+    /// Data made for a Kodi add-on (`app.json`): the add-on signs in to the service and plays
+    /// its streams; there are none here.
+    Addon,
+    /// Nothing recognised.
+    Nothing,
+    /// It couldn't be read.
+    Unreadable,
+}
+
+/// What a folder's files hold.
+pub fn holds(files: &[IndexEntry]) -> Holds {
+    if pick_playlist(files, false).is_some() || pick_playlist(files, true).is_some() {
+        Holds::Channels
+    } else if files.iter().any(|f| f.is_dir) {
+        Holds::Folders
+    } else if files
+        .iter()
+        .any(|f| !f.is_dir && f.name.eq_ignore_ascii_case("app.json"))
+    {
+        Holds::Addon
+    } else if pick_guide(files).is_some() {
+        Holds::Guide
+    } else {
+        Holds::Nothing
+    }
+}
+
+/// Why a folder can't become a tuner, in words for the admin.
+pub fn why_not(h: Holds) -> &'static str {
+    match h {
+        Holds::Channels => "",
+        Holds::Folders => "this folder only holds more folders: open it and pick from those",
+        Holds::Guide => "this folder only has a programme guide, no channels to play",
+        Holds::Addon => "this folder is data for a Kodi add-on that signs in to the service itself; it has no channels to play",
+        Holds::Nothing | Holds::Unreadable => "no TV playlist (.m3u8) in this folder",
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     pub name: String,
     pub url: String,
-    /// What would be used from it (filled in by `list_directory` only for the directory itself).
+    /// What would be used from it.
     pub playlist: Option<String>,
     pub guide: Option<String>,
+    /// What it holds (looked up for each sub-folder of a listing).
+    pub holds: Holds,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -201,6 +257,8 @@ pub struct Listing {
     pub playlist: Option<String>,
     pub radio_playlist: Option<String>,
     pub guide: Option<String>,
+    /// What the URL itself holds.
+    pub holds: Holds,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,6 +302,25 @@ impl LiveTv {
         Ok((body.clone(), parse_autoindex(&body, &final_url)))
     }
 
+    async fn look_into(&self, e: IndexEntry) -> Folder {
+        match self.index_of(&e.url).await {
+            Ok((_, files)) => Folder {
+                name: e.name,
+                url: e.url,
+                playlist: pick_playlist(&files, false).map(|f| f.url.clone()),
+                guide: pick_guide(&files).map(|f| f.url.clone()),
+                holds: holds(&files),
+            },
+            Err(_) => Folder {
+                name: e.name,
+                url: e.url,
+                playlist: None,
+                guide: None,
+                holds: Holds::Unreadable,
+            },
+        }
+    }
+
     /// Lists a directory index's sub-folders (or recognises a direct playlist link).
     pub async fn list_directory(&self, url: &str) -> Result<Listing> {
         let url = url.trim();
@@ -260,6 +337,7 @@ impl LiveTv {
                 playlist: Some(url.to_string()),
                 radio_playlist: None,
                 guide: None,
+                holds: Holds::Channels,
             });
         }
         let (body, entries) = self.index_of(url).await?;
@@ -271,18 +349,20 @@ impl LiveTv {
                 playlist: Some(url.to_string()),
                 radio_playlist: None,
                 guide: None,
+                holds: Holds::Channels,
             });
         }
-        let folders = entries
-            .iter()
-            .filter(|e| e.is_dir)
-            .map(|e| Folder {
-                name: e.name.clone(),
-                url: e.url.clone(),
-                playlist: None,
-                guide: None,
-            })
-            .collect();
+        // Look into each sub-folder (a few at a time) to say what it holds before anyone picks it.
+        use futures::StreamExt;
+        let dirs: Vec<IndexEntry> = entries.iter().filter(|e| e.is_dir).cloned().collect();
+        let mut looks = Vec::with_capacity(dirs.len());
+        for e in dirs {
+            looks.push(Box::pin(self.look_into(e))
+                as std::pin::Pin<
+                    Box<dyn std::future::Future<Output = Folder> + Send + '_>,
+                >);
+        }
+        let folders: Vec<Folder> = futures::stream::iter(looks).buffered(6).collect().await;
         Ok(Listing {
             kind: "directory",
             url: url.to_string(),
@@ -290,6 +370,7 @@ impl LiveTv {
             playlist: pick_playlist(&entries, false).map(|e| e.url.clone()),
             radio_playlist: pick_playlist(&entries, true).map(|e| e.url.clone()),
             guide: pick_guide(&entries).map(|e| e.url.clone()),
+            holds: holds(&entries),
         })
     }
 
@@ -311,8 +392,7 @@ impl LiveTv {
                 device_transcode: None,
             })
         };
-        let tv = mk(false, name.to_string())
-            .ok_or_else(|| "no TV playlist (.m3u8) in this folder".to_string());
+        let tv = mk(false, name.to_string()).ok_or_else(|| why_not(holds(&files)).to_string());
         let mut last = None;
         match tv {
             Ok(cfg) => last = Some(self.add_dir_tuner(cfg, folder_url).await?),
@@ -323,7 +403,7 @@ impl LiveTv {
             if let Some(cfg) = mk(true, format!("{name} radio")) {
                 last = Some(self.add_dir_tuner(cfg, folder_url).await?);
             } else if last.is_none() {
-                return Err("no playlist in this folder".into());
+                return Err(why_not(holds(&files)).to_string());
             }
         }
         last.ok_or_else(|| "nothing to add".to_string())
@@ -523,6 +603,56 @@ mod tests {
             .cloned()
             .collect();
         assert!(pick_playlist(&only_kodi, false).is_none());
+    }
+
+    fn files(names: &[&str]) -> Vec<IndexEntry> {
+        names
+            .iter()
+            .map(|n| IndexEntry {
+                name: n.trim_end_matches('/').to_string(),
+                url: format!("http://i.mjh.nz/x/{n}"),
+                is_dir: n.ends_with('/'),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn says_what_each_i_mjh_nz_folder_holds() {
+        // au/Sydney, nz, world: channels
+        assert_eq!(
+            holds(&parse_autoindex(SYDNEY, "http://i.mjh.nz/au/Sydney/")),
+            Holds::Channels
+        );
+        // au: cities
+        assert_eq!(
+            holds(&files(&["Adelaide/", "Sydney/", "all/"])),
+            Holds::Folders
+        );
+        // PlutoTV, SamsungTVPlus, Plex: a guide per country, no playlists (taken down)
+        let pluto = files(&["all.xml", "all.xml.gz", "us.xml", "us.xml.gz", "gb.xml"]);
+        assert_eq!(holds(&pluto), Holds::Guide);
+        assert_eq!(pick_guide(&pluto).unwrap().name, "all.xml.gz");
+        // DStv: one country guide
+        assert_eq!(
+            pick_guide(&files(&["za.xml", "za.xml.gz"])).unwrap().name,
+            "za.xml.gz"
+        );
+        // Foxtel, Kayo, Binge, frndly_tv: Kodi add-on data
+        assert_eq!(
+            holds(&files(&[
+                "app.json",
+                "app.json.gz",
+                "epg.xml",
+                "epg.xml.gz"
+            ])),
+            Holds::Addon
+        );
+        assert_eq!(holds(&files(&["app.json", "app.json.gz"])), Holds::Addon);
+        // MeTV, SkyGo: a guide alone
+        assert_eq!(holds(&files(&["epg.xml", "epg.xml.gz"])), Holds::Guide);
+        assert_eq!(holds(&files(&["README.md"])), Holds::Nothing);
+        assert!(why_not(Holds::Guide).contains("programme guide"));
+        assert!(why_not(Holds::Addon).contains("Kodi"));
     }
 
     #[test]

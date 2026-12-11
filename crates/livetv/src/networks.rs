@@ -443,9 +443,10 @@ pub fn plan_numbers(
         if clash * 2 > list.len() {
             continue;
         }
-        // the broadcasters' own channels first: a FAST channel i.mjh.nz numbered 71 gives way to Seven
+        // the broadcasters' own channels first: a FAST channel i.mjh.nz numbered 71 gives way to
+        // Seven, and a regional one ("Channel 9 (Northern Rivers)") to the main one
         let mut order: Vec<&&NumberingRow> = list.iter().collect();
-        order.sort_by_key(|c| (by_name(&c.3).is_none(), c.0));
+        order.sort_by_key(|c| (c.3.contains('('), by_name(&c.3).is_none(), c.0));
         for c in order {
             if taken.insert(c.2.trim().to_string()) {
                 kept.insert(c.0);
@@ -1177,7 +1178,7 @@ mod tests {
             (id, t, n.to_string(), format!("c{id}"), url.to_string())
         };
         let mut chans = vec![
-            row(1, 1, "10", "http://hdhr/10"),
+            row(1, 1, "1", "http://hdhr/1"),
             row(2, 2, "7", "https://i.mjh.nz/.r/7.m3u8"),
             (
                 4,
@@ -1186,6 +1187,14 @@ mod tests {
                 "Seven".into(),
                 "https://i.mjh.nz/.r/seven.m3u8".into(),
             ),
+            (
+                7,
+                2,
+                "10".into(),
+                "Channel 9 (Northern Rivers)".into(),
+                String::new(),
+            ),
+            (8, 2, "10".into(), "10".into(), String::new()),
             row(3, 6, "7", "https://i.mjh.nz/.r/7.m3u8"),
             row(5, 5, "701", "tachyon-channel://5"),
             row(6, 7, "1", "http://x/7plus/1"),
@@ -1207,7 +1216,9 @@ mod tests {
         assert!(!m.contains_key(&1) && !m.contains_key(&5));
         // two 7s in one lineup: Seven keeps it, the other goes to the lineup's own block
         assert!(!m.contains_key(&4));
+        assert!(!m.contains_key(&8), "10 keeps 10; the regional Nine moves");
         assert_eq!(m[&2], "1001");
+        assert_eq!(m[&7], "1002");
         // Pluto next; tcl's block starts at the next thousand after it, with room to grow
         assert_eq!(m[&100], "3001");
         assert_eq!(m[&1599], "4500");
@@ -1223,7 +1234,7 @@ mod tests {
         let mut all: Vec<String> = m
             .values()
             .cloned()
-            .chain(["10", "7", "701"].map(String::from))
+            .chain(["1", "7", "10", "701"].map(String::from))
             .collect();
         let n = all.len();
         all.sort();

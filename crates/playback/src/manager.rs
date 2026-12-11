@@ -930,7 +930,7 @@ impl PlaybackService {
                     died = Some(format!("ffmpeg exited with {status}"));
                 } else if n >= run.first
                     && n < s.plan.len()
-                    && !s.raw(n).exists()
+                    && !holds_media(&s.raw(n))
                     && !s.fin(n).exists()
                 {
                     died = Some(format!(
@@ -1717,4 +1717,10 @@ fn rand_bytes() -> [u8; 6] {
     let v = n.wrapping_mul(6364136223846793005).wrapping_add(c);
     let b = v.to_be_bytes();
     [b[0], b[1], b[2], b[3], b[4], b[5]]
+}
+
+/// Whether a raw segment file has media in it: ffmpeg leaves an empty one behind when the input
+/// ended before it (a file cut short on its source).
+fn holds_media(path: &std::path::Path) -> bool {
+    std::fs::read(path).is_ok_and(|b| b.windows(4).any(|w| w == b"moof"))
 }

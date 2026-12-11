@@ -356,6 +356,30 @@ impl ChannelPage {
     }
 }
 
+/// Channels in the networks' order (the Australian networks, then each playlist by name, your
+/// own channels last), and by number within each: every playlist has a channel 1.
+pub fn sort_by_network(chans: &mut [Channel]) {
+    let num = |c: &Channel| -> (u64, u64, String) {
+        let mut parts = c
+            .number
+            .split(['.', '-'])
+            .map(|p| p.trim().parse::<u64>().unwrap_or(u64::MAX));
+        (
+            parts.next().unwrap_or(u64::MAX),
+            parts.next().unwrap_or(0),
+            c.name.to_lowercase(),
+        )
+    };
+    chans.sort_by_cached_key(|c| {
+        let (k, n) = c
+            .network
+            .as_ref()
+            .map(|n| (n.id.as_str(), n.name.as_str()))
+            .unwrap_or(("other", "Other"));
+        (rank(k, n), k.to_string(), num(c))
+    });
+}
+
 /// How many channels carry each category, most first (ties by name).
 pub fn category_counts(chans: &[Channel]) -> Vec<CategoryCount> {
     let mut m: HashMap<String, usize> = HashMap::new();
@@ -965,6 +989,39 @@ mod tests {
         );
         // an antenna in Australia still finds the networks
         assert_eq!(derive("ABC TV", None, "HDHomeRun", "hdhomerun").key, "abc");
+    }
+
+    #[test]
+    fn channels_go_network_by_network_then_by_number() {
+        let ch = |id: i64, number: &str, net: &str, name: &str| Channel {
+            id,
+            tuner_id: 1,
+            tuner_name: String::new(),
+            number: number.into(),
+            name: format!("c{id}"),
+            logo: None,
+            hd: false,
+            group_title: None,
+            enabled: true,
+            favourite: false,
+            stream_url: String::new(),
+            drm: false,
+            video_codec: None,
+            audio_codec: None,
+            network: Some(ChannelNetwork { id: net.into(), name: name.into(), colour: None }),
+            categories: vec![],
+        };
+        let mut v = vec![
+            ch(1, "1", "plutotv", "PlutoTV"),
+            ch(2, "10", "iptv-org", "IPTV.org"),
+            ch(3, "2", "iptv-org", "IPTV.org"),
+            ch(4, "7", "seven", "Seven"),
+            ch(5, "1", "iptv-org", "IPTV.org"),
+            ch(6, "72", "seven", "Seven"),
+            ch(7, "3", YOUR_CHANNELS, "Your channels"),
+        ];
+        sort_by_network(&mut v);
+        assert_eq!(v.iter().map(|c| c.id).collect::<Vec<_>>(), [4, 6, 5, 3, 2, 1, 7]);
     }
 
     #[test]

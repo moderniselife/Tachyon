@@ -172,8 +172,19 @@ fn finish_episode(
             .or(other)
             .or(ns)
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
+            .filter(|s| !s.is_empty() && !looks_like_a_date(s)),
     };
+}
+
+/// An "episode number" that is a date or a timestamp (`2026-11-23 14:47:29`, `20181123000000
+/// +0000`: FAST guides put the air date there): nothing to show a viewer.
+fn looks_like_a_date(s: &str) -> bool {
+    let digits = s.chars().filter(char::is_ascii_digit).count();
+    let b = s.as_bytes();
+    (b.len() >= 10 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' && b[7] == b'-')
+        || (digits >= 12
+            && s.chars()
+                .all(|c| c.is_ascii_digit() || " +-:TZ".contains(c)))
 }
 
 /// Streams the XML, calling `on_item` for every channel and programme. Programmes without a
@@ -413,6 +424,15 @@ mod tests {
         assert_eq!(parse_time("garbage"), None);
         assert_eq!(parse_time("20261340063000"), None);
         assert_eq!(parse_time(""), None);
+    }
+
+    #[test]
+    fn a_date_is_no_episode_number() {
+        assert!(looks_like_a_date("2026-11-23 14:47:29"));
+        assert!(looks_like_a_date("20181123000000 +0000"));
+        assert!(!looks_like_a_date("EP0123.0001"));
+        assert!(!looks_like_a_date("S2 E5"));
+        assert!(!looks_like_a_date("2026"));
     }
 
     #[test]

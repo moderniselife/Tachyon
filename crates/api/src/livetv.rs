@@ -158,12 +158,13 @@ async fn channels(
 ) -> Result<Json<Value>, ApiError> {
     let tv = tv(&state)?;
     let page = q.page();
-    let chans: Vec<_> = tv
+    let mut chans: Vec<_> = tv
         .channels(a.profile.0, false)
         .await?
         .into_iter()
         .filter(|c| page.keeps(c))
         .collect();
+    tachyon_livetv::networks::sort_by_network(&mut chans);
     let total = chans.len();
     let mut page = page;
     if let (Some(a), true) = (q.around.as_deref(), page.limit > 0) {

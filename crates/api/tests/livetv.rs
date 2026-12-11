@@ -1135,7 +1135,8 @@ async fn networks_are_derived_overridden_and_listed() {
             && nets.contains(&("Channel 9 (Newcastle)", "nine"))
             && nets.contains(&("9Gem", "nine"))
             && nets.contains(&("ABC News", "abc"))
-            && nets.contains(&("Some Movie Channel", "movies")),
+            // the rest of the playlist stays together under its name; "Movies" is a category
+            && nets.contains(&("Some Movie Channel", "antenna")),
         "{nets:?}"
     );
 
@@ -1143,7 +1144,7 @@ async fn networks_are_derived_overridden_and_listed() {
     let list = t.ok("GET", "/livetv/networks", None).await;
     let items = list["items"].as_array().unwrap();
     let ids: Vec<&str> = items.iter().map(|n| n["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["seven", "nine", "abc", "movies"]);
+    assert_eq!(ids, ["seven", "nine", "abc", "antenna"]);
     assert_eq!(items[0]["name"], "Seven");
     assert_eq!(items[0]["colour"], "#d80018");
     assert_eq!(

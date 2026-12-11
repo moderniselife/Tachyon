@@ -560,6 +560,82 @@ async fn m3u_tuner_with_xmltv_url() {
 }
 
 #[tokio::test]
+async fn adds_playlist_links_in_bulk() {
+    let t = t!(false, false);
+    let app = Router::new()
+        .route(
+            "/Kids/playlist.m3u8",
+            get(|| async { "\u{feff}#EXTM3U\n#EXTINF:-1,Kids One\nhttp://127.0.0.1:1/k\n" }),
+        )
+        .route(
+            "/news.m3u",
+            get(|| async {
+                "#EXTM3U x-tvg-url=\"http://g/e.xml\"\n#EXTINF:-1,News\nhttp://127.0.0.1:1/n\n"
+            }),
+        )
+        .route(
+            "/page.html",
+            get(|| async { "<html>not a playlist</html>" }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let h = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let text = format!(
+        "# my playlists\n{h}/Kids/playlist.m3u8\nWorld news: {h}/news.m3u {h}/guide.xml\n{h}/page.html\n{h}/missing.m3u\nftp://x/y.m3u\n"
+    );
+    let (s, v) = t
+        .call(
+            "POST",
+            "/admin/livetv/tuners/playlists",
+            Some(json!({ "text": text })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "{v}");
+    // named after the folder (playlist.m3u8 says nothing); the guide given on the line is kept
+    assert_eq!(items[0]["name"], "Kids");
+    assert!(items[0]["tunerId"].is_string(), "{v}");
+    assert_eq!(items[1]["name"], "World news");
+    assert!(items[1]["tunerId"].is_string(), "{v}");
+    assert!(
+        items[2]["error"].as_str().unwrap().contains("isn't an M3U"),
+        "{v}"
+    );
+    assert!(items[3]["error"].as_str().unwrap().contains("404"), "{v}");
+    let tuners = t.ok("GET", "/admin/livetv/tuners", None).await;
+    let list = tuners["items"]
+        .as_array()
+        .or(tuners.as_array())
+        .unwrap()
+        .clone();
+    let news = list.iter().find(|x| x["name"] == "World news").unwrap();
+    assert_eq!(news["kind"], "m3u");
+    assert_eq!(news["xmltvUrl"], format!("{h}/guide.xml"));
+    // again: the same links are already tuners; a new link with a taken name gets a number
+    let again = t
+        .ok("POST", "/admin/livetv/tuners/playlists", Some(json!({ "items": [{ "url": format!("{h}/news.m3u") }, { "url": format!("{h}/Kids/playlist.m3u8?v=2") }] })))
+        .await;
+    assert!(
+        again["items"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("already added, as World news"),
+        "{again}"
+    );
+    assert_eq!(again["items"][1]["name"], "Kids 2");
+    let (s, _) = t
+        .call(
+            "POST",
+            "/admin/livetv/tuners/playlists",
+            Some(json!({ "text": "nothing here" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn dvr_schedule_conflicts_rules() {
     let t = t!(false, true);
     let base = fake_tuner().await;

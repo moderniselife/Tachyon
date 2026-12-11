@@ -542,9 +542,259 @@ pub fn name_from_url(url: &str) -> String {
     }
 }
 
+/// A name for a playlist link: its file name, or when that says nothing (`playlist.m3u8`,
+/// `raw-tv.m3u8`) the nearest folder that does (`Free-TV/IPTV/master/playlist.m3u8` → IPTV,
+/// `i.mjh.nz/au/Sydney/raw-tv.m3u8` → Sydney), else the host.
+pub fn playlist_name(url: &str) -> String {
+    const SAYS_NOTHING: &[&str] = &[
+        "playlist",
+        "index",
+        "list",
+        "tv",
+        "raw",
+        "raw-tv",
+        "channels",
+        "iptv-list",
+        "live",
+        "master",
+        "main",
+        "stream",
+        "streams",
+        "m3u",
+        "m3u8",
+        "kodi",
+        "kodi-tv",
+        "tvh",
+        "tvh-tv",
+        "all",
+        "raw",
+        "refs",
+        "heads",
+        "blob",
+        "download",
+        "get",
+    ];
+    let no_query = url.split(['?', '#']).next().unwrap_or(url);
+    let Some(rest) = no_query.split_once("://").map(|(_, r)| r) else {
+        return "IPTV".into();
+    };
+    let mut parts = rest.split('/').filter(|p| !p.is_empty());
+    let host = parts
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("www.")
+        .to_string();
+    let segments: Vec<String> = parts.map(unescape).collect();
+    for (i, seg) in segments.iter().enumerate().rev() {
+        let stem = if i + 1 == segments.len() {
+            seg.trim_end_matches(".m3u8")
+                .trim_end_matches(".m3u")
+                .trim_end_matches(".txt")
+        } else {
+            seg.as_str()
+        };
+        let lower = stem.to_ascii_lowercase();
+        if !stem.is_empty() && !SAYS_NOTHING.contains(&lower.as_str()) {
+            return stem.to_string();
+        }
+    }
+    if host.is_empty() {
+        "IPTV".into()
+    } else {
+        host
+    }
+}
+
+/// One line of "Add M3U playlists": a playlist URL, any words before it as the name, and a
+/// guide URL after it (`Kids https://h/kids.m3u8 https://h/kids.xml`). None: no URL on the line.
+pub fn parse_playlist_line(line: &str) -> Option<PlaylistItem> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let is_url = |w: &str| w.starts_with("http://") || w.starts_with("https://");
+    let first = words.iter().position(|w| is_url(w))?;
+    let name = words[..first]
+        .join(" ")
+        .trim_end_matches([':', '|', '-', '='])
+        .trim()
+        .to_string();
+    let url = words[first].to_string();
+    let guide = words[first + 1..]
+        .iter()
+        .find(|w| is_url(w))
+        .map(|w| w.to_string());
+    Some(PlaylistItem {
+        url,
+        name: (!name.is_empty()).then_some(name),
+        guide,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistItem {
+    pub url: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// XMLTV guide URL; without one, the playlist's own header guide (`x-tvg-url`) is used.
+    #[serde(default)]
+    pub guide: Option<String>,
+}
+
+impl LiveTv {
+    /// Is it an M3U playlist? Reads only the start of it.
+    async fn is_playlist(&self, url: &str) -> std::result::Result<(), String> {
+        let mut res = self
+            .core
+            .http
+            .get(url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|e| format!("couldn't fetch it: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("it answered {}", res.status().as_u16()));
+        }
+        let mut head = Vec::new();
+        while head.len() < 64 {
+            match res.chunk().await {
+                Ok(Some(c)) => head.extend_from_slice(&c),
+                Ok(None) => break,
+                Err(e) => return Err(format!("couldn't read it: {e}")),
+            }
+        }
+        let text = String::from_utf8_lossy(&head);
+        if text
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with("#EXTM3U")
+        {
+            Ok(())
+        } else {
+            Err("it isn't an M3U playlist (no #EXTM3U at the start)".into())
+        }
+    }
+
+    /// Adds an M3U tuner for each playlist link, after checking each is one. A link already a
+    /// tuner is left alone; a name in use gets a number.
+    pub async fn add_playlists(&self, items: &[PlaylistItem]) -> Result<Vec<AddResult>> {
+        if items.len() > 100 {
+            return Err(LiveTvError::Invalid(
+                "at most 100 playlists at a time".into(),
+            ));
+        }
+        let mut out = Vec::with_capacity(items.len());
+        let mut tuners = self.core.store.tuners().await?;
+        for it in items {
+            let url = it.url.trim().to_string();
+            let name = it
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| playlist_name(&url));
+            let mut res = AddResult {
+                name: name.clone(),
+                tuner_id: None,
+                error: None,
+            };
+            let guide = it.guide.as_deref().map(str::trim).filter(|g| !g.is_empty());
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                res.error = Some("the link must start with http:// or https://".into());
+            } else if guide
+                .is_some_and(|g| !(g.starts_with("http://") || g.starts_with("https://")))
+            {
+                res.error = Some("the guide link must start with http:// or https://".into());
+            } else if let Some(t) = tuners.iter().find(|t| t.url == url) {
+                res.error = Some(format!("already added, as {}", t.name));
+            } else if let Err(e) = self.is_playlist(&url).await {
+                res.error = Some(e);
+            } else {
+                let mut unique = name.clone();
+                let mut n = 2;
+                while tuners.iter().any(|t| t.name.eq_ignore_ascii_case(&unique)) {
+                    unique = format!("{name} {n}");
+                    n += 1;
+                }
+                let cfg = TunerConfig {
+                    name: unique.clone(),
+                    kind: TunerKind::M3u,
+                    url: url.clone(),
+                    xmltv_url: guide.map(str::to_string),
+                    tuner_count: None,
+                    device_transcode: None,
+                };
+                match self.create_tuner(cfg).await {
+                    Ok(t) => {
+                        res.name = unique;
+                        res.tuner_id = Some(t.id.to_string());
+                        tuners.push(t);
+                    }
+                    Err(e) => res.error = Some(e.to_string()),
+                }
+            }
+            out.push(res);
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playlist_names_say_something() {
+        assert_eq!(
+            playlist_name("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"),
+            "IPTV"
+        );
+        assert_eq!(
+            playlist_name("https://i.mjh.nz/au/Sydney/raw-tv.m3u8"),
+            "Sydney"
+        );
+        assert_eq!(playlist_name("http://h/Kids%20TV.m3u?x=1"), "Kids TV");
+        assert_eq!(
+            playlist_name("http://iptv.example.com/playlist.m3u"),
+            "iptv.example.com"
+        );
+        assert_eq!(playlist_name("https://www.example.com/"), "example.com");
+        assert_eq!(playlist_name("not a url"), "IPTV");
+    }
+
+    #[test]
+    fn reads_a_line_of_playlists() {
+        assert_eq!(parse_playlist_line("  "), None);
+        assert_eq!(parse_playlist_line("# a note"), None);
+        assert_eq!(parse_playlist_line("no link here"), None);
+        assert_eq!(
+            parse_playlist_line("https://h/a.m3u8"),
+            Some(PlaylistItem {
+                url: "https://h/a.m3u8".into(),
+                name: None,
+                guide: None
+            })
+        );
+        assert_eq!(
+            parse_playlist_line("Kids TV: https://h/kids.m3u8 https://h/kids.xml.gz"),
+            Some(PlaylistItem {
+                url: "https://h/kids.m3u8".into(),
+                name: Some("Kids TV".into()),
+                guide: Some("https://h/kids.xml.gz".into())
+            })
+        );
+        assert_eq!(
+            parse_playlist_line("News | http://h/n.m3u"),
+            Some(PlaylistItem {
+                url: "http://h/n.m3u".into(),
+                name: Some("News".into()),
+                guide: None
+            })
+        );
+    }
 
     const ROOT: &str = r#"<html><head><title>Index of /au/</title></head><body><h1>Index of /au/</h1><hr><pre><a href="../">../</a>
 <a href="Adelaide/">Adelaide/</a>                                        09-Dec-2026 01:00       -

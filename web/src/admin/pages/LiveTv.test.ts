@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ago } from './LiveTv';
-import { addSummary, holdsNote, pickable, deviceDetail, deviceTitle, rateText, scanText, signalTone, type DiscoveredDevice } from './LiveTvDevices';
+import { addSummary, holdsNote, pickable, playlistLines, deviceDetail, deviceTitle, rateText, scanText, signalTone, type DiscoveredDevice } from './LiveTvDevices';
 
 describe('ago', () => {
   const now = Date.parse('2026-12-09T10:00:00Z');
@@ -60,5 +60,12 @@ describe('what an i.mjh.nz folder holds', () => {
     expect(holdsNote('addon')).toMatch(/Kodi add-on/);
     expect(holdsNote('channels')).toBeNull();
     expect(holdsNote('folders')).toBeNull();
+  });
+});
+
+describe('playlistLines', () => {
+  it('counts lines with a link, not notes or blanks', () => {
+    expect(playlistLines('')).toBe(0);
+    expect(playlistLines('https://h/a.m3u\n\n# note https://x\nKids: https://h/k.m3u https://h/k.xml\nno link')).toBe(2);
   });
 });

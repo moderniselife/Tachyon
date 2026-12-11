@@ -6,7 +6,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { useAct, useSettings } from '../api';
 import { SettingsForm } from './Settings';
 import { Async, Card, Field, Modal, PageHeader, Pill, Toggle, useConfirm } from '../ui';
-import { DirectoryModal, DiscoverModal, ScanModal, SignalCard, type DiscoveredDevice } from './LiveTvDevices';
+import { DirectoryModal, DiscoverModal, PlaylistsModal, ScanModal, SignalCard, type DiscoveredDevice } from './LiveTvDevices';
 
 export interface AdminTuner {
   id: string;
@@ -137,6 +137,7 @@ function Tuners() {
   const [edit, setEdit] = useState<AdminTuner | 'new' | null>(null);
   const [finding, setFinding] = useState(false);
   const [folder, setFolder] = useState(false);
+  const [playlists, setPlaylists] = useState(false);
   const [scanning, setScanning] = useState<AdminTuner | null>(null);
   const [signal, setSignal] = useState<AdminTuner | null>(null);
   const confirm = useConfirm();
@@ -146,7 +147,7 @@ function Tuners() {
   return (
     <Card
       title="Tuners"
-      actions={<><button type="button" className="btn btn-sm focusable" onClick={() => setFinding(true)}>Find tuners on my network</button><button type="button" className="btn btn-sm focusable" onClick={() => setFolder(true)}>Add from a folder</button><button type="button" className="btn btn-sm focusable" onClick={() => refresh.mutate(null)}>Refresh all</button><button type="button" className="btn btn-sm btn-primary focusable" onClick={() => setEdit('new')}>Add tuner</button></>}
+      actions={<><button type="button" className="btn btn-sm focusable" onClick={() => setFinding(true)}>Find tuners on my network</button><button type="button" className="btn btn-sm focusable" onClick={() => setFolder(true)}>Add from a folder</button><button type="button" className="btn btn-sm focusable" onClick={() => setPlaylists(true)}>Add M3U playlists</button><button type="button" className="btn btn-sm focusable" onClick={() => refresh.mutate(null)}>Refresh all</button><button type="button" className="btn btn-sm btn-primary focusable" onClick={() => setEdit('new')}>Add tuner</button></>}
     >
       <Async q={q}>
         {(d) =>
@@ -194,6 +195,7 @@ function Tuners() {
       {edit && <TunerForm tuner={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
       {finding && <DiscoverModal onClose={() => setFinding(false)} />}
       {folder && <DirectoryModal onClose={() => setFolder(false)} />}
+      {playlists && <PlaylistsModal onClose={() => setPlaylists(false)} />}
       {scanning && <ScanModal tunerId={scanning.id} name={scanning.name} onClose={() => setScanning(null)} />}
       {signal && <SignalCard tunerId={signal.id} name={signal.name} onClose={() => setSignal(null)} />}
     </Card>

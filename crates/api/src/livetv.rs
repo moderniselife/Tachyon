@@ -79,6 +79,7 @@ pub fn admin_router() -> Router<ApiState> {
         .route("/livetv/tuners/discover", post(admin_discover))
         .route("/livetv/tuners/directory", post(admin_directory_list))
         .route("/livetv/tuners/directory/add", post(admin_directory_add))
+        .route("/livetv/tuners/playlists", post(admin_add_playlists))
         .route("/livetv/tuners/:id/recheck", post(admin_recheck))
         .route("/livetv/tuners/:id/refresh", post(admin_refresh_one))
         .route(
@@ -952,6 +953,36 @@ async fn admin_directory_add(
     let items = tv(&state)?
         .add_from_directory(&b.url, &b.folders, b.radio, b.name.as_deref())
         .await?;
+    Ok((StatusCode::CREATED, Json(json!({ "items": items }))))
+}
+
+#[derive(Deserialize)]
+struct PlaylistsBody {
+    /// One playlist per item, or `text`: one per line (`[name] url [guide url]`).
+    #[serde(default)]
+    items: Vec<tachyon_livetv::ingest::PlaylistItem>,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// Adds an M3U tuner per playlist link, checking each one is a playlist first.
+/// `POST /admin/livetv/tuners/playlists {"text": "Kids https://h/kids.m3u8\nhttps://h/news.m3u"}`
+async fn admin_add_playlists(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<PlaylistsBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let mut items = b.items;
+    if let Some(t) = &b.text {
+        items.extend(
+            t.lines()
+                .filter_map(tachyon_livetv::ingest::parse_playlist_line),
+        );
+    }
+    if items.is_empty() {
+        return Err(ApiError::bad_request("no playlist links"));
+    }
+    let items = tv(&state)?.add_playlists(&items).await?;
     Ok((StatusCode::CREATED, Json(json!({ "items": items }))))
 }
 

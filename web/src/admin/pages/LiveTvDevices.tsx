@@ -359,3 +359,64 @@ export function DirectoryModal({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
+
+/** How many playlist lines the text has (blank lines and # notes don't count). */
+export function playlistLines(text: string): number {
+  return text.split('\n').filter((l) => /https?:\/\//.test(l) && !l.trim().startsWith('#')).length;
+}
+
+/** Adds an M3U tuner for each playlist link, one per line: `[name] url [guide url]`. */
+export function PlaylistsModal({ onClose }: { onClose: () => void }) {
+  const [text, setText] = useState('');
+  const add = useAct(
+    (t: string) => api.post<{ items: AddResult[] }>('/admin/livetv/tuners/playlists', { text: t }),
+    [tunersKey, channelsKey, ['livetv']],
+    (r) => `${addSummary(r.items)}. Channels and guides load in the background.`,
+  );
+  const n = playlistLines(text);
+  const results = add.data?.items;
+  return (
+    <Modal
+      title="Add M3U playlists"
+      onClose={onClose}
+      wide
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (n > 0) add.mutate(text);
+      }}
+      footer={
+        <>
+          <button type="button" className="btn focusable" onClick={onClose}>Close</button>
+          <button type="submit" className="btn btn-primary focusable" disabled={n === 0 || add.isPending}>
+            {add.isPending ? 'Checking…' : n > 1 ? `Add ${n} playlists` : 'Add playlist'}
+          </button>
+        </>
+      }
+    >
+      <p className="ad-muted">
+        One playlist link per line. Put a name before the link if you like, and a guide (XMLTV) link after it; without one, the
+        playlist's own guide is used. Each becomes a tuner.
+      </p>
+      <Field label="Playlist links">
+        <textarea
+          className="ad-input ad-mono"
+          rows={8}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          spellCheck={false}
+          placeholder={'https://example.com/playlist.m3u8\nKids: https://example.com/kids.m3u https://example.com/kids.xml.gz'}
+        />
+      </Field>
+      {results && (
+        <ul className="tv-found">
+          {results.map((r, i) => (
+            <li key={i}>
+              <strong>{r.name}</strong> {r.tunerId ? <Pill tone="ok">Added</Pill> : <Pill tone="bad">Not added</Pill>}
+              {r.error && <p className="ad-hint">{r.error}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}

@@ -479,9 +479,9 @@ final class PlayerUIView: UIView {
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             // Picture in Picture may be starting on its own (swiping home): give it a moment.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 guard let self, UIApplication.shared.applicationState == .background else { return }
-                if self.pip?.isActive != true { self.playerLayer.player = nil }
+                if self.pip?.running != true { self.playerLayer.player = nil }
             }
         })
         observers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -541,6 +541,11 @@ final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
 
     func start() {
         controller?.startPictureInPicture()
+    }
+
+    /// Picture in Picture is on, or on its way (the delegate's word can arrive a moment late).
+    var running: Bool {
+        isActive || controller?.isPictureInPictureActive == true
     }
 
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {

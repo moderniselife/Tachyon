@@ -181,6 +181,8 @@ struct OfflinePlayerScreen: View {
     @Environment(OfflineManager.self) private var offline
     let item: OfflineItem
     @State private var controller = OfflinePlayerController()
+    /// swiping home while it plays shrinks it into Picture in Picture
+    @State private var pip = PiPHolder()
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var scrubbing = false
@@ -191,7 +193,7 @@ struct OfflinePlayerScreen: View {
             Color.black.ignoresSafeArea()
             switch controller.phase {
             case .playing:
-                PlayerLayerView(player: controller.player)
+                PlayerLayerView(player: controller.player, pip: pip)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { toggleControls() }

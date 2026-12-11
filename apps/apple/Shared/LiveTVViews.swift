@@ -86,6 +86,11 @@ struct NativeVideo: UIViewControllerRepresentable {
         let vc = AVPlayerViewController()
         vc.player = player
         vc.showsPlaybackControls = true
+        #if os(iOS)
+        // swiping home while a channel plays shrinks it into Picture in Picture
+        vc.allowsPictureInPicturePlayback = true
+        vc.canStartPictureInPictureAutomaticallyFromInline = true
+        #endif
         return vc
     }
 

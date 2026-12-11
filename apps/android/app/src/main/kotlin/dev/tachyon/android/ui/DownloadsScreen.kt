@@ -187,9 +187,15 @@ fun OfflinePlayerScreen(app: AppContainer, jobId: String, onExit: () -> Unit) {
     DisposableEffect(player) {
         onDispose { save(); player.release() }
     }
+    PipWhilePlaying(player, LocalIsTv.current)
+    val inPip = LocalInPip.current
     BackHandler { onExit() }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true; keepScreenOn = true } }, modifier = Modifier.fillMaxSize())
-        TButton("Back", onExit, Modifier.padding(12.dp).align(Alignment.TopStart))
+        AndroidView(
+            factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true; keepScreenOn = true } },
+            update = { v -> v.useController = !inPip; if (inPip) v.hideController() },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (!inPip) TButton("Back", onExit, Modifier.padding(12.dp).align(Alignment.TopStart))
     }
 }

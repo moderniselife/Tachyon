@@ -330,6 +330,8 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
             playWhenReady = true; prepare()
         }
     }
+    PipWhilePlaying(player, tv)
+    val inPip = LocalInPip.current
     var error by remember { mutableStateOf<String?>(null) }
     var buffering by remember { mutableStateOf(true) }
     var overlay by remember { mutableStateOf(true) }
@@ -374,7 +376,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Retry", { vm.start(session.channel.id) }, primary = true); TButton("Back", onExit) }
             }
         }
-        if (overlay && error == null) {
+        if (overlay && error == null && !inPip) {
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD000000)))).padding(horizontal = if (tv) 48.dp else 24.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

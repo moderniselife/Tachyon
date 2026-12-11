@@ -142,6 +142,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
     }
 
+    // swiping home while it plays shrinks it into Picture in Picture
+    PipWhilePlaying(player, tv)
+    val inPip = LocalInPip.current
+
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(session.durationMs ?: 0L) }
     var playing by remember { mutableStateOf(false) }
@@ -364,7 +368,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
 
-        castError?.let { msg ->
+        if (!inPip) castError?.let { msg ->
             Text(
                 msg, color = TColors.Text, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp, start = 24.dp, end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xE6000000)).padding(12.dp)
@@ -378,7 +382,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
         // ---- controls ----
         androidx.compose.animation.AnimatedVisibility(
-            controls && error == null, Modifier.fillMaxSize(),
+            controls && error == null && !inPip, Modifier.fillMaxSize(),
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, easing = TEase)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200, easing = TEase)),
         ) {
@@ -391,7 +395,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
 
         // ---- skip intro / skip credits ----
-        if (skip != Skip.None && menu == Menu.None && error == null) {
+        if (skip != Skip.None && menu == Menu.None && error == null && !inPip) {
             TButton(
                 if (skip == Skip.Intro) "Skip intro" else "Skip credits",
                 {
@@ -405,7 +409,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
 
         // ---- next episode card ----
-        if (promptNext && next != null && menu == Menu.None) {
+        if (promptNext && next != null && menu == Menu.None && !inPip) {
             Column(
                 Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).width(280.dp)
                     .glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(14.dp),
@@ -421,7 +425,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
 
         // ---- track menus ----
-        if (menu == Menu.Find) {
+        if (inPip) {
+            // the window shows the picture only
+        } else if (menu == Menu.Find) {
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
             }

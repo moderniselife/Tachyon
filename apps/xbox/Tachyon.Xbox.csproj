@@ -55,6 +55,7 @@
     <Compile Include="NativePlayer.cs" />
     <Compile Include="ServerStore.cs" />
     <Compile Include="HostScript.cs" />
+    <Compile Include="AppLog.cs" />
   </ItemGroup>
   <ItemGroup>
     <AppxManifest Include="Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>

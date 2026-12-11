@@ -27,18 +27,39 @@ namespace Tachyon.Xbox
             _player = new NativePlayer(Player, Post, () => Web.Focus(FocusState.Programmatic));
             try
             {
+                AppLog.Write("web runtime: " + Microsoft.Web.WebView2.Core.CoreWebView2Environment.GetAvailableBrowserVersionString());
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("web runtime: none found (" + ex.Message + ")");
+            }
+            try
+            {
                 await Web.EnsureCoreWebView2Async();
             }
             catch (Exception ex)
             {
+                AppLog.Write("web view failed to start: " + ex);
                 Frame.Navigate(typeof(SetupPage), "The web view is unavailable on this console: " + ex.Message);
                 return;
             }
             var core = Web.CoreWebView2;
+            AppLog.Write("web view started: " + core.Environment.BrowserVersionString);
+            // The browser or a page process dying is logged and recovered from, not a crash.
+            core.ProcessFailed += (s, a) =>
+            {
+                AppLog.Write("web process failed: " + a.ProcessFailedKind + " (" + a.Reason + ", exit " + a.ExitCode + ") " + a.ProcessDescription);
+                if (a.ProcessFailedKind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                    Frame.Navigate(typeof(SetupPage), "The web view stopped (" + a.Reason + "). Press Connect to start it again.");
+                else if (a.ProcessFailedKind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessExited
+                    || a.ProcessFailedKind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                    Web.Reload();
+            };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript.OnDocumentCreated);
             core.WebMessageReceived += (s, a) => OnWebMessage(a.WebMessageAsJson);
             core.NavigationCompleted += (s, a) =>
             {
+                if (!a.IsSuccess) AppLog.Write("page failed to load: " + a.WebErrorStatus);
                 if (!a.IsSuccess && a.WebErrorStatus != Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled)
                     Frame.Navigate(typeof(SetupPage), "Could not load " + ServerStore.Url + ". Check the address and your network.");
             };

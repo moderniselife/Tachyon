@@ -381,25 +381,29 @@ pub fn sort_by_network(chans: &mut [Channel]) {
     });
 }
 
-/// A tuner whose channel numbers mean something to its viewers: an antenna, the networks' own
-/// apps, i.mjh.nz, your own channels. Every other playlist numbers from 1 (and some repeat a
-/// number), so its channels get a block of their own.
-fn keeps_its_numbers(name: &str, kind: &str, stream_urls: &mut dyn Iterator<Item = &str>) -> bool {
+/// How much a tuner's own channel numbers are worth keeping: an antenna's are the broadcast
+/// numbers, your own channels' are the ones you gave them, i.mjh.nz's are the free-to-air numbers.
+/// None for every other playlist (they number from 1, and the networks' apps by their own list).
+fn number_rank(kind: &str, name: &str, stream_urls: &mut dyn Iterator<Item = &str>) -> Option<u8> {
     let n = name.to_lowercase();
-    kind == "hdhomerun"
-        || kind == "virtual"
-        || n.contains("tunarr")
-        || n.contains("tachyon")
-        || by_name(name).is_some()
-        || stream_urls.take(20).any(is_mjh)
+    if kind == "hdhomerun" && by_name(name).is_none() {
+        Some(0)
+    } else if kind == "virtual" || n.contains("tunarr") || n.contains("tachyon") {
+        Some(1)
+    } else if stream_urls.take(20).any(is_mjh) {
+        Some(2)
+    } else {
+        None
+    }
 }
 
 /// One channel as numbering needs it: (id, tuner id, its own number, name, stream address).
 pub type NumberingRow = (i64, i64, String, String, String);
 
-/// The number each channel is shown with, where it differs from its own: the playlists that
-/// don't keep theirs get a block each, from 1000, in tuner order (Pluto TV 1001-3674, Samsung TV
-/// Plus 4001-6708, ...), their channels in their own order within it.
+/// The number each channel is shown with, where it differs from its own. An antenna, your own
+/// channels and i.mjh.nz keep their numbers, unless a tuner kept before them already uses one of
+/// them (a second i.mjh.nz city). Every other tuner gets a block of its own from 1000, in tuner
+/// order (7plus 1001-1054, Pluto TV 2001-4674, ...), its channels in their own order within it.
 pub fn plan_numbers(
     tuners: &[(i64, String, String)],
     chans: &[NumberingRow],
@@ -408,32 +412,56 @@ pub fn plan_numbers(
     for c in chans {
         by_tuner.entry(c.1).or_default().push(c);
     }
+    let key = |c: &NumberingRow| -> (u64, u64, String, i64) {
+        let mut p =
+            c.2.split(['.', '-'])
+                .map(|x| x.trim().parse::<u64>().unwrap_or(u64::MAX));
+        (
+            p.next().unwrap_or(u64::MAX),
+            p.next().unwrap_or(0),
+            c.3.to_lowercase(),
+            c.0,
+        )
+    };
+    // the keepers, best first, each keeping its numbers if no keeper before it has one of them
+    let mut keepers: Vec<(u8, i64)> = tuners
+        .iter()
+        .filter_map(|(tid, name, kind)| {
+            let list = by_tuner.get(tid)?;
+            number_rank(kind, name, &mut list.iter().map(|c| c.4.as_str())).map(|r| (r, *tid))
+        })
+        .collect();
+    keepers.sort();
+    let mut taken: std::collections::HashSet<String> = Default::default();
+    let mut kept: std::collections::HashSet<i64> = Default::default();
+    for (_, tid) in keepers {
+        let nums: Vec<&str> = by_tuner[&tid].iter().map(|c| c.2.trim()).collect();
+        let own: std::collections::HashSet<&str> = nums.iter().copied().collect();
+        if own.len() == nums.len() && !nums.iter().any(|n| taken.contains(*n)) {
+            taken.extend(nums.iter().map(|n| n.to_string()));
+            kept.insert(tid);
+        }
+    }
     let mut out = HashMap::new();
     let mut base: u64 = 1000;
-    for (tid, name, kind) in tuners {
+    for (tid, _, _) in tuners {
+        if kept.contains(tid) {
+            continue;
+        }
         let Some(list) = by_tuner.get_mut(tid) else {
             continue;
         };
-        if keeps_its_numbers(name, kind, &mut list.iter().map(|c| c.4.as_str())) {
-            continue;
-        }
-        let key = |c: &NumberingRow| -> (u64, u64, String, i64) {
-            let mut p =
-                c.2.split(['.', '-'])
-                    .map(|x| x.trim().parse::<u64>().unwrap_or(u64::MAX));
-            (
-                p.next().unwrap_or(u64::MAX),
-                p.next().unwrap_or(0),
-                c.3.to_lowercase(),
-                c.0,
-            )
-        };
         list.sort_by_cached_key(|c| key(c));
+        let n = list.len() as u64;
+        // clear of the numbers kept above
+        while (base + 1..=base + n).any(|x| taken.contains(&x.to_string())) {
+            base += 1000;
+        }
         for (i, c) in list.iter().enumerate() {
             out.insert(c.0, (base + 1 + i as u64).to_string());
         }
         // the next block starts at the next thousand after this one, with room to grow
-        base = (base + list.len() as u64 + 1).div_ceil(1000) * 1000 + 1000;
+        base = (base + n + 1).div_ceil(1000) * 1000 + 1000;
     }
     out
 }
@@ -1122,7 +1150,7 @@ mod tests {
     #[test]
     fn playlists_get_a_block_of_numbers_each() {
         let tuners = vec![
-            (1, "10 Play".to_string(), "hdhomerun".to_string()),
+            (1, "Antenna".to_string(), "hdhomerun".to_string()),
             (
                 2,
                 "Free-to-air (i.mjh.nz Sydney)".to_string(),
@@ -1131,6 +1159,8 @@ mod tests {
             (3, "PlutoTV".to_string(), "m3u".to_string()),
             (4, "tcl".to_string(), "m3u".to_string()),
             (5, "Tachyon channels".to_string(), "virtual".to_string()),
+            (6, "nzau".to_string(), "m3u".to_string()),
+            (7, "7plus".to_string(), "m3u".to_string()),
         ];
         let row = |id: i64, t: i64, n: &str, url: &str| {
             (id, t, n.to_string(), format!("c{id}"), url.to_string())
@@ -1138,7 +1168,9 @@ mod tests {
         let mut chans = vec![
             row(1, 1, "10", "http://hdhr/10"),
             row(2, 2, "7", "https://i.mjh.nz/.r/7.m3u8"),
+            row(3, 6, "7", "https://i.mjh.nz/.r/7.m3u8"),
             row(5, 5, "701", "tachyon-channel://5"),
+            row(6, 7, "1", "http://x/7plus/1"),
         ];
         // Pluto: 1500 channels numbered 1..; tcl repeats 114
         for i in 0..1500 {
@@ -1153,7 +1185,7 @@ mod tests {
         chans.push(row(9002, 4, "114", "https://a/y.m3u8"));
         chans.push(row(9003, 4, "2", "https://a/z.m3u8"));
         let m = plan_numbers(&tuners, &chans);
-        // the antenna, i.mjh.nz and your channels keep theirs
+        // the antenna, the first i.mjh.nz city and your channels keep theirs
         assert!(!m.contains_key(&1) && !m.contains_key(&2) && !m.contains_key(&5));
         // Pluto from 1001; tcl's block starts at the next thousand after it, with room to grow
         assert_eq!(m[&100], "1001");
@@ -1164,10 +1196,18 @@ mod tests {
             ("4002", "4003"),
             "the two 114s are told apart"
         );
-        let mut all: Vec<&String> = m.values().collect();
+        // a second i.mjh.nz city with the same numbers, and the networks' apps, get blocks too
+        assert_eq!(m[&3], "6001");
+        assert_eq!(m[&6], "8001");
+        let mut all: Vec<String> = m
+            .values()
+            .cloned()
+            .chain(["10", "7", "701"].map(String::from))
+            .collect();
+        let n = all.len();
         all.sort();
         all.dedup();
-        assert_eq!(all.len(), m.len(), "no number twice");
+        assert_eq!(all.len(), n, "no number twice");
     }
 
     #[test]

@@ -31,6 +31,17 @@ private fun fixture(name: String) = object {}.javaClass.getResource("/fixtures/$
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 abstract class StartupBase(private val onboard: Boolean) {
+    companion object {
+        /** Exceptions nothing caught, on any thread (on a device, each closes the app). */
+        val crashes = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+
+        @JvmStatic
+        @org.junit.BeforeClass
+        fun watchForCrashes() {
+            Thread.setDefaultUncaughtExceptionHandler { _, e -> crashes += e }
+        }
+    }
+
     private val server = MockWebServer()
     val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
 
@@ -53,6 +64,8 @@ abstract class StartupBase(private val onboard: Boolean) {
     }
 
     @Before fun signIn() {
+        // the app is made before this runs: anything it threw while starting is already in `crashes`
+        ApplicationProvider.getApplicationContext<TachyonApp>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 seen += "${request.method} ${request.path}"
@@ -90,6 +103,7 @@ abstract class StartupBase(private val onboard: Boolean) {
             scenario.onActivity { a -> assertTrue("the app closed; asked for $seen", !a.isFinishing) }
         }
         println("asked the server for: $seen")
+        assertTrue("the app crashed: ${crashes.joinToString { it.stackTraceToString().take(1500) }}", crashes.isEmpty())
         assertTrue("it never asked the server for home; asked for $seen", seen.any { it.contains("/home") })
     }
 }

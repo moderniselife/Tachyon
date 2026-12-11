@@ -118,11 +118,15 @@ pub fn derive_with_stream(
     if tuner_kind == "virtual" || tn.contains("tunarr") || tn.contains("tachyon") {
         return known(YOUR_CHANNELS, "Your channels");
     }
-    // The Australian networks are only looked for in Australian sources: an antenna (HDHomeRun),
-    // i.mjh.nz, or a network's own app. In a world playlist "ABC 7 Chicago" isn't the ABC and
-    // "Nine Live" isn't Nine.
+    // The Australian networks are only looked for in Australian sources: an antenna (HDHomeRun, or
+    // a playlist named for one), i.mjh.nz, or a network's own app. In a world playlist "ABC 7
+    // Chicago" isn't the ABC and "Nine Live" isn't Nine.
     let au_app = by_name(tuner_name);
-    let australian = tuner_kind == "hdhomerun" || is_mjh(stream_url) || au_app.is_some();
+    let named_au = ["antenna", "free-to-air", "freeview", "australia"]
+        .iter()
+        .any(|w| tn.contains(w));
+    let australian =
+        tuner_kind == "hdhomerun" || is_mjh(stream_url) || au_app.is_some() || named_au;
     if australian {
         if let Some(d) = by_name(name) {
             return d;

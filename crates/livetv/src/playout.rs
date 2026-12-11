@@ -87,6 +87,35 @@ pub struct SourceProbe {
     pub interlaced: bool,
     pub has_audio: bool,
     pub duration_ms: Option<i64>,
+    /// The audio tracks in order: their language tag and whether the file marks it default.
+    pub audio_tracks: Vec<AudioTrack>,
+    /// Which audio track plays (`0:a:N`), picked by `pick_audio`.
+    pub audio: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AudioTrack {
+    pub language: Option<String>,
+    pub default: bool,
+}
+
+/// The audio track to play: the first in a wanted language (`wanted` holds every name the
+/// wanted languages go by, lower case: "en", "eng", "english"), else the file's default, else
+/// one with no language tag (usually the original), else the first.
+pub fn pick_audio(tracks: &[AudioTrack], wanted: &[String]) -> usize {
+    let lang = |t: &AudioTrack| {
+        t.language
+            .as_deref()
+            .map(|l| l.trim().to_lowercase())
+            .filter(|l| !l.is_empty() && l != "und")
+    };
+    let is_wanted = |t: &AudioTrack| lang(t).is_some_and(|l| wanted.contains(&l));
+    tracks
+        .iter()
+        .position(is_wanted)
+        .or_else(|| tracks.iter().position(|t| t.default))
+        .or_else(|| tracks.iter().position(|t| lang(t).is_none()))
+        .unwrap_or(0)
 }
 
 fn parse_rate(s: &str) -> Option<f64> {
@@ -133,6 +162,23 @@ pub fn parse_source_probe(json: &str) -> Option<SourceProbe> {
             .iter()
             .any(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio")),
         duration_ms,
+        audio_tracks: streams
+            .iter()
+            .filter(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio"))
+            .map(|s| AudioTrack {
+                language: s
+                    .get("tags")
+                    .and_then(|t| t.get("language").or_else(|| t.get("LANGUAGE")))
+                    .and_then(|l| l.as_str())
+                    .map(str::to_string),
+                default: s
+                    .get("disposition")
+                    .and_then(|d| d.get("default"))
+                    .and_then(|d| d.as_i64())
+                    == Some(1),
+            })
+            .collect(),
+        audio: 0,
     })
 }
 
@@ -380,7 +426,7 @@ pub fn programme_args(cfg: &FfmpegConfig, j: &ProgrammeJob) -> Vec<String> {
         "0:v:0".into(),
         "-map".into(),
         if j.probe.has_audio {
-            "0:a:0".into()
+            format!("0:a:{}", j.probe.audio)
         } else {
             "1:a:0".into()
         },
@@ -528,6 +574,11 @@ pub trait PlayoutBackend: Send + Sync + 'static {
     /// the catalog has nothing; ffprobe through `media.input` is the fallback.
     async fn stream_info(&self, _media: &SourceMedia) -> Option<SourceProbe> {
         None
+    }
+    /// Every name the server's audio languages go by, lower case ("en", "eng", "english"):
+    /// a programme plays its track in one of them when it has one.
+    async fn audio_languages(&self) -> Vec<String> {
+        vec!["en".into(), "eng".into(), "english".into()]
     }
 }
 
@@ -1187,10 +1238,11 @@ impl Inner {
         if let Some(p) = self.probes.lock().unwrap().get(&m.file_id) {
             return Ok(p.clone());
         }
-        let p = match self.backend.stream_info(m).await {
+        let mut p = match self.backend.stream_info(m).await {
             Some(p) => p,
             None => probe_file(&self.cfg.ffprobe, &m.input).await?,
         };
+        p.audio = pick_audio(&p.audio_tracks, &self.backend.audio_languages().await);
         self.probes.lock().unwrap().insert(m.file_id, p.clone());
         Ok(p)
     }
@@ -1996,6 +2048,8 @@ mod tests {
             interlaced: false,
             has_audio: true,
             duration_ms: Some(60_000),
+            audio_tracks: vec![],
+            audio: 0,
         }
     }
 
@@ -2063,6 +2117,39 @@ mod tests {
         assert!((p.fps - 23.976).abs() < 0.001);
         assert_eq!(p.duration_ms, Some(61_500));
         assert!(parse_source_probe(r#"{"streams":[{"codec_type":"audio"}]}"#).is_none());
+    }
+
+    #[test]
+    fn the_wanted_language_plays() {
+        let j = r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080},
+            {"codec_type":"audio","tags":{"language":"ger"},"disposition":{"default":1}},
+            {"codec_type":"audio","tags":{"language":"eng"},"disposition":{"default":0}}]}"#;
+        let p = parse_source_probe(j).unwrap();
+        assert_eq!(p.audio_tracks.len(), 2);
+        assert_eq!(p.audio_tracks[0].language.as_deref(), Some("ger"));
+        assert!(p.audio_tracks[0].default);
+        let en = vec!["en".to_string(), "eng".into(), "english".into()];
+        assert_eq!(
+            pick_audio(&p.audio_tracks, &en),
+            1,
+            "English, though German is default"
+        );
+        assert_eq!(
+            pick_audio(&p.audio_tracks, &["fr".into(), "fre".into()]),
+            0,
+            "else the default"
+        );
+        let t = |l: Option<&str>| AudioTrack {
+            language: l.map(str::to_string),
+            default: false,
+        };
+        assert_eq!(
+            pick_audio(&[t(Some("spa")), t(None)], &en),
+            1,
+            "else the untagged one"
+        );
+        assert_eq!(pick_audio(&[t(Some("spa")), t(Some("ita"))], &en), 0);
+        assert_eq!(pick_audio(&[], &en), 0);
     }
 
     #[test]
@@ -2721,6 +2808,8 @@ mod it {
             interlaced: false,
             has_audio: true,
             duration_ms: Some(30_000),
+            audio_tracks: vec![],
+            audio: 0,
         }
     }
 

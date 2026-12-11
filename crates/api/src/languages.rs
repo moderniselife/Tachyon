@@ -87,6 +87,19 @@ pub fn norm(s: &str) -> Option<String> {
     )
 }
 
+/// Every name the configured audio languages go by in tracks and tags, lower case.
+pub async fn audio_language_names(pool: &PgPool) -> Result<Vec<String>, ApiError> {
+    let mut out = vec![];
+    for c in config(pool).await?.preferred {
+        out.push(c.clone());
+        if let Some((_, al, n)) = LANGS.iter().find(|(k, _, _)| *k == c) {
+            out.extend(al.iter().map(|a| a.to_string()));
+            out.push(n.to_lowercase());
+        }
+    }
+    Ok(out)
+}
+
 pub fn lang_name(code: &str) -> String {
     LANGS
         .iter()

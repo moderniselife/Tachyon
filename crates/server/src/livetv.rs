@@ -289,8 +289,27 @@ impl PlayoutBackend for ChannelsBackend {
         if media.file_id <= 0 {
             return None;
         }
-        let rows: Vec<(String, Option<String>, Option<i32>, Option<i32>)> =
-            sqlx::query_as("SELECT kind, codec, width, height FROM streams WHERE file_id = $1 ORDER BY is_default DESC, idx").bind(media.file_id).fetch_all(self.catalog.pool()).await.ok()?;
+        type Row = (
+            String,
+            Option<String>,
+            Option<i32>,
+            Option<i32>,
+            Option<String>,
+            bool,
+        );
+        let rows: Vec<Row> =
+            sqlx::query_as("SELECT kind, codec, width, height, language, is_default FROM streams WHERE file_id = $1 ORDER BY is_default DESC, idx").bind(media.file_id).fetch_all(self.catalog.pool()).await.ok()?;
+        // audio in file order, as ffmpeg numbers it (`0:a:N`)
+        let audio_tracks: Vec<tachyon_livetv::playout::AudioTrack> = sqlx::query_as::<_, (Option<String>, bool)>(
+            "SELECT language, is_default FROM streams WHERE file_id = $1 AND kind = 'audio' ORDER BY idx",
+        )
+        .bind(media.file_id)
+        .fetch_all(self.catalog.pool())
+        .await
+        .ok()?
+        .into_iter()
+        .map(|(language, default)| tachyon_livetv::playout::AudioTrack { language, default })
+        .collect();
         let video = rows.iter().find(|r| {
             r.0 == "video" && r.1.is_some() && r.2.unwrap_or(0) > 0 && r.3.unwrap_or(0) > 0
         })?;
@@ -310,7 +329,15 @@ impl PlayoutBackend for ChannelsBackend {
             interlaced: false,
             has_audio: rows.iter().any(|r| r.0 == "audio"),
             duration_ms: duration_ms.filter(|d| *d > 0),
+            audio_tracks,
+            audio: 0,
         })
+    }
+
+    async fn audio_languages(&self) -> Vec<String> {
+        tachyon_api::languages::audio_language_names(self.catalog.pool())
+            .await
+            .unwrap_or_else(|_| vec!["en".into(), "eng".into(), "english".into()])
     }
 
     async fn warm(&self, media: &SourceMedia, offset_ms: i64) {

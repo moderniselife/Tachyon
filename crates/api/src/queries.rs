@@ -1496,7 +1496,15 @@ impl Q<'_> {
             duration,
             &streams,
         );
-        let request = req.unwrap_or_default();
+        let mut request = req.unwrap_or_default();
+        // No track asked for: the file's default unless it's in another language and one in the
+        // server's audio language is there (a German-default release with an English track).
+        if request.audio_index.is_none() && info.audio.len() > 1 {
+            let wanted = crate::languages::audio_language_names(self.pool)
+                .await
+                .unwrap_or_default();
+            request.audio_index = preferred_audio(&info.audio, &wanted);
+        }
         let client_containers: Option<Vec<String>> =
             request.profile.as_ref().map(|p| p.containers.clone());
         // A friend's file the device can't play as it is: let the friend's server convert it (less of
@@ -1970,5 +1978,61 @@ mod tests {
             Some(1)
         );
         assert_eq!(pick_next(&[]), None);
+    }
+}
+
+/// The audio track to ask for when the viewer asked for none: the first in a wanted language
+/// when the file's default isn't in one. None leaves the default.
+pub(crate) fn preferred_audio(
+    audio: &[tachyon_playback::media::AudioStream],
+    wanted: &[String],
+) -> Option<i32> {
+    let is_wanted = |a: &tachyon_playback::media::AudioStream| {
+        a.language
+            .as_deref()
+            .is_some_and(|l| wanted.contains(&l.trim().to_lowercase()))
+    };
+    let default = audio.iter().find(|a| a.default).or(audio.first())?;
+    if is_wanted(default) || default.language.is_none() {
+        return None;
+    }
+    audio.iter().find(|a| is_wanted(a)).map(|a| a.index)
+}
+
+#[cfg(test)]
+mod preferred_audio_tests {
+    use super::preferred_audio;
+    use tachyon_playback::media::AudioStream;
+
+    fn a(index: i32, lang: Option<&str>, default: bool) -> AudioStream {
+        AudioStream {
+            index,
+            codec: "aac".into(),
+            language: lang.map(str::to_string),
+            default,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_foreign_default_gives_way_to_the_wanted_language() {
+        let en = vec!["en".to_string(), "eng".into(), "english".into()];
+        assert_eq!(
+            preferred_audio(&[a(1, Some("ger"), true), a(2, Some("eng"), false)], &en),
+            Some(2)
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, Some("eng"), true), a(2, Some("ger"), false)], &en),
+            None
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, None, true), a(2, Some("eng"), false)], &en),
+            None,
+            "untagged is left alone"
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, Some("ger"), true), a(2, Some("fre"), false)], &en),
+            None
+        );
     }
 }

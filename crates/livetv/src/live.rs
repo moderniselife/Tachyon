@@ -656,6 +656,16 @@ impl LiveManager {
         timeout: Duration,
     ) -> Result<(reqwest::Url, Option<String>, Bytes), String> {
         let mut req = self.http.get(url).timeout(timeout);
+        // some providers refuse a request with no user agent (Pluto TV answers 400)
+        if !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+        {
+            req = req.header(
+                reqwest::header::USER_AGENT,
+                concat!("Tachyon/", env!("CARGO_PKG_VERSION")),
+            );
+        }
         for (k, v) in headers {
             req = req.header(k.as_str(), v.as_str());
         }

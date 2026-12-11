@@ -179,6 +179,17 @@ class ApiClientV2Test {
         assertEquals("/api/v1/livetv/recordings", r.path); assertEquals("{\"programmeId\":\"p2\"}", r.body.readUtf8())
     }
 
+    @Test fun problemsAreReportedFromTheList() = runBlocking {
+        server.enqueue(ok("""{"items":[{"key":"wrong_language","kind":"audio","label":"Wrong audio language"}]}"""))
+        server.enqueue(ok("""{"id":"7","status":"open"}"""))
+        val p = api.issueProblems().single()
+        assertEquals("Audio", p.heading)
+        server.takeRequest()
+        api.reportIssue("42", p.key, "  ")
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body, "\"problem\":\"wrong_language\"" in body && "\"titleId\":\"42\"" in body && "message" !in body.replace("\"message\":null", ""))
+    }
+
     @Test fun liveChannelsComeAPageAtATime() = runBlocking {
         server.enqueue(ok("""{"items":[{"id":"c1","name":"BBC News","number":"10151"}],"total":137,"offset":0}"""))
         server.enqueue(ok("""{"items":[{"id":"n1","name":"Seven","channelCount":12}]}"""))

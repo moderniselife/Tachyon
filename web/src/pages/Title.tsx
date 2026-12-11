@@ -372,7 +372,7 @@ export default function Title() {
             <PlaylistMenu titleId={id} />
             <div className="more-rate"><span>Your rating</span><Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} /></div>
             {t.playable && <WrongLanguage targets={wrongLanguageTargets} />}
-            {t.playable && <ReportIssue titleId={t.id} />}
+            <ReportIssue targets={wrongLanguageTargets.map((x) => ({ id: x.id, label: x.label.replace(/^\w/, (c) => c.toUpperCase()) }))} />
             {isAdmin && isMovie && multi && fileId && (
               <Suspense fallback={null}>
                 <SplitVersion fileId={fileId} />

@@ -444,3 +444,17 @@ data class BookDetail(
 )
 
 @Serializable data class BookProgressBody(val position: String, val percent: Double, val finished: Boolean? = null)
+
+
+/** A problem to pick when reporting ("Wrong audio language"), from the server's list. */
+@Serializable
+data class IssueProblem(val key: String, val kind: String = "other", val label: String = "") {
+    /** The heading it is listed under. */
+    val heading: String get() = when (kind) { "video" -> "Video"; "audio" -> "Audio"; "subtitle" -> "Subtitles"; else -> "Something else" }
+}
+
+@Serializable
+data class IssueProblemList(val items: List<IssueProblem> = emptyList())
+
+@Serializable
+data class NewIssue(val titleId: String, val problem: String, val message: String? = null)

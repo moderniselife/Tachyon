@@ -1166,6 +1166,7 @@ async fn issues_are_reported_discussed_and_resolved() {
         json!({"titleId": movie, "kind": "smell", "message": "x"}),
         json!({"titleId": movie, "kind": "audio", "message": "  "}),
         json!({"titleId": "999999", "kind": "audio", "message": "x"}),
+        json!({"titleId": movie, "problem": "smells_funny"}),
     ] {
         assert!(t
             .call_as(&tok, "POST", "/issues", Some(bad))
@@ -1173,6 +1174,44 @@ async fn issues_are_reported_discussed_and_resolved() {
             .0
             .is_client_error());
     }
+    // a problem picked from the list needs no comment, and names the issue
+    let picked = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/issues",
+            Some(json!({"titleId": movie, "problem": "wrong_language"})),
+        )
+        .await;
+    let p = t
+        .ok_as(
+            &tok,
+            "GET",
+            &format!("/issues/{}", picked["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (p["kind"].as_str(), p["kindLabel"].as_str()),
+        (Some("audio"), Some("Wrong audio language"))
+    );
+    assert!(
+        t.ok_as(&tok, "GET", "/issues/problems", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len()
+            > 10
+    );
+    assert!(t
+        .call_as(
+            &t.token.clone(),
+            "DELETE",
+            &format!("/issues/{}", picked["id"].as_str().unwrap()),
+            None
+        )
+        .await
+        .0
+        .is_success());
     let created = t.ok_as(&tok, "POST", "/issues", Some(json!({"titleId": movie, "kind": "subtitle", "message": "Subtitles are out of sync"}))).await;
     let id = created["id"].as_str().unwrap().to_owned();
     // Admins are told; the reporter isn't told about their own report.

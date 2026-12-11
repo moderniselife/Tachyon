@@ -20,6 +20,8 @@ export interface Issue {
   season: number | null;
   episode: number | null;
   kind: IssueKind;
+  /** The problem picked from the list, if one was. */
+  problem?: string | null;
   kindLabel: string;
   status: 'open' | 'resolved';
   resolvedBy: string | null;
@@ -47,8 +49,14 @@ function useIssueMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   return useMutation({ mutationFn: fn, onSuccess: () => void qc.invalidateQueries({ queryKey: ['issues'] }) });
 }
 
+/** A problem to pick when reporting ("Wrong audio language"), from the server's list. */
+export interface IssueProblem { key: string; kind: IssueKind; label: string }
+
+export const useIssueProblems = (enabled = true) =>
+  useQuery({ queryKey: ['issues', 'problems'], queryFn: ({ signal }) => api.get<{ items: IssueProblem[] }>('/issues/problems', undefined, signal), staleTime: Infinity, enabled });
+
 export const useReportIssue = () =>
-  useIssueMutation((b: { titleId: string; kind: IssueKind; message: string; season?: number; episode?: number }) => api.post<{ id: string }>('/issues', b));
+  useIssueMutation((b: { titleId: string; kind?: IssueKind; problem?: string; message?: string; season?: number; episode?: number }) => api.post<{ id: string }>('/issues', b));
 export const useComment = () => useIssueMutation(({ id, message }: { id: string; message: string }) => api.post(`/issues/${id}/comments`, { message }));
 export const useIssueAction = () => useIssueMutation(({ id, action }: { id: string; action: 'resolve' | 'reopen' }) => api.post(`/issues/${id}/${action}`));
 export const useDeleteIssue = () => useIssueMutation((id: string) => api.del(`/issues/${id}`));

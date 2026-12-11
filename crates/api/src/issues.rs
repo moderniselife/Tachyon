@@ -17,12 +17,42 @@ pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/issues", get(list).post(create))
         .route("/issues/count", get(count))
+        .route("/issues/problems", get(problems))
         .route("/issues/:id", get(detail).delete(remove))
         .route("/issues/:id/comments", post(comment))
         .route("/issues/:id/:action", post(set_status))
 }
 
 const KINDS: [&str; 4] = ["video", "audio", "subtitle", "other"];
+
+/// The problems people pick from when reporting: (key, kind, label). Shown in this order.
+pub(crate) const PROBLEMS: &[(&str, &str, &str)] = &[
+    ("wont_play", "video", "Won't play"),
+    ("buffering", "video", "Keeps buffering or freezing"),
+    ("poor_quality", "video", "Poor picture quality"),
+    ("wrong_video", "video", "Wrong episode or movie"),
+    ("cut_short", "video", "Stops early or is cut short"),
+    ("wrong_language", "audio", "Wrong audio language"),
+    ("audio_sync", "audio", "Sound out of sync"),
+    ("no_audio", "audio", "No sound"),
+    ("no_subtitles", "subtitle", "Subtitles missing"),
+    ("subtitle_sync", "subtitle", "Subtitles out of sync"),
+    ("wrong_subtitles", "subtitle", "Wrong subtitles"),
+    ("missing_episodes", "other", "Episodes missing"),
+    ("wrong_details", "other", "Wrong title, poster or details"),
+    ("other", "other", "Something else"),
+];
+
+fn problem(key: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    PROBLEMS.iter().find(|p| p.0 == key)
+}
+
+/// `GET /issues/problems`: what people can pick from, grouped by kind.
+async fn problems(_a: Authed) -> Json<Value> {
+    Json(json!({
+        "items": PROBLEMS.iter().map(|(key, kind, label)| json!({ "key": key, "kind": kind, "label": label })).collect::<Vec<_>>(),
+    }))
+}
 
 fn kind_label(k: &str) -> &'static str {
     match k {
@@ -37,8 +67,12 @@ fn kind_label(k: &str) -> &'static str {
 #[serde(rename_all = "camelCase")]
 struct NewIssue {
     title_id: String,
-    kind: String,
-    message: String,
+    /// The broad kind; implied by `problem` when that is given.
+    kind: Option<String>,
+    /// One of `PROBLEMS`.
+    problem: Option<String>,
+    /// Required without a `problem`.
+    message: Option<String>,
     season: Option<i32>,
     episode: Option<i32>,
 }
@@ -149,13 +183,34 @@ async fn create(
     if !p.report_issues {
         return Err(ApiError::forbidden("you can't report issues"));
     }
-    if !KINDS.contains(&b.kind.as_str()) {
-        return Err(ApiError::bad_request(
-            "kind must be video, audio, subtitle or other",
-        ));
-    }
-    let message = b.message.trim();
-    if message.is_empty() || message.chars().count() > 2000 {
+    let picked = match b.problem.as_deref() {
+        Some(k) => Some(
+            problem(k)
+                .ok_or_else(|| ApiError::bad_request("that problem is not one of the choices"))?,
+        ),
+        None => None,
+    };
+    let kind = match (picked, b.kind.as_deref()) {
+        (Some(p), _) => p.1.to_string(),
+        (None, Some(k)) if KINDS.contains(&k) => k.to_string(),
+        _ => {
+            return Err(ApiError::bad_request(
+                "pick what's wrong (or a kind: video, audio, subtitle or other)",
+            ))
+        }
+    };
+    let typed = b.message.as_deref().unwrap_or("").trim();
+    // a picked problem says enough on its own; the comment is then optional
+    let message = match (typed.is_empty(), picked) {
+        (false, _) => typed,
+        (true, Some(p)) => p.2,
+        (true, None) => {
+            return Err(ApiError::bad_request(
+                "describe the problem (2000 characters at most)",
+            ))
+        }
+    };
+    if message.chars().count() > 2000 {
         return Err(ApiError::bad_request(
             "describe the problem (2000 characters at most)",
         ));
@@ -172,7 +227,7 @@ async fn create(
     }
     let sub = subject(pool, tid, b.season, b.episode).await?;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO issues (user_id, title_id, title, media_type, tmdb_id, season, episode, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+        "INSERT INTO issues (user_id, title_id, title, media_type, tmdb_id, season, episode, kind, problem) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(a.user)
     .bind(sub.id)
@@ -181,7 +236,8 @@ async fn create(
     .bind(sub.tmdb_id)
     .bind(sub.season)
     .bind(sub.episode)
-    .bind(&b.kind)
+    .bind(&kind)
+    .bind(picked.map(|p| p.0))
     .fetch_one(pool)
     .await?;
     sqlx::query("INSERT INTO issue_comments (issue_id, user_id, body) VALUES ($1, $2, $3)")
@@ -220,14 +276,16 @@ type Row = (
     chrono::DateTime<chrono::Utc>,
     chrono::DateTime<chrono::Utc>,
     i64,
+    Option<String>,
 );
 const COLS: &str = "i.id, i.user_id, u.name, i.title_id, i.title, i.media_type, i.tmdb_id, i.season, i.episode, i.kind, i.status,
-    (SELECT r.name FROM users r WHERE r.id = i.resolved_by), i.created_at, i.updated_at, (SELECT count(*) FROM issue_comments c WHERE c.issue_id = i.id)";
+    (SELECT r.name FROM users r WHERE r.id = i.resolved_by), i.created_at, i.updated_at, (SELECT count(*) FROM issue_comments c WHERE c.issue_id = i.id), i.problem";
 
 fn row_json(r: &Row, viewer: i64) -> Value {
     json!({
         "id": r.0.to_string(), "reportedBy": r.2, "mine": r.1 == viewer, "titleId": r.3.map(|t| t.to_string()), "title": r.4, "mediaType": r.5, "tmdbId": r.6,
-        "season": r.7, "episode": r.8, "kind": r.9, "kindLabel": kind_label(&r.9), "status": r.10, "resolvedBy": r.11, "createdAt": r.12, "updatedAt": r.13, "comments": r.14,
+        "season": r.7, "episode": r.8, "kind": r.9, "problem": r.15,
+        "kindLabel": r.15.as_deref().and_then(problem).map(|p| p.2).unwrap_or(kind_label(&r.9)), "status": r.10, "resolvedBy": r.11, "createdAt": r.12, "updatedAt": r.13, "comments": r.14,
     })
 }
 

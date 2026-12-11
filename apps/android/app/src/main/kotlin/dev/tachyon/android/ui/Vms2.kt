@@ -88,6 +88,21 @@ class TitleActionsVm(private val app: AppContainer, private val id: String) : Vi
         viewModelScope.launch { runCatching { app.api.setFavorite(id, on) }.onFailure { favorite = !on } }
     }
 
+    /** What "Report a problem" offers. */
+    var problems by mutableStateOf<List<dev.tachyon.android.data.IssueProblem>>(emptyList()); private set
+
+    fun loadProblems() {
+        if (problems.isNotEmpty()) return
+        viewModelScope.launch { problems = runCatching { app.api.issueProblems() }.getOrDefault(emptyList()) }
+    }
+
+    fun report(targetId: String, problem: dev.tachyon.android.data.IssueProblem, note: String?) {
+        viewModelScope.launch {
+            message = runCatching { app.api.reportIssue(targetId, problem.key, note) }
+                .fold({ "Thanks. Your report (${problem.label.lowercase()}) was sent." }, { friendly(it) })
+        }
+    }
+
     fun markWrongLanguage(targetId: String, label: String) {
         viewModelScope.launch {
             message = runCatching { app.api.markWrongLanguage(targetId) }.fold({ it.summary(label) }, { friendly(it) })

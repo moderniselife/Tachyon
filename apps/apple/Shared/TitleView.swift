@@ -129,6 +129,27 @@ final class TitleModel {
         }
     }
 
+    /// What "Report a problem" offers (loaded with the page; empty on an older server).
+    var problems: [IssueProblem] = []
+
+    func loadProblems(app: AppModel) async {
+        guard problems.isEmpty, let client = app.client else { return }
+        problems = (try? await client.issueProblems()) ?? []
+    }
+
+    func report(id: String, problem: IssueProblem, message: String?, app: AppModel) async {
+        guard let client = app.client else { return }
+        do {
+            try await client.reportIssue(titleId: id, problem: problem.key, message: message)
+            reportNotice = "Thanks. Your report (\(problem.label.lowercased())) was sent."
+        } catch {
+            reportNotice = error.localizedDescription
+        }
+    }
+
+    /// What the last report said back.
+    var reportNotice: String?
+
     func markWrongLanguage(id: String, label: String, app: AppModel) async {
         guard let client = app.client else { return }
         do {
@@ -158,6 +179,9 @@ struct TitleView: View {
     @Environment(AppModel.self) private var app
     let id: String
     @State private var model = TitleModel()
+    /// "Something else" asks for a few words before it is sent.
+    @State private var describing: (id: String, problem: IssueProblem)?
+    @State private var describeText = ""
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -327,6 +351,23 @@ struct TitleView: View {
         } message: {
             Text(model.notice ?? "")
         }
+        .alert("Report a problem", isPresented: Binding(get: { model.reportNotice != nil }, set: { if !$0 { model.reportNotice = nil } })) {
+            Button("OK", role: .cancel) { model.reportNotice = nil }
+        } message: {
+            Text(model.reportNotice ?? "")
+        }
+        .alert("What's wrong?", isPresented: Binding(get: { describing != nil }, set: { if !$0 { describing = nil } })) {
+            TextField("Describe the problem", text: $describeText)
+            Button("Send") {
+                if let d = describing {
+                    let text = describeText
+                    Task { await model.report(id: d.id, problem: d.problem, message: text, app: app) }
+                }
+                describing = nil
+            }
+            Button("Cancel", role: .cancel) { describing = nil }
+        }
+        .task { await model.loadProblems(app: app) }
     }
 
     /// Everything that isn't used every day: versions, shuffle, wrong language.
@@ -360,11 +401,43 @@ struct TitleView: View {
                     }
                 }
             }
+            if !model.problems.isEmpty {
+                let targets = wrongLanguageTargets(d)
+                Menu("Report a problem") {
+                    if targets.count > 1 {
+                        ForEach(targets) { t in
+                            Menu(t.label.prefix(1).uppercased() + t.label.dropFirst()) { problemRows(id: t.id) }
+                        }
+                    } else if let t = targets.first {
+                        problemRows(id: t.id)
+                    }
+                }
+            }
         } label: {
             Image(systemName: "ellipsis")
         }
         .buttonStyle(IconButtonStyle())
         .accessibilityLabel("More")
+    }
+
+    /// The problems to pick from, under their headings; "Something else" asks for a few words.
+    @ViewBuilder
+    private func problemRows(id: String) -> some View {
+        let kinds = model.problems.reduce(into: [String]()) { out, p in if !out.contains(p.kind) { out.append(p.kind) } }
+        ForEach(kinds, id: \.self) { kind in
+            Section(IssueProblem.heading(kind)) {
+                ForEach(model.problems.filter { $0.kind == kind }) { p in
+                    Button(p.label) {
+                        if p.key == "other" {
+                            describeText = ""
+                            describing = (id, p)
+                        } else {
+                            Task { await model.report(id: id, problem: p, message: nil, app: app) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// What "Wrong language" can mark from this page.

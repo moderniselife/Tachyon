@@ -187,6 +187,15 @@ class ApiClient(
     suspend fun warm(id: String) = postUnit("/titles/$id/warm")
     suspend fun setFavorite(id: String, on: Boolean) = if (on) putUnit("/titles/$id/favorite") else call("DELETE", "/titles/$id/favorite") { }
     /** Marks the copies of a movie, episode, season or show as the wrong language and asks for the English version. */
+    /** What people can pick from when reporting a problem; none from an older server. */
+    suspend fun issueProblems(): List<IssueProblem> = try {
+        get("/issues/problems", IssueProblemList.serializer()).items
+    } catch (e: ApiException) {
+        if (e.status == 404) emptyList() else throw e
+    }
+    /** Reports a problem with a film, show, season or episode; the admins are told. */
+    suspend fun reportIssue(titleId: String, problem: String, message: String? = null) =
+        postUnit("/issues", json.encodeToString(NewIssue.serializer(), NewIssue(titleId, problem, message?.trim()?.takeIf { it.isNotEmpty() })))
     suspend fun markWrongLanguage(id: String) = post("/titles/$id/wrong-language", WrongLanguageResult.serializer(), "{\"request\":true}")
     suspend fun collections() = get("/collections", ListSerializer(CollectionSummary.serializer()))
     suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())

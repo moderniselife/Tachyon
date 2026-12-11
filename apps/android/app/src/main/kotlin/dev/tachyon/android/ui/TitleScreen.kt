@@ -44,6 +44,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             playlistPicker = { dismiss -> PlaylistPicker(actions, onDismiss = dismiss) },
             download = { id, dur, pos, bytes, fileId, compact -> DownloadAction(app, id, dur, pos, bytes, fileId, compact, onOpenDownloads = onDownloads) },
             onWrongLanguage = actions::markWrongLanguage,
+            problems = actions.problems, onLoadProblems = actions::loadProblems, onReport = actions::report,
             episodeMarks = EpisodeMarks(vm.loved, vm.ratings, vm::toggleLove, vm::rate),
         )
     }
@@ -77,6 +78,9 @@ internal fun TitleBody(
     playlistPicker: @Composable (onDismiss: () -> Unit) -> Unit,
     download: @Composable (id: String, durationMs: Long?, positionMs: Long?, originalBytes: Long?, fileId: String?, compact: Boolean) -> Unit,
     onWrongLanguage: (targetId: String, label: String) -> Unit = { _, _ -> },
+    problems: List<dev.tachyon.android.data.IssueProblem> = emptyList(),
+    onLoadProblems: () -> Unit = {},
+    onReport: (targetId: String, problem: dev.tachyon.android.data.IssueProblem, note: String?) -> Unit = { _, _, _ -> },
     episodeMarks: EpisodeMarks = EpisodeMarks(),
 ) {
     var picker by remember { mutableStateOf(false) }
@@ -95,6 +99,8 @@ internal fun TitleBody(
     }
     var versionPicker by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf(false) }
+    var reportFor by remember { mutableStateOf("") }
     var picked by remember(d.id) { mutableStateOf<String?>(null) }
     val multi = d.versions.size > 1
     val chosen = if (multi) Versions.resolve(d.versions, picked) else null
@@ -197,9 +203,27 @@ internal fun TitleBody(
                                         TButton(label.replaceFirstChar { it.uppercase() }, { more = false; onWrongLanguage(tid, label) })
                                     }
                                 }
+                                TButton("Report a problem", { more = false; onLoadProblems(); reportFor = if (targets.size == 1) targets[0].first else ""; reporting = true })
                                 TButton("Close", { more = false })
                             }
                         }
+                    }
+                    if (reporting) {
+                        val targetsR = buildList {
+                            when (d.kind) {
+                                "movie" -> add(d.id to "this film")
+                                "episode" -> add(d.id to "this episode")
+                                else -> {
+                                    val s = d.seasons.firstOrNull { it.id == selectedSeasonId }
+                                    if (s != null) add(s.id to (s.number?.let { "season $it" } ?: "this season"))
+                                    add(d.id to "the whole show")
+                                }
+                            }
+                        }
+                        ReportDialog(
+                            targetsR, reportFor, problems, onPickTarget = { reportFor = it },
+                            onSend = { tid, p, note -> reporting = false; onReport(tid, p, note) }, onDismiss = { reporting = false },
+                        )
                     }
 
                     if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
@@ -300,5 +324,40 @@ private fun VersionPicker(versions: List<Version>, selected: String?, onPick: (S
             }
         }
         TButton("Cancel", onDismiss)
+    }
+}
+
+
+/** "Report a problem": what it's about (when there's a choice), then what's wrong; "Something
+ *  else" asks for a few words. */
+@Composable
+private fun ReportDialog(
+    targets: List<Pair<String, String>>,
+    chosen: String,
+    problems: List<dev.tachyon.android.data.IssueProblem>,
+    onPickTarget: (String) -> Unit,
+    onSend: (String, dev.tachyon.android.data.IssueProblem, String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var other by remember { mutableStateOf<dev.tachyon.android.data.IssueProblem?>(null) }
+    var note by remember { mutableStateOf("") }
+    TDialog("Report a problem", onDismiss) {
+        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (chosen.isEmpty()) {
+                Text("What is it about?", color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+                targets.forEach { (tid, label) -> TButton(label.replaceFirstChar { it.uppercase() }, { onPickTarget(tid) }) }
+            } else if (other != null) {
+                TTextField(note, { note = it }, "Describe the problem")
+                TButton("Send report", { if (note.isNotBlank()) onSend(chosen, other!!, note) }, primary = true)
+            } else if (problems.isEmpty()) {
+                Spinner()
+            } else {
+                problems.groupBy { it.heading }.forEach { (heading, items) ->
+                    Text(heading, color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+                    items.forEach { p -> TButton(p.label, { if (p.key == "other") other = p else onSend(chosen, p, null) }) }
+                }
+            }
+            TButton("Cancel", onDismiss)
+        }
     }
 }

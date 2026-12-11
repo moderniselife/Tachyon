@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { preferNativeHls } from '../lib/nativeHls';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
 import { fmtTime, useNeighbours, type LivePlaySession } from '../api/livetv';
@@ -170,7 +171,7 @@ function LivePlayerInner({ id }: { id: string }) {
     if (hasHostPlayer() || !session || !v || noMedia) return;
     const url = mediaUrl(session.hlsUrl);
     if (!url) return;
-    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+    if (preferNativeHls((t) => v.canPlayType(t))) {
       v.src = url;
       return;
     }

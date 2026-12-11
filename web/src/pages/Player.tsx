@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
+import { preferNativeHls } from '../lib/nativeHls';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
@@ -409,7 +410,7 @@ function PlayerInner({ id }: { id: string }) {
     const url = mediaUrl(session.hlsUrl);
     if (!url) return;
     jsHls.current = false;
-    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+    if (preferNativeHls((t) => v.canPlayType(t))) {
       v.src = url; // Safari and iOS play HLS natively
       return;
     }

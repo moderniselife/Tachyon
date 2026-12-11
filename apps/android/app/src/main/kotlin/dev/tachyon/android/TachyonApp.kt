@@ -31,13 +31,6 @@ class AppContainer(private val context: Context) {
 
     val audio = dev.tachyon.android.audio.AudioHub(context.applicationContext, scope, api) { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") }
 
-    init {
-        scope.launch { store.flow.collect { _settings.value = it } }
-        // Start the offline machinery early so progress watched offline is sent as soon as the network is back.
-        scope.launch { offline }
-        api.onUnauthorized = { scope.launch { store.signOut() } }
-    }
-
     val deviceProfile: dev.tachyon.android.data.DeviceProfile by lazy {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
         dev.tachyon.android.data.Capabilities.detect(dm.getDisplay(android.view.Display.DEFAULT_DISPLAY))
@@ -60,6 +53,16 @@ class AppContainer(private val context: Context) {
     val isTv: Boolean = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
         ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
         context.packageManager.hasSystemFeature("android.software.leanback")
+
+    // Last, after every property above exists: the scope runs on Main.immediate, so a launch
+    // from here runs at once. Above the `offline` property it read a delegate that wasn't made
+    // yet, and the app closed on every start.
+    init {
+        scope.launch { store.flow.collect { _settings.value = it } }
+        // Start the offline machinery early so progress watched offline is sent as soon as the network is back.
+        scope.launch { offline }
+        api.onUnauthorized = { scope.launch { store.signOut() } }
+    }
 }
 
 class TachyonApp : Application(), SingletonImageLoader.Factory {

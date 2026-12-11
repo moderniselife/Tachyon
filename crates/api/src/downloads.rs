@@ -430,8 +430,15 @@ async fn create(
     let container = v.container.clone().unwrap_or(ext);
     let duration = v.duration_ms;
     let media = crate::queries::media_info(&container, duration, &streams);
-    let plan = download::plan(&media, &profile, requested);
+    let mut plan = download::plan(&media, &profile, requested);
     if !plan.is_original() {
+        // a converted copy keeps one audio track: the one in the server's language
+        let wanted = crate::languages::audio_language_names(state.catalog.pool())
+            .await
+            .unwrap_or_default();
+        if let Some(i) = media.preferred_audio(&wanted) {
+            plan.audio_index = Some(i);
+        }
         if pb.is_none() {
             return Err(ApiError::unavailable("transcoding is not set up on this server, so only the original file can be downloaded"));
         }

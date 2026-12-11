@@ -62,6 +62,13 @@ pub struct MediaInfo {
 
 impl MediaInfo {
     /// The audio track a player picks without being told: the flagged default, else the first.
+    /// The audio track to play when the viewer picked none and the file's default isn't in a
+    /// wanted language (`wanted`: every name they go by, lower case: "en", "eng", "english"): the
+    /// first track tagged with one. None keeps the default: it is wanted already, or no track is.
+    pub fn preferred_audio(&self, wanted: &[String]) -> Option<i32> {
+        preferred_audio(&self.audio, wanted)
+    }
+
     pub fn default_audio(&self) -> Option<&AudioStream> {
         self.audio
             .iter()
@@ -85,4 +92,75 @@ impl MediaInfo {
 pub fn is_hdr(tag: &str) -> bool {
     let t = tag.to_ascii_lowercase();
     !t.is_empty() && t != "sdr" && t != "none"
+}
+
+/// See `MediaInfo::preferred_audio`. Works on (index, language, default) so callers with their own
+/// stream rows can use it too.
+pub fn preferred_audio(audio: &[AudioStream], wanted: &[String]) -> Option<i32> {
+    preferred_track(
+        audio
+            .iter()
+            .map(|a| (a.index, a.language.as_deref(), a.default)),
+        wanted,
+    )
+}
+
+pub fn preferred_track<'a>(
+    tracks: impl Iterator<Item = (i32, Option<&'a str>, bool)> + Clone,
+    wanted: &[String],
+) -> Option<i32> {
+    let is_wanted = |l: Option<&str>| l.is_some_and(|l| wanted.contains(&l.trim().to_lowercase()));
+    let default = tracks
+        .clone()
+        .find(|t| t.2)
+        .or_else(|| tracks.clone().next())?;
+    if is_wanted(default.1) {
+        return None;
+    }
+    tracks.clone().find(|t| is_wanted(t.1)).map(|t| t.0)
+}
+
+#[cfg(test)]
+mod preferred_audio_tests {
+    use super::*;
+
+    fn a(index: i32, lang: Option<&str>, default: bool) -> AudioStream {
+        AudioStream {
+            index,
+            codec: "aac".into(),
+            language: lang.map(str::to_string),
+            default,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_servers_language_wins_over_a_foreign_or_untagged_default() {
+        let en = vec!["en".to_string(), "eng".into(), "english".into()];
+        assert_eq!(
+            preferred_audio(&[a(1, Some("ger"), true), a(2, Some("eng"), false)], &en),
+            Some(2)
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, Some("ger"), false), a(2, Some("ENG"), false)], &en),
+            Some(2),
+            "no default: the first is it"
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, Some("eng"), true), a(2, Some("ger"), false)], &en),
+            None
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, None, true), a(2, Some("eng"), false)], &en),
+            Some(2),
+            "an untagged default gives way too"
+        );
+        assert_eq!(
+            preferred_audio(&[a(1, Some("ger"), true), a(2, Some("fre"), false)], &en),
+            None,
+            "nothing wanted: the default"
+        );
+        assert_eq!(preferred_audio(&[a(1, Some("ger"), true)], &en), None);
+        assert_eq!(preferred_audio(&[], &en), None);
+    }
 }

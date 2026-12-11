@@ -99,6 +99,14 @@ pub async fn playback_info(
             )
         })
         .collect();
+    // The server's audio language is the default track when the file's own default isn't in it.
+    let langs = tachyon_api::languages::audio_language_names(st.pool())
+        .await
+        .unwrap_or_default();
+    for (src, (_, f)) in media_sources.iter_mut().zip(selected.iter()) {
+        let rows = streams.get(&f.id).map(Vec::as_slice).unwrap_or(&[]);
+        prefer_audio(src, rows, &langs);
+    }
     // A client that sent a device profile it can't direct-play this file with gets an HLS
     // remux or transcode (NVENC when configured) of the first selected version.
     if let (Some(first), Some(&(_, file))) = (media_sources.first_mut(), selected.first()) {
@@ -122,6 +130,24 @@ pub async fn playback_info(
         play_session_id: Some(play_session_id),
         error_code: None,
     }))
+}
+
+/// Make the track in a wanted language the source's default audio (and the only audio stream
+/// flagged default), when the file's own default isn't in one.
+fn prefer_audio(src: &mut MediaSourceInfo, rows: &[store::StreamRow], wanted: &[String]) {
+    let audio = rows.iter().filter(|r| r.kind == "audio");
+    let Some(i) = tachyon_api::tachyon_playback::media::preferred_track(
+        audio.map(|r| (r.idx, r.language.as_deref(), r.is_default)),
+        wanted,
+    ) else {
+        return;
+    };
+    src.default_audio_stream_index = Some(i);
+    for m in src.media_streams.iter_mut().flatten() {
+        if m.stream_type == MediaStreamType::Audio {
+            m.is_default = m.index == i;
+        }
+    }
 }
 
 /// The client's own limit (bits/s) lowered to the remote cap (kbps).
@@ -318,9 +344,13 @@ async fn transcode_url(
             _ => {}
         }
     }
+    let wanted = tachyon_api::languages::audio_language_names(st.pool())
+        .await
+        .unwrap_or_default();
     let audio_index = dto_in
         .audio_stream_index
-        .or_else(|| p.get("audiostreamindex").and_then(|v| v.parse().ok()));
+        .or_else(|| p.get("audiostreamindex").and_then(|v| v.parse().ok()))
+        .or_else(|| info.preferred_audio(&wanted));
     let subtitle_index = dto_in
         .subtitle_stream_index
         .or_else(|| p.get("subtitlestreamindex").and_then(|v| v.parse().ok()))

@@ -220,6 +220,17 @@ export const useChannelPages = (f: ChannelFilter, enabled = true) =>
     placeholderData: keepPreviousData,
   });
 
+/** Channels matching a search (name or number), for the search page. */
+export const useChannelSearch = (q: string, enabled = true, limit = 12) =>
+  useQuery({
+    enabled: enabled && q.trim().length > 0,
+    queryKey: [...tvKeys.channels, 'search', q.trim(), limit],
+    queryFn: ({ signal }) =>
+      api.get<ChannelPage>('/livetv/channels', { nowNext: true, limit, offset: 0, q: q.trim() }, signal),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
+
 /** The channels either side of one (same network), for flicking up and down while watching. */
 export const useNeighbours = (id: string, network: string | null | undefined) =>
   useQuery({

@@ -48,10 +48,12 @@ export default function LiveTv() {
   const navigate = useNavigate();
   const { data: status } = useLiveStatus();
   const { data: networks, isLoading: netsLoading, error } = useNetworks();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
   const q = useDeferredValue(search);
+  // Searching from the networks page lists the matching channels from every network.
+  const searching = view === 'networks' && q.trim().length > 0;
   // Channels a page at a time (a server can have 20,000 of them), only for the list and the guide.
-  const pages = useChannelPages({ network: networkId, fav: favOnly, q }, view !== 'networks');
+  const pages = useChannelPages({ network: networkId, fav: favOnly, q }, view !== 'networks' || searching);
   const list = useMemo(() => pages.data?.pages.flatMap((p) => p.items) ?? [], [pages.data]);
   const total = pages.data?.pages[0]?.total ?? 0;
   const more = useCallback(() => {
@@ -92,7 +94,7 @@ export default function LiveTv() {
   };
 
   if (error) return <div className="page-error"><p>Could not load live TV: {(error as Error).message}</p></div>;
-  const loading = view === 'networks' ? netsLoading : pages.isLoading;
+  const loading = view === 'networks' && !searching ? netsLoading : pages.isLoading;
   const empty = !netsLoading && channelCount === 0;
   const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'channel' : 'channels'}`;
   return (
@@ -117,7 +119,7 @@ export default function LiveTv() {
           <Link to="/recordings" className="chip focusable">Recordings</Link>
         </div>
       </div>
-      {view !== 'networks' && (
+      {!empty && (
         <div className="tv-search">
           <input
             type="search"
@@ -131,11 +133,12 @@ export default function LiveTv() {
       )}
       {loading && <div className="tv-list">{Array.from({ length: 8 }, (_, i) => <Skel key={i} style={{ height: 72, borderRadius: 14 }} />)}</div>}
       {empty && <p className="empty">No channels yet. Add a tuner under Server admin, then refresh the guide.</p>}
-      {!loading && !empty && view !== 'networks' && pages.data && list.length === 0 && (
+      {!loading && !empty && (view !== 'networks' || searching) && pages.data && list.length === 0 && (
         <p className="empty">{q ? `No channel matches “${q}”.` : favOnly ? 'No favourite channels yet. Star a channel to see it here.' : 'No channels here.'}</p>
       )}
-      {view === 'networks' && networks && networks.length > 0 && <NetworksView networks={networks} status={status} />}
-      {list.length > 0 && view === 'channels' && (
+      {view === 'networks' && !searching && networks && networks.length > 0 && <NetworksView networks={networks} status={status} />}
+      {searching && pages.data && list.length > 0 && <p className="search-status">{count(total)} matching “{q.trim()}”</p>}
+      {list.length > 0 && (view === 'channels' || searching) && (
         <>
           <ChannelList channels={list} onWatch={watch} />
           <div ref={sentinel} aria-hidden="true" />

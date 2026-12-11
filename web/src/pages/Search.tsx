@@ -8,6 +8,7 @@ import { NotInLibrary } from '../components/NotInLibrary';
 import { notInLibrary } from '../lib/notInLibrary';
 import { Link } from 'react-router-dom';
 import { MusicResults, musicHits } from './media/MusicResults';
+import { LiveSearchResults } from '../livetv/LiveSearchResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { Discover } from '../components/Discover';
 import { IconSearch } from '../components/Icons';
@@ -108,6 +109,7 @@ export default function Search() {
         {has && !q.data && !q.isError && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}
         {items.map((t) => <PosterCard key={t.id} item={t} caption />)}
       </div>}
+      {has && !ask && <LiveSearchResults q={active} />}
       {has && !ask && music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="Music · " /></div>}
       {has && q.data && items.length === 0 && musicCount === 0 && <p className="empty">No matches.</p>}
       {has && !ask && reqs?.enabled && <NotInLibrary items={more} canRequest={!!reqs.canRequest} pending={tmdb.isFetching && !tmdb.data} failed={tmdb.isError} />}

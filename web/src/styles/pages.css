@@ -344,3 +344,7 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 [data-mode='mobile'] .more-panel { position: fixed; left: 16px; right: 16px; top: auto; bottom: 96px; max-width: none; max-height: 70vh; overflow-y: auto; }
 .more-rate { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px; color: var(--muted); font-size: 14px; }
 [data-mode='tv'] .more-rate { font-size: 2rem; padding: 0.8rem 1rem; }
+
+.search-live { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; }
+.search-live-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.search-live-head h2 { margin: 0; font-size: 1.15rem; }

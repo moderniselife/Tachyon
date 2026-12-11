@@ -24,7 +24,7 @@ function OnNowRow({ channel, now, canRecord }: { channel: Channel; now: number; 
     <div className="nwp-row glass-thin" style={{ '--wash': tint(channel.network?.colour ?? null, 40) } as CSSProperties}>
       <Link to={`/live/${channel.id}`} className="nwp-chan focusable" aria-label={`Watch ${channel.name}`}>
         <span className="lt-logochip nwp-chip"><ChannelLogo channel={channel} fallback={<b>{channel.name}</b>} /></span>
-        <span className="lt-muted">{channel.number} · {channel.name}</span>
+        <span className="lt-muted">{channel.number} · {channel.name}{channel.region ? ` · ${channel.region}` : ''}</span>
       </Link>
       <div className="lt-art art nwp-art">
         {p?.icon ? <img className="cover is-loaded" src={p.icon} alt="" loading="lazy" /> : <div className="lt-wash"><ChannelLogo channel={channel} fallback={<b>{channel.name}</b>} /></div>}

@@ -165,6 +165,12 @@ async fn channels(
         .filter(|c| page.keeps(c))
         .collect();
     tachyon_livetv::networks::sort_by_network(&mut chans);
+    // A search puts the feeds in the server's languages first: "South Park" finds the English
+    // channels before the Brazilian and Mexican ones.
+    if q.q.as_deref().is_some_and(|q| !q.trim().is_empty()) {
+        let wanted = crate::languages::config(state.catalog.pool()).await?.preferred;
+        chans.sort_by_key(|c| c.language.as_ref().is_some_and(|l| !wanted.contains(l)));
+    }
     let total = chans.len();
     let mut page = page;
     if let (Some(a), true) = (q.around.as_deref(), page.limit > 0) {

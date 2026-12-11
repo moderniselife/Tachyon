@@ -111,6 +111,8 @@ data class Channel(
     val favourite: Boolean = false,
     val now: Programme? = null,
     val next: Programme? = null,
+    /** Where this feed is for ("Brazil"), when its playlist says. */
+    val region: String? = null,
 )
 
 @Serializable

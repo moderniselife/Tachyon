@@ -293,6 +293,9 @@ pub fn looks_like_input_error(log: &str) -> bool {
         "broken pipe",
         "bad gateway",
         "service unavailable",
+        // a file cut short on the source (a partial upload): the container says there is more
+        "ended prematurely",
+        "truncated",
     ]
     .iter()
     .any(|p| l.contains(p))
@@ -537,6 +540,10 @@ mod tests {
         ));
         assert!(!looks_like_input_error(
             "Error initializing output stream 0:0 -- Error while opening encoder"
+        ));
+        // a partial upload: the file stops 110 MB in, the episode runs on to 22 minutes
+        assert!(looks_like_input_error(
+            "[in#0/matroska,webm @ 0x5] File ended prematurely\n[out#0/segment @ 0x6] Output file is empty, nothing was encoded"
         ));
     }
 }

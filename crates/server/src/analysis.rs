@@ -204,7 +204,7 @@ async fn trickplay_loop(
             continue;
         };
         tasks.start("trickplay");
-        let url = backend.loopback_url(&source, &path);
+        let url = crate::playback::background_url(backend.loopback_url(&source, &path));
         let started = Instant::now();
         let result = trickplay::generate(
             &s.ffmpeg,
@@ -320,7 +320,7 @@ async fn season_episodes(
         .take(limit)
         .map(|(title, source, path, d, _)| Ep {
             title,
-            url: backend.loopback_url(&source, &path),
+            url: crate::playback::background_url(backend.loopback_url(&source, &path)),
             duration_ms: d,
         })
         .collect())
@@ -525,7 +525,7 @@ async fn loudness_loop(
             }
         };
         tasks.start("loudness");
-        let url = backend.loopback_url(&source, &path);
+        let url = crate::playback::background_url(backend.loopback_url(&source, &path));
         let r = tachyon_analysis::loudness::measure(&s.ffmpeg, &url, duration_ms as u64).await;
         let (lufs, peak, err) = match &r {
             Ok(l) => (

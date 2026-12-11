@@ -248,3 +248,4 @@ a.chip { display: inline-flex; align-items: center; }
 .nwp-filters > .field { max-width: 460px; }
 .nwp-filters .chips { flex-wrap: wrap; }
 .nwp-filters .chip .lt-dim { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.tv-region { font-style: normal; font-size: 12px; font-weight: 400; color: var(--muted-2); }

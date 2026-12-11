@@ -32,6 +32,8 @@ export interface Channel {
   network?: ChannelNetwork | null;
   /** What its playlist group says it is ("News", "Kids"). */
   categories?: string[];
+  /** Where this feed is for ("Brazil"), when its playlist says. */
+  region?: string | null;
   now?: Programme | null;
   next?: Programme | null;
 }

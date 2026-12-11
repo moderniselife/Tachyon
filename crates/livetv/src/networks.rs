@@ -482,6 +482,90 @@ pub fn plan_numbers(
     out
 }
 
+/// Countries a feed can be for: code, name, the language it is in (none where that's unclear).
+const REGIONS: &[(&str, &str, Option<&str>)] = &[
+    ("US", "United States", Some("en")),
+    ("GB", "United Kingdom", Some("en")),
+    ("UK", "United Kingdom", Some("en")),
+    ("CA", "Canada", Some("en")),
+    ("AU", "Australia", Some("en")),
+    ("NZ", "New Zealand", Some("en")),
+    ("IE", "Ireland", Some("en")),
+    ("ZA", "South Africa", Some("en")),
+    ("BR", "Brazil", Some("pt")),
+    ("PT", "Portugal", Some("pt")),
+    ("MX", "Mexico", Some("es")),
+    ("ES", "Spain", Some("es")),
+    ("AR", "Argentina", Some("es")),
+    ("CO", "Colombia", Some("es")),
+    ("CL", "Chile", Some("es")),
+    ("PE", "Peru", Some("es")),
+    ("VE", "Venezuela", Some("es")),
+    ("LATAM", "Latin America", Some("es")),
+    ("FR", "France", Some("fr")),
+    ("DE", "Germany", Some("de")),
+    ("AT", "Austria", Some("de")),
+    ("CH", "Switzerland", None),
+    ("IT", "Italy", Some("it")),
+    ("NL", "Netherlands", Some("nl")),
+    ("BE", "Belgium", None),
+    ("SE", "Sweden", Some("sv")),
+    ("NO", "Norway", Some("no")),
+    ("DK", "Denmark", Some("da")),
+    ("FI", "Finland", Some("fi")),
+    ("PL", "Poland", Some("pl")),
+    ("TR", "Turkey", Some("tr")),
+    ("GR", "Greece", Some("el")),
+    ("RU", "Russia", Some("ru")),
+    ("UA", "Ukraine", Some("uk")),
+    ("IL", "Israel", Some("he")),
+    ("JP", "Japan", Some("ja")),
+    ("KR", "South Korea", Some("ko")),
+    ("CN", "China", Some("zh")),
+    ("TW", "Taiwan", Some("zh")),
+    ("HK", "Hong Kong", Some("zh")),
+    ("IN", "India", None),
+    ("SA", "Saudi Arabia", Some("ar")),
+    ("AE", "United Arab Emirates", Some("ar")),
+    ("EG", "Egypt", Some("ar")),
+];
+
+/// Which country a feed is for and the language that suggests, from its playlist id
+/// (`ComedyCentralSouthPark.us@BR`: the Brazil feed of a US channel; `BBCNews.uk`) or a group
+/// named for a country (Pluto TV's "Brazil").
+pub fn region(
+    source_key: Option<&str>,
+    group: Option<&str>,
+) -> Option<(&'static str, Option<&'static str>)> {
+    let by_code = |c: &str| {
+        let c = c.to_ascii_uppercase();
+        REGIONS.iter().find(|r| r.0 == c).map(|r| (r.1, r.2))
+    };
+    if let Some(k) = source_key {
+        let (base, feed) = k.split_once('@').unwrap_or((k, ""));
+        // a feed named for a country (not SD/HD/East)
+        if (feed.len() == 2 && feed.chars().all(|c| c.is_ascii_uppercase()))
+            || feed.eq_ignore_ascii_case("latam")
+        {
+            if let Some(r) = by_code(feed) {
+                return Some(r);
+            }
+        }
+        if let Some((_, cc)) = base.rsplit_once('.') {
+            if cc.len() == 2 && cc.chars().all(|c| c.is_ascii_lowercase()) {
+                if let Some(r) = by_code(cc) {
+                    return Some(r);
+                }
+            }
+        }
+    }
+    let g = group?.trim();
+    REGIONS
+        .iter()
+        .find(|r| r.1.eq_ignore_ascii_case(g))
+        .map(|r| (r.1, r.2))
+}
+
 /// How many channels carry each category, most first (ties by name).
 pub fn category_counts(chans: &[Channel]) -> Vec<CategoryCount> {
     let mut m: HashMap<String, usize> = HashMap::new();
@@ -620,6 +704,10 @@ impl LiveTv {
             if let Some(n) = r.numbers.get(&c.id) {
                 c.number = n.clone();
             }
+            if let Some((name, lang)) = region(c.source_key.as_deref(), c.group_title.as_deref()) {
+                c.region = Some(name.to_string());
+                c.language = lang.map(str::to_string);
+            }
         }
         Ok(())
     }
@@ -728,6 +816,10 @@ impl LiveTv {
             c.categories = categories(c.group_title.as_deref());
             if let Some(n) = r.numbers.get(&c.id) {
                 c.number = n.clone();
+            }
+            if let Some((name, lang)) = region(c.source_key.as_deref(), c.group_title.as_deref()) {
+                c.region = Some(name.to_string());
+                c.language = lang.map(str::to_string);
             }
             groups
                 .entry(key)
@@ -1146,6 +1238,9 @@ mod tests {
                 colour: None,
             }),
             categories: vec![],
+            source_key: None,
+            region: None,
+            language: None,
         };
         let mut v = vec![
             ch(1, "1", "plutotv", "PlutoTV"),
@@ -1244,6 +1339,40 @@ mod tests {
         all.sort();
         all.dedup();
         assert_eq!(all.len(), n, "no number twice");
+    }
+
+    #[test]
+    fn feeds_say_where_they_are_for() {
+        assert_eq!(
+            region(
+                Some("ComedyCentralSouthPark.us@BR"),
+                Some("Animation;Comedy")
+            ),
+            Some(("Brazil", Some("pt")))
+        );
+        assert_eq!(
+            region(Some("ComedyCentralSouthPark.us@LatAm"), None),
+            Some(("Latin America", Some("es")))
+        );
+        assert_eq!(
+            region(Some("SouthPark.us@CA"), None),
+            Some(("Canada", Some("en")))
+        );
+        assert_eq!(
+            region(Some("00sReplay.us@SD"), None),
+            Some(("United States", Some("en"))),
+            "SD is a quality, not Sudan"
+        );
+        assert_eq!(
+            region(Some("BBCNews.uk"), None),
+            Some(("United Kingdom", Some("en")))
+        );
+        assert_eq!(
+            region(Some("60c716084d842c00085f6e64"), Some("Germany")),
+            Some(("Germany", Some("de")))
+        );
+        assert_eq!(region(Some("x"), Some("News")), None);
+        assert_eq!(region(None, None), None);
     }
 
     #[test]

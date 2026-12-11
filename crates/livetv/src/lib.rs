@@ -15,6 +15,7 @@ pub mod discovery;
 pub mod dvr;
 pub mod hdhr;
 pub mod hdhr_out;
+pub mod hlsproxy;
 pub mod ingest;
 pub mod live;
 pub mod m3u;
@@ -855,6 +856,7 @@ impl LiveTv {
                 ch.audio_codec.clone()
             },
             hdhr,
+            audio_langs: self.audio_languages().await,
         };
         let session = live.play(&cref, client).await.map_err(|e| match e {
             LiveError::Busy { .. } | LiveError::TunerBusy(_) => LiveTvError::Busy(e.to_string()),
@@ -889,6 +891,25 @@ impl LiveTv {
         match &self.core.live {
             Some(l) => l.file(session, name).await,
             None => Err(FetchError::NotFound),
+        }
+    }
+
+    /// The server's audio languages (ISO 639-1), from the language settings; English by default.
+    async fn audio_languages(&self) -> Vec<String> {
+        let v: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT value FROM settings WHERE key = 'languages'")
+                .fetch_optional(&self.core.store.pool)
+                .await
+                .ok()
+                .flatten();
+        let langs: Vec<String> = v
+            .and_then(|v| v.get("preferred").cloned())
+            .and_then(|p| serde_json::from_value(p).ok())
+            .unwrap_or_default();
+        if langs.is_empty() {
+            vec!["en".into()]
+        } else {
+            langs
         }
     }
 

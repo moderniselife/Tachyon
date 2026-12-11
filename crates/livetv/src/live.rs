@@ -67,6 +67,9 @@ pub struct ChannelRef {
     pub audio_hint: Option<String>,
     /// A real HDHomeRun-style device: a failed start is diagnosed against its HTTP error headers.
     pub hdhr: bool,
+    /// The server's audio languages (ISO 639-1): a channel with several audio tracks offers
+    /// these first.
+    pub audio_langs: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -128,6 +131,21 @@ struct Run {
     ready: OnceCell<Result<(), StartErr>>,
     decision: OnceLock<LiveDecision>,
     empty_since: Mutex<Option<Instant>>,
+    /// Passed through as the channel sends it (see `hlsproxy`), instead of an ffmpeg run.
+    proxy: OnceLock<Arc<crate::hlsproxy::Proxy>>,
+}
+
+impl Run {
+    fn method(&self) -> &'static str {
+        if self.proxy.get().is_some() {
+            "direct"
+        } else {
+            self.decision
+                .get()
+                .map(|d| d.method())
+                .unwrap_or("starting")
+        }
+    }
 }
 
 /// Why a run did not start.
@@ -254,11 +272,7 @@ impl LiveManager {
                     .values()
                     .filter(|s| Arc::ptr_eq(&s.run, r))
                     .count(),
-                method: r
-                    .decision
-                    .get()
-                    .map(|d| d.method().to_string())
-                    .unwrap_or_else(|| "starting".into()),
+                method: r.method().to_string(),
                 started_secs_ago: r.started.elapsed().as_secs(),
             })
             .collect()
@@ -301,6 +315,7 @@ impl LiveManager {
                         ready: OnceCell::new(),
                         decision: OnceLock::new(),
                         empty_since: Mutex::new(None),
+                        proxy: OnceLock::new(),
                     });
                     st.runs.insert(key.clone(), run.clone());
                     run
@@ -334,7 +349,7 @@ impl LiveManager {
                 Ok(LiveSession {
                     id: sid,
                     channel_id: ch.id,
-                    method: d.method(),
+                    method: run.method(),
                     reasons: d.reasons.clone(),
                 })
             }
@@ -541,6 +556,21 @@ impl LiveManager {
             audio_codec: ch.audio_hint.clone(),
             ..Default::default()
         };
+        // FAST channels with separate audio or ad breaks: the player gets the channel's own HLS
+        if !ch.hdhr && profile.is_none_or(|p| p.hls) {
+            if let Some(proxy) = self.pass_through(ch).await {
+                tracing::info!(channel = ch.id, "live channel passed through as it is sent");
+                let _ = run.proxy.set(Arc::new(proxy));
+                let _ = run.decision.set(LiveDecision {
+                    video: LiveVideo::Copy { hevc: false },
+                    audio: LiveAudio::Copy { codec: "aac".into() },
+                    reasons: vec![
+                        "played as the channel sends it (its adverts and audio tracks play best untouched)".into(),
+                    ],
+                });
+                return Ok(());
+            }
+        }
         let cached = self.cached_probe(ch);
         let mut decision = decide_live(profile, cached.as_ref().unwrap_or(&hinted));
         self.spawn(run, ch, &decision)
@@ -617,6 +647,89 @@ impl LiveManager {
         Ok(())
     }
 
+    /// Fetches `url` with the channel's request headers; the final address (after redirects),
+    /// its content type and its bytes.
+    async fn fetch_upstream(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<(reqwest::Url, Option<String>, Bytes), String> {
+        let mut req = self.http.get(url).timeout(timeout);
+        for (k, v) in headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let r = req.send().await.map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("the channel answered {}", r.status()));
+        }
+        let final_url = r.url().clone();
+        let ct = r
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let b = r.bytes().await.map_err(|e| e.to_string())?;
+        Ok((final_url, ct, b))
+    }
+
+    /// A pass-through for an HLS channel that ffmpeg would repackage badly (see `hlsproxy`).
+    async fn pass_through(&self, ch: &ChannelRef) -> Option<crate::hlsproxy::Proxy> {
+        let (url, headers) = split_stream_url(&ch.url);
+        let path = url.split(['?', '#']).next().unwrap_or("");
+        if !(url.starts_with("http://") || url.starts_with("https://")) || !path.ends_with(".m3u8")
+        {
+            return None;
+        }
+        let (base, _, body) = self
+            .fetch_upstream(&url, &headers, Duration::from_secs(8))
+            .await
+            .ok()?;
+        let master = String::from_utf8_lossy(&body).into_owned();
+        if !master.starts_with("#EXTM3U") {
+            return None;
+        }
+        let media = match crate::hlsproxy::first_variant(&master, &base) {
+            Some(v) => self
+                .fetch_upstream(v.as_str(), &headers, Duration::from_secs(8))
+                .await
+                .ok()
+                .map(|(_, _, b)| String::from_utf8_lossy(&b).into_owned()),
+            // a media playlist itself
+            None => Some(master.clone()),
+        };
+        crate::hlsproxy::wants_pass_through(&master, media.as_deref())
+            .then(|| crate::hlsproxy::Proxy::new(url, headers, ch.audio_langs.clone()))
+    }
+
+    /// A file of a passed-through session: the channel's playlist or anything it names.
+    async fn proxied(
+        &self,
+        proxy: &crate::hlsproxy::Proxy,
+        name: &str,
+    ) -> Result<(Bytes, &'static str), FetchError> {
+        let url = if name == "index.m3u8" {
+            proxy.master.clone()
+        } else {
+            proxy.url_for(name).ok_or(FetchError::NotFound)?
+        };
+        let (base, ct, body) = self
+            .fetch_upstream(&url, &proxy.headers, Duration::from_secs(20))
+            .await
+            .map_err(FetchError::Failed)?;
+        let is_playlist = name.ends_with(".m3u8")
+            || ct.as_deref().is_some_and(|c| c.contains("mpegurl"))
+            || body.starts_with(b"#EXTM3U");
+        if is_playlist {
+            let text = String::from_utf8_lossy(&body);
+            return Ok((
+                Bytes::from(proxy.rewrite(&text, &base)),
+                "application/vnd.apple.mpegurl",
+            ));
+        }
+        Ok((body, crate::hlsproxy::content_type(name, ct.as_deref())))
+    }
+
     async fn remove_run(&self, run: &Arc<Run>) {
         {
             let mut st = self.state.lock().unwrap();
@@ -651,15 +764,21 @@ impl LiveManager {
         session: &str,
         name: &str,
     ) -> Result<(Bytes, &'static str), FetchError> {
-        if !valid_file(name) {
-            return Err(FetchError::NotFound);
-        }
-        let dir = {
+        let (dir, proxy) = {
             let mut st = self.state.lock().unwrap();
             let s = st.sessions.get_mut(session).ok_or(FetchError::NotFound)?;
             s.last_seen = Instant::now();
-            s.run.dir.clone()
+            (s.run.dir.clone(), s.run.proxy.get().cloned())
         };
+        if let Some(p) = proxy {
+            if name != "index.m3u8" && !crate::hlsproxy::is_proxy_name(name) {
+                return Err(FetchError::NotFound);
+            }
+            return self.proxied(&p, name).await;
+        }
+        if !valid_file(name) {
+            return Err(FetchError::NotFound);
+        }
         let bytes = tokio::fs::read(dir.join(name))
             .await
             .map_err(|_| FetchError::NotFound)?;

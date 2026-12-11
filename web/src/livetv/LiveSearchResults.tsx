@@ -28,7 +28,7 @@ export function LiveSearchResults({ q }: { q: string }) {
               <span className="tv-num">{c.number}</span>
               <span className="tv-logo"><ChannelLogo channel={c} fallback={c.name.slice(0, 2)} /></span>
               <span className="tv-text">
-                <span className="tv-name">{c.name}{c.hd && <i className="tv-hd">HD</i>}</span>
+                <span className="tv-name">{c.name}{c.hd && <i className="tv-hd">HD</i>}{c.region && <i className="tv-region">{c.region}</i>}</span>
                 <span className="tv-now">{c.now ? c.now.title : c.network?.name ?? c.tunerName}</span>
                 {c.now && <span className="tv-bar" aria-hidden="true"><i style={{ width: `${progressAt(c.now, now) * 100}%` }} /></span>}
               </span>

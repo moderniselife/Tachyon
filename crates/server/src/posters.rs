@@ -164,7 +164,7 @@ async fn make_one(
     let (id, name, year, kind, source, path, duration_ms, overview, tagline) = c;
     // Tried, whatever happens, so a file that can't be read isn't picked again straight away.
     sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('posterTriedAt', now()) WHERE id = $1").bind(id).execute(catalog.pool()).await?;
-    let url = backend.loopback_url(&source, &path);
+    let url = crate::playback::background_url(backend.loopback_url(&source, &path));
     let frames = grab_frames(ffmpeg, &url, duration_ms as u64).await;
     if frames.len() < 3 {
         anyhow::bail!("only {} frames could be read", frames.len());

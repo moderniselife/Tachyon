@@ -117,6 +117,18 @@ pub struct Channel {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+    /// The playlist's own id for it (`tvg-id`: `ComedyCentralSouthPark.us@BR`).
+    #[sqlx(default)]
+    #[serde(skip)]
+    pub source_key: Option<String>,
+    /// Where this feed is for ("Brazil"), when its playlist says; filled in with the network.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// The language that region speaks (ISO 639-1), a guess from the region.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]

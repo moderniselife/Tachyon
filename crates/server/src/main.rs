@@ -1232,11 +1232,35 @@ async fn read_chunk(file: &Arc<OpenFile>, pos: u64, end: u64) -> Result<Bytes, S
     }
 }
 
+#[derive(Deserialize, Default)]
+struct StreamQuery {
+    /// `1`: Tachyon's own background work (trickplay, loudness, intro detection) reading over the
+    /// loopback. Its reads come out of the source's background share, so a viewer pressing Play
+    /// on a rate-limited source isn't left waiting behind them.
+    bg: Option<String>,
+}
+
 async fn stream(
     State(app): State<Arc<App>>,
     method: Method,
     Path((source, path)): Path<(String, String)>,
+    Query(q): Query<StreamQuery>,
     headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if q.bg.as_deref() == Some("1") {
+        return tachyon_source::background(stream_inner(app, method, source, path, headers, true))
+            .await;
+    }
+    stream_inner(app, method, source, path, headers, false).await
+}
+
+async fn stream_inner(
+    app: Arc<App>,
+    method: Method,
+    source: String,
+    path: String,
+    headers: HeaderMap,
+    bg: bool,
 ) -> Result<Response, AppError> {
     let t0 = Instant::now();
     let mut tried = vec![(source.clone(), path.trim_start_matches('/').to_string())];
@@ -1323,6 +1347,8 @@ async fn stream(
         while pos <= end {
             let chunk = match next.take() {
                 Some(b) => Ok(b),
+                // the body is read after the handler returns, outside its task's scope
+                None if bg => tachyon_source::background(read_chunk(&file, pos, end)).await,
                 None => read_chunk(&file, pos, end).await,
             };
             match chunk {

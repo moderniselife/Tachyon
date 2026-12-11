@@ -16,7 +16,7 @@ pub struct Store {
 const PROG_COLS: &str = "p.id, p.channel_id, p.start_at, p.stop_at, p.title, p.subtitle, p.description, p.episode_num, p.categories, p.icon, \
     p.is_new, p.is_premiere, r.id AS recording_id, r.state AS recording_state";
 const PROG_FROM: &str = "tv_programmes p LEFT JOIN tv_recordings r ON r.channel_id = p.channel_id AND r.start_at = p.start_at AND r.state <> 'cancelled'";
-const CHANNEL_SQL: &str = "SELECT c.id, c.tuner_id, t.name AS tuner_name, c.number, c.name, c.logo, c.hd, c.group_title, c.enabled, c.stream_url, c.drm, c.video_codec, c.audio_codec, \
+const CHANNEL_SQL: &str = "SELECT c.id, c.tuner_id, t.name AS tuner_name, c.number, c.name, c.logo, c.hd, c.group_title, c.enabled, c.stream_url, c.drm, c.video_codec, c.audio_codec, c.source_key, \
     (f.channel_id IS NOT NULL) AS favourite FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id \
     LEFT JOIN tv_favorites f ON f.channel_id = c.id AND f.profile_id = $1";
 const TUNER_SQL: &str = "SELECT t.id, t.name, t.kind, t.url, t.xmltv_url, t.tuner_count, t.device_transcode, t.source_dir, t.enabled, t.origin, t.last_refresh_at, t.last_error, \

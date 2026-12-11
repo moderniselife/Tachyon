@@ -335,6 +335,7 @@ struct ChannelRow: View {
                     Text(channel.number).foregroundStyle(Palette.muted)
                     Text(channel.name).foregroundStyle(Palette.text).lineLimit(1)
                     if channel.hd { Text("HD").foregroundStyle(Palette.muted).bodyText(Metrics.pick(10, tv: 16), weight: 700, style: .caption2) }
+                    if let r = channel.region { Text(r).foregroundStyle(Palette.muted).bodyText(Metrics.pick(11, tv: 17), style: .caption2).lineLimit(1) }
                 }
                 .bodyText(Metrics.pick(15, tv: 24), weight: 600, style: .headline)
                 if let now = channel.now {
@@ -357,7 +358,7 @@ struct ChannelRow: View {
         .padding(Metrics.pick(8, tv: 14))
         .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.now.map { ", now \($0.title)" } ?? "")")
+        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.region.map { ", \($0)" } ?? "")\(channel.now.map { ", now \($0.title)" } ?? "")")
         .accessibilityHint("Watches live")
     }
 }

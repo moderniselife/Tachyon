@@ -178,6 +178,9 @@ mod tests {
             audio_codec: None,
             network: None,
             categories: vec![],
+            source_key: None,
+            region: None,
+            language: None,
         }
     }
 

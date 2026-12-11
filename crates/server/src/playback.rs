@@ -206,6 +206,12 @@ pub fn worker_settings(s: &PlaybackSettings) -> Option<WorkerSettings> {
     Some(w)
 }
 
+/// A loopback URL read as background work (`?bg=1`): trickplay, loudness, intro detection and
+/// posters read whole files, and on a rate-limited source they must not take a viewer's share.
+pub fn background_url(url: String) -> String {
+    format!("{url}?bg=1")
+}
+
 #[async_trait]
 impl Backend for LoopbackBackend {
     fn loopback_url(&self, source: &str, path: &str) -> String {

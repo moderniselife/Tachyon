@@ -96,9 +96,11 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
     public let favourite: Bool
     public let now: Programme?
     public let next: Programme?
+    /// Where this feed is for ("Brazil"), when its playlist says.
+    public let region: String?
 
     private enum Keys: String, CodingKey {
-        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next
+        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next, region
     }
 
     public init(from decoder: Decoder) throws {
@@ -115,6 +117,7 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
         favourite = try c.decodeIfPresent(Bool.self, forKey: .favourite) ?? false
         now = try c.decodeIfPresent(Programme.self, forKey: .now)
         next = try c.decodeIfPresent(Programme.self, forKey: .next)
+        region = try c.decodeIfPresent(String.self, forKey: .region)
     }
 }
 

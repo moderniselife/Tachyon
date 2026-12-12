@@ -46,7 +46,47 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             onWrongLanguage = actions::markWrongLanguage,
             problems = actions.problems, onLoadProblems = actions::loadProblems, onReport = actions::report,
             episodeMarks = EpisodeMarks(vm.loved, vm.ratings, vm::toggleLove, vm::rate),
+            notInLibrary = { NotInLibrary(d, vm) },
         )
+    }
+}
+
+/** Seasons the library doesn't have: whole aired ones, and ones not out yet (the next one of a
+ *  show still running, too), each with a Request button. */
+@Composable
+private fun NotInLibrary(d: TitleDetail, vm: TitleVm) {
+    val m = vm.missing ?: return
+    val have = d.seasons.mapNotNull { it.number }.toSet()
+    val absent = m.seasons.filter { it.wholeSeasonMissing && it.number !in have }
+    val coming = m.upcomingSeasons.filter { it.number !in have }
+    if (absent.isEmpty() && coming.isEmpty()) return
+    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Not in your library", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        absent.forEach { s ->
+            SeasonRequestRow(s.name ?: "Season ${s.number}", "${s.episodeCount} episode${if (s.episodeCount == 1) "" else "s"} out",
+                m.isRequested(s.number) || s.number in vm.requested, vm.requesting == s.number) { vm.requestSeason(s.number) }
+        }
+        coming.forEach { s ->
+            val detail = when {
+                !s.airDate.isNullOrEmpty() -> "Starts ${s.airDate}. Request it and it's fetched when it airs."
+                s.announced -> "No date yet. Request it and it's fetched when it airs."
+                else -> "Not announced yet. Request it and it's fetched when it airs."
+            }
+            SeasonRequestRow(s.name ?: "Season ${s.number}", detail, m.isRequested(s.number) || s.number in vm.requested, vm.requesting == s.number) { vm.requestSeason(s.number) }
+        }
+        vm.requestError?.let { Text(it, color = TColors.Ink2, fontSize = 13.sp) }
+    }
+}
+
+@Composable
+private fun SeasonRequestRow(title: String, detail: String, requested: Boolean, busy: Boolean, onRequest: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(detail, color = TColors.Ink2, fontSize = 13.sp)
+        }
+        if (requested) Text("Requested", color = TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        else TButton(if (busy) "Requesting…" else "Request", onRequest)
     }
 }
 
@@ -82,6 +122,7 @@ internal fun TitleBody(
     onLoadProblems: () -> Unit = {},
     onReport: (targetId: String, problem: dev.tachyon.android.data.IssueProblem, note: String?) -> Unit = { _, _, _ -> },
     episodeMarks: EpisodeMarks = EpisodeMarks(),
+    notInLibrary: (@Composable () -> Unit)? = null,
 ) {
     var picker by remember { mutableStateOf(false) }
     var rating by remember { mutableStateOf<TitleCard?>(null) }
@@ -242,6 +283,7 @@ internal fun TitleBody(
                             }
                         }
                     }
+                    notInLibrary?.invoke()
                 }
                 if (d.art.poster != null) {
                     ArtBox(d.art, d.title, ArtKind.Poster, Modifier.padding(start = pad).offset(y = (-56).dp).width(if (tv) 120.dp else 104.dp).aspectRatio(2f / 3f), corner = 14.dp, showTitleWhenEmpty = false)

@@ -16,7 +16,7 @@ import { MoreActions } from '../components/MoreActions';
 import { WrongLanguage, type WrongLanguageTarget } from '../components/WrongLanguage';
 import { ReportIssue } from '../components/ReportIssue';
 import { LibraryRequestStrip } from '../components/RequestStrip';
-import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary } from '../components/Missing';
+import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary, UpcomingSeasonPanel } from '../components/Missing';
 import { PlayLink } from '../components/PlayLink';
 import { RecapCard } from '../components/Recap';
 import { CastRow, CrewLine, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
@@ -288,6 +288,9 @@ export default function Title() {
   const haveNumbers = new Set(seasons.map((s, i) => seasonNumberOf(s, i)));
   const absentSeasons = (t.kind === 'show' && missing ? missing.seasons.filter((s) => s.wholeSeasonMissing && !haveNumbers.has(s.number)) : []);
   const shownMissing = absentSeasons.find((s) => s.number === missingSeason);
+  // Seasons not out yet (or not even announced, for a show still running): requestable ahead.
+  const comingSeasons = t.kind === 'show' && missing ? (missing.upcomingSeasons ?? []).filter((s) => !haveNumbers.has(s.number)) : [];
+  const shownComing = comingSeasons.find((s) => s.number === missingSeason);
   // The chosen season's missing aired episodes, slotted in order among the listed ones.
   const activeIdx = seasons.findIndex((s) => s.id === activeSeason);
   const activeNumber = t.kind === 'show' && activeIdx >= 0 ? seasonNumberOf(seasons[activeIdx], activeIdx) : null;
@@ -401,7 +404,7 @@ export default function Title() {
 
         {(t.kind === 'episode' || (t.kind === 'show' && next)) && <RecapCard episodeId={t.kind === 'episode' ? t.id : next?.id} code={t.kind === 'episode' ? undefined : next?.code} />}
 
-        {(seasons.length > 0 || absentSeasons.length > 0) && (
+        {(seasons.length > 0 || absentSeasons.length > 0 || comingSeasons.length > 0) && (
           <div className="seasons" role="group" aria-label="Season">
             <span className="seasons-label" aria-hidden="true">Season</span>
             <div className="season-pills">
@@ -415,13 +418,19 @@ export default function Title() {
                   {s.number}
                 </button>
               ))}
+              {comingSeasons.map((s) => (
+                <button key={`coming-${s.number}`} type="button" className={`pill is-missing is-coming focusable ${missingSeason === s.number ? 'is-on' : ''}`} aria-pressed={missingSeason === s.number} aria-label={`Season ${s.number}, not out yet`} onClick={() => setMissingSeason(s.number)}>
+                  {s.number}
+                </button>
+              ))}
             </div>
           </div>
         )}
 
         {shownMissing && missing && <MissingSeasonPanel report={missing} season={shownMissing} />}
+        {shownComing && missing && <UpcomingSeasonPanel report={missing} season={shownComing} />}
 
-        {!isMovie && !shownMissing && (
+        {!isMovie && !shownMissing && !shownComing && (
           <div id="episodes" className="episodes">
             {eps.isLoading || (!eps.data && !eps.isError) ? (
               <EpisodeSkeletons />

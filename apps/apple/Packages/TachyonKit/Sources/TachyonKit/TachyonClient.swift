@@ -257,11 +257,13 @@ public final class TachyonClient: @unchecked Sendable {
     private struct CreateRequestBody: Encodable {
         let mediaType: String
         let tmdbId: Int
+        /// Whole seasons (shows); nil asks for the whole show.
+        let seasons: [Int]?
     }
 
     @discardableResult
-    public func createRequest(mediaType: String, tmdbId: Int) async throws -> CreatedRequest {
-        try await post("/requests", body: CreateRequestBody(mediaType: mediaType, tmdbId: tmdbId))
+    public func createRequest(mediaType: String, tmdbId: Int, seasons: [Int]? = nil) async throws -> CreatedRequest {
+        try await post("/requests", body: CreateRequestBody(mediaType: mediaType, tmdbId: tmdbId, seasons: seasons))
     }
 
     public func myRequests() async throws -> [MediaRequest] {

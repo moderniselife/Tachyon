@@ -47,11 +47,21 @@ export interface MissingSeason {
   reason?: string;
 }
 
+export interface UpcomingSeason {
+  number: number;
+  name: string | null;
+  airDate: string | null;
+  /** False: TMDB doesn't list it yet; the show is still running, so it's expected. */
+  announced: boolean;
+}
+
 /** `GET /titles/{id}/missing`: what TMDB says has aired against what the library has. */
 export interface MissingReport {
   tmdbId: number;
   seasons: MissingSeason[];
   upcoming: { season: number; episode: number; name: string | null; airDate: string } | null;
+  /** Seasons with nothing out yet (announced by TMDB, or the next one of a show still running). */
+  upcomingSeasons?: UpcomingSeason[];
   /** Open requests for the show: `all` means the whole show. */
   requested: { all: boolean; seasons: number[]; episodes: EpisodeRef[] };
 }

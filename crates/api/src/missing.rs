@@ -269,6 +269,8 @@ pub(crate) fn report(
 ) -> Value {
     let mut upcoming: Option<(String, i32, i32, Option<String>)> = None;
     let mut seasons = Vec::new();
+    // Seasons TMDB knows of that have nothing out yet: they can be requested ahead.
+    let mut coming = Vec::new();
     for s in &show.seasons {
         let mut have = 0;
         let mut total = 0;
@@ -297,6 +299,9 @@ pub(crate) fn report(
             }
         }
         if total == 0 {
+            if s.number > 0 {
+                coming.push(json!({ "number": s.number, "name": s.name, "airDate": s.air_date, "announced": true }));
+            }
             continue;
         }
         // Every missing episode is one the library has in a language nobody here wants.
@@ -324,7 +329,25 @@ pub(crate) fn report(
     }
     let upcoming =
         upcoming.map(|(d, s, e, n)| json!({ "season": s, "episode": e, "name": n, "airDate": d }));
-    json!({ "seasons": seasons, "upcoming": upcoming })
+    json!({ "seasons": seasons, "upcoming": upcoming, "upcomingSeasons": coming })
+}
+
+/// A show that is still being made with no next season listed yet: the next season, unannounced,
+/// so it can be requested now and fetched when it airs.
+pub(crate) fn add_next_season(report: &mut Value, show: &ShowData, status: Option<&str>) {
+    let returning = matches!(
+        status,
+        Some("Returning Series" | "In Production" | "Planned")
+    );
+    let coming = report["upcomingSeasons"]
+        .as_array()
+        .is_some_and(|c| !c.is_empty());
+    if !returning || coming {
+        return;
+    }
+    let next = show.seasons.iter().map(|s| s.number).max().unwrap_or(0) + 1;
+    report["upcomingSeasons"] =
+        json!([{ "number": next, "name": null, "airDate": null, "announced": false }]);
 }
 
 /// Open requests for a show, folded together: `all` (the whole show), seasons and episodes.
@@ -387,6 +410,14 @@ pub(crate) async fn report_by_tmdb(state: &ApiState, tmdb_id: i64) -> Result<Val
     let today = chrono::Utc::now().date_naive().to_string();
     let hidden = hidden_episodes(pool, tmdb_id).await?;
     let mut out = report(&show, &present, &hidden, &today);
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'status' FROM titles WHERE tmdb_id = $1 AND kind = 'show' AND metadata ? 'status' LIMIT 1",
+    )
+    .bind(tmdb_id)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    add_next_season(&mut out, &show, status.as_deref());
     out["requested"] = requested(pool, tmdb_id).await?;
     out["tmdbId"] = json!(tmdb_id);
     Ok(out)
@@ -433,6 +464,33 @@ mod tests {
             "unaired episodes don't count"
         );
         assert_eq!(r["upcoming"]["episode"], 2);
+    }
+
+    #[test]
+    fn unaired_and_unannounced_seasons_can_be_requested() {
+        let present: HashSet<(i32, i32)> = [(1, 1), (1, 2)].into();
+        // season 2 listed with nothing out yet
+        let mut s = show();
+        s.seasons[1].episodes.retain(|e| e.episode == 2);
+        let mut r = report(&s, &present, &HashMap::new(), "2026-01-01");
+        assert_eq!(r["upcomingSeasons"][0]["number"], 2);
+        assert_eq!(r["upcomingSeasons"][0]["announced"], true);
+        add_next_season(&mut r, &s, Some("Returning Series"));
+        assert_eq!(
+            r["upcomingSeasons"].as_array().unwrap().len(),
+            1,
+            "a listed one is enough"
+        );
+        // only season 1 known, still running: season 2 offered, not announced
+        s.seasons.truncate(1);
+        let mut r = report(&s, &present, &HashMap::new(), "2026-01-01");
+        add_next_season(&mut r, &s, Some("Returning Series"));
+        assert_eq!(r["upcomingSeasons"][0]["number"], 2);
+        assert_eq!(r["upcomingSeasons"][0]["announced"], false);
+        // ended: nothing to wait for
+        let mut r = report(&s, &present, &HashMap::new(), "2026-01-01");
+        add_next_season(&mut r, &s, Some("Ended"));
+        assert_eq!(r["upcomingSeasons"].as_array().unwrap().len(), 0);
     }
 
     #[test]

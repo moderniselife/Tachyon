@@ -167,6 +167,30 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
     /** This profile's hearts and 1-10 ratings, for the episode rows. */
     val loved = mutableStateListOf<String>()
     val ratings = mutableStateMapOf<String, Int>()
+    /** Seasons the library doesn't have (aired, or not out yet), requestable from the page. */
+    var missing by mutableStateOf<dev.tachyon.android.data.MissingReport?>(null)
+    var requesting by mutableStateOf<Int?>(null)
+    val requested = mutableStateListOf<Int>()
+    var requestError by mutableStateOf<String?>(null)
+
+    private fun loadMissing() {
+        viewModelScope.launch {
+            val status = runCatching { app.api.requestsStatus() }.getOrNull()
+            if (status?.enabled == true && status.canRequest) missing = runCatching { app.api.missing(id) }.getOrNull()
+        }
+    }
+
+    fun requestSeason(n: Int) {
+        val tmdb = missing?.tmdbId ?: return
+        requesting = n
+        requestError = null
+        viewModelScope.launch {
+            runCatching { app.api.createRequest("tv", tmdb, listOf(n)) }
+                .onSuccess { requested.add(n) }
+                .onFailure { requestError = it.message }
+            requesting = null
+        }
+    }
 
     private fun loadMarks() {
         viewModelScope.launch {
@@ -207,6 +231,7 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
                 val t = d.value
                 when {
                     t.kind == "show" || t.seasons.isNotEmpty() -> {
+                        if (t.kind == "show") loadMissing()
                         val seasons = t.seasons
                         val pick = selectedSeason?.let { s -> seasons.firstOrNull { it.id == s.id } }
                             ?: seasons.firstOrNull { it.id == t.next?.let { n -> seasonOf(n, seasons) } }

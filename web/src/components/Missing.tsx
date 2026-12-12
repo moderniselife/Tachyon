@@ -1,7 +1,7 @@
 import '../styles/missing.css';
 import { useState } from 'react';
 import { ApiError } from '../api/client';
-import { foreignMissingNote, isRequested, missingParts, useCreateRequest, type MissingEpisode, type MissingReport, type MissingSeason } from '../api/requests';
+import { foreignMissingNote, isRequested, missingParts, useCreateRequest, type MissingEpisode, type MissingReport, type MissingSeason, type UpcomingSeason } from '../api/requests';
 import { plural } from '../lib/format';
 
 const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
@@ -61,6 +61,34 @@ export function MissingSeasonPanel({ report, season }: { report: MissingReport; 
       <ul className="eps">
         {season.missing.map((m) => <MissingEpisodeRow key={m.episode} report={report} season={season.number} ep={m} />)}
       </ul>
+    </div>
+  );
+}
+
+/** A season that isn't out yet: request it now, and it is fetched when it airs. */
+export function UpcomingSeasonPanel({ report, season }: { report: MissingReport; season: UpcomingSeason }) {
+  const create = useCreateRequest();
+  const requested = create.isSuccess || isRequested(report.requested, season.number);
+  const when = season.airDate
+    ? `It starts ${new Date(season.airDate).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.`
+    : season.announced
+      ? 'It has no date yet.'
+      : 'The show is still running, but this season hasn’t been announced yet.';
+  return (
+    <div className="missing-season">
+      <div className="missing-season-head">
+        <p>
+          <strong>{season.name ?? `Season ${season.number}`}</strong> isn’t out yet. {when} {requested ? 'Tachyon fetches it as soon as it airs.' : 'Request it now and Tachyon fetches it as soon as it airs.'}
+        </p>
+        {requested ? (
+          <span className="chip is-static missing-chip">Requested</span>
+        ) : (
+          <button type="button" className="btn btn-primary focusable" disabled={create.isPending} onClick={() => create.mutate({ mediaType: 'tv', tmdbId: report.tmdbId, seasons: [season.number] })}>
+            {create.isPending ? 'Requesting…' : `Request season ${season.number}`}
+          </button>
+        )}
+      </div>
+      {create.isError && <p className="req-error" role="alert">{errorText(create.error)}</p>}
     </div>
   );
 }

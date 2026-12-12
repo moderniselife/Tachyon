@@ -1685,7 +1685,7 @@ pub async fn tick(
     };
     let jobs: Vec<Job> = sqlx::query_as(
         "SELECT id, media_type, tmdb_id, seasons, episodes, fulfilled, status, attempts, tried, detail, want_audio FROM media_requests
-         WHERE backend = 'native' AND (status IN ('approved', 'searching') OR (status IN ('failed', 'sent') AND next_try_at <= now()))
+         WHERE backend = 'native' AND ((status IN ('approved', 'searching') AND (next_try_at IS NULL OR next_try_at <= now())) OR (status IN ('failed', 'sent') AND next_try_at <= now()))
          ORDER BY updated_at LIMIT 3",
     )
     .fetch_all(pool)
@@ -1743,6 +1743,14 @@ pub async fn tick(
                     .execute(pool)
                     .await?;
             }
+            // Asked for a season that isn't out yet: wait for it (looked at twice a day), not a failure.
+            Err(e) if e == NOT_AIRED => {
+                sqlx::query("UPDATE media_requests SET status = 'approved', detail = $2, next_try_at = now() + interval '12 hours', updated_at = now() WHERE id = $1")
+                    .bind(job.id)
+                    .bind("Waiting for it to air")
+                    .execute(pool)
+                    .await?;
+            }
             other => {
                 let why = match other {
                     Ok(_) => "nothing to send".to_string(),
@@ -1778,6 +1786,9 @@ pub async fn tick(
     }
     Ok(())
 }
+
+/// `fulfil_one`'s answer when what was asked for hasn't aired yet.
+const NOT_AIRED: &str = "no aired seasons to look for yet";
 
 /// Searches and sends for one request; returns the release names sent.
 async fn fulfil_one(
@@ -1857,7 +1868,7 @@ async fn fulfil_one(
         })
         .collect();
     if seasons.is_empty() && lone.is_empty() {
-        return Err("no aired seasons to look for yet".into());
+        return Err(NOT_AIRED.into());
     }
     let mut misses = Vec::new();
     let mut searches = 0;

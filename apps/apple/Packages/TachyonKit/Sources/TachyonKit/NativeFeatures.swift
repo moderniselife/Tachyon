@@ -345,3 +345,59 @@ public enum RequestLogic {
     /// The Requests section exists only when the server says it is on.
     public static func visible(_ s: RequestsStatus?) -> Bool { s?.enabled == true }
 }
+
+// MARK: - Missing and upcoming seasons (`GET /titles/{id}/missing`)
+
+public struct MissingReport: Decodable, Sendable {
+    public struct Season: Decodable, Sendable, Identifiable {
+        public let number: Int
+        public let name: String?
+        /// Aired episodes.
+        public let episodeCount: Int
+        public let haveCount: Int
+        public let wholeSeasonMissing: Bool
+        public var id: Int { number }
+    }
+
+    /// A season with nothing out yet: listed by TMDB (`announced`), or the next one of a show still running.
+    public struct Upcoming: Decodable, Sendable, Identifiable {
+        public let number: Int
+        public let name: String?
+        public let airDate: String?
+        public let announced: Bool
+        public var id: Int { number }
+    }
+
+    public struct Requested: Decodable, Sendable {
+        public let all: Bool
+        public let seasons: [Int]
+
+        public init(all: Bool, seasons: [Int]) {
+            self.all = all
+            self.seasons = seasons
+        }
+    }
+
+    public let tmdbId: Int
+    public let seasons: [Season]
+    public let upcomingSeasons: [Upcoming]
+    public let requested: Requested
+
+    private enum Keys: String, CodingKey { case tmdbId, seasons, upcomingSeasons, requested }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        tmdbId = try c.decode(Int.self, forKey: .tmdbId)
+        seasons = try c.decodeIfPresent([Season].self, forKey: .seasons) ?? []
+        upcomingSeasons = try c.decodeIfPresent([Upcoming].self, forKey: .upcomingSeasons) ?? []
+        requested = try c.decodeIfPresent(Requested.self, forKey: .requested) ?? Requested(all: false, seasons: [])
+    }
+
+    public func isRequested(_ season: Int) -> Bool { requested.all || requested.seasons.contains(season) }
+}
+
+public extension TachyonClient {
+    func missing(titleId: String) async throws -> MissingReport {
+        try await get("/titles/\(Self.segment(titleId))/missing")
+    }
+}

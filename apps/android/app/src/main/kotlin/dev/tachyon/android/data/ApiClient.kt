@@ -163,8 +163,9 @@ class ApiClient(
         post("/titles/$titleId/subtitles/download", SubtitleDownload.serializer(), json.encodeToString(SubtitleDownloadBody.serializer(), SubtitleDownloadBody(osFileId, language, fileId)))
     suspend fun requestsStatus() = get("/requests/status", RequestsStatus.serializer())
     suspend fun requestSearch(q: String) = get("/requests/search", RequestHits.serializer(), mapOf("q" to q)).items
-    suspend fun createRequest(mediaType: String, tmdbId: Long) =
-        post("/requests", CreatedRequest.serializer(), json.encodeToString(CreateRequestBody.serializer(), CreateRequestBody(mediaType, tmdbId)))
+    suspend fun createRequest(mediaType: String, tmdbId: Long, seasons: List<Int>? = null) =
+        post("/requests", CreatedRequest.serializer(), json.encodeToString(CreateRequestBody.serializer(), CreateRequestBody(mediaType, tmdbId, seasons)))
+    suspend fun missing(titleId: String) = get("/titles/$titleId/missing", MissingReport.serializer())
     suspend fun myRequests() = get("/requests", MediaRequests.serializer()).items
     suspend fun cancelRequest(id: String) = call("DELETE", "/requests/$id") { }
 

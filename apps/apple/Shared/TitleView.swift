@@ -17,6 +17,10 @@ final class TitleModel {
     var notice: String?
     /// The version picked on the title page; nil plays the server's default.
     var pickedFile: String?
+    /// Seasons the library doesn't have (aired, or not out yet): requestable from the page.
+    var missing: MissingReport?
+    var requesting: Int?
+    var justRequested: Set<Int> = []
     /// This profile's hearts and 1-10 ratings, for the episode rows.
     var loved: Set<String> = []
     var ratings: [String: Int] = [:]
@@ -37,6 +41,9 @@ final class TitleModel {
                     seasonId = defaultSeason(d)
                 }
                 await loadEpisodes(showId: id, app: app)
+            }
+            if d.kind == .show, app.requestsStatus?.enabled == true, app.requestsStatus?.canRequest == true {
+                missing = try? await client.missing(titleId: id)
             }
         } catch {
             if Task.isCancelled { return }
@@ -65,6 +72,19 @@ final class TitleModel {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
             app.handle(error)
+        }
+    }
+
+    func requestSeason(_ number: Int, app: AppModel) async {
+        guard let client = app.client, let tmdb = missing?.tmdbId else { return }
+        requesting = number
+        defer { requesting = nil }
+        do {
+            try await client.createRequest(mediaType: "tv", tmdbId: tmdb, seasons: [number])
+            justRequested.insert(number)
+        } catch {
+            app.handle(error)
+            notice = error.localizedDescription
         }
     }
 
@@ -506,6 +526,63 @@ struct TitleView: View {
         }
     }
 
+    /// Seasons the library doesn't have: whole aired seasons that are missing, and seasons not out
+    /// yet (the next one of a show still running, too), each with a Request button.
+    @ViewBuilder
+    private func notInLibrary(_ d: TitleDetail) -> some View {
+        if d.kind == .show, let m = model.missing {
+            let have = Set(d.seasons.compactMap(\.number))
+            let absent = m.seasons.filter { $0.wholeSeasonMissing && !have.contains($0.number) }
+            let coming = m.upcomingSeasons.filter { !have.contains($0.number) }
+            if !absent.isEmpty || !coming.isEmpty {
+                VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
+                    Text("Not in your library")
+                        .display(Metrics.pick(18, tv: 28))
+                        .padding(.top, Metrics.pick(12, tv: 24))
+                    ForEach(absent) { s in
+                        seasonRequestRow(number: s.number, title: s.name ?? "Season \(s.number)",
+                                         detail: "\(s.episodeCount) episode\(s.episodeCount == 1 ? "" : "s") out", requested: m.isRequested(s.number))
+                    }
+                    ForEach(coming) { s in
+                        seasonRequestRow(number: s.number, title: s.name ?? "Season \(s.number)",
+                                         detail: upcomingDetail(s), requested: m.isRequested(s.number))
+                    }
+                }
+            }
+        }
+    }
+
+    private func upcomingDetail(_ s: MissingReport.Upcoming) -> String {
+        if let d = s.airDate, !d.isEmpty { return "Starts \(d). Request it and it's fetched when it airs." }
+        return s.announced ? "No date yet. Request it and it's fetched when it airs."
+            : "Not announced yet. Request it and it's fetched when it airs."
+    }
+
+    private func seasonRequestRow(number: Int, title: String, detail: String, requested: Bool) -> some View {
+        let done = requested || model.justRequested.contains(number)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).bodyText(Metrics.pick(15, tv: 22), weight: 600, style: .headline)
+                Text(detail).bodyText(Metrics.pick(13, tv: 18), style: .footnote).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 8)
+            if done {
+                Text("Requested").bodyText(Metrics.pick(13, tv: 18), weight: 600, style: .footnote).foregroundStyle(Palette.soft)
+            } else {
+                Button {
+                    Task { await model.requestSeason(number, app: app) }
+                } label: {
+                    Text(model.requesting == number ? "Requesting…" : "Request")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(model.requesting != nil)
+                .accessibilityLabel("Request \(title)")
+            }
+        }
+        .padding(Metrics.pick(14, tv: 22))
+        .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(16, tv: 22)), weight: .thin)
+    }
+
     @ViewBuilder
     private func episodeList(_ d: TitleDetail) -> some View {
         if d.kind != .movie {
@@ -558,6 +635,7 @@ struct TitleView: View {
                     buttons(d).padding(.vertical, 6)
                     seasonPicker(d)
                     episodeList(d)
+                    notInLibrary(d)
                 }
                 .padding(.trailing, Metrics.gutter)
                 .padding(.vertical, 20)
@@ -627,6 +705,7 @@ struct TitleView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     seasonPicker(d)
                     episodeList(d)
+                    notInLibrary(d)
                 }
                 .padding(.horizontal, Metrics.gutter)
                 .padding(.top, 12)
@@ -681,6 +760,7 @@ struct TitleView: View {
                         }
                         seasonPicker(d)
                         episodeList(d)
+                        notInLibrary(d)
                     }
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.top, 20)

@@ -144,14 +144,14 @@ struct SectionContent: View {
         case .search: SearchView()
         case .requests: RequestsView()
         case .downloads:
-            #if os(iOS)
+            #if !os(tvOS)
             DownloadsView()
             #else
             EmptyView()
             #endif
         case .settings: SettingsView()
         case .more:
-            #if os(iOS)
+            #if !os(tvOS)
             MoreView()
             #else
             EmptyView()

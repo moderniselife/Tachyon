@@ -589,7 +589,7 @@ struct TitleView: View {
         #endif
     }
 
-    #if os(iOS)
+    #if !os(tvOS)
     /// Regular width (iPad, a foldable's inner display): artwork and details on one side, the episodes
     /// beside them. On the iOS 27.1 SDK the two panes sit around the fold.
     private func splitContent(_ d: TitleDetail) -> some View {

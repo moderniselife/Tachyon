@@ -456,7 +456,7 @@ struct NowPlayingView: View {
     private func progress(_ music: MusicController) -> some View {
         let duration = max(music.durationSeconds, 1)
         VStack(spacing: 4) {
-            #if os(iOS)
+            #if !os(tvOS)
             Slider(
                 value: Binding(get: { scrubbing ? scrubValue : min(music.currentSeconds, duration) }, set: { scrubValue = $0 }),
                 in: 0...duration,

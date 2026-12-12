@@ -1,5 +1,8 @@
 import SwiftUI
 import TachyonKit
+#if os(macOS)
+import AppKit
+#endif
 #if os(iOS)
 import SafariServices
 #endif
@@ -261,6 +264,14 @@ struct BookView: View {
                 Label("Read", systemImage: d.card.kind == .comic ? "book.pages" : "book")
             }
             .buttonStyle(PrimaryButtonStyle())
+            #elseif os(macOS)
+            // The web reader, in the Mac's browser.
+            Button {
+                if let url = app.client?.readerSessionURL(bookId: d.id) { NSWorkspace.shared.open(url) }
+            } label: {
+                Label("Read", systemImage: d.card.kind == .comic ? "book.pages" : "book")
+            }
+            .buttonStyle(PrimaryButtonStyle())
             #else
             Text("Ebooks and comics open in the web reader. Open this book on your iPhone, iPad or computer.")
                 .bodyText(24).foregroundStyle(Palette.muted)
@@ -347,7 +358,7 @@ struct AudiobookPlayerView: View {
     private func progress(_ ab: AudiobookController) -> some View {
         let total = max(ab.totalMs, 1)
         VStack(spacing: 4) {
-            #if os(iOS)
+            #if !os(tvOS)
             Slider(
                 value: Binding(get: { scrubbing ? scrubValue : Double(min(ab.globalMs, total)) }, set: { scrubValue = $0 }),
                 in: 0...Double(total),

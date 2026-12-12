@@ -106,8 +106,11 @@ jobs:
             # The Apple Watch app inside is signed first (the export re-signs it properly), then the
             # app with its CarPlay entitlement.
             for w in "$app"/Watch/*.app; do if [ -d "$w" ]; then codesign --force --sign - "$w"; fi; done
+            # Signed with CarPlay video: the car lists present films and channels as video.
+            /usr/libexec/PlistBuddy -c "Add :TachyonCarPlayVideo bool true" "$app/Info.plist"
             sign "$app" Signing/Tachyon-iOS.entitlements com.mojolayers.tachyon
             codesign -d --entitlements - --xml "$app" | grep -q carplay-audio || { echo "::error::iPhone app lost its CarPlay entitlement"; exit 1; }
+            codesign -d --entitlements - --xml "$app" | grep -q carplay-video || { echo "::error::iPhone app lost its CarPlay video entitlement"; exit 1; }
           fi
           if [ "${{ matrix.platform }}" = tvOS ]; then
             sign "$app" Config/TachyonTV.entitlements com.mojolayers.tachyon

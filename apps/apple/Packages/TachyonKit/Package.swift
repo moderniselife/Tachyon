@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "TachyonKit",
-    platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14), .watchOS(.v10)],
     products: [
         .library(name: "TachyonKit", targets: ["TachyonKit"]),
     ],

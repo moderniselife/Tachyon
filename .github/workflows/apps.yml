@@ -74,9 +74,30 @@ jobs:
             work="$RUNNER_TEMP/ipa-$plat"
             rm -rf "$work"; mkdir -p "$work/Payload"
             cp -R "$app" "$work/Payload/"
+            # Sideloading tools re-sign with a free Apple ID (few app IDs, no watch install): leave
+            # the Apple Watch app out of the sideload IPA. TestFlight carries it.
+            rm -rf "$work/Payload/$(basename "$app")/Watch"
             (cd "$work" && zip -qry "$out/$ipa" Payload)
             ls -l "$out/$ipa"
           done
+
+      # TrollStore and jailbroken phones keep the entitlements an app is signed with: this build
+      # carries the CarPlay audio entitlement Apple has not granted the App Store build yet.
+      - name: Package the CarPlay build (TrollStore / jailbreak)
+        run: |
+          set -euo pipefail
+          app=$(ls -d "$RUNNER_TEMP/Tachyon-iOS.xcarchive"/Products/Applications/*.app | head -1)
+          work="$RUNNER_TEMP/ipa-carplay"
+          rm -rf "$work"; mkdir -p "$work/Payload"
+          cp -R "$app" "$work/Payload/"
+          bundle="$work/Payload/$(basename "$app")"
+          if [ -d "$bundle/Watch" ]; then
+            for w in "$bundle"/Watch/*.app; do codesign --force --sign - "$w"; done
+          fi
+          codesign --force --sign - --entitlements Signing/CarPlay.entitlements "$bundle"
+          codesign -d --entitlements - --xml "$bundle" | plutil -p - | grep carplay
+          (cd "$work" && zip -qry "$RUNNER_TEMP/apple-out/Tachyon-iOS-CarPlay-TrollStore.ipa" Payload)
+          ls -l "$RUNNER_TEMP/apple-out"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -354,5 +375,5 @@ jobs:
               --target "$GITHUB_SHA" \
               --prerelease \
               --title "Nightly apps ($short)" \
-              --notes "Automated build of commit ${GITHUB_SHA}. iPhone/iPad and Apple TV: unsigned IPAs (re-sign with AltStore, SideStore or Sideloadly). Mac: Tachyon-macOS.zip (Apple silicon and Intel; right-click > Open the first time). Android and Android TV: APKs. Windows: Tachyon-Windows-x64.zip or Tachyon-Windows-arm64.zip (run Install.ps1). Xbox: Tachyon-Xbox-x64.zip (Developer Mode). Linux: AppImage, .deb or .tar.gz for x64 and arm64. See docs/install-apps.md. Replaced on every push to main."
+              --notes "Automated build of commit ${GITHUB_SHA}. iPhone/iPad and Apple TV: unsigned IPAs (re-sign with AltStore, SideStore or Sideloadly); Tachyon-iOS-CarPlay-TrollStore.ipa adds CarPlay for TrollStore/jailbroken phones. Apple Watch: comes with the TestFlight build. Mac: Tachyon-macOS.zip (Apple silicon and Intel; right-click > Open the first time). Android and Android TV: APKs. Windows: Tachyon-Windows-x64.zip or Tachyon-Windows-arm64.zip (run Install.ps1). Xbox: Tachyon-Xbox-x64.zip (Developer Mode). Linux: AppImage, .deb or .tar.gz for x64 and arm64. See docs/install-apps.md. Replaced on every push to main."
           fi

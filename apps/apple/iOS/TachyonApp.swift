@@ -11,6 +11,10 @@ struct TachyonApp: App {
     init() {
         FontRegistrar.registerBundled()
         let m = AppModel()
+        AppModel.current = m
+        #if os(iOS)
+        WatchLink.shared.start()
+        #endif
         let o = OfflineManager()
         o.attach(m)
         _model = State(initialValue: m)
@@ -24,6 +28,14 @@ struct TachyonApp: App {
                 .environment(offline)
                 #if os(macOS)
                 .frame(minWidth: 900, minHeight: 600)
+                #else
+                // The Apple Watch app signs in with whatever the phone is signed in as.
+                .onChange(of: model.phase, initial: true) { _, phase in
+                    WatchLink.shared.send(phase == .ready && !model.offlineOnly ? model.client : nil)
+                }
+                .onChange(of: model.profile?.id) { _, _ in
+                    if model.phase == .ready { WatchLink.shared.send(model.client) }
+                }
                 #endif
         }
         #if os(macOS)

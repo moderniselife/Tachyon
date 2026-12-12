@@ -21,7 +21,7 @@ futures.workspace = true
 libc = "0.2"
 percent-encoding.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
-sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "chrono"] }
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "sqlite", "runtime-tokio", "tls-rustls", "json", "chrono"] }
 argon2 = { version = "0.5", features = ["std"] }
 hmac = "0.12"
 base64 = "0.22"

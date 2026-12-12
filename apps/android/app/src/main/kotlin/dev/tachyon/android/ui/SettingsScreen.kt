@@ -25,7 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings, onEditTaste: () -> Unit = {}, onSwitchProfile: () -> Unit) {
+fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings, plex: PlexVm? = null, onEditTaste: () -> Unit = {}, onSwitchProfile: () -> Unit) {
     profiles.target?.let { p ->
         PinEntry(
             title = profiles.title, name = p.name, color = p.color, digits = profiles.digits, error = profiles.error,
@@ -44,6 +44,9 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                 Text("The genres, shows and movies this profile loves. Discover on the Search page is built from them, on every device.", color = TColors.Muted, fontSize = 13.sp)
                 TButton("Change your picks", onEditTaste)
             }
+        }
+        if (plex != null) item {
+            Group("Plex watch history") { PlexSettingsRows(plex, settings.profile?.name ?: "this profile") }
         }
         item {
             Group("Accent colour") {

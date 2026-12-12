@@ -205,9 +205,10 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             composable(Routes.TASTE, listOf(navArgument("edit") { type = NavType.BoolType; defaultValue = false })) { e ->
                 val editing = e.arguments?.getBoolean("edit") ?: false
                 val vm: TasteVm = viewModel(key = "taste-${settings.profileId}-$editing", factory = VmFactory { TasteVm(app) })
+                val plex: PlexVm = viewModel(key = "plex-${settings.profileId}", factory = VmFactory { PlexVm(app) })
                 val name = settings.profiles.firstOrNull { it.id == settings.profileId }?.name ?: settings.profiles.firstOrNull()?.name ?: "you"
                 TasteScreen(
-                    vm, name, editing,
+                    vm, plex, name, editing,
                     onClose = { nav.popBackStack() },
                     onOpenDiscover = { nav.navigate(Routes.SEARCH) { popUpTo(Routes.HOME) } },
                 )
@@ -227,7 +228,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         refresh = { app.store.refreshAccount(app.api.me()) },
                     )
                 })
-                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
+                val plex: PlexVm = viewModel(key = "plex-${settings.profileId}", factory = VmFactory { PlexVm(app) })
+                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, plex, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
             }
             composable(Routes.PROFILES) {
                 ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })

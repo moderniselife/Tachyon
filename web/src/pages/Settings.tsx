@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import TraktSection from './TraktSection';
+import PlexSection from './PlexSection';
 
 const ACCENT_NAMES: Record<string, string> = { '#7C9CFF': 'Periwinkle', '#5EEAD4': 'Mint', '#F0B35A': 'Amber', '#F472B6': 'Rose' };
 const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
@@ -97,6 +98,7 @@ export default function Settings() {
         {setLang.isError && <p className="set-note" role="alert">Could not save that.</p>}
       </section>
 
+      <PlexSection />
       <TraktSection />
 
       <section className="set-section" aria-labelledby="set-acct">

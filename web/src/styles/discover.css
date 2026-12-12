@@ -183,3 +183,12 @@
 /* The search field stays at the top while Discover or the results scroll under it. */
 .searchbox-page { position: sticky; top: calc(var(--safe-top, 0px) + 10px); z-index: 20; background: linear-gradient(180deg, rgba(20, 22, 30, 0.82), rgba(10, 11, 16, 0.86)); }
 [data-mode='tv'] .searchbox-page { top: 1.6rem; }
+
+/* Linking Plex (onboarding and Settings) */
+.plex-link { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.plex-link-step { margin: 0; color: var(--ink2, inherit); }
+.plex-link-code { margin: 0; font-size: 44px; font-weight: 600; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+.plex-link-wait { margin: 0; color: var(--dim); font-size: 14px; }
+.plex-link-error { margin: 8px 0 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 69, 58, 0.12); border: 1px solid rgba(255, 69, 58, 0.35); color: #ffd2ce; font-size: 14px; }
+[data-mode='tv'] .plex-link-step, [data-mode='tv'] .plex-link-wait { font-size: 2.4rem; }
+[data-mode='tv'] .plex-link-code { font-size: 9rem; }

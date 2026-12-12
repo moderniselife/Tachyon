@@ -39,6 +39,7 @@ mod opensubs;
 pub mod parental;
 mod people;
 pub mod plexfriends;
+pub mod plexsync;
 mod queries;
 pub mod releases;
 pub mod reqperm;
@@ -333,6 +334,7 @@ where
         .merge(notify::router())
         .merge(issues::router())
         .merge(trakt::router())
+        .merge(plexsync::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

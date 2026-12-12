@@ -305,7 +305,7 @@ fn db(e: sqlx::Error) -> TErr {
 // ---- identifying titles ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-enum IdKey {
+pub(crate) enum IdKey {
     #[default]
     None,
     Tmdb(i64),
@@ -314,14 +314,14 @@ enum IdKey {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Ids {
-    tmdb: Option<i64>,
-    imdb: Option<String>,
-    tvdb: Option<i64>,
+pub(crate) struct Ids {
+    pub(crate) tmdb: Option<i64>,
+    pub(crate) imdb: Option<String>,
+    pub(crate) tvdb: Option<i64>,
 }
 
 impl Ids {
-    fn new(tmdb: Option<i64>, imdb: Option<String>, tvdb: Option<i64>) -> Self {
+    pub(crate) fn new(tmdb: Option<i64>, imdb: Option<String>, tvdb: Option<i64>) -> Self {
         Self {
             tmdb,
             imdb: imdb.filter(|s| !s.is_empty()),
@@ -336,10 +336,10 @@ impl Ids {
             ids["tvdb"].as_i64(),
         )
     }
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.tmdb.is_none() && self.imdb.is_none() && self.tvdb.is_none()
     }
-    fn keys(&self) -> Vec<IdKey> {
+    pub(crate) fn keys(&self) -> Vec<IdKey> {
         let mut k = Vec::new();
         if let Some(t) = self.tmdb {
             k.push(IdKey::Tmdb(t));
@@ -733,7 +733,7 @@ fn id_lists(all: &[&Ids]) -> (Vec<i64>, Vec<String>, Vec<i64>) {
 }
 
 /// Library titles of `kind` that any of the Trakt ids point at: id key -> title id.
-async fn local_by_ids(
+pub(crate) async fn local_by_ids(
     pool: &PgPool,
     kind: &str,
     all: &[&Ids],
@@ -759,7 +759,7 @@ async fn local_by_ids(
     Ok(m)
 }
 
-fn find(m: &HashMap<IdKey, i64>, ids: &Ids) -> Option<i64> {
+pub(crate) fn find(m: &HashMap<IdKey, i64>, ids: &Ids) -> Option<i64> {
     ids.keys().iter().find_map(|k| m.get(k).copied())
 }
 

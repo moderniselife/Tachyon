@@ -202,6 +202,23 @@ impl PlexTv {
     }
 
     /// `GET /api/v2/pins/{id}`: the account token once the person approved the PIN, else None.
+    /// A short PIN (four characters) that a person types at plex.tv/link, for TVs and consoles.
+    pub async fn create_short_pin(&self) -> Result<Pin, AccountError> {
+        let body = self
+            .send(self.req(
+                reqwest::Method::POST,
+                &format!("{}/api/v2/pins", self.base),
+                None,
+            ))
+            .await?;
+        let p: PinJson =
+            serde_json::from_slice(&body).map_err(|e| AccountError::Parse(e.to_string()))?;
+        Ok(Pin {
+            id: p.id,
+            code: p.code,
+        })
+    }
+
     pub async fn poll_pin(&self, pin: &Pin) -> Result<Option<String>, AccountError> {
         let url = format!("{}/api/v2/pins/{}?code={}", self.base, pin.id, pin.code);
         let body = self

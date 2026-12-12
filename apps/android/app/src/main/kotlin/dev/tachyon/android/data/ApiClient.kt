@@ -179,6 +179,14 @@ class ApiClient(
         if (rating != null) putUnit("/titles/$id/rating", "{\"rating\":$rating}") else call("DELETE", "/titles/$id/rating") { }
 
     // ---- taste and Discover ----
+    // Plex watch history
+    suspend fun plexWatchStatus() = get("/plex-watch/status", PlexWatchStatus.serializer())
+    suspend fun plexLinkStart(short: Boolean) = call("POST", "/plex-watch/link/start", if (short) mapOf("short" to "1") else emptyMap(), null) { json.decodeFromString(PlexLinkStart.serializer(), it) }
+    suspend fun plexLinkPoll() = post("/plex-watch/link/poll", PlexLinkPoll.serializer())
+    suspend fun plexUnlink() = call("DELETE", "/plex-watch/link", emptyMap(), null) { }
+    suspend fun plexSyncNow() = postUnit("/plex-watch/sync")
+    suspend fun plexWatchPrefs(sendToPlex: Boolean) = putUnit("/plex-watch/prefs", "{\"sendToPlex\":$sendToPlex}")
+
     suspend fun taste() = get("/taste", Taste.serializer())
     suspend fun saveTaste(u: TasteUpdate) = call("PUT", "/taste", emptyMap(), json.encodeToString(TasteUpdate.serializer(), u)) { json.decodeFromString(Taste.serializer(), it) }
     suspend fun tasteGenres() = get("/taste/genres", ListSerializer(GenreOption.serializer()))

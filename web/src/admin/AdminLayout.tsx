@@ -30,6 +30,7 @@ const NAV = [
   { to: '/admin/notifications', label: 'Notifications', icon: <IUsers /> },
   { to: '/admin/trakt', label: 'Trakt', icon: <IChart /> },
   { to: '/admin/plex', label: 'Plex account', icon: <IServer /> },
+  { to: '/admin/plex-history', label: 'Plex history', icon: <IClock /> },
   { to: '/admin/remote', label: 'Remote access', icon: <IServer /> },
   { to: '/admin/settings', label: 'Settings', icon: <ICog /> },
   { to: '/admin/about', label: 'About', icon: <IAbout /> },

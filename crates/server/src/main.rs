@@ -1938,6 +1938,7 @@ async fn main() -> anyhow::Result<()> {
                 tokio::spawn(friends.run());
                 spawn_health_writer(app.clone(), catalog.clone());
                 tachyon_api::trakt::spawn_workers(catalog.pool().clone());
+                tachyon_api::plexsync::spawn_workers(catalog.pool().clone());
                 hooks.set_trickplay_dir(cfg.trickplay_dir());
                 hooks.set_downloads_dir(tachyon_api::downloads::dir_in(&cfg.cache_dir));
                 let port = listen

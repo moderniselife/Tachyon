@@ -6,9 +6,11 @@ import { mediaUrl } from '../api/client';
 import { Art } from '../components/Art';
 import { IconBack, IconCheck, IconChevronRight, IconClose, IconSearch } from '../components/Icons';
 import { useAuth } from '../lib/auth';
+import { usePlexWatchStatus } from '../api/plexWatch';
+import { PlexLink } from '../components/PlexLink';
 import { usePageTitle } from '../lib/usePageTitle';
 
-type Step = 'welcome' | 'genres' | 'titles' | 'done';
+type Step = 'welcome' | 'plex' | 'genres' | 'titles' | 'done';
 type Feel = 'love' | 'avoid';
 
 function Steps({ n }: { n: 1 | 2 }) {
@@ -52,6 +54,8 @@ export default function Taste() {
   const taste = useTaste();
   const genres = useTasteGenres();
   const save = useSaveTaste();
+  const plex = usePlexWatchStatus(!editing);
+  const [plexUser, setPlexUser] = useState<string | null>(null);
   const [step, setStep] = useState<Step>(editing ? 'genres' : 'welcome');
   const [feel, setFeel] = useState<Record<string, Feel>>({});
   const [picked, setPicked] = useState<Map<string, TitleCard>>(new Map());
@@ -127,10 +131,45 @@ export default function Taste() {
             <h1>Tell us what you love, {name}.</h1>
             <p className="taste-lede">Pick a few genres, shows and movies. Search turns into a Discover page built around them, on every device this profile signs in to.</p>
             <div className="taste-actions">
-              <button type="button" className="btn btn-primary btn-lg focusable" onClick={() => setStep('genres')} autoFocus>Start<IconChevronRight size={18} /></button>
+              <button type="button" className="btn btn-primary btn-lg focusable" onClick={() => setStep(plex.data && !plex.data.linked ? 'plex' : 'genres')} autoFocus>Start<IconChevronRight size={18} /></button>
               <button type="button" className="btn btn-lg focusable" onClick={skip}>Skip for now</button>
             </div>
             <p className="taste-foot">Change your picks any time in Settings › Your taste. Other profiles on this account get their own.</p>
+          </main>
+        </div>
+      )}
+
+      {step === 'plex' && (
+        <div className="taste-welcome">
+          <div className="taste-wall" aria-hidden="true">
+            {[0, 1, 2].map((c) => (
+              <div key={c} className="taste-wall-col">
+                {(candidates.data?.items ?? []).filter((_, i) => i % 3 === (c + 1) % 3).slice(0, 5).map((t) => <Art key={t.id} art={t.art} variant="poster" title={t.title} className="taste-wall-art" titleClassName="card-art-title" width={300} />)}
+              </div>
+            ))}
+          </div>
+          <div className="taste-top"><span className="taste-brand">Tachyon</span><button type="button" className="btn btn-ghost focusable" onClick={() => setStep('genres')}>Not now</button></div>
+          <main className="taste-welcome-main">
+            <p className="taste-who">Setting up <strong>{name}’s</strong> profile</p>
+            {plexUser === null ? (
+              <>
+                <h1>Watched on Plex before?</h1>
+                <p className="taste-lede">Link your Plex account and Tachyon brings in what you’ve watched and where you’re up to, from Plex and every Plex server you can still reach. What you finish here gets marked watched on Plex too.</p>
+                <div className="taste-actions">
+                  <PlexLink primary autoFocus label="Link Plex" onLinked={(u) => setPlexUser(u ?? '')} />
+                  <button type="button" className="btn btn-lg focusable" onClick={() => setStep('genres')}>Not now</button>
+                </div>
+                <p className="taste-foot">You can link or unlink it any time in Settings › Plex watch history.</p>
+              </>
+            ) : (
+              <>
+                <h1>Linked{plexUser ? ` as ${plexUser}` : ''}.</h1>
+                <p className="taste-lede">Your Plex history is coming in now. It carries on in the background, so keep going.</p>
+                <div className="taste-actions">
+                  <button type="button" className="btn btn-primary btn-lg focusable" onClick={() => setStep('genres')} autoFocus>Continue<IconChevronRight size={18} /></button>
+                </div>
+              </>
+            )}
           </main>
         </div>
       )}

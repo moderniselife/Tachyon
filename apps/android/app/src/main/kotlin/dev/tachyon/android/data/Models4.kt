@@ -108,3 +108,21 @@ data class RequestedParts(val all: Boolean = false, val seasons: List<Int> = emp
 
 @Serializable
 data class CreatedRequest(val id: String = "", val title: String = "", val status: String = "")
+
+// ---- Plex watch history (GET /plex-watch/status, POST /plex-watch/link/*) ----
+
+@Serializable
+data class PlexWatchStatus(
+    val linked: Boolean = false,
+    val username: String? = null,
+    val sendToPlex: Boolean? = null,
+    val syncing: Boolean? = null,
+    val lastSyncAt: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class PlexLinkStart(val url: String = "", val code: String = "", val linkUrl: String = "https://plex.tv/link")
+
+@Serializable
+data class PlexLinkPoll(val status: String = "pending", val username: String? = null)

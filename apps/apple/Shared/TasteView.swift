@@ -8,7 +8,7 @@ struct TasteView: View {
     @Environment(\.dismiss) private var dismiss
     let editing: Bool
 
-    enum Step { case welcome, genres, titles, done }
+    enum Step { case welcome, plex, genres, titles, done }
     enum Feel { case love, avoid }
 
     @State private var step: Step = .welcome
@@ -22,6 +22,9 @@ struct TasteView: View {
     @State private var loadingCandidates = false
     @State private var saving = false
     @State private var error: String?
+    /// Whether to offer linking Plex after the welcome (not linked yet).
+    @State private var offerPlex = false
+    @State private var plexUser: String??
 
     private var name: String { app.profile?.name ?? "you" }
     private var loved: Int { feel.values.filter { $0 == .love }.count }
@@ -32,6 +35,7 @@ struct TasteView: View {
             backdrop
             switch step {
             case .welcome: welcome
+            case .plex: plexStep
             case .genres: genresStep
             case .titles: titlesStep
             case .done: doneStep
@@ -54,7 +58,9 @@ struct TasteView: View {
         guard let client = app.client else { return }
         async let g = try? client.tasteGenres()
         async let t = try? client.taste()
+        async let p = try? client.plexWatchStatus()
         genres = await g ?? []
+        if let p = await p { offerPlex = !editing && !p.linked }
         if let t = await t {
             for id in t.genres.love { feel[id] = .love }
             for id in t.genres.avoid { feel[id] = .avoid }
@@ -214,7 +220,7 @@ struct TasteView: View {
                     .frame(maxWidth: Metrics.isTV ? 900 : 560, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button { withAnimation(Motion.spring) { step = .genres } } label: { Label("Start", systemImage: "chevron.right").labelStyle(TrailingIconLabel()) }
+                    Button { withAnimation(Motion.spring) { step = offerPlex ? .plex : .genres } } label: { Label("Start", systemImage: "chevron.right").labelStyle(TrailingIconLabel()) }
                         .buttonStyle(PrimaryButtonStyle())
                     Button("Skip for now", action: skip)
                         .buttonStyle(SecondaryButtonStyle())
@@ -223,6 +229,58 @@ struct TasteView: View {
                     .bodyText(Metrics.pick(13, tv: 20))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if Metrics.isTV || Metrics.isPad {
+                posterWall.frame(maxWidth: Metrics.isTV ? 700 : 420)
+            }
+        }
+        .padding(.horizontal, Metrics.gutter)
+    }
+
+    private var plexStep: some View {
+        HStack(spacing: 40) {
+            VStack(alignment: .leading, spacing: Metrics.pick(20, tv: 34)) {
+                Spacer()
+                Text("Setting up \(name)’s profile")
+                    .bodyText(Metrics.pick(15, tv: 24))
+                    .foregroundStyle(Palette.muted)
+                if let user = plexUser {
+                    Text("Linked\(user.map { " as \($0)" } ?? "").")
+                        .display(Metrics.pick(44, pad: 64, tv: 96), weight: 700, scaled: true)
+                        .foregroundStyle(Palette.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Your Plex history is coming in now. It carries on in the background, so keep going.")
+                        .bodyText(Metrics.pick(16, tv: 28))
+                        .foregroundStyle(Palette.soft)
+                        .frame(maxWidth: Metrics.isTV ? 900 : 560, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { withAnimation(Motion.spring) { step = .genres } } label: { Label("Continue", systemImage: "chevron.right").labelStyle(TrailingIconLabel()) }
+                        .buttonStyle(PrimaryButtonStyle())
+                } else {
+                    Text("Watched on Plex before?")
+                        .display(Metrics.pick(44, pad: 64, tv: 96), weight: 700, scaled: true)
+                        .foregroundStyle(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Link your Plex account and Tachyon brings in what you’ve watched and where you’re up to, from Plex and every Plex server you can still reach. What you finish here gets marked watched on Plex too.")
+                        .bodyText(Metrics.pick(16, tv: 28))
+                        .foregroundStyle(Palette.soft)
+                        .frame(maxWidth: Metrics.isTV ? 900 : 560, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 12) {
+                        PlexLinkView(label: "Link Plex", primary: true) { user in
+                            withAnimation(Motion.spring) { plexUser = .some(user) }
+                        }
+                        Button("Not now") { withAnimation(Motion.spring) { step = .genres } }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
+                    Text("You can link or unlink it any time in Settings › Plex watch history.")
+                        .bodyText(Metrics.pick(13, tv: 20))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer()
             }
             .frame(maxWidth: .infinity, alignment: .leading)

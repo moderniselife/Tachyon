@@ -55,7 +55,7 @@ class TasteGateVm(private val app: AppContainer) : ViewModel() {
 enum class Feel { Love, Avoid }
 
 class TasteVm(private val app: AppContainer) : ViewModel() {
-    enum class Step { Welcome, Genres, Titles, Done }
+    enum class Step { Welcome, Plex, Genres, Titles, Done }
 
     var step by mutableStateOf(Step.Welcome)
     var genres by mutableStateOf<List<GenreOption>>(emptyList())
@@ -71,6 +71,9 @@ class TasteVm(private val app: AppContainer) : ViewModel() {
     var saving by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
+    /** Offer linking Plex after the welcome (this profile hasn't linked it). */
+    var offerPlex by mutableStateOf(false)
+        private set
     private var job: Job? = null
 
     val loved get() = feel.values.count { it == Feel.Love }
@@ -79,6 +82,7 @@ class TasteVm(private val app: AppContainer) : ViewModel() {
     fun start(editing: Boolean) {
         if (editing) step = Step.Genres
         viewModelScope.launch { runCatching { app.api.tasteGenres() }.onSuccess { genres = it } }
+        if (!editing) viewModelScope.launch { runCatching { app.api.plexWatchStatus() }.onSuccess { offerPlex = !it.linked } }
         viewModelScope.launch {
             runCatching { app.api.taste() }.onSuccess { t ->
                 t.genres.love.forEach { feel[it] = Feel.Love }
@@ -184,7 +188,7 @@ private fun GenreTile(g: GenreOption, feel: Feel?, onTap: () -> Unit) {
 
 /** The first-run taste onboarding, asked once per profile; also Settings › Your taste. */
 @Composable
-fun TasteScreen(vm: TasteVm, profileName: String, editing: Boolean, onClose: () -> Unit, onOpenDiscover: () -> Unit) {
+fun TasteScreen(vm: TasteVm, plex: PlexVm, profileName: String, editing: Boolean, onClose: () -> Unit, onOpenDiscover: () -> Unit) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     LaunchedEffect(Unit) { vm.start(editing) }
@@ -201,10 +205,30 @@ fun TasteScreen(vm: TasteVm, profileName: String, editing: Boolean, onClose: () 
                 Text("Tell us what you love, $profileName.", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 56.sp else 40.sp, lineHeight = if (tv) 58.sp else 42.sp, letterSpacing = (-1).sp)
                 Text("Pick a few genres, shows and movies. Search turns into a Discover page built around them, on every device this profile signs in to.", color = TColors.Muted2, fontSize = 16.sp, lineHeight = 23.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.focusGroup()) {
-                    TButton("Start", { vm.step = TasteVm.Step.Genres }, primary = true)
+                    TButton("Start", { vm.step = if (vm.offerPlex) TasteVm.Step.Plex else TasteVm.Step.Genres }, primary = true)
                     TButton("Skip for now", { vm.skip(onClose) })
                 }
                 Text("Change your picks any time in Settings › Your taste. Other profiles on this account get their own.", color = TColors.Dim, fontSize = 13.sp)
+            }
+            TasteVm.Step.Plex -> Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = pad, vertical = 32.dp).widthIn(max = 720.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            ) {
+                Text("Setting up $profileName’s profile", color = TColors.Muted, fontSize = 15.sp)
+                val linked = plex.linkedAs
+                if (linked == null) {
+                    Text("Watched on Plex before?", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 56.sp else 40.sp, lineHeight = if (tv) 58.sp else 42.sp, letterSpacing = (-1).sp)
+                    Text("Link your Plex account and Tachyon brings in what you’ve watched and where you’re up to, from Plex and every Plex server you can still reach. What you finish here gets marked watched on Plex too.", color = TColors.Muted2, fontSize = 16.sp, lineHeight = 23.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.focusGroup()) {
+                        PlexLinkPanel(plex, "Link Plex", primary = true)
+                        if (plex.pin == null) TButton("Not now", { vm.step = TasteVm.Step.Genres })
+                    }
+                    Text("You can link or unlink it any time in Settings › Plex watch history.", color = TColors.Dim, fontSize = 13.sp)
+                } else {
+                    Text(if (linked.isEmpty()) "Linked." else "Linked as $linked.", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 56.sp else 40.sp, lineHeight = if (tv) 58.sp else 42.sp, letterSpacing = (-1).sp)
+                    Text("Your Plex history is coming in now. It carries on in the background, so keep going.", color = TColors.Muted2, fontSize = 16.sp, lineHeight = 23.sp)
+                    TButton("Continue", { vm.step = TasteVm.Step.Genres }, primary = true)
+                }
             }
             TasteVm.Step.Genres -> Box(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(

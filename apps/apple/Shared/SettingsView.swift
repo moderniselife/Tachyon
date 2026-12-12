@@ -69,6 +69,8 @@ struct SettingsView: View {
                         .buttonStyle(SecondaryButtonStyle())
                 }
 
+                group("Plex watch history") { PlexSettingsRows() }
+
                 group("Profile") {
                     row("Watching as", value: app.profile?.name ?? "")
                     if app.profiles.count > 1 {

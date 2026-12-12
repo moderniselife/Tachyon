@@ -1,0 +1,14 @@
+name: CarPlay headers (temporary)
+on:
+  push:
+    branches: [carplay-headers]
+jobs:
+  dump:
+    runs-on: macos-latest
+    steps:
+      - run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); echo $XC
+          H="$XC/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/CarPlay.framework/Headers"
+          ls "$H"
+          for f in CPPlaybackConfiguration.h CPPlayableItem.h CPSessionConfiguration.h CPListItem.h CPTemplateApplicationScene.h CPCardElement.h; do echo "===== $f"; [ -f "$H/$f" ] && grep -v "^\s*$" "$H/$f" | grep -v "^//" ; done
+          grep -rln "VideoPlayback\|preferredPresentation\|contentStyle" "$H"

@@ -31,7 +31,13 @@ extension Image {
 /// Audio session setup: iOS and tvOS route and mix audio by session category; macOS has no sessions.
 enum PlatformAudio {
     static func activate(movie: Bool) {
-        #if !os(macOS)
+        #if os(watchOS)
+        // The watch plays long-form audio to Bluetooth headphones: activating asks for a route
+        // (the system shows its picker when none is connected).
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        s.activate(options: []) { _, _ in }
+        #elseif !os(macOS)
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, mode: movie ? .moviePlayback : .default)
         try? s.setActive(true)

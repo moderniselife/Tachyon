@@ -90,6 +90,9 @@ final class AppModel {
     @ObservationIgnored private let tokens: TokenStore
     @ObservationIgnored private var storedServer: String? { settings.serverURL }
 
+    /// The app's model, for scenes SwiftUI does not create (CarPlay).
+    static weak var current: AppModel?
+
     init(settings: AppSettings = AppSettings(), tokens: TokenStore = KeychainTokenStore()) {
         self.settings = settings
         self.tokens = tokens

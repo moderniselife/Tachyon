@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
-import { fmtTime, useSchedule, type Channel, type NetworkSummary, type Programme } from '../api/livetv';
+import { channelSource, fmtTime, useSchedule, type Channel, type NetworkSummary, type Programme } from '../api/livetv';
 import { ChannelLogo } from './ChannelLogo';
 import { IconPlay } from '../components/Icons';
 import { useAmbient } from '../components/Ambient';
@@ -43,7 +43,7 @@ export function LiveCard({ channel, now, to, showNumber }: { channel: Channel; n
       </div>
       <div className="lt-text">
         <div className="lt-title lt-clamp1">{p ? p.title : 'No guide data'}</div>
-        <div className="lt-meta lt-clamp1">{showNumber && `${channel.number} · `}{channel.name}{p && ` · until ${fmtTime(p.stop)}`}</div>
+        <div className="lt-meta lt-clamp1">{showNumber && `${channel.number} · `}{channel.name}{showNumber && ` · ${channelSource(channel)}`}{p && ` · until ${fmtTime(p.stop)}`}</div>
         {next && <div className="lt-next lt-clamp1">Then {next.title}</div>}
       </div>
     </Link>

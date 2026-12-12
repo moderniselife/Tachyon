@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
 import { fmtTime, useNeighbours, type LivePlaySession } from '../api/livetv';
 import { CastButtons } from '../components/CastButton';
+import { PipButton, usePictureInPicture } from '../components/PipButton';
+import { GuideOverlay } from '../livetv/GuideOverlay';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconVolume } from '../components/Icons';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
 import { clientProfile } from '../lib/capabilities';
@@ -30,6 +32,9 @@ function LivePlayerInner({ id }: { id: string }) {
   const [muted, setMuted] = useState(false);
   const [fs, setFs] = useState(false);
   const [active, setActive] = useState(true);
+  // The guide over the picture (the Guide button, or g): channels change without leaving.
+  const [guideOpen, setGuideOpen] = useState(false);
+  const closeGuide = useCallback(() => setGuideOpen(false), []);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cast = useCast();
   const [casting, setCasting] = useState(false);
@@ -251,10 +256,21 @@ function LivePlayerInner({ id }: { id: string }) {
     if (castingRef.current) castToggleMute();
     else setMuted((m) => !m);
   }, []);
+  const { toggle: togglePip } = usePictureInPicture(videoRef, session?.id);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       wake();
-      if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'ChannelUp') surf(-1);
+      if (guideOpen) {
+        // the guide has the arrow keys; Escape or g closes it
+        if (e.key === 'Escape' || e.key === 'g' || e.key === 'Backspace') {
+          setGuideOpen(false);
+          e.preventDefault();
+        }
+        return;
+      }
+      if (e.key === 'g' || e.key === 'Guide') setGuideOpen(true);
+      else if (e.key === 'p') togglePip();
+      else if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'ChannelUp') surf(-1);
       else if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'ChannelDown') surf(1);
       else if (e.key === ' ' || e.key === 'k') toggle();
       else if (e.key === 'f') toggleFs();
@@ -265,7 +281,7 @@ function LivePlayerInner({ id }: { id: string }) {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [surf, toggle, toggleFs, goBack, wake, toggleMute]);
+  }, [surf, toggle, toggleFs, goBack, wake, toggleMute, guideOpen, togglePip]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.muted = muted;
@@ -282,7 +298,7 @@ function LivePlayerInner({ id }: { id: string }) {
   const now = session?.now ?? channel?.now ?? null;
   const next = session?.next ?? channel?.next ?? null;
   return (
-    <div className={`player ${active ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
+    <div className={`player ${active || guideOpen ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''} ${guideOpen ? 'has-guide' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
       {session && !noMedia && (
         <video
           ref={videoRef}
@@ -318,6 +334,7 @@ function LivePlayerInner({ id }: { id: string }) {
         {session && <span className="ll-mode">{session.method === 'remux' ? 'Direct stream' : 'Transcode'}</span>}
       </div>
 
+      {guideOpen && <GuideOverlay channel={channel} onClose={closeGuide} />}
       <div className="pl-bottom pl-controls" aria-hidden={!active}>
         {now && (
           <div className="ll-now">
@@ -336,7 +353,8 @@ function LivePlayerInner({ id }: { id: string }) {
           <span className="pl-time">{next ? `Next ${fmtTime(next.start)} · ${next.title}` : ''}</span>
           <span className="pl-spacer" />
           <CastButtons media={videoRef} dep={session?.id} />
-          <Link to="/live" className="pl-btn focusable" onClick={(e) => { e.preventDefault(); goBack(); }}>Guide</Link>
+          <PipButton video={videoRef} dep={session?.id} />
+          <button type="button" className="pl-btn focusable" aria-pressed={guideOpen} onClick={() => setGuideOpen((g) => !g)}>Guide</button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>
       </div>

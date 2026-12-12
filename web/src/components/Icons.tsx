@@ -89,3 +89,4 @@ export const IconEdit = (p: P) => <Svg {...p}><path d="M4 20h4L19 9a2.8 2.8 0 00
 export const IconLock = (p: P) => <Svg {...p}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></Svg>;
 export const IconUnlock = (p: P) => <Svg {...p}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 017.5-2" /></Svg>;
 export const IconBell = (p: P) => <Svg {...p}><path d="M6 17V11a6 6 0 1112 0v6l1.5 2h-15zM10 21h4" /></Svg>;
+export const IconPip = (p: P) => <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" stroke="none" /></Svg>;

@@ -10,6 +10,7 @@ import { locateTile, sheetUrl } from '../lib/trickplay';
 import { isEpisode } from '../api/types';
 import { Art } from '../components/Art';
 import { CastButtons } from '../components/CastButton';
+import { PipButton, togglePictureInPicture } from '../components/PipButton';
 import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
@@ -812,6 +813,9 @@ function PlayerInner({ id }: { id: string }) {
         case 'i':
           setInfo((x) => !x);
           break;
+        case 'p':
+          togglePictureInPicture(videoRef.current);
+          break;
         case 'ArrowLeft':
         case 'ArrowRight': {
           const tv = document.documentElement.dataset.mode === 'tv';
@@ -1190,6 +1194,7 @@ function PlayerInner({ id }: { id: string }) {
           {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
           {chapters.length > 1 && chapterMenu('pl-btn', <><IconQueue size={22} /><span className="pl-btn-l">Chapters</span></>)}
           <CastButtons media={videoRef} dep={session?.id} />
+          <PipButton video={videoRef} dep={session?.id} />
           <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>

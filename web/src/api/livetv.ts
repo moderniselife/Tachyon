@@ -72,6 +72,10 @@ export interface NetworkDetail extends NetworkSummary {
   categories?: CategoryCount[];
 }
 
+/** Where a channel comes from: the tuner's name, or "Tachyon channel" for the server's own. */
+export const channelSource = (c: Pick<Channel, 'tunerName' | 'network'>): string =>
+  c.network?.id === 'your-channels' ? 'Tachyon channel' : c.tunerName;
+
 /** The category of feeds that only play in another country (hidden unless asked for). */
 export const GEO_BLOCKED = 'Geo-blocked';
 

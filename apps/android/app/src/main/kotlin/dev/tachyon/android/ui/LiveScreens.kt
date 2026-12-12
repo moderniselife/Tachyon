@@ -109,7 +109,7 @@ fun ChannelCard(c: Channel, onWatch: (String) -> Unit, modifier: Modifier = Modi
     ) {
         ChannelLogo(c, Modifier.size(if (tv) 52.dp else 56.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("${c.number}  ${c.name}" + (if (c.hd) "  HD" else "") + (c.region?.let { "  ·  $it" } ?: ""), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${c.number}  ${c.name}" + (if (c.hd) "  HD" else "") + (c.region?.let { "  ·  $it" } ?: "") + (if (c.tunerName.isNotEmpty()) "  ·  ${c.tunerName}" else ""), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             c.now?.let { n ->
                 Text("Now: ${n.title}", fontSize = 13.sp, color = TColors.Muted2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ProgressBar(GuideLayout.progress(n, now), Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(2.dp)), 3.dp)

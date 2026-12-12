@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
-import { fmtTime, GEO_BLOCKED, useLiveStatus, useNetworkPages, useNetworks, useSchedule, type Channel } from '../api/livetv';
+import { channelSource, fmtTime, GEO_BLOCKED, useLiveStatus, useNetworkPages, useNetworks, useSchedule, type Channel } from '../api/livetv';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { useAmbient } from '../components/Ambient';
@@ -25,6 +25,7 @@ function OnNowRow({ channel, now, canRecord }: { channel: Channel; now: number; 
       <Link to={`/live/${channel.id}`} className="nwp-chan focusable" aria-label={`Watch ${channel.name}`}>
         <span className="lt-logochip nwp-chip"><ChannelLogo channel={channel} fallback={<b>{channel.name}</b>} /></span>
         <span className="lt-muted">{channel.number} · {channel.name}{channel.region ? ` · ${channel.region}` : ''}</span>
+        <span className="lt-source">{channelSource(channel)}</span>
       </Link>
       <div className="lt-art art nwp-art">
         {p?.icon ? <img className="cover is-loaded" src={p.icon} alt="" loading="lazy" /> : <div className="lt-wash"><ChannelLogo channel={channel} fallback={<b>{channel.name}</b>} /></div>}

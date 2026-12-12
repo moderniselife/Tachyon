@@ -249,3 +249,14 @@ a.chip { display: inline-flex; align-items: center; }
 .nwp-filters .chips { flex-wrap: wrap; }
 .nwp-filters .chip .lt-dim { margin-left: 4px; font-variant-numeric: tabular-nums; }
 .tv-region { font-style: normal; font-size: 12px; font-weight: 400; color: var(--muted-2); }
+/* which tuner a channel comes from (several tuners can carry the same channel) */
+.lt-source { display: block; font-size: 12px; color: var(--muted-2); margin-top: 2px; }
+
+/* The guide over a playing channel: the lower part of the picture, the stream keeps playing above. */
+.pl-guide { position: absolute; left: 16px; right: 16px; bottom: 120px; top: 96px; z-index: 30; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 28px; background: rgba(8, 10, 16, 0.72); -webkit-backdrop-filter: blur(24px) saturate(140%); backdrop-filter: blur(24px) saturate(140%); border: 1px solid rgba(255, 255, 255, 0.1); }
+.pl-guide-head { display: flex; align-items: center; gap: 12px; }
+.pl-guide-head strong { font-size: 18px; }
+.pl-guide .gg-wrap { flex: 1; min-height: 0; }
+.pl-guide .gg-scroll { height: 100%; min-height: 0; }
+.player.has-guide .pl-top { opacity: 1; }
+@media (max-width: 700px) { .pl-guide { left: 6px; right: 6px; top: 70px; bottom: 110px; padding: 8px; } }

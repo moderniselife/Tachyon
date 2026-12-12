@@ -129,9 +129,19 @@ export const XBOX_PROFILE: ClientProfile = {
   hls: true,
 };
 
+/** The same app on a Windows PC: HEVC and AV1 there need Store extensions a PC may not have. */
+export const WINDOWS_PROFILE: ClientProfile = {
+  ...XBOX_PROFILE,
+  videoCodecs: ['h264', 'vp9'],
+  maxHeight: 2160,
+  hdr: false,
+};
+
 /** The capability profile of the host, when it has a native player. */
 export function hostProfile(): ClientProfile | null {
   const h = hostInfo();
   if (!h) return null;
-  return h.platform === 'xbox' ? XBOX_PROFILE : null;
+  if (h.platform === 'xbox') return XBOX_PROFILE;
+  if (h.platform === 'windows') return WINDOWS_PROFILE;
+  return null;
 }

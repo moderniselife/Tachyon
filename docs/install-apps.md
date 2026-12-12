@@ -12,6 +12,12 @@ The native apps are built by the `Apps (sideload builds)` workflow and attached 
 | `Tachyon-tvOS-unsigned.ipa` | Apple TV |
 | `Tachyon-Android-<version>.apk` | Android phones and tablets |
 | `Tachyon-AndroidTV-<version>.apk` | Android TV, Google TV, Fire TV (same app, named for convenience) |
+| `Tachyon-macOS.zip` | Macs, Apple silicon and Intel (the iPad app built for Mac) |
+| `Tachyon-Windows-x64.zip` | Windows 10/11 PCs (Intel and AMD) |
+| `Tachyon-Windows-arm64.zip` | Windows 11 on Arm PCs (Snapdragon) |
+| `Tachyon-Xbox-x64.zip` | Xbox One and Series X/S in Developer Mode (the same package as Windows x64) |
+| `Tachyon-Linux-x64.AppImage`, `.deb`, `.tar.gz` | Linux PCs |
+| `Tachyon-Linux-arm64.AppImage`, `.deb`, `.tar.gz` | Linux on Arm (Raspberry Pi 4/5, Arm laptops) |
 
 The Apple files are **unsigned**. That is intentional: the sideloading tools below re-sign them
 with your own Apple ID.
@@ -61,3 +67,39 @@ and the test certificate it was signed with. It installs on a console in Develop
 Partner Center developer account, one-off fee): open the console's Device Portal, choose
 My games and apps > Add, pick the `.msix`, tick "Allow me to select optional packages", add
 everything in `Dependencies\x64`, then Start. Step by step: `apps/xbox/README.md`.
+
+## Windows
+
+The same package as the Xbox one; on a PC it opens the normal (mouse and keyboard) layout instead
+of the TV one. Pick `Tachyon-Windows-x64.zip` for Intel/AMD PCs or `Tachyon-Windows-arm64.zip` for
+Arm PCs, then:
+
+1. Settings > System > For developers (Windows 11) or Update & Security > For developers
+   (Windows 10): turn on **Developer Mode**. (The package is signed with a test certificate, not a
+   Store one.)
+2. Unzip it, right-click `Install.ps1` > **Run with PowerShell**, and accept the prompts: it installs
+   the certificate (once) and then the app.
+3. Start Tachyon from the Start menu and enter your server address.
+
+Every nightly has a higher version, so installing a newer one replaces the old one in place.
+
+## Mac
+
+`Tachyon-macOS.zip` holds `Tachyon.app`, the iPhone/iPad app built for Mac (Mac Catalyst), for
+Apple silicon and Intel, macOS 14 or newer. Unzip it and drag it to Applications. It is signed
+ad hoc, not notarized, so the first launch needs **right-click > Open > Open** (or System Settings >
+Privacy & Security > Open Anyway). If macOS says it "is damaged", run
+`xattr -dr com.apple.quarantine /Applications/Tachyon.app` once.
+
+## Linux
+
+For x64 and arm64:
+
+- **AppImage** (any distro): `chmod +x Tachyon-Linux-x64.AppImage` and run it. Some distros need
+  `libfuse2` for AppImages.
+- **.deb** (Debian, Ubuntu, Mint, Raspberry Pi OS): `sudo apt install ./Tachyon-Linux-x64.deb`,
+  then start Tachyon from the app menu.
+- **.tar.gz**: unpack anywhere and run `tachyon` inside it.
+
+It asks for your server address the first time (Tachyon > Change server… to switch later) and
+plays video in the window itself. The source is `apps/desktop`.

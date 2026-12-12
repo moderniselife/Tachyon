@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { envelope, hasHostPlayer, hostProfile, onHostEvent, parseHostEvent, sendToHost, XBOX_PROFILE } from './hostBridge';
+import { envelope, hasHostPlayer, hostProfile, onHostEvent, parseHostEvent, sendToHost, WINDOWS_PROFILE, XBOX_PROFILE } from './hostBridge';
 
 type W = { chrome?: unknown; __tachyonHost?: unknown };
 afterEach(() => {
@@ -38,6 +38,10 @@ describe('hostBridge', () => {
     (window as unknown as W).__tachyonHost = { platform: 'xbox' };
     expect(hasHostPlayer()).toBe(true);
     expect(hostProfile()).toBe(XBOX_PROFILE);
+    (window as unknown as W).__tachyonHost = { platform: 'windows' };
+    expect(hostProfile()).toBe(WINDOWS_PROFILE);
+    expect(WINDOWS_PROFILE.videoCodecs).not.toContain('hevc');
+    (window as unknown as W).__tachyonHost = { platform: 'xbox' };
     expect(sendToHost({ type: 'pause' })).toBe(true);
     expect(postMessage).toHaveBeenCalledWith({ tachyon: 'v1', type: 'pause' });
     const got = vi.fn();

@@ -8,7 +8,7 @@ using Windows.UI.Xaml.Navigation;
 
 namespace Tachyon.Xbox
 {
-    /// <summary>Hosts the Tachyon TV web UI; a native full-screen player takes over for playback.</summary>
+    /// <summary>Hosts the Tachyon web UI (the TV layout on Xbox); a native full-screen player takes over for playback.</summary>
     public sealed partial class MainPage : Page
     {
         NativePlayer _player;
@@ -59,7 +59,7 @@ namespace Tachyon.Xbox
                     || a.ProcessFailedKind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
                     Web.Reload();
             };
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript.OnDocumentCreated);
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript.OnDocumentCreated(ServerStore.IsXbox));
             core.WebMessageReceived += (s, a) => OnWebMessage(a.WebMessageAsJson);
             core.NavigationStarting += (s, a) => AppLog.Write("loading " + a.Uri.Split('?')[0]);
             core.NavigationCompleted += (s, a) =>
@@ -68,7 +68,7 @@ namespace Tachyon.Xbox
                 if (!a.IsSuccess && a.WebErrorStatus != Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled)
                     Frame.Navigate(typeof(SetupPage), "Could not load " + ServerStore.Url + ". Check the address and your network.");
             };
-            Web.Source = ServerStore.TvUri(ServerStore.Url);
+            Web.Source = ServerStore.StartUri(ServerStore.Url);
             Web.Focus(FocusState.Programmatic);
         }
 
@@ -99,6 +99,12 @@ namespace Tachyon.Xbox
             if (args.EventType != CoreAcceleratorKeyEventType.KeyDown || args.KeyStatus.WasKeyDown) return;
             switch (args.VirtualKey)
             {
+                case VirtualKey.Escape:
+                    // a keyboard on a PC: Escape closes the player; otherwise the page has it
+                    if (!_player.IsOpen) return;
+                    args.Handled = true;
+                    _player.Stop(true);
+                    break;
                 case VirtualKey.GamepadB:
                 case VirtualKey.GoBack:
                     args.Handled = true;

@@ -13,7 +13,7 @@ namespace Tachyon.Xbox
         {
             InitializeComponent();
             // The gamepad drives everything: no mouse cursor, no "mouse mode" prompts.
-            RequiresPointerMode = ApplicationRequiresPointerMode.WhenRequested;
+            if (ServerStore.IsXbox) RequiresPointerMode = ApplicationRequiresPointerMode.WhenRequested;
             Suspending += (s, e) => e.SuspendingOperation.GetDeferral().Complete();
             UnhandledException += (s, e) => AppLog.Crash(e.Message + Environment.NewLine + e.Exception);
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => AppLog.Write("unobserved task error: " + e.Exception);
@@ -21,8 +21,8 @@ namespace Tachyon.Xbox
 
         protected override void OnLaunched(LaunchActivatedEventArgs e)
         {
-            // Draw edge to edge: the web layout pads for the TV safe area itself.
-            ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
+            // On Xbox draw edge to edge: the web layout pads for the TV safe area itself.
+            if (ServerStore.IsXbox) ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
 
             if (!(Window.Current.Content is Frame frame))
             {

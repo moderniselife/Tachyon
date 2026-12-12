@@ -31,7 +31,11 @@ namespace Tachyon.Xbox
             return u.Scheme == "https" ? $"https://{host}" : $"http://{host}:8790";
         }
 
-        /// <summary>The page the web view opens: the TV layout is forced with ?tv=1.</summary>
-        public static Uri TvUri(string server) => new Uri(server.TrimEnd('/') + "/?tv=1");
+        /// <summary>Running on an Xbox (the same package also installs on Windows PCs).</summary>
+        public static bool IsXbox => Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
+
+        /// <summary>The page the web view opens: on Xbox the TV layout, forced with ?tv=1; on a PC the
+        /// normal one, for a mouse and keyboard.</summary>
+        public static Uri StartUri(string server) => new Uri(server.TrimEnd('/') + (IsXbox ? "/?tv=1" : "/"));
     }
 }

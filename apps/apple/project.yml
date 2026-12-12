@@ -57,7 +57,8 @@ targets:
         PRODUCT_NAME: Tachyon
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
-        SUPPORTS_MACCATALYST: NO
+        # The same app runs on Macs (Mac Catalyst); nightly builds attach it as Tachyon-macOS.zip.
+        SUPPORTS_MACCATALYST: YES
   TachyonTV:
     type: application
     platform: tvOS

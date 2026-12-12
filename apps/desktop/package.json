@@ -1,0 +1,72 @@
+{
+  "name": "tachyon-desktop",
+  "productName": "Tachyon",
+  "version": "1.0.0",
+  "description": "Tachyon for Linux: your Tachyon media server in its own window.",
+  "homepage": "https://github.com/moderniselife/Tachyon",
+  "author": {
+    "name": "Mojo Layers",
+    "email": "joe@mojos.email"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.mojolayers.tachyon",
+    "productName": "Tachyon",
+    "artifactName": "Tachyon-Linux-${arch}.${ext}",
+    "files": [
+      "src/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "linux": {
+      "category": "AudioVideo",
+      "icon": "build/icon.png",
+      "executableName": "tachyon",
+      "synopsis": "Your Tachyon media server",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "deb": {
+      "packageName": "tachyon-desktop"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moderniselife/Tachyon.git"
+  }
+}

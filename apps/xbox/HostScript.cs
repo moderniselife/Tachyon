@@ -2,11 +2,12 @@ namespace Tachyon.Xbox
 {
     static class HostScript
     {
-        /// <summary>Runs before the page's own scripts on every navigation.</summary>
-        public const string OnDocumentCreated = @"
+        /// <summary>Runs before the page's own scripts on every navigation: says which host this is
+        /// (the page hands playback to it), and on Xbox turns the TV layout on.</summary>
+        public static string OnDocumentCreated(bool xbox) => @"
 (function () {
-  window.__tachyonHost = { platform: 'xbox', version: '1.0' };
-  try { localStorage.setItem('tachyon.tv', 'on'); } catch (e) {}
+  window.__tachyonHost = { platform: '" + (xbox ? "xbox" : "windows") + @"', version: '1.0' };
+  " + (xbox ? "try { localStorage.setItem('tachyon.tv', 'on'); } catch (e) {}" : "") + @"
   // the page's own errors go to the app's log (tachyon.log), where they can be read later
   function send(text) {
     try { window.chrome.webview.postMessage({ tachyon: 'v1', type: 'log', text: String(text).slice(0, 4000) }); } catch (e) {}

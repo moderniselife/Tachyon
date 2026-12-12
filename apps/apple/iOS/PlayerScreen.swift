@@ -64,6 +64,19 @@ struct PlayerScreen: View {
             }
         }
         .hideSystemOverlays()
+        #if os(macOS)
+        // Mouse and keyboard: moving the pointer shows the controls; Space plays or pauses,
+        // the arrow keys skip 10 seconds, Escape closes the player.
+        .onContinuousHover { phase in
+            if case .active = phase { showControls() }
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(.space) { controller.togglePlay(); showControls(); return .handled }
+        .onKeyPress(.leftArrow) { controller.skip(by: -10); showControls(); return .handled }
+        .onKeyPress(.rightArrow) { controller.skip(by: 10); showControls(); return .handled }
+        .onExitCommand { app.playbackEnded() }
+        #endif
         .task { if !isPreview { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }

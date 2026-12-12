@@ -156,6 +156,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
+      # Every build gets its own version, so installing it over the last one replaces it cleanly
+      # (the same version installed twice can leave the console unable to start it: 0x80070002).
+      - name: Stamp the package version
+        run: |
+          $v = "1.0.${{ github.run_number }}.0"
+          $m = (Get-Content Package.appxmanifest -Raw) -replace '(<Identity [^>]*Version=")1\.0\.0\.0"', "`${1}$v`""
+          Set-Content Package.appxmanifest $m -NoNewline
+          Select-String -Path Package.appxmanifest -Pattern '<Identity '
       # A throw-away self-signed certificate: enough for Developer Mode sideloading, not the Store.
       # The subject must equal the Publisher in Package.appxmanifest.
       - name: Create test signing certificate

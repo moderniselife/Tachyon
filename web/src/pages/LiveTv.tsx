@@ -1,7 +1,7 @@
 import { ChannelLogo } from '../livetv/ChannelLogo';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { fmtDay, fmtTime, useChannelPages, useGuide, useLiveStatus, useNetworks, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
+import { fmtDay, fmtTime, GEO_BLOCKED, useChannelPages, useGuide, useLiveStatus, useNetworks, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
 import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { Skel } from '../components/Skeleton';
 import { GuideGrid } from '../livetv/GuideGrid';
@@ -45,6 +45,8 @@ export default function LiveTv() {
   const view = params.get('view') === 'channels' ? 'channels' : params.get('view') === 'guide' ? 'guide' : 'networks';
   const favOnly = params.get('fav') === '1';
   const networkId = params.get('network');
+  // Feeds that only play in another country are hidden unless this is picked.
+  const geoOnly = params.get('geo') === '1';
   const navigate = useNavigate();
   const { data: status } = useLiveStatus();
   const { data: networks, isLoading: netsLoading, error } = useNetworks();
@@ -53,7 +55,7 @@ export default function LiveTv() {
   // Searching from the networks page lists the matching channels from every network.
   const searching = view === 'networks' && q.trim().length > 0;
   // Channels a page at a time (a server can have 20,000 of them), only for the list and the guide.
-  const pages = useChannelPages({ network: networkId, fav: favOnly, q }, view !== 'networks' || searching);
+  const pages = useChannelPages({ network: networkId, fav: favOnly, q, category: geoOnly ? GEO_BLOCKED : null }, view !== 'networks' || searching);
   const list = useMemo(() => pages.data?.pages.flatMap((p) => p.items) ?? [], [pages.data]);
   const total = pages.data?.pages[0]?.total ?? 0;
   const more = useCallback(() => {
@@ -109,6 +111,7 @@ export default function LiveTv() {
           <button type="button" className={`chip focusable ${view === 'guide' ? 'is-on' : ''}`} aria-pressed={view === 'guide'} onClick={() => setView('guide')}>Guide</button>
           <button type="button" className={`chip focusable ${view === 'channels' ? 'is-on' : ''}`} aria-pressed={view === 'channels'} onClick={() => setView('channels')}>Channels</button>
           {view !== 'networks' && <button type="button" className={`chip focusable ${favOnly ? 'is-on' : ''}`} aria-pressed={favOnly} onClick={() => set('fav', favOnly ? null : '1')}>Favourites</button>}
+          {view !== 'networks' && <button type="button" className={`chip focusable ${geoOnly ? 'is-on' : ''}`} aria-pressed={geoOnly} title="Channels that only play in another country" onClick={() => set('geo', geoOnly ? null : '1')}>{GEO_BLOCKED}</button>}
           {view !== 'networks' && networkName && <button type="button" className="chip focusable is-on" aria-label={`Showing ${networkName} only: show every network`} onClick={() => set('network', null)}>{networkName} ✕</button>}
           {view === 'guide' && (
             <>

@@ -180,6 +180,7 @@ mod tests {
             categories: vec![],
             source_key: None,
             region: None,
+            geo_blocked: false,
             language: None,
         }
     }

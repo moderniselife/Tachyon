@@ -129,6 +129,11 @@ pub struct Channel {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// The playlist marks it "[Geo-blocked]" for a country this server is not in: hidden unless the
+    /// "Geo-blocked" category is picked (or it is a favourite). Filled in with the network.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub geo_blocked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]

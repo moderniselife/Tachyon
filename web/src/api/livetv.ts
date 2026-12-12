@@ -72,6 +72,9 @@ export interface NetworkDetail extends NetworkSummary {
   categories?: CategoryCount[];
 }
 
+/** The category of feeds that only play in another country (hidden unless asked for). */
+export const GEO_BLOCKED = 'Geo-blocked';
+
 /** Which channels: a network, a category, words in the name, favourites. */
 export interface ChannelFilter {
   network?: string | null;

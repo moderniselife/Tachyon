@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
-import { fmtTime, useLiveStatus, useNetworkPages, useNetworks, useSchedule, type Channel } from '../api/livetv';
+import { fmtTime, GEO_BLOCKED, useLiveStatus, useNetworkPages, useNetworks, useSchedule, type Channel } from '../api/livetv';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { useAmbient } from '../components/Ambient';
@@ -118,7 +118,7 @@ export default function LiveNetwork() {
           {categories.length > 1 && (
             <div className="chips" role="group" aria-label="Categories">
               <button type="button" className={`chip focusable ${!category ? 'is-on' : ''}`} aria-pressed={!category} onClick={() => setCategory(null)}>All</button>
-              {categories.slice(0, 24).map((c) => (
+              {[...categories.filter((c) => c.name !== GEO_BLOCKED).slice(0, 24), ...categories.filter((c) => c.name === GEO_BLOCKED)].map((c) => (
                 <button key={c.name} type="button" className={`chip focusable ${category === c.name ? 'is-on' : ''}`} aria-pressed={category === c.name} onClick={() => setCategory(category === c.name ? null : c.name)}>
                   {c.name} <span className="lt-dim">{c.count.toLocaleString()}</span>
                 </button>

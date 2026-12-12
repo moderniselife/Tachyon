@@ -176,6 +176,58 @@ pub fn categories(group: Option<&str>) -> Vec<String> {
     out
 }
 
+/// The category geo-blocked feeds are listed under.
+pub const GEO_BLOCKED: &str = "Geo-blocked";
+
+/// Marks a feed the playlist calls "[Geo-blocked]" (iptv-org's tag: it plays only in its own
+/// country). In this server's country it is an ordinary channel; elsewhere it is hidden behind
+/// the "Geo-blocked" category.
+pub fn mark_geo_blocked(c: &mut Channel, home: Option<&str>) {
+    if !c.name.to_ascii_lowercase().contains("[geo-blocked]") {
+        return;
+    }
+    if home.is_some() && c.region.as_deref() == home {
+        return;
+    }
+    c.geo_blocked = true;
+    if !c
+        .categories
+        .iter()
+        .any(|x| x.eq_ignore_ascii_case(GEO_BLOCKED))
+    {
+        c.categories.push(GEO_BLOCKED.to_string());
+    }
+}
+
+/// The country this server is in, by name as `region` gives it: the `livetv.country` setting
+/// (a code, "AU"), else `TACHYON_COUNTRY`, else Australia when a tuner is an Australian source.
+pub fn home_country(setting: Option<&str>, tuners: &[(String, String)]) -> Option<&'static str> {
+    let by_code = |c: &str| {
+        let c = c.trim().to_ascii_uppercase();
+        REGIONS.iter().find(|r| r.0 == c).map(|r| r.1)
+    };
+    if let Some(c) = setting.and_then(by_code) {
+        return Some(c);
+    }
+    if let Some(c) = std::env::var("TACHYON_COUNTRY")
+        .ok()
+        .as_deref()
+        .and_then(by_code)
+    {
+        return Some(c);
+    }
+    let australian = tuners.iter().any(|(name, kind)| {
+        let n = name.to_lowercase();
+        kind == "hdhomerun"
+            || by_name(name).is_some()
+            || n.contains("mjh")
+            || ["antenna", "free-to-air", "freeview", "australia"]
+                .iter()
+                .any(|w| n.contains(w))
+    });
+    australian.then_some("Australia")
+}
+
 fn is_mjh(url: &str) -> bool {
     let url = url.split('|').next().unwrap_or("").trim().to_lowercase();
     url.split("://")
@@ -338,10 +390,18 @@ impl ChannelPage {
                 return false;
             }
         }
-        if let Some(cat) = self.category.as_deref().filter(|c| !c.is_empty()) {
+        let cat = self.category.as_deref().filter(|c| !c.is_empty());
+        if let Some(cat) = cat {
             if !c.categories.iter().any(|x| x.eq_ignore_ascii_case(cat)) {
                 return false;
             }
+        }
+        // Geo-blocked feeds only when asked for (or kept as a favourite).
+        if c.geo_blocked
+            && !c.favourite
+            && !cat.is_some_and(|x| x.eq_ignore_ascii_case(GEO_BLOCKED))
+        {
+            return false;
         }
         if let Some(q) = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
             let name = c.name.to_lowercase();
@@ -579,6 +639,11 @@ pub fn category_counts(chans: &[Channel]) -> Vec<CategoryCount> {
         .map(|(name, count)| CategoryCount { name, count })
         .collect();
     v.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+    // Geo-blocked is a different kind of category: always the last one.
+    if let Some(i) = v.iter().position(|c| c.name == GEO_BLOCKED) {
+        let g = v.remove(i);
+        v.push(g);
+    }
     v
 }
 
@@ -597,6 +662,8 @@ struct Resolver {
     overrides: HashMap<i64, String>,
     meta: HashMap<String, Meta>,
     numbers: Arc<HashMap<i64, String>>,
+    /// The country this server is in (`home_country`).
+    home: Option<&'static str>,
 }
 
 impl Resolver {
@@ -658,11 +725,23 @@ impl LiveTv {
                 .fetch_all(pool)
                 .await?;
         let numbers = self.display_numbers(&tuners).await?;
+        let setting: Option<String> =
+            sqlx::query_scalar("SELECT value #>> '{}' FROM settings WHERE key = 'livetv.country'")
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+        let named: Vec<(String, String)> = tuners
+            .iter()
+            .map(|(_, n, k)| (n.clone(), k.clone()))
+            .collect();
+        let home = home_country(setting.as_deref(), &named);
         Ok(Resolver {
             tuners: tuners.into_iter().map(|(i, n, k)| (i, (n, k))).collect(),
             overrides: overrides.into_iter().collect(),
             meta: meta.into_iter().map(|m| (m.key.clone(), m)).collect(),
             numbers,
+            home,
         })
     }
 
@@ -708,6 +787,7 @@ impl LiveTv {
                 c.region = Some(name.to_string());
                 c.language = lang.map(str::to_string);
             }
+            mark_geo_blocked(c, r.home);
         }
         Ok(())
     }
@@ -739,6 +819,7 @@ impl LiveTv {
             .map(|(summary, chans)| {
                 let mut v: Vec<ChannelNowNext> = chans
                     .into_iter()
+                    .filter(|c| !c.geo_blocked || c.favourite)
                     .map(|c| ChannelNowNext {
                         now: nn.get(&c.id).and_then(|n| n.now.clone()),
                         next: nn.get(&c.id).and_then(|n| n.next.clone()),
@@ -821,6 +902,7 @@ impl LiveTv {
                 c.region = Some(name.to_string());
                 c.language = lang.map(str::to_string);
             }
+            mark_geo_blocked(&mut c, r.home);
             groups
                 .entry(key)
                 .or_insert_with(|| (derived, Vec::new()))
@@ -1240,6 +1322,7 @@ mod tests {
             categories: vec![],
             source_key: None,
             region: None,
+            geo_blocked: false,
             language: None,
         };
         let mut v = vec![
@@ -1376,6 +1459,72 @@ mod tests {
     }
 
     #[test]
+    fn geo_blocked_feeds_hide_outside_their_country() {
+        let chan = |id: i64, _tuner: i64, name: &str| Channel {
+            id,
+            tuner_id: 1,
+            tuner_name: String::new(),
+            number: id.to_string(),
+            name: name.into(),
+            logo: None,
+            hd: false,
+            group_title: None,
+            enabled: true,
+            favourite: false,
+            stream_url: String::new(),
+            drm: false,
+            video_codec: None,
+            audio_codec: None,
+            network: None,
+            categories: vec![],
+            source_key: None,
+            region: None,
+            geo_blocked: false,
+            language: None,
+        };
+        let mut c = chan(1, 1, "Adult Swim Rick and Morty (1080p) [Geo-blocked]");
+        c.region = Some("United States".into());
+        let mut au = c.clone();
+        mark_geo_blocked(&mut c, Some("Australia"));
+        assert!(c.geo_blocked);
+        assert_eq!(c.categories, vec![GEO_BLOCKED.to_string()]);
+        // in its own country it is an ordinary channel
+        mark_geo_blocked(&mut au, Some("United States"));
+        assert!(!au.geo_blocked);
+        // hidden by default, shown under its category, kept as a favourite
+        let all = ChannelPage::default();
+        assert!(!all.keeps(&c));
+        let geo = ChannelPage {
+            category: Some("geo-blocked".into()),
+            ..Default::default()
+        };
+        assert!(geo.keeps(&c));
+        c.favourite = true;
+        assert!(all.keeps(&c));
+        // untagged channels are untouched
+        let mut plain = chan(2, 1, "ABC News");
+        mark_geo_blocked(&mut plain, None);
+        assert!(!plain.geo_blocked && all.keeps(&plain));
+    }
+
+    #[test]
+    fn home_country_from_setting_or_tuners() {
+        assert_eq!(home_country(Some("us"), &[]), Some("United States"));
+        assert_eq!(
+            home_country(None, &[("Antenna".into(), "m3u".into())]),
+            Some("Australia")
+        );
+        assert_eq!(
+            home_country(None, &[("HDHomeRun".into(), "hdhomerun".into())]),
+            Some("Australia")
+        );
+        assert_eq!(
+            home_country(None, &[("iptv-org".into(), "m3u".into())]),
+            None
+        );
+    }
+
+    #[test]
     fn categories_split_and_skip_undefined() {
         assert_eq!(
             categories(Some("Animation;Classic; Entertainment")),
@@ -1429,6 +1578,7 @@ mod tests {
             overrides: HashMap::new(),
             meta,
             numbers: Default::default(),
+            home: None,
         };
         assert_eq!(r.colour("seven", None).as_deref(), Some("#000001"));
         assert_eq!(r.colour("nine", None).as_deref(), Some("#3090d8"));

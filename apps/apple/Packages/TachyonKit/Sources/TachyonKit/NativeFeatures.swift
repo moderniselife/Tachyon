@@ -401,3 +401,15 @@ public extension TachyonClient {
         try await get("/titles/\(Self.segment(titleId))/missing")
     }
 }
+
+// MARK: - Sign-in backdrop (`GET /auth/backdrop`, public)
+
+public extension TachyonClient {
+    /// Posters from the server's library for the sign-in screens; empty when the server has none,
+    /// is older, or has the backdrop switched off.
+    func backdropPosters(width: Int = 360) async -> [URL] {
+        struct Answer: Decodable { let posters: [String] }
+        guard let a: Answer = try? await get("/auth/backdrop") else { return [] }
+        return a.posters.compactMap { mediaURL("\($0)?w=\(width)") }
+    }
+}

@@ -673,12 +673,13 @@ async fn no_route_opens_without_a_token_and_admin_routes_stay_admin_only() {
     let (_, user) = t.make_user(&admin, "amy").await;
     let routes: Vec<(String, String, String)> =
         serde_json::from_str(include_str!("data/routes.json")).unwrap();
-    // Public by design: first-run check, invite checks, server status for apps, artwork, and
+    // Public by design: first-run check, invite checks, the sign-in posters, server status for apps, artwork, and
     // media fetched by URL capability (HLS sessions, subtitles), which other origins load.
     let public = |p: &str| {
         p.starts_with("/auth/setup")
             || p.starts_with("/auth/invite/")
             || p.starts_with("/auth/login")
+            || p.starts_with("/auth/backdrop")
             || p == "/status"
             || p == "/health"
             || p.starts_with("/art/")

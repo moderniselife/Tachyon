@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { PosterWall } from '../components/PosterWall';
 import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/Icons';
 import { useAuth } from '../lib/auth';
@@ -50,6 +51,7 @@ export default function Profiles() {
   const locked = profiles.find((p) => p.id === pinFor);
   return (
     <main className="auth" id="main">
+      <PosterWall />
       <div className="auth-card profiles-card">
         <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
         <h1>{locked ? `Enter ${locked.name}'s PIN` : "Who's watching?"}</h1>

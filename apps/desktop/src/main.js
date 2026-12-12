@@ -117,6 +117,20 @@ ipcMain.handle('tachyon:connect', async (_e, input) => {
 
 ipcMain.handle('tachyon:saved', () => readConfig().server || '');
 
+// The saved server's posters for the setup page's backdrop (none before a server is known).
+ipcMain.handle('tachyon:backdrop', async () => {
+  const server = readConfig().server;
+  if (!server) return [];
+  try {
+    const r = await fetch(server + '/api/v1/auth/backdrop', { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return (j.posters || []).map((p) => `${server}${p}?w=360`);
+  } catch {
+    return [];
+  }
+});
+
 function changeServer() {
   showSetup();
 }

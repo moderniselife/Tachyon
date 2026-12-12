@@ -2,17 +2,67 @@
     x:Class="Tachyon.Xbox.SetupPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Background="#07080C"
+    Background="#05060A"
     XYFocusKeyboardNavigation="Enabled">
-    <Grid Padding="96,64">
-        <StackPanel MaxWidth="900" VerticalAlignment="Center" Spacing="24">
-            <TextBlock Text="Tachyon" FontSize="56" FontWeight="SemiBold" Foreground="#7C9CFF" />
-            <TextBlock Text="Connect to your server" FontSize="32" />
-            <TextBlock x:Name="Message" TextWrapping="Wrap" FontSize="22" Opacity="0.7"
-                       Text="Enter the address of your Tachyon server, for example 192.168.1.20 or https://tachyon.example.com. A bare address uses port 8790." />
-            <TextBox x:Name="Address" PlaceholderText="192.168.1.20" FontSize="28" InputScope="Url" KeyDown="Address_KeyDown" />
-            <Button x:Name="ConnectButton" Content="Connect" FontSize="28" Padding="40,12" Click="Connect_Click" />
-            <TextBlock x:Name="Status" FontSize="22" Foreground="#FF7B7B" TextWrapping="Wrap" />
-        </StackPanel>
+    <!-- Laid out for a 1080p TV and scaled to fit any window (the same page runs on Windows PCs). -->
+    <Viewbox Stretch="Uniform">
+    <Grid Width="1920" Height="1080">
+        <!-- The library's posters (once a server is known), dimmed behind the panel. -->
+        <Grid x:Name="Wall" Margin="-60,-120,-60,-120" ColumnSpacing="26" Opacity="0.55" IsHitTestVisible="False" />
+        <Rectangle IsHitTestVisible="False">
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#E605060A" Offset="0" />
+                    <GradientStop Color="#8C05060A" Offset="0.55" />
+                    <GradientStop Color="#BF05060A" Offset="1" />
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+
+        <Grid Padding="128,96" ColumnSpacing="120">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="760" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel VerticalAlignment="Center" Spacing="32">
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <Canvas Width="56" Height="56">
+                        <Ellipse Canvas.Left="28" Canvas.Top="16" Width="23" Height="23" Fill="#8AA9FF" />
+                        <Line X1="3" Y1="28" X2="26" Y2="28" Stroke="#8AA9FF" StrokeThickness="3.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        <Line X1="10" Y1="18" X2="26" Y2="18" Stroke="#8AA9FF" StrokeThickness="3.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        <Line X1="10" Y1="38" X2="26" Y2="38" Stroke="#8AA9FF" StrokeThickness="3.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    </Canvas>
+                    <TextBlock Text="Tachyon" FontSize="36" FontWeight="SemiBold" Foreground="#F7F8FC" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="Connect to your server" FontSize="80" FontWeight="SemiBold" Foreground="#F7F8FC" TextWrapping="Wrap" LineHeight="84" />
+                <TextBlock x:Name="Message" FontSize="30" Foreground="#ADF0F3FF" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
+                           Text="Type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port 8790." />
+            </StackPanel>
+
+            <Border Grid.Column="1" VerticalAlignment="Center" CornerRadius="44" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="56">
+                <Border.Background>
+                    <AcrylicBrush BackgroundSource="Backdrop" TintColor="#05060A" TintOpacity="0.55" FallbackColor="#E605060A" />
+                </Border.Background>
+                <StackPanel Spacing="28">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="Server" FontSize="24" Foreground="#CCF0F3FF" />
+                        <TextBox x:Name="Address" PlaceholderText="192.168.1.20" FontSize="32" InputScope="Url" KeyDown="Address_KeyDown"
+                                 Padding="24,18" CornerRadius="22" Background="#0FFFFFFF" BorderBrush="#29FFFFFF" Foreground="#F7F8FC" />
+                    </StackPanel>
+                    <Button x:Name="ConnectButton" Click="Connect_Click" HorizontalAlignment="Stretch" Height="88" CornerRadius="44"
+                            Background="#F7F8FC" Foreground="#05060A" FontSize="32" FontWeight="SemiBold">
+                        <TextBlock x:Name="ConnectLabel" Text="Connect" />
+                    </Button>
+                    <Border x:Name="StatusBox" Visibility="Collapsed" CornerRadius="24" Padding="26,22" Background="#1FFF453A" BorderBrush="#59FF453A" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="18">
+                            <FontIcon Glyph="&#xE783;" FontSize="30" Foreground="#FF8A80" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <TextBlock x:Name="Status" FontSize="24" Foreground="#FFD2CE" TextWrapping="Wrap" MaxWidth="560" LineHeight="34" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
+    </Viewbox>
 </Page>

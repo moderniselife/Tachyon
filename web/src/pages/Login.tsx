@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
 import { Logo } from '../components/Icons';
+import { PosterWall } from '../components/PosterWall';
 import { useAuth } from '../lib/auth';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -58,10 +59,11 @@ export default function Login() {
 
   return (
     <main className="auth" id="main">
+      <PosterWall />
       <div className="auth-card">
-        <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
+        <div className="auth-brand"><Logo size={34} /><span>Tachyon</span></div>
         <h1>{needsSetup ? 'Create your account' : 'Sign in'}</h1>
-        <p className="auth-sub">{needsSetup ? 'This server is new. Create the admin account to get started.' : 'Your media, one round trip away.'}</p>
+        <p className="auth-sub">{needsSetup ? 'This server is new. Create the admin account to get started.' : `to ${window.location.host}`}</p>
         <form onSubmit={submit} className="auth-form">
           <label>
             <span>Username</span>
@@ -87,6 +89,7 @@ export default function Login() {
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button type="submit" className="btn btn-primary focusable" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
+        {!needsSetup && <p className="auth-help">Forgot your password? The person who runs this server can reset it from Settings.</p>}
         {MOCK && <p className="auth-note">Mock API enabled: any username and password works.</p>}
       </div>
     </main>

@@ -170,33 +170,56 @@ private struct BookList: View {
 
 private struct WatchSignIn: View {
     @Environment(WatchModel.self) private var model
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(Color(red: 0.54, green: 0.66, blue: 1))
+                        Text("Open Tachyon on your iPhone")
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("Your watch signs in as your phone does, in a moment.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    NavigationLink { WatchSignInForm() } label: {
+                        Text("Sign in on watch").frame(maxWidth: .infinity)
+                    }
+                    .tint(Color(red: 0.54, green: 0.66, blue: 1))
+                    .padding(.top, 6)
+                }
+            }
+            .navigationTitle("Tachyon")
+        }
+    }
+}
+
+private struct WatchSignInForm: View {
+    @Environment(WatchModel.self) private var model
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text("Open Tachyon on your iPhone and sign in: the watch connects by itself.")
-                        .font(.footnote)
-                }
-                Section("Or sign in here") {
-                    TextField("Server", text: $server)
-                        .textContentType(.URL)
-                    TextField("Username", text: $username)
-                        .textContentType(.username)
-                    SecureField("Password", text: $password)
-                    Button(model.busy ? "Signing in…" : "Sign in") {
-                        Task { await model.signIn(server: server, username: username, password: password) }
-                    }
-                    .disabled(model.busy || server.isEmpty || username.isEmpty)
-                }
-                if let e = model.errorMessage {
-                    Text(e).font(.footnote).foregroundStyle(.red)
-                }
+        Form {
+            TextField("Server", text: $server)
+                .textContentType(.URL)
+            TextField("Username", text: $username)
+                .textContentType(.username)
+            SecureField("Password", text: $password)
+            Button(model.busy ? "Signing in…" : "Sign in") {
+                Task { await model.signIn(server: server, username: username, password: password) }
             }
-            .navigationTitle("Tachyon")
+            .disabled(model.busy || server.isEmpty || username.isEmpty)
+            if let e = model.errorMessage {
+                Text(e).font(.footnote).foregroundStyle(.red)
+            }
         }
+        .navigationTitle("Sign in")
     }
 }

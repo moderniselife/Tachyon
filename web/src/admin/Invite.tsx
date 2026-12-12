@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { PosterWall } from '../components/PosterWall';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, PROFILE_KEY, TOKEN_KEY } from '../api/client';
 import { Logo } from '../components/Icons';
@@ -68,6 +69,7 @@ export default function Invite() {
 
   return (
     <main className="auth" id="main">
+      <PosterWall />
       <div className="auth-card">
         <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
         {state === 'checking' && <p className="auth-sub" role="status">Checking your invite…</p>}

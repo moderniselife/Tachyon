@@ -83,6 +83,9 @@ data class MediaRequests(val items: List<MediaRequest> = emptyList())
 @Serializable
 data class CreateRequestBody(val mediaType: String, val tmdbId: Long, val seasons: List<Int>? = null)
 
+@Serializable
+data class BackdropPosters(val posters: List<String> = emptyList())
+
 /** `GET /titles/{id}/missing`: seasons the library doesn't have, aired or not out yet. */
 @Serializable
 data class MissingReport(

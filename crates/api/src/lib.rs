@@ -10,6 +10,7 @@ pub mod ai;
 mod analysis;
 pub mod art;
 pub mod auth;
+pub mod backdrop;
 pub mod badges;
 pub mod canary;
 mod channels;
@@ -343,6 +344,7 @@ where
         .route("/auth/login", post(login))
         .route("/auth/setup", get(setup_needed).post(setup))
         .route("/auth/me", get(me))
+        .merge(backdrop::router())
         .merge(parental::router())
         .route("/home", get(home))
         .route("/libraries", get(libraries))
@@ -874,11 +876,21 @@ async fn art_image(
     Query(q): Query<ArtQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    serve_art(&state, &key, q.w, &headers).await
+}
+
+/// Artwork bytes for `key` at width `w`, with a forever cache and ETag revalidation.
+pub(crate) async fn serve_art(
+    state: &ApiState,
+    key: &str,
+    w: Option<u32>,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let store = state
         .art
         .as_ref()
         .ok_or_else(|| ApiError::not_found("no artwork store"))?;
-    let v = match store.variant(&key, q.w).await {
+    let v = match store.variant(key, w).await {
         Ok(v) => v,
         Err(ArtError::NotFound) => return Err(ApiError::not_found("no such artwork")),
         Err(e) => return Err(ApiError::internal(&e.to_string())),

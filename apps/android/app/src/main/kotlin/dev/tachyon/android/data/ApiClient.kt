@@ -91,6 +91,10 @@ class ApiClient(
     private suspend fun postUnit(path: String, body: String? = null) = call("POST", path, emptyMap(), body) { }
 
     // ---- auth ----
+    /** Posters for the sign-in screens (public, `GET /auth/backdrop`): absolute addresses, or none. */
+    suspend fun backdropPosters(baseUrl: String): List<String> =
+        runCatching { get("/auth/backdrop", BackdropPosters.serializer(), base = baseUrl).posters }.getOrDefault(emptyList())
+            .map { baseUrl.trimEnd('/') + it + "?w=360" }
     suspend fun setupNeeded(baseUrl: String? = null): Boolean = get("/auth/setup", SetupNeeded.serializer(), base = baseUrl).needed
     /** [code]: the authenticator or recovery code, for accounts with two-step sign-in. */
     suspend fun login(username: String, password: String, code: String? = null) =

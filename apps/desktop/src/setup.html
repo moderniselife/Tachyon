@@ -2,42 +2,58 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
     <title>Tachyon</title>
     <style>
-      :root { color-scheme: dark; }
-      body {
-        margin: 0; min-height: 100vh; display: grid; place-items: center;
-        background: #07080C; color: #E9EAF0;
-        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      }
-      form { width: min(420px, 88vw); }
-      h1 { font-size: 28px; margin: 0 0 6px; font-weight: 650; letter-spacing: -0.01em; }
-      p { margin: 0 0 22px; color: #9A9DB0; }
-      label { display: block; font-size: 13px; color: #9A9DB0; margin-bottom: 6px; }
-      input {
-        width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 8px;
-        border: 1px solid #2A2D3A; background: #10121A; color: inherit; font: inherit;
-      }
-      input:focus { outline: 2px solid #6C7BFF; outline-offset: 1px; border-color: transparent; }
-      button {
-        margin-top: 14px; width: 100%; padding: 11px; border: 0; border-radius: 8px;
-        background: #6C7BFF; color: #fff; font: inherit; font-weight: 600; cursor: pointer;
-      }
+      :root { color-scheme: dark; --night: #05060a; --ink: #f7f8fc; --ink2: rgba(240, 243, 255, 0.68); --accent: #8aa9ff; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: var(--night); color: var(--ink); font: 15px/1.5 Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .art { position: relative; overflow: hidden; }
+      .wall { position: absolute; inset: -20px; display: flex; gap: 14px; filter: blur(3px) saturate(120%); opacity: 0.8; }
+      .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+      .col:nth-child(odd) { transform: translateY(-70px); }
+      .col:nth-child(even) { transform: translateY(23px); }
+      .col img, .col i { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
+      .art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5, 6, 10, 0.1) 40%, var(--night) 100%); }
+      main { display: flex; flex-direction: column; justify-content: center; gap: 26px; padding: 64px 72px 64px 40px; max-width: 620px; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 20px; }
+      h1 { margin: 0 0 10px; font-size: 38px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+      p { margin: 0; color: var(--ink2); }
+      label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: rgba(240, 243, 255, 0.8); }
+      input { height: 52px; padding: 0 16px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06); color: var(--ink); font: 500 17px inherit; font-family: inherit; }
+      input::placeholder { color: rgba(240, 243, 255, 0.44); }
+      input:focus { outline: none; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.7), 0 0 22px 2px rgba(138, 169, 255, 0.4); }
+      button { height: 50px; padding: 0 32px; border: 0; border-radius: 25px; background: var(--ink); color: var(--night); font: 600 16px inherit; font-family: inherit; cursor: pointer; align-self: flex-start; }
       button:disabled { opacity: 0.6; cursor: default; }
-      button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-      #error { color: #FF8A8A; min-height: 1.5em; margin: 12px 0 0; }
+      button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--night), 0 0 0 5px var(--accent); }
+      .error { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; background: rgba(255, 69, 58, 0.12); border: 1px solid rgba(255, 69, 58, 0.35); color: #ffd2ce; font-size: 14px; }
+      .error[hidden] { display: none; }
+      .error svg { flex-shrink: 0; margin-top: 1px; }
+      @media (max-width: 760px) { body { grid-template-columns: 1fr; } .art { display: none; } main { padding: 40px 28px; } }
     </style>
   </head>
   <body>
-    <form id="f">
-      <h1>Tachyon</h1>
-      <p>Enter the address of your Tachyon server.</p>
-      <label for="server">Server address</label>
-      <input id="server" placeholder="192.168.1.20 or https://tachyon.example.com" autofocus required />
-      <button id="go" type="submit">Connect</button>
-      <p id="error" role="alert"></p>
-    </form>
+    <div class="art" aria-hidden="true"><div class="wall" id="wall"></div></div>
+    <main>
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="24" cy="17" r="7" fill="#8AA9FF"></circle><path d="M2 17h14M6 11h10M6 23h10" stroke="#8AA9FF" stroke-width="2" stroke-linecap="round"></path></svg>
+        Tachyon
+      </div>
+      <div>
+        <h1>Connect to your server</h1>
+        <p>Type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port 8790.</p>
+      </div>
+      <form id="f" style="display: contents">
+        <label>Server address
+          <input id="server" placeholder="192.168.1.20 or https://tachyon.example.com" autofocus required />
+        </label>
+        <button id="go" type="submit">Connect</button>
+      </form>
+      <div class="error" id="error" role="alert" hidden>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF8A80" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16.5v.5"></path></svg>
+        <span id="error-text"></span>
+      </div>
+    </main>
     <script src="setup.js"></script>
   </body>
 </html>

@@ -4,7 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.border
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -47,16 +51,63 @@ fun Logo(modifier: Modifier = Modifier) {
     }
 }
 
+/** The library's posters behind the sign-in screens: staggered columns, each with different posters.
+ *  Blurred behind a card on TVs and tablets; sharp across the top on a phone. */
 @Composable
-private fun CenteredForm(content: @Composable ColumnScope.() -> Unit) {
+fun PosterWall(posters: List<String>, blurred: Boolean, modifier: Modifier = Modifier) {
+    val columns = if (blurred) 9 else 5
+    val gap = if (blurred) 18.dp else 10.dp
+    Row(
+        modifier.then(if (blurred) Modifier.blur(26.dp).alpha(0.6f) else Modifier).padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        for (c in 0 until columns) {
+            Column(Modifier.weight(1f).offset(y = if (c % 2 == 0) (-60).dp else 20.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
+                for (r in 0 until 4) {
+                    val url = if (posters.isEmpty()) null else posters[(c * 4 + r) * 7 % posters.size]
+                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(if (blurred) 14.dp else 10.dp)).background(Color(0x0DFFFFFF))) {
+                        if (url != null) coil3.compose.AsyncImage(model = url, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A sign-in or setup screen: posters across the top and the form under them on a phone; on a TV
+ *  or tablet the posters fill the screen, blurred, behind one glass card. */
+@Composable
+private fun CenteredForm(posters: List<String> = emptyList(), content: @Composable ColumnScope.() -> Unit) {
     val tv = LocalIsTv.current
-    Box(Modifier.fillMaxSize().background(TColors.Ground).imePadding(), contentAlignment = Alignment.Center) {
+    val wide = tv || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    Box(Modifier.fillMaxSize().background(TColors.Ground).imePadding(), contentAlignment = if (wide) Alignment.Center else Alignment.BottomCenter) {
+        if (wide) {
+            PosterWall(posters, blurred = true, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0x5905060A), Color(0xDB05060A)), radius = 1600f)))
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                PosterWall(posters, blurred = false, Modifier.fillMaxWidth().height(440.dp).clipToBounds())
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0x3305060A), 0.32f to Color(0x9905060A), 0.55f to TColors.Ground)))
+            }
+        }
         Column(
-            Modifier.widthIn(max = if (tv) 380.dp else 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+            Modifier.widthIn(max = if (tv) 520.dp else if (wide) 440.dp else 560.dp).fillMaxWidth()
+                .then(if (wide) Modifier.clip(RoundedCornerShape(32.dp)).background(Color(0xD905060A)).border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(32.dp)).padding(16.dp) else Modifier)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content,
         )
     }
+}
+
+/** An error under a form: a red-tinted box that wraps onto as many lines as it needs. */
+@Composable
+private fun ErrorBox(message: String) {
+    Text(
+        message, color = Color(0xFFFFD2CE), fontSize = 14.sp, lineHeight = 21.sp,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x1FFF453A))
+            .border(1.dp, Color(0x59FF453A), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+    )
 }
 
 
@@ -69,7 +120,7 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
         Logo()
         Spacer(Modifier.height(8.dp))
         Text("Connect to your server", style = MaterialTheme.typography.headlineMedium)
-        Text("Enter the address of your Tachyon server. The default port is ${Urls.DEFAULT_PORT}.", color = TColors.Muted, fontSize = 14.sp)
+        Text("Type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port ${Urls.DEFAULT_PORT}.", color = TColors.Muted, fontSize = 15.sp)
         TTextField(
             vm.input, { vm.input = it; vm.error = null }, "Server address",
             Modifier.focusRequester(focus),
@@ -77,7 +128,7 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
             keyboardActions = KeyboardActions(onGo = { vm.connect(onConnected) }),
         )
         Text("e.g. 192.168.1.20 or http://tachyon.local:${Urls.DEFAULT_PORT}", color = TColors.Dim, fontSize = 12.sp)
-        vm.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
+        vm.error?.let { ErrorBox(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TButton(if (vm.checking) "Connecting..." else "Connect", { vm.connect(onConnected) }, primary = true, enabled = !vm.checking)
             TButton(if (vm.scanning) "Scanning..." else "Find on network", { vm.scan() }, enabled = !vm.scanning)
@@ -93,18 +144,19 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
 
 @Composable
 fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
+    val posters by produceState(emptyList<String>(), server) { value = vm.backdrop(server) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(vm.needsSetup) { runCatching { focus.requestFocus() } }
     val setup = vm.needsSetup == true
-    CenteredForm {
+    CenteredForm(posters) {
         Logo()
         Spacer(Modifier.height(8.dp))
         Text(if (setup) "Create your account" else "Sign in", style = MaterialTheme.typography.headlineMedium)
         Text(
-            if (setup) "First run: this becomes the admin account for $server." else server.removePrefix("http://"),
+            if (setup) "First run: this becomes the admin account for $server." else "to " + server.removePrefix("http://").removePrefix("https://"),
             color = TColors.Muted, fontSize = 14.sp,
         )
         TTextField(user, { user = it; vm.needsCode = false; code = "" }, "Username", Modifier.focusRequester(focus),
@@ -118,7 +170,8 @@ fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { vm.submit(user, pass, code) }))
         }
-        vm.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
+        vm.error?.let { ErrorBox(it) }
+        if (!setup) Text("Forgot your password? The person who runs this server can reset it from Settings.", color = TColors.Muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TButton(if (vm.busy) "Please wait..." else if (setup) "Create account" else "Sign in", { vm.submit(user, pass, code) }, primary = true, enabled = !vm.busy && vm.needsSetup != null)
             TButton("Change server", onChangeServer)

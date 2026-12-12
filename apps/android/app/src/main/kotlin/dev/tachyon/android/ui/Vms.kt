@@ -64,6 +64,9 @@ class ConnectVm(private val app: AppContainer) : ViewModel() {
 }
 
 class AuthVm(private val app: AppContainer) : ViewModel() {
+    /** Posters for the sign-in screen's backdrop. */
+    suspend fun backdrop(server: String): List<String> = app.api.backdropPosters(server)
+
     var needsSetup by mutableStateOf<Boolean?>(null)
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)

@@ -61,6 +61,7 @@ namespace Tachyon.Xbox
             };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript.OnDocumentCreated);
             core.WebMessageReceived += (s, a) => OnWebMessage(a.WebMessageAsJson);
+            core.NavigationStarting += (s, a) => AppLog.Write("loading " + a.Uri.Split('?')[0]);
             core.NavigationCompleted += (s, a) =>
             {
                 if (!a.IsSuccess) AppLog.Write("page failed to load: " + a.WebErrorStatus);
@@ -81,6 +82,7 @@ namespace Tachyon.Xbox
                 case "pause": _player.Pause(); break;
                 case "resume": _player.Resume(); break;
                 case "seek": _player.Seek(msg.GetNamedNumber("positionMs", 0)); break;
+                case "log": AppLog.Write(msg.GetNamedString("text", "")); break;
             }
         }
 

@@ -7,6 +7,17 @@ namespace Tachyon.Xbox
 (function () {
   window.__tachyonHost = { platform: 'xbox', version: '1.0' };
   try { localStorage.setItem('tachyon.tv', 'on'); } catch (e) {}
+  // the page's own errors go to the app's log (tachyon.log), where they can be read later
+  function send(text) {
+    try { window.chrome.webview.postMessage({ tachyon: 'v1', type: 'log', text: String(text).slice(0, 4000) }); } catch (e) {}
+  }
+  window.addEventListener('error', function (e) {
+    send('page error: ' + (e.message || e) + (e.filename ? ' at ' + e.filename + ':' + e.lineno + ':' + e.colno : '') + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e.reason;
+    send('page promise rejected: ' + (r && (r.stack || r.message) || r));
+  });
 })();";
 
         /// <summary>The B button: the web UI's spatial navigation treats Escape as Back (modals first, then history).</summary>

@@ -108,6 +108,7 @@ namespace Tachyon.Xbox
                     _post(new JsonObject { ["type"] = JsonValue.CreateStringValue("state"), ["state"] = JsonValue.CreateStringValue(state) });
                 });
 
+                AppLog.Write("player: playing " + uri.GetLeftPart(UriPartial.Path) + (_live ? " (live)" : ""));  // no query: it carries the token
                 _view.SetMediaPlayer(_mp);
                 _view.Visibility = Visibility.Visible;
                 _view.Focus(FocusState.Programmatic);
@@ -141,6 +142,7 @@ namespace Tachyon.Xbox
 
         void Fail(string message)
         {
+            AppLog.Write("player: " + message);
             _post(new JsonObject { ["type"] = JsonValue.CreateStringValue("error"), ["message"] = JsonValue.CreateStringValue(message) });
             Stop(true);
         }

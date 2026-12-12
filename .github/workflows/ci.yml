@@ -173,6 +173,14 @@ jobs:
           -scheme "$APPLE_SCHEME"
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
+      # The iPhone/iPad app is also a native Mac app (same target, macOS destination).
+      - name: Build for macOS
+        run: >-
+          set -o pipefail;
+          xcodebuild build
+          -scheme "$APPLE_SCHEME"
+          -destination 'generic/platform=macOS'
+          CODE_SIGNING_ALLOWED=NO
       - name: Build for tvOS Simulator
         run: >-
           set -o pipefail;

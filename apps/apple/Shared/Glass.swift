@@ -60,7 +60,7 @@ extension View {
     @ViewBuilder
     func glassSurface<S: Shape>(shape: S, weight: GlassWeight = .regular) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, tvOS 26, *) {
+        if #available(iOS 26, tvOS 26, macOS 26, *) {
             if weight == .thick {
                 // A sheet: the glass sits behind its content so a lifted poster stays on top of the edge.
                 self.background { shape.fill(Palette.night.opacity(0.35)).glassEffect(.regular, in: shape) }

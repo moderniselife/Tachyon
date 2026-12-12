@@ -179,7 +179,7 @@ struct BookView: View {
         .task(id: app.refreshToken) { await load() }
         .pushedScreen()
         #if os(iOS)
-        .fullScreenCover(item: $reading) { target in
+        .coverScreen(item: $reading) { target in
             SafariView(url: target.url).ignoresSafeArea()
         }
         #endif

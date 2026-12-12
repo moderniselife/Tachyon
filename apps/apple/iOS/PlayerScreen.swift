@@ -63,8 +63,7 @@ struct PlayerScreen: View {
                 )
             }
         }
-        .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
+        .hideSystemOverlays()
         .task { if !isPreview { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
@@ -453,6 +452,57 @@ struct PlayerScreen: View {
     }
 }
 
+#if os(macOS)
+/// AirPlay route picker (the system button); the player allows external playback.
+struct AirPlayButton: NSViewRepresentable {
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.isRoutePickerButtonBordered = false
+        return v
+    }
+
+    func updateNSView(_ v: AVRoutePickerView, context: Context) {}
+}
+
+/// The video surface: a layer-backed view holding the player's layer.
+final class PlayerNSView: NSView {
+    let playerLayer = AVPlayerLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer = CALayer()
+        layer?.backgroundColor = NSColor.black.cgColor
+        playerLayer.videoGravity = .resizeAspect
+        playerLayer.frame = bounds
+        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer?.addSublayer(playerLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layout() {
+        super.layout()
+        playerLayer.frame = bounds
+    }
+}
+
+struct PlayerLayerView: NSViewRepresentable {
+    let player: AVPlayer
+    var pip: PiPHolder?
+
+    func makeNSView(context: Context) -> PlayerNSView {
+        let v = PlayerNSView()
+        v.playerLayer.player = player
+        pip?.attach(v.playerLayer)
+        return v
+    }
+
+    func updateNSView(_ v: PlayerNSView, context: Context) {
+        if v.playerLayer.player !== player { v.playerLayer.player = player }
+    }
+}
+#else
 /// AirPlay route picker (the system button); the player allows external playback.
 struct AirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
@@ -516,6 +566,7 @@ struct PlayerLayerView: UIViewRepresentable {
         if uiView.playerLayer.player !== player, UIApplication.shared.applicationState != .background { uiView.playerLayer.player = player }
     }
 }
+#endif
 
 /// Picture in Picture for the custom player: started from the button, or on its own when the app
 /// goes to the background while a video plays.
@@ -531,7 +582,9 @@ final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
         guard AVPictureInPictureController.isPictureInPictureSupported(), controller?.playerLayer !== layer,
               let c = AVPictureInPictureController(playerLayer: layer) else { return }
         c.delegate = self
+        #if os(iOS)
         c.canStartPictureInPictureAutomaticallyFromInline = true
+        #endif
         possible = c.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
             let ok = c.isPictureInPicturePossible
             Task { @MainActor in self?.isPossible = ok }

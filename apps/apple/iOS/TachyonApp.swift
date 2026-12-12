@@ -2,7 +2,9 @@ import SwiftUI
 
 @main
 struct TachyonApp: App {
+    #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    #endif
     @State private var model: AppModel
     @State private var offline: OfflineManager
 

@@ -45,9 +45,7 @@ final class OfflinePlayerController {
             phase = .failed("This download is no longer on the device.")
             return
         }
-        let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .moviePlayback)
-        try? s.setActive(true)
+        PlatformAudio.activate(movie: true)
         player.allowsExternalPlayback = true
 
         let playerItem = AVPlayerItem(url: url)
@@ -212,8 +210,7 @@ struct OfflinePlayerScreen: View {
                 .padding(24)
             }
         }
-        .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
+        .hideSystemOverlays()
         .onAppear { controller.start(item: item, manager: offline) }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }

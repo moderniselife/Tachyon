@@ -85,7 +85,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS (Mac Catalyst build of the iPad app)
+    name: macOS (native Mac app)
     runs-on: macos-latest
     defaults:
       run:
@@ -113,7 +113,7 @@ jobs:
           xcodebuild archive \
             -project Tachyon.xcodeproj \
             -scheme Tachyon \
-            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -destination 'generic/platform=macOS' \
             -archivePath "$RUNNER_TEMP/Tachyon-macOS.xcarchive" \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""

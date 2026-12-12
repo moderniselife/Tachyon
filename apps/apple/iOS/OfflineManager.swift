@@ -1,11 +1,14 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 import TachyonKit
 import Observation
 
 /// One background session for the whole app. The app delegate hands it the system's completion handler.
 let sharedDownloadEngine = DownloadEngine()
 
+#if os(iOS)
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == DownloadEngine.sessionIdentifier else {
@@ -15,6 +18,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         sharedDownloadEngine.backgroundCompletion = completionHandler
     }
 }
+#endif
 
 /// Offline downloads on this device: asks the server for a file, copies it with a background URLSession,
 /// keeps the list in `OfflineStore`, and sends what was watched offline when the network is back.

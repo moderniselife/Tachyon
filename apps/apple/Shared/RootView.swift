@@ -28,31 +28,31 @@ struct RootView: View {
                 await app.loadTaste()
             }
         }
-        .fullScreenCover(isPresented: $bindable.showTaste) {
+        .coverScreen(isPresented: $bindable.showTaste) {
             TasteView(editing: app.tasteEditing)
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
-        .fullScreenCover(item: $bindable.playing, onDismiss: { app.refreshToken += 1; app.syncTopShelf() }) { target in
+        .coverScreen(item: $bindable.playing, onDismiss: { app.refreshToken += 1; app.syncTopShelf() }) { target in
             PlayerScreen(titleId: target.titleId, queue: target.queue, fileId: target.fileId)
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
-        .fullScreenCover(item: $bindable.livePlaying) { target in
+        .coverScreen(item: $bindable.livePlaying) { target in
             LivePlayerScreen(channelId: target.channelId)
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
-        .fullScreenCover(isPresented: $bindable.showNowPlaying) {
+        .coverScreen(isPresented: $bindable.showNowPlaying) {
             NowPlayingView()
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
-        .fullScreenCover(isPresented: $bindable.showAudiobook) {
+        .coverScreen(isPresented: $bindable.showAudiobook) {
             AudiobookPlayerView()
                 .environment(app)
                 .environment(\.accent, app.accentColor)

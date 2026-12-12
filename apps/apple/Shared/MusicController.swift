@@ -1,7 +1,11 @@
 import SwiftUI
 import AVFoundation
 import Combine
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 import TachyonKit
 import Observation
 

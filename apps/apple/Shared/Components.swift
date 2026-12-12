@@ -1,6 +1,10 @@
 import SwiftUI
 import TachyonKit
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 // MARK: - Images
 

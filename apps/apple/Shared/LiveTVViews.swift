@@ -26,9 +26,7 @@ final class LiveController {
         guard let client = app.client else { return }
         self.client = client
         phase = .loading
-        let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .moviePlayback)
-        try? s.setActive(true)
+        PlatformAudio.activate(movie: true)
         do {
             let live = try await client.playChannel(id: channelId)
             if Task.isCancelled {
@@ -74,10 +72,11 @@ final class LiveController {
             session = nil
             Task.detached { try? await client.stopLive(sessionId: id) }
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        PlatformAudio.deactivate()
     }
 }
 
+#if !os(macOS)
 /// AVPlayerViewController for live streams (native remote handling on tvOS, system controls on iOS).
 struct NativeVideo: UIViewControllerRepresentable {
     let player: AVPlayer
@@ -98,6 +97,7 @@ struct NativeVideo: UIViewControllerRepresentable {
         if vc.player !== player { vc.player = player }
     }
 }
+#endif
 
 struct LivePlayerScreen: View {
     @Environment(AppModel.self) private var app

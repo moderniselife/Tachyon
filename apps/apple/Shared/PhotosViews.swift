@@ -67,7 +67,7 @@ struct PhotosView: View {
         #if os(iOS)
         .refreshable { await reload() }
         #endif
-        .fullScreenCover(item: $viewer) { start in
+        .coverScreen(item: $viewer) { start in
             PhotoViewer(photos: pager.items, start: start.index)
                 .environment(app)
                 .environment(\.accent, app.accentColor)

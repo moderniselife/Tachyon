@@ -182,7 +182,11 @@ struct TitleView: View {
     /// "Something else" asks for a few words before it is sent.
     @State private var describing: (id: String, problem: IssueProblem)?
     @State private var describeText = ""
+    #if os(macOS)
+    private let sizeClass: UserInterfaceSizeClass? = .regular
+    #else
     @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     var body: some View {
         Group {

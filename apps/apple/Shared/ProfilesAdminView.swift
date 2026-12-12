@@ -52,7 +52,7 @@ struct ProfilesAdminView: View {
                 }
             }
         }
-        .fullScreenCover(item: $pad) { session in
+        .coverScreen(item: $pad) { session in
             PinChangePad(profile: session.profile, flow: session.flow) { result in
                 pad = nil
                 if let result { message = result; error = nil }

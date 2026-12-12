@@ -113,9 +113,7 @@ final class PlaybackController {
     }
 
     private func configureAudioSession() {
-        let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .moviePlayback)
-        try? s.setActive(true)
+        PlatformAudio.activate(movie: true)
     }
 
     private func resetForNewItem() {
@@ -484,7 +482,7 @@ final class PlaybackController {
             nowPlayingInstalled = false
         }
         #endif
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        PlatformAudio.deactivate()
     }
 
     // MARK: Lock screen and Control Centre (iPhone and iPad; tvOS's own player does this)

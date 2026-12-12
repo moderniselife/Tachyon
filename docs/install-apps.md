@@ -12,7 +12,7 @@ The native apps are built by the `Apps (sideload builds)` workflow and attached 
 | `Tachyon-tvOS-unsigned.ipa` | Apple TV |
 | `Tachyon-Android-<version>.apk` | Android phones and tablets |
 | `Tachyon-AndroidTV-<version>.apk` | Android TV, Google TV, Fire TV (same app, named for convenience) |
-| `Tachyon-macOS.zip` | Macs, Apple silicon and Intel (the iPad app built for Mac) |
+| `Tachyon-macOS.zip` | Macs, Apple silicon and Intel (the native Mac version of the app) |
 | `Tachyon-Windows-x64.zip` | Windows 10/11 PCs (Intel and AMD) |
 | `Tachyon-Windows-arm64.zip` | Windows 11 on Arm PCs (Snapdragon) |
 | `Tachyon-Xbox-x64.zip` | Xbox One and Series X/S in Developer Mode (the same package as Windows x64) |
@@ -85,7 +85,7 @@ Every nightly has a higher version, so installing a newer one replaces the old o
 
 ## Mac
 
-`Tachyon-macOS.zip` holds `Tachyon.app`, the iPhone/iPad app built for Mac (Mac Catalyst), for
+`Tachyon-macOS.zip` holds `Tachyon.app`, the native Mac version of the iPhone/iPad app (same SwiftUI code), for
 Apple silicon and Intel, macOS 14 or newer. Unzip it and drag it to Applications. It is signed
 ad hoc, not notarized, so the first launch needs **right-click > Open > Open** (or System Settings >
 Privacy & Security > Open Anyway). If macOS says it "is damaged", run

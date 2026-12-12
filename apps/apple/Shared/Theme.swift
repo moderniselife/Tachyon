@@ -1,7 +1,11 @@
 import SwiftUI
 import TachyonKit
 import CoreText
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 // MARK: - Colours
 
@@ -82,6 +86,8 @@ enum Metrics {
     static var isPad: Bool {
         #if os(tvOS)
         return false
+        #elseif os(macOS)
+        return true // a Mac window: the iPad (regular width) sizes
         #else
         return UIDevice.current.userInterfaceIdiom == .pad || isRegularWidth
         #endif
@@ -99,6 +105,8 @@ enum Metrics {
         guard let t = window?.traitCollection else { return false }
         return t.horizontalSizeClass == .regular && t.verticalSizeClass != .compact
     }
+    #elseif os(macOS)
+    static var isRegularWidth: Bool { true }
     #else
     static var isRegularWidth: Bool { false }
     #endif
@@ -144,7 +152,11 @@ func tachyonFont(_ family: TFamily, size: CGFloat, weight: CGFloat, style: UIFon
         .family: family.rawValue,
         UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): variation,
     ]
+    #if os(macOS)
+    let base = UIFont(descriptor: UIFontDescriptor(fontAttributes: attrs), size: size) ?? .systemFont(ofSize: size)
+    #else
     let base = UIFont(descriptor: UIFontDescriptor(fontAttributes: attrs), size: size)
+    #endif
     #if os(iOS)
     let final = scaled ? UIFontMetrics(forTextStyle: style).scaledFont(for: base) : base
     #else

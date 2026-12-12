@@ -1,7 +1,11 @@
 import Foundation
 import AVFoundation
 import MediaPlayer
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 import TachyonKit
 
 /// What the lock screen, Control Centre and the Siri Remote can ask of the active audio player.
@@ -20,9 +24,7 @@ struct RemoteHandlers {
 @MainActor
 enum NowPlayingCenter {
     static func configureSession() {
-        let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .default)
-        try? s.setActive(true)
+        PlatformAudio.activate(movie: false)
     }
 
     static func install(_ h: RemoteHandlers) {

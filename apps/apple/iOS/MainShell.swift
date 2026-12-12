@@ -7,8 +7,14 @@ import TachyonKit
 struct MainShell: View {
     @Environment(AppModel.self) private var app
     @Environment(OfflineManager.self) private var offline
+    #if os(macOS)
+    // A Mac window always has room for the sidebar.
+    private let sizeClass: UserInterfaceSizeClass? = .regular
+    private let heightClass: UserInterfaceSizeClass? = .regular
+    #else
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var heightClass
+    #endif
     @State private var selection: AppSection = .home
     @State private var paths: [AppSection: NavigationPath] = [:]
 
@@ -26,7 +32,11 @@ struct MainShell: View {
                 // sidebar would take half its short screen, so it keeps the tab bar.
                 SidebarShell(selection: $selection, path: path(for:))
             } else {
+                #if os(macOS)
+                SidebarShell(selection: $selection, path: path(for:))
+                #else
                 PhoneTabs(selection: $selection, path: path(for:))
+                #endif
             }
         }
         .task(id: app.phase) {
@@ -37,7 +47,7 @@ struct MainShell: View {
             selection = s
             app.requestedSection = nil
         }
-        .fullScreenCover(item: $bindable.offlinePlaying) { item in
+        .coverScreen(item: $bindable.offlinePlaying) { item in
             OfflinePlayerScreen(item: item)
                 .environment(app)
                 .environment(offline)
@@ -52,11 +62,12 @@ private struct OfflineShell: View {
     var body: some View {
         NavigationStack {
             DownloadsView()
-                .toolbar(.hidden, for: .navigationBar)
+                .hideNavigationBar()
         }
     }
 }
 
+#if !os(macOS)
 private struct PhoneTabs: View {
     @Environment(AppModel.self) private var app
     @Binding var selection: AppSection
@@ -74,7 +85,7 @@ private struct PhoneTabs: View {
         NavigationStack(path: path(section)) {
             SectionContent(section: section)
                 .tachyonDestinations()
-                .toolbar(.hidden, for: .navigationBar)
+                .hideNavigationBar()
         }
     }
 
@@ -121,6 +132,7 @@ private struct TabBarStyle: ViewModifier {
         }
     }
 }
+#endif
 
 private struct SidebarShell: View {
     @Environment(AppModel.self) private var app
@@ -154,7 +166,7 @@ private struct SidebarShell: View {
             NavigationStack(path: path(selection)) {
                 SectionContent(section: selection)
                     .tachyonDestinations()
-                    .toolbar(.hidden, for: .navigationBar)
+                    .hideNavigationBar()
             }
             .id(selection)
         }

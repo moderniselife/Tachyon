@@ -147,9 +147,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 setVideo(item)
                 item.handler = { [weak self] _, done in
                     Task { @MainActor in
-                        await CarPlayback.shared.playTitle(card.id, app: app)
+                        // Now Playing at once (starting a film can take a few seconds), then any problem as an alert
                         self?.afterVideoStarts()
                         done()
+                        if let problem = await CarPlayback.shared.playTitle(card.id, app: app) { self?.alert(problem) }
                     }
                 }
                 images.append((item, card.art.thumb ?? card.art.backdrop ?? card.art.poster))
@@ -170,9 +171,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             setVideo(i)
             i.handler = { [weak self] _, done in
                 Task { @MainActor in
-                    await CarPlayback.shared.playChannel(c.id, app: app)
                     self?.afterVideoStarts()
                     done()
+                    if let problem = await CarPlayback.shared.playChannel(c.id, app: app) { self?.alert(problem) }
                 }
             }
             images.append((i, c.logo))
@@ -249,8 +250,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // MARK: Helpers
 
-    /// Rows that play as video where the car allows it (iOS 26.4+), as audio otherwise.
+    /// Builds signed with Apple's CarPlay video entitlement say so in Info.plist
+    /// (`TachyonCarPlayVideo`). Without it a row marked for video presentation doesn't start at all
+    /// in some cars, so those builds play films and channels as sound with Now Playing.
+    private static let videoEntitled = Bundle.main.object(forInfoDictionaryKey: "TachyonCarPlayVideo") as? Bool == true
+
+    /// Rows that play as video where the car allows it (iOS 26.4+, video-entitled builds), as audio otherwise.
     private func setVideo(_ item: CPListItem) {
+        guard Self.videoEntitled else { return }
         if #available(iOS 26.4, *) {
             item.playbackConfiguration = CPPlaybackConfiguration(
                 preferredPresentation: .video,
@@ -268,6 +275,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         } else {
             showNowPlaying()
         }
+    }
+
+    /// A problem starting something, on the car's screen.
+    private func alert(_ message: String) {
+        guard let interface else { return }
+        if interface.presentedTemplate != nil { interface.dismissTemplate(animated: false, completion: nil) }
+        let a = CPAlertTemplate(titleVariants: [message], actions: [CPAlertAction(title: "OK", style: .cancel) { [weak self] _ in
+            self?.interface?.dismissTemplate(animated: true, completion: nil)
+            if self?.interface?.topTemplate === CPNowPlayingTemplate.shared { self?.interface?.popTemplate(animated: true, completion: nil) }
+        }])
+        interface.presentTemplate(a, animated: true, completion: nil)
     }
 
     private func showNowPlaying() {
@@ -310,7 +328,8 @@ final class CarPlayback {
 
     private var player: AVPlayer? { vod?.player ?? live?.player }
 
-    func playTitle(_ id: String, app: AppModel) async {
+    /// Starts a film or episode; a message for the car when it can't.
+    func playTitle(_ id: String, app: AppModel) async -> String? {
         stop()
         app.music.pause()
         app.audiobook.pause()
@@ -319,9 +338,17 @@ final class CarPlayback {
         NowWatching.shared.begin(c.player, title: "") { [weak self] in self?.stop() }
         await c.start(titleId: id, app: app)
         NowWatching.shared.retitle(c.player, c.title)
+        switch c.phase {
+        case .failed(let m), .unsupported(let m):
+            stop()
+            return "Couldn't play this: \(m)"
+        default:
+            return await started(c.player)
+        }
     }
 
-    func playChannel(_ id: String, app: AppModel) async {
+    /// Tunes a channel; a message for the car when it can't.
+    func playChannel(_ id: String, app: AppModel) async -> String? {
         stop()
         app.music.pause()
         app.audiobook.pause()
@@ -330,6 +357,26 @@ final class CarPlayback {
         NowWatching.shared.begin(c.player, title: "Live TV") { [weak self] in self?.stop() }
         await c.start(channelId: id, app: app)
         NowWatching.shared.retitle(c.player, c.session?.channel.name ?? "Live TV")
+        if case .failed(let m) = c.phase {
+            stop()
+            return "Couldn't tune this channel: \(m)"
+        }
+        return await started(c.player)
+    }
+
+    /// Waits up to 25 seconds for sound; a message if the stream failed or never started.
+    private func started(_ p: AVPlayer) async -> String? {
+        if p.timeControlStatus == .paused, p.currentItem != nil { p.play() }
+        for _ in 0..<50 {
+            if p.timeControlStatus == .playing { return nil }
+            if p.currentItem?.status == .failed {
+                return "Couldn't play this: \(p.currentItem?.error?.localizedDescription ?? "the stream failed")"
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            // replaced or stopped meanwhile
+            if player !== p { return nil }
+        }
+        return p.timeControlStatus == .playing ? nil : "It's taking a long time to start. Check your phone has signal."
     }
 
     func togglePlay() {

@@ -102,6 +102,13 @@ jobs:
           if [ -f Config/TachyonTVTopShelf.entitlements ] && [ -d "$app/PlugIns/TachyonTopShelf.appex" ] && [ "${{ matrix.platform }}" = tvOS ]; then
             sign "$app/PlugIns/TachyonTopShelf.appex" Config/TachyonTVTopShelf.entitlements com.mojolayers.tachyon.topshelf
           fi
+          if [ "${{ matrix.platform }}" = iOS ]; then
+            # The Apple Watch app inside is signed first (the export re-signs it properly), then the
+            # app with its CarPlay entitlement.
+            for w in "$app"/Watch/*.app; do if [ -d "$w" ]; then codesign --force --sign - "$w"; fi; done
+            sign "$app" Signing/Tachyon-iOS.entitlements com.mojolayers.tachyon
+            codesign -d --entitlements - --xml "$app" | grep -q carplay-audio || { echo "::error::iPhone app lost its CarPlay entitlement"; exit 1; }
+          fi
           if [ "${{ matrix.platform }}" = tvOS ]; then
             sign "$app" Config/TachyonTV.entitlements com.mojolayers.tachyon
             codesign -d --entitlements - --xml "$app" | grep -q com.mojolayers.tachyon.shared || { echo "::error::Apple TV app lost its Keychain group"; exit 1; }

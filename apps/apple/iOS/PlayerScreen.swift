@@ -77,12 +77,18 @@ struct PlayerScreen: View {
         .onKeyPress(.rightArrow) { controller.skip(by: 10); showControls(); return .handled }
         .onExitCommand { app.playbackEnded() }
         #endif
-        .task { if !isPreview { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } }
+        .task {
+            guard !isPreview else { return }
+            NowWatching.shared.begin(controller.player, title: controller.title) { app.playbackEnded() }
+            await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId)
+        }
+        .onChange(of: controller.title) { _, t in NowWatching.shared.retitle(controller.player, t) }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }
         .onDisappear {
             hideTask?.cancel()
+            NowWatching.shared.end(controller.player)
             controller.stop()
         }
         .sheet(isPresented: $showFind) {

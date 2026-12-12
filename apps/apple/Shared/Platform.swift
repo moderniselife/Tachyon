@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Observation
 #if os(macOS)
 import AppKit
 import AVKit
@@ -132,3 +133,32 @@ struct NativeVideo: NSViewRepresentable {
     }
 }
 #endif
+
+/// The video playing right now and how to control it, for screens other than the phone's own
+/// player: the CarPlay video window draws the same player.
+@MainActor
+@Observable
+final class NowWatching {
+    static let shared = NowWatching()
+
+    private(set) var player: AVPlayer?
+    private(set) var title = ""
+    @ObservationIgnored private(set) var close: (() -> Void)?
+
+    func begin(_ player: AVPlayer, title: String, close: @escaping () -> Void) {
+        self.player = player
+        self.title = title
+        self.close = close
+    }
+
+    func retitle(_ player: AVPlayer, _ title: String) {
+        if self.player === player { self.title = title }
+    }
+
+    func end(_ player: AVPlayer) {
+        guard self.player === player else { return }
+        self.player = nil
+        title = ""
+        close = nil
+    }
+}

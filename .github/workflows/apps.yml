@@ -219,7 +219,12 @@ jobs:
         run: npm version --no-git-tag-version "1.0.${{ github.run_number }}"
       - name: Build AppImage, deb and tar.gz
         run: npx electron-builder --linux --publish never
-      - run: ls -l dist
+      # deb and AppImage name the arch their own way (amd64, x86_64); one name per arch on the release page.
+      - name: Name the packages
+        run: |
+          cd dist
+          for f in Tachyon-Linux-amd64.* Tachyon-Linux-x86_64.*; do [ -e "$f" ] && mv "$f" "Tachyon-Linux-x64.${f#*.}"; done
+          ls -l
       - uses: actions/upload-artifact@v4
         with:
           name: linux-app

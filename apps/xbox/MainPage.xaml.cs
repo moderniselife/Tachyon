@@ -25,14 +25,12 @@ namespace Tachyon.Xbox
         {
             Window.Current.CoreWindow.Dispatcher.AcceleratorKeyActivated += OnKey;
             _player = new NativePlayer(Player, Post, () => Web.Focus(FocusState.Programmatic));
-            try
+            // (No CoreWebView2Environment lookups first: on Xbox they don't find the console's web
+            // runtime, and asking left the control unable to start.)
+            Web.CoreWebView2Initialized += (s, a) =>
             {
-                AppLog.Write("web runtime: " + Microsoft.Web.WebView2.Core.CoreWebView2Environment.GetAvailableBrowserVersionString());
-            }
-            catch (Exception ex)
-            {
-                AppLog.Write("web runtime: none found (" + ex.Message + ")");
-            }
+                if (a.Exception != null) AppLog.Write("web view failed to initialise: " + a.Exception);
+            };
             try
             {
                 await Web.EnsureCoreWebView2Async();
@@ -44,7 +42,13 @@ namespace Tachyon.Xbox
                 return;
             }
             var core = Web.CoreWebView2;
-            AppLog.Write("web view started: " + core.Environment.BrowserVersionString);
+            if (core == null)
+            {
+                AppLog.Write("web view did not start (no CoreWebView2 after EnsureCoreWebView2Async)");
+                Frame.Navigate(typeof(SetupPage), "The web view did not start on this console. Press Connect to try again.");
+                return;
+            }
+            try { AppLog.Write("web view started: " + core.Environment?.BrowserVersionString); } catch { }
             // The browser or a page process dying is logged and recovered from, not a crash.
             core.ProcessFailed += (s, a) =>
             {

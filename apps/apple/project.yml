@@ -54,6 +54,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
+        NSLocationWhenInUseUsageDescription: CarPlay hides the picture on the car's screen while the car is moving.
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes:
           - audio
@@ -72,6 +73,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
+        # CarPlay audio on iPhone/iPad only (not the Mac build of the same target).
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Signing/Tachyon-iOS.entitlements
   # Apple Watch: music and audiobooks, streamed from the server to the watch's headphones.
   TachyonWatch:
     type: application

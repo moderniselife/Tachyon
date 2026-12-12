@@ -153,8 +153,17 @@ struct LivePlayerScreen: View {
                 .padding(32)
             }
         }
-        .task { await controller.start(channelId: channelId, app: app) }
-        .onDisappear { controller.stop() }
+        .task {
+            NowWatching.shared.begin(controller.player, title: "Live TV") { app.livePlaying = nil }
+            await controller.start(channelId: channelId, app: app)
+        }
+        .onChange(of: controller.session?.channel.name) { _, n in
+            if let n { NowWatching.shared.retitle(controller.player, n) }
+        }
+        .onDisappear {
+            NowWatching.shared.end(controller.player)
+            controller.stop()
+        }
     }
 }
 
@@ -341,6 +350,8 @@ struct ChannelRow: View {
                     Text(channel.name).foregroundStyle(Palette.text).lineLimit(1)
                     if channel.hd { Text("HD").foregroundStyle(Palette.muted).bodyText(Metrics.pick(10, tv: 16), weight: 700, style: .caption2) }
                     if let r = channel.region { Text(r).foregroundStyle(Palette.muted).bodyText(Metrics.pick(11, tv: 17), style: .caption2).lineLimit(1) }
+                    // which tuner it comes from: several tuners can carry the same channel
+                    if !channel.tunerName.isEmpty { Text(channel.tunerName).foregroundStyle(Palette.muted).bodyText(Metrics.pick(11, tv: 17), style: .caption2).lineLimit(1) }
                 }
                 .bodyText(Metrics.pick(15, tv: 24), weight: 600, style: .headline)
                 if let now = channel.now {
@@ -363,7 +374,7 @@ struct ChannelRow: View {
         .padding(Metrics.pick(8, tv: 14))
         .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.region.map { ", \($0)" } ?? "")\(channel.now.map { ", now \($0.title)" } ?? "")")
+        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.region.map { ", \($0)" } ?? ""), from \(channel.tunerName)\(channel.now.map { ", now \($0.title)" } ?? "")")
         .accessibilityHint("Watches live")
     }
 }

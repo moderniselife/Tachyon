@@ -211,12 +211,16 @@ struct OfflinePlayerScreen: View {
             }
         }
         .hideSystemOverlays()
-        .onAppear { controller.start(item: item, manager: offline) }
+        .onAppear {
+            NowWatching.shared.begin(controller.player, title: item.title) { app.offlinePlaying = nil }
+            controller.start(item: item, manager: offline)
+        }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }
         .onDisappear {
             hideTask?.cancel()
+            NowWatching.shared.end(controller.player)
             controller.stop()
         }
     }

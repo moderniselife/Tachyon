@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- CarPlay audio app (music, audiobooks; from iOS 26.4/27 also AirPlay video when parked).
-     Apple grants it on request: until then only the fakesigned TrollStore/jailbreak build carries it. -->
+<!-- The TrollStore/jailbreak build: CarPlay audio plus the navigation entitlement, so the car's
+     window shows the video in any car (hidden while moving). -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.developer.carplay-audio</key>
+	<true/>
+	<!-- the navigation entitlement makes CarPlay hand the app a window: the picture is drawn there -->
+	<key>com.apple.developer.carplay-maps</key>
 	<true/>
 	<key>application-identifier</key>
 	<string>8PC26TP9ZH.com.mojolayers.tachyon</string>

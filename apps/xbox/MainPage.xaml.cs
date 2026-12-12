@@ -23,6 +23,20 @@ namespace Tachyon.Xbox
 
         async void OnLoaded(object sender, RoutedEventArgs e)
         {
+            // Nothing here may crash the app: a failure is logged in full and the setup screen says why.
+            try
+            {
+                await Start();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("start failed: " + ex);
+                Frame?.Navigate(typeof(SetupPage), "Tachyon couldn't start: " + ex.Message);
+            }
+        }
+
+        async System.Threading.Tasks.Task Start()
+        {
             Window.Current.CoreWindow.Dispatcher.AcceleratorKeyActivated += OnKey;
             _player = new NativePlayer(Player, Post, () => Web.Focus(FocusState.Programmatic));
             // (No CoreWebView2Environment lookups first: on Xbox they don't find the console's web

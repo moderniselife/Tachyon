@@ -15,14 +15,24 @@ namespace Tachyon.Xbox
             // The gamepad drives everything: no mouse cursor, no "mouse mode" prompts.
             if (ServerStore.IsXbox) RequiresPointerMode = ApplicationRequiresPointerMode.WhenRequested;
             Suspending += (s, e) => e.SuspendingOperation.GetDeferral().Complete();
-            UnhandledException += (s, e) => AppLog.Crash(e.Message + Environment.NewLine + e.Exception);
+            UnhandledException += (s, e) => AppLog.Crash(e.Message + Environment.NewLine + e.Exception + Environment.NewLine + e.Exception?.StackTrace);
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => AppLog.Write("unobserved task error: " + e.Exception);
+            // Before any web view starts (as Microsoft's Xbox WebView2 samples do): the remote's media
+            // keys come to the app, and the page loads on the app's own background colour.
+            Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-features=HardwareMediaKeyHandling");
+            Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF07080C");
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs e)
         {
             // On Xbox draw edge to edge: the web layout pads for the TV safe area itself.
-            if (ServerStore.IsXbox) ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
+            if (ServerStore.IsXbox)
+            {
+                ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
+                // XAML is drawn at 200% on Xbox by default: the setup screen came out huge and the web
+                // view got half the TV's pixels. Use the screen's real resolution.
+                if (!ApplicationViewScaling.TrySetDisableLayoutScaling(true)) AppLog.Write("could not turn off layout scaling");
+            }
 
             if (!(Window.Current.Content is Frame frame))
             {

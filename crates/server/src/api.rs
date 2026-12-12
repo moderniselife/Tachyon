@@ -285,6 +285,10 @@ pub async fn connect(url: &str) -> anyhow::Result<Catalog> {
     Ok(catalog)
 }
 
+const FIRE_TV_APK: &str =
+    "https://github.com/moderniselife/Tachyon/releases/download/nightly/Tachyon-FireTV.apk";
+const ANDROID_RELEASES: &str = "https://github.com/moderniselife/Tachyon/releases/tag/nightly";
+
 /// `/api/v1` (with the artwork store), the Jellyfin-compatible API at the server root, plus the web
 /// app (with SPA fallback to `index.html`) when `web_dir` is set. `stream` is the in-process
 /// `/stream/{source}/{path}` service the Jellyfin stream endpoints call; Jellyfin paths must be
@@ -327,6 +331,16 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             .with_remote(state.remote.as_ref().clone(), state.login_limiter());
     let r = Router::new()
         .nest("/api/v1", tachyon_api::router(state))
+        // Short addresses for installing the TV apps by typing on a remote (the Downloader app on
+        // Fire TV, a browser on Android TV): the newest nightly package.
+        .route(
+            "/firetv",
+            axum::routing::get(|| async { axum::response::Redirect::temporary(FIRE_TV_APK) }),
+        )
+        .route(
+            "/androidtv",
+            axum::routing::get(|| async { axum::response::Redirect::temporary(ANDROID_RELEASES) }),
+        )
         .merge(tachyon_jellyfin_server::router(jellyfin));
     let spa = web_dir.map(|dir| {
         let index = dir.join("index.html");

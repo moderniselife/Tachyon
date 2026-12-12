@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fire TV (Fire OS 7 and later): the TV app, driven by the Fire TV remote, without Google Play
+     services (no Google Cast sender). Everything else comes from the main manifest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

@@ -206,13 +206,17 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
-          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          echo "Built $apk (version $version)"
+          apk=$(ls app/build/outputs/apk/play/release/*.apk | head -1)
+          fire=$(ls app/build/outputs/apk/fire/release/*.apk | head -1)
+          echo "Built $apk and $fire (version $version)"
           out="$RUNNER_TEMP/android-out"
           mkdir -p "$out"
           # One app module serves phones, tablets and Android TV (leanback launcher), so both names are the same build.
           cp "$apk" "$out/Tachyon-Android-$version.apk"
           cp "$apk" "$out/Tachyon-AndroidTV-$version.apk"
+          # Fire TV: the TV app without Google Play services. No version in the name, so
+          # <server>/firetv and the Downloader app always find the newest.
+          cp "$fire" "$out/Tachyon-FireTV.apk"
           ls -l "$out"
 
       - uses: actions/upload-artifact@v4
@@ -375,5 +379,5 @@ jobs:
               --target "$GITHUB_SHA" \
               --prerelease \
               --title "Nightly apps ($short)" \
-              --notes "Automated build of commit ${GITHUB_SHA}. iPhone/iPad and Apple TV: unsigned IPAs (re-sign with AltStore, SideStore or Sideloadly); Tachyon-iOS-CarPlay-TrollStore.ipa adds CarPlay for TrollStore/jailbroken phones. Apple Watch: comes with the TestFlight build. Mac: Tachyon-macOS.zip (Apple silicon and Intel; right-click > Open the first time). Android and Android TV: APKs. Windows: Tachyon-Windows-x64.zip or Tachyon-Windows-arm64.zip (run Install.ps1). Xbox: Tachyon-Xbox-x64.zip (Developer Mode). Linux: AppImage, .deb or .tar.gz for x64 and arm64. See docs/install-apps.md. Replaced on every push to main."
+              --notes "Automated build of commit ${GITHUB_SHA}. iPhone/iPad and Apple TV: unsigned IPAs (re-sign with AltStore, SideStore or Sideloadly); Tachyon-iOS-CarPlay-TrollStore.ipa adds CarPlay for TrollStore/jailbroken phones. Apple Watch: comes with the TestFlight build. Mac: Tachyon-macOS.zip (Apple silicon and Intel; right-click > Open the first time). Android and Android TV: APKs. Fire TV: Tachyon-FireTV.apk (in the Downloader app, open <your server>/firetv). Windows: Tachyon-Windows-x64.zip or Tachyon-Windows-arm64.zip (run Install.ps1). Xbox: Tachyon-Xbox-x64.zip (Developer Mode). Linux: AppImage, .deb or .tar.gz for x64 and arm64. See docs/install-apps.md. Replaced on every push to main."
           fi

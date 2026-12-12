@@ -34,6 +34,22 @@ android {
         }
     }
 
+    // play: phones, tablets and Android TV (with the Google Cast sender). fire: Amazon Fire TV,
+    // the same TV app without Google Play services.
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") {
+            dimension = "store"
+            isDefault = true
+            buildConfigField("boolean", "FIRE_TV", "false")
+        }
+        create("fire") {
+            dimension = "store"
+            versionNameSuffix = "-firetv"
+            buildConfigField("boolean", "FIRE_TV", "true")
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
@@ -48,6 +64,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     sourceSets["main"].java.srcDir("src/main/kotlin")
+    sourceSets["play"].java.srcDir("src/play/kotlin")
+    sourceSets["fire"].java.srcDir("src/fire/kotlin")
     sourceSets["test"].java.srcDir("src/test/kotlin")
     testOptions { unitTests { isReturnDefaultValues = true; isIncludeAndroidResources = true } }
     lint {
@@ -79,8 +97,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
 
-    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
-    implementation("androidx.mediarouter:mediarouter:1.7.0")
+    "playImplementation"("com.google.android.gms:play-services-cast-framework:21.5.0")
+    "playImplementation"("androidx.mediarouter:mediarouter:1.7.0")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

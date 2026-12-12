@@ -52,7 +52,9 @@ class AppContainer(private val context: Context) {
 
     val isTv: Boolean = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
         ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-        context.packageManager.hasSystemFeature("android.software.leanback")
+        context.packageManager.hasSystemFeature("android.software.leanback") ||
+        context.packageManager.hasSystemFeature("amazon.hardware.fire_tv") ||
+        dev.tachyon.android.BuildConfig.FIRE_TV
 
     // Last, after every property above exists: the scope runs on Main.immediate, so a launch
     // from here runs at once. Above the `offline` property it read a delegate that wasn't made

@@ -11,7 +11,8 @@ The native apps are built by the `Apps (sideload builds)` workflow and attached 
 | `Tachyon-iOS-unsigned.ipa` | iPhone, iPad (including iPhone Duo) |
 | `Tachyon-tvOS-unsigned.ipa` | Apple TV |
 | `Tachyon-Android-<version>.apk` | Android phones and tablets |
-| `Tachyon-AndroidTV-<version>.apk` | Android TV, Google TV, Fire TV (same app, named for convenience) |
+| `Tachyon-AndroidTV-<version>.apk` | Android TV, Google TV (same app as phones, named for convenience) |
+| `Tachyon-FireTV.apk` | Amazon Fire TV sticks, cubes and Fire TV televisions (Fire OS 7 or later) |
 | `Tachyon-macOS.zip` | Macs, Apple silicon and Intel (the native Mac version of the app) |
 | `Tachyon-Windows-x64.zip` | Windows 10/11 PCs (Intel and AMD) |
 | `Tachyon-Windows-arm64.zip` | Windows 11 on Arm PCs (Snapdragon) |
@@ -52,6 +53,23 @@ Allow installs from unknown sources for the app you use to open the file.
 - **adb**: `adb connect <tv-ip>:5555` (for TVs), then `adb install -r Tachyon-AndroidTV-<version>.apk`.
 
 The phone and TV builds are one app that adapts to touch or D-pad.
+
+## Fire TV
+
+The Fire TV app is the full Tachyon TV app (Home, Live TV, search, requests, the player), built
+without Google Play services, which Fire OS doesn't have. It works on Fire OS 7 and later: Fire TV
+Stick (3rd gen), Stick Lite, Stick 4K and 4K Max, Fire TV Cube (2nd gen on), and Fire TV
+televisions. The newest Vega OS devices (Fire TV Stick 4K Select) don't run Android apps.
+
+1. On the Fire TV, install **Downloader** (by AFTVnews) from the Amazon Appstore.
+2. Turn on developer options: Settings, My Fire TV, About, then press the device name 7 times.
+   Back in My Fire TV, open Developer Options and allow Install Unknown Apps for Downloader.
+3. Open Downloader and type your server's address followed by `/firetv`, for example
+   `192.168.1.20:8790/firetv`. It downloads the newest `Tachyon-FireTV.apk`; choose Install.
+4. Open Tachyon from Your Apps & Channels (hold Home to pin it to the top row).
+
+With adb instead: enable ADB debugging in Developer Options, then
+`adb connect <fire-tv-ip>:5555` and `adb install -r Tachyon-FireTV.apk`.
 
 ### Signing note
 

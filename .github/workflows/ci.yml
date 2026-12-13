@@ -135,6 +135,13 @@ jobs:
       - name: Accept Android SDK licences
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - run: chmod +x ./gradlew
+      # Robolectric fetches its Android jars from Maven Central at test time; keep them between runs
+      # (Maven Central answers 429 to busy CI runners).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('apps/android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
       # play: phones, tablets, Android TV; fire: Fire TV (no Google Play services)
       - run: ./gradlew assemblePlayDebug assembleFireDebug testPlayDebugUnitTest
       - uses: actions/upload-artifact@v4

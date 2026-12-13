@@ -27,7 +27,8 @@ final class WatchVideoController {
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var failure: NSKeyValueObservation?
 
-    /// What the watch asks for: H.264 and AAC, no bigger than the screen needs, about 0.8 Mbit/s.
+    /// What the watch asks for: H.264 and AAC, no bigger than the screen needs, about 0.5 Mbit/s
+    /// (the watch often borrows the phone's connection over Bluetooth).
     static let profile = PlayProfile(
         containers: ["mp4", "m4v", "mov"],
         videoCodecs: ["h264"],
@@ -35,7 +36,7 @@ final class WatchVideoController {
         hls: true,
         maxWidth: 480,
         maxHeight: 360,
-        maxBitrateKbps: 800,
+        maxBitrateKbps: 500,
         hdr: false
     )
 
@@ -62,6 +63,16 @@ final class WatchVideoController {
                 try? await client.stop(sessionId: s.id, positionMs: s.startMs)
                 sessionId = nil
             case .play(let url, let isHLS):
+                // A stream the server is converting starts slowly (longer still from a remote
+                // source), and the watch's player gives up on a part that takes over ~10 seconds:
+                // fetch the start ourselves, patiently, so it's there when the player asks.
+                if isHLS, let problem = await Self.warmUp(url, token: client.token) {
+                    phase = .failed(problem)
+                    try? await client.stop(sessionId: s.id, positionMs: s.startMs)
+                    sessionId = nil
+                    return
+                }
+                if Task.isCancelled { return }
                 let item = AVPlayerItem(url: url)
                 failure = item.observe(\.status) { [weak self] item, _ in
                     guard item.status == .failed else { return }
@@ -81,6 +92,65 @@ final class WatchVideoController {
             }
         } catch {
             phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Fetches an HLS stream's first parts (its init section and the part it starts at), waiting up
+    /// to two minutes for the server to make them. A message when it can't.
+    static func warmUp(_ url: URL, token: String?) async -> String? {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 180
+        let http = URLSession(configuration: config)
+        func get(_ u: URL) async throws -> Data {
+            var r = URLRequest(url: u)
+            if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let (d, res) = try await http.data(for: r)
+            if let h = res as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
+                throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "The server answered \(h.statusCode)."])
+            }
+            return d
+        }
+        func lines(_ d: Data) -> [String] {
+            String(decoding: d, as: UTF8.self).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        do {
+            var playlistURL = url
+            var l = lines(try await get(url))
+            // a master playlist: follow its first variant
+            if let i = l.firstIndex(where: { $0.hasPrefix("#EXT-X-STREAM-INF") }),
+               let v = l.dropFirst(i + 1).first(where: { !$0.isEmpty && !$0.hasPrefix("#") }),
+               let vu = URL(string: v, relativeTo: url)?.absoluteURL {
+                playlistURL = vu
+                l = lines(try await get(vu))
+            }
+            var parts: [URL] = []
+            if let map = l.first(where: { $0.hasPrefix("#EXT-X-MAP:") }),
+               let r = map.range(of: "URI=\""), let end = map[r.upperBound...].firstIndex(of: "\"") {
+                if let u = URL(string: String(map[r.upperBound..<end]), relativeTo: playlistURL)?.absoluteURL { parts.append(u) }
+            }
+            // the part the stream starts at (EXT-X-START), else the first
+            var offset = 0.0
+            if let st = l.first(where: { $0.hasPrefix("#EXT-X-START:") }), let r = st.range(of: "TIME-OFFSET=") {
+                offset = Double(st[r.upperBound...].prefix { "0123456789.".contains($0) }) ?? 0
+            }
+            var t = 0.0
+            var pending = 0.0
+            for line in l {
+                if line.hasPrefix("#EXTINF:") {
+                    pending = Double(line.dropFirst(8).prefix { "0123456789.".contains($0) }) ?? 0
+                } else if !line.isEmpty, !line.hasPrefix("#") {
+                    if t + pending > offset || pending == 0 {
+                        if let u = URL(string: line, relativeTo: playlistURL)?.absoluteURL { parts.append(u) }
+                        break
+                    }
+                    t += pending
+                }
+            }
+            for p in parts { _ = try await get(p) }
+            return nil
+        } catch {
+            return "The server didn't get the video ready in time: \(error.localizedDescription)"
         }
     }
 

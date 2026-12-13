@@ -8,10 +8,11 @@ import TachyonKit
 /// CarPlay: films, shows and Live TV with video, plus music and audiobooks.
 ///
 /// Two ways the picture reaches the car:
-/// - **Video in the car** (iOS 26.4+, the App Store build, CarPlay audio entitlement): list rows
-///   carry a video playback configuration and the player allows AirPlay video, so in a car that
-///   supports it the system shows the picture on the car's screen when parked (otherwise it plays as
-///   audio with Now Playing). The separate CarPlay video entitlement is not used: with it the CarPlay
+/// - **Video in the car** (iOS 26.4+, the App Store build, CarPlay audio entitlement; switched on
+///   in Settings › CarPlay while it's being tried out): list rows carry a video playback
+///   configuration and the player allows AirPlay video, so in a car that supports it the system
+///   shows the picture on the car's screen when parked. Off, films and Live TV play as sound with
+///   Now Playing. Every tap, start and failure is kept in `CarPlayLog`. The separate CarPlay video entitlement is not used: with it the CarPlay
 ///   screen stayed blank.
 /// - **The car's own window** (the TrollStore/jailbreak build, signed with the navigation
 ///   entitlement as well): CarPlay hands the app a window, and the picture is drawn straight into it
@@ -19,11 +20,33 @@ import TachyonKit
 ///
 /// Playback started from the car runs here, not in the phone's player screen, so it works with the
 /// phone locked in a pocket.
+/// What happened in the car, kept on the phone (Settings › CarPlay) so a problem can be seen
+/// after the drive: the last 40 events.
+enum CarPlayLog {
+    static let key = "carplay.log"
+    /// Settings › CarPlay: ask the car to show films and Live TV as video.
+    static let videoKey = "carplay.video"
+
+    static var videoOn: Bool { UserDefaults.standard.bool(forKey: videoKey) }
+
+    static func add(_ line: String) {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM HH:mm:ss"
+        var all = UserDefaults.standard.stringArray(forKey: key) ?? []
+        all.append("\(f.string(from: Date()))  \(line)")
+        UserDefaults.standard.set(Array(all.suffix(40)), forKey: key)
+    }
+
+    static var lines: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+}
+
 @MainActor
-final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSessionConfigurationDelegate {
     private var interface: CPInterfaceController?
     private var window: CPWindow?
     private var loads: [Task<Void, Never>] = []
+    private var session: CPSessionConfiguration?
 
     // MARK: Connecting
 
@@ -47,6 +70,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func connect(_ ic: CPInterfaceController, window: CPWindow?) {
         interface = ic
         self.window = window
+        let config = CPSessionConfiguration(delegate: self)
+        session = config
+        var video = "unknown"
+        if #available(iOS 26.4, *) { video = config.supportsVideoPlayback ? "yes" : "no" }
+        CarPlayLog.add("Connected (car's window: \(window == nil ? "no" : "yes"), car supports video: \(video), video rows: \(CarPlayLog.videoOn ? "on" : "off"))")
         let watch = listTemplate(title: "Watch", symbol: "play.rectangle")
         let live = listTemplate(title: "Live TV", symbol: "tv")
         let music = listTemplate(title: "Music", symbol: "music.note")
@@ -148,11 +176,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 let item = CPListItem(text: card.title, detailText: card.meta.isEmpty ? nil : card.meta, image: UIImage(systemName: "film"))
                 setVideo(item)
                 item.handler = { [weak self] _, done in
+                    CarPlayLog.add("Tapped \(card.title)")
                     Task { @MainActor in
                         // Now Playing at once (starting a film can take a few seconds), then any problem as an alert
                         self?.afterVideoStarts()
                         done()
-                        if let problem = await CarPlayback.shared.playTitle(card.id, app: app) { self?.alert(problem) }
+                        let problem = await CarPlayback.shared.playTitle(card.id, app: app)
+                        CarPlayLog.add(problem.map { "\(card.title): \($0)" } ?? "\(card.title): playing")
+                        if let problem { self?.alert(problem) }
                     }
                 }
                 images.append((item, card.art.thumb ?? card.art.backdrop ?? card.art.poster))
@@ -172,10 +203,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             let i = CPListItem(text: "\(c.number)  \(c.name)", detailText: c.now?.title ?? c.tunerName, image: UIImage(systemName: "tv"))
             setVideo(i)
             i.handler = { [weak self] _, done in
+                CarPlayLog.add("Tapped channel \(c.name)")
                 Task { @MainActor in
                     self?.afterVideoStarts()
                     done()
-                    if let problem = await CarPlayback.shared.playChannel(c.id, app: app) { self?.alert(problem) }
+                    let problem = await CarPlayback.shared.playChannel(c.id, app: app)
+                    CarPlayLog.add(problem.map { "\(c.name): \($0)" } ?? "\(c.name): playing")
+                    if let problem { self?.alert(problem) }
                 }
             }
             images.append((i, c.logo))
@@ -256,6 +290,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// over AirPlay, when the car supports video and is parked), as audio otherwise. This needs only
     /// the CarPlay audio entitlement.
     private func setVideo(_ item: CPListItem) {
+        guard CarPlayLog.videoOn else { return }
         if #available(iOS 26.4, *) {
             item.playbackConfiguration = CPPlaybackConfiguration(
                 preferredPresentation: .video,

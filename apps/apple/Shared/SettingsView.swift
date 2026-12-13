@@ -99,6 +99,10 @@ struct SettingsView: View {
                         .buttonStyle(SecondaryButtonStyle())
                 }
 
+                #if os(iOS)
+                group("CarPlay") { CarPlaySettingsRows() }
+                #endif
+
                 #if os(tvOS)
                 group("Top shelf") {
                     Button {} label: {
@@ -168,3 +172,38 @@ struct SettingsView: View {
         #endif
     }
 }
+
+#if os(iOS)
+/// Settings › CarPlay: the video switch being tried out, and what happened in the car.
+private struct CarPlaySettingsRows: View {
+    @AppStorage(CarPlayLog.videoKey) private var video = false
+    @State private var lines: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $video) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Show films and Live TV as video")
+                    Text("For cars with video while parked. Off, they play as sound. Reconnect to the car after changing it.")
+                        .bodyText(12).foregroundStyle(Palette.muted)
+                }
+            }
+            .bodyText(14, style: .subheadline)
+            Text("Recent CarPlay events").bodyText(13).foregroundStyle(Palette.soft)
+            if lines.isEmpty {
+                Text("Nothing yet: connect to the car and try something.").bodyText(12).foregroundStyle(Palette.muted)
+            } else {
+                ForEach(Array(lines.reversed().enumerated()), id: \.offset) { _, l in
+                    Text(l).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Button("Refresh") { lines = CarPlayLog.lines }.buttonStyle(SecondaryButtonStyle())
+                    Button("Clear") { CarPlayLog.clear(); lines = [] }.buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+        .onAppear { lines = CarPlayLog.lines }
+    }
+}
+#endif

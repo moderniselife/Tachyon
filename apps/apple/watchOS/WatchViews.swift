@@ -40,6 +40,7 @@ private struct WatchHome: View {
                         Label("Now Playing", systemImage: model.isPlaying ? "waveform" : "pause.circle")
                     }
                 }
+                WatchVideoSection(client: client)
                 Section("Music") {
                     if let lib = model.musicLibrary {
                         Button {

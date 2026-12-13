@@ -354,6 +354,14 @@ fn read_dir_max_index(dir: &Path) -> Option<usize> {
         .max()
 }
 
+/// How far ffmpeg's output runs ahead of the player: from the later of the segment the player
+/// last asked for and the one this run started at (a run never counts as ahead of its own start).
+fn segments_ahead(produced: Option<usize>, last_fetched: usize, run_first: usize) -> usize {
+    produced
+        .unwrap_or(0)
+        .saturating_sub(last_fetched.max(run_first))
+}
+
 async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     tokio::fs::write(&tmp, data).await?;
@@ -718,7 +726,14 @@ impl PlaybackService {
             },
             decision: decision.clone(),
             last_seen: Mutex::new(Instant::now()),
-            last_segment: AtomicUsize::new(0),
+            // Where the player starts: until it fetches something, that is where it "is". (From
+            // 0, a session starting mid-file looked hundreds of segments ahead, so its ffmpeg was
+            // paused before making the init the player was waiting for, and neither moved.)
+            last_segment: AtomicUsize::new(if decision.method == Method::Direct {
+                0
+            } else {
+                plan.index_at(start_s)
+            }),
             want_gen: std::sync::atomic::AtomicU64::new(0),
             starts: std::sync::atomic::AtomicU64::new(0),
             run: AsyncMutex::new(RunState {
@@ -798,9 +813,11 @@ impl PlaybackService {
                     None => false,
                 };
             if running {
-                let ahead = read_dir_max_index(&s.dir)
-                    .unwrap_or(0)
-                    .saturating_sub(s.last_segment.load(Ordering::Relaxed));
+                let ahead = segments_ahead(
+                    read_dir_max_index(&s.dir),
+                    s.last_segment.load(Ordering::Relaxed),
+                    run.first,
+                );
                 if s.idle() > Duration::from_secs(self.cfg.idle_secs) {
                     tracing::info!(session = %s.id, "client stopped fetching: stopping ffmpeg");
                     self.kill_run(&mut run).await;
@@ -1724,4 +1741,19 @@ fn rand_bytes() -> [u8; 6] {
 /// ended before it (a file cut short on its source).
 fn holds_media(path: &std::path::Path) -> bool {
     std::fs::read(path).is_ok_and(|b| b.windows(4).any(|w| w == b"moof"))
+}
+
+#[cfg(test)]
+mod ahead_tests {
+    use super::segments_ahead;
+
+    #[test]
+    fn a_run_starting_mid_file_is_not_ahead_of_itself() {
+        // started at segment 327, nothing fetched yet: not ahead (it used to count 327 and pause)
+        assert_eq!(segments_ahead(Some(327), 0, 327), 0);
+        assert_eq!(segments_ahead(Some(330), 327, 327), 3);
+        // the player is behind the run's output
+        assert_eq!(segments_ahead(Some(360), 340, 327), 20);
+        assert_eq!(segments_ahead(None, 5, 0), 0);
+    }
 }

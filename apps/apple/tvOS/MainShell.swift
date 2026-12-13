@@ -7,6 +7,9 @@ struct MainShell: View {
     @State private var selection: AppSection = .home
     @State private var path = NavigationPath()
     @State private var barHeight: CGFloat = 126
+    /// Back pressed on a section's page: scroll it to the top and focus its tab, as tvOS tab bars do.
+    @State private var scrollToTop = 0
+    @FocusState private var barFocus: BarItem?
     @Namespace private var heroNamespace
 
     var body: some View {
@@ -17,6 +20,13 @@ struct MainShell: View {
             NavigationStack(path: $path) {
                 SectionContent(section: selection)
                     .id(selection)
+                    .environment(\.tvScrollToTop, scrollToTop)
+                    // Back on a section's own page goes up to the bar (a second Back leaves the app);
+                    // pages opened over it go back as usual.
+                    .onExitCommand {
+                        scrollToTop += 1
+                        barFocus = BarItem(selection, pinned: TopBar.pinned)
+                    }
                     .tvBarInset()
                     .background(Palette.night.ignoresSafeArea())
                     .focusScope(heroNamespace)
@@ -30,7 +40,7 @@ struct MainShell: View {
             TopBar(selection: Binding(get: { selection }, set: { s in
                 path = NavigationPath()
                 selection = s
-            }), open: { path.append($0) })
+            }), open: { path.append($0) }, focus: $barFocus)
             .focusSection()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
@@ -60,6 +70,17 @@ struct MainShell: View {
     }
 }
 
+/// What can hold focus in the bar: a section's tab, or the Libraries menu.
+enum BarItem: Hashable {
+    case section(AppSection)
+    case libraries
+
+    /// The bar item that shows `s`: its tab, or the Libraries menu for the sections in it.
+    init(_ s: AppSection, pinned: [AppSection]) {
+        self = pinned.contains(s) || s == .search || s == .settings ? .section(s) : .libraries
+    }
+}
+
 /// Floating glass capsule: brand, Home and the main libraries, a Libraries menu with everything
 /// else (as on the web's TV layout), search, settings, clock and profile. Fixed, never scrolling:
 /// however many libraries a server has, the bar fits the screen.
@@ -68,10 +89,11 @@ private struct TopBar: View {
     @Binding var selection: AppSection
     /// Opens a page over the current section (a library from the Libraries menu).
     let open: (Route) -> Void
+    var focus: FocusState<BarItem?>.Binding
     @Namespace private var highlight
 
     /// Shown in the bar itself when the server has them; the rest go in the Libraries menu.
-    private static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV]
+    static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV]
     /// Not libraries: icons at the end of the bar.
     private static let tools: [AppSection] = [.search, .settings]
 
@@ -108,6 +130,7 @@ private struct TopBar: View {
                         .modifier(TabLabel(selected: inMenu, highlight: highlight))
                     }
                     .buttonStyle(FocusRingStyle(radius: 30))
+                    .focused(focus, equals: .libraries)
                     .accessibilityLabel(inMenu ? "Libraries, showing \(selection.title)" : "Libraries")
                 }
             }
@@ -147,6 +170,7 @@ private struct TopBar: View {
             label().modifier(TabLabel(selected: selection == section, highlight: highlight))
         }
         .buttonStyle(FocusRingStyle(radius: 30))
+        .focused(focus, equals: .section(section))
         .accessibilityLabel(section.title)
         .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])
     }

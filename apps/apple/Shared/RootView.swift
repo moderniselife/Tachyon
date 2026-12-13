@@ -194,11 +194,45 @@ extension View {
     }
 }
 
+/// A section's main scroll view (Home, a library, Music...). On Apple TV it goes back to its top
+/// when the remote's Back is pressed on the section (`tvScrollToTop` changes); elsewhere it is a
+/// plain vertical ScrollView.
+struct SectionScroll<Content: View>: View {
+    @Environment(\.tvScrollToTop) private var request
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 0).id(Self.top)
+                    content
+                }
+            }
+            .onChange(of: request) {
+                withAnimation(Motion.spring) { proxy.scrollTo(Self.top, anchor: .top) }
+            }
+        }
+    }
+
+    private static var top: String { "section-top" }
+}
+
+private struct TVScrollToTopKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
 private struct TVBarHeightKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
 extension EnvironmentValues {
+    /// Apple TV: changes when the section's page should scroll back to its top.
+    var tvScrollToTop: Int {
+        get { self[TVScrollToTopKey.self] }
+        set { self[TVScrollToTopKey.self] = newValue }
+    }
+
     /// The Apple TV top bar's height; 0 where there is none.
     var tvBarHeight: CGFloat {
         get { self[TVBarHeightKey.self] }

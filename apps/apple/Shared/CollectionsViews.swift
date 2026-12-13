@@ -8,7 +8,7 @@ struct WatchlistView: View {
     @State private var pager = Pager<TitleCard>()
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Watchlist", subtitle: "Shows and movies you saved for later.")
                 if pager.items.isEmpty, pager.isLoading {
@@ -51,7 +51,7 @@ struct CollectionsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Collections")
                 if let items = list.value {
@@ -177,7 +177,7 @@ struct PlaylistsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Playlists")
                 if let items = list.value {

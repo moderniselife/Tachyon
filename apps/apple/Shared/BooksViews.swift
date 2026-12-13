@@ -59,7 +59,7 @@ struct BooksView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Books")
                 // Ebooks and comics open the web reader, which is not available on Apple TV.

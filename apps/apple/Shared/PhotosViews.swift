@@ -20,7 +20,7 @@ struct PhotosView: View {
     private let fetch: (TachyonClient, String?) async throws -> Page<PhotoCard> = { try await $0.photos(cursor: $1) }
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 20)) {
                 ScreenTitle("Photos")
                 if pager.items.isEmpty, pager.isLoading {

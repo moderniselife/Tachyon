@@ -19,7 +19,7 @@ struct HomeView: View {
     @State private var scrolled = false
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(22, pad: 28, tv: 30)) {
                 if let data = home.value {
                     if let hero = data.hero {

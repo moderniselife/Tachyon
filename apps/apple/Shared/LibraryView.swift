@@ -74,7 +74,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 header
                 controls

@@ -8,9 +8,11 @@ import TachyonKit
 /// CarPlay: films, shows and Live TV with video, plus music and audiobooks.
 ///
 /// Two ways the picture reaches the car:
-/// - **Video in the car** (iOS 26.4+/27, the App Store build): list rows carry a video playback
-///   configuration, and in a car that supports it the system shows the video on the car's screen
-///   when parked (otherwise it plays as audio with Now Playing).
+/// - **Video in the car** (iOS 26.4+, the App Store build, CarPlay audio entitlement): list rows
+///   carry a video playback configuration and the player allows AirPlay video, so in a car that
+///   supports it the system shows the picture on the car's screen when parked (otherwise it plays as
+///   audio with Now Playing). The separate CarPlay video entitlement is not used: with it the CarPlay
+///   screen stayed blank.
 /// - **The car's own window** (the TrollStore/jailbreak build, signed with the navigation
 ///   entitlement as well): CarPlay hands the app a window, and the picture is drawn straight into it
 ///   in any car. It stops drawing while the car is moving (the sound carries on).
@@ -250,11 +252,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // MARK: Helpers
 
-    /// Rows that play as video where the car allows it, as audio otherwise. Only from iOS 27.2, where
-    /// the CarPlay audio entitlement covers apps that mix audio and video: on iOS 27.0 an audio app's
-    /// row marked for video doesn't start at all.
+    /// Rows that play as video where the car allows it (iOS 26.4+: CarPlay shows the picture, sent
+    /// over AirPlay, when the car supports video and is parked), as audio otherwise. This needs only
+    /// the CarPlay audio entitlement.
     private func setVideo(_ item: CPListItem) {
-        if #available(iOS 27.2, *) {
+        if #available(iOS 26.4, *) {
             item.playbackConfiguration = CPPlaybackConfiguration(
                 preferredPresentation: .video,
                 playbackAction: .play,
@@ -330,6 +332,9 @@ final class CarPlayback {
         app.music.pause()
         app.audiobook.pause()
         let c = PlaybackController()
+        // The car's screen is an AirPlay video route: send the picture there whenever it's offered.
+        c.player.allowsExternalPlayback = true
+        c.player.usesExternalPlaybackWhileExternalScreenIsActive = true
         vod = c
         NowWatching.shared.begin(c.player, title: "") { [weak self] in self?.stop() }
         await c.start(titleId: id, app: app)
@@ -349,6 +354,9 @@ final class CarPlayback {
         app.music.pause()
         app.audiobook.pause()
         let c = LiveController()
+        // The car's screen is an AirPlay video route: send the picture there whenever it's offered.
+        c.player.allowsExternalPlayback = true
+        c.player.usesExternalPlaybackWhileExternalScreenIsActive = true
         live = c
         NowWatching.shared.begin(c.player, title: "Live TV") { [weak self] in self?.stop() }
         await c.start(channelId: id, app: app)

@@ -16,6 +16,8 @@ final class WatchVideoController {
     }
 
     var phase: Phase = .loading
+    /// How the server sends it: direct, remux or transcode (shown with a problem).
+    var method = ""
     var title = ""
     var subtitle = ""
     let player = AVPlayer()
@@ -59,24 +61,58 @@ final class WatchVideoController {
                 phase = .failed(m)
                 try? await client.stop(sessionId: s.id, positionMs: s.startMs)
                 sessionId = nil
-            case .play(let url, _):
+            case .play(let url, let isHLS):
                 let item = AVPlayerItem(url: url)
                 failure = item.observe(\.status) { [weak self] item, _ in
                     guard item.status == .failed else { return }
-                    let m = item.error?.localizedDescription ?? "The stream failed."
+                    let m = Self.describe(item)
                     Task { @MainActor in self?.phase = .failed(m) }
                 }
                 player.replaceCurrentItem(with: item)
-                if s.startMs > 0 {
+                // An HLS stream already starts at the resume point (its playlist says where);
+                // seeking to it again would land past the end and show nothing.
+                if !isHLS, s.startMs > 0 {
                     await player.seek(to: CMTime(value: CMTimeValue(s.startMs), timescale: 1000))
                 }
                 player.play()
-                phase = .playing
+                method = s.method ?? (isHLS ? "hls" : "direct")
                 tick()
+                await waitForPicture(item)
             }
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// Shows the player once it's actually playing; after 40 seconds without a picture, says why.
+    private func waitForPicture(_ item: AVPlayerItem) async {
+        for _ in 0..<80 {
+            if case .failed = phase { return }
+            if player.timeControlStatus == .playing, item.status == .readyToPlay {
+                phase = .playing
+                return
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if Task.isCancelled || player.currentItem !== item { return }
+        }
+        phase = .failed("Nothing arrived after 40 seconds (\(method)). " + Self.describe(item))
+    }
+
+    /// What the player knows about a stream that didn't play.
+    static func describe(_ item: AVPlayerItem) -> String {
+        var parts: [String] = []
+        if let e = item.error as NSError? {
+            parts.append("\(e.localizedDescription) (\(e.domain) \(e.code))")
+        }
+        if let ev = item.errorLog()?.events.last {
+            parts.append("Stream error \(ev.errorStatusCode)\(ev.errorComment.map { ": \($0)" } ?? "")")
+        }
+        if let a = item.accessLog()?.events.last {
+            parts.append("\(a.numberOfMediaRequests) parts fetched, \(Int(a.indicatedBitrate / 1000)) kbit/s")
+        } else {
+            parts.append("No video arrived from the server.")
+        }
+        return parts.joined(separator: " ")
     }
 
     private var positionMs: Int {
@@ -116,23 +152,26 @@ struct WatchVideoScreen: View {
     @State private var video = WatchVideoController()
 
     var body: some View {
-        Group {
-            switch video.phase {
-            case .loading:
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text("Getting it ready…").font(.footnote).foregroundStyle(.secondary)
-                }
-            case .failed(let m):
+        ZStack {
+            if case .failed(let m) = video.phase {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Couldn't play this").font(.headline)
                         Text(m).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-            case .playing:
+            } else {
+                // The player is on screen from the start (some streams only draw once shown);
+                // a spinner covers it until the picture arrives.
                 VideoPlayer(player: video.player)
                     .ignoresSafeArea()
+                if video.phase == .loading {
+                    Color.black.ignoresSafeArea()
+                    VStack(spacing: 8) {
+                        ProgressView()
+                        Text("Getting it ready…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .navigationTitle(video.title)

@@ -198,8 +198,10 @@ extension View {
 /// when the remote's Back is pressed on the section (`tvScrollToTop` changes); elsewhere it is a
 /// plain vertical ScrollView.
 struct SectionScroll<Content: View>: View {
-    @Environment(\.tvScrollToTop) private var request
     @ViewBuilder let content: Content
+
+    #if os(tvOS)
+    @Environment(\.tvScrollToTop) private var request
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -216,6 +218,13 @@ struct SectionScroll<Content: View>: View {
     }
 
     private static var top: String { "section-top" }
+    #else
+    // Exactly the plain scroll view the phone, iPad and Mac had: the system tab bar and its
+    // scroll effects follow the page's own ScrollView.
+    var body: some View {
+        ScrollView { content }
+    }
+    #endif
 }
 
 private struct TVScrollToTopKey: EnvironmentKey {

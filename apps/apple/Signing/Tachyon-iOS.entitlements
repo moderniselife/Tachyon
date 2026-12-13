@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The iPhone/iPad app's entitlements for App Store/TestFlight builds. CarPlay audio (music and
-     audiobooks) was granted 2026-12-12, CarPlay video (films, shows and Live TV on the car's screen
-     when parked, in cars that support it) 2026-12-13. -->
+<!-- The iPhone/iPad app's entitlements for App Store/TestFlight builds. CarPlay audio was granted
+     2026-12-12. CarPlay video was granted 2026-12-13 but is not used: an app holding it gets a blank
+     CarPlay screen in cars without the video in car feature, and since iOS 27.2 Apple's guidance is
+     that an app mixing audio and video uses the audio entitlement alone. -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.developer.carplay-audio</key>
-	<true/>
-	<key>com.apple.developer.carplay-video</key>
 	<true/>
 </dict>
 </plist>

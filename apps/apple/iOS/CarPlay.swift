@@ -250,15 +250,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // MARK: Helpers
 
-    /// Builds signed with Apple's CarPlay video entitlement say so in Info.plist
-    /// (`TachyonCarPlayVideo`). Without it a row marked for video presentation doesn't start at all
-    /// in some cars, so those builds play films and channels as sound with Now Playing.
-    private static let videoEntitled = Bundle.main.object(forInfoDictionaryKey: "TachyonCarPlayVideo") as? Bool == true
-
-    /// Rows that play as video where the car allows it (iOS 26.4+, video-entitled builds), as audio otherwise.
+    /// Rows that play as video where the car allows it, as audio otherwise. Only from iOS 27.2, where
+    /// the CarPlay audio entitlement covers apps that mix audio and video: on iOS 27.0 an audio app's
+    /// row marked for video doesn't start at all.
     private func setVideo(_ item: CPListItem) {
-        guard Self.videoEntitled else { return }
-        if #available(iOS 26.4, *) {
+        if #available(iOS 27.2, *) {
             item.playbackConfiguration = CPPlaybackConfiguration(
                 preferredPresentation: .video,
                 playbackAction: .play,

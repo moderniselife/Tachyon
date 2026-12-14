@@ -58,11 +58,10 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
                 item { Text("Nothing here yet. Add a library on your server.", color = TColors.Muted, modifier = Modifier.padding(pad)) }
             }
             // Continue watching (when there is one), then what's hot on the streaming services, then the rest
-            val lead = if (data.rows.firstOrNull()?.landscape == true) 1 else 0
+            // One Top 10 (the server's country) under the billboard; the rest are in New & Hot.
             val chartRow = actions.chartRow
-            if (lead == 1) rowItems(data.rows.take(1), pad, tv, actions)
-            if (chartRow != null) items(data.charts.filter { it.items.isNotEmpty() }, key = { "chart-${it.id}" }) { chartRow(it) }
-            rowItems(data.rows.drop(lead), pad, tv, actions)
+            if (chartRow != null) items(data.charts.filter { it.items.isNotEmpty() }.take(1), key = { "chart-${it.id}" }) { chartRow(it) }
+            rowItems(data.rows, pad, tv, actions)
         }
     }
 }

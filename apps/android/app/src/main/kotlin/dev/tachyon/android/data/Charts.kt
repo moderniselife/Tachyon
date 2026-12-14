@@ -28,10 +28,15 @@ data class Chart(
     val kind: String = "popular",
     val week: String? = null,
     val items: List<ChartItem> = emptyList(),
+    /** Titles like the #1 that the library already has. */
+    val related: List<ChartItem> = emptyList(),
 )
 
 @Serializable
-data class ChartsResponse(val charts: List<Chart> = emptyList())
+data class ChartRegion(val code: String, val name: String)
+
+@Serializable
+data class ChartsResponse(val charts: List<Chart> = emptyList(), val region: String? = null, val regions: List<ChartRegion> = emptyList())
 
 @Serializable
 data class TrailerKey(val key: String)

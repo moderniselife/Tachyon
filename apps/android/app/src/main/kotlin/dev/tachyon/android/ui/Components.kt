@@ -148,10 +148,19 @@ fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Mod
 }
 
 @Composable
-fun Section(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun Section(title: String, modifier: Modifier = Modifier, onTitle: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val tv = LocalIsTv.current
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (tv) 9.dp else 12.dp)) {
-        Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = if (tv) 48.dp else 20.dp))
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (tv) 9.dp else 10.dp)) {
+        val pad = Modifier.padding(horizontal = if (tv) 48.dp else 20.dp)
+        if (onTitle != null) {
+            // The row's title is its "See all" (docs/design.md).
+            Row(pad.tvClickable(8f, tv, onTitle).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+                androidx.compose.material3.Icon(TIcons.Chevron, contentDescription = "See all", tint = TColors.Ink3, modifier = Modifier.size(if (tv) 18.dp else 16.dp))
+            }
+        } else {
+            Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = pad)
+        }
         content()
     }
 }
@@ -283,8 +292,9 @@ fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color = TColors.Fill) {
-    Box(modifier.size(size).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color? = null) {
+    val bg = if (color != null) Modifier.background(color) else Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF8FA2FF), Color(0xFF4E62D8))))
+    Box(modifier.size(size).clip(CircleShape).then(bg), contentAlignment = Alignment.Center) {
         Text(name.take(1).uppercase(), color = TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.4f).sp)
     }
 }

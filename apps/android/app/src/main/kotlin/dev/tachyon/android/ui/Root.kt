@@ -9,6 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -37,7 +39,7 @@ import kotlinx.coroutines.launch
 fun TachyonRoot(app: AppContainer) {
     val settings by app.settings.collectAsState()
     val s = settings
-    val accent = Color(s?.accent ?: 0xFF8AA9FF)
+    val accent = Color(s?.accent ?: 0xFFA8B8FF)
     TachyonTheme(accent, app.isTv) {
         CompositionLocalProvider(LocalMedia provides MediaCtx(s?.serverUrl.orEmpty(), s?.token)) {
             AmbientScaffold {
@@ -80,6 +82,7 @@ private object Routes {
     const val REQUESTS_ROUTE = "requests?q={q}"
     const val PROFILES = "profiles"
     const val MORE = "more"
+    const val NEWHOT = "newhot"
     const val WATCHLIST = "watchlist"
     const val COLLECTIONS = "collections"
     const val COLLECTION = "collection/{id}"
@@ -193,7 +196,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         vm,
                         HomeActions(
                             { nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) },
-                            chartRow = { c -> ChartRow(app, c, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) })) },
+                            chartRow = { c -> ChartRow(app, c, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) }), onSeeAll = { nav.navigate(Routes.NEWHOT) { launchSingleTop = true } }) },
                         ),
                         header,
                     )
@@ -232,7 +235,31 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val vm: RequestsVm = viewModel(key = "requests-$q", factory = VmFactory { RequestsVm(app, q) })
                 shell(Routes.REQUESTS) { _ -> RequestsScreen(vm) { nav.navigate(Routes.title(it)) } }
             }
-            composable(Routes.MORE) { shell(Routes.MORE) { header -> MoreScreen(features, header, app.isTv) { nav.navigate(it) } } }
+            composable(Routes.MORE) {
+                if (app.isTv) {
+                    shell(Routes.MORE) { header -> MoreScreen(features, header, true) { nav.navigate(it) } }
+                } else {
+                    val vm: MyStuffVm = viewModel(key = "mine-${settings.profileId}", factory = VmFactory { MyStuffVm(app) })
+                    shell(Routes.MORE) { _ ->
+                        MyStuffScreen(
+                            vm, features, settings.profile?.name ?: settings.user?.name ?: "You", onGo = { nav.navigate(it) }, onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
+                            routes = MyStuffRoutes(
+                                Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.YOUTUBE, Routes.RECORDINGS, Routes.WATCHLIST, Routes.DOWNLOADS, Routes.SETTINGS, Routes.PROFILES,
+                                Routes::library, Routes::music, Routes::books, Routes::photos,
+                            ),
+                        )
+                    }
+                }
+            }
+            composable(Routes.NEWHOT) {
+                val vm: NewHotVm = viewModel(key = "newhot-${settings.profileId}", factory = VmFactory { NewHotVm(app) })
+                shell(Routes.NEWHOT) { _ ->
+                    NewHotScreen(
+                        app, vm, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) }),
+                        onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
+                    )
+                }
+            }
             composable(Routes.SETTINGS) {
                 val vm: SettingsVm = viewModel(factory = VmFactory { SettingsVm(app) })
                 val profiles: ProfileAdminVm = viewModel(factory = VmFactory {
@@ -414,22 +441,20 @@ private data class NavItem(val label: String, val route: String, val match: (Str
 /** How many video libraries the TV bar shows by name; the rest are under Libraries. */
 private const val TV_PINNED_LIBRARIES = 2
 
-/** The TV bar: Home, the first libraries, Live TV, a Libraries entry for everything else, Search,
- *  Settings. A fixed few, so it fits the screen whatever the server has (as on the web's TV layout). */
+/** The TV bar (docs/design.md): Search, Home, Shows, Movies, Live TV, New & Hot, My List, Browse. */
 private fun tvItems(f: Features): List<NavItem> = buildList {
-    add(NavItem("Home", Routes.HOME) { it == Routes.HOME })
-    val pinned = f.video.take(TV_PINNED_LIBRARIES)
-    pinned.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
-    if (f.liveEnabled) add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE })
-    if (f.youtubeEnabled) add(NavItem("YouTube", Routes.YOUTUBE) { it == Routes.YOUTUBE || it.startsWith("ytchannel/") })
-    val own = buildSet {
-        add(Routes.HOME); add(Routes.SEARCH); add(Routes.SETTINGS); if (f.liveEnabled) add(Routes.LIVE); if (f.youtubeEnabled) { add(Routes.YOUTUBE); add(Routes.YTCHANNEL) }
-        pinned.forEach { add(Routes.library(it.id)) }
-    }
-    // Lit for every page that lives under it: other libraries, Watchlist, Collections, Playlists, ...
-    add(NavItem("Libraries", Routes.MORE) { r -> r !in own && !r.startsWith("title/") && !r.startsWith("player") && !r.startsWith("ytplay") && r != Routes.PROFILES })
     add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
-    add(NavItem("Settings", Routes.SETTINGS) { it == Routes.SETTINGS })
+    add(NavItem("Home", Routes.HOME) { it == Routes.HOME })
+    val shows = f.video.firstOrNull { it.kind == "shows" }
+    val movies = f.video.firstOrNull { it.kind == "movies" }
+    shows?.let { l -> add(NavItem("Shows", Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
+    movies?.let { l -> add(NavItem("Movies", Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
+    if (f.liveEnabled) add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE })
+    add(NavItem("New & Hot", Routes.NEWHOT) { it == Routes.NEWHOT })
+    add(NavItem("My List", Routes.WATCHLIST) { it == Routes.WATCHLIST })
+    val own = setOfNotNull(Routes.HOME, Routes.SEARCH, Routes.LIVE, Routes.NEWHOT, Routes.WATCHLIST, shows?.let { Routes.library(it.id) }, movies?.let { Routes.library(it.id) })
+    // Lit for every page that lives under it: other libraries, Collections, Playlists, YouTube, ...
+    add(NavItem("Browse", Routes.MORE) { r -> r !in own && !r.startsWith("title/") && !r.startsWith("player") && !r.startsWith("ytplay") && r != Routes.PROFILES })
 }
 
 /** Phone: bottom navigation (Home, Library, Search, Live, Music, More). TV: top navigation. */
@@ -451,21 +476,30 @@ private fun Shell(
         val items = tvItems(features)
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.padding(horizontal = 48.dp, vertical = 16.dp).fillMaxWidth().glass(CircleShape).padding(horizontal = 20.dp, vertical = 6.dp),
+                Modifier.padding(horizontal = 48.dp, vertical = 16.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Logo()
-                LazyRow(Modifier.weight(1f).focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) {
+                Spacer(Modifier.weight(1f))
+                // One frosted bar of places; the chosen one is a white pill.
+                LazyRow(Modifier.focusGroup().glass(CircleShape, GlassWeight.Thick).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     items(items.size) { i ->
                         val it2 = items[i]
                         val sel = it2.match(current)
-                        val hl by androidx.compose.animation.animateColorAsState(if (sel) Color(0x2EFFFFFF) else Color.Transparent, androidx.compose.animation.core.tween(280, easing = TEase), label = "navHl")
-                        Text(
-                            it2.label, color = if (sel) TColors.Text else TColors.Ink2, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1,
-                            modifier = Modifier.tvClickable(999f, true) { go(it2.route) }.background(hl, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp),
-                        )
+                        val hl by androidx.compose.animation.animateColorAsState(if (sel) TColors.Text else Color.Transparent, androidx.compose.animation.core.tween(240, easing = TEase), label = "navHl")
+                        if (it2.route == Routes.SEARCH) {
+                            Box(Modifier.tvClickable(999f, true) { go(it2.route) }.background(if (sel) TColors.Fill else Color.Transparent, CircleShape).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                androidx.compose.material3.Icon(TIcons.Search, contentDescription = "Search", tint = if (sel) TColors.Text else TColors.Ink2, modifier = Modifier.size(18.dp))
+                            }
+                        } else {
+                            Row(Modifier.tvClickable(999f, true) { go(it2.route) }.background(hl, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(it2.label, color = if (sel) TColors.Ground else TColors.Ink2, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp, maxLines = 1)
+                                if (it2.route == Routes.MORE) androidx.compose.material3.Icon(TIcons.Down, contentDescription = null, tint = if (sel) TColors.Ground else TColors.Ink2, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                            }
+                        }
                     }
                 }
+                Spacer(Modifier.weight(1f))
                 Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 34.dp, Modifier.tvClickable(999f, true) { nav.navigate(Routes.PROFILES) })
             }
             Box(Modifier.weight(1f)) { content { } }
@@ -473,15 +507,13 @@ private fun Shell(
         }
     } else {
         val accent = LocalAccent.current
-        val firstVideo = features.video.firstOrNull()
-        val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS, Routes.YOUTUBE)
+        val mineRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS, Routes.YOUTUBE)
+        // Home, Live TV, New & Hot, My Stuff, and Search beside them (docs/design.md).
         val bar = buildList {
-            add(Triple("Home", Routes.HOME, current == Routes.HOME))
-            if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
-            add(Triple("Search", Routes.SEARCH, current == Routes.SEARCH))
-            if (features.liveEnabled) add(Triple("Live", Routes.LIVE, current == Routes.LIVE))
-            features.music.firstOrNull()?.let { add(Triple("Music", Routes.music(it.id), current.startsWith("music/"))) }
-            add(Triple("More", Routes.MORE, current in moreRoutes || current.startsWith("photos/") || current.startsWith("books/")))
+            add(TabItem("Home", Routes.HOME, TIcons.Home, current == Routes.HOME))
+            if (features.liveEnabled) add(TabItem("Live TV", Routes.LIVE, TIcons.Live, current == Routes.LIVE))
+            add(TabItem("New & Hot", Routes.NEWHOT, TIcons.Hot, current == Routes.NEWHOT))
+            add(TabItem("My Stuff", Routes.MORE, TIcons.Mine, current in mineRoutes || current.startsWith("photos/") || current.startsWith("books/") || current.startsWith("library/") || current.startsWith("music/")))
         }
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
@@ -497,28 +529,34 @@ private fun Shell(
                 // Room for the floating bar, except on Home where the billboard runs underneath it.
                 Spacer(Modifier.height(if (current == Routes.HOME && !hub.state.hasMedia) 0.dp else 76.dp))
             }
-            // Floating glass tab bar, 12dp in from the edges.
-            FloatingTabBar(bar, accent, ::go, Modifier.align(Alignment.BottomCenter))
+            // Floating frosted tab bar, and Search on its own beside it.
+            FloatingTabBar(bar, current == Routes.SEARCH, ::go, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
     }
 }
 
-/** Floating glass tab bar (phone), 12dp in from the edges. Items are (label, route, selected). */
+internal data class TabItem(val label: String, val route: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val selected: Boolean)
+
+/** The phone's frosted tab bar: icons with labels (they tell a newcomer where things are), and Search beside it. */
 @Composable
-internal fun FloatingTabBar(bar: List<Triple<String, String, Boolean>>, accent: Color, onGo: (String) -> Unit, modifier: Modifier = Modifier) {
-            Row(
-                modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().glass(CircleShape).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                bar.forEach { (label, route, sel) ->
-                    val hl by androidx.compose.animation.animateColorAsState(if (sel) accent.copy(alpha = 0.28f) else Color.Transparent, androidx.compose.animation.core.tween(280, easing = TEase), label = "tabHl")
-                    Text(
-                        label, color = if (sel) TColors.Text else TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.weight(1f).tvClickable(999f, false) { onGo(route) }.background(hl, CircleShape).padding(vertical = 11.dp),
-                    )
+internal fun FloatingTabBar(bar: List<TabItem>, searchSelected: Boolean, onGo: (String) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.padding(horizontal = 16.dp, vertical = 16.dp).fillMaxWidth().height(60.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.weight(1f).fillMaxHeight().glass(RoundedCornerShape(30.dp), GlassWeight.Thick).padding(horizontal = 6.dp)) {
+            bar.forEach { t ->
+                val c = if (t.selected) TColors.Text else TColors.Ink3
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().tvClickable(30f, false) { onGo(t.route) }.semantics { selected = t.selected },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    androidx.compose.material3.Icon(t.icon, contentDescription = null, tint = c, modifier = Modifier.size(22.dp))
+                    Text(t.label, color = c, fontSize = 10.5.sp, fontWeight = if (t.selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
                 }
             }
+        }
+        Box(Modifier.size(60.dp).glass(CircleShape, GlassWeight.Thick).tvClickable(999f, false) { onGo(Routes.SEARCH) }, contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(TIcons.Search, contentDescription = "Search", tint = if (searchSelected) TColors.Text else TColors.Ink2, modifier = Modifier.size(22.dp))
+        }
+    }
 }
 
 /** Destinations that are not in the bar: the phone's More tab, the TV's Libraries page. */

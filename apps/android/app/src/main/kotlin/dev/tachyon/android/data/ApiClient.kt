@@ -242,6 +242,8 @@ class ApiClient(
     suspend fun collections(query: String?, byName: Boolean) =
         get("/collections", ListSerializer(CollectionSummary.serializer()), mapOf("q" to query, "sort" to if (byName) "name" else null))
     suspend fun charts() = get("/charts", ChartsResponse.serializer()).charts
+    /** A country's charts (the server's own when null), with the countries there are. */
+    suspend fun chartsPage(region: String?) = get("/charts", ChartsResponse.serializer(), mapOf("region" to region))
     suspend fun chartTrailer(it: ChartItem) = get("/charts/trailer/${it.mediaType}/${it.tmdbId}", TrailerKey.serializer()).key
     suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())
     suspend fun collectionTitles(id: String, cursor: String?) =

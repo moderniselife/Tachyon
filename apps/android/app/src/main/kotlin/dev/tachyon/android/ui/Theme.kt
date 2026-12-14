@@ -32,23 +32,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tachyon.android.R
 
+/** "Quiet glass" tokens (docs/design.md). */
 object TColors {
-    /** night: the canvas under everything. */
-    val Ground = Color(0xFF05060A)
+    /** ground: everything sits on this. */
+    val Ground = Color(0xFF0B0C10)
     /** ink: primary text and icons. */
-    val Text = Color(0xFFF7F8FC)
-    /** ink-2 (68 %) and ink-3 (44 %). */
-    val Muted = Color(0xADF0F3FF)
-    val Muted2 = Color(0xADF0F3FF)
-    val Dim = Color(0x70F0F3FF)
+    val Text = Color(0xFFF2F3F5)
+    /** ink-2 (68 %, about 7.8:1) and ink-3 (50 %, about 4.9:1: the dimmest text may be). */
+    val Muted = Color(0xADF2F3F5)
+    val Muted2 = Color(0xADF2F3F5)
+    val Dim = Color(0x80F2F3F5)
     val Ink2 = Muted
     val Ink3 = Dim
-    val Live = Color(0xFFFF453A)
-    val Surface = Color(0x1FFFFFFF)
-    val Surface2 = Color(0x14FFFFFF)
-    val Surface3 = Color(0xFF05060A)
-    val Line = Color(0x24FFFFFF)
+    val Live = Color(0xFFFF5A4E)
+    val Ready = Color(0xFF7BD8A4)
+    val Wait = Color(0xFFE9C46A)
+    val Surface = Color(0x14FFFFFF)
+    val Surface2 = Color(0x0DFFFFFF)
+    val Surface3 = Color(0xFF0B0C10)
+    val Line = Color(0x14FFFFFF)
+    /** fill-2: secondary buttons, unselected chips. */
     val Fill = Color(0x1AFFFFFF)
+    /** fill: the rare tinted group (Browse tiles). */
+    val Fill1 = Color(0x0DFFFFFF)
+    /** The one frost, for what floats (tab bar, TV bar, menus). */
+    val Frost = Color(0x9E121319)
     val BingeReady = Color(0xFF60A5FA)
     val NewEpisode = Color(0xFFA78BFA)
     val Returning = Color(0xFFFBBF24)
@@ -71,10 +79,11 @@ val TEase = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun variable(res: Int, w: Int) = Font(res, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
 
-val Display = FontFamily(listOf(500, 600, 700).map { variable(R.font.instrument_sans, it) })
-val Inter = FontFamily(listOf(400, 500, 600).map { variable(R.font.inter, it) })
+/** Geist everywhere (docs/design.md); the names stay for existing call sites. */
+val Display = FontFamily(listOf(400, 500, 600, 700, 800).map { variable(R.font.geist, it) })
+val Inter = FontFamily(listOf(400, 500, 600, 700).map { variable(R.font.geist, it) })
 
-val LocalAccent = compositionLocalOf { Color(0xFF8AA9FF) }
+val LocalAccent = compositionLocalOf { Color(0xFFA8B8FF) }
 val LocalIsTv = compositionLocalOf { false }
 
 /** Server address + token, so image/stream URLs can be built anywhere. */
@@ -93,8 +102,8 @@ fun TachyonTheme(accent: Color, isTv: Boolean, content: @Composable () -> Unit) 
     )
     val base = TextStyle(fontFamily = Inter, color = TColors.Text)
     val typography = Typography(
-        displayLarge = base.copy(fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (isTv) 52.sp else 40.sp, letterSpacing = (-1.2).sp, lineHeight = if (isTv) 54.sp else 42.sp),
-        headlineMedium = base.copy(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (isTv) 22.sp else 19.sp),
+        displayLarge = base.copy(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (isTv) 52.sp else 32.sp, letterSpacing = (-1.4).sp, lineHeight = if (isTv) 54.sp else 34.sp),
+        headlineMedium = base.copy(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (isTv) 22.sp else 17.sp, letterSpacing = (-0.25).sp),
         titleMedium = base.copy(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (isTv) 18.sp else 16.sp),
         bodyLarge = base.copy(fontSize = if (isTv) 16.sp else 15.sp, lineHeight = if (isTv) 24.sp else 22.sp),
         bodyMedium = base.copy(fontSize = if (isTv) 14.sp else 14.sp),

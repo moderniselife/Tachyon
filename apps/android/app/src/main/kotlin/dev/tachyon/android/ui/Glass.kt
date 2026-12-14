@@ -62,31 +62,23 @@ private val blurOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
  * [LocalHaze] source it blurs what is behind (Haze); otherwise it falls back to night at 82 %.
  */
 fun Modifier.glass(shape: Shape, weight: GlassWeight = GlassWeight.Regular): Modifier = composed {
+    // "Quiet glass" (docs/design.md): only what floats is frosted (Thick); everything else that used
+    // to be glass is a flat, faint fill with no edge or highlight.
+    if (weight != GlassWeight.Thick) return@composed Modifier.background(Color.White.copy(alpha = if (weight == GlassWeight.Thin) 0.05f else 0.08f), shape)
     val haze = LocalHaze.current
     val real = blurOk && haze != null
-    val (top, bottom, edge, rim, blurDp) = when (weight) {
-        GlassWeight.Thin -> GlassSpec(0.06f, 0.03f, 0.10f, 0.14f, 20)
-        GlassWeight.Regular -> GlassSpec(0.12f, 0.05f, 0.14f, 0.28f, 30)
-        GlassWeight.Thick -> GlassSpec(0.08f, 0.08f, 0.12f, 0.22f, 40)
+    val base = if (real) {
+        Modifier.clip(shape).hazeChild(haze!!, HazeStyle(backgroundColor = night, tint = HazeTint(Color(0xFF121319).copy(alpha = 0.62f)), blurRadius = 24.dp, noiseFactor = 0f))
+    } else {
+        Modifier.background(Color(0xFF121319).copy(alpha = 0.94f), shape)
     }
-    val base = when {
-        real && weight == GlassWeight.Thick -> Modifier.clip(shape).hazeChild(haze!!, HazeStyle(backgroundColor = night, tint = HazeTint(night.copy(alpha = 0.55f)), blurRadius = blurDp.dp, noiseFactor = 0f))
-        real -> Modifier.clip(shape).hazeChild(haze!!, HazeStyle(backgroundColor = night, tint = HazeTint(Color.Transparent), blurRadius = blurDp.dp, noiseFactor = 0f))
-        else -> Modifier.background(night.copy(alpha = 0.82f), shape)
+    base.drawWithContent {
+        drawContent()
+        val outline = shape.createOutline(size, layoutDirection, this)
+        drawOutline(outline, Color.White.copy(alpha = 0.12f), style = Stroke(0.5.dp.toPx()))
     }
-    base
-        .drawWithContent {
-            val outline = shape.createOutline(size, layoutDirection, this)
-            drawOutline(outline, Brush.verticalGradient(listOf(Color.White.copy(alpha = top), Color.White.copy(alpha = bottom))))
-            drawContent()
-            // 1dp edge, brighter along the top (the inner highlight).
-            val w = 1.dp.toPx()
-            drawOutline(outline, Color.White.copy(alpha = edge), style = Stroke(w))
-            drawOutline(outline, Brush.verticalGradient(0f to Color.White.copy(alpha = rim), 0.35f to Color.Transparent, endY = size.height), style = Stroke(w))
-        }
 }
 
-private data class GlassSpec(val top: Float, val bottom: Float, val edge: Float, val rim: Float, val blur: Int)
 
 /** Full-screen ambient backdrop: the current art scaled 120 %, blurred 90dp, 55 % opacity under a night scrim. */
 @Composable

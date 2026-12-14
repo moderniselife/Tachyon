@@ -137,8 +137,8 @@ class ScreenshotTests {
     @Test fun phoneBottomNav() = shoot("phone-bottom-nav") {
         Box(Modifier.fillMaxSize()) {
             HomeContent(Load.Ok(home), {}, noop, phoneHeader)
-            val bar = listOf(Triple("Home", "home", true), Triple("Library", "library/1", false), Triple("Search", "search", false), Triple("Live", "live", false), Triple("Music", "music/1", false), Triple("More", "more", false))
-            FloatingTabBar(bar, LocalAccent.current, {}, Modifier.align(Alignment.BottomCenter))
+            val bar = listOf(TabItem("Home", "home", TIcons.Home, true), TabItem("Live TV", "live", TIcons.Live, false), TabItem("New & Hot", "newhot", TIcons.Hot, false), TabItem("My Stuff", "more", TIcons.Mine, false))
+            FloatingTabBar(bar, false, {}, Modifier.align(Alignment.BottomCenter))
         }
     }
 

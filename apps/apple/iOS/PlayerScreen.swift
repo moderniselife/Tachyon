@@ -18,6 +18,7 @@ struct PlayerScreen: View {
     @State private var scrubValue = 0.0
     @State private var showFind = false
     @State private var pip = PiPHolder()
+    @State private var autoRetried = false
     /// True when a ready-made controller is injected (UI snapshots); skips contacting the server.
     private let isPreview: Bool
 
@@ -83,11 +84,22 @@ struct PlayerScreen: View {
             await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId)
         }
         .onChange(of: controller.title) { _, t in NowWatching.shared.retitle(controller.player, t) }
+        .onChange(of: controller.phase) { _, phase in
+            guard case .failed = phase else { return }
+            pip.detach()
+            // A stream that failed to start (a slow first segment, a dropped connection) gets one
+            // more go on its own before the error stays up.
+            if !autoRetried {
+                autoRetried = true
+                Task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
+            }
+        }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }
         .onDisappear {
             hideTask?.cancel()
+            pip.detach()
             NowWatching.shared.end(controller.player)
             controller.stop()
         }
@@ -629,6 +641,21 @@ final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
 
     func start() {
         controller?.startPictureInPicture()
+    }
+
+    /// Nothing is playing (the stream failed, or the player is closing): Picture in Picture must
+    /// not start on its own for a player with no picture, so it lets go of the layer.
+    func detach() {
+        guard let c = controller else { return }
+        #if os(iOS)
+        c.canStartPictureInPictureAutomaticallyFromInline = false
+        #endif
+        if c.isPictureInPictureActive { c.stopPictureInPicture() }
+        c.delegate = nil
+        possible = nil
+        controller = nil
+        isPossible = false
+        isActive = false
     }
 
     /// Picture in Picture is on, or on its way (the delegate's word can arrive a moment late).

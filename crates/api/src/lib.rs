@@ -1038,6 +1038,14 @@ async fn play(
     let meta = admin::session_started(&state, &a, &ci, &session_id, target.0, &play).await;
     let mut sessions = state.sessions.lock().expect("sessions lock");
     sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
+    // The same profile starting the same title again from the same device and address (a retry,
+    // or the app restarted after a crash) replaces the old session: it isn't a second stream.
+    sessions.retain(|_, s| {
+        !(s.profile == a.profile
+            && s.title == target
+            && s.meta.client == meta.client
+            && s.meta.ip == meta.ip)
+    });
     sessions.insert(
         session_id,
         Session {

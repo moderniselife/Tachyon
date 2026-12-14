@@ -240,6 +240,15 @@ final class PlaybackController {
             Task { await seekToStartAndPlay() }
         case .failed:
             let reason = item.error?.localizedDescription ?? "The stream could not be opened."
+            // let go of the failed stream: nothing for the lock screen, PiP or AirPlay to hold on to
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            #if os(iOS)
+            if nowPlayingInstalled {
+                NowPlayingCenter.clear()
+                nowPlayingInstalled = false
+            }
+            #endif
             phase = .failed(reason)
         default:
             break

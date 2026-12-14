@@ -442,7 +442,11 @@ pub(crate) async fn session_started(
     play: &PlaySession,
 ) -> LiveMeta {
     let (title_name, group_name, kind) = display_names(&play.title);
-    let method = "direct";
+    // how the stream is delivered: the session says (it was always "direct" before)
+    let method = match play.method.as_str() {
+        m @ ("direct" | "remux" | "transcode") => m,
+        _ => "direct",
+    };
     let start = aq::PlayStart {
         session_id,
         user: a.user,

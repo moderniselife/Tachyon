@@ -1,4 +1,5 @@
 import { SUB_STEP_MS, applyTiming, nudge, timingLabel } from '../lib/subtitleTiming';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preferNativeHls } from '../lib/nativeHls';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -34,6 +35,9 @@ import { chapterAt, chapterName } from '../lib/chapters';
 import { levelFactor } from '../lib/loudness';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
+
+/** Playback speeds offered in the Audio menu. */
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 // A native host (Xbox app) plays the stream in its own full-screen player; the web page only reports progress.
 const HOSTED = hasHostPlayer();
@@ -163,6 +167,8 @@ function PlayerInner({ id }: { id: string }) {
   const [subIdx, setSubIdx] = useState<number | null>(null);
   // Subtitles out of step with the picture: shown this many ms later (negative: earlier).
   const [subOffset, setSubOffset] = useState(0);
+  // Playback speed; the browser keeps the voice's pitch. Kept across a stream restart.
+  const [speed, setSpeed] = useState(1);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [fs, setFs] = useState(false);
@@ -792,12 +798,27 @@ function PlayerInner({ id }: { id: string }) {
     const v = videoRef.current;
     if (v) applyTiming(v, subOffset);
   }, [subOffset, subIdx, trackSig]);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.defaultPlaybackRate = speed;
+    v.playbackRate = speed;
+    const keep = () => { if (v.playbackRate !== speed) v.playbackRate = speed; };
+    v.addEventListener('loadedmetadata', keep);
+    return () => v.removeEventListener('loadedmetadata', keep);
+  }, [speed, session]);
 
   const tracks = session?.tracks ?? [];
-  const audioItems: MenuItem[] = tracks.filter((t) => t.type === 'audio').map((t) => ({
+  const audioTracks: MenuItem[] = tracks.filter((t) => t.type === 'audio').map((t) => ({
     key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === audioIdx,
     onSelect: () => { if (t.index !== audioIdx) switchTo(t.index, burnedRef()); },
   }));
+  // Playback speed (the voice keeps its pitch): with the audio tracks, a menu people already open.
+  const audioItems: MenuItem[] = [
+    ...(audioTracks.length > 0 ? [{ key: 'tracks-h', label: 'Track', section: true }, ...audioTracks] : []),
+    { key: 'speed-h', label: 'Speed', section: true },
+    ...SPEEDS.map((r) => ({ key: `speed-${r}`, label: r === 1 ? 'Normal' : `${r}×`, selected: speed === r, onSelect: () => setSpeed(r) })),
+  ];
   // The subtitle burned into the current stream, if any
   const burnedRef = (): number | null => {
     const sel = session && subIdx !== null ? tracks.find((t) => t.index === subIdx) : undefined;
@@ -898,7 +919,7 @@ function PlayerInner({ id }: { id: string }) {
   );
   const audioMenu = (cls: string, content: React.ReactNode) => (
     <Menu radio placement="top" align={mobile ? 'start' : 'end'} heading="Audio" items={audioItems} footer={audioNote}
-      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio track" disabled={audioItems.length === 0} {...props}>{content}</button>} />
+      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio and speed" {...props}>{content}</button>} />
   );
   const chapters = session?.chapters ?? [];
   const nowChapter = chapterAt(chapters, pos);

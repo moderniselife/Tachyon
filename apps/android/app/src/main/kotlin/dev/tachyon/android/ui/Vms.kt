@@ -1,5 +1,6 @@
 package dev.tachyon.android.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -348,6 +349,9 @@ class ProfilesVm(private val app: AppContainer) : ViewModel() {
 // ---- player ----
 
 class PlayerVm(private val app: AppContainer, startId: String, private val queueId: String? = null, startFileId: String? = null) : ViewModel() {
+    /** Playback speed (voices keep their pitch); kept when the stream restarts. */
+    var speed by mutableFloatStateOf(1f)
+
     var session by mutableStateOf<Load<PlaySession>>(Load.Loading)
     var currentId = startId
         private set

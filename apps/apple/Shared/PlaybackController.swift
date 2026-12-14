@@ -54,6 +54,9 @@ final class PlaybackController {
     var currentCue: String?
     /// Moves the external subtitles to match the picture: positive shows them later.
     var subtitleOffsetMs = 0
+    /// Playback speed (voices keep their pitch). Kept when the stream restarts.
+    var speed: Float = 1
+    static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
     let player = AVPlayer()
 
@@ -188,8 +191,16 @@ final class PlaybackController {
         }
     }
 
+    func setSpeed(_ r: Float) {
+        speed = r
+        player.defaultRate = r
+        if player.timeControlStatus != .paused { player.rate = r }
+    }
+
     private func attach(url: URL) {
         let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .spectral
+        player.defaultRate = speed
         #if os(tvOS)
         item.navigationMarkerGroups = ChapterMarkers.groups(session?.chapters ?? [], durationMs: session?.durationMs)
         #endif

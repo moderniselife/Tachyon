@@ -142,6 +142,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
             val item = mediaItem(0)
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
+            setPlaybackSpeed(vm.speed)
             volume = LoudnessLogic.factor(session.loudness, vm.evenOutVolume)
             playWhenReady = true
             prepare()
@@ -720,7 +721,18 @@ private fun castSubtitleOptions(tracks: List<CastLogic.TextTrack>, active: Int?,
         tracks.map { t -> MenuOption(t.name, active == t.trackId) { cast.setActiveTracks(listOf(t.trackId)); set(t.trackId) } }
 
 /** Audio: the file's tracks from the server (switching needs a new play call with audioIndex), else ExoPlayer's own. */
-private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {
+/** The audio tracks, then playback speeds. */
+private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> =
+    audioTrackOptions(player, tracks, session, vm, position) + SPEEDS.map { r ->
+        MenuOption("Speed: " + if (r == 1f) "Normal" else "${if (r % 1f == 0f) r.toInt().toString() else r.toString()}\u00D7", vm.speed == r) {
+            vm.speed = r
+            player.setPlaybackSpeed(r)
+        }
+    }
+
+private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+private fun audioTrackOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {
     val audio = session.tracks.filter { it.type == "audio" }
     if (audio.size > 1 || (audio.isNotEmpty() && session.isHls)) {
         val current = vm.audioIndex ?: (audio.firstOrNull { it.default } ?: audio.first()).index

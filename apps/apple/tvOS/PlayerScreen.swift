@@ -30,6 +30,8 @@ struct PlayerScreen: View {
                         cue: controller.currentCue,
                         canFindSubtitles: controller.subtitlesEnabled,
                         subtitleOffset: controller.subtitleOffsetMs,
+                        speed: controller.speed,
+                        onSpeed: { controller.setSpeed($0) },
                         onNudge: { controller.nudgeSubtitles(by: $0) },
                         onVersion: { id in Task { await controller.switchVersion(id) } },
                         onChapter: { ms in controller.seek(toSeconds: Double(ms) / 1000) },
@@ -74,6 +76,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let cue: String?
     let canFindSubtitles: Bool
     let subtitleOffset: Int
+    let speed: Float
+    let onSpeed: (Float) -> Void
     let onNudge: (Int) -> Void
     let onVersion: (String) -> Void
     let onChapter: (Int) -> Void
@@ -155,6 +159,10 @@ private struct NativePlayer: UIViewControllerRepresentable {
             }
             menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: actions))
         }
+        let speeds: [UIMenuElement] = PlaybackController.speeds.map { r in
+            UIAction(title: PlayerSpeed.label(r), state: r == speed ? .on : .off) { _ in onSpeed(r) }
+        }
+        menus.append(UIMenu(title: "Speed", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), children: speeds))
         if !menus.isEmpty || !vc.transportBarCustomMenuItems.isEmpty {
             vc.transportBarCustomMenuItems = menus
         }

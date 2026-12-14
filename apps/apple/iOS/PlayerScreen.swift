@@ -185,7 +185,7 @@ struct PlayerScreen: View {
     }
 
     private var hasTrackMenus: Bool {
-        controller.versions.count > 1 || controller.audioOptions.count > 1 || controller.chapters.count > 1
+        true
             || !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty || controller.subtitlesEnabled
             || app.showCastButton || pip.isPossible
     }
@@ -227,20 +227,33 @@ struct PlayerScreen: View {
                 }
                 .accessibilityLabel("Version")
             }
-            if controller.audioOptions.count > 1 {
-                Menu {
-                    ForEach(controller.audioOptions) { opt in
-                        Button {
-                            controller.selectAudio(opt.id)
-                        } label: {
-                            Label(opt.name, systemImage: controller.selectedAudio == opt.id ? "checkmark" : "")
+            Menu {
+                if controller.audioOptions.count > 1 {
+                    Section("Track") {
+                        ForEach(controller.audioOptions) { opt in
+                            Button {
+                                controller.selectAudio(opt.id)
+                            } label: {
+                                Label(opt.name, systemImage: controller.selectedAudio == opt.id ? "checkmark" : "")
+                            }
                         }
                     }
-                } label: {
-                    Image(systemName: "speaker.wave.2").frame(width: 44, height: 44).foregroundStyle(.white)
                 }
-                .accessibilityLabel("Audio track")
+                Section("Speed") {
+                    ForEach(PlaybackController.speeds, id: \.self) { r in
+                        Button {
+                            controller.setSpeed(r)
+                        } label: {
+                            Label(PlayerSpeed.label(r), systemImage: controller.speed == r ? "checkmark" : "")
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: controller.speed == 1 ? "speaker.wave.2" : "gauge.with.dots.needle.67percent")
+                    .frame(width: 44, height: 44).foregroundStyle(.white)
             }
+            .accessibilityLabel("Audio and speed")
+            .accessibilityValue(PlayerSpeed.label(controller.speed))
             if controller.chapters.count > 1 {
                 Menu {
                     let now = ChapterLogic.index(at: Int(controller.currentSeconds * 1000), in: controller.chapters)

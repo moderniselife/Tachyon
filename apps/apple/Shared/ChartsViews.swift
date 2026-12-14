@@ -53,7 +53,7 @@ struct RankNumeral: View {
     var body: some View {
         let size = height * 1.12
         let w = max(1.5, height / 90)
-        let font = tachyonFont(.display, size: size, weight: 800, style: .largeTitle, scaled: false)
+        let font = tachyonFont(.display, size: size, weight: 800, style: .title1, scaled: false)
         Text("\(n)")
             .font(font)
             .tracking(-size * 0.06)

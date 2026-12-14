@@ -46,6 +46,7 @@ pub mod reqperm;
 pub mod requests;
 pub mod trakt;
 mod versions;
+pub mod youtube;
 pub use queries::probed_to_info;
 pub mod ops;
 pub mod remote;
@@ -188,6 +189,8 @@ pub struct ApiState {
     pub(crate) downloads: Arc<downloads::Runner>,
     /// Friends' Plex servers (`/admin/plex/*`, playing from them); the routes answer 404 without it.
     pub friends: Option<Arc<tachyon_plexfriends::PlexFriends>>,
+    /// YouTube (`/youtube/*`); the routes answer 404 without it.
+    pub youtube: Option<Arc<tachyon_youtube::YouTube>>,
 }
 
 impl ApiState {
@@ -210,6 +213,7 @@ impl ApiState {
             updates: Default::default(),
             downloads: Default::default(),
             friends: None,
+            youtube: None,
         }
     }
 
@@ -239,6 +243,12 @@ impl ApiState {
     /// Plug in streaming from friends' Plex servers.
     pub fn with_plex_friends(mut self, f: Arc<tachyon_plexfriends::PlexFriends>) -> Self {
         self.friends = Some(f);
+        self
+    }
+
+    /// Plug in YouTube (`/youtube/*`, `/admin/youtube`).
+    pub fn with_youtube(mut self, yt: Arc<tachyon_youtube::YouTube>) -> Self {
+        self.youtube = Some(yt);
         self
     }
 
@@ -335,6 +345,7 @@ where
         .merge(issues::router())
         .merge(trakt::router())
         .merge(plexsync::router())
+        .merge(youtube::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

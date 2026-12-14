@@ -36,6 +36,7 @@ tachyon-analysis = { path = "../analysis" }
 tachyon-livetv = { path = "../livetv" }
 tachyon-channels = { path = "../channels" }
 tachyon-plexfriends = { path = "../plexfriends" }
+tachyon-youtube = { path = "../youtube" }
 tachyon-media = { path = "../media" }
 tachyon-source = { path = "../source-client" }
 tokio-util = { version = "0.7", features = ["io"] }

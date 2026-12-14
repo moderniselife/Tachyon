@@ -1,0 +1,25 @@
+[package]
+name = "tachyon-youtube"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "YouTube through Tachyon: yt-dlp for listings and stream addresses, a chunked reader for YouTube's servers, and ffmpeg remuxing into HLS"
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+hex.workspace = true
+axum.workspace = true
+rand = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

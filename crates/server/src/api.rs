@@ -31,6 +31,7 @@ pub struct Hooks {
     downloads_dir: std::sync::OnceLock<PathBuf>,
     sources: std::sync::OnceLock<std::collections::HashMap<String, Arc<tachyon_source::Source>>>,
     friends: std::sync::OnceLock<Arc<tachyon_plexfriends::PlexFriends>>,
+    youtube: std::sync::OnceLock<Arc<tachyon_youtube::YouTube>>,
     /// Titles warmed from a page view, and when (one warm per title every ten minutes).
     warmed: Mutex<std::collections::HashMap<i64, std::time::Instant>>,
 }
@@ -49,6 +50,7 @@ impl Hooks {
             downloads_dir: Default::default(),
             sources: Default::default(),
             friends: Default::default(),
+            youtube: Default::default(),
             warmed: Default::default(),
         })
     }
@@ -74,6 +76,14 @@ impl Hooks {
 
     pub fn set_friends(&self, f: Arc<tachyon_plexfriends::PlexFriends>) {
         let _ = self.friends.set(f);
+    }
+
+    pub fn set_youtube(&self, yt: Arc<tachyon_youtube::YouTube>) {
+        let _ = self.youtube.set(yt);
+    }
+
+    pub fn youtube(&self) -> Option<Arc<tachyon_youtube::YouTube>> {
+        self.youtube.get().cloned()
     }
 
     pub fn friends(&self) -> Option<Arc<tachyon_plexfriends::PlexFriends>> {
@@ -323,6 +333,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     if let Some(f) = hooks.friends() {
         state = state.with_plex_friends(f);
     }
+    if let Some(yt) = hooks.youtube() {
+        state = state.with_youtube(yt);
+    }
     tachyon_api::downloads::spawn_runner(state.clone());
     let jellyfin =
         tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name)
@@ -473,8 +486,9 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
 /// and segments, subtitles and streams. Their credential is in the URL (a session id or token),
 /// so allowing any origin to read them exposes nothing a URL holder couldn't already fetch.
 pub fn cors_media_path(path: &str) -> bool {
-    const PREFIXES: [&str; 6] = [
+    const PREFIXES: [&str; 7] = [
         "/api/v1/hls/",
+        "/api/v1/youtube/hls/",
         "/api/v1/subtitles/",
         "/api/v1/livetv/hls/",
         "/api/v1/ai/subtitles/",

@@ -864,6 +864,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::langhide::admin_router())
         .merge(crate::trakt::admin_router())
         .merge(crate::plexsync::admin_router())
+        .merge(crate::youtube::admin_router())
         .merge(crate::opensubs::admin_router())
         .merge(crate::versions::admin_router())
         .merge(crate::copy::admin_router())

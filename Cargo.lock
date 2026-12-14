@@ -2808,6 +2808,7 @@ dependencies = [
  "tachyon-plexfriends",
  "tachyon-poster",
  "tachyon-source",
+ "tachyon-youtube",
  "tokio",
  "toml",
  "tower",
@@ -2889,6 +2890,7 @@ dependencies = [
  "tachyon-plexfriends",
  "tachyon-release-parser",
  "tachyon-source",
+ "tachyon-youtube",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -3168,6 +3170,26 @@ dependencies = [
  "percent-encoding",
  "reqwest",
  "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "tachyon-youtube"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "futures",
+ "hex",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

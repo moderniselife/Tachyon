@@ -41,6 +41,7 @@ tachyon-poster = { path = "../poster" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 tachyon-livetv = { path = "../livetv" }
 tachyon-plexfriends = { path = "../plexfriends" }
+tachyon-youtube = { path = "../youtube" }
 tachyon-channels = { path = "../channels" }
 tachyon-ai = { path = "../ai" }
 reqwest.workspace = true

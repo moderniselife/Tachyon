@@ -1955,6 +1955,32 @@ async fn main() -> anyhow::Result<()> {
                 )
                 .await;
                 if let Some(pb) = playback_service.clone() {
+                    // YouTube: yt-dlp in the cache's tools folder, remuxed by the same ffmpeg
+                    let ff = pb.config().ffmpeg.clone();
+                    let encoder = match ff.hwaccel {
+                        tachyon_playback::ffmpeg::Hwaccel::Nvenc => "h264_nvenc",
+                        tachyon_playback::ffmpeg::Hwaccel::Vaapi => "h264_vaapi",
+                        tachyon_playback::ffmpeg::Hwaccel::Qsv => "h264_qsv",
+                        _ => "libx264",
+                    };
+                    match tachyon_youtube::YouTube::new(tachyon_youtube::YouTubeConfig {
+                        ffmpeg: ff.path.clone(),
+                        work_dir: cfg.cache_dir.join("youtube"),
+                        tools_dir: cfg.cache_dir.join("tools"),
+                        // VAAPI/QSV need device setup the remuxer doesn't do; software is fine for the rare re-encode
+                        encoder: if encoder == "h264_nvenc" {
+                            encoder
+                        } else {
+                            "libx264"
+                        }
+                        .into(),
+                        max_sessions: 12,
+                    })
+                    .await
+                    {
+                        Ok(yt) => hooks.set_youtube(yt),
+                        Err(e) => tracing::warn!(error = %e, "YouTube is unavailable"),
+                    }
                     hooks.set_playback(pb.clone());
                     playback::spawn_probe_worker(
                         catalog.clone(),

@@ -37,6 +37,9 @@ RUN groupadd --system tachyon \
  && mkdir -p /config /cache /app/web \
  && chown tachyon:tachyon /config /cache
 
+# YouTube: yt-dlp needs a JavaScript runtime for YouTube's player code (yt-dlp itself is
+# downloaded into /cache/tools at runtime and kept up to date).
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 COPY --from=builder /src/target/release/tachyon /usr/local/bin/tachyon
 COPY --from=web /src/web/dist /app/web
 

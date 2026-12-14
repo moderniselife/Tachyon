@@ -688,6 +688,7 @@ async fn no_route_opens_without_a_token_and_admin_routes_stay_admin_only() {
             || p.starts_with("/public/")
             || p.starts_with("/ai/subtitles/")
             || p.starts_with("/plex-remote/hls/")
+            || p.starts_with("/youtube/hls/")
             || p.starts_with("/system/")
             || p.starts_with("/server")
     };

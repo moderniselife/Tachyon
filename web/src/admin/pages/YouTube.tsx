@@ -10,6 +10,7 @@ interface Options {
   allowRestricted: boolean;
   allowWithoutAccount: boolean;
   maxHeight: number;
+  markWatchedServer: boolean;
 }
 
 interface Status {
@@ -53,6 +54,7 @@ export default function YouTubeAdmin() {
             <Card title="Account for everyone">
               {d.serverAccount ? (
                 <>
+                  <Toggle checked={d.options.markWatchedServer} onChange={(v) => save.mutate({ markWatchedServer: v })} label="Add what's watched to this account's YouTube history" description="Everyone using this account shares one YouTube history and its recommendations. Profiles with their own sign-in choose for themselves in Settings › YouTube." />
                   <p>Signed in since {new Date(d.serverAccount.linkedAt).toLocaleString()}. Profiles without their own sign-in use this account ({d.profilesSignedIn} {d.profilesSignedIn === 1 ? 'profile has' : 'profiles have'} their own).</p>
                   {d.serverAccount.error && <Pill tone="bad">{d.serverAccount.error}</Pill>}
                   <div className="ad-form-actions">

@@ -107,6 +107,7 @@ export function YouTubeSignIn({ compact = false }: { compact?: boolean }) {
     <div className="yt-signin">
       <p className="set-note">{accountLine(s)}</p>
       {s.error && <p className="set-note yt-error" role="alert">{s.error}</p>}
+      {s.account === 'server' && <p className="set-note">{s.markWatched ? "What you watch here is added to that account's YouTube history." : "What you watch here stays in Tachyon; YouTube's history isn't changed."}</p>}
       {s.signedIn && !replacing && (
         <>
           <label className="set-field set-check" htmlFor="yt-mark">

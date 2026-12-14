@@ -483,6 +483,66 @@ async fn youtube_sign_in_browse_play_and_resume() {
     let (s, _) = t.call("GET", "/youtube/feed/subscriptions", None).await;
     assert_eq!(s, StatusCode::OK);
 
+    // the server's account: YouTube history only when the admin says so
+    let lines = |p: &std::path::Path| {
+        std::fs::read_to_string(p)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let marked_before = lines(&tools.join("marked.log"));
+    let (s, p) = t
+        .call(
+            "POST",
+            "/youtube/videos/aqz-KE-bpKQ/play",
+            Some(json!({"restart": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    t.call(
+        "POST",
+        &format!("/youtube/sessions/{}/stop", p["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert_eq!(
+        lines(&tools.join("marked.log")),
+        marked_before,
+        "the server's account is left alone by default"
+    );
+    t.call(
+        "PUT",
+        "/admin/youtube",
+        Some(json!({"markWatchedServer": true})),
+    )
+    .await;
+    let (_, st) = t.call("GET", "/youtube/status", None).await;
+    assert_eq!(st["markWatched"], true);
+    let (s, p) = t
+        .call(
+            "POST",
+            "/youtube/videos/aqz-KE-bpKQ/play",
+            Some(json!({"restart": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    t.call(
+        "POST",
+        &format!("/youtube/sessions/{}/stop", p["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    let mut n = 0;
+    for _ in 0..50 {
+        n = lines(&tools.join("marked.log"));
+        if n > marked_before {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(n, marked_before + 1);
+
     // an expired server account is noted for everyone to see
     sqlx::query("UPDATE youtube_server_account SET cookies = $1")
         .bind(cookie("expired"))

@@ -63,6 +63,8 @@ struct Opts {
     allow_without_account: bool,
     /// Tallest picture played (YouTube's H.264 goes up to 1080).
     max_height: i64,
+    /// Add what's played with the server's account to that account's YouTube history.
+    mark_watched_server: bool,
 }
 
 impl Default for Opts {
@@ -72,6 +74,7 @@ impl Default for Opts {
             allow_restricted: false,
             allow_without_account: false,
             max_height: 1080,
+            mark_watched_server: false,
         }
     }
 }
@@ -129,7 +132,11 @@ async fn restricted(pool: &PgPool, profile: i64) -> Result<bool, ApiError> {
 }
 
 /// The profile's own cookies, else the server's.
-async fn account(pool: &PgPool, profile: i64) -> Result<(Option<String>, Who, bool), ApiError> {
+async fn account(
+    pool: &PgPool,
+    profile: i64,
+    mark_server: bool,
+) -> Result<(Option<String>, Who, bool), ApiError> {
     let own: Option<(String, bool)> =
         sqlx::query_as("SELECT cookies, mark_watched FROM youtube_links WHERE profile_id = $1")
             .bind(profile)
@@ -142,7 +149,7 @@ async fn account(pool: &PgPool, profile: i64) -> Result<(Option<String>, Who, bo
         .fetch_optional(pool)
         .await?;
     Ok(match server {
-        Some(c) => (Some(c), Who::Server, false),
+        Some(c) => (Some(c), Who::Server, mark_server),
         None => (None, Who::Nobody, false),
     })
 }
@@ -166,7 +173,7 @@ async fn access(state: &ApiState, a: &Authed) -> Result<Access, ApiError> {
             "YouTube isn't available on profiles with a rating limit",
         ));
     }
-    let (cookies, who, mark_watched) = account(pool, profile).await?;
+    let (cookies, who, mark_watched) = account(pool, profile, opts.mark_watched_server).await?;
     if cookies.is_none() && !opts.allow_without_account {
         return Err(sign_in_error(
             "Sign in to YouTube to watch it here: add your YouTube cookies in Settings › YouTube.",
@@ -360,7 +367,12 @@ async fn status_json(state: &ApiState, a: &Authed) -> Result<Value, ApiError> {
         "account": who.name(),
         "serverAccount": server.is_some(),
         "needsSignIn": who == Who::Nobody && !o.allow_without_account,
-        "markWatched": own.as_ref().map(|o| o.0).unwrap_or(false),
+        // whether what's played here goes into the YouTube history of the account in use
+        "markWatched": match who {
+            Who::Profile => own.as_ref().map(|o| o.0).unwrap_or(false),
+            Who::Server => o.mark_watched_server,
+            Who::Nobody => false,
+        },
         "linkedAt": own.as_ref().map(|o| o.3),
         "checkedAt": own.as_ref().and_then(|o| o.1),
         "error": match who {
@@ -694,7 +706,7 @@ async fn play(
             PlayOpts {
                 max_height,
                 start_s: start,
-                mark_watched: acc.who == Who::Profile && acc.mark_watched,
+                mark_watched: acc.mark_watched,
                 profile: acc.profile,
             },
         )

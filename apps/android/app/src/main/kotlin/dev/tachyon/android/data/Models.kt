@@ -80,7 +80,7 @@ data class Row(
 }
 
 @Serializable
-data class HomeData(val hero: Hero? = null, val rows: List<Row> = emptyList())
+data class HomeData(val hero: Hero? = null, val rows: List<Row> = emptyList(), val charts: List<Chart> = emptyList())
 
 @Serializable
 data class Library(

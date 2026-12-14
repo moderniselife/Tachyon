@@ -66,6 +66,8 @@ export interface Row {
 export interface HomeData {
   hero: Hero | null;
   rows: Row[];
+  /** Top 10 and Popular on the streaming services (api/charts.ts Chart). */
+  charts?: import('./charts').Chart[];
 }
 
 export type LibraryKind = 'movies' | 'shows' | 'anime' | 'music' | 'photos' | 'books' | 'live';

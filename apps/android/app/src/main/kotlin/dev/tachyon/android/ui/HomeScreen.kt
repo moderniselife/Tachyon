@@ -29,7 +29,13 @@ import dev.tachyon.android.data.Load
 import dev.tachyon.android.data.TitleCard
 import dev.tachyon.android.util.Format
 
-data class HomeActions(val play: (String) -> Unit, val open: (TitleCard) -> Unit, val openId: (String) -> Unit)
+data class HomeActions(
+    val play: (String) -> Unit,
+    val open: (TitleCard) -> Unit,
+    val openId: (String) -> Unit,
+    /** Draws a streaming chart row (Top 10 on Netflix ...); none in previews. */
+    val chartRow: (@Composable (dev.tachyon.android.data.Chart) -> Unit)? = null,
+)
 
 @Composable
 fun HomeScreen(vm: HomeVm, actions: HomeActions, header: @Composable () -> Unit) = HomeContent(vm.state, vm::refresh, actions, header)
@@ -51,7 +57,18 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
             if (data.hero == null && data.rows.isEmpty()) {
                 item { Text("Nothing here yet. Add a library on your server.", color = TColors.Muted, modifier = Modifier.padding(pad)) }
             }
-            items(data.rows, key = { it.id }) { row ->
+            // Continue watching (when there is one), then what's hot on the streaming services, then the rest
+            val lead = if (data.rows.firstOrNull()?.landscape == true) 1 else 0
+            val chartRow = actions.chartRow
+            if (lead == 1) rowItems(data.rows.take(1), pad, tv, actions)
+            if (chartRow != null) items(data.charts.filter { it.items.isNotEmpty() }, key = { "chart-${it.id}" }) { chartRow(it) }
+            rowItems(data.rows.drop(lead), pad, tv, actions)
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<dev.tachyon.android.data.Row>, pad: androidx.compose.ui.unit.Dp, tv: Boolean, actions: HomeActions) {
+            items(rows, key = { it.id }) { row ->
                 if (row.items.isNotEmpty()) {
                     Section(row.title) {
                         LazyRow(
@@ -66,8 +83,6 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
                     }
                 }
             }
-        }
-    }
 }
 
 private fun Hero.resumeLine(): String {

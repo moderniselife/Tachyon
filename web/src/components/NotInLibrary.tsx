@@ -4,7 +4,7 @@ import { useCreateRequest, useShowSeasons, type RequestHit } from '../api/reques
 import { SeasonChecklist } from './Missing';
 import { RequestStrip } from './RequestStrip';
 
-function Row({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
+export function RequestRow({ h, canRequest }: { h: RequestHit; canRequest: boolean }) {
   const create = useCreateRequest();
   const [open, setOpen] = useState(false);
   const show = h.mediaType === 'tv';
@@ -53,7 +53,7 @@ export function NotInLibrary({ items, canRequest, pending, failed }: { items: Re
       <h2 id="not-in-library" className="search-missing-title">Not in your library</h2>
       {pending && <p className="search-note" role="status">Looking for more…</p>}
       {failed && <p className="search-note" role="status">Couldn’t reach TMDB.</p>}
-      {items.length > 0 && <ul className="req-list">{items.map((h) => <Row key={`${h.mediaType}-${h.tmdbId}`} h={h} canRequest={canRequest} />)}</ul>}
+      {items.length > 0 && <ul className="req-list">{items.map((h) => <RequestRow key={`${h.mediaType}-${h.tmdbId}`} h={h} canRequest={canRequest} />)}</ul>}
     </section>
   );
 }

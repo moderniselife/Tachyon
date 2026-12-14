@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useCharts } from '../api/charts';
+import { ChartRow } from '../components/Charts';
 import { useCollections } from '../api/hooks';
 import type { CollectionSummary } from '../api/types';
 import { Art } from '../components/Art';
@@ -21,16 +24,37 @@ export function CollectionTile({ c }: { c: CollectionSummary }) {
 }
 
 export default function Collections() {
-  const { data, isError, isLoading } = useCollections();
+  const [text, setText] = useState('');
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState<'titles' | 'name'>('titles');
+  const [all, setAll] = useState(false);
+  // search as you type, without a request per key
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text.trim()), 250);
+    return () => clearTimeout(t);
+  }, [text]);
+  const { data, isError, isLoading, isFetching } = useCollections({ q, sort, all });
+  const charts = useCharts();
   usePageTitle('Collections');
   return (
     <div className="library">
-      <header className="lib-head"><div className="lib-title"><h1>Collections</h1></div></header>
+      <header className="lib-head">
+        <div className="lib-title"><h1>Collections</h1>{data && <span>{data.length.toLocaleString()} {q ? 'found' : 'collections'}</span>}</div>
+      </header>
+      {!q && (charts.data?.charts ?? []).filter((c) => c.items.length > 0).map((c) => <ChartRow key={c.id} chart={c} />)}
+      <div className="coll-tools">
+        <input type="search" className="field focusable" placeholder="Find a collection: Marvel, Harry Potter, Pixar…" aria-label="Find a collection" value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="chips" role="group" aria-label="Sort">
+          <button type="button" className={`chip focusable ${sort === 'titles' ? 'is-on' : ''}`} aria-pressed={sort === 'titles'} onClick={() => setSort('titles')}>Biggest first</button>
+          <button type="button" className={`chip focusable ${sort === 'name' ? 'is-on' : ''}`} aria-pressed={sort === 'name'} onClick={() => setSort('name')}>A–Z</button>
+          <button type="button" className={`chip focusable ${all ? 'is-on' : ''}`} aria-pressed={all} title="Franchises the library has only one film of" onClick={() => setAll((v) => !v)}>Include single films</button>
+        </div>
+      </div>
       {isError && <p className="empty" role="alert">Couldn't load collections.</p>}
-      <div className="coll-grid" aria-busy={isLoading}>
+      <div className="coll-grid" aria-busy={isLoading || isFetching}>
         {data?.map((c) => <CollectionTile key={c.id} c={c} />)}
       </div>
-      {data && data.length === 0 && <p className="empty">No collections yet. An admin can create them under Server admin, Collections.</p>}
+      {data && data.length === 0 && <p className="empty">{q ? `No collection called “${q}”.` : 'No collections yet. An admin can create them under Server admin, Collections.'}</p>}
     </div>
   );
 }

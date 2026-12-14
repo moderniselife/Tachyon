@@ -27,7 +27,16 @@ struct HomeView: View {
                     } else {
                         Color.clear.frame(height: Metrics.pick(120, tv: 120))
                     }
-                    ForEach(data.rows) { row in
+                    // Continue watching (when there is one), then what's hot on the streaming
+                    // services, then the rest
+                    let lead = data.rows.first?.style == .landscape ? 1 : 0
+                    ForEach(data.rows.prefix(lead)) { row in
+                        if !row.items.isEmpty { MediaRow(row: row) }
+                    }
+                    ForEach(data.charts ?? []) { chart in
+                        if !chart.items.isEmpty { ChartRow(chart: chart) }
+                    }
+                    ForEach(data.rows.dropFirst(lead)) { row in
                         if !row.items.isEmpty { MediaRow(row: row) }
                     }
                     if data.hero == nil && data.rows.allSatisfy({ $0.items.isEmpty }) {

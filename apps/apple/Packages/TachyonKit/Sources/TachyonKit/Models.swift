@@ -234,6 +234,8 @@ public struct Row: Decodable, Hashable, Identifiable, Sendable {
 public struct HomeData: Decodable, Hashable, Sendable {
     public let hero: Hero?
     public let rows: [Row]
+    /// Top 10 and Popular on the streaming services (shown under Continue watching).
+    public let charts: [Chart]?
 }
 
 public struct Library: Decodable, Hashable, Identifiable, Sendable {

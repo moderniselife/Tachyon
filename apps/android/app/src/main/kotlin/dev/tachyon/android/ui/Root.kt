@@ -189,7 +189,14 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 var first by remember { mutableStateOf(true) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
                 shell(Routes.HOME) { header ->
-                    HomeScreen(vm, HomeActions({ nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) }), header)
+                    HomeScreen(
+                        vm,
+                        HomeActions(
+                            { nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) },
+                            chartRow = { c -> ChartRow(app, c, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) })) },
+                        ),
+                        header,
+                    )
                 }
             }
             composable(Routes.LIBRARY, idArg) { e ->
@@ -254,8 +261,12 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 OfflinePlayerScreen(app, e.arg("id")) { nav.popBackStack() }
             }
             composable(Routes.COLLECTIONS) {
-                val vm: LoadVm<List<CollectionSummary>> = viewModel(key = "collections", factory = VmFactory { LoadVm { app.api.collections() } })
-                shell(Routes.COLLECTIONS) { _ -> CollectionsScreen(vm) { nav.navigate(Routes.collection(it.id)) } }
+                val vm: CollectionsVm = viewModel(key = "collections", factory = VmFactory { CollectionsVm(app) })
+                shell(Routes.COLLECTIONS) { _ ->
+                    CollectionsScreen(vm, chartRow = { c -> ChartRow(app, c, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) })) }) {
+                        nav.navigate(Routes.collection(it.id))
+                    }
+                }
             }
             composable(Routes.COLLECTION, idArg) { e ->
                 val id = e.arg("id")

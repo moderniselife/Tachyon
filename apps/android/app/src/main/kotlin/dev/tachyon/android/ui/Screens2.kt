@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,7 +28,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.viewModelScope
 import dev.tachyon.android.data.*
+import kotlinx.coroutines.launch
 import dev.tachyon.android.util.Format
 
 @Composable
@@ -123,18 +126,71 @@ private fun ListCard(name: String, line: String, art: List<Art>, onClick: () -> 
     }
 }
 
+/** Collections: the streaming charts on top, then the collections, searchable and sortable. */
+class CollectionsVm(private val app: dev.tachyon.android.AppContainer) : androidx.lifecycle.ViewModel() {
+    var state by mutableStateOf<Load<List<CollectionSummary>>>(Load.Loading); private set
+    var charts by mutableStateOf<List<Chart>>(emptyList()); private set
+    var query by mutableStateOf(""); private set
+    var byName by mutableStateOf(false); private set
+    private var job: kotlinx.coroutines.Job? = null
+    init {
+        refresh()
+        viewModelScope.launch { charts = runCatching { app.api.charts() }.getOrDefault(emptyList()) }
+    }
+    fun refresh() {
+        val (q, n) = query to byName
+        job?.cancel()
+        job = viewModelScope.launch { state = loading { app.api.collections(q.ifBlank { null }, n) } }
+    }
+    fun search(q: String) { if (q.trim() != query) { query = q.trim(); refresh() } }
+    fun sortByName(on: Boolean) { if (on != byName) { byName = on; refresh() } }
+}
+
 @Composable
-fun CollectionsScreen(vm: LoadVm<List<CollectionSummary>>, onOpen: (CollectionSummary) -> Unit) {
+fun CollectionsScreen(vm: CollectionsVm, chartRow: @Composable (Chart) -> Unit, onOpen: (CollectionSummary) -> Unit) {
     val pad = screenPad()
-    LoadView(vm.state, vm::refresh) { list ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(if (LocalIsTv.current) 130.dp else 150.dp), modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { ScreenTitle("Collections") }
-            items(list, key = { it.id }) { c -> ListCard(c.name, "${c.count} titles", c.art) { onOpen(c) } }
-            if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No collections yet.", color = TColors.Muted) }
+    val tv = LocalIsTv.current
+    var text by remember { mutableStateOf(vm.query) }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(if (tv) 130.dp else 150.dp), modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) { ScreenTitle("Collections") }
+        if (vm.query.isBlank()) {
+            vm.charts.filter { it.items.isNotEmpty() }.forEach { c ->
+                item(span = { GridItemSpan(maxLineSpan) }, key = "chart-${c.id}") {
+                    // full bleed: the row pads itself
+                    Box(Modifier.layout { m, cs ->
+                        val p = pad.roundToPx()
+                        val placed = m.measure(cs.copy(minWidth = cs.maxWidth + 2 * p, maxWidth = cs.maxWidth + 2 * p))
+                        layout(cs.maxWidth, placed.height) { placed.place(-p, 0) }
+                    }) { chartRow(c) }
+                }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TTextField(
+                    text, { text = it; if (it.isBlank()) vm.search("") }, "Find a collection: Marvel, Harry Potter…",
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { vm.search(text) }),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Biggest first", !vm.byName) { vm.sortByName(false) }
+                    Chip("A–Z", vm.byName) { vm.sortByName(true) }
+                }
+            }
+        }
+        when (val s = vm.state) {
+            is Load.Loading -> item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.height(160.dp)) { Spinner() } }
+            is Load.Err -> item(span = { GridItemSpan(maxLineSpan) }) { ErrorView(s.message, vm::refresh, Modifier.height(200.dp)) }
+            is Load.Ok -> {
+                items(s.value, key = { it.id }) { c -> ListCard(c.name, "${c.count} titles", c.art) { onOpen(c) } }
+                if (s.value.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(if (vm.query.isNotBlank()) "No collection called “${vm.query}”." else "No collections yet.", color = TColors.Muted)
+                }
+            }
         }
     }
 }

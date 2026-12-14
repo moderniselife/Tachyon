@@ -26,6 +26,7 @@ const NAV = [
   { to: '/admin/languages', label: 'Languages', icon: <ISliders /> },
   { to: '/admin/copies', label: 'Copies', icon: <IServer /> },
   { to: '/admin/duplicates', label: 'Duplicates', icon: <ILibrary /> },
+  { to: '/admin/charts', label: 'Top 10 charts', icon: <IChart /> },
   { to: '/admin/requests', label: 'Requests', icon: <IUsers /> },
   { to: '/admin/notifications', label: 'Notifications', icon: <IUsers /> },
   { to: '/admin/trakt', label: 'Trakt', icon: <IChart /> },

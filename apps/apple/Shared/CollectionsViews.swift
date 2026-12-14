@@ -44,6 +44,10 @@ struct WatchlistView: View {
 struct CollectionsView: View {
     @Environment(AppModel.self) private var app
     @State private var list = Loadable<[CollectionSummary]>()
+    @State private var charts: [Chart] = []
+    @State private var search = ""
+    @State private var query = ""
+    @State private var byName = false
 
     private var tile: CGFloat { Metrics.pick(150, pad: 190, tv: 300) }
     private var columns: [GridItem] {
@@ -54,9 +58,32 @@ struct CollectionsView: View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Collections")
+                if query.isEmpty {
+                    ForEach(charts) { c in
+                        if !c.items.isEmpty { ChartRow(chart: c) }
+                    }
+                }
+                HStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                    TextField("Find a collection: Marvel, Harry Potter…", text: $search)
+                        .bodyText(Metrics.pick(16, tv: 26))
+                        .foregroundStyle(Palette.text)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        #endif
+                        .onSubmit { query = search.trimmingCharacters(in: .whitespaces) }
+                        .onChange(of: search) { _, v in if v.isEmpty { query = "" } }
+                }
+                .padding(.horizontal, Metrics.pick(14, tv: 24))
+                .padding(.vertical, Metrics.pick(10, tv: 16))
+                .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
+                .padding(.horizontal, Metrics.gutter)
+                ChipBar(options: [(false, "Biggest first"), (true, "A–Z")], selection: $byName)
                 if let items = list.value {
                     if items.isEmpty {
-                        ErrorBanner(message: "No collections yet. An admin can create them on the server.")
+                        ErrorBanner(message: query.isEmpty ? "No collections yet. An admin can create them on the server." : "No collection called “\(query)”.")
                     } else {
                         LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(18, tv: 40)) {
                             ForEach(items) { c in
@@ -78,13 +105,17 @@ struct CollectionsView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: app.refreshToken) { await reload() }
+        .task(id: "\(app.refreshToken)|\(query)|\(byName)") { await reload() }
+        .task(id: app.refreshToken) { charts = (try? await app.client?.charts()) ?? [] }
         #if os(iOS)
         .refreshable { await reload() }
         #endif
     }
 
-    private func reload() async { await list.run(app: app) { try await $0.collections() } }
+    private func reload() async {
+        let (q, n) = (query, byName)
+        await list.run(app: app) { try await $0.collections(query: q.isEmpty ? nil : q, byName: n) }
+    }
 }
 
 struct MosaicTile: View {

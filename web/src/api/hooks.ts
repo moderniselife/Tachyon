@@ -60,7 +60,13 @@ export function useMarkWatched(id: string) {
 
 // ---- collections, watchlist, playlists ----
 
-export const useCollections = () => useQuery({ queryKey: ['collections'], queryFn: ({ signal }) => api.get<CollectionSummary[]>('/collections', undefined, signal), staleTime: 30_000 });
+export const useCollections = (opts: { q?: string; sort?: 'titles' | 'name'; all?: boolean } = {}) =>
+  useQuery({
+    queryKey: ['collections', opts.q ?? '', opts.sort ?? 'titles', !!opts.all],
+    queryFn: ({ signal }) => api.get<CollectionSummary[]>('/collections', { q: opts.q || undefined, sort: opts.sort, all: opts.all ? 1 : undefined }, signal),
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
 export const useCollection = (id: string) => useQuery({ queryKey: ['collection', id], queryFn: ({ signal }) => api.get<CollectionSummary>(`/collections/${id}`, undefined, signal) });
 export function useCollectionTitles(id: string) {
   return useInfiniteQuery({

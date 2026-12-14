@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useHome } from '../api/hooks';
 import type { Row as RowT } from '../api/types';
 import { Hero, HeroSkeleton } from '../components/Hero';
+import { ChartRow } from '../components/Charts';
 import { LandscapeCard, LandscapeSkeleton, PosterCard, PosterSkeleton, Row } from '../components/Cards';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -52,7 +53,10 @@ export default function Home() {
   return (
     <div className="home">
       {data.hero ? <Hero hero={data.hero} /> : <div className="hero-empty" />}
-      {data.rows.map((r) => <RowView key={r.id} row={r} caption={mode === 'desktop'} />)}
+      {/* Continue watching (when there is one), then what's hot on the streaming services, then the rest */}
+      {data.rows.slice(0, data.rows[0]?.style === 'landscape' ? 1 : 0).map((r) => <RowView key={r.id} row={r} caption={mode === 'desktop'} />)}
+      {(data.charts ?? []).map((c) => <ChartRow key={c.id} chart={c} />)}
+      {data.rows.slice(data.rows[0]?.style === 'landscape' ? 1 : 0).map((r) => <RowView key={r.id} row={r} caption={mode === 'desktop'} />)}
       {!data.hero && data.rows.length === 0 && <p className="empty">Nothing here yet. Add a source and Tachyon will index it.</p>}
     </div>
   );

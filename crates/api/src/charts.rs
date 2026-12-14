@@ -409,6 +409,19 @@ async fn providers(
     out
 }
 
+/// How much a release date counts towards "popular now": new things fully, old ones less.
+pub(crate) fn freshness(date: &str, now: DateTime<Utc>) -> f64 {
+    let Some(d) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok() else {
+        return 0.5;
+    };
+    match (now.date_naive() - d).num_days() {
+        ..=365 => 1.0,
+        366..=1095 => 0.6,
+        1096..=3650 => 0.35,
+        _ => 0.2,
+    }
+}
+
 /// Most popular on a service in the country, shows and films together.
 async fn popular(
     tmdb: &tachyon_metadata::tmdb::TmdbClient,
@@ -426,20 +439,31 @@ async fn popular(
             ("include_adult", "false"),
             ("page", "1"),
         ];
-        let Ok(v) = tmdb.get_json(&format!("/discover/{kind}"), &q).await else {
-            continue;
-        };
-        for r in v
-            .get("results")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let pop = r.get("popularity").and_then(Value::as_f64).unwrap_or(0.0);
-            // a show's popularity runs higher than a film's on TMDB: weigh them alike
-            let pop = if tv { pop * 0.8 } else { pop };
-            if let Some(it) = item_from(tmdb, 0, tv, r) {
-                all.push((pop, it));
+        for page in ["1", "2"] {
+            let mut q = q;
+            q[5] = ("page", page);
+            let Ok(v) = tmdb.get_json(&format!("/discover/{kind}"), &q).await else {
+                continue;
+            };
+            for r in v
+                .get("results")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let pop = r.get("popularity").and_then(Value::as_f64).unwrap_or(0.0);
+                // a show's popularity runs higher than a film's on TMDB: weigh them alike
+                let pop = if tv { pop * 0.8 } else { pop };
+                if let Some(it) = item_from(tmdb, 0, tv, r) {
+                    // what people watch there now is mostly new: a 20-year-old procedural with
+                    // endless reruns counts for less
+                    let date = r
+                        .get("release_date")
+                        .or_else(|| r.get("first_air_date"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    all.push((pop * freshness(date, Utc::now()), it));
+                }
             }
         }
     }
@@ -882,6 +906,17 @@ mod tests {
             parse_netflix_line("Argentina\tAR\t2026-12-06\tFilms\t1\tRio\tN/A\t1", "AU").is_none()
         );
         assert!(parse_netflix_line("country_name\tcountry_iso2\tweek", "AU").is_none());
+    }
+
+    #[test]
+    fn newer_counts_more() {
+        let now = DateTime::parse_from_rfc3339("2026-12-14T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(freshness("2026-06-01", now), 1.0);
+        assert_eq!(freshness("2024-06-01", now), 0.6);
+        assert_eq!(freshness("1999-09-20", now), 0.2);
+        assert_eq!(freshness("", now), 0.5);
     }
 
     #[test]

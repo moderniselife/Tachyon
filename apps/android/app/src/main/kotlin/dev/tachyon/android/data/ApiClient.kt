@@ -238,6 +238,11 @@ class ApiClient(
         postUnit("/issues", json.encodeToString(NewIssue.serializer(), NewIssue(titleId, problem, message?.trim()?.takeIf { it.isNotEmpty() })))
     suspend fun markWrongLanguage(id: String) = post("/titles/$id/wrong-language", WrongLanguageResult.serializer(), "{\"request\":true}")
     suspend fun collections() = get("/collections", ListSerializer(CollectionSummary.serializer()))
+    /** Collections worth browsing, or found by name. */
+    suspend fun collections(query: String?, byName: Boolean) =
+        get("/collections", ListSerializer(CollectionSummary.serializer()), mapOf("q" to query, "sort" to if (byName) "name" else null))
+    suspend fun charts() = get("/charts", ChartsResponse.serializer()).charts
+    suspend fun chartTrailer(it: ChartItem) = get("/charts/trailer/${it.mediaType}/${it.tmdbId}", TrailerKey.serializer()).key
     suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())
     suspend fun collectionTitles(id: String, cursor: String?) =
         get("/collections/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))

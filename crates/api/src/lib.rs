@@ -47,6 +47,7 @@ pub mod requests;
 pub mod trakt;
 mod versions;
 pub mod youtube;
+mod youtube_reco;
 pub use queries::probed_to_info;
 pub mod ops;
 pub mod remote;

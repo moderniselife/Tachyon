@@ -337,6 +337,23 @@ async fn youtube_sign_in_browse_play_and_resume() {
         "https://i.ytimg.com/vi/aqz-KE-bpKQ/hq720.jpg"
     );
     assert_eq!(home["recommended"]["items"][0]["id"], "ddddddddddd");
+    assert_eq!(home["recommendedBy"], "youtube");
+    let (s, _) = t
+        .call(
+            "POST",
+            "/youtube/not-interested",
+            Some(json!({"videoId": "bbbbbbbbbbb"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = t
+        .call(
+            "POST",
+            "/youtube/not-interested",
+            Some(json!({"videoId": "../x"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     let (_, r) = t.call("GET", "/youtube/search?q=bunny", None).await;
     assert_eq!(r["items"][0]["title"], "Search hit");
     let (_, c) = t
@@ -425,6 +442,31 @@ async fn youtube_sign_in_browse_play_and_resume() {
     let (s, st) = t.call("DELETE", "/youtube/link", None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(st["account"], Value::Null);
+    // no account at all (allowed by the admin): Tachyon builds Recommended itself
+    t.call(
+        "PUT",
+        "/admin/youtube",
+        Some(json!({"allowWithoutAccount": true})),
+    )
+    .await;
+    let (s, home) = t.call("GET", "/youtube/home", None).await;
+    assert_eq!(s, StatusCode::OK, "{home}");
+    assert_eq!(home["recommendedBy"], "tachyon");
+    let ids: Vec<&str> = home["recommended"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"ccccccccccc"), "{home}");
+    assert!(!ids.contains(&"aqz-KE-bpKQ"), "already watched: {home}");
+    assert!(!ids.contains(&"bbbbbbbbbbb"), "not interested: {home}");
+    t.call(
+        "PUT",
+        "/admin/youtube",
+        Some(json!({"allowWithoutAccount": false})),
+    )
+    .await;
     let (s, adm) = t
         .call(
             "POST",

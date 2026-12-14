@@ -245,7 +245,19 @@ struct YouTubeCardButton: View {
                 if let c = item.channelId {
                     NavigationLink(value: Route.youtubeChannel(c)) { Label("Go to \(item.channel ?? "channel")", systemImage: "person.crop.square") }
                 }
+                Button { notInterested(videoId: item.id) } label: { Label("Not interested", systemImage: "hand.thumbsdown") }
+                if let c = item.channelId {
+                    Button { notInterested(channelId: c) } label: { Label("Don't recommend this channel", systemImage: "nosign") }
+                }
             }
+    }
+
+    private func notInterested(videoId: String? = nil, channelId: String? = nil) {
+        guard let client = app.client else { return }
+        Task {
+            try? await client.youtubeNotInterested(videoId: videoId, channelId: channelId)
+            app.refreshToken += 1
+        }
     }
 }
 
@@ -285,16 +297,18 @@ struct YouTubeView: View {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("YouTube", subtitle: status.account == "server" ? "Using the server's YouTube account" : nil)
                 if !status.available {
-                    gate
+                    gate.padding(.horizontal, Metrics.gutter)
                 } else {
-                    searchField
+                    searchField.padding(.horizontal, Metrics.gutter)
                     if query.isEmpty {
                         ChipBar(options: tabs, selection: $tab)
                     } else {
                         Button { search = ""; query = "" } label: { Chip(label: "“\(query)” ✕", selected: true) }
                             .buttonStyle(FocusRingStyle(radius: Metrics.pick(17, tv: 28)))
+                            .padding(.horizontal, Metrics.gutter)
                     }
-                    content
+                    VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) { content }
+                        .padding(.horizontal, Metrics.gutter)
                 }
             }
             .padding(.bottom, 40)
@@ -343,7 +357,12 @@ struct YouTubeView: View {
                     section(h.subscriptions, limit: 12)
                 }
                 SectionTitle("Recommended")
-                section(h.recommended, limit: 24)
+                if h.recommendedBy == "tachyon" {
+                    Text("Picked by Tachyon from what you watch. Long-press a video to say you're not interested.")
+                        .bodyText(Metrics.pick(13, tv: 20))
+                        .foregroundStyle(Palette.muted)
+                }
+                section(h.recommended, limit: 40)
             } else if let e = home.error {
                 ErrorBanner(message: e) { Task { await load() } }
             } else {
@@ -422,21 +441,25 @@ struct YouTubeChannelView: View {
     var body: some View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
-                HStack(spacing: Metrics.pick(14, tv: 24)) {
+                HStack(spacing: 0) {
                     if let a = page.value?.channel?.avatar {
                         CachedImage(url: URL(string: a), loaded: $avatarLoaded)
                             .frame(width: Metrics.pick(64, tv: 110), height: Metrics.pick(64, tv: 110))
                             .clipShape(Circle())
+                            .padding(.leading, Metrics.gutter)
                     }
                     ScreenTitle(page.value?.channel?.name ?? page.value?.title ?? "Channel")
                 }
-                if let p = page.value {
-                    YouTubeGrid(items: p.items)
-                } else if let e = page.error {
-                    ErrorBanner(message: e) { Task { await page.run(app: app) { try await $0.youtubeChannel(id) } } }
-                } else {
-                    Spinner()
+                Group {
+                    if let p = page.value {
+                        YouTubeGrid(items: p.items)
+                    } else if let e = page.error {
+                        ErrorBanner(message: e) { Task { await page.run(app: app) { try await $0.youtubeChannel(id) } } }
+                    } else {
+                        Spinner()
+                    }
                 }
+                .padding(.horizontal, Metrics.gutter)
             }
             .padding(.bottom, 40)
         }

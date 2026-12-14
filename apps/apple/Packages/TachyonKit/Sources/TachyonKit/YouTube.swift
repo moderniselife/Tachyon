@@ -92,6 +92,8 @@ public struct YouTubeHome: Decodable, Hashable, Sendable {
     public let `continue`: [YouTubeItem]
     public let subscriptions: YouTubeSection
     public let recommended: YouTubeSection
+    /// `youtube` (the account's own picks) or `tachyon` (built from what the profile watches).
+    public let recommendedBy: String?
     public let account: String?
 }
 
@@ -212,6 +214,12 @@ public extension TachyonClient {
     func youtubeProgress(_ id: String, positionS: Double, durationS: Double?) async throws {
         struct B: Encodable { let positionS: Double; let durationS: Double? }
         try await send("POST", "/youtube/videos/\(id)/progress", body: try JSONEncoder().encode(B(positionS: positionS, durationS: durationS)))
+    }
+
+    /// "Not interested" in a video, or in a whole channel: Tachyon's recommendations leave it out.
+    func youtubeNotInterested(videoId: String? = nil, channelId: String? = nil) async throws {
+        struct B: Encodable { let videoId: String?; let channelId: String? }
+        try await send("POST", "/youtube/not-interested", body: try JSONEncoder().encode(B(videoId: videoId, channelId: channelId)))
     }
 
     func youtubeStop(session: String) async throws {

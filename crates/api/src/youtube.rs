@@ -36,6 +36,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/youtube/channel/:id", get(channel))
         .route("/youtube/continue", get(continue_watching))
         .route("/youtube/progress/:id", delete(forget))
+        .route("/youtube/not-interested", post(not_interested))
         .route("/youtube/videos/:id", get(video))
         .route("/youtube/videos/:id/play", post(play))
         .route("/youtube/videos/:id/progress", post(progress))
@@ -468,15 +469,27 @@ async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, A
         let l = with(pool, &acc, acc.yt.feed(Feed::Subscriptions, c, 40).await).await?;
         Ok(items(pool, acc.profile, &l.entries).await)
     };
+    // YouTube's own picks when it has any (a signed-in account with history); Tachyon's otherwise
     let rec = async {
-        let l = with(pool, &acc, acc.yt.feed(Feed::Recommended, c, 40).await).await?;
-        Ok(items(pool, acc.profile, &l.entries).await)
+        if c.is_some() {
+            if let Ok(f) = acc.yt.feed(Feed::Recommended, c, 40).await {
+                after(pool, &acc, f.cookies, None).await;
+                if !f.value.entries.is_empty() {
+                    return (items(pool, acc.profile, &f.value.entries).await, "youtube");
+                }
+            }
+        }
+        let picks =
+            crate::youtube_reco::recommended(pool, &acc.yt, state.ai.as_deref(), acc.profile, c)
+                .await;
+        (items(pool, acc.profile, &picks).await, "tachyon")
     };
-    let (subs, rec, cont) = tokio::join!(subs, rec, recent(pool, acc.profile, 20));
+    let (subs, (rec, by), cont) = tokio::join!(subs, rec, recent(pool, acc.profile, 20));
     Ok(Json(json!({
         "continue": cont?,
         "subscriptions": section(subs),
-        "recommended": section(rec),
+        "recommended": {"items": rec},
+        "recommendedBy": by,
         "account": acc.who.name(),
     })))
 }
@@ -572,6 +585,34 @@ async fn forget(
         .bind(id)
         .execute(state.catalog.pool())
         .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotInterested {
+    video_id: Option<String>,
+    channel_id: Option<String>,
+}
+
+/// "Not interested" in a video, or "Don't recommend channel": Tachyon's Recommended leaves them out.
+async fn not_interested(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<NotInterested>,
+) -> Result<StatusCode, ApiError> {
+    let (kind, target) = match (b.video_id, b.channel_id) {
+        (Some(v), _) if tachyon_youtube::model::valid_video_id(&v) => ("video", v),
+        (_, Some(c)) if tachyon_youtube::model::valid_channel(&c) => ("channel", c),
+        _ => return Err(ApiError::bad_request("give a videoId or a channelId")),
+    };
+    sqlx::query("INSERT INTO youtube_feedback (profile_id, kind, target) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+        .bind(a.profile.0)
+        .bind(kind)
+        .bind(target)
+        .execute(state.catalog.pool())
+        .await?;
+    crate::youtube_reco::forget(a.profile.0);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -687,6 +728,7 @@ async fn play(
         .execute(pool)
         .await?;
     }
+    crate::youtube_reco::forget(acc.profile);
     let url = format!("/api/v1/youtube/hls/{}/index.m3u8", played.session);
     Ok(Json(json!({
         "id": played.session,

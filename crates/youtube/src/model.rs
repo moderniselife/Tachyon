@@ -155,7 +155,6 @@ pub fn pick_thumbnail(v: &Value, video_id: Option<&str>) -> Option<String> {
     best.map(|(_, u)| u)
         .or_else(|| s(v, "thumbnail"))
         .or_else(|| video_id.map(|id| format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")))
-        .map(|u| u.split("?sqp=").next().unwrap_or(&u).to_string())
 }
 
 /// A feed or search entry; none for things that aren't videos (channel or playlist rows).
@@ -338,7 +337,7 @@ mod tests {
         assert_eq!(l.entries.len(), 2);
         assert_eq!(
             l.entries[0].thumbnail,
-            "https://i.ytimg.com/vi/aqz-KE-bpKQ/hq720.jpg"
+            "https://i.ytimg.com/vi/aqz-KE-bpKQ/hq720.jpg?sqp=xyz"
         );
         assert_eq!(l.entries[0].duration, Some(635.0));
         assert!(l.entries[1].short && l.entries[1].live);

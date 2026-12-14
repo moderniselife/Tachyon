@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ApiError } from '../api/client';
-import { useForgetYouTube, useYouTubeFeed, useYouTubeHome, useYouTubeSearch, useYouTubeStatus, type YtFeed, type YtSection } from '../api/youtube';
+import { useForgetYouTube, useNotInterested, useYouTubeFeed, useYouTubeHome, useYouTubeSearch, useYouTubeStatus, type YtFeed, type YtSection } from '../api/youtube';
 import { Row } from '../components/Cards';
 import { IconSearch } from '../components/Icons';
 import { YouTubeSignIn, YtCard, YtGrid, YtGridSkeleton } from '../components/YouTube';
@@ -41,6 +41,7 @@ function SectionGrid({ section, limit, more }: { section: YtSection; limit?: num
 function HomeView({ setFeed }: { setFeed: (f: YtFeed) => void }) {
   const home = useYouTubeHome(true);
   const forget = useForgetYouTube();
+  const notInterested = useNotInterested();
   if (home.isLoading) return <YtGridSkeleton />;
   if (home.error) {
     const e = home.error as ApiError;
@@ -67,7 +68,22 @@ function HomeView({ setFeed }: { setFeed: (f: YtFeed) => void }) {
       )}
       <section className="yt-sec" aria-labelledby="yt-rec">
         <h2 id="yt-rec" className="row-title">Recommended</h2>
-        <SectionGrid section={d.recommended} limit={24} />
+        {d.recommendedBy === 'tachyon' && <p className="yt-note">Picked by Tachyon from what you watch here and your taste. The more you watch, the better it gets.</p>}
+        {d.recommended.items.length === 0 ? (
+          <p className="yt-empty">Nothing to recommend yet. Search for something to watch.</p>
+        ) : (
+          <div className="yt-grid">
+            {d.recommended.items.slice(0, 40).map((v) => (
+              <div key={v.id} className="yt-cont">
+                <YtCard item={v} />
+                <div className="yt-card-acts">
+                  <button type="button" className="yt-forget focusable" title="Not interested" aria-label={`Not interested in ${v.title}`} onClick={() => notInterested.mutate({ videoId: v.id })}>✕</button>
+                  {v.channelId && <button type="button" className="yt-forget yt-forget-ch focusable" title={`Don't recommend ${v.channel ?? 'this channel'}`} aria-label={`Don't recommend ${v.channel ?? 'this channel'}`} onClick={() => notInterested.mutate({ channelId: v.channelId! })}>⊘</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </>
   );

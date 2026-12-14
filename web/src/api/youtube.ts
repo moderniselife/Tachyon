@@ -74,6 +74,8 @@ export interface YtHome {
   continue: YtVideoItem[];
   subscriptions: YtSection;
   recommended: YtSection;
+  /** youtube: the account's own picks; tachyon: built from what the profile watches. */
+  recommendedBy?: 'youtube' | 'tachyon';
   account: 'profile' | 'server' | null;
 }
 
@@ -161,6 +163,18 @@ export function useForgetYouTube() {
   return useMutation({
     mutationFn: (id: string) => api.del(`/youtube/progress/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['youtube', 'home'] }),
+  });
+}
+
+/** "Not interested" in a video or a whole channel: Tachyon's recommendations leave it out. */
+export function useNotInterested() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { videoId?: string; channelId?: string }) => api.post('/youtube/not-interested', b),
+    onSuccess: (_r, b) =>
+      qc.setQueryData<YtHome>(['youtube', 'home'], (h) =>
+        h ? { ...h, recommended: { ...h.recommended, items: h.recommended.items.filter((v) => v.id !== b.videoId && (!b.channelId || v.channelId !== b.channelId)) } } : h,
+      ),
   });
 }
 

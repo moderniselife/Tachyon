@@ -16,7 +16,8 @@ public struct ChartItem: Decodable, Hashable, Identifiable, Sendable {
     public let titleId: String?
     public let season: String?
 
-    public var id: String { "\(mediaType)-\(tmdbId)" }
+    /// Rank first: Netflix lists each season on its own, so one show can be in a chart twice.
+    public var id: String { "\(rank)-\(mediaType)-\(tmdbId)" }
 }
 
 public struct Chart: Decodable, Hashable, Identifiable, Sendable {

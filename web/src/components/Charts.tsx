@@ -58,7 +58,7 @@ export function ChartRow({ chart, href }: { chart: Chart; href?: string }) {
   return (
     <>
       <Row id={`chart-${chart.id}`} title={chart.name} className="row-chart" href={href}>
-        {chart.items.map((it) => <ChartCard key={`${it.mediaType}-${it.tmdbId}`} item={it} onPick={pick} />)}
+        {chart.items.map((it) => <ChartCard key={`${it.rank}-${it.mediaType}-${it.tmdbId}`} item={it} onPick={pick} />)}
       </Row>
       {open && <ChartDetail item={open} onClose={() => setOpen(null)} />}
     </>

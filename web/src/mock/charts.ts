@@ -19,6 +19,11 @@ function items(offset: number, have: (i: number) => boolean) {
   });
 }
 
+/** Netflix lists each season on its own, so one show can be in a chart twice (US, Dec 2026: The Hunting Wives at 1 and 5). */
+function withSecondSeason(list: ReturnType<typeof items>) {
+  return list.map((it, i) => (i === 4 ? { ...list[1], rank: it.rank, season: `${list[1].title}: Season 1` } : it));
+}
+
 export function mockCharts(region: string | null) {
   const code = (region ?? 'AU').toUpperCase();
   const place = code === 'AU' ? 'Australia' : code === 'NZ' ? 'New Zealand' : code === 'US' ? 'the US' : 'the UK';
@@ -29,7 +34,7 @@ export function mockCharts(region: string | null) {
     regions: [{ code: 'AU', name: 'Australia' }, { code: 'NZ', name: 'New Zealand' }, { code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
     building: false,
     charts: [
-      { id: 'netflix-shows', name: `Top 10 shows on Netflix in ${place}`, service: 'netflix', kind: 'official', week: '2026-12-07', items: items(shift, (i) => i === 0 || i === 4), related },
+      { id: 'netflix-shows', name: `Top 10 shows on Netflix in ${place}`, service: 'netflix', kind: 'official', week: '2026-12-07', items: withSecondSeason(items(shift, (i) => i === 0 || i === 4)), related },
       { id: 'netflix-films', name: `Top 10 films on Netflix in ${place}`, service: 'netflix', kind: 'official', week: '2026-12-07', items: items(shift + 2, (i) => i === 1), related },
       { id: 'disney', name: `Popular on Disney+ in ${place}`, service: 'disney', kind: 'popular', week: null, items: items(shift + 5, (i) => i < 2), related },
       { id: 'prime', name: `Popular on Prime Video in ${place}`, service: 'prime', kind: 'popular', week: null, items: items(shift + 7, () => false), related },

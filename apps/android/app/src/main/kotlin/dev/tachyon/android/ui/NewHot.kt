@@ -149,7 +149,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                     items(charts.filter { it.id != chart.id }, key = { "c-${it.id}" }) { ChartRow(app, it, actions) }
                 }
                 else -> {
-                    itemsIndexed(chart.items, key = { _, it -> "${it.mediaType}-${it.tmdbId}" }) { i, it ->
+                    itemsIndexed(chart.items, key = { _, it -> "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { i, it ->
                         Column(Modifier.padding(horizontal = pad)) {
                             if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
                             ChartListRow(it, onOpen = { open = it }, onOpenTitle = onOpenTitle, onPlay = onPlay, onTrailer = {
@@ -228,7 +228,7 @@ private fun RelatedRow(title: String, items: List<ChartItem>, onOpenTitle: (Stri
     val w = if (tv) 220.dp else 200.dp
     Section(title) {
         LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = if (tv) 48.dp else 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(items.filter { it.titleId != null }, key = { "${it.mediaType}-${it.tmdbId}" }) { it ->
+            items(items.filter { it.titleId != null }, key = { "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { it ->
                 Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvClickable(10f, tv) { onOpenTitle(it.titleId!!) }.clip(RoundedCornerShape(10.dp)).background(TColors.Fill1)) {
                         (it.backdrop ?: it.poster)?.let { p -> AsyncImage(model = p, contentDescription = it.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }

@@ -22,7 +22,7 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
   return (
     <ol className="nh-list">
       {chart.items.map((it) => (
-        <li key={`${it.mediaType}-${it.tmdbId}`} className="nh-item">
+        <li key={`${it.rank}-${it.mediaType}-${it.tmdbId}`} className="nh-item">
           <span className="nh-rankart">
             <span className="nh-rank" aria-hidden="true">{it.rank}</span>
             {it.titleId ? (
@@ -161,7 +161,7 @@ export default function NewHot() {
           {(chart.related?.length ?? 0) > 0 && (
             <Row id="nh-related" title={`Because ${chart.items[0].title} is #1: like it, and already here`} className="row-landscape">
               {chart.related!.map((it) => (
-                <button key={`${it.mediaType}-${it.tmdbId}`} type="button" className="card card-land focusable" onClick={() => pick(it)}>
+                <button key={`${it.rank}-${it.mediaType}-${it.tmdbId}`} type="button" className="card card-land focusable" onClick={() => pick(it)}>
                   <span className="card-art" style={{ background: `center / cover no-repeat url(${it.backdrop ?? it.poster ?? ''})` }} />
                   <span className="card-name">{it.title}</span>
                 </button>

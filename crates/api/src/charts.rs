@@ -655,6 +655,12 @@ pub(crate) async fn rebuild(state: &ApiState) {
             }
         }
     }
+    tracing::info!(
+        region = %region,
+        charts = ?charts.iter().map(|c| format!("{} ({}: {})", c.name, c.items.len(), c.items.iter().take(3).map(|i| i.title.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>(),
+        errors = ?errors,
+        "charts built"
+    );
     let mut b = built().lock().unwrap();
     b.building = false;
     b.at = Some(Instant::now());

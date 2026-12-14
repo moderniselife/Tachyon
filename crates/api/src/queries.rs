@@ -1080,7 +1080,11 @@ impl Q<'_> {
             }
             other => other,
         };
-        Ok(Home { hero, rows })
+        Ok(Home {
+            hero,
+            rows,
+            charts: vec![],
+        })
     }
 
     pub async fn status(&self) -> Result<ServerStatus, ApiError> {

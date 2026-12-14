@@ -512,11 +512,54 @@ fn parse_cid(s: &str) -> Result<i64, ApiError> {
         .map_err(|_| ApiError::not_found("no such collection"))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ListQ {
+    /// Name contains this (any case).
+    q: Option<String>,
+    /// `titles` (most titles first, the default) or `name`.
+    sort: Option<String>,
+    /// Also TMDB franchises the library has only one film of.
+    all: bool,
+}
+
+/// The collections worth browsing: the admin's own first, then franchises with the most titles
+/// here. A TMDB franchise the library has one film of isn't a collection to anyone (there are
+/// thousands), so those only come with `all` or a search.
+fn arrange(mut list: Vec<CollectionDto>, q: &ListQ) -> Vec<CollectionDto> {
+    let needle =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase);
+    list.retain(|c| match &needle {
+        Some(n) => c.name.to_lowercase().contains(n),
+        None => q.all || c.kind != "tmdb" || c.count >= 2,
+    });
+    let by_name = q.sort.as_deref() == Some("name");
+    list.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| (a.kind == "tmdb").cmp(&(b.kind == "tmdb")))
+            .then_with(|| {
+                if by_name {
+                    std::cmp::Ordering::Equal
+                } else {
+                    b.count.cmp(&a.count)
+                }
+            })
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    list
+}
+
 async fn list(
     State(state): State<ApiState>,
     a: Authed,
+    Query(q): Query<ListQ>,
 ) -> Result<Json<Vec<CollectionDto>>, ApiError> {
-    Ok(Json(state.qa(&a).await?.collections(a.profile).await?))
+    let all = state.qa(&a).await?.collections(a.profile).await?;
+    Ok(Json(arrange(all, &q)))
 }
 
 async fn detail(
@@ -926,5 +969,59 @@ mod tests {
         assert!(sql.contains("$7") && !sql.contains("$8"), "{sql}");
         assert!(sql.contains("LIMIT 5") && sql.contains("ORDER BY t.sort_name"));
         assert!(!sql.contains("'x'"), "values are bound, never spliced");
+    }
+}
+
+#[cfg(test)]
+mod arrange_tests {
+    use super::*;
+
+    fn c(name: &str, kind: &str, count: i64, pinned: bool) -> CollectionDto {
+        CollectionDto {
+            id: name.into(),
+            name: name.into(),
+            description: None,
+            kind: kind.into(),
+            pinned,
+            count,
+            art: vec![],
+            missing: vec![],
+        }
+    }
+
+    #[test]
+    fn own_first_then_biggest_franchises_and_no_single_films() {
+        let list = vec![
+            c("Carrie Collection", "tmdb", 1, false),
+            c("Star Wars Collection", "tmdb", 9, false),
+            c("Alien Collection", "tmdb", 4, false),
+            c("Kids", "smart", 50, false),
+            c("Pinned", "manual", 3, true),
+        ];
+        let names = |v: Vec<CollectionDto>| v.into_iter().map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(arrange(list.clone(), &ListQ::default())),
+            ["Pinned", "Kids", "Star Wars Collection", "Alien Collection"]
+        );
+        let all = ListQ {
+            all: true,
+            sort: Some("name".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            names(arrange(list.clone(), &all)),
+            [
+                "Pinned",
+                "Kids",
+                "Alien Collection",
+                "Carrie Collection",
+                "Star Wars Collection"
+            ]
+        );
+        let q = ListQ {
+            q: Some("carrie".into()),
+            ..Default::default()
+        };
+        assert_eq!(names(arrange(list, &q)), ["Carrie Collection"]);
     }
 }

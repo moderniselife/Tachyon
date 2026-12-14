@@ -1,0 +1,889 @@
+//! "Top 10 on Netflix" and friends: what's popular on the streaming services right now, whether
+//! or not the library has it. Each entry links to the title when the library has it; otherwise it
+//! carries enough (poster, overview, TMDB id) to show it, play its trailer and request it.
+//!
+//! - Netflix: its own official weekly Top 10 for the server's country (shows and films), from
+//!   the data Netflix publishes at netflix.com/tudum/top10.
+//! - The other services (Disney+, Prime Video, Apple TV+, Stan, Binge, Paramount+, Hulu, Max ...):
+//!   what's most popular on each in the country right now, from TMDB's streaming data. These
+//!   services publish no Top 10, so these are labelled "Popular on".
+//! - Custom lists the admin adds: any public MDBList or Trakt list (the kind a friend's
+//!   Kometa-made Plex collections come from).
+//!
+//! Built in the background every 6 hours and kept in memory.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use futures::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::admin::AdminAuthed;
+use crate::{ApiError, ApiState, Authed};
+
+const KEEP: Duration = Duration::from_secs(6 * 3600);
+const NETFLIX_TSV: &str = "https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv";
+
+pub(crate) fn router() -> Router<ApiState> {
+    Router::new()
+        .route("/charts", get(charts))
+        .route("/charts/trailer/:media/:tmdb", get(trailer))
+}
+
+pub(crate) fn admin_router() -> Router<ApiState> {
+    Router::new()
+        .route("/charts", get(admin_get).put(admin_put))
+        .route("/charts/refresh", post(admin_refresh))
+}
+
+// ---- what the admin chose ------------------------------------------------------------------
+
+/// A streaming service: its key, display name, and how TMDB names it.
+pub(crate) struct Service {
+    pub key: &'static str,
+    pub name: &'static str,
+    /// Lower-case TMDB provider names that are this service.
+    pub tmdb_names: &'static [&'static str],
+}
+
+pub(crate) const SERVICES: &[Service] = &[
+    Service {
+        key: "netflix",
+        name: "Netflix",
+        tmdb_names: &["netflix"],
+    },
+    Service {
+        key: "disney",
+        name: "Disney+",
+        tmdb_names: &["disney plus", "disney+"],
+    },
+    Service {
+        key: "prime",
+        name: "Prime Video",
+        tmdb_names: &["amazon prime video", "prime video"],
+    },
+    Service {
+        key: "apple",
+        name: "Apple TV+",
+        tmdb_names: &["apple tv plus", "apple tv+", "apple tv"],
+    },
+    Service {
+        key: "stan",
+        name: "Stan",
+        tmdb_names: &["stan"],
+    },
+    Service {
+        key: "binge",
+        name: "Binge",
+        tmdb_names: &["binge"],
+    },
+    Service {
+        key: "paramount",
+        name: "Paramount+",
+        tmdb_names: &["paramount plus", "paramount+", "paramount+ amazon channel"],
+    },
+    Service {
+        key: "hulu",
+        name: "Hulu",
+        tmdb_names: &["hulu"],
+    },
+    Service {
+        key: "max",
+        name: "Max",
+        tmdb_names: &["max", "hbo max"],
+    },
+    Service {
+        key: "peacock",
+        name: "Peacock",
+        tmdb_names: &["peacock", "peacock premium"],
+    },
+    Service {
+        key: "crunchyroll",
+        name: "Crunchyroll",
+        tmdb_names: &["crunchyroll"],
+    },
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CustomList {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Opts {
+    pub enabled: bool,
+    /// Service keys, in the order shown. Empty: every service available in the country.
+    pub services: Vec<String>,
+    pub custom: Vec<CustomList>,
+    /// Also on Home (under Continue watching).
+    pub on_home: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            services: vec![],
+            custom: vec![],
+            on_home: true,
+        }
+    }
+}
+
+async fn opts(pool: &PgPool) -> Opts {
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'charts'")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) async fn on_home(pool: &PgPool) -> bool {
+    let o = opts(pool).await;
+    o.enabled && o.on_home
+}
+
+async fn region(pool: &PgPool) -> String {
+    let v: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'metadata_country'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    v.and_then(|v| v.as_str().map(str::to_uppercase))
+        .filter(|c| c.len() == 2)
+        .unwrap_or_else(|| "AU".into())
+}
+
+// ---- the charts ------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartItem {
+    pub rank: usize,
+    /// `movie` or `tv`.
+    pub media_type: String,
+    pub tmdb_id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub overview: Option<String>,
+    pub poster: Option<String>,
+    pub backdrop: Option<String>,
+    /// The Tachyon title, when the library has it.
+    pub title_id: Option<String>,
+    /// Netflix's season name, for shows ("Wednesday: Season 2").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub season: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chart {
+    pub id: String,
+    pub name: String,
+    pub service: Option<String>,
+    /// `official` (the service's own Top 10), `popular` (TMDB popularity) or `custom`.
+    pub kind: String,
+    /// The week an official chart covers.
+    pub week: Option<String>,
+    pub items: Vec<ChartItem>,
+}
+
+#[derive(Default)]
+struct Built {
+    at: Option<Instant>,
+    region: String,
+    charts: Vec<Chart>,
+    errors: Vec<String>,
+    built_at: Option<DateTime<Utc>>,
+    building: bool,
+}
+
+fn built() -> &'static Mutex<Built> {
+    static B: OnceLock<Mutex<Built>> = OnceLock::new();
+    B.get_or_init(Default::default)
+}
+
+/// (title, kind, year) → TMDB match, for Netflix's names.
+type Matches = Mutex<HashMap<String, Option<(i64, Value)>>>;
+
+fn matches() -> &'static Matches {
+    static M: OnceLock<Matches> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// One row of Netflix's country file.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NetflixRow {
+    pub week: String,
+    pub tv: bool,
+    pub rank: usize,
+    pub title: String,
+    pub season: Option<String>,
+}
+
+pub(crate) fn parse_netflix_line(line: &str, country: &str) -> Option<NetflixRow> {
+    let f: Vec<&str> = line.split('\t').collect();
+    if f.len() < 7 || f[1] != country {
+        return None;
+    }
+    Some(NetflixRow {
+        week: f[2].to_string(),
+        tv: f[3].starts_with("TV"),
+        rank: f[4].trim().parse().ok()?,
+        title: f[5].trim().to_string(),
+        season: Some(f[6].trim())
+            .filter(|s| !s.is_empty() && *s != "N/A")
+            .map(str::to_string),
+    })
+}
+
+/// The newest week's rows for `country` from Netflix's file (read only as far as needed: the
+/// file runs country by country, newest week first).
+async fn netflix_rows(http: &reqwest::Client, country: &str) -> Result<Vec<NetflixRow>, String> {
+    let resp = http
+        .get(NETFLIX_TSV)
+        .header("User-Agent", "Mozilla/5.0 (Tachyon media server)")
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Netflix Top 10: {e}"))?;
+    let mut stream = resp.bytes_stream();
+    let mut buf = Vec::new();
+    let mut rows: Vec<NetflixRow> = Vec::new();
+    let mut seen_country = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Netflix Top 10: {e}"))?;
+        buf.extend_from_slice(&chunk);
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end();
+            match parse_netflix_line(line, country) {
+                Some(r) => {
+                    seen_country = true;
+                    if rows.first().is_some_and(|f| f.week != r.week) {
+                        return Ok(rows);
+                    }
+                    rows.push(r);
+                }
+                // past this country's block: done
+                None if seen_country => return Ok(rows),
+                None => {}
+            }
+        }
+    }
+    Ok(rows)
+}
+
+fn norm(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Netflix gives names only: find the TMDB entry (the most popular one with that name).
+async fn tmdb_match(
+    tmdb: &tachyon_metadata::tmdb::TmdbClient,
+    title: &str,
+    tv: bool,
+) -> Option<(i64, Value)> {
+    let key = format!("{}:{}", if tv { "tv" } else { "movie" }, norm(title));
+    if let Some(m) = matches().lock().unwrap().get(&key) {
+        return m.clone();
+    }
+    let path = if tv { "/search/tv" } else { "/search/movie" };
+    let found = match tmdb.get_json(path, &[("query", title)]).await {
+        Ok(v) => {
+            let results = v
+                .get("results")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let want = norm(title);
+            let named = |r: &Value| {
+                ["title", "name", "original_title", "original_name"]
+                    .iter()
+                    .filter_map(|k| r.get(*k).and_then(Value::as_str))
+                    .any(|n| norm(n) == want)
+            };
+            let best = results
+                .iter()
+                .filter(|r| named(r))
+                .max_by(|a, b| {
+                    let p = |r: &Value| r.get("popularity").and_then(Value::as_f64).unwrap_or(0.0);
+                    p(a).total_cmp(&p(b))
+                })
+                .or_else(|| results.first())
+                .cloned();
+            best.and_then(|r| Some((r.get("id")?.as_i64()?, r)))
+        }
+        // not cached: try again next time
+        Err(_) => return None,
+    };
+    matches().lock().unwrap().insert(key, found.clone());
+    found
+}
+
+fn item_from(
+    tmdb: &tachyon_metadata::tmdb::TmdbClient,
+    rank: usize,
+    tv: bool,
+    r: &Value,
+) -> Option<ChartItem> {
+    let s = |k: &str| {
+        r.get(k)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .filter(|x| !x.is_empty())
+    };
+    let date = s("release_date").or_else(|| s("first_air_date"));
+    Some(ChartItem {
+        rank,
+        media_type: if tv { "tv" } else { "movie" }.into(),
+        tmdb_id: r.get("id")?.as_i64()?,
+        title: s("title").or_else(|| s("name"))?,
+        year: date.and_then(|d| d.get(..4)?.parse().ok()),
+        overview: s("overview"),
+        poster: s("poster_path").map(|p| tmdb.image_url("w342", &p)),
+        backdrop: s("backdrop_path").map(|p| tmdb.image_url("w780", &p)),
+        title_id: None,
+        season: None,
+    })
+}
+
+/// TMDB provider ids of each service in `region`.
+async fn providers(
+    tmdb: &tachyon_metadata::tmdb::TmdbClient,
+    region: &str,
+) -> HashMap<&'static str, Vec<i64>> {
+    let mut out: HashMap<&'static str, Vec<i64>> = HashMap::new();
+    for kind in ["movie", "tv"] {
+        let Ok(v) = tmdb
+            .get_json(
+                &format!("/watch/providers/{kind}"),
+                &[("watch_region", region)],
+            )
+            .await
+        else {
+            continue;
+        };
+        for p in v
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(id), Some(name)) = (
+                p.get("provider_id").and_then(Value::as_i64),
+                p.get("provider_name").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let name = name.to_lowercase();
+            if let Some(s) = SERVICES
+                .iter()
+                .find(|s| s.tmdb_names.contains(&name.as_str()))
+            {
+                let ids = out.entry(s.key).or_default();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Most popular on a service in the country, shows and films together.
+async fn popular(
+    tmdb: &tachyon_metadata::tmdb::TmdbClient,
+    region: &str,
+    ids: &[i64],
+) -> Vec<ChartItem> {
+    let ids: String = ids.iter().map(i64::to_string).collect::<Vec<_>>().join("|");
+    let mut all: Vec<(f64, ChartItem)> = vec![];
+    for (kind, tv) in [("movie", false), ("tv", true)] {
+        let q = [
+            ("watch_region", region),
+            ("with_watch_providers", ids.as_str()),
+            ("with_watch_monetization_types", "flatrate"),
+            ("sort_by", "popularity.desc"),
+            ("include_adult", "false"),
+            ("page", "1"),
+        ];
+        let Ok(v) = tmdb.get_json(&format!("/discover/{kind}"), &q).await else {
+            continue;
+        };
+        for r in v
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let pop = r.get("popularity").and_then(Value::as_f64).unwrap_or(0.0);
+            // a show's popularity runs higher than a film's on TMDB: weigh them alike
+            let pop = if tv { pop * 0.8 } else { pop };
+            if let Some(it) = item_from(tmdb, 0, tv, r) {
+                all.push((pop, it));
+            }
+        }
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    all.into_iter()
+        .take(10)
+        .enumerate()
+        .map(|(i, (_, mut it))| {
+            it.rank = i + 1;
+            it
+        })
+        .collect()
+}
+
+/// A public MDBList or Trakt list as (media, tmdb id) pairs, in its order.
+async fn custom_list(
+    http: &reqwest::Client,
+    trakt_client: Option<&str>,
+    url: &str,
+) -> Result<Vec<(bool, i64)>, String> {
+    let url = url.trim().trim_end_matches('/');
+    if url.contains("mdblist.com/lists/") {
+        let body = http
+            .get(format!("{url}/json"))
+            .header("User-Agent", "Tachyon media server")
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("{url}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())?;
+        let v: Value =
+            serde_json::from_slice(&body).map_err(|_| format!("{url}: not an MDBList list"))?;
+        let items = v
+            .as_array()
+            .ok_or_else(|| format!("{url}: not an MDBList list"))?;
+        return Ok(items
+            .iter()
+            .filter_map(|i| {
+                let tv = matches!(
+                    i.get("mediatype").and_then(Value::as_str),
+                    Some("show" | "tv")
+                );
+                Some((tv, i.get("id").and_then(Value::as_i64)?))
+            })
+            .collect());
+    }
+    if let Some(rest) = url.split("trakt.tv/users/").nth(1) {
+        let parts: Vec<&str> = rest.split('/').collect();
+        let (Some(user), Some(slug)) = (parts.first(), parts.get(2)) else {
+            return Err(format!(
+                "{url}: use a list address like trakt.tv/users/NAME/lists/LIST"
+            ));
+        };
+        let key = trakt_client.ok_or("Trakt lists need Trakt set up in Admin › Trakt")?;
+        let body = http
+            .get(format!(
+                "https://api.trakt.tv/users/{user}/lists/{slug}/items"
+            ))
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", key)
+            .header("Content-Type", "application/json")
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("{url}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())?;
+        let v: Value =
+            serde_json::from_slice(&body).map_err(|_| format!("{url}: not a Trakt list"))?;
+        return Ok(v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| {
+                let (tv, obj) = match i.get("type").and_then(Value::as_str) {
+                    Some("show") => (true, i.get("show")?),
+                    Some("movie") => (false, i.get("movie")?),
+                    _ => return None,
+                };
+                Some((tv, obj.get("ids")?.get("tmdb")?.as_i64()?))
+            })
+            .collect());
+    }
+    Err(format!(
+        "{url}: only MDBList and Trakt list addresses can be used"
+    ))
+}
+
+async fn trakt_client_id(pool: &PgPool) -> Option<String> {
+    let v: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'trakt'")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    v.and_then(|v| {
+        v.get("clientId")
+            .or_else(|| v.get("client_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .filter(|s| !s.is_empty())
+}
+
+/// Builds every chart (in the background; the last good ones stay until then).
+pub(crate) async fn rebuild(state: &ApiState) {
+    {
+        let mut b = built().lock().unwrap();
+        if b.building {
+            return;
+        }
+        b.building = true;
+    }
+    let pool = state.catalog.pool();
+    let o = opts(pool).await;
+    let region = region(pool).await;
+    let mut charts = vec![];
+    let mut errors = vec![];
+    let http = reqwest::Client::new();
+    match state.enricher.as_deref().map(|e| e.tmdb()) {
+        None => errors.push("TMDB isn't set up: the charts need it.".to_string()),
+        Some(tmdb) => {
+            let available = providers(tmdb, &region).await;
+            let wanted: Vec<&Service> = if o.services.is_empty() {
+                SERVICES
+                    .iter()
+                    .filter(|s| available.contains_key(s.key))
+                    .collect()
+            } else {
+                o.services
+                    .iter()
+                    .filter_map(|k| SERVICES.iter().find(|s| s.key == k))
+                    .collect()
+            };
+            for s in wanted {
+                if s.key == "netflix" {
+                    match netflix_rows(&http, &region).await {
+                        Ok(rows) if !rows.is_empty() => {
+                            let week = rows[0].week.clone();
+                            for (tv, label) in [(true, "shows"), (false, "films")] {
+                                let mut items = vec![];
+                                for r in rows.iter().filter(|r| r.tv == tv) {
+                                    if let Some((_, hit)) = tmdb_match(tmdb, &r.title, tv).await {
+                                        if let Some(mut it) = item_from(tmdb, r.rank, tv, &hit) {
+                                            it.season = r.season.clone().filter(|s| s != &r.title);
+                                            items.push(it);
+                                        }
+                                    }
+                                }
+                                items.sort_by_key(|i| i.rank);
+                                charts.push(Chart {
+                                    id: format!("netflix-{label}"),
+                                    name: format!("Top 10 {label} on Netflix"),
+                                    service: Some("netflix".into()),
+                                    kind: "official".into(),
+                                    week: Some(week.clone()),
+                                    items,
+                                });
+                            }
+                            continue;
+                        }
+                        Ok(_) => errors.push(format!("Netflix publishes no Top 10 for {region}: showing what's popular there instead.")),
+                        Err(e) => errors.push(e),
+                    }
+                }
+                let Some(ids) = available.get(s.key) else {
+                    errors.push(format!(
+                        "{} isn't available in {region} (by TMDB's streaming data).",
+                        s.name
+                    ));
+                    continue;
+                };
+                let items = popular(tmdb, &region, ids).await;
+                if !items.is_empty() {
+                    charts.push(Chart {
+                        id: s.key.into(),
+                        name: format!("Popular on {}", s.name),
+                        service: Some(s.key.into()),
+                        kind: "popular".into(),
+                        week: None,
+                        items,
+                    });
+                }
+            }
+            let trakt = trakt_client_id(pool).await;
+            for (n, c) in o.custom.iter().enumerate() {
+                match custom_list(&http, trakt.as_deref(), &c.url).await {
+                    Ok(entries) => {
+                        let mut items = vec![];
+                        for (i, (tv, id)) in entries.into_iter().take(30).enumerate() {
+                            let path = format!("/{}/{id}", if tv { "tv" } else { "movie" });
+                            if let Ok(v) = tmdb.get_json(&path, &[]).await {
+                                if let Some(it) = item_from(tmdb, i + 1, tv, &v) {
+                                    items.push(it);
+                                }
+                            }
+                        }
+                        charts.push(Chart {
+                            id: format!("custom-{n}"),
+                            name: c.name.clone(),
+                            service: None,
+                            kind: "custom".into(),
+                            week: None,
+                            items,
+                        });
+                    }
+                    Err(e) => errors.push(e),
+                }
+            }
+        }
+    }
+    let mut b = built().lock().unwrap();
+    b.building = false;
+    b.at = Some(Instant::now());
+    b.region = region;
+    b.errors = errors;
+    b.built_at = Some(Utc::now());
+    if !charts.is_empty() || b.charts.is_empty() {
+        b.charts = charts;
+    }
+}
+
+/// Builds the charts at start and every 6 hours.
+pub fn spawn_worker(state: ApiState) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        loop {
+            if opts(state.catalog.pool()).await.enabled {
+                rebuild(&state).await;
+            }
+            tokio::time::sleep(KEEP).await;
+        }
+    });
+}
+
+/// The charts with each entry linked to the library where it has it.
+async fn with_library(pool: &PgPool, charts: Vec<Chart>) -> Result<Vec<Chart>, ApiError> {
+    let mut movies: Vec<i64> = vec![];
+    let mut shows: Vec<i64> = vec![];
+    for c in &charts {
+        for i in &c.items {
+            if i.media_type == "tv" {
+                shows.push(i.tmdb_id)
+            } else {
+                movies.push(i.tmdb_id)
+            }
+        }
+    }
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT DISTINCT ON (tmdb_id, kind) tmdb_id, kind, id FROM titles
+          WHERE (kind = 'movie' AND tmdb_id = ANY($1)) OR (kind = 'show' AND tmdb_id = ANY($2))
+          ORDER BY tmdb_id, kind, id",
+    )
+    .bind(&movies)
+    .bind(&shows)
+    .fetch_all(pool)
+    .await?;
+    let have: HashMap<(bool, i64), i64> = rows
+        .into_iter()
+        .map(|(t, k, id)| ((k == "show", t), id))
+        .collect();
+    Ok(charts
+        .into_iter()
+        .map(|mut c| {
+            for i in &mut c.items {
+                i.title_id = have
+                    .get(&(i.media_type == "tv", i.tmdb_id))
+                    .map(i64::to_string);
+            }
+            c
+        })
+        .collect())
+}
+
+/// For profiles with a rating limit there are no charts: they'd show anything.
+async fn limited(state: &ApiState, a: &Authed) -> Result<bool, ApiError> {
+    let pool = state.catalog.pool();
+    let perms = crate::admin_queries::permissions_of(pool, a.user)
+        .await?
+        .unwrap_or_default();
+    Ok(crate::parental::limit_for(pool, &perms, a.profile.0)
+        .await?
+        .is_some())
+}
+
+/// The charts for this caller (empty when off or rating-limited). Starts a build when none is
+/// fresh.
+pub(crate) async fn current(state: &ApiState, a: &Authed) -> Result<Vec<Chart>, ApiError> {
+    let pool = state.catalog.pool();
+    if !opts(pool).await.enabled || limited(state, a).await? {
+        return Ok(vec![]);
+    }
+    let (charts, stale) = {
+        let b = built().lock().unwrap();
+        (b.charts.clone(), b.at.is_none_or(|t| t.elapsed() > KEEP))
+    };
+    if stale {
+        let st = state.clone();
+        tokio::spawn(async move { rebuild(&st).await });
+    }
+    with_library(pool, charts).await
+}
+
+async fn charts(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    let charts = current(&state, &a).await?;
+    let b = built().lock().unwrap();
+    Ok(Json(
+        json!({ "charts": charts, "region": b.region, "updatedAt": b.built_at, "building": b.building }),
+    ))
+}
+
+/// A trailer for something the library may not have: the YouTube key of TMDB's best trailer.
+async fn trailer(
+    State(state): State<ApiState>,
+    _a: Authed,
+    Path((media, id)): Path<(String, i64)>,
+) -> Result<Json<Value>, ApiError> {
+    if media != "movie" && media != "tv" {
+        return Err(ApiError::bad_request("media is movie or tv"));
+    }
+    let tmdb = state
+        .enricher
+        .as_deref()
+        .map(|e| e.tmdb())
+        .ok_or_else(|| ApiError::unavailable("TMDB isn't set up"))?;
+    let v = tmdb
+        .get_json(&format!("/{media}/{id}/videos"), &[])
+        .await
+        .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+    let vids = v
+        .get("results")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let score = |x: &Value| {
+        let s = |k: &str| x.get(k).and_then(Value::as_str).unwrap_or("");
+        (s("site") == "YouTube") as i32 * 100
+            + (s("type") == "Trailer") as i32 * 10
+            + x.get("official").and_then(Value::as_bool).unwrap_or(false) as i32
+    };
+    let best = vids
+        .iter()
+        .filter(|x| x.get("site").and_then(Value::as_str) == Some("YouTube"))
+        .max_by_key(|x| score(x));
+    match best.and_then(|b| b.get("key").and_then(Value::as_str)) {
+        Some(k) => Ok(Json(json!({ "key": k, "site": "YouTube" }))),
+        None => Err(ApiError::not_found("no trailer for this one")),
+    }
+}
+
+async fn admin_json(state: &ApiState) -> Value {
+    let pool = state.catalog.pool();
+    let o = opts(pool).await;
+    let b = built().lock().unwrap();
+    json!({
+        "options": o,
+        "region": b.region,
+        "services": SERVICES.iter().map(|s| json!({"key": s.key, "name": s.name})).collect::<Vec<_>>(),
+        "charts": b.charts.iter().map(|c| json!({"id": c.id, "name": c.name, "kind": c.kind, "count": c.items.len(), "week": c.week})).collect::<Vec<_>>(),
+        "errors": b.errors,
+        "updatedAt": b.built_at,
+        "building": b.building,
+    })
+}
+
+async fn admin_get(State(state): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+    Json(admin_json(&state).await)
+}
+
+async fn admin_put(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let mut cur = serde_json::to_value(opts(pool).await).unwrap_or_default();
+    if let (Some(o), Some(n)) = (cur.as_object_mut(), b.as_object()) {
+        for (k, v) in n {
+            if o.contains_key(k) {
+                o.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    let o: Opts = serde_json::from_value(cur)
+        .map_err(|e| ApiError::bad_request(&format!("bad chart options: {e}")))?;
+    if let Some(bad) = o
+        .services
+        .iter()
+        .find(|k| !SERVICES.iter().any(|s| s.key == k.as_str()))
+    {
+        return Err(ApiError::bad_request(&format!("no such service: {bad}")));
+    }
+    if let Some(bad) = o.custom.iter().find(|c| {
+        c.name.trim().is_empty()
+            || !(c.url.contains("mdblist.com/lists/") || c.url.contains("trakt.tv/users/"))
+    }) {
+        return Err(ApiError::bad_request(&format!(
+            "{}: give a name and an MDBList or Trakt list address",
+            bad.url
+        )));
+    }
+    sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES ('charts', $1, now()) ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()")
+        .bind(serde_json::to_value(&o).unwrap_or_default())
+        .execute(pool)
+        .await?;
+    let st = state.clone();
+    tokio::spawn(async move { rebuild(&st).await });
+    Ok(Json(admin_json(&state).await))
+}
+
+async fn admin_refresh(State(state): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+    rebuild(&state).await;
+    Json(admin_json(&state).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn netflix_lines() {
+        let l = "Australia\tAU\t2026-12-06\tTV (English)\t3\tWednesday: Season 2\tWednesday: Season 2\t4";
+        let r = parse_netflix_line(l, "AU").unwrap();
+        assert!(r.tv && r.rank == 3 && r.week == "2026-12-06");
+        assert_eq!(r.title, "Wednesday: Season 2");
+        let f =
+            parse_netflix_line("Australia\tAU\t2026-12-06\tFilms\t1\tRio\tN/A\t1", "AU").unwrap();
+        assert!(!f.tv && f.season.is_none());
+        assert!(
+            parse_netflix_line("Argentina\tAR\t2026-12-06\tFilms\t1\tRio\tN/A\t1", "AU").is_none()
+        );
+        assert!(parse_netflix_line("country_name\tcountry_iso2\tweek", "AU").is_none());
+    }
+
+    #[test]
+    fn names_compare_loosely() {
+        assert_eq!(norm("Wednesday: Season 2"), "wednesdayseason2");
+        assert_eq!(
+            norm("The Hunchback, Soul of Paris"),
+            norm("the hunchback soul of paris")
+        );
+    }
+}

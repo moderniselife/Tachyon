@@ -1072,6 +1072,16 @@ impl TmdbClient {
         }
     }
 
+    /// Any TMDB v3 GET as JSON (discover, watch providers, videos ...).
+    pub async fn get_json(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<serde_json::Value, TmdbError> {
+        let body = self.get(path, query).await?;
+        serde_json::from_slice(&body).map_err(|e| TmdbError::Parse(e.to_string()))
+    }
+
     pub async fn movie(&self, id: i64) -> Result<Details, TmdbError> {
         let (img, vid) = (self.image_languages(), self.image_languages());
         let mut q = vec![

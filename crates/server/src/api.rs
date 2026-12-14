@@ -337,6 +337,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
         state = state.with_youtube(yt);
     }
     tachyon_api::downloads::spawn_runner(state.clone());
+    tachyon_api::charts::spawn_worker(state.clone());
     let jellyfin =
         tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name)
             .with_art(art)

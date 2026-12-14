@@ -14,6 +14,7 @@ pub mod backdrop;
 pub mod badges;
 pub mod canary;
 mod channels;
+pub mod charts;
 pub mod collections;
 pub mod copy;
 pub mod datamove;
@@ -347,6 +348,7 @@ where
         .merge(trakt::router())
         .merge(plexsync::router())
         .merge(youtube::router())
+        .merge(charts::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())
@@ -753,7 +755,17 @@ pub(crate) fn parse_id(s: &str) -> Result<TitleId, ApiError> {
 }
 
 async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Home>, ApiError> {
-    Ok(Json(state.qa(&a).await?.home(a.profile).await?))
+    let mut home = state.qa(&a).await?.home(a.profile).await?;
+    if charts::on_home(state.catalog.pool()).await {
+        home.charts = charts::current(&state, &a)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| !c.items.is_empty())
+            .filter_map(|c| serde_json::to_value(c).ok())
+            .collect();
+    }
+    Ok(Json(home))
 }
 
 async fn libraries(

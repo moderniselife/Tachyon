@@ -127,6 +127,10 @@ pub struct Row {
 pub struct Home {
     pub hero: Option<Hero>,
     pub rows: Vec<Row>,
+    /// Top 10 and Popular on the streaming services (`charts::Chart`), library or not; shown
+    /// under Continue watching.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub charts: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

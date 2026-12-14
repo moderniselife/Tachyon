@@ -270,6 +270,22 @@ struct PlayerScreen: View {
                             }
                         }
                     }
+                    if controller.selectedExternal != nil {
+                        // Subtitles out of step with the picture: move them.
+                        Section("Timing: \(SubtitleTiming.label(controller.subtitleOffsetMs))") {
+                            Button { controller.nudgeSubtitles(by: -SubtitleTiming.step) } label: {
+                                Label("Show earlier", systemImage: "backward")
+                            }
+                            Button { controller.nudgeSubtitles(by: SubtitleTiming.step) } label: {
+                                Label("Show later", systemImage: "forward")
+                            }
+                            if controller.subtitleOffsetMs != 0 {
+                                Button { controller.nudgeSubtitles(by: 0) } label: {
+                                    Label("Reset timing", systemImage: "arrow.uturn.backward")
+                                }
+                            }
+                        }
+                    }
                     if controller.subtitlesEnabled {
                         Divider()
                         Button {

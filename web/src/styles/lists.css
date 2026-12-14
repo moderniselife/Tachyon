@@ -47,10 +47,27 @@
 .chart-card:focus-visible .chart-poster { box-shadow: var(--ring); }
 .chart-noart { display: flex; align-items: flex-end; height: 100%; padding: 10px; font-weight: 650; }
 .chart-badge { position: absolute; left: 6px; bottom: 6px; padding: 3px 8px; border-radius: 999px; background: rgba(11, 12, 16, 0.78); color: var(--ink); font-size: 11px; font-weight: 600; }
-.chart-detail-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, 0.6); }
-.chart-detail { position: relative; width: min(720px, 100%); max-height: 90vh; overflow: auto; border-radius: 20px; background: rgba(20, 21, 27, 0.92); -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur); border: 0.5px solid rgba(255, 255, 255, 0.12); }
-.chart-detail-bg { width: 100%; aspect-ratio: 16 / 7; object-fit: cover; display: block; mask-image: linear-gradient(180deg, #000 55%, transparent); }
-.chart-detail-body { padding: 0 22px 22px; margin-top: -40px; position: relative; }
-.chart-detail-acts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 [data-mode='mobile'] .chart-rank { -webkit-text-stroke-width: 2px; }
 [data-mode='tv'] .chart-rank { -webkit-text-stroke-width: 0.4rem; }
+
+/* A chart title the library doesn't have (docs/design.md: one frost, hairline edge, white primary) */
+.cd-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, 0.55); }
+.cd { position: relative; width: min(480px, 100%); max-height: min(86vh, 760px); overflow: auto; padding: 24px 22px 22px; border-radius: 22px; display: flex; flex-direction: column; gap: 16px; }
+.cd-grabber { display: none; }
+.cd-close { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--fill-2); color: var(--ink); }
+.cd-head { display: flex; gap: 14px; align-items: flex-start; padding-right: 36px; }
+.cd-poster { flex: none; width: 84px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--fill); }
+.cd-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cd-text { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.cd-text h2 { margin: 0; font-size: 21px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; }
+.cd-meta { font-size: 13.5px; color: var(--ink-2); }
+.cd-overview { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.cd-acts { display: flex; flex-direction: column; gap: 10px; }
+.btn-block { width: 100%; justify-content: center; min-height: 46px; }
+.cd-note { margin: 0; font-size: 13px; color: var(--ink-2); }
+.cd-seasons { border-top: 0.5px solid var(--hairline); padding-top: 12px; }
+@media (max-width: 600px) {
+  .cd-wrap { align-items: flex-end; padding: 0; }
+  .cd { width: 100%; border-radius: 22px 22px 0 0; padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
+  .cd-grabber { display: block; position: absolute; top: 7px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
+}

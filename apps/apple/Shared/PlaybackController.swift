@@ -52,6 +52,8 @@ final class PlaybackController {
     var externalSubtitles: [SubtitleTrack] = []
     var selectedExternal: Int?
     var currentCue: String?
+    /// Moves the external subtitles to match the picture: positive shows them later.
+    var subtitleOffsetMs = 0
 
     let player = AVPlayer()
 
@@ -135,6 +137,7 @@ final class PlaybackController {
         selectedSubtitle = nil
         externalSubtitles = []
         selectedExternal = nil
+        subtitleOffsetMs = 0
         currentCue = nil
         cues = []
         cueTask?.cancel()
@@ -269,7 +272,7 @@ final class PlaybackController {
         let action = SkipLogic.action(markers: session?.markers, positionMs: ms, durationMs: duration, hasNext: hasNext)
         if action != skipAction { skipAction = action }
         if !cues.isEmpty {
-            let text = WebVTT.cue(at: ms, in: cues)?.text
+            let text = WebVTT.cue(at: ms - subtitleOffsetMs, in: cues)?.text
             if text != currentCue { currentCue = text }
         }
     }
@@ -297,6 +300,13 @@ final class PlaybackController {
     }
 
     // MARK: External subtitles
+
+    /// Shows the subtitles `by` ms later (negative: earlier), within ±60 s; 0 resets.
+    func nudgeSubtitles(by ms: Int) {
+        subtitleOffsetMs = ms == 0 ? 0 : max(-60_000, min(60_000, subtitleOffsetMs + ms))
+        let ms = Int(player.currentTime().seconds * 1000)
+        if !cues.isEmpty, ms >= 0 { currentCue = WebVTT.cue(at: ms - subtitleOffsetMs, in: cues)?.text }
+    }
 
     /// `nil` turns external subtitles off.
     func selectExternalSubtitle(_ index: Int?) {

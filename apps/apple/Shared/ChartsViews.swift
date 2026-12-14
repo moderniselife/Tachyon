@@ -49,9 +49,12 @@ struct RankNumeral: View {
     let n: Int
     /// The poster's height; the numeral matches it.
     let height: CGFloat
+    /// A fixed column (the list in New & Hot): the numeral sits at its trailing edge, and 10 is
+    /// drawn a little smaller to fit, so every poster starts at the same place.
+    var column: CGFloat? = nil
 
     var body: some View {
-        let size = height * 1.12
+        let size = height * 1.12 * (column != nil && n >= 10 ? 0.6 : 1)
         let w = max(1.5, height / 90)
         let font = tachyonFont(.display, size: size, weight: 800, style: .title1, scaled: false)
         Text("\(n)")
@@ -62,9 +65,9 @@ struct RankNumeral: View {
             .shadow(color: .white.opacity(0.5), radius: 0, x: -w, y: 0)
             .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: w)
             .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: -w)
-            .frame(height: height, alignment: .bottom)
-            .offset(y: height * 0.12)
             .fixedSize()
+            .frame(width: column, height: height, alignment: .bottomTrailing)
+            .offset(y: column != nil && n >= 10 ? height * 0.07 : height * 0.12)
             .accessibilityHidden(true)
     }
 }
@@ -107,51 +110,94 @@ struct ChartItemSheet: View {
     @State private var requested = false
     @State private var busy = false
 
+    @State private var height: CGFloat = 420
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 26)) {
-                HStack(alignment: .top, spacing: Metrics.pick(16, tv: 32)) {
-                    Color.white.opacity(0.06)
-                        .frame(width: Metrics.pick(110, tv: 220), height: Metrics.pick(165, tv: 330))
-                        .overlay { CachedImage(url: item.poster.flatMap(URL.init(string:)), loaded: $loaded) }
-                        .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(item.title).display(Metrics.pick(22, tv: 40), weight: 700, scaled: true).foregroundStyle(Palette.text)
-                        Text([item.year.map(String.init), item.mediaType == "tv" ? "Series" : "Film", item.season].compactMap { $0 }.joined(separator: " · "))
-                            .bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.muted)
-                        Text("Not in the library yet").bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.soft)
-                    }
+            content
+                .padding(.horizontal, Metrics.pick(20, tv: 60))
+                .padding(.top, Metrics.pick(24, tv: 60))
+                .padding(.bottom, Metrics.pick(12, tv: 60))
+                .background {
+                    GeometryReader { g in Color.clear.preference(key: SheetHeight.self, value: g.size.height) }
                 }
-                if let o = item.overview {
-                    Text(o).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
-                }
-                HStack(spacing: 12) {
-                    Button("Watch trailer") { Task { await trailer() } }
-                        .buttonStyle(SecondaryButtonStyle())
-                    if app.requestsStatus?.canRequest == true {
-                        Button(requested ? "Requested" : busy ? "Requesting…" : item.mediaType == "tv" ? "Request all seasons" : "Request") {
-                            Task { await request() }
-                        }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(requested || busy)
-                    }
-                    Button("Close") { dismiss() }.buttonStyle(SecondaryButtonStyle())
-                }
-                if app.requestsStatus?.enabled != true {
-                    Text("Requests aren't set up on this server: ask the admin to add it.")
-                        .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)
-                } else if requested {
-                    Text("You'll get a notification when it's ready to watch.")
-                        .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)
-                }
-                if let message {
-                    Text(message).bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(.orange)
-                }
-            }
-            .padding(Metrics.pick(22, tv: 60))
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .onPreferenceChange(SheetHeight.self) { height = $0 }
+        #if os(tvOS)
         .background(Palette.bg)
-        .presentationDetents([.medium, .large])
+        #else
+        // the sheet is as tall as what's in it; the system draws its glass (docs/design.md)
+        .presentationDetents([.height(min(max(height, 260), 640)), .large])
+        .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(16, tv: 28)) {
+            HStack(alignment: .top, spacing: Metrics.pick(14, tv: 32)) {
+                Palette.fill
+                    .frame(width: Metrics.pick(84, tv: 200), height: Metrics.pick(126, tv: 300))
+                    .overlay { CachedImage(url: item.poster.flatMap(URL.init(string:)), loaded: $loaded) }
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.title)
+                        .display(Metrics.pick(21, tv: 40), weight: 600, scaled: true)
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text([item.year.map(String.init), item.season ?? (item.mediaType == "tv" ? "Series" : "Film")].compactMap { $0 }.joined(separator: " · "))
+                        .bodyText(Metrics.pick(13.5, tv: 22), style: .subheadline)
+                        .foregroundStyle(Palette.ink2)
+                        .lineLimit(2)
+                    StatusDot(color: requested ? Palette.ready : Palette.wait, label: requested ? "Requested" : "Not in your library yet")
+                        .padding(.top, 2)
+                }
+                Spacer(minLength: 0)
+            }
+            if let o = item.overview, !o.isEmpty {
+                Text(o)
+                    .bodyText(Metrics.pick(14.5, tv: 24), style: .body)
+                    .foregroundStyle(Palette.ink2)
+                    .lineLimit(Metrics.isTV ? 6 : 5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: 10) {
+                if app.requestsStatus?.canRequest == true {
+                    Button { Task { await request() } } label: {
+                        Label(requested ? "Requested" : busy ? "Requesting…" : item.mediaType == "tv" ? "Request all seasons" : "Request",
+                              systemImage: requested ? "checkmark" : "plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(requested || busy)
+                }
+                Button { Task { await trailer() } } label: {
+                    Label("Watch trailer", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                #if os(tvOS)
+                Button { dismiss() } label: { Text("Close").frame(maxWidth: .infinity) }
+                    .buttonStyle(SecondaryButtonStyle())
+                #endif
+            }
+            if app.requestsStatus?.enabled != true {
+                Text("Requests aren't set up on this server: ask the admin to add it.")
+                    .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.ink2)
+            } else if requested {
+                Text("You'll get a notification when it's ready to watch.")
+                    .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.ink2)
+            }
+            if let message {
+                Text(message).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.wait)
+            }
+        }
+        #if os(tvOS)
+        .frame(maxWidth: 900)
+        .frame(maxWidth: .infinity)
+        #endif
     }
 
     private func trailer() async {
@@ -176,4 +222,9 @@ struct ChartItemSheet: View {
             message = error.localizedDescription
         }
     }
+}
+
+private struct SheetHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

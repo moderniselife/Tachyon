@@ -201,11 +201,13 @@ jobs:
 
       - name: Build release APK
         run: ./gradlew assembleRelease
+        env:
+          TACHYON_BUILD_NUMBER: ${{ github.run_number }}
 
       - name: Name the APKs
         run: |
           set -euo pipefail
-          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          version="0.1.${{ github.run_number }}"
           apk=$(ls app/build/outputs/apk/play/release/*.apk | head -1)
           fire=$(ls app/build/outputs/apk/fire/release/*.apk | head -1)
           echo "Built $apk and $fire (version $version)"
@@ -282,19 +284,35 @@ jobs:
           $m = (Get-Content Package.appxmanifest -Raw) -replace '(<Identity [^>]*Version=")1\.0\.0\.0"', "`${1}$v`""
           Set-Content Package.appxmanifest $m -NoNewline
           Select-String -Path Package.appxmanifest -Pattern '<Identity '
-      # A throw-away self-signed certificate: enough for Developer Mode sideloading, not the Store.
-      # The subject must equal the Publisher in Package.appxmanifest.
-      - name: Create test signing certificate
+      # The signing certificate. With the XBOX_CERT_PFX_BASE64 / XBOX_CERT_PASSWORD secrets every build
+      # is signed by the same certificate, so a new build installs over the last one (trust the .cer once).
+      # Without them, a throw-away self-signed one: fine for a first sideload, but each build then has a
+      # new certificate and the old app has to be removed first. The subject must equal the Publisher
+      # in Package.appxmanifest (CN=Tachyon).
+      - name: Signing certificate
+        env:
+          XBOX_CERT_PFX_BASE64: ${{ secrets.XBOX_CERT_PFX_BASE64 }}
+          XBOX_CERT_PASSWORD: ${{ secrets.XBOX_CERT_PASSWORD }}
         run: |
-          $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Tachyon' -KeyUsage DigitalSignature `
-            -FriendlyName 'Tachyon test' -CertStoreLocation 'Cert:\CurrentUser\My' `
-            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-          $pw = [guid]::NewGuid().ToString('N')
-          "CERT_PASSWORD=$pw" >> $env:GITHUB_ENV
-          $secure = ConvertTo-SecureString -String $pw -Force -AsPlainText
-          Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\tachyon-test.pfx" -Password $secure | Out-Null
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\xbox-out" | Out-Null
-          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\xbox-out\Tachyon-test.cer" | Out-Null
+          $pfx = "$env:RUNNER_TEMP\tachyon-test.pfx"
+          if ($env:XBOX_CERT_PFX_BASE64) {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:XBOX_CERT_PFX_BASE64))
+            "CERT_PASSWORD=$env:XBOX_CERT_PASSWORD" >> $env:GITHUB_ENV
+            $c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $env:XBOX_CERT_PASSWORD)
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\xbox-out\Tachyon-test.cer", $c.Export('Cert'))
+            Write-Host "Signing with the saved certificate ($($c.Subject), $($c.Thumbprint))."
+          } else {
+            Write-Host "No XBOX_CERT_PFX_BASE64 secret: signing with a throw-away certificate."
+            $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Tachyon' -KeyUsage DigitalSignature `
+              -FriendlyName 'Tachyon test' -CertStoreLocation 'Cert:\CurrentUser\My' `
+              -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+            $pw = [guid]::NewGuid().ToString('N')
+            "CERT_PASSWORD=$pw" >> $env:GITHUB_ENV
+            $secure = ConvertTo-SecureString -String $pw -Force -AsPlainText
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+            Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\xbox-out\Tachyon-test.cer" | Out-Null
+          }
       - name: Restore
         run: msbuild Tachyon.Xbox.csproj /t:Restore /p:Configuration=Release /p:Platform=${{ matrix.platform }}
       - name: Pick the newest installed Windows SDK

@@ -60,6 +60,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import dev.tachyon.android.data.*
 import dev.tachyon.android.util.Format
+import dev.tachyon.android.util.SubtitleTiming
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
 import dev.tachyon.android.util.Versions
@@ -118,28 +119,49 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     }
 
     // ---- the player ----
+    // The stream and its WebVTT subtitles; `subOffsetMs` moves the cues (the server shifts them).
+    fun mediaItem(subOffsetMs: Int): MediaItem {
+        val src = session.playbackUrl
+        val uri = Urls.media(media.base, src, media.token) ?: src
+        val subs = session.subtitles.mapNotNull { t ->
+            val base = Urls.media(media.base, t.url, media.token) ?: return@mapNotNull null
+            val u = if (subOffsetMs == 0) base else base + (if ('?' in base) "&" else "?") + "offset=$subOffsetMs"
+            // The server always serves text subtitles as WebVTT, whatever the source codec was.
+            var flags = 0
+            if (t.default) flags = flags or C.SELECTION_FLAG_DEFAULT
+            if (t.forced) flags = flags or C.SELECTION_FLAG_FORCED
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(u)).setMimeType(MimeTypes.TEXT_VTT)
+                .setId("sub-${t.index}").setLanguage(t.language).setLabel(subtitleLabel(t)).setSelectionFlags(flags).build()
+        }
+        return MediaItem.Builder().setUri(uri).setMediaId(session.id).setSubtitleConfigurations(subs).apply {
+            if (session.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+            else if (session.mime.startsWith("video/")) setMimeType(session.mime)
+        }.build()
+    }
     val player = remember {
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
-            val src = session.playbackUrl
-            val uri = Urls.media(media.base, src, media.token) ?: src
-            val subs = session.subtitles.mapNotNull { t ->
-                val u = Urls.media(media.base, t.url, media.token) ?: return@mapNotNull null
-                // The server always serves text subtitles as WebVTT, whatever the source codec was.
-                var flags = 0
-                if (t.default) flags = flags or C.SELECTION_FLAG_DEFAULT
-                if (t.forced) flags = flags or C.SELECTION_FLAG_FORCED
-                MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(u)).setMimeType(MimeTypes.TEXT_VTT)
-                    .setId("sub-${t.index}").setLanguage(t.language).setLabel(subtitleLabel(t)).setSelectionFlags(flags).build()
-            }
-            val item = MediaItem.Builder().setUri(uri).setMediaId(session.id).setSubtitleConfigurations(subs).apply {
-                if (session.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
-                else if (session.mime.startsWith("video/")) setMimeType(session.mime)
-            }.build()
+            val item = mediaItem(0)
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
             volume = LoudnessLogic.factor(session.loudness, vm.evenOutVolume)
             playWhenReady = true
             prepare()
         }
+    }
+
+    // Subtitles out of step with the picture: reload them moved (the picture carries on from here).
+    var subOffset by remember { mutableIntStateOf(0) }
+    fun nudgeSubtitles(by: Int) {
+        val next = SubtitleTiming.nudge(subOffset, by)
+        if (next == subOffset) return
+        subOffset = next
+        val chosen = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+        val pos = player.currentPosition
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredTextLanguage(chosen?.language).build()
+        player.setMediaItem(mediaItem(next), pos)
+        player.prepare()
     }
 
     // swiping home while it plays shrinks it into Picture in Picture
@@ -432,9 +454,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
             }
         } else if (menu != Menu.None) {
-            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled) {
+            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset) {
                 when (menu) {
-                    Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm) { menu = Menu.Find }
+                    Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm, subOffset, ::nudgeSubtitles) { menu = Menu.Find }
                     Menu.Version -> versionOptions(session, vm, position)
                     Menu.Chapters -> chapterOptions(session.chapters, position) { seekTo(it) }
                     Menu.Cast -> castOptions(cast)
@@ -634,7 +656,7 @@ private fun trackLabel(t: PlayTrack, fallback: String): String =
     TrackLabels.label(t.language, t.title, null, null, fallback).let { l -> if (t.codec.isNotBlank()) "$l · ${t.codec.uppercase()}" else l }
 
 /** Subtitles: Off, every text track ExoPlayer exposes (sideloaded WebVTT and embedded), then image tracks that need burn-in. */
-private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, onFind: () -> Unit): List<MenuOption> {
+private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, offset: Int, onNudge: (Int) -> Unit, onFind: () -> Unit): List<MenuOption> {
     val out = mutableListOf<MenuOption>()
     var anySelected = false
     val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -662,6 +684,12 @@ private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySess
         out += MenuOption(trackLabel(t, "Subtitle ${t.index}") + " (burned in)", vm.subtitleIndex == t.index) {
             vm.reload(subtitleIndex = t.index, startMs = player.currentPosition)
         }
+    }
+    // a sideloaded WebVTT track is showing: its timing can be moved
+    if (anySelected && session.subtitles.isNotEmpty()) {
+        out += MenuOption("Show subtitles earlier (now ${SubtitleTiming.label(offset)})", false) { onNudge(-SubtitleTiming.STEP) }
+        out += MenuOption("Show subtitles later", false) { onNudge(SubtitleTiming.STEP) }
+        if (offset != 0) out += MenuOption("Reset subtitle timing", false) { onNudge(0) }
     }
     if (vm.subtitlesEnabled) out += MenuOption("Find subtitles\u2026", false, onFind)
     return out

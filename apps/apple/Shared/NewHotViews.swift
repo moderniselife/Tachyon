@@ -193,8 +193,9 @@ private struct ChartList: View {
         VStack(spacing: 0) {
             ForEach(Array(chart.items.enumerated()), id: \.element.id) { i, it in
                 HStack(spacing: 12) {
-                    HStack(alignment: .bottom, spacing: it.rank >= 10 ? -3 : -12) {
-                        RankNumeral(n: it.rank, height: 87)
+                    // Every poster starts at the same place: the numerals share one column.
+                    HStack(alignment: .bottom, spacing: -12) {
+                        RankNumeral(n: it.rank, height: 87, column: 64)
                         Poster(item: it)
                     }
                     VStack(alignment: .leading, spacing: 4) {

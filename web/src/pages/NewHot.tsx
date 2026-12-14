@@ -24,7 +24,7 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
       {chart.items.map((it) => (
         <li key={`${it.rank}-${it.mediaType}-${it.tmdbId}`} className="nh-item">
           <span className="nh-rankart">
-            <span className="nh-rank" aria-hidden="true">{it.rank}</span>
+            <span className={`nh-rank${it.rank >= 10 ? ' is-two' : ''}`} aria-hidden="true">{it.rank}</span>
             {it.titleId ? (
               <Link to={`/title/${it.titleId}`} className="nh-poster focusable" aria-label={it.title}>{it.poster && <img src={it.poster} alt="" loading="lazy" />}</Link>
             ) : (

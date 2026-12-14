@@ -29,6 +29,8 @@ struct PlayerScreen: View {
                         selectedSubtitle: controller.selectedExternal,
                         cue: controller.currentCue,
                         canFindSubtitles: controller.subtitlesEnabled,
+                        subtitleOffset: controller.subtitleOffsetMs,
+                        onNudge: { controller.nudgeSubtitles(by: $0) },
                         onVersion: { id in Task { await controller.switchVersion(id) } },
                         onChapter: { ms in controller.seek(toSeconds: Double(ms) / 1000) },
                         onSubtitle: { controller.selectExternalSubtitle($0) },
@@ -71,6 +73,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let selectedSubtitle: Int?
     let cue: String?
     let canFindSubtitles: Bool
+    let subtitleOffset: Int
+    let onNudge: (Int) -> Void
     let onVersion: (String) -> Void
     let onChapter: (Int) -> Void
     let onSubtitle: (Int?) -> Void
@@ -134,6 +138,17 @@ private struct NativePlayer: UIViewControllerRepresentable {
             var actions: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { _ in onSubtitle(nil) }]
             for (i, t) in subtitles.enumerated() {
                 actions.append(UIAction(title: t.displayName, state: selectedSubtitle == i ? .on : .off) { _ in onSubtitle(i) })
+            }
+            if selectedSubtitle != nil {
+                // Subtitles out of step with the picture: move them.
+                var timing: [UIMenuElement] = [
+                    UIAction(title: "Show earlier", image: UIImage(systemName: "backward")) { _ in onNudge(-SubtitleTiming.step) },
+                    UIAction(title: "Show later", image: UIImage(systemName: "forward")) { _ in onNudge(SubtitleTiming.step) },
+                ]
+                if subtitleOffset != 0 {
+                    timing.append(UIAction(title: "Reset timing", image: UIImage(systemName: "arrow.uturn.backward")) { _ in onNudge(0) })
+                }
+                actions.append(UIMenu(title: "Timing: \(SubtitleTiming.label(subtitleOffset))", options: .displayInline, children: timing))
             }
             if canFindSubtitles {
                 actions.append(UIAction(title: "Find subtitles\u{2026}", image: UIImage(systemName: "magnifyingglass")) { _ in onFind() })

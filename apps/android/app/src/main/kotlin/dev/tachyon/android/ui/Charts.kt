@@ -90,22 +90,17 @@ fun ChartItemDialog(app: AppContainer, item: ChartItem, onTrailer: (String) -> U
     var busy by remember { mutableStateOf(false) }
     val status by produceState<dev.tachyon.android.data.RequestsStatus?>(null) { value = runCatching { app.api.requestsStatus() }.getOrNull() }
     TDialog(item.title, onDismiss = onDismiss) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            item.poster?.let {
-                AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.width(90.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+            Box(Modifier.width(84.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1)) {
+                item.poster?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(listOfNotNull(item.year?.toString(), if (item.mediaType == "tv") "Series" else "Film", item.season).joinToString(" · "), color = TColors.Muted, fontSize = 13.sp)
-                Text("Not in the library yet", color = TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                item.overview?.let { Text(it, color = TColors.Muted2, fontSize = 13.sp, maxLines = 8, overflow = TextOverflow.Ellipsis) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(listOfNotNull(item.year?.toString(), item.season ?: if (item.mediaType == "tv") "Series" else "Film").joinToString(" · "), color = TColors.Ink2, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                StatusDot(if (requested) TColors.Ready else TColors.Wait, if (requested) "Requested" else "Not in your library yet")
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TButton("Watch trailer", {
-                scope.launch {
-                    runCatching { app.api.chartTrailer(item) }.onSuccess(onTrailer).onFailure { message = "There's no trailer for this one." }
-                }
-            })
+        item.overview?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 5, overflow = TextOverflow.Ellipsis) }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (status?.canRequest == true) {
                 TButton(
                     if (requested) "Requested" else if (busy) "Requesting…" else if (item.mediaType == "tv") "Request all seasons" else "Request",
@@ -118,15 +113,21 @@ fun ChartItemDialog(app: AppContainer, item: ChartItem, onTrailer: (String) -> U
                             busy = false
                         }
                     },
+                    Modifier.fillMaxWidth(),
                     primary = true, enabled = !requested && !busy,
                 )
             }
+            TButton("Watch trailer", {
+                scope.launch {
+                    runCatching { app.api.chartTrailer(item) }.onSuccess(onTrailer).onFailure { message = "There's no trailer for this one." }
+                }
+            }, Modifier.fillMaxWidth())
+            TButton("Close", onDismiss, Modifier.fillMaxWidth())
         }
         when {
-            status != null && status?.enabled != true -> Text("Requests aren't set up on this server: ask the admin to add it.", color = TColors.Muted, fontSize = 12.sp)
-            requested -> Text("You'll get a notification when it's ready to watch.", color = TColors.Muted, fontSize = 12.sp)
+            status != null && status?.enabled != true -> Text("Requests aren't set up on this server: ask the admin to add it.", color = TColors.Ink2, fontSize = 12.5.sp)
+            requested -> Text("You'll get a notification when it's ready to watch.", color = TColors.Ink2, fontSize = 12.5.sp)
         }
-        message?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
-        TButton("Close", onDismiss)
+        message?.let { Text(it, color = TColors.Wait, fontSize = 12.5.sp) }
     }
 }

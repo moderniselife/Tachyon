@@ -47,6 +47,7 @@ pub mod reqperm;
 pub mod requests;
 pub mod trakt;
 mod versions;
+mod vtt_shift;
 pub mod youtube;
 mod youtube_reco;
 pub use queries::probed_to_info;
@@ -479,9 +480,17 @@ async fn hls_file(
     }
 }
 
+#[derive(serde::Deserialize, Default)]
+struct SubtitleQ {
+    /// Shows the cues this many ms later (negative: earlier), for subtitles out of step.
+    #[serde(default)]
+    offset: i64,
+}
+
 async fn subtitle_file(
     State(svc): State<Arc<PlaybackService>>,
     Path((session, file)): Path<(String, String)>,
+    Query(q): Query<SubtitleQ>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::http::header;
     use axum::response::IntoResponse;
@@ -489,7 +498,10 @@ async fn subtitle_file(
         .strip_suffix(".vtt")
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| ApiError::not_found("no such file"))?;
-    let vtt = svc.subtitle_vtt(&session, index).await.map_err(fetch_err)?;
+    let mut vtt = svc.subtitle_vtt(&session, index).await.map_err(fetch_err)?;
+    if q.offset != 0 {
+        vtt = vtt_shift::shift(&vtt, q.offset.clamp(-600_000, 600_000));
+    }
     Ok((
         [
             (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
@@ -754,10 +766,14 @@ pub(crate) fn parse_id(s: &str) -> Result<TitleId, ApiError> {
         .map_err(|_| ApiError::not_found("no such title"))
 }
 
-async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Home>, ApiError> {
+async fn home(
+    State(state): State<ApiState>,
+    a: Authed,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Home>, ApiError> {
     let mut home = state.qa(&a).await?.home(a.profile).await?;
     if charts::on_home(state.catalog.pool()).await {
-        home.charts = charts::current(&state, &a)
+        home.charts = charts::current(&state, &a, &headers)
             .await
             .unwrap_or_default()
             .into_iter()

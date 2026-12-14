@@ -186,8 +186,11 @@ private fun serviceName(c: Chart): String =
 private fun ChartListRow(it: ChartItem, onOpen: () -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit, onTrailer: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.height(87.dp)) {
-            RankNumeral(it.rank, 87.dp)
-            Box(Modifier.offset(x = if (it.rank >= 10) (-3).dp else (-12).dp).width(58.dp).height(87.dp).clip(RoundedCornerShape(6.dp)).background(TColors.Fill1).tvClickable(6f, false) { it.titleId?.let(onOpenTitle) ?: onOpen() }) {
+            // Every poster starts at the same place: the numerals share one column (10 drawn smaller to fit).
+            Box(Modifier.width(64.dp).height(87.dp), contentAlignment = Alignment.BottomEnd) {
+                RankNumeral(it.rank, if (it.rank >= 10) 52.dp else 87.dp, Modifier.wrapContentWidth(unbounded = true))
+            }
+            Box(Modifier.offset(x = (-12).dp).width(58.dp).height(87.dp).clip(RoundedCornerShape(6.dp)).background(TColors.Fill1).tvClickable(6f, false) { it.titleId?.let(onOpenTitle) ?: onOpen() }) {
                 it.poster?.let { p -> AsyncImage(model = p, contentDescription = it.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
         }

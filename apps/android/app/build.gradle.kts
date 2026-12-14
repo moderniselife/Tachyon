@@ -14,8 +14,10 @@ android {
         applicationId = "dev.tachyon.android"
         minSdk = 26 // variable fonts + Android TV 8.0
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI stamps every build with its run number, so a new APK installs over the last one.
+        val build = System.getenv("TACHYON_BUILD_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "0.1.$build"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -882,10 +882,28 @@ async fn limited(state: &ApiState, a: &Authed) -> Result<bool, ApiError> {
         .is_some())
 }
 
-/// The charts for this caller (empty when off or rating-limited): the server's country, or
-/// `region` when it was built. Starts a build when none is fresh.
-pub(crate) async fn current(state: &ApiState, a: &Authed) -> Result<Vec<Chart>, ApiError> {
-    current_in(state, a, None).await
+/// The country the caller is connecting from, when the request came through Cloudflare (its
+/// `CF-IPCountry` header). On the LAN there's none, and the server's own country is right.
+pub(crate) fn connection_country(headers: &axum::http::HeaderMap) -> Option<String> {
+    let c = headers
+        .get("cf-ipcountry")?
+        .to_str()
+        .ok()?
+        .trim()
+        .to_ascii_uppercase();
+    // XX: unknown, T1: Tor
+    (c.len() == 2 && c != "XX" && c != "T1" && c.chars().all(|ch| ch.is_ascii_alphabetic()))
+        .then_some(c)
+}
+
+/// The charts for this caller (empty when off or rating-limited): those of the country they're
+/// connecting from when it was built, else the server's. Starts a build when none is fresh.
+pub(crate) async fn current(
+    state: &ApiState,
+    a: &Authed,
+    headers: &axum::http::HeaderMap,
+) -> Result<Vec<Chart>, ApiError> {
+    current_in(state, a, connection_country(headers).as_deref()).await
 }
 
 async fn current_in(
@@ -922,12 +940,17 @@ struct ChartsQ {
 async fn charts(
     State(state): State<ApiState>,
     a: Authed,
+    headers: axum::http::HeaderMap,
     Query(q): Query<ChartsQ>,
 ) -> Result<Json<Value>, ApiError> {
-    let charts = current_in(&state, &a, q.region.as_deref()).await?;
-    let b = built().lock().unwrap();
-    let region = q
+    // the country asked for, else the one they're connecting from, else the server's
+    let asked = q
         .region
+        .filter(|r| !r.trim().is_empty())
+        .or_else(|| connection_country(&headers));
+    let charts = current_in(&state, &a, asked.as_deref()).await?;
+    let b = built().lock().unwrap();
+    let region = asked
         .map(|r| r.to_uppercase())
         .filter(|r| b.by_region.iter().any(|(c, _)| c == r))
         .unwrap_or_else(|| b.region.clone());
@@ -1058,6 +1081,18 @@ async fn admin_refresh(State(state): State<ApiState>, _a: AdminAuthed) -> Json<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn country_from_the_connection() {
+        let mut h = axum::http::HeaderMap::new();
+        assert_eq!(connection_country(&h), None);
+        h.insert("cf-ipcountry", "us".parse().unwrap());
+        assert_eq!(connection_country(&h).as_deref(), Some("US"));
+        for bad in ["XX", "T1", "", "USA", "1A"] {
+            h.insert("cf-ipcountry", bad.parse().unwrap());
+            assert_eq!(connection_country(&h), None, "{bad}");
+        }
+    }
 
     #[test]
     fn netflix_lines() {

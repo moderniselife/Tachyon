@@ -13,6 +13,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** A command rather than a choice: no radio dot, even in a radio menu. */
   action?: boolean;
+  /** Keep the menu open after it (a step you'll likely repeat, like nudging subtitle timing). */
+  stay?: boolean;
   /** A small icon before the label. */
   icon?: ReactNode;
   /** A group heading: not focusable, no action. */
@@ -128,7 +130,7 @@ export function Menu({ button, items, heading, showHeading = true, placement = '
                 disabled={it.disabled}
                 className={`menu-item focusable ${it.selected ? 'is-selected' : ''}`}
                 onClick={() => {
-                  close(true);
+                  if (!it.stay) close(true);
                   if (it.href) navigate(it.href);
                   it.onSelect?.();
                 }}

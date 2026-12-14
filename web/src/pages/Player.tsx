@@ -1,3 +1,4 @@
+import { SUB_STEP_MS, applyTiming, nudge, timingLabel } from '../lib/subtitleTiming';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preferNativeHls } from '../lib/nativeHls';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -160,6 +161,8 @@ function PlayerInner({ id }: { id: string }) {
   const [info, setInfo] = useState(true);
   const [audioIdx, setAudioIdx] = useState<number | null>(null);
   const [subIdx, setSubIdx] = useState<number | null>(null);
+  // Subtitles out of step with the picture: shown this many ms later (negative: earlier).
+  const [subOffset, setSubOffset] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [nextDismissed, setNextDismissed] = useState(false);
   const [fs, setFs] = useState(false);
@@ -785,6 +788,10 @@ function PlayerInner({ id }: { id: string }) {
       if (tt) tt.mode = t.index === subIdx ? 'showing' : 'disabled';
     });
   }, [session, subIdx, trackSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const v = videoRef.current;
+    if (v) applyTiming(v, subOffset);
+  }, [subOffset, subIdx, trackSig]);
 
   const tracks = session?.tracks ?? [];
   const audioItems: MenuItem[] = tracks.filter((t) => t.type === 'audio').map((t) => ({
@@ -826,6 +833,14 @@ function PlayerInner({ id }: { id: string }) {
       key: `burn-${t.index}`, label: trackLabel(t), hint: 'BURN-IN', selected: t.index === subIdx,
       onSelect: () => { if (t.index !== subIdx) { setSubIdx(t.index); switchTo(audioIdx, t.index); } },
     })),
+    ...(subIdx !== null && textSubs.some((t) => t.index === subIdx)
+      ? [
+          { key: 'timing', label: `Timing: ${timingLabel(subOffset)}`, section: true },
+          { key: 'sub-earlier', label: 'Show earlier', hint: `−${SUB_STEP_MS / 1000} s`, action: true, stay: true, onSelect: () => setSubOffset((o) => nudge(o, -SUB_STEP_MS)) },
+          { key: 'sub-later', label: 'Show later', hint: `+${SUB_STEP_MS / 1000} s`, action: true, stay: true, onSelect: () => setSubOffset((o) => nudge(o, SUB_STEP_MS)) },
+          ...(subOffset !== 0 ? [{ key: 'sub-reset', label: 'Reset timing', action: true, onSelect: () => setSubOffset(0) }] : []),
+        ]
+      : []),
     ...(subsStatus.data?.enabled ? [{ key: 'find-subs', label: 'Find subtitles…', action: true, onSelect: () => setFindOpen(true) }] : []),
   ];
   const audioNote = <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>;
@@ -964,7 +979,7 @@ function PlayerInner({ id }: { id: string }) {
           }}
         >
           {gen.subtitles.map((t) => (
-            <track key={`${session.id}-${t.index}-${gen.version(t.index)}`} kind="subtitles" src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
+            <track key={`${session.id}-${t.index}-${gen.version(t.index)}`} kind="subtitles" onLoad={() => { if (videoRef.current) applyTiming(videoRef.current, subOffset); }} src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
           ))}
         </video>
       )}

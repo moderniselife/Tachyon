@@ -214,7 +214,8 @@ fun TButton(
             .then(surface)
             .then(if (selected) Modifier.background(accent.copy(alpha = 0.22f), shape) else Modifier)
             .padding(horizontal = if (tv) 24.dp else 20.dp, vertical = if (tv) 12.dp else 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // centred, so a full-width button reads as one (8dp between icon and label)
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()

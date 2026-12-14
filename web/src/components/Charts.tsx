@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { chartTrailer, type Chart, type ChartItem } from '../api/charts';
-import { useRequestsStatus } from '../api/requests';
+import { ApiError } from '../api/client';
+import { useCreateRequest, useRequestsStatus, useShowSeasons } from '../api/requests';
 import { Row } from './Cards';
-import { RequestRow } from './NotInLibrary';
+import { SeasonChecklist } from './Missing';
 import { TrailerModal } from './TrailerModal';
 
 function ChartCard({ item, onPick }: { item: ChartItem; onPick: (i: ChartItem) => void }) {
@@ -19,31 +20,62 @@ function ChartCard({ item, onPick }: { item: ChartItem; onPick: (i: ChartItem) =
   );
 }
 
-/** What the library doesn't have: its poster and story, the trailer, and Request. */
+/** What the library doesn't have: its poster and story, Request, and the trailer. */
 export function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () => void }) {
   const reqs = useRequestsStatus();
+  const create = useCreateRequest();
   const [trailer, setTrailer] = useState<string | null>(null);
   const [noTrailer, setNoTrailer] = useState(false);
+  const [pick, setPick] = useState(false);
+  const show = item.mediaType === 'tv';
+  const seasons = useShowSeasons(item.tmdbId, show && pick);
+  const requested = create.isSuccess;
+  const canRequest = !!reqs.data?.canRequest;
   const playTrailer = () => {
     chartTrailer(item).then((t) => setTrailer(t.key), () => setNoTrailer(true));
   };
+  const request = () => (show ? setPick((v) => !v) : create.mutate({ mediaType: 'movie', tmdbId: item.tmdbId }));
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !trailer) onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose, trailer]);
   return (
-    <div className="chart-detail-wrap" role="dialog" aria-modal="true" aria-label={item.title} onClick={onClose}>
-      <div className="chart-detail glass" onClick={(e) => e.stopPropagation()}>
-        {item.backdrop && <img className="chart-detail-bg" src={item.backdrop} alt="" />}
-        <div className="chart-detail-body">
-          <ul className="req-list">
-            <RequestRow
-              h={{ mediaType: item.mediaType, tmdbId: item.tmdbId, title: item.title, year: item.year, overview: item.overview, poster: item.poster, status: 'none', titleId: null }}
-              canRequest={!!reqs.data?.canRequest}
-            />
-          </ul>
-          <div className="chart-detail-acts">
-            <button type="button" className="btn focusable" onClick={playTrailer} disabled={noTrailer}>{noTrailer ? 'No trailer found' : 'Watch trailer'}</button>
-            <button type="button" className="btn focusable" onClick={onClose} autoFocus>Close</button>
+    <div className="cd-wrap" role="dialog" aria-modal="true" aria-labelledby="cd-title" onClick={onClose}>
+      <div className="cd frost" onClick={(e) => e.stopPropagation()}>
+        <span className="cd-grabber" aria-hidden="true" />
+        <button type="button" className="cd-close focusable" aria-label="Close" onClick={onClose}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+        <div className="cd-head">
+          <span className="cd-poster" aria-hidden="true">{item.poster && <img src={item.poster} alt="" />}</span>
+          <div className="cd-text">
+            <h2 id="cd-title">{item.title}</h2>
+            <span className="cd-meta">{[item.season ?? (show ? 'Series' : 'Film'), item.year].filter(Boolean).join(' · ')}</span>
+            <span className="dot-label"><i style={{ background: requested ? 'var(--ready)' : 'var(--wait)' }} />{requested ? 'Requested' : 'Not in your library yet'}</span>
           </div>
-          {!reqs.data?.enabled && <p className="req-meta">Requests aren't set up on this server, so ask the admin to add it.</p>}
         </div>
+        {item.overview && <p className="cd-overview">{item.overview}</p>}
+        <div className="cd-acts">
+          {canRequest && (
+            <button type="button" className="btn btn-primary btn-block focusable" disabled={requested || create.isPending} aria-expanded={show ? pick : undefined} onClick={request} autoFocus>
+              {requested ? 'Requested' : create.isPending ? 'Requesting…' : show ? (pick ? 'Hide seasons' : 'Request…') : 'Request'}
+            </button>
+          )}
+          <button type="button" className="btn btn-block focusable" onClick={playTrailer} disabled={noTrailer} autoFocus={!canRequest}>
+            {noTrailer ? 'No trailer found' : 'Watch trailer'}
+          </button>
+        </div>
+        {show && pick && !requested && (
+          <div className="cd-seasons">
+            {seasons.isPending && <p className="cd-note">Loading seasons…</p>}
+            {seasons.isError && <p className="cd-note" role="alert">Couldn’t load the seasons.</p>}
+            {seasons.data && <SeasonChecklist report={seasons.data} />}
+          </div>
+        )}
+        {create.isError && <p className="cd-note" role="alert">{create.error instanceof ApiError ? create.error.message : 'The request didn’t go through.'}</p>}
+        {requested && <p className="cd-note">You’ll get a notification when it’s ready to watch.</p>}
+        {reqs.data && !reqs.data.enabled && <p className="cd-note">Requests aren’t set up on this server: ask the admin to add it.</p>}
       </div>
       {trailer && <TrailerModal keyId={trailer} title={item.title} onClose={() => setTrailer(null)} />}
     </div>

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -127,6 +127,8 @@ pub(crate) struct Opts {
     pub custom: Vec<CustomList>,
     /// Also on Home (under Continue watching).
     pub on_home: bool,
+    /// Countries with charts of their own (ISO codes). The server's own country always comes first.
+    pub regions: Vec<String>,
 }
 
 impl Default for Opts {
@@ -136,8 +138,51 @@ impl Default for Opts {
             services: vec![],
             custom: vec![],
             on_home: true,
+            regions: ["AU", "NZ", "US", "GB"].map(String::from).to_vec(),
         }
     }
+}
+
+/// A country's name for chart titles ("Top 10 shows on Netflix in Australia").
+pub(crate) fn country_name(code: &str) -> String {
+    match code {
+        "AU" => "Australia",
+        "NZ" => "New Zealand",
+        "US" => "the US",
+        "GB" => "the UK",
+        "CA" => "Canada",
+        "IE" => "Ireland",
+        "IN" => "India",
+        "DE" => "Germany",
+        "FR" => "France",
+        "JP" => "Japan",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+/// Countries the admin can add.
+const PICKABLE: &[&str] = &["AU", "NZ", "US", "GB", "CA", "IE", "IN", "DE", "FR", "JP"];
+
+/// The name a country goes by in a picker.
+pub(crate) fn country_label(code: &str) -> String {
+    match code {
+        "US" => "United States".into(),
+        "GB" => "United Kingdom".into(),
+        c => country_name(c),
+    }
+}
+
+/// The countries to build, the server's own first.
+fn regions_of(o: &Opts, home: &str) -> Vec<String> {
+    let mut out = vec![home.to_string()];
+    for r in &o.regions {
+        let r = r.trim().to_uppercase();
+        if r.len() == 2 && !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 async fn opts(pool: &PgPool) -> Opts {
@@ -199,13 +244,20 @@ pub struct Chart {
     /// The week an official chart covers.
     pub week: Option<String>,
     pub items: Vec<ChartItem>,
+    /// Titles like the #1 (TMDB's recommendations for it); only those in the library are sent.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<ChartItem>,
 }
 
 #[derive(Default)]
 struct Built {
     at: Option<Instant>,
+    /// The server's own country.
     region: String,
+    /// Its charts (the ones on Home).
     charts: Vec<Chart>,
+    /// Every country's charts, in the order built (the server's own first).
+    by_region: Vec<(String, Vec<Chart>)>,
     errors: Vec<String>,
     built_at: Option<DateTime<Utc>>,
     building: bool,
@@ -250,43 +302,58 @@ pub(crate) fn parse_netflix_line(line: &str, country: &str) -> Option<NetflixRow
     })
 }
 
-/// The newest week's rows for `country` from Netflix's file (read only as far as needed: the
-/// file runs country by country, newest week first).
-async fn netflix_rows(http: &reqwest::Client, country: &str) -> Result<Vec<NetflixRow>, String> {
+/// The newest week's rows for each of `countries` from Netflix's file (read only as far as needed:
+/// the file runs country by country, newest week first).
+async fn netflix_rows(
+    http: &reqwest::Client,
+    countries: &[String],
+) -> Result<HashMap<String, Vec<NetflixRow>>, String> {
     let resp = http
         .get(NETFLIX_TSV)
         .header("User-Agent", "Mozilla/5.0 (Tachyon media server)")
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(180))
         .send()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("Netflix Top 10: {e}"))?;
     let mut stream = resp.bytes_stream();
     let mut buf = Vec::new();
-    let mut rows: Vec<NetflixRow> = Vec::new();
-    let mut seen_country = false;
+    let mut out: HashMap<String, Vec<NetflixRow>> = HashMap::new();
+    // countries whose newest week is complete
+    let mut done: Vec<String> = vec![];
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("Netflix Top 10: {e}"))?;
         buf.extend_from_slice(&chunk);
         while let Some(i) = buf.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = buf.drain(..=i).collect();
             let line = String::from_utf8_lossy(&line);
-            let line = line.trim_end();
-            match parse_netflix_line(line, country) {
-                Some(r) => {
-                    seen_country = true;
-                    if rows.first().is_some_and(|f| f.week != r.week) {
-                        return Ok(rows);
+            let code = line.split('\t').nth(1).unwrap_or("");
+            let Some(want) = countries.iter().find(|c| c.as_str() == code) else {
+                // past a country's block: it is complete
+                for c in out.keys() {
+                    if !done.contains(c) {
+                        done.push(c.clone());
                     }
+                }
+                if countries.iter().all(|c| done.contains(c)) {
+                    return Ok(out);
+                }
+                continue;
+            };
+            if done.contains(want) {
+                continue;
+            }
+            if let Some(r) = parse_netflix_line(line.trim_end(), want) {
+                let rows = out.entry(want.clone()).or_default();
+                if rows.first().is_some_and(|f| f.week != r.week) {
+                    done.push(want.clone());
+                } else {
                     rows.push(r);
                 }
-                // past this country's block: done
-                None if seen_country => return Ok(rows),
-                None => {}
             }
         }
     }
-    Ok(rows)
+    Ok(out)
 }
 
 fn norm(s: &str) -> String {
@@ -573,7 +640,7 @@ async fn trakt_client_id(pool: &PgPool) -> Option<String> {
     .filter(|s| !s.is_empty())
 }
 
-/// Builds every chart (in the background; the last good ones stay until then).
+/// Builds every chart for every country (in the background; the last good ones stay until then).
 pub(crate) async fn rebuild(state: &ApiState) {
     {
         let mut b = built().lock().unwrap();
@@ -584,117 +651,166 @@ pub(crate) async fn rebuild(state: &ApiState) {
     }
     let pool = state.catalog.pool();
     let o = opts(pool).await;
-    let region = region(pool).await;
-    let mut charts = vec![];
+    let home = region(pool).await;
+    let regions = regions_of(&o, &home);
+    let mut by_region: Vec<(String, Vec<Chart>)> = vec![];
     let mut errors = vec![];
     let http = reqwest::Client::new();
     match state.enricher.as_deref().map(|e| e.tmdb()) {
         None => errors.push("TMDB isn't set up: the charts need it.".to_string()),
         Some(tmdb) => {
-            let available = providers(tmdb, &region).await;
-            let wanted: Vec<&Service> = if o.services.is_empty() {
-                SERVICES
-                    .iter()
-                    .filter(|s| available.contains_key(s.key))
-                    .collect()
-            } else {
-                o.services
-                    .iter()
-                    .filter_map(|k| SERVICES.iter().find(|s| s.key == k))
-                    .collect()
+            let netflix = match netflix_rows(&http, &regions).await {
+                Ok(n) => n,
+                Err(e) => {
+                    errors.push(e);
+                    HashMap::new()
+                }
             };
-            for s in wanted {
-                if s.key == "netflix" {
-                    match netflix_rows(&http, &region).await {
-                        Ok(rows) if !rows.is_empty() => {
-                            let week = rows[0].week.clone();
-                            for (tv, label) in [(true, "shows"), (false, "films")] {
+            let trakt = trakt_client_id(pool).await;
+            for region in &regions {
+                let place = country_name(region);
+                let mut charts = vec![];
+                let available = providers(tmdb, region).await;
+                let wanted: Vec<&Service> = if o.services.is_empty() {
+                    SERVICES
+                        .iter()
+                        .filter(|s| available.contains_key(s.key))
+                        .collect()
+                } else {
+                    o.services
+                        .iter()
+                        .filter_map(|k| SERVICES.iter().find(|s| s.key == k))
+                        .collect()
+                };
+                for s in wanted {
+                    if s.key == "netflix" {
+                        match netflix.get(region) {
+                            Some(rows) if !rows.is_empty() => {
+                                let week = rows[0].week.clone();
+                                for (tv, label) in [(true, "shows"), (false, "films")] {
+                                    let mut items = vec![];
+                                    for r in rows.iter().filter(|r| r.tv == tv) {
+                                        if let Some((_, hit)) = tmdb_match(tmdb, &r.title, tv).await {
+                                            if let Some(mut it) = item_from(tmdb, r.rank, tv, &hit) {
+                                                it.season = r.season.clone().filter(|s| s != &r.title);
+                                                items.push(it);
+                                            }
+                                        }
+                                    }
+                                    items.sort_by_key(|i| i.rank);
+                                    charts.push(Chart {
+                                        id: format!("netflix-{label}"),
+                                        name: format!("Top 10 {label} on Netflix in {place}"),
+                                        service: Some("netflix".into()),
+                                        kind: "official".into(),
+                                        week: Some(week.clone()),
+                                        items,
+                                        related: vec![],
+                                    });
+                                }
+                                continue;
+                            }
+                            _ => errors.push(format!("Netflix publishes no Top 10 for {region}: showing what's popular there instead.")),
+                        }
+                    }
+                    let Some(ids) = available.get(s.key) else {
+                        if !o.services.is_empty() {
+                            errors.push(format!(
+                                "{} isn't available in {region} (by TMDB's streaming data).",
+                                s.name
+                            ));
+                        }
+                        continue;
+                    };
+                    let items = popular(tmdb, region, ids).await;
+                    if !items.is_empty() {
+                        charts.push(Chart {
+                            id: s.key.into(),
+                            name: format!("Popular on {} in {place}", s.name),
+                            service: Some(s.key.into()),
+                            kind: "popular".into(),
+                            week: None,
+                            items,
+                            related: vec![],
+                        });
+                    }
+                }
+                // your own lists are the same everywhere: built once, shown with the server's country
+                if region == &home {
+                    for (n, c) in o.custom.iter().enumerate() {
+                        match custom_list(&http, trakt.as_deref(), &c.url).await {
+                            Ok(entries) => {
                                 let mut items = vec![];
-                                for r in rows.iter().filter(|r| r.tv == tv) {
-                                    if let Some((_, hit)) = tmdb_match(tmdb, &r.title, tv).await {
-                                        if let Some(mut it) = item_from(tmdb, r.rank, tv, &hit) {
-                                            it.season = r.season.clone().filter(|s| s != &r.title);
+                                for (i, (tv, id)) in entries.into_iter().take(30).enumerate() {
+                                    let path = format!("/{}/{id}", if tv { "tv" } else { "movie" });
+                                    if let Ok(v) = tmdb.get_json(&path, &[]).await {
+                                        if let Some(it) = item_from(tmdb, i + 1, tv, &v) {
                                             items.push(it);
                                         }
                                     }
                                 }
-                                items.sort_by_key(|i| i.rank);
                                 charts.push(Chart {
-                                    id: format!("netflix-{label}"),
-                                    name: format!("Top 10 {label} on Netflix"),
-                                    service: Some("netflix".into()),
-                                    kind: "official".into(),
-                                    week: Some(week.clone()),
+                                    id: format!("custom-{n}"),
+                                    name: c.name.clone(),
+                                    service: None,
+                                    kind: "custom".into(),
+                                    week: None,
                                     items,
+                                    related: vec![],
                                 });
                             }
-                            continue;
+                            Err(e) => errors.push(e),
                         }
-                        Ok(_) => errors.push(format!("Netflix publishes no Top 10 for {region}: showing what's popular there instead.")),
-                        Err(e) => errors.push(e),
                     }
                 }
-                let Some(ids) = available.get(s.key) else {
-                    errors.push(format!(
-                        "{} isn't available in {region} (by TMDB's streaming data).",
-                        s.name
-                    ));
-                    continue;
-                };
-                let items = popular(tmdb, &region, ids).await;
-                if !items.is_empty() {
-                    charts.push(Chart {
-                        id: s.key.into(),
-                        name: format!("Popular on {}", s.name),
-                        service: Some(s.key.into()),
-                        kind: "popular".into(),
-                        week: None,
-                        items,
-                    });
+                for c in &mut charts {
+                    c.related = related(tmdb, c.items.first()).await;
                 }
-            }
-            let trakt = trakt_client_id(pool).await;
-            for (n, c) in o.custom.iter().enumerate() {
-                match custom_list(&http, trakt.as_deref(), &c.url).await {
-                    Ok(entries) => {
-                        let mut items = vec![];
-                        for (i, (tv, id)) in entries.into_iter().take(30).enumerate() {
-                            let path = format!("/{}/{id}", if tv { "tv" } else { "movie" });
-                            if let Ok(v) = tmdb.get_json(&path, &[]).await {
-                                if let Some(it) = item_from(tmdb, i + 1, tv, &v) {
-                                    items.push(it);
-                                }
-                            }
-                        }
-                        charts.push(Chart {
-                            id: format!("custom-{n}"),
-                            name: c.name.clone(),
-                            service: None,
-                            kind: "custom".into(),
-                            week: None,
-                            items,
-                        });
-                    }
-                    Err(e) => errors.push(e),
-                }
+                by_region.push((region.clone(), charts));
             }
         }
     }
     tracing::info!(
-        region = %region,
-        charts = ?charts.iter().map(|c| format!("{} ({}: {})", c.name, c.items.len(), c.items.iter().take(3).map(|i| i.title.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>(),
+        regions = ?by_region.iter().map(|(r, c)| format!("{r}: {}", c.iter().map(|c| format!("{} ({}: {})", c.name, c.items.len(), c.items.iter().take(2).map(|i| i.title.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; "))).collect::<Vec<_>>(),
         errors = ?errors,
         "charts built"
     );
     let mut b = built().lock().unwrap();
     b.building = false;
     b.at = Some(Instant::now());
-    b.region = region;
+    b.region = home.clone();
     b.errors = errors;
     b.built_at = Some(Utc::now());
-    if !charts.is_empty() || b.charts.is_empty() {
-        b.charts = charts;
+    if by_region.iter().any(|(_, c)| !c.is_empty()) || b.by_region.is_empty() {
+        b.charts = by_region
+            .iter()
+            .find(|(r, _)| r == &home)
+            .map(|(_, c)| c.clone())
+            .unwrap_or_default();
+        b.by_region = by_region;
     }
+}
+
+/// TMDB's recommendations for a chart's #1: the library's matches become "like it, and here".
+async fn related(
+    tmdb: &tachyon_metadata::tmdb::TmdbClient,
+    top: Option<&ChartItem>,
+) -> Vec<ChartItem> {
+    let Some(top) = top else { return vec![] };
+    let tv = top.media_type == "tv";
+    let Ok(v) = tmdb
+        .get_json(&format!("/{}/{}/recommendations", top.media_type, top.tmdb_id), &[])
+        .await
+    else {
+        return vec![];
+    };
+    v.get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(40)
+        .filter_map(|r| item_from(tmdb, 0, tv, r))
+        .collect()
 }
 
 /// Builds the charts at start and every 6 hours.
@@ -715,7 +831,7 @@ async fn with_library(pool: &PgPool, charts: Vec<Chart>) -> Result<Vec<Chart>, A
     let mut movies: Vec<i64> = vec![];
     let mut shows: Vec<i64> = vec![];
     for c in &charts {
-        for i in &c.items {
+        for i in c.items.iter().chain(&c.related) {
             if i.media_type == "tv" {
                 shows.push(i.tmdb_id)
             } else {
@@ -739,11 +855,14 @@ async fn with_library(pool: &PgPool, charts: Vec<Chart>) -> Result<Vec<Chart>, A
     Ok(charts
         .into_iter()
         .map(|mut c| {
-            for i in &mut c.items {
+            for i in c.items.iter_mut().chain(c.related.iter_mut()) {
                 i.title_id = have
                     .get(&(i.media_type == "tv", i.tmdb_id))
                     .map(i64::to_string);
             }
+            // "like it, and already here": only what the library has
+            c.related.retain(|i| i.title_id.is_some());
+            c.related.truncate(12);
             c
         })
         .collect())
@@ -760,16 +879,23 @@ async fn limited(state: &ApiState, a: &Authed) -> Result<bool, ApiError> {
         .is_some())
 }
 
-/// The charts for this caller (empty when off or rating-limited). Starts a build when none is
-/// fresh.
+/// The charts for this caller (empty when off or rating-limited): the server's country, or
+/// `region` when it was built. Starts a build when none is fresh.
 pub(crate) async fn current(state: &ApiState, a: &Authed) -> Result<Vec<Chart>, ApiError> {
+    current_in(state, a, None).await
+}
+
+async fn current_in(state: &ApiState, a: &Authed, region: Option<&str>) -> Result<Vec<Chart>, ApiError> {
     let pool = state.catalog.pool();
     if !opts(pool).await.enabled || limited(state, a).await? {
         return Ok(vec![]);
     }
     let (charts, stale) = {
         let b = built().lock().unwrap();
-        (b.charts.clone(), b.at.is_none_or(|t| t.elapsed() > KEEP))
+        let picked = region
+            .and_then(|r| b.by_region.iter().find(|(c, _)| c.eq_ignore_ascii_case(r)))
+            .map(|(_, c)| c.clone());
+        (picked.unwrap_or_else(|| b.charts.clone()), b.at.is_none_or(|t| t.elapsed() > KEEP))
     };
     if stale {
         let st = state.clone();
@@ -778,12 +904,35 @@ pub(crate) async fn current(state: &ApiState, a: &Authed) -> Result<Vec<Chart>, 
     with_library(pool, charts).await
 }
 
-async fn charts(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
-    let charts = current(&state, &a).await?;
+#[derive(Deserialize)]
+struct ChartsQ {
+    region: Option<String>,
+}
+
+async fn charts(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(q): Query<ChartsQ>,
+) -> Result<Json<Value>, ApiError> {
+    let charts = current_in(&state, &a, q.region.as_deref()).await?;
     let b = built().lock().unwrap();
-    Ok(Json(
-        json!({ "charts": charts, "region": b.region, "updatedAt": b.built_at, "building": b.building }),
-    ))
+    let region = q
+        .region
+        .map(|r| r.to_uppercase())
+        .filter(|r| b.by_region.iter().any(|(c, _)| c == r))
+        .unwrap_or_else(|| b.region.clone());
+    let regions: Vec<Value> = b
+        .by_region
+        .iter()
+        .map(|(c, _)| json!({ "code": c, "name": country_label(c) }))
+        .collect();
+    Ok(Json(json!({
+        "charts": charts,
+        "region": region,
+        "regions": regions,
+        "updatedAt": b.built_at,
+        "building": b.building,
+    })))
 }
 
 /// A trailer for something the library may not have: the YouTube key of TMDB's best trailer.
@@ -833,7 +982,8 @@ async fn admin_json(state: &ApiState) -> Value {
         "options": o,
         "region": b.region,
         "services": SERVICES.iter().map(|s| json!({"key": s.key, "name": s.name})).collect::<Vec<_>>(),
-        "charts": b.charts.iter().map(|c| json!({"id": c.id, "name": c.name, "kind": c.kind, "count": c.items.len(), "week": c.week})).collect::<Vec<_>>(),
+        "charts": b.by_region.iter().flat_map(|(r, cs)| cs.iter().map(move |c| json!({"id": format!("{r}-{}", c.id), "region": r, "name": c.name, "kind": c.kind, "count": c.items.len(), "week": c.week}))).collect::<Vec<_>>(),
+        "countries": PICKABLE.iter().map(|c| json!({"code": c, "name": country_label(c)})).collect::<Vec<_>>(),
         "errors": b.errors,
         "updatedAt": b.built_at,
         "building": b.building,

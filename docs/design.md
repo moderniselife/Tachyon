@@ -1,121 +1,162 @@
-# Tachyon design system: "Glass over film"
+# Tachyon design: "Quiet glass"
 
-One idea runs through every surface: **the library's artwork is the canvas, and every control
-is frosted glass floating above it.** The backdrop of whatever you are looking at (the hero, the
-title, the focused card) fills the screen behind the interface, blurred and tinted, so the app
-takes its colour from the film. Content is cinematic and full-bleed, like Netflix; the chrome is
-precise, quiet and physical, like Apple's Liquid Glass with Stripe's typographic care.
+The posters carry the colour. Everything Tachyon draws itself is calm, flat and fast: white type
+on a near-black ground, hairlines instead of boxes, and frost only on the few things that float.
+The library's art bleeds in from the top of each page and fades into a soft glow, so every screen
+takes its mood from what you are looking at.
 
-This file is the source of truth for the web app, the admin panel and the native apps. Platform
-notes are at the end.
+This file is the source of truth for the web app, the admin panel, and every native app
+(iOS, iPadOS, tvOS, macOS, watchOS, Android, Android TV, Fire TV, Xbox, Windows, Linux). The
+reference canvas is "Tachyon navigation, every platform" (Claude Design).
 
 ## Principles
 
-1. **Art first.** Pictures run edge to edge. Chrome floats over them and never boxes them in.
-2. **Glass is for controls, not content.** Navigation, buttons, menus, sheets and the player are
-   glass. Posters, backdrops and text are not.
-3. **Depth from material, not shadow.** A glass layer reads as nearer because it blurs and
-   brightens what is behind it, and catches light on its top edge. Shadows are soft and rare.
-4. **Colour comes from the library.** One accent (the user's choice) marks focus and selection.
-   Everything else is neutral ink over the ambient colour of the art.
-5. **Motion answers people.** Things move when you act: the nav highlight slides to the section
-   you chose, a sheet rises when you open a title, a card lifts when you focus it. Nothing loops
-   or animates on its own, and reduced motion turns movement into fades.
-6. **Plain words.** Sentence case everywhere, no all-caps labels, no jargon ("indexed",
-   "transcode slots") on viewer screens.
+1. **Art first, chrome last.** Pictures run edge to edge; the interface never frames them in boxes.
+2. **Frost only where something floats.** The phone tab bar, the search button beside it, the TV
+   and web top bar, sheets, menus and the player controls. Nothing that sits on the page is glass.
+3. **Hairlines, not cards.** Lists are separated by 0.5 px lines. A tinted surface is only for a
+   group you act on as one (a download in progress, a Browse tile).
+4. **One white button.** Each screen's main action is a solid white pill. Everything else is a
+   10 % white pill or plain text.
+5. **Familiar words and places.** Home, Live TV, New & Hot, My Stuff (My List on TV), Search,
+   named the way the big streaming apps name them. Sentence case, no all caps, no jargon.
+6. **Fast, not flashy.** Motion answers a person (a press, a focus, a sheet opening) in 160 to
+   240 ms, ease-out. Nothing loops. Reduced motion turns movement into fades.
 
-## Colour
+## Tokens
+
+### Colour
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `night` | `#05060A` | The canvas under everything; what shows where there is no art. |
-| `ink` | `#F7F8FC` | Primary text and icons. |
-| `ink-2` | `rgba(240, 243, 255, 0.68)` | Secondary text, metadata. |
-| `ink-3` | `rgba(240, 243, 255, 0.44)` | Tertiary text, placeholders, disabled. |
-| `accent` | `#8AA9FF` (user can pick: `#5EE6C8`, `#FFB86B`, `#FF7AB6`) | Focus rings, selection, progress. |
-| `live` | `#FF453A` | Live and recording only. |
-| `ambient` | the title's `art.bg` | The tint of the ambient backdrop. |
+| `ground` | `#0B0C10` | Everything sits on this. |
+| `ink` | `#F2F3F5` | Titles, primary text, icons, the white button. |
+| `ink-2` | `rgba(242,243,245,0.58)` | Metadata, secondary text. |
+| `ink-3` | `rgba(242,243,245,0.38)` | Unselected tabs, chevrons, hints, placeholders. |
+| `hairline` | `rgba(255,255,255,0.08)` | 0.5 px separators (1 px on TV and Android). |
+| `fill` | `rgba(255,255,255,0.05)` | The rare tinted group (Browse tiles, a live download). |
+| `fill-2` | `rgba(255,255,255,0.10)` | Secondary buttons, unselected service chips, tracks. |
+| `accent` | `#A8B8FF` (user may pick `#7FE3CC`, `#FFC48A`, `#FF9CCB`) | Progress, the notification dot, focus glow. Never large areas. |
+| `ready` | `#7BD8A4` | Status dot: ready to watch, in your library. |
+| `wait` | `#E9C46A` | Status dot: requested, not out yet. |
+| `live` | `#FF5A4E` | Live and recording only. |
 
-Badges keep their meaning but become glass pills tinted with their colour at 30 % (new episode
-violet `#A78BFA`, new series green `#4ADE80`, binge ready blue `#60A5FA`, returning amber
-`#FBBF24`, ended slate `#94A3B8`).
+### Frost (the only material)
 
-## Materials
+`backdrop-filter: blur(24px) saturate(140%)`, fill `rgba(18,19,25,0.62)`, a 0.5 px border at
+`rgba(255,255,255,0.12)`, and on floating bars a shadow of `0 10px 30px rgba(0,0,0,0.35)`. No inner
+highlights, no gradients inside glass, no second or third weight. On Apple platforms let the
+system draw the glass: the native tab bar, toolbars, sheets and menus get Liquid Glass from iOS,
+iPadOS, tvOS and macOS themselves, and Tachyon only adds `.glassEffect()` to its own floating
+controls. On Android use the RenderEffect blur where the API allows and the plain fill elsewhere.
 
-Three glass weights, all over the ambient backdrop:
+### Type
 
-| Material | Fill | Blur | Edge | Use |
+One family: **Geist** (fallback Inter, then the system font), tight tracking, tabular figures for
+times and sizes.
+
+| Role | Phone | TV / 10 ft | Weight | Tracking |
 | --- | --- | --- | --- | --- |
-| `glass-thin` | white 6 % → 3 % (top to bottom) | 20 px, saturate 160 % | 1 px white 10 % | chips, pills, small buttons |
-| `glass` | white 12 % → 5 % | 30 px, saturate 170 % | 1 px white 14 %, inner top highlight white 28 % | nav, menus, secondary buttons, player capsules |
-| `glass-thick` | night 55 % with white 8 % sheen | 40 px, saturate 180 % | 1 px white 12 %, inner top highlight white 22 % | sheets, dialogs, admin panels |
+| Page title | 28 | 56 | 600 | -0.03em |
+| Hero title | 32 | 104 | 600–700 | -0.035em / -0.045em |
+| Row title (link) | 17 | 30 | 600 | -0.015em |
+| Body / list title | 15 | 24 | 500–600 | -0.01em |
+| Meta | 12.5 | 20 | 400–500 | 0 |
+| Tab bar label | 10.5 | n/a | 500 (600 selected) | 0 |
 
-The **inner top highlight** (a 1 px inset light on the upper edge) is what makes glass read as
-glass; never drop it. Where the platform cannot blur, use `night` at 82 % instead.
+Web desktop uses the phone sizes ×1.1; the admin panel uses 14 px body, 13 px meta.
 
-The **primary button** is solid `ink` with `night` text (the one opaque control), so the main
-action always reads first.
+### Space, size and shape
 
-The **ambient backdrop** is a fixed full-screen layer: the current backdrop image scaled 120 %,
-blurred 90 px, saturate 140 %, at 55 % opacity, under a vertical scrim from `night` 20 % at the
-top to `night` 92 % at the bottom. It crossfades over 900 ms when the subject changes.
-
-## Type
-
-- **Display:** Instrument Sans, 600-700, tracking -2 % (big titles -3 %). Titles, headings,
-  numbers that matter.
-- **Text:** Inter, 400-600. Everything else. Tabular figures for times, sizes and counts.
-
-Scale (web, px): 13 · 15 · 17 · 20 · 28 · 40 · 64 · 88. Line height 1.45 for text, 1.05 for
-display. TV multiplies by 2. Lines stay under 75 characters.
-
-## Shape and space
-
-- Radius follows size: controls are capsules (999), chips 999, posters 14, landscape cards 16,
-  panels 24, sheets 32 (top corners only on phones).
-- Spacing steps: 4 · 8 · 12 · 16 · 24 · 32 · 48 · 72. Page gutter 48 desktop, 20 phone, 96 TV.
-
-## Motion
-
-- Spring-like ease `cubic-bezier(0.2, 0.8, 0.2, 1)`.
-- 160 ms for hover and press, 280 ms for the nav highlight and menus, 420 ms for sheets.
-- Focus and hover lift: scale 1.04 with the rim brightening; on TV, 1.08 with the accent ring.
-- Reduced motion: no scaling or sliding, 120 ms fades only.
+- 4 px base grid. Page gutter: phone 20, tablet 32, desktop web 48, TV 96 (10 ft safe area).
+- Gap between rows: phone 22, TV 44. Gap between a row title and its cards: phone 10, TV 20.
+- Corners: posters 8 (phone) / 10–14 (TV); landscape cards 8–14; tiles 14; pills fully round.
+- Posters 2:3. Landscape cards 16:9. Touch targets at least 44 px; TV focus targets at least 64 px.
 
 ## Components
 
-- **Navigation (desktop):** a floating glass capsule 16 px from the top: brand on the left,
-  sections in the middle with a sliding glass highlight under the current one, search and the
-  account on the right. Sections: Home, then the libraries by kind, Live TV; a "More" menu holds
-  Collections, Watchlist, Playlists, Requests and Recordings.
-- **Navigation (phone):** a floating glass tab bar 12 px above the bottom edge, five items at
-  most (Home, Shows, Movies, Live or Music, Search). The header is transparent until the page
-  scrolls, then becomes thin glass.
-- **Navigation (TV):** the desktop capsule, larger, focus moves along it with the accent ring.
-- **Billboard:** the home hero is the full window height minus 30 %, art edge to edge behind
-  the nav, title as its logo when one exists, one line of metadata, the primary Play button and
-  a glass "More info" button. The first row overlaps its bottom by 64 px.
-- **Rows:** a heading in display type with a quiet "See all"; cards scroll sideways with no
-  visible scrollbar; on desktop, glass arrow buttons appear on hover at each end.
-- **Cards:** posters (2:3), landscape (16:9) for continue watching and episodes, square for
-  albums and artists (round for artists). Name below in `ink`, one line of metadata in `ink-2`.
-  Progress is a 3 px accent bar inside the bottom edge. Badges are glass pills on the art.
-- **Title page:** the backdrop fills the window; the content rises over it in a `glass-thick`
-  sheet starting 45 % down (phones: 55 %), with the poster overlapping the sheet's top edge.
-- **Player:** chrome is glass capsules that fade after 3 s of stillness: back and title top
-  left, tracks top right, transport centred at the bottom with the scrubber in its own capsule.
-- **Admin:** a glass rail on the left, panels in `glass-thick` over a calm wash of the accent
-  colour (no title art). Stats are a large tabular number over a sentence-case label.
+**Hero.** Full-bleed art from the very top of the screen (under the status bar and the header),
+masked from solid to transparent over its bottom 45 %, so it melts into a blurred copy of the same
+art behind the page (`blur(90px)`, 32 % opacity, fading to `ground`). A 70 % ground scrim at the
+top keeps the header legible. Over it: meta line (ink-2), title, then Play (white) and My List
+(fill-2 with a light blur). Phone: centred. TV and web: left-aligned in the left 40 %.
 
-## Platform notes
+**Row.** The row title *is* the "See all" link: title plus a small ink-3 chevron. Cards scroll
+sideways; the first card aligns with the page gutter.
 
-- **Web:** `backdrop-filter` with the `-webkit-` prefix; tokens live in `web/src/styles/base.css`
-  and the materials as `.glass-thin`, `.glass`, `.glass-thick` in `glass.css`.
-- **iOS, iPadOS, tvOS 26+:** use the system Liquid Glass (`.glassEffect()`, `GlassEffectContainer`,
-  `.buttonStyle(.glass)` and `.glassProminent` for the primary button) and let the system tab
-  bar and toolbars be glass. Earlier versions: `.ultraThinMaterial` / `.regularMaterial` /
-  `.thickMaterial` for the three weights. Fonts: SF Pro is fine on Apple platforms (it is the
-  platform's own); keep the scale and tracking.
-- **Android and Android TV:** real blur with `RenderEffect` on Android 12+ (a library such as
-  Haze for blurring what is behind a composable); below 12, `night` at 82 %. Instrument Sans
-  and Inter bundled as font resources.
+**Top 10 row.** Netflix-style: a heavy (800) numeral as tall as the poster, transparent with a
+grey outline (`-webkit-text-stroke`, white at 45 %), and the poster tucked over the numeral's right
+edge (overlap about 18 % of the poster width; 5 % for "10"). In lists (New & Hot) the same numeral
+at 56 px sits left of each row.
+
+**Continue watching card.** 16:9 art, a 3 px progress line under it (accent on a 16 % white
+track), and one meta line ("S2 E5 · 21 min left").
+
+**Text tabs.** Plain words; the selected one is ink at 600 with a 2 px ink bar 7 px under it, the
+rest ink-3 at 500. Used for Home's All / Shows / Movies, New & Hot's Top 10 / Coming soon /
+Requested, Downloads' On this device / Requests.
+
+**Service chips.** Small pills: selected is ink on ground text; the rest fill-2 with ink-2 text.
+
+**Select.** Text plus a down chevron in ink-2 ("Australia ⌄", "Categories ⌄", "Switch profile ⌄").
+
+**Buttons.** Primary: white pill, ground text, 600. Secondary: fill-2 pill, ink text. Tertiary:
+ink-2 text with an icon ("▶ Trailer"). Heights 32 / 42 (phone), 64 (TV).
+
+**List row.** Thumbnail, title (600), one meta line, optional trailing action, 0.5 px hairline
+between rows (none after the last). Status is a 6 px dot before the meta text.
+
+**Phone tab bar.** A frosted capsule floating 16 px from the sides and 24 px from the bottom with
+four tabs (Home, Live TV, New & Hot, My Stuff), and a separate frosted circle for Search: five
+tabs, iOS's limit. Icons 22 px at 1.9 stroke, with labels (they are what tells a new person where
+things are). Selected: ink icon and 600 label; others ink-3. No pill behind the selected tab. A
+ground fade under the bar keeps scrolling content from fighting it.
+
+**TV and web top bar.** Wordmark left, profile picture right, and between them one frosted
+capsule: Search icon, Home, Shows, Movies, Live TV, New & Hot, My List, Browse ⌄. The selected item
+is a white pill with ground text; the rest are ink-2 text. On the web it sticks to the top.
+
+**TV focus.** A 3 px white outline 5 px outside the focused card or button, plus a soft shadow; the
+card scales to 1.04. Never a coloured ring.
+
+**Progress.** 3 px (phone) / 4 px (TV) bar: accent on a 16 % white track.
+
+**Sheets and menus.** Frost, 20 px corners (28 on TV), content in the same list style.
+
+## Navigation (every platform)
+
+| Platform | Places |
+| --- | --- |
+| iPhone, Android phone | Home · Live TV · New & Hot · My Stuff · Search |
+| iPad, Android tablet, desktop apps | A sidebar led by the same five, then Browse |
+| Apple TV, Android TV, Fire TV, Xbox, web | Search · Home · Shows · Movies · Live TV · New & Hot · My List · Browse ⌄ · profile |
+
+- **Home:** text tabs All / Shows / Movies, Categories ⌄; hero; Top 10 in your country; Continue
+  watching; then the library's rows.
+- **New & Hot:** text tabs Top 10 / Coming soon / Requested. Country select (Australia, New
+  Zealand, United States, United Kingdom), Shows · Films, service chips. Each title: in the
+  library → Play; not → Request and Trailer; requested → its progress. Below the Top 10, rows that
+  fill the page: "Because X is #1 on Disney+: like it, and already here", Top 10 films, Coming soon.
+- **My Stuff:** profile (Switch profile ⌄, settings gear), My List, Downloads & Requests (opens the
+  Downloads page), Browse tiles (Collections, Anime, Music, Audiobooks, YouTube, Playlists).
+- **Downloads page:** text tabs On this device / Requests. A storage bar (Tachyon, other apps,
+  free), the download in progress with pause, the newest download as a large 16:9 card with Play,
+  then each show as a row with episode count and size.
+- **Browse ⌄** (TV and web): Anime, Collections, Music, Audiobooks, YouTube, Photos, Playlists,
+  Downloads, and any other libraries.
+
+## The admin panel
+
+Same tokens, denser: 14 px body, 48 px rows, hairline tables, a left sidebar of plain text items
+(the selected one ink with a 2 px accent bar at its left), page title 24 px. Forms: labels above
+fields, fields are fill with a 0.5 px hairline border and 10 px corners, the save button is the
+white pill. Status uses the same dots. No glass except menus and dialogs.
+
+## Platform mapping
+
+- **Web:** CSS custom properties in `web/src/styles/base.css` (`--ground`, `--ink`, `--ink-2`,
+  `--ink-3`, `--hairline`, `--fill`, `--fill-2`, `--accent`, `--ready`, `--wait`, `--live`) and a
+  single `.frost` class in `glass.css`.
+- **Apple:** `Palette` and `Metrics` in `apps/apple/Shared/Theme.swift`. Bars, sheets and menus
+  are the system's own (Liquid Glass); `Glass.swift` only for Tachyon's floating controls.
+- **Android:** `TColors` and spacing in `ui/Theme.kt`; `Modifier.frost()`.

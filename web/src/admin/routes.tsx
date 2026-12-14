@@ -22,6 +22,7 @@ const Requests = lazy(() => import('./pages/Requests'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Trakt = lazy(() => import('./pages/Trakt'));
 const PlexHistory = lazy(() => import('./pages/PlexHistory'));
+const YouTubeAdmin = lazy(() => import('./pages/YouTube'));
 const PlexFriends = lazy(() => import('./pages/PlexFriends'));
 const LiveTvAdmin = lazy(() => import('./pages/LiveTv'));
 const Channels = lazy(() => import('./pages/Channels'));
@@ -55,6 +56,7 @@ export default function AdminRoutes() {
         <Route path="notifications" element={<Notifications />} />
         <Route path="trakt" element={<Trakt />} />
         <Route path="plex-history" element={<PlexHistory />} />
+        <Route path="youtube" element={<YouTubeAdmin />} />
         <Route path="plex" element={<PlexFriends />} />
         <Route path="livetv" element={<LiveTvAdmin />} />
         <Route path="channels" element={<Channels />} />

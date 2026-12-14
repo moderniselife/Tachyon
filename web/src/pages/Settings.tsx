@@ -6,6 +6,7 @@ import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import TraktSection from './TraktSection';
 import PlexSection from './PlexSection';
+import YouTubeSection from './YouTubeSection';
 
 const ACCENT_NAMES: Record<string, string> = { '#7C9CFF': 'Periwinkle', '#5EEAD4': 'Mint', '#F0B35A': 'Amber', '#F472B6': 'Rose' };
 const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
@@ -99,6 +100,7 @@ export default function Settings() {
       </section>
 
       <PlexSection />
+      <YouTubeSection />
       <TraktSection />
 
       <section className="set-section" aria-labelledby="set-acct">

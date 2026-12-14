@@ -5,6 +5,7 @@ import type { Library, LibraryKind } from '../api/types';
 import { readJson, writeJson } from './storage';
 
 export const LIVE_PIN = 'live';
+export const YOUTUBE_PIN = 'youtube';
 export const pinKey = (profileId: string | null) => `tachyon.navpins.${profileId ?? 'default'}`;
 
 export type LibraryGroupId = 'movies' | 'shows' | 'anime' | 'music' | 'other';
@@ -19,21 +20,22 @@ export function groupLibraries(libraries: Library[]): { id: LibraryGroupId; labe
   return GROUP_ORDER.map((id) => ({ id, label: GROUP_LABELS[id], libraries: libraries.filter((l) => groupOf(l.kind) === id) })).filter((g) => g.libraries.length > 0);
 }
 
-/** The first library of each kind (in library order), then Live TV when it is on. */
-export function defaultPins(libraries: Library[], liveEnabled: boolean): string[] {
+/** The first library of each kind (in library order), then Live TV and YouTube when they are on. */
+export function defaultPins(libraries: Library[], liveEnabled: boolean, youtubeEnabled = false): string[] {
   const out: string[] = [];
   for (const l of libraries) {
     if (DEFAULT_KINDS.includes(l.kind) && !out.some((id) => libraries.find((x) => x.id === id)?.kind === l.kind)) out.push(l.id);
   }
   if (liveEnabled) out.push(LIVE_PIN);
+  if (youtubeEnabled) out.push(YOUTUBE_PIN);
   return out;
 }
 
 /** Saved pins win over the defaults; ids of libraries that no longer exist are dropped. */
-export function resolvePins(stored: string[] | null, libraries: Library[], liveEnabled: boolean): string[] {
-  if (!stored) return defaultPins(libraries, liveEnabled);
+export function resolvePins(stored: string[] | null, libraries: Library[], liveEnabled: boolean, youtubeEnabled = false): string[] {
+  if (!stored) return defaultPins(libraries, liveEnabled, youtubeEnabled);
   const known = new Set(libraries.map((l) => l.id));
-  return stored.filter((id, i) => stored.indexOf(id) === i && ((id === LIVE_PIN && liveEnabled) || known.has(id)));
+  return stored.filter((id, i) => stored.indexOf(id) === i && ((id === LIVE_PIN && liveEnabled) || (id === YOUTUBE_PIN && youtubeEnabled) || known.has(id)));
 }
 
 export const togglePin = (pins: string[], id: string): string[] => (pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]);

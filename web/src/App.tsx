@@ -30,6 +30,9 @@ import ArtistPage from './pages/media/ArtistPage';
 import AudiobookPage from './pages/media/AudiobookPage';
 import BookPage from './pages/media/BookPage';
 import Reader from './pages/media/Reader';
+import YouTube from './pages/YouTube';
+import YouTubeChannel from './pages/YouTubeChannel';
+import YouTubeWatch from './pages/YouTubeWatch';
 
 const AdminRoutes = lazy(() => import('./admin/routes'));
 const Invite = lazy(() => import('./admin/Invite'));
@@ -78,6 +81,9 @@ export default function App() {
           <Route path="live/network/:id" element={<LiveNetwork />} />
           <Route path="live/:id" element={<LivePlayer />} />
           <Route path="recordings" element={<Recordings />} />
+          <Route path="youtube" element={<YouTube />} />
+          <Route path="youtube/channel/:id" element={<YouTubeChannel />} />
+          <Route path="youtube/watch/:id" element={<YouTubeWatch />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

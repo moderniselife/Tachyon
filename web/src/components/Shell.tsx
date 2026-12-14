@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchPar
 import { useLibraries } from '../api/hooks';
 import { useTaste } from '../api/taste';
 import { useLiveStatus } from '../api/livetv';
+import { useYouTubeStatus } from '../api/youtube';
 import { useRequestsStatus } from '../api/requests';
 import { NotificationBell } from './NotificationBell';
 import type { Library } from '../api/types';
@@ -10,11 +11,11 @@ import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
 import { clockTime } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
-import { IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconLibraries, IconMusic, IconRadio, IconSearch, IconTv, IconUser, Logo } from './Icons';
+import { IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconLibraries, IconMusic, IconPlay, IconRadio, IconSearch, IconTv, IconUser, Logo } from './Icons';
 import { MiniPlayer } from './MiniPlayer';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { Menu, type MenuItem } from './Menu';
-import { LIVE_PIN, fitCount, groupLibraries, loadPins, resolvePins, savePins, togglePin } from '../lib/navPins';
+import { LIVE_PIN, YOUTUBE_PIN, fitCount, groupLibraries, loadPins, resolvePins, savePins, togglePin } from '../lib/navPins';
 
 const ShellCtx = createContext<{ slot: HTMLElement | null }>({ slot: null });
 export const useTopbarSlot = () => useContext(ShellCtx).slot;
@@ -77,22 +78,44 @@ const KIND_ICON: Record<string, (p: { size?: number }) => ReactNode> = { movies:
 /** Pinned destinations for this profile (saved in localStorage); defaults to the first library of each kind. */
 function useNavPins(libraries: Library[] | undefined, liveEnabled: boolean) {
   const { profileId } = useAuth();
+  const ytOn = useYouTubeOn();
   const [stored, setStored] = useState<string[] | null>(() => loadPins(profileId));
   useEffect(() => setStored(loadPins(profileId)), [profileId]);
   const libs = useMemo(() => libraries ?? [], [libraries]);
-  const pins = useMemo(() => resolvePins(stored, libs, liveEnabled), [stored, libs, liveEnabled]);
+  const pins = useMemo(() => resolvePins(stored, libs, liveEnabled, ytOn), [stored, libs, liveEnabled, ytOn]);
+  // YouTube is new: pin it once for profiles that already chose their pins (they can unpin it)
+  useEffect(() => {
+    if (!ytOn || !stored) return;
+    const flag = `tachyon.navpins.youtube-added.${profileId ?? 'default'}`;
+    try {
+      if (localStorage.getItem(flag)) return;
+      localStorage.setItem(flag, '1');
+    } catch {
+      return;
+    }
+    if (stored.includes(YOUTUBE_PIN)) return;
+    const next = [...stored, YOUTUBE_PIN];
+    setStored(next);
+    savePins(profileId, next);
+  }, [ytOn, stored, profileId]);
   const toggle = (id: string) => {
     const next = togglePin(pins, id);
     setStored(next);
     savePins(profileId, next);
   };
-  return { pins, toggle };
+  return { pins, toggle, ytOn };
+}
+
+/** YouTube shows in the navigation when the server has it (even before signing in, to find it). */
+function useYouTubeOn(): boolean {
+  const { data } = useYouTubeStatus();
+  return !!data?.enabled && !data.restricted;
 }
 
 interface Dest { id: string; to: string; label: string }
 
 /** Every library by type, then Live TV and the other places, each with a pin toggle where it can be pinned. */
-function libraryMenuItems(libraries: Library[], liveEnabled: boolean, pins: string[], toggle: (id: string) => void, more: MenuItem[]): MenuItem[] {
+function libraryMenuItems(libraries: Library[], liveEnabled: boolean, pins: string[], toggle: (id: string) => void, more: MenuItem[], ytOn = false): MenuItem[] {
   const items: MenuItem[] = [];
   const pinOf = (id: string, name: string) => ({ pinned: pins.includes(id), label: `${pins.includes(id) ? 'Unpin' : 'Pin'} ${name}`, onToggle: () => toggle(id) });
   // Libraries in type order with no subheadings (the icons say the type), then Live TV, which is a
@@ -104,6 +127,7 @@ function libraryMenuItems(libraries: Library[], liveEnabled: boolean, pins: stri
     }
   }
   if (liveEnabled) items.push({ key: LIVE_PIN, label: 'Live TV', href: '/live', icon: <IconRadio size={18} />, pin: pinOf(LIVE_PIN, 'Live TV') });
+  if (ytOn) items.push({ key: YOUTUBE_PIN, label: 'YouTube', href: '/youtube', icon: <IconPlay size={18} />, pin: pinOf(YOUTUBE_PIN, 'YouTube') });
   if (more.length > 0) items.push({ key: 'sec-more', label: 'More', section: true });
   return [...items, ...more];
 }
@@ -140,9 +164,10 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
   const location = useLocation();
   const liveOn = !!live?.enabled;
   const libs = useMemo(() => libraries ?? [], [libraries]);
-  const { pins, toggle } = useNavPins(libraries, liveOn);
+  const { pins, toggle, ytOn } = useNavPins(libraries, liveOn);
   const dests: Dest[] = pins.flatMap((id): Dest[] => {
     if (id === LIVE_PIN) return [{ id, to: '/live', label: 'Live TV' }];
+    if (id === YOUTUBE_PIN) return [{ id, to: '/youtube', label: 'YouTube' }];
     const l = libs.find((x) => x.id === id);
     return l ? [{ id, to: `/library/${l.id}`, label: l.name }] : [];
   });
@@ -159,7 +184,7 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
   const fit = useFitCount(listRef, measureRef, [dests.map((d) => d.label).join('|')]);
   const shown = dests.slice(0, fit);
   const hereLibrary = /^\/library\/([^/]+)/.exec(location.pathname)?.[1];
-  const inMenu = (hereLibrary ? !shown.some((d) => d.id === hereLibrary) : location.pathname === '/live' ? !shown.some((d) => d.id === LIVE_PIN) : more.some((m) => m.href && location.pathname.startsWith(m.href)));
+  const inMenu = (hereLibrary ? !shown.some((d) => d.id === hereLibrary) : location.pathname === '/live' ? !shown.some((d) => d.id === LIVE_PIN) : location.pathname.startsWith('/youtube') ? !shown.some((d) => d.id === YOUTUBE_PIN) : more.some((m) => m.href && location.pathname.startsWith(m.href)));
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   useLayoutEffect(() => {
     const place = () => {
@@ -199,7 +224,7 @@ function TopNav({ libraries }: { libraries: Library[] | undefined }) {
             showHeading={false}
             className="libs"
             align="start"
-            items={libraryMenuItems(libs, liveOn, pins, toggle, more)}
+            items={libraryMenuItems(libs, liveOn, pins, toggle, more, ytOn)}
             button={({ props, open }) => librariesButton(inMenu ? 'active' : '', open, props)}
           />
           <div className="topnav-measure" ref={measureRef} aria-hidden="true">
@@ -232,9 +257,10 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
   const { data: live } = useLiveStatus();
   const liveOn = !!live?.enabled;
   const libs = useMemo(() => libraries ?? [], [libraries]);
-  const { pins, toggle } = useNavPins(libraries, liveOn);
+  const { pins, toggle, ytOn } = useNavPins(libraries, liveOn);
   const dests: Dest[] = pins.flatMap((id): Dest[] => {
     if (id === LIVE_PIN) return [{ id, to: '/live', label: 'Live TV' }];
+    if (id === YOUTUBE_PIN) return [{ id, to: '/youtube', label: 'YouTube' }];
     const l = libs.find((x) => x.id === id);
     return l ? [{ id, to: `/library/${l.id}`, label: l.name }] : [];
   });
@@ -256,7 +282,7 @@ function TvNav({ libraries }: { libraries: Library[] | undefined }) {
       <div className="tvnav-links" ref={listRef}>
         <NavLink to="/" end className="tvnav-link focusable">Home</NavLink>
         {dests.slice(0, fit).map((d) => <NavLink key={d.id} to={d.to} className="tvnav-link focusable">{d.label}</NavLink>)}
-        <Menu heading="Libraries" showHeading={false} className="libs" align="start" items={libraryMenuItems(libs, liveOn, pins, toggle, more)} button={({ props }) => button(props)} />
+        <Menu heading="Libraries" showHeading={false} className="libs" align="start" items={libraryMenuItems(libs, liveOn, pins, toggle, more, ytOn)} button={({ props }) => button(props)} />
         <div className="tvnav-measure" ref={measureRef} aria-hidden="true">
           <span className="tvnav-link">Home</span>
           {dests.map((d) => <span key={d.id} className="tvnav-link">{d.label}</span>)}
@@ -279,14 +305,14 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
   const location = useLocation();
   const liveOn = !!live?.enabled;
   const libs = useMemo(() => libraries ?? [], [libraries]);
-  const { pins, toggle } = useNavPins(libraries, liveOn);
+  const { pins, toggle, ytOn } = useNavPins(libraries, liveOn);
   const more: MenuItem[] = [
     { key: 'collections', label: 'Collections', href: '/collections' },
     { key: 'watchlist', label: 'Watchlist', href: '/watchlist' },
     { key: 'playlists', label: 'Playlists', href: '/playlists' },
     ...(requests?.enabled ? [{ key: 'requests', label: 'Requests', href: '/requests' }] : []),
   ];
-  const inSheet = location.pathname.startsWith('/library/') || (location.pathname === '/live' && !pins.includes(LIVE_PIN));
+  const inSheet = location.pathname.startsWith('/library/') || (location.pathname === '/live' && !pins.includes(LIVE_PIN)) || (location.pathname.startsWith('/youtube') && !pins.includes(YOUTUBE_PIN));
   const tab = (to: string, label: string, icon: ReactNode, end?: boolean) => (
     <NavLink key={to} to={to} end={end} className="tab focusable">{icon}<span>{label}</span></NavLink>
   );
@@ -298,7 +324,7 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
         heading="Libraries"
         className="libs"
         placement="top"
-        items={libraryMenuItems(libs, liveOn, pins, toggle, more)}
+        items={libraryMenuItems(libs, liveOn, pins, toggle, more, ytOn)}
         button={({ props, open }) => (
           <button type="button" className={`tab focusable ${inSheet || open ? 'active' : ''}`} {...props}>
             <IconLibraries />
@@ -306,7 +332,7 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
           </button>
         )}
       />
-      {liveOn && pins.includes(LIVE_PIN) && tab('/live', 'Live TV', <IconRadio />)}
+      {liveOn && pins.includes(LIVE_PIN) ? tab('/live', 'Live TV', <IconRadio />) : ytOn && pins.includes(YOUTUBE_PIN) ? tab('/youtube', 'YouTube', <IconPlay />) : null}
       <AccountMenu tab />
     </nav>
   );
@@ -336,7 +362,7 @@ export function Shell() {
     return () => window.removeEventListener('scroll', on);
   }, [mode]);
 
-  const isPlayer = location.pathname.startsWith('/play/') || (location.pathname.startsWith('/live/') && !location.pathname.startsWith('/live/network/')) || location.pathname.startsWith('/read/');
+  const isPlayer = location.pathname.startsWith('/play/') || location.pathname.startsWith('/youtube/watch/') || (location.pathname.startsWith('/live/') && !location.pathname.startsWith('/live/network/')) || location.pathname.startsWith('/read/');
   const isTitle = location.pathname.startsWith('/title/');
   // A profile that hasn't told us its taste (or skipped) is asked once, on whichever device it opens.
   const taste = useTaste();

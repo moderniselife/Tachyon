@@ -86,6 +86,8 @@ abstract class StartupBase(private val onboard: Boolean) {
             app.container.store.setServer(server.url("/").toString().trimEnd('/'))
             app.container.store.setProfileSession(login, "p1")
         }
+        // past "Who's watching?" (asked at every start): these open straight on Home
+        app.container.pickedThisLaunch = true
     }
 
     @After fun stop() {

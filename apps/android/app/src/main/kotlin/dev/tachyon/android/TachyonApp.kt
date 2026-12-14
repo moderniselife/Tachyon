@@ -1,6 +1,9 @@
 package dev.tachyon.android
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
@@ -22,7 +25,7 @@ import kotlinx.coroutines.launch
 class AppContainer(private val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** A profile was picked since the app started: "Who's watching?" shows once per start. */
-    var pickedThisLaunch by androidx.compose.runtime.mutableStateOf(false)
+    var pickedThisLaunch by mutableStateOf(false)
     val store = SettingsStore(context)
 
     private val _settings = MutableStateFlow<Settings?>(null)

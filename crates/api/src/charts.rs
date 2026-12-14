@@ -417,8 +417,9 @@ pub(crate) fn freshness(date: &str, now: DateTime<Utc>) -> f64 {
     match (now.date_naive() - d).num_days() {
         ..=365 => 1.0,
         366..=1095 => 0.6,
-        1096..=3650 => 0.35,
-        _ => 0.2,
+        1096..=3650 => 0.2,
+        // decades-old procedurals top TMDB's popularity on every service from reruns alone
+        _ => 0.04,
     }
 }
 
@@ -915,7 +916,8 @@ mod tests {
             .with_timezone(&Utc);
         assert_eq!(freshness("2026-06-01", now), 1.0);
         assert_eq!(freshness("2024-06-01", now), 0.6);
-        assert_eq!(freshness("1999-09-20", now), 0.2);
+        assert_eq!(freshness("2020-03-01", now), 0.2);
+        assert_eq!(freshness("1999-09-20", now), 0.04);
         assert_eq!(freshness("", now), 0.5);
     }
 

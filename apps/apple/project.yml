@@ -40,6 +40,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         UILaunchScreen: {}
         UIAppFonts:
+          - Geist-Variable.ttf
           - InstrumentSans-Variable.ttf
           - Inter-Variable.ttf
         UISupportedInterfaceOrientations:
@@ -127,6 +128,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         UIAppFonts:
+          - Geist-Variable.ttf
           - InstrumentSans-Variable.ttf
           - Inter-Variable.ttf
         NSAppTransportSecurity:

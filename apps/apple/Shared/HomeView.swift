@@ -27,16 +27,11 @@ struct HomeView: View {
                     } else {
                         Color.clear.frame(height: Metrics.pick(120, tv: 120))
                     }
-                    // Continue watching (when there is one), then what's hot on the streaming
-                    // services, then the rest
-                    let lead = data.rows.first?.style == .landscape ? 1 : 0
-                    ForEach(data.rows.prefix(lead)) { row in
-                        if !row.items.isEmpty { MediaRow(row: row) }
+                    // One Top 10 (the server's country) under the hero; the rest are in New & Hot.
+                    if let top = (data.charts ?? []).first(where: { !$0.items.isEmpty }) {
+                        ChartRow(chart: top, seeAll: true)
                     }
-                    ForEach(data.charts ?? []) { chart in
-                        if !chart.items.isEmpty { ChartRow(chart: chart) }
-                    }
-                    ForEach(data.rows.dropFirst(lead)) { row in
+                    ForEach(data.rows) { row in
                         if !row.items.isEmpty { MediaRow(row: row) }
                     }
                     if data.hero == nil && data.rows.allSatisfy({ $0.items.isEmpty }) {
@@ -87,28 +82,76 @@ private struct HomeScrollKey: PreferenceKey {
 }
 
 #if os(iOS)
+/// A word in Home's text tabs: white with a short bar under it when chosen.
+private struct HomeTabText: View {
+    let title: String
+    let selected: Bool
+
+    var body: some View {
+        Text(title)
+            .bodyText(15, weight: selected ? 600 : 500)
+            .foregroundStyle(selected ? Palette.ink : Palette.ink.opacity(0.72))
+            .frame(minHeight: 32)
+            .overlay(alignment: .bottom) {
+                if selected { Capsule().fill(Palette.ink).frame(height: 2).offset(y: 2) }
+            }
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
 struct HomeHeader: View {
     @Environment(AppModel.self) private var app
     @State private var showSettings = false
     var scrolled = false
 
     var body: some View {
-        HStack {
-            Text("Tachyon")
-                .display(20, weight: 700)
-                .foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button {
-                showSettings = true
-            } label: {
-                Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
-                    .bodyText(16, weight: 600)
-                    .foregroundStyle(Palette.ink)
-                    .frame(width: 44, height: 44)
-                    .glassSurface(shape: Circle())
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Wordmark()
+                Spacer()
+                Button {
+                    showSettings = true
+                } label: {
+                    Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
+                        .bodyText(14, weight: 600)
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(LinearGradient(colors: [Color(hex: "#8FA2FF"), Color(hex: "#4E62D8")], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Account and settings")
             }
-            .accessibilityLabel("Account and settings")
+            // All / Shows / Movies as plain words, and the other libraries (docs/design.md).
+            HStack(spacing: 20) {
+                HomeTabText(title: "All", selected: true)
+                if app.visibleSections.contains(.shows) {
+                    NavigationLink(value: Route.section(.shows)) { HomeTabText(title: "Shows", selected: false) }
+                }
+                if app.visibleSections.contains(.movies) {
+                    NavigationLink(value: Route.section(.movies)) { HomeTabText(title: "Movies", selected: false) }
+                }
+                let more = app.visibleSections.filter { [.anime, .music, .books, .photos, .youtube, .collections].contains($0) }
+                if !more.isEmpty || !app.otherLibraries.isEmpty {
+                    Menu {
+                        ForEach(more) { section in
+                            NavigationLink(value: Route.section(section)) { Label(section.title, systemImage: section.symbol) }
+                        }
+                        ForEach(app.otherLibraries) { lib in
+                            NavigationLink(value: Route.library(lib)) { Label(lib.name, systemImage: "tv") }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Categories")
+                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+                        }
+                        .bodyText(15, weight: 500)
+                        .foregroundStyle(Palette.ink2)
+                        .frame(minHeight: 32)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 8)
@@ -216,26 +259,30 @@ struct HeroView: View {
                     .overlay {
                         // Bottom-left scrim so the text always reads, fading into the night canvas below.
                         ZStack {
-                            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Palette.night.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
-                            LinearGradient(colors: [Palette.night.opacity(0.65), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.75, y: 0.5))
+                            // a scrim at the top keeps the header legible over bright art
+                            LinearGradient(stops: [.init(color: Palette.night.opacity(0.7), location: 0), .init(color: .clear, location: 0.26), .init(color: .clear, location: 0.45), .init(color: Palette.night.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
+                            if !Metrics.isPhone {
+                                LinearGradient(colors: [Palette.night.opacity(0.85), Palette.night.opacity(0.5), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.7, y: 0.5))
+                            }
                         }
                     }
                     // Art and scrim fade out together into the ambient wash below rather than ending on an edge.
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                     .ignoresSafeArea(edges: .horizontal)
             }
-            .overlay(alignment: .bottomLeading) { text }
+            .overlay(alignment: Metrics.isPhone ? .bottom : .bottomLeading) { text }
             .ignoresSafeArea(edges: .top)
             .padding(.bottom, -Metrics.pick(48, tv: 72))
             .accessibilityElement(children: .contain)
     }
 
     private var text: some View {
-        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
+        VStack(alignment: Metrics.isPhone ? .center : .leading, spacing: Metrics.pick(10, tv: 18)) {
             if let b = hero.card.badge { BadgePill(badge: b) }
             Text(hero.card.title)
-                .display(Metrics.pick(40, pad: 64, tv: 96), weight: 700, scaled: true)
+                .display(Metrics.pick(32, pad: 64, tv: 104), weight: 600, scaled: true)
                 .foregroundStyle(Palette.ink)
+                .multilineTextAlignment(Metrics.isPhone ? .center : .leading)
                 .lineLimit(2)
                 .minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
@@ -245,7 +292,7 @@ struct HeroView: View {
                     .foregroundStyle(Palette.ink2)
                     .lineLimit(1)
             }
-            if let overview = hero.overview, !overview.isEmpty {
+            if let overview = hero.overview, !overview.isEmpty, !Metrics.isPhone {
                 Text(overview)
                     .bodyText(Metrics.pick(15, pad: 17, tv: 24), style: .callout)
                     .foregroundStyle(Palette.soft)
@@ -260,10 +307,12 @@ struct HeroView: View {
                 #if os(tvOS)
                 .heroDefaultFocus(heroNamespace)
                 #endif
-                NavigationLink(value: Route.title(hero.card.id)) {
-                    Text("More info")
+                if !Metrics.isPhone {
+                    NavigationLink(value: Route.title(hero.card.id)) {
+                        Text("More info")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
                 }
-                .buttonStyle(SecondaryButtonStyle())
                 Button {
                     guard !added, let client = app.client else { return }
                     added = true
@@ -281,7 +330,7 @@ struct HeroView: View {
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.bottom, Metrics.pick(48, tv: 72) + Metrics.pick(20, tv: 30))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: Metrics.isPhone ? .center : .leading)
     }
 }
 

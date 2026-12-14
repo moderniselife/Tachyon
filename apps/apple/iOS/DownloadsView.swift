@@ -7,20 +7,27 @@ struct DownloadsView: View {
     @Environment(AppModel.self) private var app
     @Environment(OfflineManager.self) private var offline
     @State private var pendingDelete: OfflineItem?
+    @State private var tab = 0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Downloads")
-                    .display(Metrics.pick(30, pad: 38, tv: 64), weight: 700, scaled: true)
+                    .display(Metrics.pick(28, pad: 34, tv: 56), weight: 600, scaled: true)
                     .foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
+                if !app.offlineOnly, app.requestsStatus?.enabled == true {
+                    TextTabs(options: [(0, "On this device"), (1, "Requests")], selection: $tab)
+                }
                 if app.offlineOnly { offlineBanner }
-                if offline.items.isEmpty {
+                if tab == 1 {
+                    RequestedList()
+                } else if offline.items.isEmpty {
                     empty
                 } else {
+                    storageBar
                     Text(summary).bodyText(13, style: .footnote).foregroundStyle(Palette.muted)
-                    LazyVStack(spacing: 8) {
+                    LazyVStack(spacing: 0) {
                         ForEach(offline.items) { item in row(item) }
                     }
                 }
@@ -137,8 +144,36 @@ struct DownloadsView: View {
             }
             .accessibilityLabel("More for \(item.title)")
         }
-        .padding(8)
-        .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 0.5) }
+    }
+
+    /// How much of the device Tachyon's downloads take, next to what's left (docs/design.md).
+    private var storageBar: some View {
+        let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0
+        let total = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeTotalCapacityKey]).volumeTotalCapacity).map(Int64.init) ?? 0
+        let ours = offline.totalBytes
+        let other = max(0, total - free - ours)
+        let frac = { (b: Int64) -> CGFloat in total > 0 ? CGFloat(Double(b) / Double(total)) : 0 }
+        return VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    Rectangle().fill(app.accentColor).frame(width: g.size.width * frac(ours))
+                    Rectangle().fill(Color.white.opacity(0.28)).frame(width: g.size.width * frac(other))
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(height: 6)
+            .background(Color.white.opacity(0.1))
+            .clipShape(Capsule())
+            HStack {
+                Text("\(OfflineLogic.sizeText(ours)) Tachyon").bodyText(12.5, weight: 500, style: .caption).foregroundStyle(Palette.ink)
+                Spacer()
+                Text("\(OfflineLogic.sizeText(free)) free").bodyText(12.5, style: .caption).foregroundStyle(Palette.ink2)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Storage: \(OfflineLogic.sizeText(ours)) used by Tachyon, \(OfflineLogic.sizeText(free)) free")
     }
 
     private func statusLine(_ item: OfflineItem) -> String {

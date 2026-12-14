@@ -1,6 +1,17 @@
 import Foundation
 
 public enum Format {
+    /// "7 Dec" from "2026-12-07" (a chart's week); the input itself if it isn't a date.
+    public static func shortDate(_ iso: String) -> String {
+        let p = DateFormatter()
+        p.locale = Locale(identifier: "en_US_POSIX")
+        p.dateFormat = "yyyy-MM-dd"
+        guard let d = p.date(from: String(iso.prefix(10))) else { return iso }
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("d MMM")
+        return f.string(from: d)
+    }
+
     /// "2h 11m", "48m", "1h".
     public static func duration(ms: Int) -> String {
         let minutes = max(0, ms) / 60_000

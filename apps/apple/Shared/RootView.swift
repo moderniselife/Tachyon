@@ -73,7 +73,7 @@ struct RootView: View {
 }
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case home, shows, movies, anime, liveTV, youtube, music, photos, books, watchlist, collections, playlists, search, requests, downloads, settings
+    case home, liveTV, newHot, mine, shows, movies, watchlist, anime, youtube, music, photos, books, collections, playlists, search, requests, downloads, settings
     /// The phone tab bar's fifth tab: every section that doesn't fit.
     case more
 
@@ -82,6 +82,8 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .home: return "Home"
+        case .newHot: return "New & Hot"
+        case .mine: return "My Stuff"
         case .shows: return "Shows"
         case .movies: return "Movies"
         case .anime: return "Anime"
@@ -90,7 +92,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .music: return "Music"
         case .photos: return "Photos"
         case .books: return "Books"
-        case .watchlist: return "Watchlist"
+        case .watchlist: return "My List"
         case .collections: return "Collections"
         case .playlists: return "Playlists"
         case .search: return "Search"
@@ -104,6 +106,8 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .home: return "house"
+        case .newHot: return "flame"
+        case .mine: return "person.crop.circle"
         case .shows: return "tv"
         case .movies: return "film"
         case .anime: return "sparkles.tv"
@@ -123,8 +127,8 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Order of the phone tab bar: the first four stay visible, the rest go under "More".
-    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .downloads, .search, .anime, .liveTV, .youtube, .music, .photos, .books, .watchlist, .collections, .playlists, .requests, .settings]
+    /// The phone tab bar (docs/design.md): four places, and Search beside them.
+    static let phoneTabs: [AppSection] = [.home, .liveTV, .newHot, .mine]
 }
 
 /// Content for one section, plus the pushed destinations every section shares.
@@ -139,6 +143,8 @@ struct SectionContent: View {
     private var content: some View {
         switch section {
         case .home: HomeView()
+        case .newHot: NewHotView()
+        case .mine: MyStuffView()
         case .shows: LibraryKindView(kind: .shows, name: "Shows")
         case .movies: LibraryKindView(kind: .movies, name: "Movies")
         case .anime: LibraryKindView(kind: .anime, name: "Anime")
@@ -159,12 +165,7 @@ struct SectionContent: View {
             EmptyView()
             #endif
         case .settings: SettingsView()
-        case .more:
-            #if !os(tvOS)
-            MoreView()
-            #else
-            EmptyView()
-            #endif
+        case .more: MyStuffView()
         }
     }
 }

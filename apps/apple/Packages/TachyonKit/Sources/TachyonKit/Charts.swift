@@ -27,10 +27,20 @@ public struct Chart: Decodable, Hashable, Identifiable, Sendable {
     public let kind: String
     public let week: String?
     public let items: [ChartItem]
+    /// Titles like the #1 that the library already has.
+    public let related: [ChartItem]?
+}
+
+public struct ChartRegion: Decodable, Hashable, Identifiable, Sendable {
+    public let code: String
+    public let name: String
+    public var id: String { code }
 }
 
 public struct ChartsResponse: Decodable, Sendable {
     public let charts: [Chart]
+    public let region: String?
+    public let regions: [ChartRegion]?
 }
 
 public struct TrailerKey: Decodable, Sendable {
@@ -41,6 +51,11 @@ public extension TachyonClient {
     func charts() async throws -> [Chart] {
         let r: ChartsResponse = try await get("/charts")
         return r.charts
+    }
+
+    /// A country's charts (the server's own when nil), with the countries there are.
+    func chartsPage(region: String?) async throws -> ChartsResponse {
+        try await get("/charts", query: ["region": region])
     }
 
     /// The YouTube key of the best trailer TMDB has for it.

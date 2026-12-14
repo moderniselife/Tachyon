@@ -241,18 +241,11 @@ struct FocusRingStyle: ButtonStyle {
                         // Focused cards lift and catch a light edge, held off the art and the text
                         // under it so the ring never touches (or clips) what it frames.
                         RoundedRectangle(cornerRadius: radius + Self.gap, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.75), lineWidth: 3)
+                            .strokeBorder(Color.white.opacity(0.92), lineWidth: 3)
                             .padding(-Self.gap)
                     }
                 }
-                .background {
-                    if isFocused {
-                        RoundedRectangle(cornerRadius: radius + Self.gap, style: .continuous)
-                            .fill(Color.white.opacity(0.07))
-                            .padding(-Self.gap)
-                    }
-                }
-                .scaleEffect(isFocused && !reduceMotion ? 1.08 * scale : (configuration.isPressed ? 0.97 : 1))
+                .scaleEffect(isFocused && !reduceMotion ? 1.05 * scale : (configuration.isPressed ? 0.97 : 1))
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(Motion.spring, value: isFocused)
         }
@@ -280,9 +273,10 @@ struct PrimaryButtonStyle: ButtonStyle {
                 .padding(.vertical, Metrics.pick(12, tv: 18))
                 .background(Palette.ink, in: Capsule())
                 .overlay {
-                    if isFocused { Capsule().stroke(Palette.accentDefault, lineWidth: 4) }
+                    // a crisp white edge just outside, never a coloured ring (docs/design.md)
+                    if isFocused { Capsule().stroke(Color.white.opacity(0.92), lineWidth: 3).padding(-6) }
                 }
-                .scaleEffect(isFocused && !reduceMotion ? 1.08 : (configuration.isPressed ? 0.97 : 1))
+                .scaleEffect(isFocused && !reduceMotion ? 1.05 : (configuration.isPressed ? 0.97 : 1))
                 .animation(Motion.quick, value: isFocused)
                 .animation(Motion.quick, value: configuration.isPressed)
         }
@@ -305,10 +299,10 @@ struct IconButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: Metrics.pick(18, tv: 28), weight: .semibold))
                 .foregroundStyle(Palette.ink)
-                .frame(width: Metrics.pick(46, tv: 72), height: Metrics.pick(46, tv: 72))
-                .glassSurface(shape: Circle())
+                .frame(width: Metrics.pick(44, tv: 72), height: Metrics.pick(44, tv: 72))
+                .background(Palette.chip, in: Circle())
                 .overlay {
-                    if isFocused { Circle().stroke(Color.white.opacity(0.7), lineWidth: 3) }
+                    if isFocused { Circle().stroke(Color.white.opacity(0.92), lineWidth: 3).padding(-5) }
                 }
                 .contentShape(Circle())
                 .scaleEffect(isFocused && !reduceMotion ? 1.1 : (configuration.isPressed ? 0.95 : 1))
@@ -330,15 +324,15 @@ struct SecondaryButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .bodyText(Metrics.pick(16, pad: 17, tv: 24), weight: 500, style: .headline)
+                .bodyText(Metrics.pick(16, pad: 17, tv: 24), weight: 600, style: .headline)
                 .foregroundStyle(Palette.ink)
                 .padding(.horizontal, Metrics.pick(20, tv: 32))
                 .padding(.vertical, Metrics.pick(12, tv: 18))
-                .glassSurface(shape: Capsule())
+                .background(Palette.chip, in: Capsule())
                 .overlay {
-                    if isFocused { Capsule().stroke(Color.white.opacity(0.7), lineWidth: 3) }
+                    if isFocused { Capsule().stroke(Color.white.opacity(0.92), lineWidth: 3).padding(-6) }
                 }
-                .scaleEffect(isFocused && !reduceMotion ? 1.08 : (configuration.isPressed ? 0.97 : 1))
+                .scaleEffect(isFocused && !reduceMotion ? 1.05 : (configuration.isPressed ? 0.97 : 1))
                 .animation(Motion.quick, value: isFocused)
                 .animation(Motion.quick, value: configuration.isPressed)
         }
@@ -352,12 +346,10 @@ struct Chip: View {
     var body: some View {
         Text(label)
             .bodyText(Metrics.pick(14, tv: 22), weight: 600, style: .subheadline)
-            .foregroundStyle(selected ? Palette.night : Palette.soft)
-            .padding(.horizontal, Metrics.pick(14, tv: 26))
-            .frame(minHeight: Metrics.pick(34, tv: 56))
-            .background {
-                if selected { Capsule().fill(Palette.ink) } else { Capsule().fill(Color.clear).glassSurface(shape: Capsule(), weight: .thin) }
-            }
+            .foregroundStyle(selected ? Palette.night : Palette.ink2)
+            .padding(.horizontal, Metrics.pick(13, tv: 26))
+            .frame(minHeight: Metrics.pick(32, tv: 56))
+            .background(Capsule().fill(selected ? Palette.ink : Palette.chip))
     }
 }
 
@@ -392,9 +384,28 @@ struct SectionTitle: View {
 
     var body: some View {
         Text(text)
-            .display(Metrics.pick(19, pad: 22, tv: 28), weight: 600, scaled: true)
+            .display(Metrics.pick(17, pad: 20, tv: 30), weight: 600, scaled: true)
             .foregroundStyle(Palette.text)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A row's title that is also its "See all" (docs/design.md): the title and a small chevron.
+struct RowTitleLink: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: Metrics.pick(4, tv: 8)) {
+            Text(title)
+                .display(Metrics.pick(17, pad: 20, tv: 30), weight: 600, scaled: true)
+                .foregroundStyle(Palette.text)
+            Image(systemName: "chevron.right")
+                .font(.system(size: Metrics.pick(14, tv: 24), weight: .semibold))
+                .foregroundStyle(Palette.ink3)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), see all")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

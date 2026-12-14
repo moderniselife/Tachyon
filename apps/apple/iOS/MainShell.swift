@@ -72,13 +72,11 @@ private struct PhoneTabs: View {
     @Environment(AppModel.self) private var app
     @Binding var selection: AppSection
     let path: (AppSection) -> Binding<NavigationPath>
+    /// Home, Live TV, New & Hot, My Stuff, and Search beside them: five, iOS's limit, so the system
+    /// never adds a More tab of its own (docs/design.md).
     private var tabs: [AppSection] {
-        let all = MoreView.phoneSections(app)
-        // iOS shows five tabs at most, Search included: a sixth sends the rest to the system's
-        // own More list. So four of ours (the fourth is our More page when there are more) and
-        // Search beside them.
-        let n = MoreView.barSections
-        return all.count <= n + 1 ? all : Array(all.prefix(n)) + [.more]
+        let visible = Set(app.visibleSections)
+        return AppSection.phoneTabs.filter { visible.contains($0) }
     }
 
     private func stack(_ section: AppSection) -> some View {
@@ -92,7 +90,7 @@ private struct PhoneTabs: View {
     var body: some View {
         // The sidebar can have a section selected that the tab bar hides; show Home then.
         let current = Binding<AppSection>(
-            get: { tabs.contains(selection) || selection == .search ? selection : .home },
+            get: { tabs.contains(selection) || selection == .search ? selection : (tabs.contains(.mine) ? .mine : .home) },
             set: { selection = $0 }
         )
         if #available(iOS 18, *) {
@@ -174,76 +172,3 @@ private struct SidebarShell: View {
     }
 }
 
-/// The phone's More tab: the sections that don't fit in the tab bar, as glass rows over the
-/// ambient backdrop.
-struct MoreView: View {
-    @Environment(AppModel.self) private var app
-
-    /// Sections in the phone's tab bar before our More tab (Search is a tab of its own).
-    static let barSections = 3
-
-    static func phoneSections(_ app: AppModel) -> [AppSection] {
-        let visible = Set(app.visibleSections)
-        // Search has its own tab (the floating bubble), never a place in the bar or under More.
-        return AppSection.phoneOrder.filter { visible.contains($0) && $0 != .search }
-    }
-
-    private struct Entry: Identifiable {
-        let id: String
-        let title: String
-        let symbol: String
-        let route: Route
-    }
-
-    /// Libraries that are not a tab of their own (Recordings), then the sections that don't fit.
-    private var entries: [Entry] {
-        let libs = app.otherLibraries.map { Entry(id: "lib-\($0.id)", title: $0.name, symbol: $0.kind == .movies ? "film" : "tv", route: .library($0)) }
-        let sections = Self.phoneSections(app).dropFirst(Self.barSections).map { Entry(id: $0.rawValue, title: $0.title, symbol: $0.symbol, route: .section($0)) }
-        return libs + sections
-    }
-
-    var body: some View {
-        let rest = entries
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("More")
-                    .display(30, weight: 700, scaled: true)
-                    .foregroundStyle(Palette.text)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, 8)
-                VStack(spacing: 0) {
-                    ForEach(Array(rest.enumerated()), id: \.element.id) { i, entry in
-                        // By value, like every other push: a view-built link inside a stack driven by a
-                        // path is popped the moment something pushes a value (a title from Search, say).
-                        NavigationLink(value: entry.route) {
-                            HStack(spacing: 14) {
-                                Image(systemName: entry.symbol)
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(app.accentColor)
-                                    .frame(width: 28)
-                                Text(entry.title)
-                                    .bodyText(17, weight: 500, style: .body)
-                                    .foregroundStyle(Palette.text)
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Palette.muted)
-                            }
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: 54)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if i < rest.count - 1 {
-                            Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 60)
-                        }
-                    }
-                }
-                .glassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
-            .padding(.horizontal, Metrics.gutter)
-            .padding(.bottom, 40)
-        }
-        .ambientPage()
-    }
-}

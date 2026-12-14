@@ -499,6 +499,8 @@ final class AppModel {
             case .requests: return requestsEnabled
             case .downloads: return !Metrics.isTV
             case .more: return false
+            // TV has My List in its bar and the profile picture for the rest
+            case .mine: return !Metrics.isTV
             case .music: return !libraries(of: .music).isEmpty
             case .photos: return !libraries(of: .photos).isEmpty
             case .books: return !libraries(of: .books).isEmpty

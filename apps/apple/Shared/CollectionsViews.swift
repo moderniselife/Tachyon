@@ -10,13 +10,13 @@ struct WatchlistView: View {
     var body: some View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
-                ScreenTitle("Watchlist", subtitle: "Shows and movies you saved for later.")
+                ScreenTitle("My List", subtitle: "Shows and movies you saved for later.")
                 if pager.items.isEmpty, pager.isLoading {
                     Spinner()
                 } else if pager.items.isEmpty, let e = pager.error {
                     ErrorBanner(message: e) { Task { await reload() } }
                 } else if pager.items.isEmpty {
-                    ErrorBanner(message: "Your watchlist is empty. Use Add to watchlist on a title page.")
+                    ErrorBanner(message: "Nothing saved yet. Press + on anything to keep it here.")
                 } else {
                     TitleGrid(titles: pager.items) { item in
                         pager.appeared(item, app: app) { try await $0.watchlist(cursor: $1) }

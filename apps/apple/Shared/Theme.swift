@@ -16,23 +16,28 @@ extension Color {
     }
 }
 
-/// Design tokens ("Glass over film", see docs/design.md). Names are kept for existing call sites.
+/// Design tokens ("Quiet glass", see docs/design.md). Names are kept for existing call sites.
 enum Palette {
-    static let night = Color(hex: "#05060A")
-    static let ink = Color(hex: "#F7F8FC")
-    static let ink2 = Color(hex: "#F0F3FF").opacity(0.68)
-    static let ink3 = Color(hex: "#F0F3FF").opacity(0.44)
-    static let accentDefault = Color(hex: "#8AA9FF")
-    static let live = Color(hex: "#FF453A")
+    static let night = Color(hex: "#0B0C10")
+    static let ink = Color(hex: "#F2F3F5")
+    /// About 7.8:1 on the ground (WCAG AA).
+    static let ink2 = Color(hex: "#F2F3F5").opacity(0.68)
+    /// About 4.9:1: the dimmest any text may be.
+    static let ink3 = Color(hex: "#F2F3F5").opacity(0.5)
+    static let accentDefault = Color(hex: "#A8B8FF")
+    static let live = Color(hex: "#FF5A4E")
+    static let ready = Color(hex: "#7BD8A4")
+    static let wait = Color(hex: "#E9C46A")
 
     static let bg = night
     static let text = ink
     static let muted = ink2
-    static let soft = Color(hex: "#F0F3FF").opacity(0.82)
-    static let surface = Color(hex: "#0B0D14")
-    static let surface2 = Color(hex: "#151823")
-    static let chip = Color.white.opacity(0.08)
-    static let hairline = Color.white.opacity(0.12)
+    static let soft = Color(hex: "#F2F3F5").opacity(0.8)
+    static let surface = Color(hex: "#111217")
+    static let surface2 = Color(hex: "#17181E")
+    static let chip = Color.white.opacity(0.1)
+    static let fill = Color.white.opacity(0.05)
+    static let hairline = Color.white.opacity(0.08)
 
     /// Badge tint; draw it at 30 % on glass (see BadgePill).
     static func badge(_ badge: Badge) -> Color {
@@ -47,10 +52,10 @@ enum Palette {
 }
 
 enum Radius {
-    static let poster: CGFloat = 14
-    static let landscape: CGFloat = 16
-    static let panel: CGFloat = 24
-    static let sheet: CGFloat = 32
+    static var poster: CGFloat { Metrics.isTV ? 12 : 8 }
+    static var landscape: CGFloat { Metrics.isTV ? 14 : 10 }
+    static let panel: CGFloat = 16
+    static let sheet: CGFloat = 20
 }
 
 enum Motion {
@@ -112,6 +117,9 @@ enum Metrics {
     #endif
 
     /// Pick by platform: phone, pad (falls back to phone) and TV.
+    /// A phone (compact width): Home's billboard is centred and leaner there.
+    static var isPhone: Bool { !isTV && !isPad }
+
     static func pick(_ phone: CGFloat, pad: CGFloat? = nil, tv: CGFloat) -> CGFloat {
         if isTV { return tv }
         if isPad { return pad ?? phone }
@@ -130,8 +138,11 @@ enum Metrics {
 // MARK: - Fonts
 
 enum TFamily: String {
-    case display = "Instrument Sans"
-    case body = "Inter"
+    case display = "Geist"
+    case body = "Geist Body"
+
+    /// Both are Geist now (docs/design.md); body keeps its own case for tracking.
+    var familyName: String { "Geist" }
 }
 
 enum FontRegistrar {
@@ -149,7 +160,7 @@ private let wghtAxis = NSNumber(value: 2003265652) // 'wght'
 func tachyonFont(_ family: TFamily, size: CGFloat, weight: CGFloat, style: UIFont.TextStyle, scaled: Bool) -> Font {
     let variation: [NSNumber: NSNumber] = [wghtAxis: NSNumber(value: Double(weight))]
     let attrs: [UIFontDescriptor.AttributeName: Any] = [
-        .family: family.rawValue,
+        .family: family.familyName,
         UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): variation,
     ]
     #if os(macOS)
@@ -175,7 +186,7 @@ private struct TFontModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         _ = dynamicType // re-evaluate when Dynamic Type changes
-        let tracking: CGFloat = family == .display ? -size * (size >= 40 ? 0.03 : 0.02) : 0
+        let tracking: CGFloat = family == .display ? -size * (size >= 40 ? 0.035 : 0.02) : -size * 0.005
         return content.font(tachyonFont(family, size: size, weight: weight, style: style, scaled: scaled)).tracking(tracking)
     }
 }

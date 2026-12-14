@@ -77,7 +77,7 @@ enum BarItem: Hashable {
 
     /// The bar item that shows `s`: its tab, or the Libraries menu for the sections in it.
     init(_ s: AppSection, pinned: [AppSection]) {
-        self = pinned.contains(s) || s == .search || s == .settings ? .section(s) : .libraries
+        self = pinned.contains(s) || s == .search ? .section(s) : .libraries
     }
 }
 
@@ -93,17 +93,24 @@ private struct TopBar: View {
     @Namespace private var highlight
 
     /// Shown in the bar itself when the server has them; the rest go in the Libraries menu.
-    static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV, .youtube]
-    /// Not libraries: icons at the end of the bar.
+    static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV, .newHot, .watchlist]
+    /// Search starts the bar as an icon; Settings is the last thing in Browse.
     private static let tools: [AppSection] = [.search, .settings]
 
-    private var bar: [AppSection] { app.visibleSections.filter { Self.pinned.contains($0) } }
-    private var menu: [AppSection] { app.visibleSections.filter { !Self.pinned.contains($0) && !Self.tools.contains($0) } }
+    private var bar: [AppSection] { Self.pinned.filter { app.visibleSections.contains($0) } }
+    private var menu: [AppSection] {
+        app.visibleSections.filter { !Self.pinned.contains($0) && !Self.tools.contains($0) && $0 != .mine } + [.settings]
+    }
 
     var body: some View {
         HStack(spacing: 28) {
             Wordmark()
-            HStack(spacing: 8) {
+            Spacer(minLength: 12)
+            HStack(spacing: 4) {
+                tab(.search) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 24, weight: .medium))
+                }
+                .accessibilityLabel("Search")
                 ForEach(bar) { section in
                     tab(section) { Text(section.title) }
                 }
@@ -124,23 +131,19 @@ private struct TopBar: View {
                     } label: {
                         HStack(spacing: 10) {
                             // The current section's name when it is one of these, so the bar says where you are.
-                            Text(inMenu ? selection.title : "Libraries")
+                            Text(inMenu ? selection.title : "Browse")
                             Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold))
                         }
                         .modifier(TabLabel(selected: inMenu, highlight: highlight))
                     }
                     .buttonStyle(FocusRingStyle(radius: 30))
                     .focused(focus, equals: .libraries)
-                    .accessibilityLabel(inMenu ? "Libraries, showing \(selection.title)" : "Libraries")
+                    .accessibilityLabel(inMenu ? "Browse, showing \(selection.title)" : "Browse")
                 }
             }
-            .padding(.vertical, 14)
+            .padding(6)
+            .glassSurface(shape: Capsule())
             Spacer(minLength: 12)
-            ForEach(Self.tools.filter { app.visibleSections.contains($0) }) { section in
-                tab(section) {
-                    Image(systemName: section == .search ? "magnifyingglass" : "gearshape").font(.system(size: 24, weight: .medium))
-                }
-            }
             Text(Date.now, style: .time)
                 .bodyText(22)
                 .foregroundStyle(Palette.ink2)
@@ -151,15 +154,12 @@ private struct TopBar: View {
                     .bodyText(22, weight: 600)
                     .foregroundStyle(Palette.ink)
                     .frame(width: 56, height: 56)
-                    .background(Color.white.opacity(0.12), in: Circle())
+                    .background(LinearGradient(colors: [Color(hex: "#8FA2FF"), Color(hex: "#4E62D8")], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
             }
             .buttonStyle(FocusRingStyle(radius: 28))
             .accessibilityLabel("Switch profile, currently \(app.profile?.name ?? "none")")
         }
         .lineLimit(1)
-        .padding(.horizontal, 36)
-        .padding(.vertical, 8)
-        .glassSurface(shape: Capsule())
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 24)
         .padding(.bottom, 12)
@@ -176,21 +176,21 @@ private struct TopBar: View {
     }
 }
 
-/// A bar item: its text, and the sliding glass highlight behind the selected one.
+/// A bar item: its text, and the white pill that slides to the selected one.
 private struct TabLabel: ViewModifier {
     let selected: Bool
     let highlight: Namespace.ID
 
     func body(content: Content) -> some View {
         content
-            .bodyText(22, weight: 500, style: .headline)
-            .foregroundStyle(selected ? Palette.ink : Palette.ink2)
+            .bodyText(22, weight: selected ? 600 : 500, style: .headline)
+            .foregroundStyle(selected ? Palette.night : Palette.ink2)
             .padding(.horizontal, 22)
             .padding(.vertical, 10)
             .background {
                 if selected {
                     Capsule()
-                        .fill(Color.white.opacity(0.16))
+                        .fill(Palette.ink)
                         .matchedGeometryEffect(id: "navHighlight", in: highlight)
                 }
             }

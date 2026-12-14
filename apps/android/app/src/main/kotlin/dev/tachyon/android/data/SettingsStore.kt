@@ -26,6 +26,8 @@ data class Settings(
     val showCast: Boolean = true,
     /** Offline downloads copy only over an unmetered network. */
     val downloadWifiOnly: Boolean = true,
+    /** "Who's watching?" each time the app starts (as Plex does). */
+    val askProfileOnLaunch: Boolean = true,
 ) {
     val signedIn get() = !serverUrl.isNullOrBlank() && !token.isNullOrBlank()
     val profile get() = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull()
@@ -43,6 +45,7 @@ class SettingsStore(private val context: Context) {
         val evenOut = booleanPreferencesKey("even_out_volume")
         val showCast = booleanPreferencesKey("show_cast")
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
+        val askProfile = booleanPreferencesKey("ask_profile_on_launch")
     }
 
     val flow: Flow<Settings> = context.dataStore.data.map { p ->
@@ -56,6 +59,7 @@ class SettingsStore(private val context: Context) {
             evenOutVolume = p[K.evenOut] ?: true,
             showCast = p[K.showCast] ?: true,
             downloadWifiOnly = p[K.wifiOnly] ?: true,
+            askProfileOnLaunch = p[K.askProfile] ?: true,
         )
     }
 
@@ -86,6 +90,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setEvenOutVolume(on: Boolean) = context.dataStore.edit { it[K.evenOut] = on }
     suspend fun setShowCast(on: Boolean) = context.dataStore.edit { it[K.showCast] = on }
     suspend fun setDownloadWifiOnly(on: Boolean) = context.dataStore.edit { it[K.wifiOnly] = on }
+    suspend fun setAskProfileOnLaunch(on: Boolean) = context.dataStore.edit { it[K.askProfile] = on }
 
     suspend fun signOut() = context.dataStore.edit {
         it.remove(K.token); it.remove(K.profile); it.remove(K.user); it.remove(K.profiles)

@@ -55,7 +55,9 @@ fun TachyonRoot(app: AppContainer) {
                         val scope = rememberCoroutineScope()
                         LoginScreen(vm, s.serverUrl) { scope.launch { app.store.clearServer() } }
                     }
-                    s.profileId == null && s.profiles.size > 1 -> ProfileGate(app, s)
+                    // "Who's watching?" when the app starts (as Plex does), and whenever no profile is chosen
+                    (s.askProfileOnLaunch && !app.pickedThisLaunch && s.profiles.isNotEmpty()) || (s.profileId == null && s.profiles.size > 1) ->
+                        ProfileGate(app, s, onDone = { app.pickedThisLaunch = true })
                     else -> MainNav(app, s)
                 }
             }

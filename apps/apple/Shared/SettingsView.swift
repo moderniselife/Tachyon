@@ -37,6 +37,16 @@ struct SettingsView: View {
                     .padding(Metrics.pick(4, tv: 12))
                 }
 
+                group("Profiles") {
+                    Toggle(isOn: Binding(get: { app.askProfileOnLaunch }, set: { app.setAskProfileOnLaunch($0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ask who's watching when Tachyon opens")
+                            Text("Pick a profile, or add one, each time the app starts.").foregroundStyle(Palette.muted)
+                        }
+                    }
+                    .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+                }
+
                 group("Playback") {
                     Toggle(isOn: Binding(get: { app.evenOutVolume }, set: { app.setEvenOutVolume($0) })) {
                         VStack(alignment: .leading, spacing: 2) {

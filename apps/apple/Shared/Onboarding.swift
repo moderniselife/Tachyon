@@ -427,6 +427,9 @@ private struct KeyStyle: ButtonStyle {
 struct ProfilePickerView: View {
     @Environment(AppModel.self) private var app
     @State private var pending: Profile?
+    @State private var adding = false
+    @State private var newName = ""
+    @State private var addError: String?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Metrics.pick(110, tv: 220)), spacing: Metrics.pick(20, tv: 48))]
@@ -451,7 +454,7 @@ struct ProfilePickerView: View {
                 LazyVGrid(columns: columns, spacing: Metrics.pick(24, tv: 56)) {
                     ForEach(app.profiles) { p in
                         Button {
-                            if p.needsPin { pending = p } else { app.select(p) }
+                            if !app.pick(p) { pending = p }
                         } label: {
                             VStack(spacing: 12) {
                                 Text(String(p.name.prefix(1)).uppercased())
@@ -478,8 +481,27 @@ struct ProfilePickerView: View {
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(16, tv: 30)))
                         .accessibilityLabel(p.needsPin ? "Profile \(p.name), PIN protected" : "Profile \(p.name)")
                     }
+                    Button { newName = ""; addError = nil; adding = true } label: {
+                        VStack(spacing: 12) {
+                            Image(systemName: "plus")
+                                .font(.system(size: Metrics.pick(34, tv: 70), weight: .semibold))
+                                .foregroundStyle(Palette.text)
+                                .frame(width: Metrics.pick(92, tv: 180), height: Metrics.pick(92, tv: 180))
+                                .background(Palette.surface2, in: Circle())
+                            Text("Add profile")
+                                .bodyText(Metrics.pick(16, tv: 26), weight: 500, style: .headline)
+                                .foregroundStyle(Palette.soft)
+                                .lineLimit(1)
+                        }
+                        .padding(Metrics.pick(6, tv: 14))
+                    }
+                    .buttonStyle(FocusRingStyle(radius: Metrics.pick(16, tv: 30)))
+                    .accessibilityLabel("Add a profile")
                 }
                 .frame(maxWidth: Metrics.isTV ? 1200 : 520)
+                if let addError {
+                    Text(addError).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange).multilineTextAlignment(.center)
+                }
                 Button("Sign out") { app.signOut() }
                     .buttonStyle(SecondaryButtonStyle())
             }
@@ -487,6 +509,17 @@ struct ProfilePickerView: View {
             .padding(Metrics.pick(24, tv: 60))
         }
         .background(Palette.bg)
+        .alert("New profile", isPresented: $adding) {
+            TextField("Name", text: $newName)
+            Button("Add") {
+                let name = newName
+                Task { addError = await app.addProfile(named: name) }
+            }
+            .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Each profile has its own Continue watching, watchlist and recommendations.")
+        }
     }
 }
 

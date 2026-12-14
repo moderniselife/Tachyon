@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import dev.tachyon.android.data.Profile
 import dev.tachyon.android.data.Settings
 import dev.tachyon.android.util.Urls
+import kotlinx.coroutines.launch
 
 @Composable
 fun Logo(modifier: Modifier = Modifier) {
@@ -185,12 +186,45 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
         factory = VmFactory { PinVm({ id, pin -> app.api.selectProfile(id, pin) }, { res, p -> app.store.setProfileSession(res, p.id) }) },
     )
     LaunchedEffect(vm.done) { if (vm.done) onDone() }
-    if (vm.target?.hasPin == true) PinPad(vm) else ProfilePicker(settings, onPick = vm::pick, onCancel = onCancel, error = vm.error, busy = vm.busy)
+    val scope = rememberCoroutineScope()
+    var addError by remember { mutableStateOf<String?>(null) }
+    // the profile this device's session already belongs to carries on without its PIN again
+    val pick: (Profile) -> Unit = { p -> if (p.id == settings.profileId) onDone() else vm.pick(p) }
+    if (vm.target?.hasPin == true) PinPad(vm) else ProfilePicker(
+        settings, onPick = pick, onCancel = onCancel, error = vm.error ?: addError, busy = vm.busy,
+        onAdd = { name ->
+            scope.launch {
+                addError = null
+                runCatching { app.api.createProfile(name.trim()) }
+                    .onSuccess { res ->
+                        app.store.refreshAccount(res)
+                        res.profiles.firstOrNull { it.name == name.trim() }?.let { vm.pick(it) }
+                    }
+                    .onFailure { addError = it.message ?: "Couldn't add the profile." }
+            }
+        },
+    )
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false) {
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String) -> Unit)? = null) {
     val tv = LocalIsTv.current
+    var adding by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    if (adding && onAdd != null) {
+        TDialog("New profile", onDismiss = { adding = false }) {
+            Text("Each profile has its own Continue watching, watchlist and recommendations.", color = TColors.Muted, fontSize = 13.sp)
+            TTextField(
+                newName, { newName = it.take(40) }, "Name",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (newName.isNotBlank()) { adding = false; onAdd(newName) } }),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TButton("Add", { adding = false; onAdd(newName) }, primary = true, enabled = newName.isNotBlank())
+                TButton("Cancel", { adding = false })
+            }
+        }
+    }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -207,6 +241,17 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                         Avatar(p.name, if (tv) 72.dp else 80.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
                         Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         if (p.hasPin) Text("PIN", color = TColors.Dim, fontSize = 11.sp)
+                    }
+                }
+                if (onAdd != null) item {
+                    Column(
+                        Modifier.tvClickable(16f, tv) { if (!busy) { newName = ""; adding = true } }.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(if (tv) 72.dp else 80.dp).clip(CircleShape).background(TColors.Surface2), contentAlignment = Alignment.Center) {
+                            Text("+", fontSize = 34.sp, fontWeight = FontWeight.Light, color = TColors.Text)
+                        }
+                        Text("Add profile", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TColors.Ink2)
                     }
                 }
             }

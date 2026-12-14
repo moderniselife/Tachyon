@@ -17,6 +17,27 @@ interface Auth {
   /** Switch profile. The server issues a token bound to it, so a PIN-protected profile can't
    *  be reached from another profile's session without its PIN. */
   selectProfile: (id: string, pin?: string) => Promise<void>;
+  /** Adds a profile to the account and switches to it. */
+  addProfile: (name: string) => Promise<void>;
+}
+
+/** "Who's watching?" shows once per app start (browser session), unless switched off. */
+export const ASK_PROFILE_KEY = 'tachyon.askProfile';
+const PICKED_KEY = 'tachyon.profilePicked';
+export const askProfileOnStart = () => readStore(ASK_PROFILE_KEY) !== 'off';
+export function profilePickedThisSession(): boolean {
+  try {
+    return sessionStorage.getItem(PICKED_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+export function markProfilePicked(): void {
+  try {
+    sessionStorage.setItem(PICKED_KEY, '1');
+  } catch {
+    /* private mode: just don't ask again */
+  }
 }
 
 const Ctx = createContext<Auth | null>(null);
@@ -100,10 +121,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [qc],
   );
 
+  const addProfile = useCallback(
+    async (name: string) => {
+      const res = await api.post<LoginResponse>('/profiles', { name: name.trim() });
+      writeJson(PROFILES_KEY, res.profiles);
+      setProfiles(res.profiles);
+      const made = res.profiles.find((p) => p.name === name.trim());
+      if (made) await selectProfile(made.id);
+    },
+    [selectProfile],
+  );
+
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile],
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

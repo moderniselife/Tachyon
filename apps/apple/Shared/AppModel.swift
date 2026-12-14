@@ -63,6 +63,11 @@ final class AppModel {
     var evenOutVolume: Bool
     /// Settings: show the AirPlay button in the player (iPhone and iPad).
     var showCastButton: Bool
+    /// Settings: "Who's watching?" each time the app starts.
+    var askProfileOnLaunch: Bool
+    /// The profile used last on this device: highlighted in the picker, and picked for CarPlay
+    /// when the app starts without its window.
+    var lastProfileId: String?
     var playing: PlayTarget?
     /// iPhone and iPad: the server cannot be reached, so only the downloads on this device are offered.
     var offlineOnly = false
@@ -110,6 +115,7 @@ final class AppModel {
         self.accent = settings.accent
         self.evenOutVolume = settings.evenOutVolume
         self.showCastButton = settings.showCastButton
+        self.askProfileOnLaunch = settings.askProfileOnLaunch
         self.serverText = settings.serverURL ?? ""
     }
 
@@ -173,7 +179,7 @@ final class AppModel {
         }
         do {
             let me = try await c.me()
-            apply(me, keepToken: true)
+            apply(me, keepToken: true, launching: true)
         } catch let e as ApiError where e.isUnauthorized {
             tokens.setToken(nil, for: saved)
             c.token = nil
@@ -273,7 +279,7 @@ final class AppModel {
         }
     }
 
-    private func apply(_ resp: LoginResponse, keepToken: Bool) {
+    private func apply(_ resp: LoginResponse, keepToken: Bool, launching: Bool = false) {
         guard let client else { return }
         if !keepToken, let server = settings.serverURL {
             tokens.setToken(resp.token, for: server)
@@ -287,7 +293,13 @@ final class AppModel {
         profiles = resp.profiles
         let bound = settings.serverURL.flatMap { tokens.token(for: ProfileUnlocker.boundKey(server: $0)) }
         let saved = resp.profiles.first { $0.id == settings.profileId }
-        if let saved, ProfileUnlocker.canAutoSelect(saved, boundProfileId: bound) {
+        lastProfileId = saved?.id
+        if launching && askProfileOnLaunch && !resp.profiles.isEmpty {
+            // "Who's watching?" first, as Plex does; adding a profile is there too
+            profile = nil
+            client.profileId = nil
+            phase = .needsProfile
+        } else if let saved, ProfileUnlocker.canAutoSelect(saved, boundProfileId: bound) {
             select(saved)
         } else if resp.profiles.count == 1, let only = resp.profiles.first, ProfileUnlocker.canAutoSelect(only, boundProfileId: bound) {
             select(only)
@@ -303,6 +315,42 @@ final class AppModel {
         settings.profileId = p.id
         client?.profileId = p.id
         phase = .ready
+    }
+
+    /// Picked in "Who's watching?": the profile this device's session is already bound to opens
+    /// without its PIN again (as it would have without the picker); returns false when it needs one.
+    func pick(_ p: Profile) -> Bool {
+        let bound = settings.serverURL.flatMap { tokens.token(for: ProfileUnlocker.boundKey(server: $0)) }
+        guard ProfileUnlocker.canAutoSelect(p, boundProfileId: bound) else { return false }
+        select(p)
+        return true
+    }
+
+    /// CarPlay can start the app with no window to show the picker: it carries on as the last profile.
+    func pickLastProfileForCarPlay() {
+        guard phase == .needsProfile, let id = lastProfileId, let p = profiles.first(where: { $0.id == id }) else { return }
+        _ = pick(p)
+    }
+
+    /// Adds a profile to the account and switches to it. Returns an error message, or nil.
+    func addProfile(named name: String) async -> String? {
+        guard let client else { return "Not connected to a server." }
+        do {
+            let resp = try await client.createProfile(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            user = resp.user
+            profiles = resp.profiles
+            if let p = resp.profiles.first(where: { $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }) {
+                _ = pick(p)
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func setAskProfileOnLaunch(_ on: Bool) {
+        askProfileOnLaunch = on
+        settings.askProfileOnLaunch = on
     }
 
     func switchProfile() {

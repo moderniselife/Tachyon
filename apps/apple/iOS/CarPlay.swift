@@ -330,6 +330,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func readyClient() async -> (AppModel, TachyonClient)? {
         guard let app = AppModel.current else { return nil }
         if app.phase == .launching { await app.bootstrap() }
+        app.pickLastProfileForCarPlay()
         var waited = 0
         while app.phase != .ready, waited < 40 {
             try? await Task.sleep(nanoseconds: 250_000_000)

@@ -847,3 +847,87 @@ async fn other_peoples_things_cannot_be_reached_by_id() {
     assert_eq!(s, StatusCode::OK, "Amy is still signed in");
     t.finish().await;
 }
+
+/// Anyone adds profiles to their own account (the "Who's watching?" picker); a rating-limited
+/// profile can't, names are checked, and an account has at most 12.
+#[tokio::test]
+async fn people_add_their_own_profiles() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    let (_, _) = t.make_user(&admin, "amy").await;
+    let (_, v) = t.login("amy", PW, None).await;
+    let amy = v["token"].as_str().unwrap().to_owned();
+    let (s, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "  Kids  "})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let names: Vec<&str> = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert!(names.contains(&"Kids"), "{v}");
+    assert_eq!(names.len(), 2);
+    let (s, _) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Kids"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = t
+        .call("POST", "/profiles", Some(&amy), Some(json!({"name": " "})))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t
+        .call("POST", "/profiles", None, Some(json!({"name": "X"})))
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    for i in 0..10 {
+        let (s, v) = t
+            .call(
+                "POST",
+                "/profiles",
+                Some(&amy),
+                Some(json!({"name": format!("P{i}")})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+    }
+    let (s, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "One too many"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // from a rating-limited profile: no
+    sqlx::query("UPDATE profiles SET max_rating = 'PG' WHERE user_id = (SELECT id FROM users WHERE name = 'amy')")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM profiles WHERE name LIKE 'P%' AND user_id = (SELECT id FROM users WHERE name = 'amy')")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (s, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Grown-up"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    t.finish().await;
+}

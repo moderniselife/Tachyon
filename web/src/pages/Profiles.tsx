@@ -1,15 +1,23 @@
 import { useState, type FormEvent } from 'react';
 import { PosterWall } from '../components/PosterWall';
-import { Link, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/Icons';
-import { useAuth } from '../lib/auth';
+import { markProfilePicked, useAuth } from '../lib/auth';
 import { useSpatialNav } from '../lib/useSpatialNav';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import { ApiError } from '../api/client';
 
 export default function Profiles() {
-  const { profiles, profile, selectProfile, user } = useAuth();
+  const { profiles, profile, selectProfile, addProfile, user } = useAuth();
+  const location = useLocation();
+  const next = (location.state as { next?: string } | null)?.next ?? '/';
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState('');
+  const done = () => {
+    markProfilePicked();
+    navigate(next, { replace: true });
+  };
   const { mode } = useSettings();
   const navigate = useNavigate();
   const [pinFor, setPinFor] = useState<string | null>(null);
@@ -23,8 +31,9 @@ export default function Profiles() {
     setBusy(true);
     setError(null);
     try {
-      await selectProfile(id, withPin);
-      navigate('/', { replace: true });
+      // the profile this browser is already on needs no switch (nor its PIN again)
+      if (id !== profile?.id) await selectProfile(id, withPin);
+      done();
     } catch (e) {
       setError(e instanceof ApiError && e.status === 403 ? 'That PIN is not right.' : 'Could not switch profile. Try again.');
       setPin('');
@@ -43,6 +52,21 @@ export default function Profiles() {
     void choose(id);
   };
 
+  const submitAdd = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await addProfile(newName);
+      done();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't add the profile.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitPin = (e: FormEvent) => {
     e.preventDefault();
     if (pinFor) void choose(pinFor, pin);
@@ -54,8 +78,19 @@ export default function Profiles() {
       <PosterWall />
       <div className="auth-card profiles-card">
         <div className="auth-brand"><Logo size={40} /><span>Tachyon</span></div>
-        <h1>{locked ? `Enter ${locked.name}'s PIN` : "Who's watching?"}</h1>
-        {locked ? (
+        <h1>{locked ? `Enter ${locked.name}'s PIN` : adding ? 'New profile' : "Who's watching?"}</h1>
+        {adding ? (
+          <form className="pin-form" onSubmit={(e) => void submitAdd(e)}>
+            <p className="auth-sub">Each profile has its own Continue watching, watchlist and recommendations.</p>
+            <label htmlFor="new-profile" className="visually-hidden">Profile name</label>
+            <input id="new-profile" className="input focusable" placeholder="Name" maxLength={40} value={newName} autoFocus onChange={(e) => setNewName(e.target.value)} />
+            {error && <p className="auth-error" role="alert">{error}</p>}
+            <div className="pin-actions">
+              <button type="button" className="btn focusable" onClick={() => { setAdding(false); setError(null); }}>Back</button>
+              <button type="submit" className="btn btn-primary focusable" disabled={busy || !newName.trim()}>Add profile</button>
+            </div>
+          </form>
+        ) : locked ? (
           <form className="pin-form" onSubmit={submitPin}>
             <label htmlFor="pin" className="visually-hidden">PIN for {locked.name}</label>
             <input
@@ -101,10 +136,16 @@ export default function Profiles() {
                   </button>
                 </li>
               ))}
+              <li>
+                <button type="button" className="profile focusable" disabled={busy} onClick={() => { setNewName(''); setError(null); setAdding(true); }} aria-label="Add a profile">
+                  <span className="profile-av profile-add" aria-hidden="true">+</span>
+                  <span className="profile-name">Add profile</span>
+                </button>
+              </li>
             </ul>
             {error && <p className="auth-error" role="alert">{error}</p>}
             {profiles.length === 0 && <p className="auth-sub">{user ? `Signed in as ${user.name}.` : ''} No profiles on this account.</p>}
-            <Link to="/" className="btn focusable">Continue</Link>
+            {profile && <button type="button" className="btn focusable" onClick={done}>Continue as {profile.name}</button>}
           </>
         )}
       </div>

@@ -52,6 +52,12 @@ public final class AppSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "tachyon.evenOutVolume") }
     }
 
+    /// Show "Who's watching?" each time the app starts (as Plex does). On unless switched off.
+    public var askProfileOnLaunch: Bool {
+        get { defaults.object(forKey: "tachyon.askProfileOnLaunch") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "tachyon.askProfileOnLaunch") }
+    }
+
     /// Show the AirPlay button in the iPhone and iPad player. On unless switched off.
     public var showCastButton: Bool {
         get { defaults.object(forKey: "tachyon.showCast") as? Bool ?? true }

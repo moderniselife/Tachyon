@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAiStatus, usePreferences, useSetSubtitleLanguage } from '../api/ai';
 import { IconBack, IconCheck } from '../components/Icons';
-import { useAuth } from '../lib/auth';
+import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
+import { writeStore } from '../lib/storage';
 import { usePageTitle } from '../lib/usePageTitle';
 import TraktSection from './TraktSection';
 import PlexSection from './PlexSection';
@@ -19,6 +21,21 @@ import { NotificationPrefs } from '../components/NotificationPrefs';
 import { AccountSecurity } from '../components/AccountSecurity';
 
 const MOCK = import.meta.env.VITE_MOCK === '1';
+
+/** "Who's watching?" when Tachyon opens: on unless switched off (per browser). */
+function AskProfileSection() {
+  const [on, setOn] = useState(askProfileOnStart);
+  return (
+    <section className="set-section" aria-labelledby="set-profiles">
+      <h2 id="set-profiles">Profiles</h2>
+      <label className="set-field set-check" htmlFor="set-ask-profile">
+        <input id="set-ask-profile" type="checkbox" className="focusable" checked={on} onChange={(e) => { setOn(e.target.checked); writeStore(ASK_PROFILE_KEY, e.target.checked ? null : 'off'); }} />
+        <span>Ask who's watching when Tachyon opens</span>
+      </label>
+      <p className="set-note">Pick a profile, or add one, each time Tachyon starts. Switch profile from the account menu any time.</p>
+    </section>
+  );
+}
 
 export default function Settings() {
   const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume } = useSettings();
@@ -72,6 +89,8 @@ export default function Settings() {
         </label>
         <p className="set-note">Titles mastered much louder than usual are turned down to a common level. The server measures each file in the background, so new titles are levelled once they have been measured.</p>
       </section>
+
+      <AskProfileSection />
 
       <section className="set-section" aria-labelledby="set-cast">
         <h2 id="set-cast">Casting</h2>

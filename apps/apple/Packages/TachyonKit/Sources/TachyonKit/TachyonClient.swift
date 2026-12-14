@@ -158,6 +158,12 @@ public final class TachyonClient: @unchecked Sendable {
         try await post("/auth/profile", body: ProfileSelection(profileId: id, pin: pin))
     }
 
+    /// Adds a profile to this account (`POST /profiles`); answers with the account's profiles.
+    public func createProfile(name: String) async throws -> LoginResponse {
+        struct B: Encodable { let name: String }
+        return try await post("/profiles", body: B(name: name))
+    }
+
     // MARK: Browsing
 
     public func home() async throws -> HomeData { try await get("/home") }

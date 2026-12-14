@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 /** Manual DI: one store, one API client, one settings snapshot. */
 class AppContainer(private val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** A profile was picked since the app started: "Who's watching?" shows once per start. */
+    var pickedThisLaunch by androidx.compose.runtime.mutableStateOf(false)
     val store = SettingsStore(context)
 
     private val _settings = MutableStateFlow<Settings?>(null)

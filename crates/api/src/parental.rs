@@ -27,8 +27,61 @@ pub async fn has_pin(pool: &PgPool, profile: i64) -> Result<bool, ApiError> {
 pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/auth/profile", post(switch_profile))
+        .route("/profiles", post(add_profile))
         .route("/profiles/:id/pin", put(set_pin))
         .route("/profiles/:id/rating", put(set_rating))
+}
+
+/// Profiles one account may have.
+const MAX_PROFILES: i64 = 12;
+
+#[derive(Deserialize)]
+struct NewProfile {
+    name: String,
+}
+
+/// `POST /profiles`: anyone adds a profile to their own account (from the "Who's watching?"
+/// picker), except from a profile with a rating limit: a child's profile can't make an
+/// unrestricted one. Answers with the account's profiles, as `/auth/me` does.
+async fn add_profile(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<NewProfile>,
+) -> Result<(axum::http::StatusCode, Json<LoginResponse>), ApiError> {
+    let pool = state.catalog.pool();
+    let name = b.name.trim();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err(ApiError::bad_request(
+            "A profile needs a name (40 characters at most).",
+        ));
+    }
+    let perms = crate::admin_queries::permissions_of(pool, a.user)
+        .await?
+        .unwrap_or_default();
+    if limit_for(pool, &perms, a.profile.0).await?.is_some() {
+        return Err(ApiError::forbidden(
+            "Profiles with a rating limit can't add profiles. Switch to an unrestricted profile first.",
+        ));
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM profiles WHERE user_id = $1")
+        .bind(a.user)
+        .fetch_one(pool)
+        .await?;
+    if count >= MAX_PROFILES {
+        return Err(ApiError::conflict(&format!(
+            "This account already has {MAX_PROFILES} profiles, the most it can have."
+        )));
+    }
+    crate::admin_queries::insert_profile(pool, a.user, name).await?;
+    let (user, profiles) = state.q().user_with_profiles(a.user).await?;
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(LoginResponse {
+            token: a.token,
+            user,
+            profiles,
+        }),
+    ))
 }
 
 #[derive(Deserialize)]

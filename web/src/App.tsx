@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Shell } from './components/Shell';
-import { useAuth } from './lib/auth';
+import { askProfileOnStart, profilePickedThisSession, useAuth } from './lib/auth';
 import Collection from './pages/Collection';
 import Collections from './pages/Collections';
 import Downloads from './pages/Downloads';
@@ -39,9 +39,14 @@ const Invite = lazy(() => import('./admin/Invite'));
 const Setup = lazy(() => import('./admin/Setup'));
 
 function RequireAuth() {
-  const { token } = useAuth();
+  const { token, profiles } = useAuth();
   const location = useLocation();
   if (!token) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  // "Who's watching?" first when Tachyon opens, as Plex does (players and the picker itself excepted)
+  const exempt = location.pathname === '/profiles' || location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/') || location.pathname.startsWith('/youtube/watch/') || location.pathname.startsWith('/admin');
+  if (!exempt && profiles.length > 0 && askProfileOnStart() && !profilePickedThisSession()) {
+    return <Navigate to="/profiles" replace state={{ next: location.pathname + location.search }} />;
+  }
   return <Outlet />;
 }
 

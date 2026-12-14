@@ -333,6 +333,7 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
     fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }
+    fun setAskProfileOnLaunch(on: Boolean) { viewModelScope.launch { app.store.setAskProfileOnLaunch(on) } }
     fun setDownloadWifiOnly(on: Boolean) { viewModelScope.launch { app.store.setDownloadWifiOnly(on); app.offline.applyNetworkRule() } }
     fun signOut() { viewModelScope.launch { app.store.signOut() } }
     fun changeServer() { viewModelScope.launch { app.store.clearServer() } }

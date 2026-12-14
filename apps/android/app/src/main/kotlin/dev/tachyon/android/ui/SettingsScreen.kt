@@ -65,6 +65,11 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
             }
         }
         item {
+            Group("Profiles") {
+                ToggleRow("Ask who's watching when Tachyon opens", "Pick a profile, or add one, each time the app starts.", settings.askProfileOnLaunch, vm::setAskProfileOnLaunch)
+            }
+        }
+        item {
             Group("Playback") {
                 ToggleRow("Even out volume", "Turn loud titles down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
                 if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)

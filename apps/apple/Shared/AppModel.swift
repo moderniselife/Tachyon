@@ -17,6 +17,8 @@ enum Route: Hashable {
     case requests(String)
     /// A whole section pushed from the phone's More page (Watchlist, Collections, ...).
     case section(AppSection)
+    /// A YouTube channel's videos (`UC…` id or `@handle`).
+    case youtubeChannel(String)
 }
 
 struct PlayTarget: Identifiable, Hashable {
@@ -26,6 +28,12 @@ struct PlayTarget: Identifiable, Hashable {
     var queue: QueueCursor?
     /// Play this version (file) of the title instead of the server's default.
     var fileId: String?
+}
+
+struct YouTubeTarget: Identifiable, Hashable {
+    let id = UUID()
+    let videoId: String
+    var restart = false
 }
 
 struct LiveTarget: Identifiable, Hashable {
@@ -61,6 +69,9 @@ final class AppModel {
     /// iPhone and iPad: a download being played from the device's own storage.
     var offlinePlaying: OfflineItem?
     var livePlaying: LiveTarget?
+    var youtubePlaying: YouTubeTarget?
+    /// YouTube on this server for this profile (signed in or not).
+    var youtubeStatus: YouTubeStatus?
     var showNowPlaying = false
     /// A short message shown as an alert (playback problems).
     var notice: String?
@@ -420,6 +431,12 @@ final class AppModel {
         }
         liveStatus = (try? await client.liveStatus()) ?? LiveStatus.disabled
         requestsStatus = (try? await client.requestsStatus()) ?? RequestsStatus.disabled
+        await loadYouTubeStatus()
+    }
+
+    func loadYouTubeStatus() async {
+        guard let client else { return }
+        youtubeStatus = (try? await client.youtubeStatus()) ?? YouTubeStatus.disabled
     }
 
     var liveTVEnabled: Bool { liveStatus?.enabled == true }
@@ -430,6 +447,7 @@ final class AppModel {
         AppSection.allCases.filter { section in
             switch section {
             case .liveTV: return liveTVEnabled
+            case .youtube: return youtubeStatus?.visible == true
             case .requests: return requestsEnabled
             case .downloads: return !Metrics.isTV
             case .more: return false
@@ -470,6 +488,12 @@ final class AppModel {
 
     func play(_ titleId: String, fileId: String? = nil) {
         playing = PlayTarget(titleId: titleId, fileId: fileId)
+    }
+
+    func playYouTube(_ videoId: String, restart: Bool = false) {
+        music.pause()
+        audiobook.pause()
+        youtubePlaying = YouTubeTarget(videoId: videoId, restart: restart)
     }
 
     func playLive(_ channelId: String) {

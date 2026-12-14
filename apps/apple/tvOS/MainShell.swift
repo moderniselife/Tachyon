@@ -93,7 +93,7 @@ private struct TopBar: View {
     @Namespace private var highlight
 
     /// Shown in the bar itself when the server has them; the rest go in the Libraries menu.
-    static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV]
+    static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV, .youtube]
     /// Not libraries: icons at the end of the bar.
     private static let tools: [AppSection] = [.search, .settings]
 

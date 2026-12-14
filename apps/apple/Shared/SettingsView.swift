@@ -71,6 +71,10 @@ struct SettingsView: View {
 
                 group("Plex watch history") { PlexSettingsRows() }
 
+                if app.youtubeStatus?.visible == true {
+                    group("YouTube") { YouTubeSignInRows() }
+                }
+
                 group("Profile") {
                     row("Watching as", value: app.profile?.name ?? "")
                     if app.profiles.count > 1 {

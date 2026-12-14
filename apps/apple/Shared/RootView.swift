@@ -46,6 +46,12 @@ struct RootView: View {
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
+        .coverScreen(item: $bindable.youtubePlaying) { target in
+            YouTubePlayerScreen(videoId: target.videoId, restart: target.restart)
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
         .coverScreen(isPresented: $bindable.showNowPlaying) {
             NowPlayingView()
                 .environment(app)
@@ -67,7 +73,7 @@ struct RootView: View {
 }
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case home, shows, movies, anime, liveTV, music, photos, books, watchlist, collections, playlists, search, requests, downloads, settings
+    case home, shows, movies, anime, liveTV, youtube, music, photos, books, watchlist, collections, playlists, search, requests, downloads, settings
     /// The phone tab bar's fifth tab: every section that doesn't fit.
     case more
 
@@ -80,6 +86,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .movies: return "Movies"
         case .anime: return "Anime"
         case .liveTV: return "Live TV"
+        case .youtube: return "YouTube"
         case .music: return "Music"
         case .photos: return "Photos"
         case .books: return "Books"
@@ -101,6 +108,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .movies: return "film"
         case .anime: return "sparkles.tv"
         case .liveTV: return "antenna.radiowaves.left.and.right"
+        case .youtube: return "play.rectangle"
         case .music: return "music.note"
         case .photos: return "photo.on.rectangle"
         case .books: return "books.vertical"
@@ -116,7 +124,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     }
 
     /// Order of the phone tab bar: the first four stay visible, the rest go under "More".
-    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .downloads, .search, .anime, .liveTV, .music, .photos, .books, .watchlist, .collections, .playlists, .requests, .settings]
+    static let phoneOrder: [AppSection] = [.home, .shows, .movies, .downloads, .search, .anime, .liveTV, .youtube, .music, .photos, .books, .watchlist, .collections, .playlists, .requests, .settings]
 }
 
 /// Content for one section, plus the pushed destinations every section shares.
@@ -135,6 +143,7 @@ struct SectionContent: View {
         case .movies: LibraryKindView(kind: .movies, name: "Movies")
         case .anime: LibraryKindView(kind: .anime, name: "Anime")
         case .liveTV: LiveTVView()
+        case .youtube: YouTubeView()
         case .music: MusicView()
         case .photos: PhotosView()
         case .books: BooksView()
@@ -173,6 +182,7 @@ extension View {
             case .artist(let id): ArtistView(id: id)
             case .book(let id): BookView(id: id)
             case .requests(let q): RequestsView(initialQuery: q)
+            case .youtubeChannel(let id): YouTubeChannelView(id: id)
             case .section(let section):
                 #if os(iOS)
                 SectionContent(section: section)

@@ -108,7 +108,7 @@
 [data-mode='tv'] .pl-nomedia code { font-size: 2rem; }
 [data-mode='tv'] .player-msg { font-size: 2.4rem; }
 
-[data-mode='tv'] .billboard { margin: -16rem calc(-1 * var(--gutter)) -12rem; height: 82vh; padding: 0 var(--gutter) 18rem; }
+[data-mode='tv'] .billboard { margin: -13rem calc(-1 * var(--gutter)) -10rem; height: 80vh; padding: 0 var(--gutter) 18rem; }
 [data-mode='tv'] .bb-body { gap: 2.4rem; max-width: 100rem; }
 [data-mode='tv'] .bb-kicker { font-size: 2rem; gap: 1.6rem; }
 [data-mode='tv'] .bb-kicker .badge { font-size: 1.6rem; padding: 0.8rem 1.4rem; }
@@ -116,8 +116,8 @@
 [data-mode='tv'] .bb-title-logo img { max-height: 24rem; max-width: 80rem; }
 [data-mode='tv'] .bb-overview { font-size: 2.4rem; max-width: 80rem; -webkit-line-clamp: 2; }
 [data-mode='tv'] .bb-actions { gap: 2rem; }
-[data-mode='tv'] .bb-actions .btn { height: 7.2rem; padding: 0 4rem; font-size: 2.4rem; }
-[data-mode='tv'] .bb-actions .btn-icon { width: 7.2rem; padding: 0; }
+[data-mode='tv'] .bb-actions .btn { height: 6.4rem; padding: 0 3.4rem; font-size: 2.4rem; }
+[data-mode='tv'] .bb-actions .btn-icon { width: 6.4rem; padding: 0; }
 [data-mode='tv'] .bb-speed { font-size: 1.8rem; }
 [data-mode='tv'] .hero-sk-title { width: 60rem; height: 10rem; border-radius: 2rem; }
 [data-mode='tv'] .hero-sk-btn { height: 7.2rem; width: 26rem; }

@@ -3,7 +3,7 @@ import { consumeHandoff } from './lib/handoff';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource-variable/inter/wght.css';
-import '@fontsource-variable/instrument-sans/wght.css';
+import '@fontsource-variable/geist/wght.css';
 import './styles/base.css';
 import './styles/glass.css';
 import './styles/shell.css';

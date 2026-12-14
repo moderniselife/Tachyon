@@ -1,9 +1,12 @@
-:root { --land-w: 300px; --poster-w: 172px; --row-gap: 16px; }
-[data-mode='mobile'] { --land-w: 232px; --poster-w: 116px; --row-gap: 10px; }
+:root { --land-w: 300px; --poster-w: 160px; --row-gap: 12px; }
+[data-mode='mobile'] { --land-w: 164px; --poster-w: 104px; --row-gap: 8px; }
 [data-mode='tv'] { --land-w: 34rem; --poster-w: 18.4rem; --row-gap: 2.4rem; }
 
-.row { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.row-title { font-family: var(--font-head); font-weight: 650; font-size: 24px; letter-spacing: -0.02em; line-height: 1.15; }
+.row { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.row-title { font-family: var(--font-head); font-weight: 600; font-size: 19px; letter-spacing: -0.015em; line-height: 1.2; }
+.row-title-link { display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; }
+.row-title-link svg { color: var(--ink-3); transition: transform var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.row-title-link:hover svg { color: var(--ink); transform: translateX(2px); }
 .row-title-sk { width: 180px; height: 26px; }
 .row-wrap { position: relative; }
 .row-scroll {
@@ -14,27 +17,24 @@
 .row-nav {
   position: absolute; top: 50%; transform: translateY(-60%) scale(0.9); z-index: 3; width: 48px; height: 48px; border-radius: 50%; color: var(--text);
   display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-  border: 1px solid rgba(255, 255, 255, 0.16); background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06));
-  -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 10px 30px -10px rgba(0, 0, 0, 0.6);
+  border: 0.5px solid rgba(255, 255, 255, 0.12); background: var(--frost-bg);
+  -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur);
 }
 .row-wrap:hover .row-nav, .row-nav:focus-visible { opacity: 1; transform: translateY(-60%); }
 .row-nav-prev { left: 10px; }
 .row-nav-next { right: 10px; }
-.row-nav:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.1)); }
+.row-nav:hover { background: rgba(255, 255, 255, 0.17); }
 
 .card { display: flex; flex-direction: column; gap: 10px; flex: none; border-radius: var(--r-poster); min-width: 0; color: var(--text); }
 .card:focus-visible { box-shadow: none; }
 .card-art {
   position: relative; border-radius: var(--r-poster); display: flex; align-items: flex-end; padding: 14px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 10px 30px -18px rgba(0, 0, 0, 0.8);
   transition: transform var(--t-mid) var(--ease), box-shadow var(--t-mid) var(--ease);
 }
 /* A light edge appears on the art when it lifts: the glass catching light. */
-.card-art::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2; opacity: 0; transition: opacity var(--t-mid) var(--ease); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.18); background: linear-gradient(160deg, rgba(255, 255, 255, 0.14), transparent 40%); }
-.card:hover .card-art, .card:focus-visible .card-art { transform: scale(1.04); box-shadow: 0 24px 50px -20px rgba(0, 0, 0, 0.85); }
-.card:hover .card-art::after, .card:focus-visible .card-art::after { opacity: 1; }
+.card:hover .card-art, .card:focus-visible .card-art { transform: scale(1.04); }
 .card:focus-visible .card-art { box-shadow: var(--ring), 0 24px 50px -20px rgba(0, 0, 0, 0.85); }
-.card-art-title { position: relative; z-index: 1; font-family: var(--font-head); font-weight: 650; letter-spacing: -0.02em; line-height: 1.05; }
+.card-art-title { position: relative; z-index: 1; font-family: var(--font-head); font-weight: 600; letter-spacing: -0.02em; line-height: 1.05; }
 
 .card-land { width: var(--land-w); gap: 8px; }
 .card-land .card-name { margin-top: 2px; }
@@ -47,7 +47,7 @@
 .card-poster .card-art { aspect-ratio: 2 / 3; border-radius: var(--r-poster); padding: 12px; }
 .card-poster .card-art-title { font-size: 18px; }
 .card-poster.has-caption { gap: 8px; }
-.card-name { font-size: 14px; font-weight: 550; line-height: 20px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-name { font-size: 14px; font-weight: 500; line-height: 20px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-sub { font-size: 13px; line-height: 18px; color: var(--ink-3); margin-top: -6px; font-variant-numeric: tabular-nums; }
 .card-sk-name { height: 20px; width: 80%; margin-top: 2px; border-radius: 6px; }
 .card-sk-sub { height: 18px; width: 40%; margin-top: -6px; border-radius: 6px; }
@@ -61,12 +61,12 @@
 .sentinel { height: 1px; }
 
 /* mobile sizes */
-[data-mode='mobile'] .row-title { font-size: 20px; }
+[data-mode='mobile'] .row-title { font-size: 17px; }
 [data-mode='mobile'] .card-land .card-art { padding: 10px; }
 [data-mode='mobile'] .card-land .card-art-title { font-size: 17px; }
 [data-mode='mobile'] .card-land { gap: 6px; }
 [data-mode='mobile'] .card-meta { font-size: 13px; }
-[data-mode='mobile'] .card-poster .card-art { border-radius: 12px; padding: 10px; }
+[data-mode='mobile'] .card-poster .card-art { border-radius: 8px; padding: 10px; }
 [data-mode='mobile'] .card-poster .card-art-title { font-size: 15px; }
 [data-mode='mobile'] .row .card-badge { display: none; }
 [data-mode='mobile'] .pbar { height: 4px; }
@@ -76,7 +76,8 @@
 
 /* tv sizes */
 [data-mode='tv'] .row { gap: 1.8rem; }
-[data-mode='tv'] .row-title { font-size: 2.8rem; }
+[data-mode='tv'] .row-title { font-size: 3rem; }
+[data-mode='tv'] .row-title-link svg { width: 2.4rem; height: 2.4rem; }
 [data-mode='tv'] .row-title-sk { width: 28rem; height: 3rem; }
 [data-mode='tv'] .row-scroll { padding: 1.4rem var(--gutter) 1.6rem; margin: -1.4rem calc(-1 * var(--gutter)) -0.8rem; scroll-padding: 0 var(--gutter); }
 [data-mode='tv'] .card { gap: 1rem; border-radius: 1.4rem; }
@@ -98,3 +99,4 @@
 [data-mode='tv'] .card-sk-name { height: 2.8rem; }
 [data-mode='tv'] .card-sk-sub { height: 2.4rem; }
 .art img.is-fill { object-position: center 22%; }
+button.card { border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; }

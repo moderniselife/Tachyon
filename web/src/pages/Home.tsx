@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
-import { useHome } from '../api/hooks';
+import { NavLink } from 'react-router-dom';
+import { useHome, useLibraries } from '../api/hooks';
+import { Menu } from '../components/Menu';
+import { IconChevronDown } from '../components/Icons';
 import type { Row as RowT } from '../api/types';
 import { Hero, HeroSkeleton } from '../components/Hero';
 import { ChartRow } from '../components/Charts';
@@ -15,6 +18,31 @@ function RowView({ row, caption }: { row: RowT; caption: boolean }) {
         row.style === 'landscape' ? <LandscapeCard key={it.id} item={it} /> : <PosterCard key={it.id} item={it} caption={caption} />,
       )}
     </Row>
+  );
+}
+
+/** Phone: All / Shows / Movies as plain text tabs, then the rest of the library. */
+function HomeTabs() {
+  const { data: libs } = useLibraries();
+  const shows = libs?.find((l) => l.kind === 'shows');
+  const movies = libs?.find((l) => l.kind === 'movies');
+  const others = (libs ?? []).filter((l) => l.count > 0 && l.id !== shows?.id && l.id !== movies?.id);
+  return (
+    <nav className="home-tabs" aria-label="Home sections">
+      <NavLink to="/" end className="ttab focusable">All</NavLink>
+      {shows && <NavLink to={`/library/${shows.id}`} className="ttab focusable">Shows</NavLink>}
+      {movies && <NavLink to={`/library/${movies.id}`} className="ttab focusable">Movies</NavLink>}
+      {others.length > 0 && (
+        <Menu
+          heading="Categories"
+          showHeading={false}
+          className="libs"
+          align="start"
+          items={others.map((l) => ({ key: l.id, label: l.name, href: `/library/${l.id}` }))}
+          button={({ props }) => <button type="button" className="ttab ttab-select focusable" {...props}>Categories<IconChevronDown size={14} /></button>}
+        />
+      )}
+    </nav>
   );
 }
 
@@ -50,13 +78,14 @@ export default function Home() {
       </div>
     );
   }
+  // Home shows one Top 10 (the country's first); the rest are in New & Hot.
+  const top = (data.charts ?? []).find((c) => c.items.length > 0);
   return (
     <div className="home">
+      {mode === 'mobile' && <HomeTabs />}
       {data.hero ? <Hero hero={data.hero} /> : <div className="hero-empty" />}
-      {/* Continue watching (when there is one), then what's hot on the streaming services, then the rest */}
-      {data.rows.slice(0, data.rows[0]?.style === 'landscape' ? 1 : 0).map((r) => <RowView key={r.id} row={r} caption={mode === 'desktop'} />)}
-      {(data.charts ?? []).map((c) => <ChartRow key={c.id} chart={c} />)}
-      {data.rows.slice(data.rows[0]?.style === 'landscape' ? 1 : 0).map((r) => <RowView key={r.id} row={r} caption={mode === 'desktop'} />)}
+      {top && <ChartRow chart={top} href="/new" />}
+      {data.rows.map((r) => <RowView key={r.id} row={r} caption={mode === 'desktop'} />)}
       {!data.hero && data.rows.length === 0 && <p className="empty">Nothing here yet. Add a source and Tachyon will index it.</p>}
     </div>
   );

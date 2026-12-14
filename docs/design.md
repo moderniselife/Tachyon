@@ -31,8 +31,8 @@ reference canvas is "Tachyon navigation, every platform" (Claude Design).
 | --- | --- | --- |
 | `ground` | `#0B0C10` | Everything sits on this. |
 | `ink` | `#F2F3F5` | Titles, primary text, icons, the white button. |
-| `ink-2` | `rgba(242,243,245,0.58)` | Metadata, secondary text. |
-| `ink-3` | `rgba(242,243,245,0.38)` | Unselected tabs, chevrons, hints, placeholders. |
+| `ink-2` | `rgba(242,243,245,0.68)` | Metadata, secondary text (about 7.8:1 on ground). |
+| `ink-3` | `rgba(242,243,245,0.50)` | Unselected tabs, chevrons, hints, placeholders (about 4.9:1: the dimmest any text may be). |
 | `hairline` | `rgba(255,255,255,0.08)` | 0.5 px separators (1 px on TV and Android). |
 | `fill` | `rgba(255,255,255,0.05)` | The rare tinted group (Browse tiles, a live download). |
 | `fill-2` | `rgba(255,255,255,0.10)` | Secondary buttons, unselected service chips, tracks. |
@@ -72,6 +72,25 @@ Web desktop uses the phone sizes ×1.1; the admin panel uses 14 px body, 13 px m
 - Gap between rows: phone 22, TV 44. Gap between a row title and its cards: phone 10, TV 20.
 - Corners: posters 8 (phone) / 10–14 (TV); landscape cards 8–14; tiles 14; pills fully round.
 - Posters 2:3. Landscape cards 16:9. Touch targets at least 44 px; TV focus targets at least 64 px.
+
+## Accessibility (WCAG 2.2 AA, and the platforms' own rules)
+
+- **Contrast.** Text is at least 4.5:1 on what is behind it; large text (24 px+, or 19 px bold) at
+  least 3:1. `ink-3` is the floor. Text over art always sits on a scrim (the hero's gradients). With
+  "Increase contrast" / `prefers-contrast: more`, ink-2 and ink-3 brighten and frost turns nearly
+  opaque.
+- **Focus.** Every control shows focus (2.4.7) with the white edge, at least 2 px and 3:1 against
+  what is around it; on TV the focused item also grows. A focused item is never hidden under the
+  sticky bar or the tab bar (2.4.11): pages keep scroll padding for both.
+- **Targets.** Pointer and touch targets are at least 24 × 24 CSS px (2.5.8), and 44 × 44 pt on
+  phones (Apple) / 48 × 48 dp (Android) wherever there is room. Tab bar items are full-height.
+- **Labels.** Tab bar items keep their labels: Apple's HIG says to include tab labels, they cost no
+  space, and they are what tells a newcomer where things are. Icon-only buttons have an accessible
+  name. Decorative numerals and art are hidden from screen readers; the rank is in the label.
+- **Motion.** Nothing moves on its own; with reduced motion, transitions become instant fades.
+- **TV.** Content and focus stay inside the 5 % safe area (96 px at 1080p; Android TV's 48 dp ×
+  27 dp), every control is reachable with the D-pad, and Back always goes up one level then to Home.
+- **Text size.** Layouts survive 200 % text (Dynamic Type, font scale): rows wrap, nothing clips.
 
 ## Components
 

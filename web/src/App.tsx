@@ -22,6 +22,8 @@ import Settings from './pages/Settings';
 import Person from './pages/Person';
 import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
+import NewHot from './pages/NewHot';
+import MyStuff from './pages/MyStuff';
 import Requests from './pages/Requests';
 import Issues from './pages/Issues';
 import AlbumPage from './pages/media/AlbumPage';
@@ -75,6 +77,8 @@ export default function App() {
           <Route path="collections" element={<Collections />} />
           <Route path="collections/:id" element={<Collection />} />
           <Route path="watchlist" element={<Watchlist />} />
+          <Route path="new" element={<NewHot />} />
+          <Route path="mine" element={<MyStuff />} />
           <Route path="downloads" element={<Downloads />} />
           <Route path="requests" element={<Requests />} />
           <Route path="issues" element={<Issues />} />

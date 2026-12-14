@@ -37,17 +37,18 @@
 .coll-tools .field { flex: 1 1 320px; max-width: 520px; }
 
 /* Charts: ranked posters, Netflix style, and the not-in-library sheet */
-.row-chart .row-scroll { gap: 6px; }
-.chart-card { position: relative; display: flex; align-items: flex-end; flex: 0 0 auto; width: calc(var(--poster-w) * 1.45); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
-.chart-rank { flex: 0 0 auto; width: 42%; margin-right: -14%; font-family: var(--font-head); font-weight: 800; font-size: calc(var(--poster-w) * 0.95); line-height: 0.8; letter-spacing: -0.06em; color: transparent; -webkit-text-stroke: 3px rgba(255, 255, 255, 0.55); text-align: right; z-index: 0; }
+.row-chart .row-scroll { gap: 4px; }
+.chart-card { position: relative; display: flex; align-items: flex-end; flex: 0 0 auto; height: calc(var(--poster-w) * 1.5); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
+.chart-rank { flex: 0 0 auto; margin-right: calc(var(--poster-w) * -0.18); font-family: var(--font-head); font-weight: 800; font-size: calc(var(--poster-w) * 1.5); line-height: 0.74; letter-spacing: -0.06em; color: transparent; -webkit-text-stroke: 3px rgba(255, 255, 255, 0.45); z-index: 0; transform: translateY(2%); }
+.chart-card:nth-child(n+10) .chart-rank { margin-right: calc(var(--poster-w) * -0.05); }
 .chart-poster { position: relative; z-index: 1; flex: 0 0 auto; width: var(--poster-w); aspect-ratio: 2 / 3; border-radius: var(--r-poster); overflow: hidden; background: rgba(255, 255, 255, 0.06); transition: transform var(--t-mid) var(--ease); }
 .chart-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .chart-card:hover .chart-poster, .chart-card:focus-visible .chart-poster { transform: scale(1.04); }
 .chart-card:focus-visible .chart-poster { box-shadow: var(--ring); }
 .chart-noart { display: flex; align-items: flex-end; height: 100%; padding: 10px; font-weight: 650; }
-.chart-badge { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 11px; font-weight: 600; }
+.chart-badge { position: absolute; left: 6px; bottom: 6px; padding: 3px 8px; border-radius: 999px; background: rgba(11, 12, 16, 0.78); color: var(--ink); font-size: 11px; font-weight: 600; }
 .chart-detail-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, 0.6); }
-.chart-detail { position: relative; width: min(720px, 100%); max-height: 90vh; overflow: auto; border-radius: 24px; }
+.chart-detail { position: relative; width: min(720px, 100%); max-height: 90vh; overflow: auto; border-radius: 20px; background: rgba(20, 21, 27, 0.92); -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur); border: 0.5px solid rgba(255, 255, 255, 0.12); }
 .chart-detail-bg { width: 100%; aspect-ratio: 16 / 7; object-fit: cover; display: block; mask-image: linear-gradient(180deg, #000 55%, transparent); }
 .chart-detail-body { padding: 0 22px 22px; margin-top: -40px; position: relative; }
 .chart-detail-acts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }

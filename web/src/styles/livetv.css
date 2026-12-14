@@ -25,7 +25,7 @@ a.chip { display: inline-flex; align-items: center; }
 /* guide grid */
 .gg-wrap { position: relative; }
 .gg-now-btn { position: absolute; right: 12px; top: 6px; z-index: 12; height: 28px; font-size: 12px; background: var(--surface-2); }
-.gg-scroll { position: relative; overflow: auto; height: calc(100vh - 210px); min-height: 320px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 24px; background: rgba(8, 10, 16, 0.62); -webkit-backdrop-filter: blur(30px) saturate(150%); backdrop-filter: blur(30px) saturate(150%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12); overscroll-behavior: contain; }
+.gg-scroll { position: relative; overflow: auto; height: calc(100vh - 210px); min-height: 320px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 24px; background: rgba(8, 10, 16, 0.62); -webkit-backdrop-filter: blur(30px) saturate(150%); backdrop-filter: blur(30px) saturate(150%); box-shadow: none; overscroll-behavior: contain; }
 /* The guide scrolls under its time row and channel column, so those are solid: see-through, the
    programmes behind them would make both unreadable. */
 .gg-scroll { --gg-solid: #0c0f16; }
@@ -109,7 +109,7 @@ a.chip { display: inline-flex; align-items: center; }
 /* the billboard on now: the shared billboard, set in a glass panel rather than full bleed */
 .billboard.ltv-bb { margin: 0; height: auto; min-height: 420px; max-height: none; padding: 48px; align-items: center; border-radius: var(--r-sheet); overflow: hidden; }
 .ltv-bb .bb-art img { left: auto; right: 0; width: 72%; -webkit-mask-image: none; mask-image: none; object-position: center; }
-.ltv-bb .bb-art::after { background: linear-gradient(90deg, rgba(5, 6, 10, 0.96) 28%, rgba(5, 6, 10, 0.55) 55%, rgba(5, 6, 10, 0) 80%); }
+.ltv-bb .bb-art::after { background: linear-gradient(90deg, rgba(11, 12, 16, 0.96) 28%, rgba(11, 12, 16, 0.55) 55%, rgba(11, 12, 16, 0) 80%); }
 .ltv-bb::before { content: ''; position: absolute; inset: 0; z-index: 0; background: radial-gradient(70% 90% at 0% 0%, color-mix(in srgb, var(--nw) 28%, transparent), transparent 70%); pointer-events: none; }
 .ltv-bb .bb-body { max-width: 560px; }
 .ltv-bb .bb-title { font-size: clamp(34px, 4vw, 52px); line-height: 1.02; }

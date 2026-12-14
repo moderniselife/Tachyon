@@ -6,7 +6,7 @@ import { isEpisode } from '../api/types';
 import { Art } from './Art';
 import { Badge } from './Badge';
 import { Skel } from './Skeleton';
-import { IconChevronDown } from './Icons';
+import { IconChevronRight, IconChevronDown } from './Icons';
 import { PlayLink } from './PlayLink';
 import { useSettings } from '../lib/settings';
 import { useMarks, useToggleWatchlist } from '../api/hooks';
@@ -114,7 +114,7 @@ export function PosterSkeleton({ caption = false }: { caption?: boolean }) {
 }
 
 /** Horizontally scrolling row with a heading. */
-export function Row({ title, id, children, className = '' }: { title: string; id: string; children: ReactNode; className?: string }) {
+export function Row({ title, id, children, className = '', href }: { title: string; id: string; children: ReactNode; className?: string; href?: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const { mode } = useSettings();
   const by = (dir: 1 | -1) => {
@@ -125,7 +125,10 @@ export function Row({ title, id, children, className = '' }: { title: string; id
   };
   return (
     <section className={`row ${className}`} aria-labelledby={`row-${id}`}>
-      <h2 id={`row-${id}`} className="row-title">{title}</h2>
+      {/* The row's title is its "See all", as on the Apple TV app. */}
+      <h2 id={`row-${id}`} className="row-title">
+        {href ? <Link to={href} className="row-title-link focusable">{title}<IconChevronRight size={16} /></Link> : title}
+      </h2>
       <div className="row-wrap">
         <div className="row-scroll" ref={scroller}>{children}</div>
         {mode === 'desktop' && (

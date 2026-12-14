@@ -11,8 +11,8 @@
 /* ---- sidebar ------------------------------------------------------------------------------- */
 .ad-side {
   width: 248px; flex: none; position: sticky; top: 16px; height: calc(100vh - 32px); margin: 16px 0 16px 16px; padding: 22px 12px 16px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto;
-  border-radius: 28px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)); border: 1px solid rgba(255, 255, 255, 0.11);
-  -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border-radius: 28px; background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.11);
+  -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); box-shadow: none;
 }
 .ad-brand { display: flex; align-items: center; gap: 12px; padding: 4px 8px; border-radius: 10px; }
 .ad-brand span { font-family: var(--font-head); font-weight: 650; font-size: 18px; letter-spacing: -0.02em; }
@@ -21,7 +21,7 @@
 .ad-nav-link { display: flex; align-items: center; gap: 12px; padding: 9px 12px; min-height: 40px; border-radius: 999px; color: var(--ink-2); font-size: 14.5px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .ad-nav-link svg { opacity: 0.85; flex: none; }
 .ad-nav-link:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
-.ad-nav-link.active { background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26); color: var(--text); }
+.ad-nav-link.active { background: rgba(255, 255, 255, 0.11); box-shadow: none; color: var(--text); }
 .ad-nav-link.active svg { color: var(--accent); opacity: 1; }
 .ad-back { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 999px; color: var(--ink-2); font-size: 14px; }
 .ad-back:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
@@ -51,7 +51,7 @@
 .ad-stack { display: flex; flex-direction: column; gap: 20px; }
 .ad-card {
   min-width: 0; border-radius: var(--r-panel); background: linear-gradient(180deg, rgba(20, 23, 33, 0.62), rgba(10, 11, 17, 0.7)); border: 1px solid rgba(255, 255, 255, 0.1);
-  -webkit-backdrop-filter: blur(40px) saturate(180%); backdrop-filter: blur(40px) saturate(180%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 30px 60px -36px rgba(0, 0, 0, 0.8);
+  -webkit-backdrop-filter: blur(40px) saturate(180%); backdrop-filter: blur(40px) saturate(180%); box-shadow: 0 30px 60px -36px rgba(0, 0, 0, 0.8);
 }
 .ad-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px 0; }
 .ad-card-head h2 { font-family: var(--font-head); font-size: 19px; font-weight: 650; letter-spacing: -0.02em; }
@@ -69,8 +69,8 @@ button.ad-link { background: none; border: 0; cursor: pointer; font-family: inhe
 .ad-stats-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ad-stat {
   display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 6px; padding: 18px 20px; min-width: 0; border-radius: 20px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)); border: 1px solid rgba(255, 255, 255, 0.1);
-  -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); box-shadow: none;
 }
 .ad-card .ad-stat { background: rgba(255, 255, 255, 0.04); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .ad-stat-label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
@@ -467,7 +467,7 @@ body:has(.ad-shell) .ambient { display: none; }
 
 /* ---- real tuners: discovery and signal ---- */
 .tv-found, .tv-signal { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.tv-found > li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.tv-found > li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.045); box-shadow: none; }
 .tv-found-probe { display: flex; align-items: flex-end; gap: 10px; }
 .tv-found-probe .ad-field { flex: 1; }
 .tv-signal > li { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
@@ -483,3 +483,31 @@ body:has(.ad-shell) .ambient { display: none; }
 .ad-stack-sm > * { width: 100%; }
 .ad-stack-sm > .btn { width: auto; }
 .ad-note.is-error { color: #ffb4b4; }
+
+/* ---- "Quiet glass" (docs/design.md, The admin panel): flat, dense, hairlines; frost only on menus
+   and dialogs. These come last so they win over the older rules above. */
+.ad-shell::before { background: radial-gradient(60% 40% at 80% -10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%), var(--ground); }
+.ad-side {
+  position: sticky; top: 0; height: 100vh; margin: 0; padding: 24px 12px 16px; border-radius: 0; background: transparent; border: 0;
+  border-right: 0.5px solid var(--hairline); -webkit-backdrop-filter: none; backdrop-filter: none; width: 232px;
+}
+.ad-brand span { font-weight: 600; letter-spacing: -0.02em; }
+.ad-brand em { background: transparent; border: 0; padding: 0; color: var(--ink-3); font-weight: 500; }
+.ad-nav-link { position: relative; border-radius: 8px; min-height: 36px; padding: 7px 12px; font-size: 14px; }
+.ad-nav-link:hover { background: var(--fill); }
+.ad-nav-link.active { background: var(--fill); color: var(--ink); font-weight: 600; }
+.ad-nav-link.active::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--accent); }
+.ad-nav-link.active svg { color: var(--ink); }
+.ad-back { border-radius: 8px; }
+.ad-main { padding: 32px var(--gutter, 40px) 64px; gap: 22px; }
+.ad-head h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.03em; }
+.ad-sub { font-size: 14px; color: var(--ink-2); }
+.ad-card { border-radius: 14px; background: var(--fill); border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.ad-card-head h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; }
+.ad-stat { border-radius: 14px; background: var(--fill); border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 16px 18px; }
+.ad-card .ad-stat { background: rgba(255, 255, 255, 0.035); }
+.ad-stat-value { font-size: 30px; font-weight: 600; }
+.ad-table th { font-size: 12.5px; font-weight: 500; color: var(--ink-3); border-bottom: 0.5px solid var(--hairline); }
+.ad-table td { border-bottom: 0.5px solid var(--hairline); padding: 12px 16px; }
+.ad-input { height: 40px; border-radius: 10px; background: var(--fill); border: 0.5px solid rgba(255, 255, 255, 0.12); }
+.ad-input:focus { border-color: rgba(255, 255, 255, 0.4); }

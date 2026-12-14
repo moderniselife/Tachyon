@@ -2,50 +2,68 @@
   /* Safe-area insets, as variables so screenshots can stand in for a real device's notch and home bar. */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  /* "Glass over film": see docs/design.md */
-  --night: #05060a;
-  --bg: var(--night);
-  --text: #f7f8fc;
-  --ink-2: rgba(240, 243, 255, 0.68);
-  --ink-3: rgba(240, 243, 255, 0.44);
+  /* "Quiet glass": see docs/design.md */
+  --ground: #0b0c10;
+  --night: var(--ground);
+  --bg: var(--ground);
+  --ink: #f2f3f5;
+  --text: var(--ink);
+  /* WCAG 2.2 AA on the ground: ink-2 about 7.8:1, ink-3 about 4.9:1 (both pass 4.5:1 for text). */
+  --ink-2: rgba(242, 243, 245, 0.68);
+  --ink-3: rgba(242, 243, 245, 0.5);
   --muted: var(--ink-2);
-  --muted-2: rgba(240, 243, 255, 0.8);
+  --muted-2: rgba(242, 243, 245, 0.78);
   --dim: var(--ink-3);
-  /* Surfaces are translucent: the ambient art shows through them. */
-  --surface: rgba(255, 255, 255, 0.06);
-  --surface-2: rgba(255, 255, 255, 0.1);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --fill: rgba(255, 255, 255, 0.05);
+  --fill-2: rgba(255, 255, 255, 0.1);
+  /* older names, kept so every page follows the new tokens */
+  --surface: var(--fill);
+  --surface-2: var(--fill-2);
   --surface-3: rgba(0, 0, 0, 0.28);
-  --line: rgba(255, 255, 255, 0.09);
-  --line-2: rgba(255, 255, 255, 0.16);
-  --fill: rgba(255, 255, 255, 0.08);
-  --accent: #8aa9ff;
-  --live: #ff453a;
+  --line: var(--hairline);
+  --line-2: rgba(255, 255, 255, 0.14);
+  --accent: #a8b8ff;
+  --ready: #7bd8a4;
+  --wait: #e9c46a;
+  --live: #ff5a4e;
   --ambient: #1b2233;
   --b-binge: #60a5fa;
   --b-new-ep: #a78bfa;
   --b-returning: #fbbf24;
   --b-new-series: #4ade80;
   --b-ended: #94a3b8;
-  --font-head: 'Instrument Sans Variable', 'Instrument Sans', system-ui, sans-serif;
-  --font-body: 'Inter Variable', 'Inter', system-ui, sans-serif;
-  /* Focus is a soft light edge and glow, like light catching glass, not a hard blue outline. */
-  --ring: 0 0 0 1.5px rgba(255, 255, 255, 0.7), 0 0 22px 2px color-mix(in srgb, var(--accent) 40%, transparent);
+  --font-head: 'Geist Variable', 'Geist', 'Inter Variable', system-ui, sans-serif;
+  --font-body: 'Geist Variable', 'Geist', 'Inter Variable', system-ui, sans-serif;
+  /* Focus: a crisp white edge, never a coloured ring. */
+  --ring: 0 0 0 2px var(--ground), 0 0 0 4px rgba(255, 255, 255, 0.9);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --t-fast: 160ms;
-  --t-mid: 280ms;
-  --t-slow: 420ms;
-  --r-poster: 14px;
-  --r-land: 16px;
-  --r-panel: 24px;
-  --r-sheet: 32px;
+  --t-mid: 240ms;
+  --t-slow: 360ms;
+  --r-poster: 8px;
+  --r-land: 10px;
+  --r-panel: 16px;
+  --r-sheet: 20px;
   --gutter: 48px;
+  --frost-bg: rgba(18, 19, 25, 0.62);
+  --frost-blur: blur(24px) saturate(140%);
   color-scheme: dark;
 }
 [data-mode='tv'] {
-  --ring: 0 0 0 0.4rem var(--bg), 0 0 0 0.7rem var(--accent);
+  --ring: 0 0 0 0.5rem var(--bg), 0 0 0 0.8rem rgba(255, 255, 255, 0.92);
+  --r-poster: 1.2rem;
+  --r-land: 1.4rem;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* WCAG 2.4.11: a focused control is never hidden under the fixed nav or the phone's tab bar. */
+html { scroll-padding-top: 96px; scroll-padding-bottom: 24px; }
+html[data-mode='mobile'] { scroll-padding-top: 72px; scroll-padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+html[data-mode='tv'] { scroll-padding-top: 16rem; scroll-padding-bottom: 6rem; }
+@media (prefers-contrast: more) {
+  :root { --ink-2: rgba(242, 243, 245, 0.85); --ink-3: rgba(242, 243, 245, 0.72); --hairline: rgba(255, 255, 255, 0.24); --frost-bg: rgba(14, 15, 20, 0.96); }
+}
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
 body {
   margin: 0;
@@ -55,7 +73,7 @@ body {
   font-family: var(--font-body);
   font-size: 15px;
   line-height: 1.45;
-  font-feature-settings: 'cv11', 'ss01';
+  letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -72,7 +90,7 @@ input { font: inherit; color: inherit; }
    when a menu or sheet closes); a keyboard or TV remote brings it back. Text fields keep theirs. */
 [data-input='pointer'] :focus-visible:not(input):not(textarea):not(select) { box-shadow: none; }
 [data-input='pointer'] .card:focus-visible .card-art { box-shadow: 0 24px 50px -20px rgba(0, 0, 0, 0.85); }
-[data-input='pointer'] .btn:focus-visible { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26); }
+[data-input='pointer'] .btn:focus-visible { box-shadow: none; }
 /* Controls that already paint a box-shadow keep it through the focus ring via --rest-shadow. */
 .focusable { transition: box-shadow 0.16s var(--ease), background-color 0.16s var(--ease), color 0.16s var(--ease), transform 0.2s var(--ease), border-color 0.16s var(--ease); }
 [data-mode='tv'] a, [data-mode='tv'] button { scroll-margin: 4rem 9.6rem; }
@@ -106,9 +124,9 @@ input { font: inherit; color: inherit; }
 .icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
 .avatar {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, #fff 0%), color-mix(in srgb, var(--accent) 30%, #000 40%)); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); color: #fff; font-weight: 650; font-family: var(--font-head);
+  background: linear-gradient(140deg, #8fa2ff, #4e62d8); border: 0; color: #fff; font-weight: 600; font-family: var(--font-head);
 }
-.avatar:hover { border-color: rgba(255, 255, 255, 0.3); }
+.avatar:hover { filter: brightness(1.08); }
 
 [data-mode='tv'] .btn { height: auto; padding: 1.8rem 3.4rem; font-size: 2.4rem; border-radius: 999px; gap: 1.4rem; }
 [data-mode='tv'] .btn-primary { padding: 1.8rem 3.6rem; font-weight: 600; }

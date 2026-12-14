@@ -12,7 +12,7 @@ const PORT = 5198;
 const base = `http://127.0.0.1:${PORT}`;
 const server = spawn('npx', ['vite', '--mode', 'mock', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { cwd: root, stdio: 'ignore', detached: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-for (let i = 0; i < 80; i++) {
+for (let i = 0; i < 240; i++) {
   try { if ((await fetch(base)).ok) break; } catch { /* retry */ }
   await wait(250);
 }
@@ -28,6 +28,7 @@ for (const [label, viewport, mobile] of sizes) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: mobile ? 2 : 1, hasTouch: mobile, isMobile: mobile });
   await ctx.addInitScript(() => {
     localStorage.setItem('tachyon.token', 'mock-token');
+    sessionStorage.setItem('tachyon.profilePicked', '1');
     localStorage.setItem('tachyon.user', JSON.stringify({ id: 'u1', name: 'joe', admin: true }));
     localStorage.setItem('tachyon.profiles', JSON.stringify([{ id: 'p1', name: 'Joe', color: '#7C9CFF' }]));
   });

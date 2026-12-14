@@ -27,6 +27,9 @@ const profiles = [
 ];
 const pages = [
   ['home', '/'],
+  ['new', '/new'],
+  ['mine', '/mine'],
+  ['downloads', '/downloads'],
   ['library', '/library/anime'],
   ['title', '/title/the-office'],
   ['player', '/play/the-office-s2e5'],
@@ -38,6 +41,7 @@ for (const p of profiles) {
   await ctx.addInitScript(() => {
     localStorage.setItem('tachyon.token', 'mock-token');
     localStorage.setItem('tachyon.user', JSON.stringify({ id: 'u1', name: 'demo' }));
+    sessionStorage.setItem('tachyon.profilePicked', '1');
     localStorage.setItem('tachyon.profiles', JSON.stringify([{ id: 'p1', name: 'Joe', color: '#7C9CFF' }]));
   });
   const page = await ctx.newPage();
@@ -48,7 +52,7 @@ for (const p of profiles) {
     const q = [p.query, route.startsWith('/play') ? media.slice(1) : ''].filter(Boolean).join('&');
     await page.goto(`${base}${route}${q ? sep + q : ''}`, { waitUntil: 'networkidle' });
     await wait(route.startsWith('/play') ? 1800 : 700);
-    if (p.name === 'tv' && name === 'home') await page.waitForSelector('.hero-play');
+    if (p.name === 'tv' && name === 'home') await page.waitForSelector('.hero-play', { timeout: 8000 }).catch(() => console.log('no hero-play on tv home'));
     if (name === 'player') await page.mouse.move(300, 300);
     await page.screenshot({ path: path.join(out, `${p.name}-${name}.png`) });
     console.log('shot', p.name, name);

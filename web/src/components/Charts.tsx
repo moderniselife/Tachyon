@@ -20,7 +20,7 @@ function ChartCard({ item, onPick }: { item: ChartItem; onPick: (i: ChartItem) =
 }
 
 /** What the library doesn't have: its poster and story, the trailer, and Request. */
-function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () => void }) {
+export function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () => void }) {
   const reqs = useRequestsStatus();
   const [trailer, setTrailer] = useState<string | null>(null);
   const [noTrailer, setNoTrailer] = useState(false);
@@ -51,13 +51,13 @@ function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () => void }
 }
 
 /** A chart as a row of ranked posters. In the library: opens the title. Not: details, trailer, Request. */
-export function ChartRow({ chart }: { chart: Chart }) {
+export function ChartRow({ chart, href }: { chart: Chart; href?: string }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState<ChartItem | null>(null);
   const pick = (i: ChartItem) => (i.titleId ? navigate(`/title/${i.titleId}`) : setOpen(i));
   return (
     <>
-      <Row id={`chart-${chart.id}`} title={chart.name} className="row-chart">
+      <Row id={`chart-${chart.id}`} title={chart.name} className="row-chart" href={href}>
         {chart.items.map((it) => <ChartCard key={`${it.mediaType}-${it.tmdbId}`} item={it} onPick={pick} />)}
       </Row>
       {open && <ChartDetail item={open} onClose={() => setOpen(null)} />}

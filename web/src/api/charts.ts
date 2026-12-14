@@ -23,12 +23,21 @@ export interface Chart {
   kind: 'official' | 'popular' | 'custom';
   week: string | null;
   items: ChartItem[];
+  /** Titles like the #1 that the library already has. */
+  related?: ChartItem[];
 }
 
-export const useCharts = (enabled = true) =>
+export interface ChartsResponse {
+  charts: Chart[];
+  region: string;
+  regions?: { code: string; name: string }[];
+  building: boolean;
+}
+
+export const useCharts = (enabled = true, region?: string) =>
   useQuery({
-    queryKey: ['charts'],
-    queryFn: ({ signal }) => api.get<{ charts: Chart[]; region: string; building: boolean }>('/charts', undefined, signal),
+    queryKey: ['charts', region ?? ''],
+    queryFn: ({ signal }) => api.get<ChartsResponse>('/charts', region ? { region } : undefined, signal),
     enabled,
     staleTime: 10 * 60_000,
     // the first build after a restart takes a minute

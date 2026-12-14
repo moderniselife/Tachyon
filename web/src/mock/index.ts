@@ -1,3 +1,4 @@
+import { mockCharts } from './charts';
 import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
@@ -122,8 +123,9 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (method === 'GET' && path === '/home') {
     const h = db.home();
     h.rows.splice(1, 0, ...homeRows());
-    return json(h);
+    return json({ ...h, charts: mockCharts(null).charts });
   }
+  if (method === 'GET' && path === '/charts') return json(mockCharts(q.get('region')));
   if (method === 'GET' && path === '/libraries') return json(mockLibraries());
   if (method === 'GET' && path === '/status') return json(db.STATUS);
   if (method === 'GET' && path === '/search') return json({ items: db.search(q.get('q') ?? '') });

@@ -120,6 +120,19 @@ object RequestLogic {
 /** Chromecast: profile and URL rules from web/src/lib/cast.ts. */
 object CastLogic {
     const val APP_ID = "CC1AD845" // the Default Media Receiver
+    const val PREFS = "tachyon_cast"
+    const val KEY_APP_ID = "receiverAppId"
+
+    /** The receiver to launch: the server's Tachyon receiver when it has one, else the Default Media Receiver. */
+    fun receiverId(server: String?): String {
+        val id = server?.trim()?.uppercase().orEmpty()
+        return if (id.length == 8 && id.all { it in '0'..'9' || it in 'A'..'F' }) id else APP_ID
+    }
+
+    /** Remembers the server's receiver for the next start (Cast reads it once, as the app starts). */
+    fun remember(context: android.content.Context, server: String?) {
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putString(KEY_APP_ID, receiverId(server)).apply()
+    }
 
     /** What a Chromecast plays; [uhd] adds HEVC and 2160p for devices that report 4K. */
     fun profile(uhd: Boolean = false) = DeviceProfile(

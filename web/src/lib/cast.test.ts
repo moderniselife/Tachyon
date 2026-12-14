@@ -246,3 +246,13 @@ describe('loadCastSdk', () => {
     await expect(p).resolves.toBe(false);
   });
 });
+
+describe('receiver app id', () => {
+  it("uses the server's registered receiver, else the Default Media Receiver", async () => {
+    const { receiverAppId } = await import('./cast');
+    expect(receiverAppId('a1b2c3d4')).toBe('A1B2C3D4');
+    expect(receiverAppId(undefined)).toBe(CAST_APP_ID);
+    expect(receiverAppId('nope')).toBe(CAST_APP_ID);
+    expect(receiverAppId('')).toBe(CAST_APP_ID);
+  });
+});

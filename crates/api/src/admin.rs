@@ -625,6 +625,7 @@ fn defs() -> Vec<Def> {
             ..d("transcode_hw_accel", "Hardware acceleration", "playback", Ty::Select, json!("auto"), false, "Encoder to prefer; auto picks what ffmpeg finds.")
         },
         Def { min: Some(0.0), max: Some(64.0), ..d("transcode_threads", "Software encoder threads", "playback", Ty::Int, json!(0), false, "Threads for software encodes (0 = let ffmpeg decide).") },
+        d("cast_app_id", "Chromecast receiver app ID", "playback", Ty::String, json!(""), false, "The 8-character app ID of Tachyon's own Chromecast receiver, from the Google Cast SDK Developer Console (register <your server>/cast/receiver.html). Empty: Google's Default Media Receiver."),
         Def { min: Some(0.0), max: Some(200_000.0), ..d("remote_max_bitrate_kbps", "Remote bitrate cap (kbps)", "remote", Ty::Int, json!(0), false, "Most a client outside your local network may pull (0 = no cap). Files above it are transcoded when transcoding is on.") },
         d("update_check_enabled", "Check for updates", "general", Ty::Bool, json!(true), false, "Ask GitHub once every 12 hours whether a newer release exists, and show a notice on the dashboard."),
         Def { min: Some(0.0), max: Some(16.0), ..d("download_transcodes", "Download conversions", "playback", Ty::Int, json!(1), false, "Offline downloads converted at once. They pause while viewers need every transcode slot (0 = only original-quality downloads).") },

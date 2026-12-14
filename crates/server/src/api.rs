@@ -454,6 +454,10 @@ fn is_web_page(req: &Request) -> bool {
 /// else. Scripts injected through a title's metadata would have nowhere to come from.
 const CSP: &str = "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https://www.gstatic.com; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
+/// The Chromecast receiver page (/cast/receiver.html): the Cast framework loads its player,
+/// styles and fonts from gstatic, and the page runs on the Chromecast, not in a browser tab.
+const CAST_CSP: &str = "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://www.gstatic.com https://fonts.googleapis.com; img-src 'self' data: blob: https: http:; media-src 'self' blob: data: https:; font-src 'self' data: https://www.gstatic.com https://fonts.gstatic.com; connect-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
 /// Headers on every answer: no type sniffing, only the origin (never a path with a token in it)
 /// sent as a referrer to other sites,
 /// no framing of the app by other sites, and the content policy on HTML.
@@ -461,6 +465,7 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     use axum::http::header::{
         HeaderValue, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
     };
+    let cast_page = req.uri().path().starts_with("/cast/");
     let mut res = next.run(req).await;
     let html = res
         .headers()
@@ -477,7 +482,7 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
         h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
         h.insert(
             axum::http::header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(CSP),
+            HeaderValue::from_static(if cast_page { CAST_CSP } else { CSP }),
         );
     }
     res

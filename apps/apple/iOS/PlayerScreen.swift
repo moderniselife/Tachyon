@@ -209,7 +209,7 @@ struct PlayerScreen: View {
             }
             .padding(.trailing, 16)
             }
-            .glassSurface(shape: Capsule())
+            .playerChrome(Capsule())
             Spacer(minLength: 8)
             HStack(spacing: 0) {
             if controller.versions.count > 1 {
@@ -338,7 +338,7 @@ struct PlayerScreen: View {
             }
             .opacity(hasTrackMenus ? 1 : 0)
             .padding(.horizontal, hasTrackMenus ? 4 : 0)
-            .glassSurface(shape: Capsule())
+            .playerChrome(Capsule())
             .frame(width: hasTrackMenus ? nil : 0)
         }
     }
@@ -375,7 +375,7 @@ struct PlayerScreen: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 10)
-        .glassSurface(shape: Capsule())
+        .playerChrome(Capsule())
     }
 
     private var scrubber: some View {
@@ -428,7 +428,7 @@ struct PlayerScreen: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .glassSurface(shape: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
+        .playerChrome(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
     }
 
     /// Chapter starts as thin marks over the slider track (the track is inset by about the thumb radius).
@@ -739,5 +739,15 @@ struct TrickplayPreview: View {
         if let data = await ImageCache.shared.data(for: url), let img = UIImage(data: data) {
             sheets[n] = img
         }
+    }
+}
+
+private extension View {
+    /// The player's controls sit on a flat dark tint, not glass: glass over moving video makes the
+    /// system compositor sample every frame, and on a long, high-bitrate film that work is what
+    /// the screen server ran out of memory doing (a respring). Same look, a fraction of the cost.
+    func playerChrome<S: Shape>(_ shape: S) -> some View {
+        background(Color.black.opacity(0.55), in: shape)
+            .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 0.5))
     }
 }

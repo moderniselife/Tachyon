@@ -149,6 +149,11 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         val features = Features(libs, featuresVm.liveEnabled, featuresVm.requestsEnabled, featuresVm.youtubeEnabled)
         val me: ProfilesVm = viewModel(factory = VmFactory { ProfilesVm(app) })
         LaunchedEffect(settings.token) { me.refresh() }
+        // Tachyon's own Chromecast receiver, when the server has one: Cast picks it up next start.
+        val castCtx = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(settings.token) {
+            runCatching { app.api.status() }.onSuccess { dev.tachyon.android.data.CastLogic.remember(castCtx, it.castAppId) }
+        }
 
         fun playQueue(req: QueueRequest) {
             scope.launch {

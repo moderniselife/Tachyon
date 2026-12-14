@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
 import { deviceSupportsUhd, getCastState, initCast, subscribeCast, type RemoteState } from './cast';
 import { useSettings } from './settings';
+import { api } from '../api/client';
 
 export interface CastHook extends RemoteState {
   /** Show the cast button: the SDK is loaded and a device is around (or we are connected). */
@@ -12,7 +13,14 @@ export interface CastHook extends RemoteState {
 export function useCast(): CastHook {
   const { castEnabled } = useSettings();
   useEffect(() => {
-    if (castEnabled) void initCast({ enabled: true, mock: import.meta.env.VITE_MOCK === '1' });
+    if (castEnabled) {
+      void initCast({
+        enabled: true,
+        mock: import.meta.env.VITE_MOCK === '1',
+        // Tachyon's own receiver, when the admin registered one
+        appId: () => api.get<{ castAppId?: string }>('/status').then((s) => s.castAppId),
+      });
+    }
   }, [castEnabled]);
   const s = useSyncExternalStore(subscribeCast, getCastState, getCastState);
   return { ...s, showButton: castEnabled && (s.available || s.connected), uhd: deviceSupportsUhd(s.model) };

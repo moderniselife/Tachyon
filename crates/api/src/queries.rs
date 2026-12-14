@@ -1112,6 +1112,7 @@ impl Q<'_> {
                     latency_ms: latency,
                 })
                 .collect(),
+            cast_app_id: None,
             median_start_ms: self.hooks.median_start_ms(),
             metadata_done: self.hooks.metadata_progress().map(|p| p.0),
             metadata_total: self.hooks.metadata_progress().map(|p| p.1),

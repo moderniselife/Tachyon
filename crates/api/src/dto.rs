@@ -525,6 +525,10 @@ pub struct ServerStatus {
     pub metadata_done: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata_total: Option<u64>,
+    /// The Chromecast receiver senders should launch: the Tachyon receiver's app ID when the
+    /// admin registered one, else absent (Google's Default Media Receiver).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_app_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

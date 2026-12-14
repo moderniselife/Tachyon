@@ -4,6 +4,13 @@
 import type { ClientProfile, PlaySession, PlaySubtitle } from '../api/types';
 
 export const CAST_APP_ID = 'CC1AD845'; // the Default Media Receiver
+
+/** The receiver to launch: Tachyon's own when the server has one registered (GET /status
+ * `castAppId`), else the Default Media Receiver. */
+export function receiverAppId(serverAppId?: string | null): string {
+  const id = (serverAppId ?? '').trim().toUpperCase();
+  return /^[0-9A-F]{8}$/.test(id) ? id : CAST_APP_ID;
+}
 export const CAST_SDK_URL = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
 export const CAST_STORE_KEY = 'tachyon.cast';
 
@@ -295,10 +302,10 @@ interface Api {
 let api: Api | null = null;
 
 /** Wire the framework to the store. Idempotent; the globals are injectable for tests. */
-export function attachCast(fw: CastFramework, ch: ChromeCast): void {
+export function attachCast(fw: CastFramework, ch: ChromeCast, appId: string = CAST_APP_ID): void {
   if (api) return;
   const ctx = fw.CastContext.getInstance();
-  ctx.setOptions({ receiverApplicationId: CAST_APP_ID, autoJoinPolicy: ch.cast.AutoJoinPolicy.ORIGIN_SCOPED, resumeSavedSession: false });
+  ctx.setOptions({ receiverApplicationId: appId, autoJoinPolicy: ch.cast.AutoJoinPolicy.ORIGIN_SCOPED, resumeSavedSession: false });
   const player = new fw.RemotePlayer();
   const controller = new fw.RemotePlayerController(player);
   api = { fw, ch, ctx, player, controller };
@@ -325,13 +332,14 @@ export function attachCast(fw: CastFramework, ch: ChromeCast): void {
 }
 
 /** Load the SDK if allowed and wire it up. Safe to call repeatedly; never throws. */
-export async function initCast(opts: { enabled: boolean; mock?: boolean; ua?: string }): Promise<void> {
+export async function initCast(opts: { enabled: boolean; mock?: boolean; ua?: string; appId?: () => Promise<string | null | undefined> }): Promise<void> {
   if (api) return;
   if (!shouldLoadCastSdk({ ua: opts.ua ?? navigator.userAgent, enabled: opts.enabled, mock: opts.mock })) return;
   try {
-    if (!(await loadCastSdk())) return;
+    const [loaded, serverId] = await Promise.all([loadCastSdk(), opts.appId?.().catch(() => null) ?? Promise.resolve(null)]);
+    if (!loaded) return;
     const w = window as CastWindow;
-    if (w.cast?.framework && w.chrome?.cast) attachCast(w.cast.framework, w.chrome as ChromeCast);
+    if (w.cast?.framework && w.chrome?.cast) attachCast(w.cast.framework, w.chrome as ChromeCast, receiverAppId(serverId));
   } catch {
     /* casting is optional */
   }

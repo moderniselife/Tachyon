@@ -23,7 +23,9 @@ import dev.tachyon.android.data.CastLogic
 /** Registered in the manifest; points the Cast framework at the Default Media Receiver. */
 class CastOptionsProvider : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions =
-        CastOptions.Builder().setReceiverApplicationId(CastLogic.APP_ID).build()
+        CastOptions.Builder().setReceiverApplicationId(
+            CastLogic.receiverId(context.getSharedPreferences(CastLogic.PREFS, Context.MODE_PRIVATE).getString(CastLogic.KEY_APP_ID, null)),
+        ).build()
 
     override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
 }

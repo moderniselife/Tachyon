@@ -901,7 +901,16 @@ async fn search(
 }
 
 async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<ServerStatus>, ApiError> {
-    Ok(Json(state.q().status().await?))
+    let mut s = state.q().status().await?;
+    s.cast_app_id = cast_app_id(&state).await;
+    Ok(Json(s))
+}
+
+/// The admin's registered Tachyon Chromecast receiver (`cast_app_id`), when it looks like one.
+async fn cast_app_id(state: &ApiState) -> Option<String> {
+    let v = admin::saved_setting(&state.catalog, "cast_app_id").await?;
+    let id = v.as_str()?.trim().to_ascii_uppercase();
+    (id.len() == 8 && id.chars().all(|c| c.is_ascii_hexdigit())).then_some(id)
 }
 
 #[derive(Deserialize)]

@@ -173,6 +173,9 @@ class CastLogicTest {
         val u = CastLogic.profile(uhd = true)
         assertEquals(listOf("h264", "hevc"), u.videoCodecs); assertEquals(2160, u.maxHeight)
         assertEquals("CC1AD845", CastLogic.APP_ID)
+        assertEquals("A1B2C3D4", CastLogic.receiverId("a1b2c3d4"))
+        assertEquals("CC1AD845", CastLogic.receiverId(null))
+        assertEquals("CC1AD845", CastLogic.receiverId("nope"))
     }
 
     @Test fun uhdFromModelName() {

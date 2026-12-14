@@ -239,6 +239,8 @@ data class ServerStatus(
     val totalFiles: Long? = null,
     val sources: List<SourceStatus> = emptyList(),
     val medianStartMs: Long? = null,
+    /** Tachyon's own Chromecast receiver, when the admin registered one. */
+    val castAppId: String? = null,
 )
 
 @Serializable

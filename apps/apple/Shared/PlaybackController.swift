@@ -160,6 +160,9 @@ final class PlaybackController {
                let i = externalSubtitles.firstIndex(where: { $0.index == t.index }) {
                 selectExternalSubtitle(i)
             }
+        } else if selectedExternal == nil, let i = externalSubtitles.firstIndex(where: { $0.default == true }) {
+            // the server marks the one to show (the profile's "always show subtitles" language)
+            selectExternalSubtitle(i)
         }
         // Loud titles are turned down (never up); AirPlay is allowed.
         player.volume = LoudnessLogic.factor(s.loudness, enabled: app?.evenOutVolume ?? true)

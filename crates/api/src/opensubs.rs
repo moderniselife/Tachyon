@@ -400,10 +400,6 @@ async fn download(
     let s = configured(&state).await?;
     let tid = parse_id(&id)?;
     state.qa(&a).await?.check_title(tid).await?;
-    let pb = state
-        .hooks
-        .playback()
-        .ok_or_else(|| ApiError::unavailable("playback is not set up on this server"))?;
     let lang = langs(Some(&b.language))?;
     if lang.contains(',') {
         return Err(ApiError::bad_request("language must be one code"));
@@ -415,24 +411,54 @@ async fn download(
         ),
         None => None,
     };
+    let v = fetch_into(
+        &state,
+        &s,
+        tid.0,
+        file_id,
+        b.os_file_id,
+        &lang,
+        b.label.clone(),
+    )
+    .await?;
+    Ok(Json(
+        json!({ "saved": true, "remaining": v.get("remaining"), "resetTime": v.get("reset_time_utc") }),
+    ))
+}
+
+/// Downloads OpenSubtitles file `os_file_id` and keeps it with the title's file (`file_id`, or
+/// its best copy) in `lang`. Returns OpenSubtitles' answer (download quota).
+async fn fetch_into(
+    state: &ApiState,
+    s: &Settings,
+    title: i64,
+    file_id: Option<i64>,
+    os_file_id: i64,
+    lang: &str,
+    label: Option<String>,
+) -> Result<Value, ApiError> {
+    let pb = state
+        .hooks
+        .playback()
+        .ok_or_else(|| ApiError::unavailable("playback is not set up on this server"))?;
     let target: Option<(String, String)> = sqlx::query_as(
         "SELECT s.name, q.path FROM file_quality q JOIN sources s ON s.id = q.source_id
          WHERE q.title_id = $1 AND q.state = 'available' AND ($2::bigint IS NULL OR q.file_id = $2)
          ORDER BY (s.health = 'down'), q.score DESC, q.size DESC LIMIT 1",
     )
-    .bind(tid.0)
+    .bind(title)
     .bind(file_id)
     .fetch_optional(state.catalog.pool())
     .await?;
     let (source, path) =
         target.ok_or_else(|| ApiError::not_found("no such version of this title"))?;
-    let token = login(&s).await?;
+    let token = login(s).await?;
     let v = call(
-        &s,
+        s,
         reqwest::Method::POST,
         "/download",
         &[],
-        Some(json!({ "file_id": b.os_file_id, "sub_format": "srt" })),
+        Some(json!({ "file_id": os_file_id, "sub_format": "srt" })),
         token.as_deref(),
     )
     .await?;
@@ -459,22 +485,96 @@ async fn download(
         return Err(ApiError::bad_gateway("the subtitle file is too big"));
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    let label = b
-        .label
-        .clone()
+    let label = label
         .or_else(|| {
             v.get("file_name")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         })
-        .unwrap_or_else(|| format!("OpenSubtitles {}", b.os_file_id));
+        .unwrap_or_else(|| format!("OpenSubtitles {os_file_id}"));
     let label = format!("OS {}", label.trim_end_matches(".srt"));
-    pb.save_downloaded(&source, &path, &lang, &label, &text)
+    pb.save_downloaded(&source, &path, lang, &label, &text)
         .await
         .map_err(|e| ApiError::internal(&e.to_string()))?;
-    Ok(Json(
-        json!({ "saved": true, "remaining": v.get("remaining"), "resetTime": v.get("reset_time_utc") }),
-    ))
+    Ok(v)
+}
+
+/// The language a profile wants subtitles in automatically ("always on" with a preferred
+/// language), when OpenSubtitles is set up on this server.
+pub(crate) async fn auto_language(
+    state: &ApiState,
+    profile: tachyon_catalog::ProfileId,
+) -> Option<String> {
+    let (on, lang): (bool, Option<String>) =
+        sqlx::query_as("SELECT auto_subtitles, subtitle_language FROM profiles WHERE id = $1")
+            .bind(profile.0)
+            .fetch_optional(state.catalog.pool())
+            .await
+            .ok()
+            .flatten()?;
+    let lang = lang.filter(|l| !l.is_empty())?;
+    if !on || configured(state).await.is_err() {
+        return None;
+    }
+    Some(lang)
+}
+
+/// Whether a subtitle list already has `lang` (two-letter, or its three-letter form).
+pub(crate) fn has_language(subs: &[crate::dto::SubtitleDto], lang: &str) -> bool {
+    let three = crate::ai::three_letter(lang);
+    subs.iter().any(|t| {
+        t.language.as_deref().is_some_and(|l| {
+            let l = l.to_ascii_lowercase();
+            l == lang || l.starts_with(&format!("{lang}-")) || three.is_some_and(|t3| l == t3)
+        })
+    })
+}
+
+/// Finds the best OpenSubtitles match for a title in `lang` and keeps it with the file. `false`
+/// when there was none.
+pub(crate) async fn auto_fetch(
+    state: &ApiState,
+    title: i64,
+    file_id: Option<i64>,
+    lang: &str,
+) -> Result<bool, ApiError> {
+    // one try per title and language a day: OpenSubtitles' download quota is small
+    {
+        static TRIED: Mutex<Vec<(i64, String, Instant)>> = Mutex::new(Vec::new());
+        let mut t = TRIED.lock().expect("tried lock");
+        t.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(24 * 3600));
+        if t.iter().any(|(id, l, _)| *id == title && l == lang) {
+            return Ok(false);
+        }
+        t.push((title, lang.to_owned(), Instant::now()));
+    }
+    let s = configured(state).await?;
+    let mut query = lookup(state.catalog.pool(), title).await?;
+    query.push(("languages", langs(Some(lang))?));
+    query.sort_by(|x, y| x.0.cmp(y.0));
+    let v = call(&s, reqwest::Method::GET, "/subtitles", &query, None, None).await?;
+    // best first (people-made, trusted, most downloaded); plain over hearing-impaired
+    let mut hits = hits_from(&v);
+    hits.sort_by_key(|h| h.machine_translated || h.ai_translated);
+    let Some(best) = hits
+        .iter()
+        .find(|h| !h.hearing_impaired && !h.machine_translated && !h.ai_translated)
+        .or_else(|| hits.first())
+    else {
+        return Ok(false);
+    };
+    fetch_into(
+        state,
+        &s,
+        title,
+        file_id,
+        best.os_file_id,
+        lang,
+        Some(best.release.clone()),
+    )
+    .await?;
+    tracing::info!(title, lang, release = %best.release, "subtitles fetched automatically");
+    Ok(true)
 }
 
 async fn admin_config(

@@ -330,7 +330,14 @@ class SearchVm(private val app: AppContainer) : ViewModel() {
 
 class SettingsVm(private val app: AppContainer) : ViewModel() {
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
-    init { viewModelScope.launch { status = loading { app.api.status() } } }
+    /** The profile's subtitle language and always-on subtitles (kept on the server). */
+    var prefs by mutableStateOf<dev.tachyon.android.data.Preferences?>(null)
+    init {
+        viewModelScope.launch { status = loading { app.api.status() } }
+        viewModelScope.launch { prefs = runCatching { app.api.preferences() }.getOrNull() }
+    }
+    fun setSubtitleLanguage(code: String) { viewModelScope.launch { runCatching { app.api.setPreferences(subtitleLanguage = code) }.onSuccess { prefs = it } } }
+    fun setAutoSubtitles(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(autoSubtitles = on) }.onSuccess { prefs = it } } }
     fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
     fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }

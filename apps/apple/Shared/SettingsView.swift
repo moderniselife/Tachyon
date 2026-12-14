@@ -66,6 +66,8 @@ struct SettingsView: View {
                     #endif
                 }
 
+                group("Subtitles") { SubtitleSettingsRows() }
+
                 #if os(iOS)
                 group("Downloads") { DownloadSettingsRows() }
                 #endif
@@ -221,3 +223,63 @@ private struct CarPlaySettingsRows: View {
     }
 }
 #endif
+
+/// The profile's subtitle language and "always show subtitles" (fetched from OpenSubtitles when a
+/// file has none). Saved on the server, so it follows the profile to every device.
+private struct SubtitleSettingsRows: View {
+    @Environment(AppModel.self) private var app
+    @State private var language = ""
+    @State private var always = false
+    @State private var loaded = false
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            Picker(selection: Binding(get: { language }, set: { v in language = v; save(language: v) })) {
+                Text("No preference").tag("")
+                ForEach(SubtitleLogic.options(including: language.isEmpty ? "en" : language), id: \.code) { l in
+                    Text(l.name).tag(l.code)
+                }
+            } label: {
+                Text("Subtitle language")
+            }
+            .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+            Toggle(isOn: Binding(get: { always }, set: { v in always = v; save(always: v) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Always show subtitles")
+                    Text(language.isEmpty
+                         ? "Pick a language first."
+                         : "On for everything in \(SubtitleLogic.languageName(language)). When a file has none, Tachyon downloads them as it starts.")
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .disabled(language.isEmpty || !loaded)
+            .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+            if let error {
+                Text(error).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.wait)
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard let client = app.client, let p = try? await client.subtitlePreferences() else { return }
+        language = p.subtitleLanguage ?? ""
+        always = p.autoSubtitles ?? false
+        loaded = true
+    }
+
+    private func save(language: String? = nil, always: Bool? = nil) {
+        guard let client = app.client else { return }
+        Task {
+            do {
+                let p = try await client.setSubtitlePreferences(language: language, always: always)
+                self.language = p.subtitleLanguage ?? ""
+                self.always = p.autoSubtitles ?? false
+                error = nil
+            } catch {
+                self.error = "Couldn't save that."
+            }
+        }
+    }
+}

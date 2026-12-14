@@ -230,6 +230,18 @@ public final class TachyonClient: @unchecked Sendable {
         return s.enabled
     }
 
+    /// `GET /preferences`: the profile's subtitle language and whether subtitles are always on.
+    public func subtitlePreferences() async throws -> SubtitlePreferences {
+        try await get("/preferences")
+    }
+
+    /// `PUT /preferences`: change the language (`""` clears it) and/or always-on subtitles.
+    public func setSubtitlePreferences(language: String? = nil, always: Bool? = nil) async throws -> SubtitlePreferences {
+        // nil fields are left out, so only what's given changes
+        struct B: Encodable { let subtitleLanguage: String?; let autoSubtitles: Bool? }
+        return try decode(try await send("PUT", "/preferences", body: try JSONEncoder().encode(B(subtitleLanguage: language, autoSubtitles: always))))
+    }
+
     /// `GET /preferences`: the profile's preferred subtitle language, nil when unset.
     public func preferredSubtitleLanguage() async throws -> String? {
         let p: SubtitlePreferences = try await get("/preferences")

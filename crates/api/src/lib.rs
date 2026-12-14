@@ -1014,10 +1014,10 @@ async fn play(
         .playable_target(id, a.profile)
         .await?
         .ok_or_else(|| ApiError::not_found("nothing playable"))?;
-    let session_id = hex::encode(rand::random::<[u8; 12]>());
+    let mut session_id = hex::encode(rand::random::<[u8; 12]>());
     let mut play = match state
         .q()
-        .play_session(target, a.profile, &a.token, &session_id, req)
+        .play_session(target, a.profile, &a.token, &session_id, req.clone())
         .await
     {
         Ok(p) => p,
@@ -1029,6 +1029,47 @@ async fn play(
             return Err(e);
         }
     };
+    // "Always show subtitles": a file with none in the profile's language gets one from
+    // OpenSubtitles. A few seconds' wait at most; a slower search finishes for next time.
+    if let Some(lang) = opensubs::auto_language(&state, a.profile).await {
+        if !opensubs::has_language(&play.subtitles, &lang) {
+            let file = play.file_id.parse::<i64>().ok();
+            let st = state.clone();
+            let title = target.0;
+            let l = lang.clone();
+            let job = tokio::spawn(async move { opensubs::auto_fetch(&st, title, file, &l).await });
+            if let Ok(Ok(Ok(true))) =
+                tokio::time::timeout(std::time::Duration::from_secs(6), job).await
+            {
+                // start again so the session lists the new subtitle
+                let again = hex::encode(rand::random::<[u8; 12]>());
+                if let Ok(p) = state
+                    .q()
+                    .play_session(target, a.profile, &a.token, &again, req)
+                    .await
+                {
+                    if let Some(pb) = state.hooks.playback() {
+                        pb.stop(&session_id).await;
+                    }
+                    if let Some(f) = &state.friends {
+                        f.release(&session_id).await;
+                    }
+                    session_id = again;
+                    play = p;
+                }
+            }
+        }
+        // the one in their language is the one that comes on
+        if let Some(t) = play
+            .subtitles
+            .iter()
+            .position(|t| opensubs::has_language(std::slice::from_ref(t), &lang))
+        {
+            for (i, s) in play.subtitles.iter_mut().enumerate() {
+                s.default = i == t;
+            }
+        }
+    }
     ai::add_tracks(&state, a.profile, &session_id, &mut play).await;
     let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
     // The health canary plays real files but must not make the indexer read the next episodes too.

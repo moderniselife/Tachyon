@@ -55,13 +55,27 @@ export const useRecap = (id: string | undefined, enabled: boolean) =>
     retry: false,
   });
 
+export interface Preferences {
+  subtitleLanguage: string | null;
+  /** Subtitles on for everything in subtitleLanguage, fetched from OpenSubtitles when a file has none. */
+  autoSubtitles?: boolean;
+}
+
 export const usePreferences = () =>
-  useQuery({ queryKey: ['preferences'], queryFn: ({ signal }) => api.get<{ subtitleLanguage: string | null }>('/preferences', undefined, signal), staleTime: 60_000 });
+  useQuery({ queryKey: ['preferences'], queryFn: ({ signal }) => api.get<Preferences>('/preferences', undefined, signal), staleTime: 60_000 });
 
 export function useSetSubtitleLanguage() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (subtitleLanguage: string | null) => api.put<{ subtitleLanguage: string | null }>('/preferences', { subtitleLanguage }),
+    mutationFn: (subtitleLanguage: string | null) => api.put<Preferences>('/preferences', { subtitleLanguage }),
+    onSuccess: (r) => qc.setQueryData(['preferences'], r),
+  });
+}
+
+export function useSetAutoSubtitles() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (autoSubtitles: boolean) => api.put<Preferences>('/preferences', { autoSubtitles }),
     onSuccess: (r) => qc.setQueryData(['preferences'], r),
   });
 }

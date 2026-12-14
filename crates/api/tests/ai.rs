@@ -1122,6 +1122,31 @@ async fn recaps_only_use_what_the_profile_has_watched_and_are_cached() {
 }
 
 #[tokio::test]
+async fn always_on_subtitles_is_a_profile_setting() {
+    let t = t!();
+    assert_eq!(
+        t.ok("GET", "/preferences", None).await["autoSubtitles"],
+        false
+    );
+    let v = t
+        .ok(
+            "PUT",
+            "/preferences",
+            Some(json!({"autoSubtitles": true, "subtitleLanguage": "en"})),
+        )
+        .await;
+    assert_eq!(v["autoSubtitles"], true);
+    assert_eq!(v["subtitleLanguage"], "en");
+    assert_eq!(
+        t.call("PUT", "/preferences", Some(json!({"autoSubtitles": "yes"})))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn preferred_subtitle_language_is_a_profile_setting() {
     let t = t!();
     assert_eq!(

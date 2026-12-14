@@ -1,5 +1,7 @@
 package dev.tachyon.android.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
@@ -73,6 +75,23 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
             Group("Playback") {
                 ToggleRow("Even out volume", "Turn loud titles down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
                 if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)
+            }
+        }
+        item {
+            Group("Subtitles") {
+                val p = vm.prefs
+                val lang = p?.subtitleLanguage.orEmpty()
+                Text("Subtitle language", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf("" to "None") + SUBTITLE_LANGUAGES).forEach { (code, name) ->
+                        TButton(name, { vm.setSubtitleLanguage(code) }, selected = lang == code, enabled = p != null)
+                    }
+                }
+                ToggleRow(
+                    "Always show subtitles",
+                    if (lang.isEmpty()) "Pick a language first." else "On for everything in this language. When a file has none, Tachyon downloads them as it starts.",
+                    p?.autoSubtitles == true,
+                ) { if (lang.isNotEmpty()) vm.setAutoSubtitles(it) }
             }
         }
         item {
@@ -169,3 +188,8 @@ private fun ToggleRow(label: String, hint: String, on: Boolean, set: (Boolean) -
         TButton(if (on) "On" else "Off", { set(!on) }, selected = on)
     }
 }
+
+private val SUBTITLE_LANGUAGES = listOf(
+    "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian", "pt" to "Portuguese",
+    "nl" to "Dutch", "sv" to "Swedish", "ru" to "Russian", "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese",
+)

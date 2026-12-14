@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAiStatus, usePreferences, useSetSubtitleLanguage } from '../api/ai';
+import { useAiStatus, usePreferences, useSetAutoSubtitles, useSetSubtitleLanguage } from '../api/ai';
+import { useSubtitlesStatus } from '../api/subtitles';
 import { IconBack, IconCheck } from '../components/Icons';
 import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
@@ -73,6 +74,8 @@ export default function Settings() {
   const ai = useAiStatus();
   const prefs = usePreferences();
   const setLang = useSetSubtitleLanguage();
+  const setAuto = useSetAutoSubtitles();
+  const osubs = useSubtitlesStatus();
   return (
     <div className="settings">
       <Link to="/" className="back-link focusable"><IconBack size={20} />Home</Link>
@@ -144,7 +147,25 @@ export default function Settings() {
             ? 'When a film has no subtitles in this language, the player offers AI subtitles and AI translation.'
             : 'Used to pick subtitles. AI subtitles and translation appear here when the server has them set up.'}
         </p>
-        {setLang.isError && <p className="set-note" role="alert">Could not save that.</p>}
+        <label className="set-field set-check" htmlFor="set-auto-subs">
+          <input
+            id="set-auto-subs"
+            type="checkbox"
+            className="focusable"
+            checked={!!prefs.data?.autoSubtitles}
+            disabled={prefs.isPending || setAuto.isPending || !prefs.data?.subtitleLanguage}
+            onChange={(e) => setAuto.mutate(e.target.checked)}
+          />
+          <span>Always show subtitles</span>
+        </label>
+        <p className="set-note">
+          {!prefs.data?.subtitleLanguage
+            ? 'Pick a language above first.'
+            : osubs.data?.enabled
+              ? 'Subtitles in this language come on for everything. When a file has none, Tachyon downloads them from OpenSubtitles as it starts.'
+              : 'Subtitles in this language come on for everything that has them. Downloading missing ones needs OpenSubtitles set up in Admin.'}
+        </p>
+        {(setLang.isError || setAuto.isError) && <p className="set-note" role="alert">Could not save that.</p>}
       </section>
 
       <PlexSection />

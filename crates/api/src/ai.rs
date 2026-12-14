@@ -66,6 +66,10 @@ fn three(two: &str) -> Option<&'static str> {
     language_info(two).map(|l| l.1)
 }
 
+pub(crate) fn three_letter(two: &str) -> Option<&'static str> {
+    three(two)
+}
+
 pub(crate) async fn preferred_language(st: &ApiState, profile: ProfileId) -> Option<String> {
     sqlx::query_scalar::<_, Option<String>>("SELECT subtitle_language FROM profiles WHERE id = $1")
         .bind(profile.0)
@@ -195,14 +199,30 @@ async fn status(State(st): State<ApiState>, _a: Authed) -> Json<Value> {
     }))
 }
 
+async fn auto_subtitles(st: &ApiState, profile: ProfileId) -> bool {
+    sqlx::query_scalar::<_, bool>("SELECT auto_subtitles FROM profiles WHERE id = $1")
+        .bind(profile.0)
+        .fetch_optional(st.catalog.pool())
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+async fn preferences_json(st: &ApiState, profile: ProfileId) -> Value {
+    json!({
+        "subtitleLanguage": preferred_language(st, profile).await,
+        "autoSubtitles": auto_subtitles(st, profile).await,
+    })
+}
+
 async fn get_preferences(State(st): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
-    Ok(Json(
-        json!({ "subtitleLanguage": preferred_language(&st, a.profile).await }),
-    ))
+    Ok(Json(preferences_json(&st, a.profile).await))
 }
 
 /// `{"subtitleLanguage": "es"}` sets the preferred subtitle language (ISO 639-1 or a language
-/// name), `null` or `""` clears it.
+/// name), `null` or `""` clears it. `{"autoSubtitles": true}` turns subtitles on in that
+/// language for everything, fetching them from OpenSubtitles when a file has none.
 async fn put_preferences(
     State(st): State<ApiState>,
     a: Authed,
@@ -229,9 +249,17 @@ async fn put_preferences(
             .execute(st.catalog.pool())
             .await?;
     }
-    Ok(Json(
-        json!({ "subtitleLanguage": preferred_language(&st, a.profile).await }),
-    ))
+    if let Some(v) = b.get("autoSubtitles") {
+        let on = v
+            .as_bool()
+            .ok_or_else(|| ApiError::bad_request("autoSubtitles must be true or false"))?;
+        sqlx::query("UPDATE profiles SET auto_subtitles = $2 WHERE id = $1")
+            .bind(a.profile.0)
+            .bind(on)
+            .execute(st.catalog.pool())
+            .await?;
+    }
+    Ok(Json(preferences_json(&st, a.profile).await))
 }
 
 fn typed_rules_check(v: &Value) -> Result<(), String> {

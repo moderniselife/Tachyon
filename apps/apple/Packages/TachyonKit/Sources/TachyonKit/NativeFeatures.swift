@@ -117,6 +117,13 @@ public struct SubtitlesStatus: Decodable, Sendable {
 
 public struct SubtitlePreferences: Decodable, Sendable {
     public let subtitleLanguage: String?
+    /// Subtitles on for everything in `subtitleLanguage`, fetched from OpenSubtitles when missing.
+    public let autoSubtitles: Bool?
+
+    public init(subtitleLanguage: String?, autoSubtitles: Bool?) {
+        self.subtitleLanguage = subtitleLanguage
+        self.autoSubtitles = autoSubtitles
+    }
 }
 
 /// `POST /titles/{id}/subtitles/download` result.

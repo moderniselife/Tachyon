@@ -26,7 +26,7 @@ struct StatusDot: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
             Text(label)
-                .bodyText(Metrics.pick(12.5, tv: 20), style: .caption)
+                .bodyText(Metrics.pick(12.5, tv: 20), style: .caption1)
                 .foregroundStyle(Palette.ink2)
                 .lineLimit(1)
         }
@@ -169,7 +169,7 @@ struct NewHotView: View {
             .scrollClipDisabled()
             if let week = chart?.week, chart?.kind == "official" {
                 Text("The service's own Top 10, week of \(Format.shortDate(week))")
-                    .bodyText(Metrics.pick(12.5, tv: 20), style: .caption)
+                    .bodyText(Metrics.pick(12.5, tv: 20), style: .caption1)
                     .foregroundStyle(Palette.ink3)
             }
         }
@@ -203,7 +203,7 @@ private struct ChartList: View {
                             .foregroundStyle(Palette.ink)
                             .lineLimit(2)
                         Text([it.season ?? (it.mediaType == "tv" ? "Series" : "Film"), it.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                            .bodyText(12.5, style: .caption)
+                            .bodyText(12.5, style: .caption1)
                             .foregroundStyle(Palette.ink2)
                         HStack(spacing: 12) {
                             if let id = it.titleId {
@@ -446,7 +446,7 @@ struct MyStuffView: View {
                                 .background(Palette.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Downloads").bodyText(15, weight: 600).foregroundStyle(Palette.ink)
-                                Text("Watch on the plane: saved on this device").bodyText(12.5, style: .caption).foregroundStyle(Palette.ink2)
+                                Text("Watch on the plane: saved on this device").bodyText(12.5, style: .caption1).foregroundStyle(Palette.ink2)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink3)

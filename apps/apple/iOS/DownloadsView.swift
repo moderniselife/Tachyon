@@ -167,9 +167,9 @@ struct DownloadsView: View {
             .background(Color.white.opacity(0.1))
             .clipShape(Capsule())
             HStack {
-                Text("\(OfflineLogic.sizeText(ours)) Tachyon").bodyText(12.5, weight: 500, style: .caption).foregroundStyle(Palette.ink)
+                Text("\(OfflineLogic.sizeText(ours)) Tachyon").bodyText(12.5, weight: 500, style: .caption1).foregroundStyle(Palette.ink)
                 Spacer()
-                Text("\(OfflineLogic.sizeText(free)) free").bodyText(12.5, style: .caption).foregroundStyle(Palette.ink2)
+                Text("\(OfflineLogic.sizeText(free)) free").bodyText(12.5, style: .caption1).foregroundStyle(Palette.ink2)
             }
         }
         .accessibilityElement(children: .combine)

@@ -511,3 +511,7 @@ body:has(.ad-shell) .ambient { display: none; }
 .ad-table td { border-bottom: 0.5px solid var(--hairline); padding: 12px 16px; }
 .ad-input { height: 40px; border-radius: 10px; background: var(--fill); border: 0.5px solid rgba(255, 255, 255, 0.12); }
 .ad-input:focus { border-color: rgba(255, 255, 255, 0.4); }
+.ad-stat { flex-direction: column; justify-content: flex-start; gap: 4px; }
+.ad-stat-label { order: 1; }
+.ad-stat-value { order: 2; margin: 2px 0; }
+.ad-stat-hint { order: 3; color: var(--ink-3); }

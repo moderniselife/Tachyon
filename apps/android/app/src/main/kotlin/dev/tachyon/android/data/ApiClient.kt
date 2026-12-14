@@ -179,6 +179,29 @@ class ApiClient(
         if (rating != null) putUnit("/titles/$id/rating", "{\"rating\":$rating}") else call("DELETE", "/titles/$id/rating") { }
 
     // ---- taste and Discover ----
+    // YouTube
+    suspend fun youtubeStatus() = get("/youtube/status", YouTubeStatus.serializer())
+    suspend fun youtubeHome() = get("/youtube/home", YouTubeHome.serializer())
+    suspend fun youtubeFeed(feed: YouTubeFeed) = get("/youtube/feed/${feed.path}", YouTubeList.serializer(), mapOf("limit" to "60")).items
+    suspend fun youtubeSearch(q: String) = get("/youtube/search", YouTubeList.serializer(), mapOf("q" to q, "limit" to "40")).items
+    suspend fun youtubeChannel(id: String) = get("/youtube/channel/$id", YouTubeChannelPage.serializer(), mapOf("limit" to "60"))
+    suspend fun youtubePlay(id: String, restart: Boolean = false, maxHeight: Int? = null) =
+        post("/youtube/videos/$id/play", YouTubePlay.serializer(), kotlinx.serialization.json.buildJsonObject {
+            put("restart", kotlinx.serialization.json.JsonPrimitive(restart))
+            if (maxHeight != null) put("maxHeight", kotlinx.serialization.json.JsonPrimitive(maxHeight))
+        }.toString())
+    suspend fun youtubeProgress(id: String, positionS: Double, durationS: Double?) =
+        postUnit("/youtube/videos/$id/progress", kotlinx.serialization.json.buildJsonObject {
+            put("positionS", kotlinx.serialization.json.JsonPrimitive(positionS))
+            if (durationS != null) put("durationS", kotlinx.serialization.json.JsonPrimitive(durationS))
+        }.toString())
+    suspend fun youtubeStop(session: String) = postUnit("/youtube/sessions/$session/stop")
+    /** Signs this profile in with cookies (a cookies.txt file's text, or a Cookie-Editor JSON export). */
+    suspend fun youtubeSignIn(cookies: String) =
+        post("/youtube/link", YouTubeStatus.serializer(), kotlinx.serialization.json.buildJsonObject { put("cookies", kotlinx.serialization.json.JsonPrimitive(cookies)) }.toString())
+    suspend fun youtubeSignOut() = call("DELETE", "/youtube/link", emptyMap(), null) { json.decodeFromString(YouTubeStatus.serializer(), it) }
+    suspend fun youtubeMarkWatched(on: Boolean) = call("PUT", "/youtube/link", emptyMap(), "{\"markWatched\":$on}") { json.decodeFromString(YouTubeStatus.serializer(), it) }
+
     // Plex watch history
     suspend fun plexWatchStatus() = get("/plex-watch/status", PlexWatchStatus.serializer())
     suspend fun plexLinkStart(short: Boolean) = call("POST", "/plex-watch/link/start", if (short) mapOf("short" to "1") else emptyMap(), null) { json.decodeFromString(PlexLinkStart.serializer(), it) }

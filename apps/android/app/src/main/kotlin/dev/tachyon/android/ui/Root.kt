@@ -88,6 +88,9 @@ private object Routes {
     const val LIVE = "live"
     const val RECORDINGS = "recordings"
     const val LIVEPLAY = "liveplay/{id}"
+    const val YOUTUBE = "youtube"
+    const val YTCHANNEL = "ytchannel/{id}"
+    const val YTPLAY = "ytplay/{id}?restart={restart}"
     const val MUSIC = "music/{id}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
@@ -114,6 +117,8 @@ private object Routes {
     fun photos(id: String) = "photos/$id"
     fun books(id: String) = "books/$id"
     fun liveplay(id: String) = "liveplay/$id"
+    fun ytChannel(id: String) = "ytchannel/" + android.net.Uri.encode(id)
+    fun ytPlay(id: String, restart: Boolean = false) = "ytplay/$id" + if (restart) "?restart=true" else ""
     fun forLibrary(l: Library): String = when (l.kind) {
         "music" -> music(l.id)
         "photos" -> photos(l.id)
@@ -136,7 +141,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
     key(settings.profileId) {
         val featuresVm: FeaturesVm = viewModel(key = "features-${settings.profileId}", factory = VmFactory { FeaturesVm(app) })
         val libs = (featuresVm.libraries as? Load.Ok)?.value.orEmpty()
-        val features = Features(libs, featuresVm.liveEnabled, featuresVm.requestsEnabled)
+        val features = Features(libs, featuresVm.liveEnabled, featuresVm.requestsEnabled, featuresVm.youtubeEnabled)
         val me: ProfilesVm = viewModel(factory = VmFactory { ProfilesVm(app) })
         LaunchedEffect(settings.token) { me.refresh() }
 
@@ -229,7 +234,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                     )
                 })
                 val plex: PlexVm = viewModel(key = "plex-${settings.profileId}", factory = VmFactory { PlexVm(app) })
-                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, plex, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
+                val youtube: YouTubeVm? = if (features.youtubeEnabled) viewModel(key = "youtube-${settings.profileId}", factory = VmFactory { YouTubeVm(app) }) else null
+                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, plex, youtube = youtube, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
             }
             composable(Routes.PROFILES) {
                 ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })
@@ -283,6 +289,21 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val id = e.arg("id")
                 val vm: LivePlayerVm = viewModel(key = "liveplay-$id", factory = VmFactory { LivePlayerVm(app, id) })
                 LivePlayerScreen(vm, vm.channels, onExit = { nav.popBackStack() })
+            }
+            composable(Routes.YOUTUBE) {
+                val vm: YouTubeVm = viewModel(key = "youtube-${settings.profileId}", factory = VmFactory { YouTubeVm(app) })
+                shell(Routes.YOUTUBE) { header -> YouTubeScreen(vm, header) { nav.navigate(Routes.ytPlay(it)) } }
+            }
+            composable(Routes.YTCHANNEL, idArg) { e ->
+                val id = e.arg("id")
+                val vm: YouTubeChannelVm = viewModel(key = "ytchannel-$id", factory = VmFactory { YouTubeChannelVm(app, id) })
+                YouTubeChannelScreen(vm) { nav.navigate(Routes.ytPlay(it)) }
+            }
+            composable(Routes.YTPLAY, listOf(navArgument("id") { type = NavType.StringType }, navArgument("restart") { type = NavType.BoolType; defaultValue = false })) { e ->
+                val id = e.arg("id")
+                val restart = e.arguments?.getBoolean("restart") ?: false
+                val vm: YouTubePlayerVm = viewModel(key = "ytplay-$id-$restart", factory = VmFactory { YouTubePlayerVm(app, id, restart) })
+                YouTubePlayerScreen(vm, onExit = { nav.popBackStack() })
             }
             composable(Routes.MUSIC, idArg) { e ->
                 val id = e.arg("id")
@@ -368,7 +389,7 @@ private fun BackedScreen(hub: dev.tachyon.android.audio.AudioHub, nav: NavHostCo
 }
 
 /** What the server offers; navigation entries come from this. */
-data class Features(val libraries: List<Library>, val liveEnabled: Boolean, val requestsEnabled: Boolean = false) {
+data class Features(val libraries: List<Library>, val liveEnabled: Boolean, val requestsEnabled: Boolean = false, val youtubeEnabled: Boolean = false) {
     val video get() = libraries.filter { it.kind in VIDEO_KINDS }
     val music get() = libraries.filter { it.kind == "music" }
     val photos get() = libraries.filter { it.kind == "photos" }
@@ -387,12 +408,13 @@ private fun tvItems(f: Features): List<NavItem> = buildList {
     val pinned = f.video.take(TV_PINNED_LIBRARIES)
     pinned.forEach { l -> add(NavItem(l.name, Routes.library(l.id)) { r -> r == Routes.library(l.id) }) }
     if (f.liveEnabled) add(NavItem("Live TV", Routes.LIVE) { it == Routes.LIVE })
+    if (f.youtubeEnabled) add(NavItem("YouTube", Routes.YOUTUBE) { it == Routes.YOUTUBE || it.startsWith("ytchannel/") })
     val own = buildSet {
-        add(Routes.HOME); add(Routes.SEARCH); add(Routes.SETTINGS); if (f.liveEnabled) add(Routes.LIVE)
+        add(Routes.HOME); add(Routes.SEARCH); add(Routes.SETTINGS); if (f.liveEnabled) add(Routes.LIVE); if (f.youtubeEnabled) { add(Routes.YOUTUBE); add(Routes.YTCHANNEL) }
         pinned.forEach { add(Routes.library(it.id)) }
     }
     // Lit for every page that lives under it: other libraries, Watchlist, Collections, Playlists, ...
-    add(NavItem("Libraries", Routes.MORE) { r -> r !in own && !r.startsWith("title/") && !r.startsWith("player") && r != Routes.PROFILES })
+    add(NavItem("Libraries", Routes.MORE) { r -> r !in own && !r.startsWith("title/") && !r.startsWith("player") && !r.startsWith("ytplay") && r != Routes.PROFILES })
     add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
     add(NavItem("Settings", Routes.SETTINGS) { it == Routes.SETTINGS })
 }
@@ -439,7 +461,7 @@ private fun Shell(
     } else {
         val accent = LocalAccent.current
         val firstVideo = features.video.firstOrNull()
-        val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS)
+        val moreRoutes = setOf(Routes.MORE, Routes.REQUESTS, Routes.SETTINGS, Routes.WATCHLIST, Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.RECORDINGS, Routes.DOWNLOADS, Routes.YOUTUBE)
         val bar = buildList {
             add(Triple("Home", Routes.HOME, current == Routes.HOME))
             if (firstVideo != null) add(Triple("Library", Routes.library(firstVideo.id), current.startsWith("library/")))
@@ -502,6 +524,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean,
             add("Downloads" to Routes.DOWNLOADS)
             return@buildList
         }
+        if (f.youtubeEnabled) add("YouTube" to Routes.YOUTUBE)
         add("Downloads" to Routes.DOWNLOADS); add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
         f.video.drop(1).forEach { add(it.name to Routes.library(it.id)) }
         if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)

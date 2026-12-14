@@ -17,11 +17,14 @@ class FeaturesVm(private val app: AppContainer) : ViewModel() {
     var liveEnabled by mutableStateOf(false); private set
     /** GET /requests/status: the Requests screen exists only when Seerr is connected. */
     var requestsEnabled by mutableStateOf(false); private set
+    /** GET /youtube/status: YouTube shows when the server has it and the profile may use it. */
+    var youtubeEnabled by mutableStateOf(false); private set
     init { refresh() }
     fun refresh() {
         viewModelScope.launch { libraries = loading { app.api.libraries() } }
         viewModelScope.launch { liveEnabled = runCatching { app.api.liveStatus().enabled }.getOrDefault(false) }
         viewModelScope.launch { requestsEnabled = runCatching { RequestLogic.visible(app.api.requestsStatus()) }.getOrDefault(false) }
+        viewModelScope.launch { youtubeEnabled = runCatching { app.api.youtubeStatus().visible }.getOrDefault(false) }
     }
 }
 

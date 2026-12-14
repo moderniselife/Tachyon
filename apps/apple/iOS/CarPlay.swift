@@ -361,55 +361,96 @@ final class CarPlayback {
 
     private var player: AVPlayer? { vod?.player ?? live?.player }
 
-    /// Starts a film or episode; a message for the car when it can't.
-    func playTitle(_ id: String, app: AppModel) async -> String? {
+    /// Starts a film or episode; a message for the car when it can't. With video on (Settings ›
+    /// CarPlay) the car's screen is offered as a video route; if that fails, it plays as sound.
+    func playTitle(_ id: String, app: AppModel, video: Bool = CarPlayLog.videoOn) async -> String? {
         stop()
         app.music.pause()
         app.audiobook.pause()
         let c = PlaybackController()
-        // The car's screen is an AirPlay video route: send the picture there whenever it's offered.
-        c.player.allowsExternalPlayback = true
-        c.player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        c.allowsExternalPlayback = video
+        Self.route(c.player, video: video)
         vod = c
         NowWatching.shared.begin(c.player, title: "") { [weak self] in self?.stop() }
         await c.start(titleId: id, app: app)
         NowWatching.shared.retitle(c.player, c.title)
+        var problem: String?
         switch c.phase {
         case .failed(let m), .unsupported(let m):
-            stop()
-            return "Couldn't play this: \(m)"
+            CarPlayLog.add("Failed (video \(video ? "on" : "off")): \(Self.describe(c.player, m))")
+            problem = "Couldn't play this: \(m)"
         default:
-            return await started(c.player)
+            problem = await started(c.player, video: video)
         }
+        guard let problem else { return nil }
+        stop()
+        if video, problem.hasPrefix("Couldn't play") {
+            CarPlayLog.add("Trying again as sound")
+            return await playTitle(id, app: app, video: false)
+        }
+        return problem
     }
 
-    /// Tunes a channel; a message for the car when it can't.
-    func playChannel(_ id: String, app: AppModel) async -> String? {
+    /// Tunes a channel; a message for the car when it can't (falls back to sound like films).
+    func playChannel(_ id: String, app: AppModel, video: Bool = CarPlayLog.videoOn) async -> String? {
         stop()
         app.music.pause()
         app.audiobook.pause()
         let c = LiveController()
-        // The car's screen is an AirPlay video route: send the picture there whenever it's offered.
-        c.player.allowsExternalPlayback = true
-        c.player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        Self.route(c.player, video: video)
         live = c
         NowWatching.shared.begin(c.player, title: "Live TV") { [weak self] in self?.stop() }
         await c.start(channelId: id, app: app)
         NowWatching.shared.retitle(c.player, c.session?.channel.name ?? "Live TV")
+        var problem: String?
         if case .failed(let m) = c.phase {
-            stop()
-            return "Couldn't tune this channel: \(m)"
+            CarPlayLog.add("Failed (video \(video ? "on" : "off")): \(Self.describe(c.player, m))")
+            problem = "Couldn't tune this channel: \(m)"
+        } else {
+            problem = await started(c.player, video: video)
         }
-        return await started(c.player)
+        guard let problem else { return nil }
+        stop()
+        if video {
+            CarPlayLog.add("Trying again as sound")
+            return await playChannel(id, app: app, video: false)
+        }
+        return problem
+    }
+
+    /// Sound only, or the car's screen offered as an AirPlay video route too.
+    private static func route(_ p: AVPlayer, video: Bool) {
+        p.allowsExternalPlayback = video
+        p.usesExternalPlaybackWhileExternalScreenIsActive = video
+    }
+
+    /// What went wrong, for the CarPlay log: the error's domain and code (and the one under it),
+    /// whether the picture was going to an external screen, and the stream's last error.
+    private static func describe(_ p: AVPlayer, _ message: String) -> String {
+        var parts = [message]
+        if let e = p.currentItem?.error as NSError? {
+            parts.append("\(e.domain) \(e.code)")
+            if let u = e.userInfo[NSUnderlyingErrorKey] as? NSError { parts.append("under: \(u.domain) \(u.code)") }
+        }
+        parts.append("external \(p.isExternalPlaybackActive ? "yes" : "no")")
+        if let ev = p.currentItem?.errorLog()?.events.last {
+            parts.append("stream: \(ev.errorStatusCode) \(ev.errorDomain) \(ev.errorComment ?? "")")
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// Waits up to 25 seconds for sound; a message if the stream failed or never started.
-    private func started(_ p: AVPlayer) async -> String? {
+    private func started(_ p: AVPlayer, video: Bool) async -> String? {
         if p.timeControlStatus == .paused, p.currentItem != nil { p.play() }
         for _ in 0..<50 {
-            if p.timeControlStatus == .playing { return nil }
+            if p.timeControlStatus == .playing {
+                CarPlayLog.add("Playing (video \(video ? "on" : "off"), external \(p.isExternalPlaybackActive ? "yes" : "no"))")
+                return nil
+            }
             if p.currentItem?.status == .failed {
-                return "Couldn't play this: \(p.currentItem?.error?.localizedDescription ?? "the stream failed")"
+                let m = p.currentItem?.error?.localizedDescription ?? "the stream failed"
+                CarPlayLog.add("Failed (video \(video ? "on" : "off")): \(Self.describe(p, m))")
+                return "Couldn't play this: \(m)"
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
             // replaced or stopped meanwhile

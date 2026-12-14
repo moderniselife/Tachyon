@@ -18,6 +18,8 @@ struct MediaOption: Identifiable, Hashable {
 @MainActor
 @Observable
 final class PlaybackController {
+    /// AirPlay (and the CarPlay screen as a video route). CarPlay turns it off to play sound only.
+    @ObservationIgnored var allowsExternalPlayback = true
     enum Phase: Equatable {
         case loading
         case playing
@@ -155,7 +157,7 @@ final class PlaybackController {
         }
         // Loud titles are turned down (never up); AirPlay is allowed.
         player.volume = LoudnessLogic.factor(s.loudness, enabled: app?.evenOutVolume ?? true)
-        player.allowsExternalPlayback = true
+        player.allowsExternalPlayback = allowsExternalPlayback
         durationSeconds = Double(s.durationMs ?? 0) / 1000
         if let e = s.title.episode {
             title = e.showTitle

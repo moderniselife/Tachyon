@@ -43,6 +43,14 @@ public enum ProfileAdmin {
     /// Ratings offered in the picker, most permissive first; nil (no limit) is offered separately.
     public static let ratings = ["G", "PG", "PG-13", "R"]
 
+    /// Who a new profile is for, most open first: (rating limit, name, what it allows).
+    public static let audiences: [(rating: String?, label: String, hint: String)] = [
+        (nil, "Everyone", "No limit"),
+        ("PG-13", "Older kids", "PG-13 and under"),
+        ("PG", "Kids", "PG and under"),
+        ("G", "Little kids", "G only"),
+    ]
+
     /// 403 means the profile is not allowed to do this: the server's own message is shown as is.
     public static func message(for error: Error) -> String {
         if let e = error as? ApiError, e.status == 403, !e.message.isEmpty { return e.message }

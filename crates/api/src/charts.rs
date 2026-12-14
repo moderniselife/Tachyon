@@ -799,7 +799,10 @@ async fn related(
     let Some(top) = top else { return vec![] };
     let tv = top.media_type == "tv";
     let Ok(v) = tmdb
-        .get_json(&format!("/{}/{}/recommendations", top.media_type, top.tmdb_id), &[])
+        .get_json(
+            &format!("/{}/{}/recommendations", top.media_type, top.tmdb_id),
+            &[],
+        )
         .await
     else {
         return vec![];
@@ -885,7 +888,11 @@ pub(crate) async fn current(state: &ApiState, a: &Authed) -> Result<Vec<Chart>, 
     current_in(state, a, None).await
 }
 
-async fn current_in(state: &ApiState, a: &Authed, region: Option<&str>) -> Result<Vec<Chart>, ApiError> {
+async fn current_in(
+    state: &ApiState,
+    a: &Authed,
+    region: Option<&str>,
+) -> Result<Vec<Chart>, ApiError> {
     let pool = state.catalog.pool();
     if !opts(pool).await.enabled || limited(state, a).await? {
         return Ok(vec![]);
@@ -895,7 +902,10 @@ async fn current_in(state: &ApiState, a: &Authed, region: Option<&str>) -> Resul
         let picked = region
             .and_then(|r| b.by_region.iter().find(|(c, _)| c.eq_ignore_ascii_case(r)))
             .map(|(_, c)| c.clone());
-        (picked.unwrap_or_else(|| b.charts.clone()), b.at.is_none_or(|t| t.elapsed() > KEEP))
+        (
+            picked.unwrap_or_else(|| b.charts.clone()),
+            b.at.is_none_or(|t| t.elapsed() > KEEP),
+        )
     };
     if stale {
         let st = state.clone();
@@ -1016,6 +1026,11 @@ async fn admin_put(
         .find(|k| !SERVICES.iter().any(|s| s.key == k.as_str()))
     {
         return Err(ApiError::bad_request(&format!("no such service: {bad}")));
+    }
+    if let Some(bad) = o.regions.iter().find(|r| !PICKABLE.contains(&r.as_str())) {
+        return Err(ApiError::bad_request(&format!(
+            "no charts for country {bad}"
+        )));
     }
     if let Some(bad) = o.custom.iter().find(|c| {
         c.name.trim().is_empty()

@@ -7,6 +7,7 @@ import { useSpatialNav } from '../lib/useSpatialNav';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import { ApiError } from '../api/client';
+import { AUDIENCES } from '../lib/audience';
 
 export default function Profiles() {
   const { profiles, profile, selectProfile, addProfile, user } = useAuth();
@@ -14,6 +15,7 @@ export default function Profiles() {
   const next = (location.state as { next?: string } | null)?.next ?? '/';
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
+  const [audience, setAudience] = useState<string | null>(null);
   const done = () => {
     markProfilePicked();
     navigate(next, { replace: true });
@@ -58,7 +60,7 @@ export default function Profiles() {
     setBusy(true);
     setError(null);
     try {
-      await addProfile(newName);
+      await addProfile(newName, audience);
       done();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't add the profile.");
@@ -84,6 +86,17 @@ export default function Profiles() {
             <p className="auth-sub">Each profile has its own Continue watching, watchlist and recommendations.</p>
             <label htmlFor="new-profile" className="visually-hidden">Profile name</label>
             <input id="new-profile" className="input focusable" placeholder="Name" maxLength={40} value={newName} autoFocus onChange={(e) => setNewName(e.target.value)} />
+            <fieldset className="audience">
+              <legend>Who's it for?</legend>
+              {AUDIENCES.map((a) => (
+                <label key={a.label} className={`audience-opt ${audience === a.rating ? 'is-on' : ''}`}>
+                  <input type="radio" name="audience" className="focusable" checked={audience === a.rating} onChange={() => setAudience(a.rating)} />
+                  <span className="audience-label">{a.label}</span>
+                  <span className="audience-hint">{a.hint}</span>
+                </label>
+              ))}
+            </fieldset>
+            {audience && <p className="auth-sub">Anything rated above {audience} is hidden on this profile, on every device. Change it later in Settings.</p>}
             {error && <p className="auth-error" role="alert">{error}</p>}
             <div className="pin-actions">
               <button type="button" className="btn focusable" onClick={() => { setAdding(false); setError(null); }}>Back</button>
@@ -137,7 +150,7 @@ export default function Profiles() {
                 </li>
               ))}
               <li>
-                <button type="button" className="profile focusable" disabled={busy} onClick={() => { setNewName(''); setError(null); setAdding(true); }} aria-label="Add a profile">
+                <button type="button" className="profile focusable" disabled={busy} onClick={() => { setNewName(''); setAudience(null); setError(null); setAdding(true); }} aria-label="Add a profile">
                   <span className="profile-av profile-add" aria-hidden="true">+</span>
                   <span className="profile-name">Add profile</span>
                 </button>

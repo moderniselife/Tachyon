@@ -18,7 +18,8 @@ interface Auth {
    *  be reached from another profile's session without its PIN. */
   selectProfile: (id: string, pin?: string) => Promise<void>;
   /** Adds a profile to the account and switches to it. */
-  addProfile: (name: string) => Promise<void>;
+  addProfile: (name: string, maxRating?: string | null) => Promise<void>;
+  setProfileRating: (id: string, maxRating: string | null) => Promise<void>;
 }
 
 /** "Who's watching?" shows once per app start (browser session), unless switched off. */
@@ -122,8 +123,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const addProfile = useCallback(
-    async (name: string) => {
-      const res = await api.post<LoginResponse>('/profiles', { name: name.trim() });
+    async (name: string, maxRating?: string | null) => {
+      const res = await api.post<LoginResponse>('/profiles', maxRating ? { name: name.trim(), maxRating } : { name: name.trim() });
       writeJson(PROFILES_KEY, res.profiles);
       setProfiles(res.profiles);
       const made = res.profiles.find((p) => p.name === name.trim());
@@ -132,10 +133,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [selectProfile],
   );
 
+  const setProfileRating = useCallback(async (id: string, maxRating: string | null) => {
+    await api.put(`/profiles/${encodeURIComponent(id)}/rating`, { maxRating });
+    const res = await api.get<LoginResponse>('/auth/me');
+    writeJson(PROFILES_KEY, res.profiles);
+    setProfiles(res.profiles);
+  }, []);
+
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile],
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

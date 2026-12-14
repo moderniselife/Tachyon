@@ -333,10 +333,10 @@ final class AppModel {
     }
 
     /// Adds a profile to the account and switches to it. Returns an error message, or nil.
-    func addProfile(named name: String) async -> String? {
+    func addProfile(named name: String, maxRating: String? = nil) async -> String? {
         guard let client else { return "Not connected to a server." }
         do {
-            let resp = try await client.createProfile(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            let resp = try await client.createProfile(name: name.trimmingCharacters(in: .whitespacesAndNewlines), maxRating: maxRating)
             user = resp.user
             profiles = resp.profiles
             if let p = resp.profiles.first(where: { $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }) {

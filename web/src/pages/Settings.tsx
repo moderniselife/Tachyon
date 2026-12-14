@@ -6,6 +6,7 @@ import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { writeStore } from '../lib/storage';
 import { usePageTitle } from '../lib/usePageTitle';
+import { AUDIENCES, audienceOf } from '../lib/audience';
 import TraktSection from './TraktSection';
 import PlexSection from './PlexSection';
 import YouTubeSection from './YouTubeSection';
@@ -25,6 +26,10 @@ const MOCK = import.meta.env.VITE_MOCK === '1';
 /** "Who's watching?" when Tachyon opens: on unless switched off (per browser). */
 function AskProfileSection() {
   const [on, setOn] = useState(askProfileOnStart);
+  const { profiles, profile, setProfileRating } = useAuth();
+  const [msg, setMsg] = useState<string | null>(null);
+  // a limited profile can't change limits (the server refuses too)
+  const canEdit = !profile?.maxRating;
   return (
     <section className="set-section" aria-labelledby="set-profiles">
       <h2 id="set-profiles">Profiles</h2>
@@ -33,6 +38,30 @@ function AskProfileSection() {
         <span>Ask who's watching when Tachyon opens</span>
       </label>
       <p className="set-note">Pick a profile, or add one, each time Tachyon starts. Switch profile from the account menu any time.</p>
+      <h3 className="set-h3">Who each profile is for</h3>
+      {profiles.map((p) => (
+        <label key={p.id} className="set-field" htmlFor={`set-aud-${p.id}`}>
+          <span>{p.name}</span>
+          <select
+            id={`set-aud-${p.id}`}
+            className="input focusable"
+            value={p.maxRating ?? ''}
+            disabled={!canEdit}
+            onChange={(e) => {
+              const r = e.target.value || null;
+              setMsg(null);
+              setProfileRating(p.id, r).then(
+                () => setMsg(r ? `${p.name}: nothing above ${r}.` : `${p.name}: no limit.`),
+                (err: unknown) => setMsg(err instanceof Error ? err.message : 'Could not save that.'),
+              );
+            }}
+          >
+            {!AUDIENCES.some((a) => a.rating === (p.maxRating ?? null)) && <option value={p.maxRating ?? ''}>{audienceOf(p.maxRating).label}</option>}
+            {AUDIENCES.map((a) => <option key={a.label} value={a.rating ?? ''}>{a.label} ({a.hint})</option>)}
+          </select>
+        </label>
+      ))}
+      <p className="set-note" role="status">{msg ?? (canEdit ? 'Titles rated above the limit are hidden on that profile, on every device.' : 'Switch to a profile without a limit to change these.')}</p>
     </section>
   );
 }

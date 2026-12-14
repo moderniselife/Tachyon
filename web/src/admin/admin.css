@@ -515,3 +515,4 @@ body:has(.ad-shell) .ambient { display: none; }
 .ad-stat-label { order: 1; }
 .ad-stat-value { order: 2; margin: 2px 0; }
 .ad-stat-hint { order: 3; color: var(--ink-3); }
+.ad-switch:disabled { opacity: 0.5; cursor: not-allowed; }

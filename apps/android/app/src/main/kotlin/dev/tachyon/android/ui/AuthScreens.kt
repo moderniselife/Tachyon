@@ -1,5 +1,8 @@
 package dev.tachyon.android.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -192,10 +195,10 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
     val pick: (Profile) -> Unit = { p -> if (p.id == settings.profileId) onDone() else vm.pick(p) }
     if (vm.target?.hasPin == true) PinPad(vm) else ProfilePicker(
         settings, onPick = pick, onCancel = onCancel, error = vm.error ?: addError, busy = vm.busy,
-        onAdd = { name ->
+        onAdd = { name, rating ->
             scope.launch {
                 addError = null
-                runCatching { app.api.createProfile(name.trim()) }
+                runCatching { app.api.createProfile(name.trim(), rating) }
                     .onSuccess { res ->
                         app.store.refreshAccount(res)
                         res.profiles.firstOrNull { it.name == name.trim() }?.let { vm.pick(it) }
@@ -207,20 +210,41 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String) -> Unit)? = null) {
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null) {
     val tv = LocalIsTv.current
     var adding by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
+    var rating by remember { mutableStateOf<String?>(null) }
     if (adding && onAdd != null) {
         TDialog("New profile", onDismiss = { adding = false }) {
             Text("Each profile has its own Continue watching, watchlist and recommendations.", color = TColors.Muted, fontSize = 13.sp)
             TTextField(
                 newName, { newName = it.take(40) }, "Name",
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (newName.isNotBlank()) { adding = false; onAdd(newName) } }),
+                keyboardActions = KeyboardActions(onDone = { if (newName.isNotBlank()) { adding = false; onAdd(newName, rating) } }),
             )
+            Text("Who's it for?", color = TColors.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            AUDIENCES.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { a ->
+                        val on = rating == a.rating
+                        Column(
+                            Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).background(TColors.Fill1)
+                                .border(if (on) 2.dp else 1.dp, if (on) TColors.Text else TColors.Line, RoundedCornerShape(12.dp))
+                                .tvClickable(12f, tv) { rating = a.rating }
+                                .semantics { selected = on }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(a.label, color = TColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(a.hint, color = TColors.Ink2, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+            rating?.let { Text("Anything rated above $it is hidden on this profile, on every device. Change it later in Settings.", color = TColors.Muted, fontSize = 12.5.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TButton("Add", { adding = false; onAdd(newName) }, primary = true, enabled = newName.isNotBlank())
+                TButton("Add", { adding = false; onAdd(newName, rating) }, primary = true, enabled = newName.isNotBlank())
                 TButton("Cancel", { adding = false })
             }
         }
@@ -245,7 +269,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                 }
                 if (onAdd != null) item {
                     Column(
-                        Modifier.tvClickable(16f, tv) { if (!busy) { newName = ""; adding = true } }.padding(8.dp),
+                        Modifier.tvClickable(16f, tv) { if (!busy) { newName = ""; rating = null; adding = true } }.padding(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(Modifier.size(if (tv) 72.dp else 80.dp).clip(CircleShape).background(TColors.Surface2), contentAlignment = Alignment.Center) {
@@ -331,3 +355,13 @@ fun PinEntry(
         }
     }
 }
+
+/** Who a new profile is for: a rating limit the server applies on every device. */
+internal data class Audience(val rating: String?, val label: String, val hint: String)
+
+internal val AUDIENCES = listOf(
+    Audience(null, "Everyone", "No limit"),
+    Audience("PG-13", "Older kids", "PG-13 and under"),
+    Audience("PG", "Kids", "PG and under"),
+    Audience("G", "Little kids", "G only"),
+)

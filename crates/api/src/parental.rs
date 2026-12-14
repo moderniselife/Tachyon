@@ -36,8 +36,12 @@ pub(crate) fn router() -> Router<ApiState> {
 const MAX_PROFILES: i64 = 12;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NewProfile {
     name: String,
+    /// A rating limit from the start (a kids profile): "G", "PG", "PG-13", ...
+    #[serde(default)]
+    max_rating: Option<String>,
 }
 
 /// `POST /profiles`: anyone adds a profile to their own account (from the "Who's watching?"
@@ -72,7 +76,26 @@ async fn add_profile(
             "This account already has {MAX_PROFILES} profiles, the most it can have."
         )));
     }
-    crate::admin_queries::insert_profile(pool, a.user, name).await?;
+    let limit = b
+        .max_rating
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    if limit.is_some_and(|r| {
+        rating_age(r).is_none_or(|age| age >= 18 && !r.eq_ignore_ascii_case("R18+"))
+    }) {
+        return Err(ApiError::bad_request(
+            "That isn't a rating Tachyon knows: try G, PG, PG-13, M or R.",
+        ));
+    }
+    let id = crate::admin_queries::insert_profile(pool, a.user, name).await?;
+    if let Some(r) = limit {
+        sqlx::query("UPDATE profiles SET max_rating = $2 WHERE id = $1")
+            .bind(id)
+            .bind(r)
+            .execute(pool)
+            .await?;
+    }
     let (user, profiles) = state.q().user_with_profiles(a.user).await?;
     Ok((
         axum::http::StatusCode::CREATED,

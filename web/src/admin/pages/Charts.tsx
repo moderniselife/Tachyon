@@ -12,13 +12,15 @@ interface Options {
   services: string[];
   custom: CustomList[];
   onHome: boolean;
+  regions: string[];
 }
 
 interface Status {
   options: Options;
   region: string;
   services: { key: string; name: string }[];
-  charts: { id: string; name: string; kind: string; count: number; week?: string | null }[];
+  countries: { code: string; name: string }[];
+  charts: { id: string; region?: string; name: string; kind: string; count: number; week?: string | null }[];
   errors: string[];
   updatedAt?: string | null;
   building: boolean;
@@ -58,8 +60,24 @@ export default function ChartsAdmin() {
                 <Toggle checked={d.options.enabled} onChange={(v) => save.mutate({ enabled: v })} label="Show charts" />
                 <Toggle checked={d.options.onHome} onChange={(v) => save.mutate({ onHome: v })} label="Also on Home" description="Under Continue watching. They're always at the top of Collections." />
                 <p className="ad-muted">
-                  Country: {d.region} (Settings › Metadata). Netflix publishes its official weekly Top 10; for the others Tachyon ranks what's newest and most popular on that service in your country, from TMDB.
+                  The server's country is {d.region} (Settings › Metadata). Netflix publishes its official weekly Top 10; for the others Tachyon ranks what's newest and most popular on that service in your country, from TMDB.
                 </p>
+              </Card>
+              <Card title="Countries">
+                <p className="ad-muted">Each country gets its own charts; people pick one in New & Hot. {d.region} is always built: it's the server's country.</p>
+                {d.countries.map((c) => {
+                  const home = c.code === d.region;
+                  const on = home || d.options.regions.includes(c.code);
+                  return (
+                    <Toggle
+                      key={c.code}
+                      checked={on}
+                      disabled={home || save.isPending}
+                      onChange={(v) => save.mutate({ regions: v ? [...d.options.regions, c.code] : d.options.regions.filter((r) => r !== c.code) })}
+                      label={home ? `${c.name} (this server)` : c.name}
+                    />
+                  );
+                })}
               </Card>
               <Card title="Services">
                 {d.services.map((s) => (

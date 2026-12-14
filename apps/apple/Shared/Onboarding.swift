@@ -509,16 +509,11 @@ struct ProfilePickerView: View {
             .padding(Metrics.pick(24, tv: 60))
         }
         .background(Palette.bg)
-        .alert("New profile", isPresented: $adding) {
-            TextField("Name", text: $newName)
-            Button("Add") {
-                let name = newName
-                Task { addError = await app.addProfile(named: name) }
+        .sheet(isPresented: $adding) {
+            NewProfileSheet { name, rating in
+                addError = await app.addProfile(named: name, maxRating: rating)
+                return addError
             }
-            .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Each profile has its own Continue watching, watchlist and recommendations.")
         }
     }
 }
@@ -529,5 +524,82 @@ struct SplashView: View {
             Palette.bg.ignoresSafeArea()
             Wordmark()
         }
+    }
+}
+
+/// Adding a profile: a name, and who it's for (a rating limit the server applies everywhere).
+struct NewProfileSheet: View {
+    let add: (String, String?) async -> String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var rating: String?
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.pick(18, tv: 32)) {
+                Text("New profile").display(Metrics.pick(26, tv: 44), weight: 600)
+                    .foregroundStyle(Palette.text)
+                Text("Each profile has its own Continue watching, list and recommendations.")
+                    .bodyText(Metrics.pick(14, tv: 24), style: .subheadline).foregroundStyle(Palette.ink2)
+                TextField("Name", text: $name)
+                    .textContentType(.name)
+                    .bodyText(Metrics.pick(17, tv: 28))
+                    #if !os(tvOS)
+                    .padding(.horizontal, 14).frame(minHeight: 48)
+                    .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    #endif
+                Text("Who's it for?").bodyText(Metrics.pick(15, tv: 26), weight: 600, style: .headline)
+                    .foregroundStyle(Palette.text)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(ProfileAdmin.audiences, id: \.label) { a in
+                        let on = rating == a.rating
+                        Button { rating = a.rating } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.label).bodyText(Metrics.pick(15, tv: 26), weight: 600, style: .headline)
+                                    .foregroundStyle(Palette.text)
+                                Text(a.hint).bodyText(Metrics.pick(12.5, tv: 20), style: .caption1)
+                                    .foregroundStyle(Palette.ink2)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: Metrics.pick(56, tv: 96), alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Palette.text : Palette.hairline, lineWidth: on ? 2 : 1))
+                        }
+                        .buttonStyle(FocusRingStyle(radius: 12))
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityHint(a.hint)
+                    }
+                }
+                if let rating {
+                    Text("Anything rated above \(rating) is hidden on this profile, on every device. Change it later in Settings › Profiles.")
+                        .bodyText(Metrics.pick(13, tv: 22), style: .footnote).foregroundStyle(Palette.ink2)
+                }
+                if let error {
+                    Text(error).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange)
+                }
+                HStack(spacing: 12) {
+                    Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                    Button(busy ? "Adding…" : "Add profile") {
+                        busy = true
+                        Task {
+                            error = await add(name, rating)
+                            busy = false
+                            if error == nil { dismiss() }
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(Metrics.pick(24, tv: 60))
+            .frame(maxWidth: Metrics.isTV ? 900 : 520)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Palette.night.ignoresSafeArea())
+        #if os(iOS)
+        .presentationDetents([.large])
+        #endif
     }
 }

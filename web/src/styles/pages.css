@@ -453,3 +453,14 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 [data-mode='mobile'] .dl-feature-body strong { font-size: 18px; }
 .dl-findmore { align-self: flex-start; margin-top: 8px; }
 .dl-page { display: flex; flex-direction: column; gap: 18px; }
+
+/* "Who's it for?" when adding a profile */
+.audience { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: left; }
+.audience legend { padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--ink-2, var(--muted)); }
+.audience-opt { position: relative; display: flex; flex-direction: column; gap: 2px; min-height: 56px; padding: 10px 12px; border-radius: 12px; background: var(--fill, rgba(255,255,255,0.05)); box-shadow: inset 0 0 0 1px var(--hairline, rgba(255,255,255,0.08)); cursor: pointer; }
+.audience-opt.is-on { box-shadow: inset 0 0 0 2px var(--ink, #F2F3F5); }
+.audience-opt input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.audience-opt:has(input:focus-visible) { outline: 3px solid #fff; outline-offset: 3px; }
+.audience-label { font-size: 15px; font-weight: 600; color: var(--ink, #F2F3F5); }
+.audience-hint { font-size: 12.5px; color: var(--ink-2, var(--muted)); }
+.set-h3 { margin: 20px 0 8px; font-size: 15px; font-weight: 600; }

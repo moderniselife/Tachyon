@@ -185,7 +185,7 @@ export function Check({ checked, onChange, children, disabled }: { checked: bool
   );
 }
 
-export function Toggle({ checked, onChange, label, description }: { checked: boolean; onChange: (v: boolean) => void; label: string; description?: string }) {
+export function Toggle({ checked, onChange, label, description, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; description?: string; disabled?: boolean }) {
   const id = useId();
   return (
     <div className="ad-toggle-row">
@@ -193,7 +193,7 @@ export function Toggle({ checked, onChange, label, description }: { checked: boo
         <span id={id} className="ad-label">{label}</span>
         {description && <span className="ad-hint">{description}</span>}
       </div>
-      <button type="button" role="switch" aria-checked={checked} aria-labelledby={id} className={`ad-switch focusable ${checked ? 'is-on' : ''}`} onClick={() => onChange(!checked)}><i /></button>
+      <button type="button" role="switch" aria-checked={checked} aria-labelledby={id} className={`ad-switch focusable ${checked ? 'is-on' : ''}`} disabled={disabled} onClick={() => onChange(!checked)}><i /></button>
     </div>
   );
 }

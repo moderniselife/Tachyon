@@ -874,6 +874,36 @@ async fn people_add_their_own_profiles() {
         .collect();
     assert!(names.contains(&"Kids"), "{v}");
     assert_eq!(names.len(), 2);
+    // a kids profile, limited from the start
+    let (s, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Little", "maxRating": "PG"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let little = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Little")
+        .unwrap();
+    assert_eq!(little["maxRating"], "PG", "{v}");
+    let (s, _) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Odd", "maxRating": "banana"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    sqlx::query("DELETE FROM profiles WHERE name = 'Little'")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
     let (s, _) = t
         .call(
             "POST",

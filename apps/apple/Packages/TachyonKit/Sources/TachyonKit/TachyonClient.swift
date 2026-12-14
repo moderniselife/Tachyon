@@ -159,9 +159,10 @@ public final class TachyonClient: @unchecked Sendable {
     }
 
     /// Adds a profile to this account (`POST /profiles`); answers with the account's profiles.
-    public func createProfile(name: String) async throws -> LoginResponse {
-        struct B: Encodable { let name: String }
-        return try await post("/profiles", body: B(name: name))
+    /// A `maxRating` ("PG", ...) makes it a kids profile from the start.
+    public func createProfile(name: String, maxRating: String? = nil) async throws -> LoginResponse {
+        struct B: Encodable { let name: String; let maxRating: String? }
+        return try await post("/profiles", body: B(name: name, maxRating: maxRating))
     }
 
     // MARK: Browsing

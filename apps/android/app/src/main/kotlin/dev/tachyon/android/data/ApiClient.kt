@@ -108,8 +108,11 @@ class ApiClient(
         post("/auth/profile", LoginResponse.serializer(), json.encodeToString(ProfileSelect.serializer(), ProfileSelect(profileId, pin?.takeIf { it.isNotEmpty() })))
 
     /** POST /profiles: adds a profile to this account; answers with the account's profiles. */
-    suspend fun createProfile(name: String) =
-        post("/profiles", LoginResponse.serializer(), kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)) }.toString())
+    suspend fun createProfile(name: String, maxRating: String? = null) =
+        post("/profiles", LoginResponse.serializer(), kotlinx.serialization.json.buildJsonObject {
+            put("name", kotlinx.serialization.json.JsonPrimitive(name))
+            if (maxRating != null) put("maxRating", kotlinx.serialization.json.JsonPrimitive(maxRating))
+        }.toString())
 
     // ---- profile PIN and rating ----
     /** PUT /profiles/{id}/pin. A null [pin] clears it. Explicit nulls must be sent, so the body is built by hand. */

@@ -71,6 +71,37 @@ pub const GENRES: &[(&str, &str, &[&str])] = &[
     ("music", "Music", &["Music", "Musical"]),
 ];
 
+/// Buckets a kids profile (a limit under 15) isn't offered, even when a few titles fit.
+const KIDS_HIDE: &[&str] = &["horror", "thriller", "crime", "romance", "history"];
+/// What a kids profile sees first.
+const KIDS_FIRST: &[&str] = &[
+    "animation",
+    "family",
+    "comedy",
+    "action",
+    "fantasy",
+    "music",
+    "scifi",
+    "mystery",
+    "documentary",
+    "reality",
+];
+
+/// Friendlier names for a kids profile.
+fn kids_name(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "animation" => "Cartoons",
+        "family" => "Family movies",
+        "action" => "Adventure",
+        "fantasy" => "Magic & fantasy",
+        "music" => "Music & sing-along",
+        "scifi" => "Space & robots",
+        "documentary" => "Documentaries",
+        "reality" => "Games & challenges",
+        _ => return None,
+    })
+}
+
 fn genre_index(id: &str) -> Option<usize> {
     GENRES.iter().position(|g| g.0 == id)
 }
@@ -995,14 +1026,27 @@ async fn genre_options(q: &Q<'_>, sig: &Signals) -> Result<Vec<GenreOption>, Api
     .await?
     .into_iter()
     .collect();
-    let mut out: Vec<(bool, GenreOption)> = GENRES
+    let kids = q.max_age.is_some_and(|m| m < 15);
+    let mut out: Vec<(bool, usize, GenreOption)> = GENRES
         .iter()
         .enumerate()
-        .filter(|(g, _)| count[*g] > 0)
+        .filter(|(g, (id, _, _))| {
+            count[*g] >= if kids { 3 } else { 1 } && !(kids && KIDS_HIDE.contains(id))
+        })
         .map(|(g, (id, name, _))| {
             let art = best[g].and_then(|b| art.get(&b.1).cloned().flatten());
+            let name = if kids {
+                kids_name(id).unwrap_or(name)
+            } else {
+                name
+            };
             (
                 sig.love_genres & (1 << g) != 0,
+                if kids {
+                    KIDS_FIRST.iter().position(|k| k == id).unwrap_or(99)
+                } else {
+                    0
+                },
                 GenreOption {
                     id: id.to_string(),
                     name: name.to_string(),
@@ -1011,7 +1055,8 @@ async fn genre_options(q: &Q<'_>, sig: &Signals) -> Result<Vec<GenreOption>, Api
             )
         })
         .collect();
-    out.sort_by_key(|o| !o.0);
+    out.sort_by_key(|o| (!o.0, o.1));
+    let out: Vec<(bool, GenreOption)> = out.into_iter().map(|o| (o.0, o.2)).collect();
     Ok(out.into_iter().map(|o| o.1).collect())
 }
 

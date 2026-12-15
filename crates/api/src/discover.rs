@@ -68,7 +68,7 @@ pub const GENRES: &[(&str, &str, &[&str])] = &[
         "Reality",
         &["Reality", "Game Show", "Home and Garden", "Food", "Travel"],
     ),
-    ("music", "Music", &["Music", "Musical"]),
+    ("music", "Musicals", &["Music", "Musical"]),
 ];
 
 /// Buckets a kids profile (a limit under 15) isn't offered, even when a few titles fit.

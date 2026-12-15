@@ -22,7 +22,7 @@ import dev.tachyon.android.data.*
 import kotlinx.coroutines.launch
 
 /** Picks for a music or books library, and requests made from them. */
-class PicksVm(private val app: AppContainer, private val library: String, private val books: Boolean) : ViewModel() {
+class PicksVm(private val app: AppContainer, private val library: String, private val books: Boolean, val kind: String? = null) : ViewModel() {
     var music by mutableStateOf<Load<MusicPicks>>(Load.Loading); private set
     var book by mutableStateOf<Load<BookPicks>>(Load.Loading); private set
     /** What was requested here: id → status. */
@@ -33,7 +33,7 @@ class PicksVm(private val app: AppContainer, private val library: String, privat
 
     fun refresh() {
         viewModelScope.launch {
-            if (books) book = loading { app.api.bookPicks(library) } else music = loading { app.api.musicPicks(library) }
+            if (books) book = loading { app.api.bookPicks(library, kind) } else music = loading { app.api.musicPicks(library) }
         }
     }
 
@@ -115,10 +115,14 @@ fun BookPicksSection(vm: PicksVm, onOpen: (BookCard) -> Unit) {
                         Text(BookLogic.meta(b.author, b.year), color = TColors.Muted2, fontSize = 12.sp)
                         val a = vm.asked["${b.work}-audiobook"]; val e = vm.asked["${b.work}-ebook"]
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (a != null) Text("Audiobook: " + MusicLogic.statusLabel(a), color = LocalAccent.current, fontSize = 12.sp)
-                            else TButton("Audiobook", { vm.requestBook(b.work, "audiobook") })
-                            if (e != null) Text("E-book: " + MusicLogic.statusLabel(e), color = LocalAccent.current, fontSize = 12.sp)
-                            else TButton("E-book", { vm.requestBook(b.work, "ebook") })
+                            if (vm.kind != "ebook") {
+                                if (a != null) Text("Audiobook: " + MusicLogic.statusLabel(a), color = LocalAccent.current, fontSize = 12.sp)
+                                else TButton("Audiobook", { vm.requestBook(b.work, "audiobook") })
+                            }
+                            if (vm.kind != "audiobook") {
+                                if (e != null) Text("E-book: " + MusicLogic.statusLabel(e), color = LocalAccent.current, fontSize = 12.sp)
+                                else TButton("E-book", { vm.requestBook(b.work, "ebook") })
+                            }
                         }
                     }
                 }

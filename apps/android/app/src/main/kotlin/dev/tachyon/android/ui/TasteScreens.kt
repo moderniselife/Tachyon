@@ -31,8 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.Art
+import dev.tachyon.android.data.BookCard
 import dev.tachyon.android.data.DiscoverPage
 import dev.tachyon.android.data.GenreOption
 import dev.tachyon.android.data.GenrePicks
@@ -336,12 +338,36 @@ fun TasteScreen(vm: TasteVm, plex: PlexVm, profileName: String, editing: Boolean
 // ---- Discover: Search before anything is typed ----
 
 @Composable
-fun DiscoverSection(vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) -> Unit, onTellTaste: () -> Unit) {
+fun DiscoverSection(
+    vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) -> Unit, onTellTaste: () -> Unit,
+    hasMusic: Boolean = false, hasBooks: Boolean = false, onOpenAlbum: (String) -> Unit = {}, onOpenBook: (BookCard) -> Unit = {},
+) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     LaunchedEffect(Unit) { vm.loadDiscover() }
     val page = (vm.discover as? Load.Ok)?.value
+    // Films & shows, or the music and book picks (only where the server has those libraries).
+    var kind by remember { mutableStateOf("video") }
+    val kinds = buildList {
+        add("video" to "Films & shows")
+        if (hasMusic) add("music" to "Music")
+        if (hasBooks) { add("audiobook" to "Audiobooks"); add("ebook" to "E-books") }
+    }
+    val shown = if (kinds.any { it.first == kind }) kind else "video"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 28.dp else 22.dp)) {
+        if (kinds.size > 1) LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+            items(kinds, key = { it.first }) { (k, label) -> Chip(label, shown == k) { kind = k } }
+        }
+        if (shown == "music") {
+            val picks: PicksVm = viewModel(key = "discover-music", factory = VmFactory { PicksVm(vm.app, "", books = false) })
+            Box(Modifier.padding(horizontal = pad)) { MusicPicksSection(picks, onOpenAlbum) }
+            return@Column
+        }
+        if (shown == "audiobook" || shown == "ebook") {
+            val picks: PicksVm = viewModel(key = "discover-$shown", factory = VmFactory { PicksVm(vm.app, "", books = true, kind = shown) })
+            Box(Modifier.padding(horizontal = pad)) { BookPicksSection(picks, onOpenBook) }
+            return@Column
+        }
         LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
             item { Chip("For you", vm.genre == null) { vm.chooseGenre(null) } }
             items(page?.genres.orEmpty(), key = { it.id }) { g -> Chip(g.name, vm.genre == g.id) { vm.chooseGenre(g.id) } }

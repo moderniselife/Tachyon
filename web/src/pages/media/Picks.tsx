@@ -46,7 +46,7 @@ export function MusicPicks({ library }: { library: string }) {
   );
 }
 
-function SuggestedBook({ work, title, author, cover }: { work: string; title: string; author?: string | null; cover?: string | null }) {
+function SuggestedBook({ work, title, author, cover, kind }: { work: string; title: string; author?: string | null; cover?: string | null; kind?: string }) {
   const req = useRequestBook();
   return (
     <div className="pick-suggest glass-thin">
@@ -57,8 +57,8 @@ function SuggestedBook({ work, title, author, cover }: { work: string; title: st
         <span className="chip is-static">{musicStatusLabel[req.data.status] ?? 'Requested'}</span>
       ) : (
         <span className="req-actions">
-          <button type="button" className="btn focusable" disabled={req.isPending} onClick={() => req.mutate({ kind: 'audiobook', work })}>Audiobook</button>
-          <button type="button" className="btn focusable" disabled={req.isPending} onClick={() => req.mutate({ kind: 'ebook', work })}>E-book</button>
+          {kind !== 'ebook' && <button type="button" className="btn focusable" disabled={req.isPending} onClick={() => req.mutate({ kind: 'audiobook', work })}>Audiobook</button>}
+          {kind !== 'audiobook' && <button type="button" className="btn focusable" disabled={req.isPending} onClick={() => req.mutate({ kind: 'ebook', work })}>E-book</button>}
         </span>
       )}
       {req.isError && <span className="req-error" role="alert">{req.error instanceof ApiError ? req.error.message : 'Request failed.'}</span>}
@@ -67,8 +67,8 @@ function SuggestedBook({ work, title, author, cover }: { work: string; title: st
 }
 
 /** Book picks under Continue in a books library, and books by your authors to request. */
-export function BookPicks({ library }: { library: string }) {
-  const picks = useBookPicks(library);
+export function BookPicks({ library, kind = '' }: { library: string; kind?: 'audiobook' | 'ebook' | '' }) {
+  const picks = useBookPicks(library, kind);
   const rows = picks.data?.rows ?? [];
   const suggested = picks.data?.suggestedBooks ?? [];
   return (
@@ -81,7 +81,7 @@ export function BookPicks({ library }: { library: string }) {
       {suggested.length > 0 && (
         <section className="pick-suggests" aria-labelledby="pick-books">
           <h2 className="section-title" id="pick-books">More by authors you read</h2>
-          <div className="pick-suggest-list">{suggested.map((s) => <SuggestedBook key={s.work} {...s} />)}</div>
+          <div className="pick-suggest-list">{suggested.map((s) => <SuggestedBook key={s.work} {...s} kind={kind} />)}</div>
         </section>
       )}
     </>

@@ -79,5 +79,5 @@ export interface BookPicks {
 export const useMusicPicks = (library: string) =>
   useQuery({ queryKey: ['music', 'picks', library], queryFn: ({ signal }) => api.get<MusicPicks>('/music/discover', { library }, signal), staleTime: 5 * 60_000 });
 
-export const useBookPicks = (library: string) =>
-  useQuery({ queryKey: ['books', 'picks', library], queryFn: ({ signal }) => api.get<BookPicks>('/books/discover', { library }, signal), staleTime: 5 * 60_000 });
+export const useBookPicks = (library: string, kind = '') =>
+  useQuery({ queryKey: ['books', 'picks', library, kind], queryFn: ({ signal }) => api.get<BookPicks>('/books/discover', { library, kind }, signal), staleTime: 5 * 60_000 });

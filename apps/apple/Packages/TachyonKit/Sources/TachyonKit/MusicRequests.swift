@@ -237,5 +237,6 @@ public struct BookPicks: Decodable, Hashable, Sendable {
 
 public extension TachyonClient {
     func musicPicks() async throws -> MusicPicks { try await get("/music/discover") }
-    func bookPicks() async throws -> BookPicks { try await get("/books/discover") }
+    /// `kind` ("audiobook" or "ebook") narrows the picks to one form; nil is both.
+    func bookPicks(kind: String? = nil) async throws -> BookPicks { try await get("/books/discover", query: ["kind": kind]) }
 }

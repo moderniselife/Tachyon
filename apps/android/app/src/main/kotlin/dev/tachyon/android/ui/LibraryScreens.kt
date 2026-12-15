@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.tachyon.android.data.BookCard
 import dev.tachyon.android.data.Library
 import dev.tachyon.android.data.LibraryFilters
 import dev.tachyon.android.data.Load
@@ -76,7 +77,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
 }
 
 @Composable
-fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onOpenTmdb: (String, Long) -> Unit = { _, _ -> }) {
+fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onOpenTmdb: (String, Long) -> Unit = { _, _ -> }, hasMusic: Boolean = false, hasBooks: Boolean = false, onOpenAlbum: (String) -> Unit = {}, onOpenBook: (BookCard) -> Unit = {}) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     // what the library doesn't have, only where requests are on
@@ -89,7 +90,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             keyboardActions = KeyboardActions(onSearch = { vm.onQuery(vm.query) }),
         )
         when (val r = vm.results) {
-            null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste)
+            null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste, hasMusic, hasBooks, onOpenAlbum, onOpenBook)
             is Load.Loading -> Spinner()
             is Load.Err -> ErrorView(r.message, { vm.onQuery(vm.query) })
             is Load.Ok -> if (r.value.isEmpty() && vm.channels.isEmpty() && outside.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {

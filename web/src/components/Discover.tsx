@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useLibraries } from '../api/hooks';
+import { BookPicks, MusicPicks } from '../pages/media/Picks';
 import { recordOpen, useDiscover, useNotInterested, type DiscoverItem, type DiscoverPick, type DiscoverRow } from '../api/taste';
 import { mediaUrl } from '../api/client';
 import { Art } from './Art';
@@ -75,10 +77,18 @@ function Pick({ pick, onNext, busy }: { pick: DiscoverPick; onNext: () => void; 
 }
 
 /** Search before anything is typed: a page of suggestions built from the profile's taste. */
+type DiscoverKind = 'video' | 'music' | 'audiobook' | 'ebook';
+
 export function Discover() {
+  const [kind, setKind] = useState<DiscoverKind>('video');
+  const { data: libraries } = useLibraries();
+  const hasMusic = !!libraries?.some((l) => l.kind === 'music');
+  const hasBooks = !!libraries?.some((l) => l.kind === 'books');
   const [pick, setPick] = useState(0);
   const [genre, setGenre] = useState<string | null>(null);
   const d = useDiscover(pick, genre);
+  const kinds: [DiscoverKind, string][] = [['video', 'Films & shows'], ...(hasMusic ? [['music', 'Music'] as [DiscoverKind, string]] : []), ...(hasBooks ? [['audiobook', 'Audiobooks'] as [DiscoverKind, string], ['ebook', 'E-books'] as [DiscoverKind, string]] : [])];
+  const shown: DiscoverKind = kinds.some((k) => k[0] === kind) ? kind : 'video';
   const page = d.data;
   const choose = (g: string | null) => {
     setGenre(g);
@@ -91,6 +101,16 @@ export function Discover() {
   };
   return (
     <div className="discover">
+      {kinds.length > 1 && (
+        <div className="disc-chips" role="group" aria-label="What to discover">
+          {kinds.map(([k, label]) => (
+            <button key={k} type="button" className={`chip focusable ${shown === k ? 'is-on' : ''}`} aria-pressed={shown === k} onClick={() => setKind(k)}>{label}</button>
+          ))}
+        </div>
+      )}
+      {shown === 'music' && <MusicPicks library="" />}
+      {(shown === 'audiobook' || shown === 'ebook') && <BookPicks library="" kind={shown} />}
+      {shown === 'video' && <>
       <div className="disc-chips" role="group" aria-label="Narrow by genre">
         <button type="button" className={`chip focusable ${genre === null ? 'is-on' : ''}`} aria-pressed={genre === null} onClick={() => choose(null)}>For you</button>
         {(page?.genres ?? []).map((g) => (
@@ -110,6 +130,7 @@ export function Discover() {
         <p className="search-note">A shuffle of your library for now. Heart what you love, or <Link to="/taste" className="focusable">tell us your taste</Link>, and this gets better.</p>
       )}
       {page?.rows.map((r) => <DiscoverRowView key={r.id} row={r} />)}
+      </>}
     </div>
   );
 }

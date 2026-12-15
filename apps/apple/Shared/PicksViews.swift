@@ -93,6 +93,8 @@ struct BookPicksSection: View {
     let tile: CGFloat
     /// Apple TV shows audiobooks only (no reader there).
     var audiobooksOnly = false
+    /// "audiobook" or "ebook" to show one form only (Discover's switches); nil shows both.
+    var kind: String?
     @State private var picks: BookPicks?
     @State private var asked: [String: String] = [:]
 
@@ -131,9 +133,14 @@ struct BookPicksSection: View {
                 }
             }
         }
-        .task(id: app.refreshToken) {
-            picks = try? await app.client?.bookPicks()
+        .task(id: "\(app.refreshToken)|\(kind ?? "")") {
+            picks = try? await app.client?.bookPicks(kind: kind)
         }
+    }
+
+    private var requestKinds: [String] {
+        if let kind { return [kind] }
+        return audiobooksOnly ? ["audiobook"] : ["audiobook", "ebook"]
     }
 
     private func suggestion(_ b: BookHit) -> some View {
@@ -141,7 +148,7 @@ struct BookPicksSection: View {
             Text(b.title).bodyText(Metrics.pick(15, tv: 24), weight: 600, style: .headline).foregroundStyle(Palette.text).lineLimit(2)
             Text(b.meta).bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
             HStack(spacing: 8) {
-                ForEach(audiobooksOnly ? ["audiobook"] : ["audiobook", "ebook"], id: \.self) { kind in
+                ForEach(requestKinds, id: \.self) { kind in
                     if let st = asked["\(b.work)-\(kind)"] {
                         Text("\(BookLogic.kindLabel(kind)): \(MusicLogic.statusLabel(st))")
                             .bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .caption1).foregroundStyle(accent)

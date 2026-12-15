@@ -1304,7 +1304,7 @@ async fn native_requests_search_tmdb_and_send_releases_without_seerr() {
     assert_eq!(v["mode"], "native");
     assert_eq!(
         t.call("GET", "/requests/status", None).await.1,
-        json!({"enabled": true, "canRequest": true})
+        json!({"enabled": true, "canRequest": true, "music": true, "books": true})
     );
     assert_eq!(
         t.call(

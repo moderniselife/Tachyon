@@ -1785,7 +1785,7 @@ async fn requests_through_seerr() {
     // Off until configured.
     assert_eq!(
         t.get("/requests/status").await,
-        json!({"enabled": false, "canRequest": false})
+        json!({"enabled": false, "canRequest": false, "music": false, "books": false})
     );
     assert_eq!(
         t.call("GET", "/requests/search?q=matrix", None).await.0,

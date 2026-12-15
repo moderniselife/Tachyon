@@ -22,6 +22,23 @@ struct MainShell: View {
         Binding(get: { paths[section] ?? NavigationPath() }, set: { paths[section] = $0 })
     }
 
+    /// A link: a watch party (the join sheet, filled in), a live channel (plays), a title page.
+    private func openPendingLink() {
+        guard !app.offlineOnly, let link = app.pendingLink else { return }
+        app.pendingLink = nil
+        switch link {
+        case .title(let id):
+            selection = .home
+            path(for: .home).wrappedValue.append(Route.title(id))
+        case .play(let id):
+            app.play(id)
+        case .party(let code):
+            app.partyInvite = PartyInvite(code: code)
+        case .live(let id):
+            app.playLive(id)
+        }
+    }
+
     var body: some View {
         @Bindable var bindable = app
         Group {
@@ -47,6 +64,8 @@ struct MainShell: View {
             selection = s
             app.requestedSection = nil
         }
+        .onAppear(perform: openPendingLink)
+        .onChange(of: app.pendingLink) { openPendingLink() }
         .coverScreen(item: $bindable.offlinePlaying) { item in
             OfflinePlayerScreen(item: item)
                 .environment(app)

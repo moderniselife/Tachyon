@@ -10,6 +10,16 @@ final class TopShelfTests: XCTestCase {
         XCTAssertEqual(TopShelfLink.play("e5").url.absoluteString, "tachyon://play/e5")
     }
 
+    func testPartyAndLiveLinks() {
+        XCTAssertEqual(TopShelfLink(url: URL(string: "tachyon://party/abc234")!), .party("ABC234"))
+        XCTAssertEqual(TopShelfLink(url: URL(string: "TACHYON://party/ABC-234?x=1")!), .party("ABC234"))
+        XCTAssertNil(TopShelfLink(url: URL(string: "tachyon://party/ABC")!))
+        XCTAssertEqual(TopShelfLink(url: URL(string: "tachyon://live/ch%201")!), .live("ch 1"))
+        for link in [TopShelfLink.party("ABC234"), .live("c9")] {
+            XCTAssertEqual(TopShelfLink(url: link.url), link)
+        }
+    }
+
     func testOtherLinksAreIgnored() {
         XCTAssertNil(TopShelfLink(url: URL(string: "https://title/t1")!))
         XCTAssertNil(TopShelfLink(url: URL(string: "tachyon://settings/x")!))

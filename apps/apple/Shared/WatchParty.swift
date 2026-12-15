@@ -184,10 +184,15 @@ final class WatchParty {
 struct JoinPartySheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var code = ""
+    @State private var code: String
     @State private var found: Party?
     @State private var error: String?
     @State private var busy = false
+
+    /// `code`: from a link, looked up straight away.
+    init(code: String = "") {
+        _code = State(initialValue: code)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
@@ -237,6 +242,7 @@ struct JoinPartySheet: View {
         .padding(Metrics.pick(24, tv: 60))
         .frame(maxWidth: Metrics.pick(520, tv: 900), alignment: .leading)
         .presentationDetents([.medium])
+        .task { if code.count == 6, found == nil { await look() } }
     }
 
     private func look() async {

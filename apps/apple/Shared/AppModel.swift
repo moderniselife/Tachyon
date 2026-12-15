@@ -36,6 +36,11 @@ struct YouTubeTarget: Identifiable, Hashable {
     var restart = false
 }
 
+struct PartyInvite: Identifiable, Hashable {
+    let code: String
+    var id: String { code }
+}
+
 struct LiveTarget: Identifiable, Hashable {
     let id = UUID()
     let channelId: String
@@ -93,8 +98,11 @@ final class AppModel {
     var requestedSection: AppSection?
     /// Bumped when taste changes, so Discover reloads.
     var tasteToken = 0
-    /// A top shelf link waiting for the main screen (Apple TV): opened once the person is signed in.
+    /// A `tachyon://` link (top shelf, watch party, live channel) waiting for the main screen:
+    /// opened once the person is signed in.
     var pendingLink: TopShelfLink?
+    /// A watch party someone was sent a link to: the join sheet shows it, filled in.
+    var partyInvite: PartyInvite?
     /// The art behind every page (the ambient backdrop): what was last played or opened, kept
     /// across launches so no page starts on plain black.
     var ambient: Art? = AppModel.savedAmbient()
@@ -534,7 +542,7 @@ final class AppModel {
         offlinePlaying = item
     }
 
-    /// `tachyon://` links from the Apple TV top shelf.
+    /// `tachyon://` links: the Apple TV top shelf, watch parties and live channels.
     func open(url: URL) {
         guard let link = TopShelfLink(url: url) else { return }
         pendingLink = link

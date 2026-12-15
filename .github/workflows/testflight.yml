@@ -13,6 +13,10 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+  actions: read
+
 concurrency:
   group: testflight
   cancel-in-progress: false
@@ -40,6 +44,8 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check the API key is set up
         run: |
@@ -157,7 +163,14 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/asc"
           "$RUNNER_TEMP/asc/bin/pip" -q install pyjwt cryptography
           platform=IOS; [ "${{ matrix.platform }}" = tvOS ] && platform=TV_OS
-          notes="$(git log -1 --format=%s)"
+          # What to Test: every change to the apps or the server since the last build that reached
+          # TestFlight, newest first.
+          prev=$(GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&per_page=1" -q '.workflow_runs[0].head_sha' 2>/dev/null || true)
+          if [ -n "$prev" ] && git merge-base --is-ancestor "$prev" HEAD 2>/dev/null; then range="$prev..HEAD"; else range="-15"; fi
+          changes=$(git log $range --no-merges --format='- %s' -- apps web crates | head -c 3600)
+          [ -n "$changes" ] || changes="- $(git log -1 --format=%s)"
+          notes=$(printf "What's new in this build:\n%s\n\nSomething wrong? Use Report issue in the app." "$changes")
+          echo "$notes"
           "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py com.mojolayers.tachyon "$platform" "$GITHUB_RUN_NUMBER" "$notes"
 
       - name: Remove the API key

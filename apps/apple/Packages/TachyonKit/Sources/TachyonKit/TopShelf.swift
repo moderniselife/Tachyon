@@ -77,9 +77,13 @@ public enum TopShelfStore {
 }
 
 /// Links the top shelf opens the app with: `tachyon://title/{id}` and `tachyon://play/{id}`.
+/// A `tachyon://` link into the app: the top shelf's `title/ID` and `play/ID`, and the web app's
+/// "Open in app" and shared links, `party/CODE` (a watch party) and `live/ID` (a live channel).
 public enum TopShelfLink: Equatable, Sendable {
     case title(String)
     case play(String)
+    case party(String)
+    case live(String)
 
     public static let scheme = "tachyon"
 
@@ -90,6 +94,11 @@ public enum TopShelfLink: Equatable, Sendable {
         switch host {
         case "title": self = .title(id)
         case "play": self = .play(id)
+        case "party":
+            let code = PartySync.normalise(id)
+            guard code.count == 6 else { return nil }
+            self = .party(code)
+        case "live": self = .live(id)
         default: return nil
         }
     }
@@ -100,6 +109,8 @@ public enum TopShelfLink: Equatable, Sendable {
         switch self {
         case .title(let id): c.host = "title"; c.path = "/" + id
         case .play(let id): c.host = "play"; c.path = "/" + id
+        case .party(let code): c.host = "party"; c.path = "/" + code
+        case .live(let id): c.host = "live"; c.path = "/" + id
         }
         return c.url!
     }

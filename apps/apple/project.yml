@@ -57,6 +57,10 @@ targets:
         NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
         NSLocationWhenInUseUsageDescription: CarPlay hides the picture on the car's screen while the car is moving.
         ITSAppUsesNonExemptEncryption: false
+        # tachyon://party/CODE and tachyon://live/ID: the web app's "Open in app" and shared links.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.mojolayers.tachyon
+            CFBundleURLSchemes: [tachyon]
         UIBackgroundModes:
           - audio
         # CarPlay (iOS): music and audiobooks as CarPlay templates. The window itself stays SwiftUI's.

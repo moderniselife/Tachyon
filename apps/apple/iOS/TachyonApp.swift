@@ -26,6 +26,8 @@ struct TachyonApp: App {
             RootView()
                 .environment(model)
                 .environment(offline)
+                // tachyon://party/CODE and tachyon://live/ID (the web app's "Open in app", shared links)
+                .onOpenURL { model.open(url: $0) }
                 #if os(macOS)
                 .frame(minWidth: 900, minHeight: 600)
                 #else

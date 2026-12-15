@@ -8,7 +8,7 @@ import { PipButton, usePictureInPicture } from '../components/PipButton';
 import { GuideOverlay } from '../livetv/GuideOverlay';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconShare, IconVolume } from '../components/Icons';
 import { shareLink } from '../lib/shareLink';
-import { androidAppLink, canOpenInAndroidApp } from '../lib/appLink';
+import { appLink, canOpenInApp } from '../lib/appLink';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
 import { clientProfile } from '../lib/capabilities';
 import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
@@ -381,7 +381,7 @@ function LivePlayerInner({ id }: { id: string }) {
           <button type="button" className="pl-btn focusable" aria-label={shared ?? 'Share this channel'} onClick={() => void shareLink(`${window.location.origin}/live/${id}`, channel?.name ?? 'Live TV', `Watch ${channel?.name ?? 'this channel'} live on Tachyon`).then((r) => { setShared(r === 'copied' ? 'Link copied' : r === 'failed' ? 'Couldn\u2019t share' : null); window.setTimeout(() => setShared(null), 3000); })}>
             <IconShare size={22} /><span className="pl-btn-l">{shared ?? 'Share'}</span>
           </button>
-          {canOpenInAndroidApp() && <a className="pl-btn focusable" href={androidAppLink('live', id)}>Open in app</a>}
+          {canOpenInApp() && <a className="pl-btn focusable" href={appLink('live', id)}>Open in app</a>}
           <button type="button" className="pl-btn focusable" aria-pressed={guideOpen} onClick={() => setGuideOpen((g) => !g)}>Guide</button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>

@@ -55,7 +55,8 @@ struct MainShell: View {
         }
     }
 
-    /// A top shelf item: its title page, or straight into playback.
+    /// A link: a top shelf item (its title page, or straight into playback), a watch party (the
+    /// join sheet, filled in) or a live channel (plays).
     private func openPendingLink() {
         guard let link = app.pendingLink else { return }
         app.pendingLink = nil
@@ -66,6 +67,10 @@ struct MainShell: View {
             path.append(Route.title(id))
         case .play(let id):
             app.play(id)
+        case .party(let code):
+            app.partyInvite = PartyInvite(code: code)
+        case .live(let id):
+            app.playLive(id)
         }
     }
 }

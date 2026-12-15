@@ -40,6 +40,10 @@ struct RootView: View {
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
+        .sheet(item: $bindable.partyInvite) { invite in
+            JoinPartySheet(code: invite.code)
+                .environment(app)
+        }
         .coverScreen(item: $bindable.livePlaying) { target in
             LivePlayerScreen(channelId: target.channelId)
                 .environment(app)

@@ -304,6 +304,9 @@ class ApiClient(
     suspend fun partyControl(code: String, playing: Boolean, positionMs: Long, titleId: String? = null) =
         post("/parties/$code/control", Party.serializer(), partyBody("playing" to playing, "positionMs" to positionMs, "titleId" to titleId))
     suspend fun leaveParty(code: String) = postUnit("/parties/$code/leave", "{}")
+    suspend fun createLiveParty(channelId: String) = post("/parties", Party.serializer(), partyBody("channelId" to channelId))
+    /** A Live TV party: move everyone to [channelId]. */
+    suspend fun partyChannel(code: String, channelId: String) = post("/parties/$code/control", Party.serializer(), partyBody("channelId" to channelId))
 
     /** A trailer for a movie or show in the library: TMDB's, else one found on YouTube. */
     suspend fun titleTrailer(id: String) = get("/titles/$id/trailer", TrailerKey.serializer()).key

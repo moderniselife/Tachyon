@@ -261,6 +261,12 @@ class RecordingsVm(private val app: AppContainer) : ViewModel() {
 }
 
 class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewModel() {
+    // watch together on Live TV (declared first: the first start() below reads them)
+    var party by mutableStateOf<dev.tachyon.android.data.Party?>(null); private set
+    var partyNote by mutableStateOf<String?>(null)
+    private var partyJob: kotlinx.coroutines.Job? = null
+    private var lastPartyVersion: Long? = ActiveParty.version.takeIf { ActiveParty.live }
+    private var followingTo: String? = null
     var session by mutableStateOf<Load<LivePlaySession>>(Load.Loading); private set
     var channels by mutableStateOf<List<Channel>>(emptyList()); private set
     /** The server went away (a restart or an update): "Tachyon is restarting", then the channel
@@ -269,6 +275,7 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     private var waitJob: kotlinx.coroutines.Job? = null
     init {
         start(channelId)
+        if (ActiveParty.code != null && ActiveParty.live) partyLoop()
     }
 
     fun serverGone() {
@@ -291,7 +298,73 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     fun stayAway() { waitJob?.cancel(); restarting = false }
     suspend fun restartNotice() = app.api.restartNotice()
 
+    // ---- watch together on Live TV: everyone on the same channel; changing channel moves everyone ----
+
+    private fun keepParty(p: dev.tachyon.android.data.Party) {
+        party = p
+        lastPartyVersion = p.version
+        ActiveParty.version = p.version
+    }
+
+    fun startParty() {
+        partyNote = null
+        viewModelScope.launch {
+            runCatching { app.api.createLiveParty(channelId) }
+                .onSuccess { p -> ActiveParty.set(p.code, "", p.version, live = true); keepParty(p); partyLoop() }
+                .onFailure { partyNote = it.message ?: "Couldn't start a watch party." }
+        }
+    }
+
+    fun leaveParty() {
+        val c = ActiveParty.code.takeIf { ActiveParty.live } ?: return
+        ActiveParty.clear()
+        partyJob?.cancel()
+        party = null
+        app.scope.launch { runCatching { app.api.leaveParty(c) } }
+    }
+
+    private fun partyLoop() {
+        partyJob?.cancel()
+        partyJob = viewModelScope.launch {
+            while (true) {
+                val c = ActiveParty.code?.takeIf { ActiveParty.live } ?: return@launch
+                runCatching { app.api.partyBeat(c, 0, false) }
+                    .onSuccess { p ->
+                        if (p.kind != "live") return@launch
+                        val ch = p.channelId
+                        val moved = ch != null && ch != channelId
+                        val last = lastPartyVersion
+                        if (ch != null && moved && (last == null || p.version > last)) {
+                            keepParty(p)
+                            followingTo = ch
+                            start(ch)
+                        } else if (!moved || p.version >= (last ?: 0)) keepParty(p)
+                    }
+                    .onFailure { e ->
+                        if (e is dev.tachyon.android.data.ApiException && e.status == 404) {
+                            ActiveParty.clear(); party = null; partyNote = "The watch party has ended."; return@launch
+                        }
+                    }
+                kotlinx.coroutines.delay(3000)
+            }
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    override fun onCleared() {
+        // leaving Live TV leaves its watch party
+        val c = ActiveParty.code.takeIf { ActiveParty.live }
+        if (c != null) { ActiveParty.clear(); kotlinx.coroutines.GlobalScope.launch { runCatching { app.api.leaveParty(c) } } }
+        super.onCleared()
+    }
+
     fun start(id: String) {
+        // changing channel in a Live TV watch party moves everyone (unless it's the party moving us)
+        val pc = ActiveParty.code
+        if (pc != null && ActiveParty.live && followingTo != id && party != null && party?.channelId != id) {
+            viewModelScope.launch { runCatching { app.api.partyChannel(pc, id) }.onSuccess { keepParty(it) } }
+        }
+        if (followingTo == id) followingTo = null
         channelId = id
         session = Load.Loading
         viewModelScope.launch {

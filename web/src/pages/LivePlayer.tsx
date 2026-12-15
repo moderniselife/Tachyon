@@ -10,6 +10,8 @@ import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconShare, Ico
 import { shareLink } from '../lib/shareLink';
 import { useServerRestart } from '../lib/serverUp';
 import { RestartNotice, useRestartNotice } from '../player/RestartNotice';
+import { useLiveParty } from '../player/useLiveParty';
+import { WatchTogether } from '../player/WatchTogether';
 import { ServerRestarting } from '../player/ServerRestarting';
 import { appLink, canOpenInApp } from '../lib/appLink';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
@@ -94,6 +96,7 @@ function LivePlayerInner({ id }: { id: string }) {
   // Tuners can take a while to hand over a first picture: say so rather than leave a bare spinner.
   const [slowStart, setSlowStart] = useState(false);
   const restartIn = useRestartNotice(!!session);
+  const party = useLiveParty(id);
   // a server restart: "Tachyon is restarting", then the channel starts again by itself
   const [attempt, setAttempt] = useState(0);
   const { restarting, check } = useServerRestart(() => {
@@ -407,6 +410,7 @@ function LivePlayerInner({ id }: { id: string }) {
             <IconShare size={22} /><span className="pl-btn-l">{shared ?? 'Share'}</span>
           </button>
           {canOpenInApp() && <a className="pl-btn focusable" href={appLink('live', id)}>Open in app</a>}
+          <WatchTogether live {...party} />
           <button type="button" className="pl-btn focusable" aria-pressed={guideOpen} onClick={() => setGuideOpen((g) => !g)}>Guide</button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>

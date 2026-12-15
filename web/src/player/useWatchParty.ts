@@ -15,7 +15,8 @@ const BEAT_MS = 2000;
  */
 export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement | null>, ready: boolean) {
   const navigate = useNavigate();
-  const stored = useRef(currentParty());
+  // a Live TV party is the Live TV player's business
+  const stored = useRef((() => { const c = currentParty(); return c && !c.live ? c : null; })());
   const [code, setCode] = useState<string | null>(stored.current?.code ?? null);
   const [party, setParty] = useState<Party | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
@@ -101,7 +102,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
         return;
       }
       if (step.announce) {
-        stored.current = { code: p.code, titleId, version: p.version };
+        stored.current = { code: p.code, titleId, version: p.version, live: false };
         await send(!v.paused, v.currentTime * 1000, titleId);
         settled.current = true;
         return;
@@ -117,7 +118,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
         quiet.current.pause += 1;
         v.pause();
       }
-      stored.current = { code: p.code, titleId: p.titleId, version: p.version };
+      stored.current = { code: p.code, titleId: p.titleId, version: p.version, live: false };
       keep(p);
       settled.current = true;
     };
@@ -132,7 +133,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
   useEffect(() => () => {
     window.setTimeout(() => {
       const c = currentParty();
-      if (c && !window.location.pathname.startsWith('/play/')) {
+      if (c && !c.live && !window.location.pathname.startsWith('/play/')) {
         forgetParty();
         void leaveParty(c.code).catch(() => undefined);
       }
@@ -142,7 +143,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
   const start = useCallback(async () => {
     const v = video.current;
     const p = await createParty(titleId, (v?.currentTime ?? 0) * 1000, !!v && !v.paused);
-    stored.current = { code: p.code, titleId: p.titleId, version: p.version };
+    stored.current = { code: p.code, titleId: p.titleId, version: p.version, live: false };
     lastVersion.current = p.version;
     first.current = false;
     settled.current = true;

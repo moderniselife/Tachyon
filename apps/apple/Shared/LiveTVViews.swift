@@ -27,6 +27,13 @@ final class LiveController {
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var channelId: String?
     @ObservationIgnored private var waitTask: Task<Void, Never>?
+
+    // Watch together on Live TV: everyone on the same channel; changing channel moves everyone.
+    var party: Party?
+    var partyNote: String?
+    @ObservationIgnored private var partyTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPartyVersion: Int?
+    @ObservationIgnored private var followingTo: String?
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     /// Which start the watchdogs belong to (a retry or a new channel makes older ones moot).
     @ObservationIgnored private var attempt = 0
@@ -35,7 +42,13 @@ final class LiveController {
         guard let client = app.client else { return }
         self.client = client
         self.app = app
+        // changing channel in a Live TV watch party moves everyone (unless it's the party moving us)
+        if let code = ActiveParty.code, ActiveParty.live, followingTo != channelId, let p = party, p.channelId != channelId {
+            Task { if let q = try? await client.partyChannel(code: code, channelId: channelId) { self.keepParty(q) } }
+        }
+        if followingTo == channelId { followingTo = nil }
         self.channelId = channelId
+        if ActiveParty.code != nil, ActiveParty.live, partyTask == nil { partyLoop() }
         phase = .loading
         attempt += 1
         let mine = attempt
@@ -138,7 +151,66 @@ final class LiveController {
         }
     }
 
+    private func keepParty(_ p: Party) {
+        party = p
+        lastPartyVersion = p.version
+        ActiveParty.version = p.version
+    }
+
+    func startParty() async {
+        guard let client, let id = channelId else { return }
+        partyNote = nil
+        do {
+            let p = try await client.createLiveParty(channelId: id)
+            ActiveParty.set(p.code, titleId: "", version: p.version, live: true)
+            keepParty(p)
+            partyLoop()
+        } catch {
+            partyNote = error.localizedDescription
+        }
+    }
+
+    func leaveParty() {
+        guard let code = ActiveParty.code, ActiveParty.live else { return }
+        ActiveParty.clear()
+        partyTask?.cancel()
+        partyTask = nil
+        party = nil
+        if let client { Task.detached { try? await client.leaveParty(code: code) } }
+    }
+
+    private func partyLoop() {
+        partyTask?.cancel()
+        partyTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let code = ActiveParty.code, ActiveParty.live, let client = self.client else { return }
+                do {
+                    let p = try await client.partyBeat(code: code, positionMs: 0, buffering: false)
+                    guard p.isLive else { return }
+                    let moved = p.channelId != nil && p.channelId != self.channelId
+                    if let ch = p.channelId, moved, self.lastPartyVersion.map({ p.version > $0 }) ?? true, let app = self.app {
+                        self.keepParty(p)
+                        self.followingTo = ch
+                        await self.start(channelId: ch, app: app)
+                    } else if !moved || p.version >= (self.lastPartyVersion ?? 0) {
+                        self.keepParty(p)
+                    }
+                } catch {
+                    if let e = error as? ApiError, e.status == 404 {
+                        ActiveParty.clear()
+                        self.party = nil
+                        self.partyNote = "The watch party has ended."
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
     func stop() {
+        // leaving Live TV leaves its watch party
+        leaveParty()
         waitTask?.cancel()
         waitTask = nil
         cancellables.removeAll()
@@ -156,6 +228,10 @@ final class LiveController {
 /// AVPlayerViewController for live streams (native remote handling on tvOS, system controls on iOS).
 struct NativeVideo: UIViewControllerRepresentable {
     let player: AVPlayer
+    #if os(tvOS)
+    /// Extra items in the Apple TV player's menu (Watch together).
+    var menu: [UIMenuElement] = []
+    #endif
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
@@ -171,6 +247,9 @@ struct NativeVideo: UIViewControllerRepresentable {
 
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
         if vc.player !== player { vc.player = player }
+        #if os(tvOS)
+        vc.transportBarCustomMenuItems = menu
+        #endif
     }
 }
 #endif
@@ -179,13 +258,20 @@ struct LivePlayerScreen: View {
     @Environment(AppModel.self) private var app
     let channelId: String
     @State private var controller = LiveController()
+    @State private var partyOpen = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             switch controller.phase {
             case .playing:
+                #if os(tvOS)
+                NativeVideo(player: controller.player, menu: [
+                    UIAction(title: controller.party.map { "Watch party \($0.code)" } ?? "Watch together", image: UIImage(systemName: "person.2")) { _ in partyOpen = true },
+                ]).ignoresSafeArea()
+                #else
                 NativeVideo(player: controller.player).ignoresSafeArea()
+                #endif
                 #if os(iOS)
                 VStack {
                     HStack(alignment: .top) {
@@ -205,6 +291,14 @@ struct LivePlayerScreen: View {
                         }
                         .padding(.top, 4)
                         Spacer()
+                        Button { partyOpen = true } label: {
+                            Image(systemName: controller.party == nil ? "person.2" : "person.2.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                        }
+                        .accessibilityLabel(controller.party == nil ? "Watch together" : "Watch party \(controller.party?.code ?? "")")
                         if let ch = controller.session?.channel, let url = app.client?.liveChannelLink(id: ch.id) {
                             ShareLink(item: url, subject: Text(ch.name), message: Text("Watch \(ch.name) live on Tachyon")) {
                                 Image(systemName: "square.and.arrow.up")
@@ -248,6 +342,7 @@ struct LivePlayerScreen: View {
             }
         }
         .overlay(alignment: .top) { RestartNoticeBanner() }
+        .sheet(isPresented: $partyOpen) { LivePartySheet(controller: controller) }
         #if os(tvOS)
         // the remote's Back/Menu button leaves while it tunes or after it fails
         .onExitCommand { app.livePlaying = nil }
@@ -299,6 +394,60 @@ struct RestartNoticeBanner: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
+    }
+}
+
+/// Watch together on Live TV: start a party, invite friends, see who's here, leave.
+struct LivePartySheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let controller: LiveController
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
+            if let p = controller.party {
+                Text("Watch party").font(.title2.weight(.semibold))
+                Text(p.code)
+                    .font(.system(size: Metrics.pick(34, tv: 56), weight: .bold, design: .monospaced))
+                    .tracking(6)
+                    .accessibilityLabel("Code \(p.code.map(String.init).joined(separator: " "))")
+                Text("Friends open the link, or choose Join a watch party in My Stuff and type the code. Changing channel moves everyone.")
+                    .foregroundStyle(Palette.ink2)
+                ForEach(Array(p.members.enumerated()), id: \.offset) { _, m in
+                    Text(m.name + (m.you ? " (you)" : "") + (m.host ? " \u{00B7} started it" : ""))
+                }
+                HStack(spacing: 12) {
+                    #if os(iOS)
+                    if let url = app.client?.partyLink(code: p.code) {
+                        ShareLink(item: url, subject: Text("Watch together"), message: Text("Watch \(p.title) live with me on Tachyon (code \(p.code))")) {
+                            Text("Invite")
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    }
+                    #endif
+                    Button("Leave") { controller.leaveParty(); dismiss() }.buttonStyle(SecondaryButtonStyle())
+                    Button("Close") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                }
+            } else {
+                Text("Watch together").font(.title2.weight(.semibold))
+                Text("Start a watch party and send the link to friends on this server. Everyone watches this channel together, and changing channel moves everyone.")
+                    .foregroundStyle(Palette.ink2)
+                if let n = controller.partyNote { Text(n).foregroundStyle(Palette.wait) }
+                HStack(spacing: 12) {
+                    Button(busy ? "Starting\u{2026}" : "Start a watch party") {
+                        busy = true
+                        Task { await controller.startParty(); busy = false }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(busy)
+                    Button("Close") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                }
+            }
+        }
+        .padding(Metrics.pick(24, tv: 60))
+        .frame(maxWidth: Metrics.pick(520, tv: 900), alignment: .leading)
+        .presentationDetents([.medium])
     }
 }
 

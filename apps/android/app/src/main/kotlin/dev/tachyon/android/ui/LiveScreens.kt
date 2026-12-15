@@ -359,6 +359,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
     LaunchedEffect(player) { delay(25_000); if (!started && error == null) error = "${session.channel.name} isn't sending a picture. Try another channel, or this one again in a minute." }
     var overlay by remember { mutableStateOf(true) }
     var last by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var partyOpen by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) started = true }
@@ -418,10 +419,14 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
                             .putExtra(android.content.Intent.EXTRA_TEXT, "Watch ${session.channel.name} live on Tachyon: $url")
                         runCatching { context.startActivity(android.content.Intent.createChooser(send, "Share ${session.channel.name}")) }
                     })
+                    TButton(vm.party?.let { p -> "Together · ${p.members.size}" } ?: "Watch together", { partyOpen = true })
                     TButton("Back", onExit)
                 }
                 if (tv) Text("Up / Down changes channel", color = TColors.Dim, fontSize = 11.sp)
             }
+        }
+        if (partyOpen) Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
+            LivePartyPanel(vm, media.base) { partyOpen = false }
         }
         RestartNoticeBanner(vm::restartNotice)
     }
@@ -438,4 +443,47 @@ fun HealthDot(h: ChannelHealth?) {
             .background(Color.hsv(h.hue, 0.72f, 0.85f))
             .semantics { contentDescription = h.text },
     )
+}
+
+/** Watch together on Live TV: start a party, invite friends, see who's here, leave. */
+@Composable
+private fun LivePartyPanel(vm: LivePlayerVm, serverBase: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val p = vm.party
+    val first = remember { FocusRequester() }
+    LaunchedEffect(p?.code) { runCatching { first.requestFocus() } }
+    BackHandler { onClose() }
+    Column(
+        Modifier.padding(24.dp).width(360.dp).background(Color(0xF014161E), RoundedCornerShape(24.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (p == null) {
+            Text("Watch together", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            Text("Start a watch party and send the link to friends on this server. Everyone watches this channel together, and changing channel moves everyone.", color = TColors.Ink2, fontSize = 14.sp)
+            vm.partyNote?.let { Text(it, fontSize = 14.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton("Start a watch party", vm::startParty, Modifier.focusRequester(first), primary = true)
+                TButton("Close", onClose)
+            }
+        } else {
+            Text("Watch party", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            Text(p.code, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = 6.sp,
+                modifier = Modifier.semantics { contentDescription = "Code " + p.code.toList().joinToString(" ") })
+            Text("Friends open the link, or tap Join a watch party in My Stuff and type the code. Changing channel moves everyone.", color = TColors.Ink2, fontSize = 14.sp)
+            p.members.forEach { m ->
+                Text(m.name + (if (m.you) " (you)" else "") + (if (m.host) " · started it" else ""),
+                    fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton("Invite", {
+                    val url = serverBase.trimEnd('/') + "/party/" + p.code
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, "Watch ${p.title} live with me on Tachyon: $url (code ${p.code})")
+                    runCatching { context.startActivity(android.content.Intent.createChooser(send, "Invite to watch together")) }
+                }, Modifier.focusRequester(first), primary = true)
+                TButton("Leave", { vm.leaveParty(); onClose() })
+                TButton("Close", onClose)
+            }
+        }
+    }
 }

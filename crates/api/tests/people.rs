@@ -607,3 +607,70 @@ async fn watch_together_keeps_everyone_in_step() {
     assert_eq!(st, StatusCode::NOT_FOUND);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn watch_together_on_live_tv_moves_everyone_to_the_same_channel() {
+    let Some(t) = T::new().await else { return };
+    seed(&t).await;
+    let pool = t.cat.pool().clone();
+    let tuner: i64 = sqlx::query_scalar(
+        "INSERT INTO tv_tuners (name, kind, url) VALUES ('test', 'm3u', 'http://example.invalid/x.m3u') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut ch = vec![];
+    for (n, name) in [("1", "Seven"), ("2", "Nine")] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO tv_channels (tuner_id, source_key, number, name, stream_url) VALUES ($1, $2, $2, $3, 'http://example.invalid/s') RETURNING id",
+        )
+        .bind(tuner)
+        .bind(n)
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        ch.push(id.to_string());
+    }
+
+    let (st, p) = t
+        .call("POST", "/parties", Some(json!({"channelId": ch[0]})))
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{p}");
+    assert_eq!(p["kind"], "live");
+    assert_eq!(p["channelId"], ch[0]);
+    assert_eq!(p["title"], "Seven");
+    assert_eq!(p["titleId"], "");
+    let code = p["code"].as_str().unwrap().to_owned();
+    let v1 = p["version"].as_i64().unwrap();
+
+    // changing channel moves the party, and the version tells the others
+    let (st, p) = t
+        .call(
+            "POST",
+            &format!("/parties/{code}/control"),
+            Some(json!({"channelId": ch[1]})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["channelId"], ch[1]);
+    assert_eq!(p["title"], "Nine");
+    assert!(p["version"].as_i64().unwrap() > v1);
+
+    // a live party can't be turned into a film, nor a film party into a channel; no such channel
+    let (st, _) = t
+        .call(
+            "POST",
+            &format!("/parties/{code}/control"),
+            Some(json!({"titleId": "1"})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = t
+        .call("POST", "/parties", Some(json!({"channelId": "999999"})))
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = t.call("POST", "/parties", Some(json!({}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}

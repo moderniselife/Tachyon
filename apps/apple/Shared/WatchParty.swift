@@ -9,15 +9,19 @@ enum ActiveParty {
     static var code: String?
     static var titleId: String?
     static var version: Int?
-    static func set(_ code: String, titleId: String, version: Int?) {
+    /// A Live TV party (the Live TV player's; the film player leaves it alone).
+    static var live = false
+    static func set(_ code: String, titleId: String, version: Int?, live: Bool = false) {
         self.code = code
         self.titleId = titleId
         self.version = version
+        self.live = live
     }
     static func clear() {
         code = nil
         titleId = nil
         version = nil
+        live = false
     }
 }
 
@@ -43,7 +47,7 @@ final class WatchParty {
     @ObservationIgnored private var quietSeek = 0
     @ObservationIgnored private var quietSince = Date()
 
-    var isActive: Bool { ActiveParty.code != nil }
+    var isActive: Bool { ActiveParty.code != nil && !ActiveParty.live }
 
     /// A new title is starting in the controller.
     func attach(_ c: PlaybackController, client: TachyonClient) {
@@ -51,7 +55,7 @@ final class WatchParty {
         self.client = client
         settled = false
         lastPlaying = false
-        if ActiveParty.code != nil, loop == nil { startLoop() }
+        if ActiveParty.code != nil, !ActiveParty.live, loop == nil { startLoop() }
     }
 
     func start() async throws {
@@ -66,7 +70,7 @@ final class WatchParty {
     }
 
     func leave() {
-        guard let code = ActiveParty.code else { return }
+        guard let code = ActiveParty.code, !ActiveParty.live else { return }
         ActiveParty.clear()
         loop?.cancel()
         loop = nil
@@ -127,7 +131,7 @@ final class WatchParty {
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, ActiveParty.code != nil else { return }
+                guard let self, ActiveParty.code != nil, !ActiveParty.live else { return }
                 await self.beat()
                 if Date().timeIntervalSince(self.quietSince) > 8 {
                     self.quietPlay = 0
@@ -141,7 +145,7 @@ final class WatchParty {
     }
 
     private func beat() async {
-        guard let code = ActiveParty.code, let client, let c = controller, c.partyReady, let title = c.partyTitleId else { return }
+        guard let code = ActiveParty.code, !ActiveParty.live, let client, let c = controller, c.partyReady, let title = c.partyTitleId else { return }
         let t0 = Date()
         let p: Party
         do {
@@ -202,13 +206,20 @@ struct JoinPartySheet: View {
                 Text((host.map { "\($0)\u{2019}s watch party" } ?? "Watch party") + " \u{00B7} \(p.members.count) watching")
                     .foregroundStyle(Palette.ink2)
                 Text(p.displayTitle).font(.title3.weight(.semibold))
-                Text("Play, pause and skipping stay in step for everyone. Leaving the player leaves the party.")
+                Text(p.isLive
+                     ? "Live TV: everyone watches the same channel, and changing channel moves everyone. Leaving the player leaves the party."
+                     : "Play, pause and skipping stay in step for everyone. Leaving the player leaves the party.")
                     .foregroundStyle(Palette.ink2)
                 HStack(spacing: 12) {
                     Button("Join") {
-                        ActiveParty.set(p.code, titleId: p.titleId, version: nil)
                         dismiss()
-                        app.play(p.titleId)
+                        if p.isLive, let ch = p.channelId {
+                            ActiveParty.set(p.code, titleId: "", version: nil, live: true)
+                            app.playLive(ch)
+                        } else {
+                            ActiveParty.set(p.code, titleId: p.titleId, version: nil)
+                            app.play(p.titleId)
+                        }
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     Button("Use another code") { found = nil; code = "" }

@@ -16,7 +16,12 @@ data class PartyMember(
 @Serializable
 data class Party(
     val code: String,
+    /** "live": a Live TV party (everyone on the same channel; changing channel moves everyone). */
+    val kind: String = "title",
+    /** Empty for a Live TV party. */
     val titleId: String,
+    /** A Live TV party's channel. */
+    val channelId: String? = null,
     val title: String,
     val showTitle: String? = null,
     val playing: Boolean,

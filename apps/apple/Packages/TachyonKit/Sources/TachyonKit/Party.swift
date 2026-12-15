@@ -12,7 +12,13 @@ public struct PartyMember: Decodable, Hashable, Sendable {
 
 public struct Party: Decodable, Hashable, Sendable {
     public let code: String
+    /// "live": a Live TV party (everyone on the same channel; changing channel moves everyone).
+    public var kind: String? = nil
+    /// Empty for a Live TV party.
     public let titleId: String
+    /// A Live TV party's channel.
+    public var channelId: String? = nil
+    public var isLive: Bool { kind == "live" }
     public let title: String
     public let showTitle: String?
     public let playing: Bool
@@ -106,6 +112,15 @@ public extension TachyonClient {
     func partyControl(code: String, playing: Bool, positionMs: Int, titleId: String? = nil) async throws -> Party {
         struct B: Encodable { let playing: Bool; let positionMs: Int; let titleId: String? }
         return try await post("/parties/\(code)/control", body: B(playing: playing, positionMs: max(0, positionMs), titleId: titleId))
+    }
+    func createLiveParty(channelId: String) async throws -> Party {
+        struct B: Encodable { let channelId: String }
+        return try await post("/parties", body: B(channelId: channelId))
+    }
+    /// A Live TV party: move everyone to `channelId`.
+    func partyChannel(code: String, channelId: String) async throws -> Party {
+        struct B: Encodable { let channelId: String }
+        return try await post("/parties/\(code)/control", body: B(channelId: channelId))
     }
     func leaveParty(code: String) async throws {
         _ = try await send("POST", "/parties/\(code)/leave", body: Data("{}".utf8))

@@ -220,7 +220,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             PendingLink.link = null
         }
         joinCode?.let { code ->
-            JoinPartyDialog(app, onJoin = { id -> joinCode = null; nav.navigate(Routes.player(id)) }, initialCode = code) { joinCode = null }
+            JoinPartyDialog(app, onJoin = { id -> joinCode = null; nav.navigate(Routes.player(id)) }, initialCode = code, onJoinLive = { ch -> joinCode = null; nav.navigate(Routes.liveplay(ch)) }) { joinCode = null }
         }
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }

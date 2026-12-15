@@ -5,6 +5,8 @@ import { IconPeople, IconShare } from '../components/Icons';
 import { shareLink } from '../lib/shareLink';
 
 interface Props {
+  /** A Live TV party: changing channel moves everyone. */
+  live?: boolean;
   party: Party | null;
   code: string | null;
   ended: string | null;
@@ -15,7 +17,7 @@ interface Props {
 const share = (code: string, title: string) => shareLink(partyLink(code), 'Watch together', `Watch ${title} with me on Tachyon`);
 
 /** The player's Watch together button and its panel: the code, a link to send, who's here, Leave. */
-export function WatchTogether({ party, code, ended, start, leave }: Props) {
+export function WatchTogether({ live = false, party, code, ended, start, leave }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -47,7 +49,9 @@ export function WatchTogether({ party, code, ended, start, leave }: Props) {
           {!code ? (
             <>
               <h2>Watch together</h2>
-              <p>Start a watch party and send the link to friends on this server. Play, pause and skipping stay in step for everyone.</p>
+              <p>{live
+                ? 'Start a watch party and send the link to friends on this server. Everyone watches this channel together, and changing channel moves everyone.'
+                : 'Start a watch party and send the link to friends on this server. Play, pause and skipping stay in step for everyone.'}</p>
               {ended && <p className="pl-party-note">{ended}</p>}
               {note && <p className="pl-party-note">{note}</p>}
               <div className="pl-party-acts">

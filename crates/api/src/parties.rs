@@ -5,6 +5,9 @@
 //! when someone plays, pauses or seeks, their player sends `control` and the `version` goes up,
 //! so the others follow at their next beat. Moving on to the next episode is a `control` with
 //! the new `titleId`. A party with nobody seen for six hours is cleared away.
+//!
+//! A Live TV party plays a channel instead (`channelId`, `kind: "live"`): there's no position to
+//! keep, and a `control` with a new `channelId` moves everyone to that channel.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -94,10 +97,20 @@ async fn title_of(
     Ok(r)
 }
 
+/// A live channel's name, if there is such a channel.
+async fn channel_name(state: &ApiState, id: i64) -> Result<String, ApiError> {
+    sqlx::query_scalar("SELECT name FROM tv_channels WHERE id = $1")
+        .bind(id)
+        .fetch_optional(state.catalog.pool())
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such channel"))
+}
+
 type PartyRow = (
     String,
     i64,
-    i64,
+    Option<i64>,
+    Option<i64>,
     bool,
     i64,
     f32,
@@ -109,16 +122,25 @@ type PartyRow = (
 async fn party_json(state: &ApiState, a: &Authed, code: &str) -> Result<Value, ApiError> {
     let pool = state.catalog.pool();
     let row: Option<PartyRow> = sqlx::query_as(
-        "SELECT code, host_user, title_id, playing, position_ms, rate, version, changed_by, updated_at
+        "SELECT code, host_user, title_id, channel_id, playing, position_ms, rate, version, changed_by, updated_at
            FROM watch_parties WHERE code = $1",
     )
     .bind(code)
     .fetch_optional(pool)
     .await?;
-    let Some((code, host, title_id, playing, pos, rate, version, changed_by, updated)) = row else {
+    let Some((code, host, title_id, channel_id, playing, pos, rate, version, changed_by, updated)) =
+        row
+    else {
         return Err(ApiError::not_found("no watch party with that code"));
     };
-    let (_, name, show) = title_of(state, a, title_id).await?;
+    let (name, show) = match (title_id, channel_id) {
+        (Some(t), _) => {
+            let (_, name, show) = title_of(state, a, t).await?;
+            (name, show)
+        }
+        (None, Some(c)) => (channel_name(state, c).await?, None),
+        (None, None) => return Err(ApiError::not_found("no watch party with that code")),
+    };
     type M = (i64, i64, String, Option<i64>, bool, DateTime<Utc>);
     let members: Vec<M> = sqlx::query_as(
         "SELECT m.profile_id, m.user_id, p.name, m.position_ms, m.buffering, m.seen_at
@@ -138,7 +160,10 @@ async fn party_json(state: &ApiState, a: &Authed, code: &str) -> Result<Value, A
         .collect();
     Ok(json!({
         "code": code,
-        "titleId": title_id.to_string(),
+        "kind": if channel_id.is_some() { "live" } else { "title" },
+        // a string for every party (empty for Live TV), so older apps can still read the party
+        "titleId": title_id.map(|t| t.to_string()).unwrap_or_default(),
+        "channelId": channel_id.map(|c| c.to_string()),
         "title": name,
         "showTitle": show,
         "playing": playing,
@@ -167,7 +192,9 @@ async fn profile_name(pool: &PgPool, a: &Authed) -> Result<String, ApiError> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Create {
-    title_id: String,
+    title_id: Option<String>,
+    /// A Live TV party: the channel, instead of a title.
+    channel_id: Option<String>,
     #[serde(default)]
     position_ms: i64,
     #[serde(default)]
@@ -179,8 +206,26 @@ async fn create(
     a: Authed,
     Json(b): Json<Create>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let id = crate::parse_id(&b.title_id)?;
-    title_of(&state, &a, id.0).await?;
+    let (title, channel) = match (&b.title_id, &b.channel_id) {
+        (Some(t), None) => {
+            let id = crate::parse_id(t)?;
+            title_of(&state, &a, id.0).await?;
+            (Some(id.0), None)
+        }
+        (None, Some(c)) => {
+            let id: i64 = c
+                .trim()
+                .parse()
+                .map_err(|_| ApiError::not_found("no such channel"))?;
+            channel_name(&state, id).await?;
+            (None, Some(id))
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "a watch party plays a title (titleId) or a live channel (channelId)",
+            ))
+        }
+    };
     let pool = state.catalog.pool();
     // tidy away parties nobody is in any more
     sqlx::query(
@@ -198,12 +243,13 @@ async fn create(
     let mut code = new_code();
     for _ in 0..5 {
         let done = sqlx::query(
-            "INSERT INTO watch_parties (code, host_user, title_id, playing, position_ms, changed_by)
-             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (code) DO NOTHING",
+            "INSERT INTO watch_parties (code, host_user, title_id, channel_id, playing, position_ms, changed_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (code) DO NOTHING",
         )
         .bind(&code)
         .bind(a.user)
-        .bind(id.0)
+        .bind(title)
+        .bind(channel)
         .bind(b.playing)
         .bind(b.position_ms.max(0))
         .bind(&who)
@@ -279,9 +325,13 @@ async fn beat(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Control {
+    #[serde(default = "yes")]
     playing: bool,
+    #[serde(default)]
     position_ms: i64,
     title_id: Option<String>,
+    /// A Live TV party: the channel everyone moves to.
+    channel_id: Option<String>,
     rate: Option<f32>,
 }
 
@@ -311,11 +361,46 @@ async fn control(
         }
         None => None,
     };
+    let channel = match &b.channel_id {
+        Some(c) => {
+            let live: bool = sqlx::query_scalar(
+                "SELECT channel_id IS NOT NULL FROM watch_parties WHERE code = $1",
+            )
+            .bind(&code)
+            .fetch_one(pool)
+            .await?;
+            if !live {
+                return Err(ApiError::bad_request(
+                    "this watch party plays a title, not a channel",
+                ));
+            }
+            let id: i64 = c
+                .trim()
+                .parse()
+                .map_err(|_| ApiError::not_found("no such channel"))?;
+            channel_name(&state, id).await?;
+            Some(id)
+        }
+        None => None,
+    };
+    if title.is_some() {
+        let live: bool =
+            sqlx::query_scalar("SELECT channel_id IS NOT NULL FROM watch_parties WHERE code = $1")
+                .bind(&code)
+                .fetch_one(pool)
+                .await?;
+        if live {
+            return Err(ApiError::bad_request(
+                "this watch party plays a channel, not a title",
+            ));
+        }
+    }
     let rate = b.rate.filter(|r| (0.25..=4.0).contains(r));
     let who = profile_name(pool, &a).await?;
     sqlx::query(
         "UPDATE watch_parties SET playing = $2, position_ms = $3, title_id = COALESCE($4, title_id),
-             rate = COALESCE($5, rate), changed_by = $6, version = version + 1, updated_at = now()
+             rate = COALESCE($5, rate), changed_by = $6, channel_id = COALESCE($7, channel_id),
+             version = version + 1, updated_at = now()
           WHERE code = $1",
     )
     .bind(&code)
@@ -324,10 +409,15 @@ async fn control(
     .bind(title)
     .bind(rate)
     .bind(&who)
+    .bind(channel)
     .execute(pool)
     .await?;
     join(pool, &code, &a, Some(b.position_ms), false).await?;
     Ok(Json(party_json(&state, &a, &code).await?))
+}
+
+fn yes() -> bool {
+    true
 }
 
 async fn leave(

@@ -18,8 +18,10 @@ object ActiveParty {
     var code: String? = null
     var titleId: String? = null
     var version: Long? = null
-    fun set(code: String, titleId: String, version: Long?) { this.code = code; this.titleId = titleId; this.version = version }
-    fun clear() { code = null; titleId = null; version = null }
+    /** A Live TV party (the Live TV player's; the film player leaves it alone). */
+    var live = false
+    fun set(code: String, titleId: String, version: Long?, live: Boolean = false) { this.code = code; this.titleId = titleId; this.version = version; this.live = live }
+    fun clear() { code = null; titleId = null; version = null; live = false }
 }
 
 /** What the party needs from the player on screen. */
@@ -54,9 +56,9 @@ class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, p
     private var quietSeek = 0
     private var quietReset = 0L
 
-    val active get() = ActiveParty.code != null
+    val active get() = ActiveParty.code != null && !ActiveParty.live
 
-    fun resume() { if (ActiveParty.code != null && job?.isActive != true) loop() }
+    fun resume() { if (ActiveParty.code != null && !ActiveParty.live && job?.isActive != true) loop() }
 
     suspend fun start(positionMs: Long, playing: Boolean) {
         val p = api.createParty(currentTitle(), positionMs, playing)
@@ -116,7 +118,7 @@ class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, p
     private fun loop() {
         job?.cancel()
         job = scope.launch {
-            while (isActive && ActiveParty.code != null) {
+            while (isActive && ActiveParty.code != null && !ActiveParty.live) {
                 beat()
                 if (System.currentTimeMillis() - quietReset > 8000) { quietPlay = 0; quietPause = 0; quietSeek = 0; quietReset = System.currentTimeMillis() }
                 delay(2000)

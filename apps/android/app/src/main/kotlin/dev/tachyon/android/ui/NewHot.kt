@@ -301,7 +301,7 @@ fun MyStuffScreen(
 ) {
     val pad = 20.dp
     var joining by remember { mutableStateOf(false) }
-    if (joining) JoinPartyDialog(vm.app, onJoin = { id -> joining = false; onPlay(id) }) { joining = false }
+    if (joining) JoinPartyDialog(vm.app, onJoin = { id -> joining = false; onPlay(id) }, onJoinLive = { ch -> joining = false; onGo("liveplay/$ch") }) { joining = false }
     val tiles = buildList {
         add("Collections" to routes.collections)
         val shows = f.video.firstOrNull { it.kind == "shows" }
@@ -418,7 +418,7 @@ data class MyStuffRoutes(
 
 /** Type the code a friend sent or read out, see whose party it is, Join (opens the player). */
 @Composable
-internal fun JoinPartyDialog(app: dev.tachyon.android.AppContainer, onJoin: (String) -> Unit, initialCode: String = "", onDismiss: () -> Unit) {
+internal fun JoinPartyDialog(app: dev.tachyon.android.AppContainer, onJoin: (String) -> Unit, initialCode: String = "", onJoinLive: (String) -> Unit = {}, onDismiss: () -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var code by remember { mutableStateOf(initialCode) }
     var found by remember { mutableStateOf<dev.tachyon.android.data.Party?>(null) }
@@ -451,8 +451,14 @@ internal fun JoinPartyDialog(app: dev.tachyon.android.AppContainer, onJoin: (Str
             Text(if (p.showTitle != null) "${p.showTitle}: ${p.title}" else p.title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TButton("Join", {
-                    ActiveParty.set(p.code, p.titleId, null)
-                    onJoin(p.titleId)
+                    val ch = p.channelId
+                    if (p.kind == "live" && ch != null) {
+                        ActiveParty.set(p.code, "", null, live = true)
+                        onJoinLive(ch)
+                    } else {
+                        ActiveParty.set(p.code, p.titleId, null)
+                        onJoin(p.titleId)
+                    }
                 }, primary = true)
                 TButton("Cancel", onDismiss)
             }

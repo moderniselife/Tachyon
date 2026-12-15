@@ -448,8 +448,8 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     override fun onCleared() {
         // leaving the player leaves the party (the screen's scope is already gone)
-        val c = ActiveParty.code
-        ActiveParty.clear()
+        val c = ActiveParty.code.takeIf { !ActiveParty.live }
+        if (c != null) ActiveParty.clear()
         if (c != null) kotlinx.coroutines.GlobalScope.launch { runCatching { app.api.leaveParty(c) } }
         super.onCleared()
     }

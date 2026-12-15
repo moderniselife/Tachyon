@@ -32,6 +32,11 @@ export default function JoinParty() {
 
   const join = () => {
     if (!party) return;
+    if (party.kind === 'live' && party.channelId) {
+      rememberParty(party.code, '', null, true);
+      navigate(`/live/${party.channelId}`);
+      return;
+    }
     rememberParty(party.code, party.titleId, null);
     navigate(`/play/${party.titleId}`);
   };
@@ -49,7 +54,9 @@ export default function JoinParty() {
         <section className="jp-card" aria-live="polite">
           <p className="jp-who">{host ? `${host}’s watch party` : 'Watch party'} · {party.members.length} watching</p>
           <h2>{name}</h2>
-          <p>Play, pause and skipping stay in step for everyone. You can leave any time from the player.</p>
+          <p>{party.kind === 'live'
+            ? 'Live TV: everyone watches the same channel, and changing channel moves everyone. You can leave any time from the player.'
+            : 'Play, pause and skipping stay in step for everyone. You can leave any time from the player.'}</p>
           <div className="jp-acts">
             <button type="button" className="btn btn-primary focusable" autoFocus onClick={join}>Join</button>
             {canOpenInApp() && <a className="btn focusable" href={appLink('party', party.code)}>Open in app</a>}

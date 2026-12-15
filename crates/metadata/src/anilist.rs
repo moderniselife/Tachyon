@@ -207,7 +207,7 @@ impl AniListClient {
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| AniListError::Http(e.to_string()))?;
+            .map_err(|e| AniListError::Http(e.without_url().to_string()))?;
         // AniList allows 90 requests a minute; stay well under.
         Ok(Self {
             url: url.unwrap_or(DEFAULT_URL).to_owned(),
@@ -227,7 +227,7 @@ impl AniListClient {
                 .body(json!({"query": query, "variables": vars}).to_string())
                 .send()
                 .await
-                .map_err(|e| AniListError::Http(e.to_string()))?;
+                .map_err(|e| AniListError::Http(e.without_url().to_string()))?;
             let status = r.status().as_u16();
             match status {
                 200 => {
@@ -235,7 +235,7 @@ impl AniListClient {
                         .bytes()
                         .await
                         .map(|b| b.to_vec())
-                        .map_err(|e| AniListError::Http(e.to_string()))
+                        .map_err(|e| AniListError::Http(e.without_url().to_string()))
                 }
                 404 => return Ok(br#"{"data":null}"#.to_vec()),
                 429 | 500..=599 if attempt < 3 => {

@@ -269,7 +269,7 @@ impl PlexClient {
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| PlexError::Http(e.to_string()))?;
+            .map_err(|e| PlexError::Http(e.without_url().to_string()))?;
         Ok(Self {
             base: base.trim_end_matches('/').to_owned(),
             token: token.to_owned(),
@@ -312,7 +312,7 @@ impl PlexClient {
                         .bytes()
                         .await
                         .map(|b| b.to_vec())
-                        .map_err(|e| PlexError::Http(e.to_string()));
+                        .map_err(|e| PlexError::Http(e.without_url().to_string()));
                 }
                 Ok(r) if r.status().is_server_error() || r.status().as_u16() == 429 => {
                     last = PlexError::Status(r.status().as_u16(), path_and_query.to_owned());
@@ -323,7 +323,7 @@ impl PlexClient {
                         path_and_query.to_owned(),
                     ))
                 }
-                Err(e) => last = PlexError::Http(e.to_string()),
+                Err(e) => last = PlexError::Http(e.without_url().to_string()),
             }
             tokio::time::sleep(Duration::from_millis(300 * 2u64.pow(attempt))).await;
         }

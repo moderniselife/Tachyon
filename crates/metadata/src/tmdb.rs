@@ -898,7 +898,7 @@ impl TmdbClient {
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| TmdbError::Http(e.to_string()))?;
+            .map_err(|e| TmdbError::Http(e.without_url().to_string()))?;
         Ok(Self {
             base: base
                 .unwrap_or(DEFAULT_BASE)
@@ -991,7 +991,7 @@ impl TmdbClient {
                         .bytes()
                         .await
                         .map(|b| b.to_vec())
-                        .map_err(|e| TmdbError::Http(e.to_string()));
+                        .map_err(|e| TmdbError::Http(e.without_url().to_string()));
                 }
                 Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
                     let wait = r
@@ -1006,7 +1006,7 @@ impl TmdbClient {
                 }
                 Ok(r) => return Err(TmdbError::Status(r.status().as_u16(), path.to_owned())),
                 Err(e) => {
-                    last = TmdbError::Http(e.to_string());
+                    last = TmdbError::Http(e.without_url().to_string());
                     tokio::time::sleep(Duration::from_millis(500 * 2u64.pow(attempt))).await;
                 }
             }

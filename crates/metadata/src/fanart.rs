@@ -129,7 +129,7 @@ impl FanartClient {
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| FanartError::Http(e.to_string()))?;
+            .map_err(|e| FanartError::Http(e.without_url().to_string()))?;
         Ok(Self {
             base: base
                 .unwrap_or(DEFAULT_BASE)
@@ -156,14 +156,14 @@ impl FanartClient {
                 .query(&[("api_key", self.key.as_str())])
                 .send()
                 .await
-                .map_err(|e| FanartError::Http(e.to_string()))?;
+                .map_err(|e| FanartError::Http(e.without_url().to_string()))?;
             match r.status().as_u16() {
                 200 => {
                     return r
                         .bytes()
                         .await
                         .map(|b| Some(b.to_vec()))
-                        .map_err(|e| FanartError::Http(e.to_string()))
+                        .map_err(|e| FanartError::Http(e.without_url().to_string()))
                 }
                 404 => return Ok(None),
                 429 | 500..=599 if attempt < 2 => {

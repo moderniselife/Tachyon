@@ -140,7 +140,7 @@ impl OmdbClient {
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| OmdbError::Http(e.to_string()))?;
+            .map_err(|e| OmdbError::Http(e.without_url().to_string()))?;
         Ok(Self {
             base: base
                 .unwrap_or(DEFAULT_BASE)
@@ -161,12 +161,12 @@ impl OmdbClient {
             .query(&[("apikey", self.key.as_str()), ("i", imdb_id)])
             .send()
             .await
-            .map_err(|e| OmdbError::Http(e.to_string()))?;
+            .map_err(|e| OmdbError::Http(e.without_url().to_string()))?;
         let status = r.status().as_u16();
         let body = r
             .bytes()
             .await
-            .map_err(|e| OmdbError::Http(e.to_string()))?;
+            .map_err(|e| OmdbError::Http(e.without_url().to_string()))?;
         // The limit and a bad key are 401 with a JSON body; read it before judging the status.
         match serde_json::from_slice::<Value>(&body) {
             Ok(v) => {

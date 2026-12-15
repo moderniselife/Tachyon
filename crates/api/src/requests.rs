@@ -955,7 +955,7 @@ async fn list(
     let scope = crate::reqperm::profile_scope(pool, &a).await?;
     let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.profile_id, r.decline_reason, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
-                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1) AS title_id
+                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
          WHERE ($1 OR (r.user_id = $2 AND ($4::bigint IS NULL OR r.profile_id IS NULL OR r.profile_id = $4))) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
     )
@@ -1000,6 +1000,24 @@ async fn list(
                 continue;
             }
             let _ = sqlx::query("UPDATE media_requests SET status = $2, updated_at = now() WHERE id = $1 AND status <> $2").bind(r.id).bind(&r.status).execute(pool).await;
+        }
+    }
+    // only a title this profile can open gets a Play button (not one hidden from it)
+    let ids: Vec<i64> = rows.iter().filter_map(|r| r.title_id).collect();
+    let visible: std::collections::HashSet<i64> = if ids.is_empty() {
+        Default::default()
+    } else {
+        state
+            .qa(&a)
+            .await?
+            .visible(ids)
+            .await?
+            .into_iter()
+            .collect()
+    };
+    for r in rows.iter_mut() {
+        if r.title_id.is_some_and(|t| !visible.contains(&t)) {
+            r.title_id = None;
         }
     }
     let items: Vec<Value> = rows
@@ -1586,7 +1604,7 @@ async fn try_notify_request(
     );
     let row: Option<R> = sqlx::query_as(
         "SELECT r.user_id, u.name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes,
-                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1)
+                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden LIMIT 1)
          FROM media_requests r JOIN users u ON u.id = r.user_id WHERE r.id = $1",
     )
     .bind(id)

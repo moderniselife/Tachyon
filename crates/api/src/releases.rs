@@ -415,6 +415,37 @@ fn title_len(w: &[String], want: &Want) -> usize {
         .unwrap_or(0)
 }
 
+/// The languages a writing system is used for (ISO 639-1), by a letter of it.
+fn script_langs(c: char) -> Option<&'static [&'static str]> {
+    Some(match c as u32 {
+        0x3040..=0x30FF => &["ja"],
+        0x4E00..=0x9FFF | 0x3400..=0x4DBF => &["zh", "ja"],
+        0xAC00..=0xD7AF | 0x1100..=0x11FF => &["ko"],
+        0x0400..=0x04FF => &["ru", "uk", "bg", "sr", "be", "kk", "mk"],
+        0x0600..=0x06FF => &["ar", "fa", "ur"],
+        0x0E00..=0x0E7F => &["th"],
+        0x0900..=0x097F => &["hi", "mr", "ne"],
+        0x0590..=0x05FF => &["he"],
+        0x0370..=0x03FF => &["el"],
+        _ => return None,
+    })
+}
+
+/// A release named partly in a script none of the wanted languages (nor the title's original
+/// language) is written in: why to pass it over.
+pub fn foreign_script(name: &str, l: &LangPref) -> Option<&'static str> {
+    let fits = |langs: &[&str]| {
+        langs
+            .iter()
+            .any(|x| l.preferred.iter().any(|p| p == x) || l.original.as_deref() == Some(*x))
+    };
+    name.chars()
+        .filter(|c| c.is_alphabetic())
+        .filter_map(script_langs)
+        .any(|langs| !fits(langs))
+        .then_some("named in another language's script")
+}
+
 /// `pick`, and with `lang` set also rules out releases in the wrong language and prefers ones
 /// that say they have the right one.
 pub fn pick_with<'a>(
@@ -445,7 +476,14 @@ pub fn pick_with<'a>(
                 }
                 LangFit::Preferred => sc += 300,
                 LangFit::Multi => sc += 100,
-                LangFit::Neutral => {}
+                LangFit::Neutral => {
+                    // named in another script ("傲慢与偏见 Pride and Prejudice"): almost always
+                    // that language's dub, unless it says otherwise
+                    if let Some(why) = foreign_script(&r.title, l) {
+                        *reasons.entry(why).or_default() += 1;
+                        continue;
+                    }
+                }
             }
         }
         if best.is_none_or(|(_, b)| sc > b) {
@@ -759,6 +797,51 @@ mod tests {
             }),
             "severance S02E10"
         );
+    }
+
+    #[test]
+    fn names_in_another_script_are_passed_over() {
+        let en = LangPref {
+            preferred: vec!["en".into()],
+            original: Some("en".into()),
+        };
+        assert!(foreign_script("傲慢与偏见 Pride and Prejudice S01 1080p", &en).is_some());
+        assert!(foreign_script("Pride and Prejudice S01 1080p WEB-DL", &en).is_none());
+        assert!(
+            foreign_script("Amélie 2001 1080p", &en).is_none(),
+            "accents are Latin"
+        );
+        let zh = LangPref {
+            preferred: vec!["en".into()],
+            original: Some("zh".into()),
+        };
+        assert!(
+            foreign_script("卧虎藏龙 Crouching Tiger 2000", &zh).is_none(),
+            "a Chinese film's own name"
+        );
+        let release = |t: &str| Release {
+            title: t.into(),
+            seeders: 50,
+            size: 3_000_000_000,
+            magnet: Some("magnet:?".into()),
+            ..Default::default()
+        };
+        let rs = vec![
+            release("傲慢与偏见 Pride and Prejudice S01 1080p WEB-DL"),
+            release("Pride and Prejudice S01 1080p WEB-DL"),
+        ];
+        let want = Want::Season {
+            title: "Pride and Prejudice".into(),
+            alt: vec![],
+            season: 1,
+        };
+        let (best, _) = pick_with(&rs, &want, &Quality::default(), &[], Some(&en));
+        assert_eq!(
+            best.map(|r| r.title.as_str()),
+            Some("Pride and Prejudice S01 1080p WEB-DL")
+        );
+        let (none, why) = pick_with(&rs[..1], &want, &Quality::default(), &[], Some(&en));
+        assert!(none.is_none() && why.is_some());
     }
 
     #[test]

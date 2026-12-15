@@ -827,3 +827,46 @@ async fn music_requests_finish_when_the_library_has_the_album() {
     );
     t.finish().await;
 }
+
+#[tokio::test]
+async fn a_request_isnt_ready_while_its_only_copy_is_hidden_for_its_language() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let pool = t.cat.pool().clone();
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users ORDER BY id LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE titles SET lang_hidden = true WHERE id = $1")
+        .bind(s.matrix.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO media_requests (user_id, media_type, tmdb_id, title, backend, status) VALUES ($1, 'movie', 603, 'The Matrix', 'native', 'sent')",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (st, v) = t.call("GET", "/requests", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let r = &v["items"][0];
+    assert_eq!(
+        r["status"], "sent",
+        "a copy in another language isn't the request done: {v}"
+    );
+    assert!(
+        r["titleId"].is_null(),
+        "no Play for a title the profile can't open: {v}"
+    );
+    sqlx::query("UPDATE titles SET lang_hidden = false WHERE id = $1")
+        .bind(s.matrix.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, v) = t.call("GET", "/requests", None).await;
+    assert_eq!(v["items"][0]["status"], "available", "{v}");
+    assert_eq!(v["items"][0]["titleId"], s.matrix.0.to_string());
+    t.finish().await;
+}

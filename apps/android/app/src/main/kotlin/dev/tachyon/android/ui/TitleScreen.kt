@@ -37,7 +37,6 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
         LaunchedEffect(d) { actions.sync(d) }
         TitleBody(
             d, vm.episodes, vm.selectedSeason?.id, actions.inWatchlist, actions.favorite, actions.message,
-            disliked = actions.disliked, onToggleDislike = actions::toggleDislike,
             onPlay, onShuffle, onBack,
             onToggleWatched = vm::toggleWatched, onSelectSeason = vm::selectSeason,
             onToggleWatchlist = actions::toggleWatchlist, onToggleFavorite = actions::toggleFavorite,
@@ -48,6 +47,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             problems = actions.problems, onLoadProblems = actions::loadProblems, onReport = actions::report,
             episodeMarks = EpisodeMarks(vm.loved, vm.ratings, vm::toggleLove, vm::rate),
             notInLibrary = { NotInLibrary(d, vm) },
+            disliked = actions.disliked, onToggleDislike = actions::toggleDislike,
             onTrailer = { actions.trailer(onTrailer) },
         )
     }
@@ -122,8 +122,6 @@ internal fun TitleBody(
     inWatchlist: Boolean?,
     favorite: Boolean?,
     message: String?,
-    disliked: Boolean? = null,
-    onToggleDislike: () -> Unit = {},
     onPlay: (String, String?) -> Unit,
     onShuffle: (String) -> Unit,
     onBack: () -> Unit,
@@ -141,6 +139,8 @@ internal fun TitleBody(
     onTrailer: (() -> Unit)? = null,
     episodeMarks: EpisodeMarks = EpisodeMarks(),
     notInLibrary: (@Composable () -> Unit)? = null,
+    disliked: Boolean? = null,
+    onToggleDislike: () -> Unit = {},
 ) {
     var picker by remember { mutableStateOf(false) }
     var rating by remember { mutableStateOf<TitleCard?>(null) }

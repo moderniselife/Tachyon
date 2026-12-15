@@ -1,0 +1,53 @@
+name: TestFlight - give builds to external testers
+
+# For builds already in App Store Connect: adds them to the external TestFlight groups (Friends
+# and family) with What to Test, and submits them for Beta App Review. The TestFlight workflow
+# does this by itself for every new build; this is for ones it missed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      builds:
+        description: Build numbers, space-separated (e.g. "46 47")
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  share:
+    name: ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    # the App Store Connect key lives in the "release" environment (main and v* tags only)
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [IOS, TV_OS]
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 40
+      - name: Add the builds to the external groups
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILDS: ${{ inputs.builds }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
+          python3 -m venv "$RUNNER_TEMP/asc"
+          "$RUNNER_TEMP/asc/bin/pip" -q install pyjwt cryptography
+          changes=$(git log -15 --no-merges --format='- %s' -- apps web crates | head -c 3600)
+          notes=$(printf "What's new in this build:\n%s\n\nSomething wrong? Use Report issue in the app." "$changes")
+          status=0
+          for b in $BUILDS; do
+            case "$b" in (*[!0-9]*|'') echo "::error::not a build number: $b"; status=1; continue;; esac
+            "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py com.mojolayers.tachyon "${{ matrix.platform }}" "$b" "$notes" || status=1
+          done
+          rm -f "$ASC_KEY_PATH"
+          exit $status

@@ -117,17 +117,30 @@ def main() -> int:
 
     st, groups = call("GET", f"/apps/{app}/betaGroups?limit=200")
     external = [g for g in groups.get("data", []) if not g["attributes"].get("isInternalGroup")]
+    failed = False
     if not external:
         print("No external TestFlight groups: nothing to add the build to.")
         return 0
     for g in external:
-        st, d = call("POST", f"/betaGroups/{g['id']}/relationships/builds",
-                     {"data": [{"type": "builds", "id": bid}]})
         name = g["attributes"].get("name", g["id"])
-        if st in (200, 201, 204):
+        added = False
+        # Apple sometimes answers 404 for a build that has only just finished processing: try the
+        # build's side and the group's side of the link, a few times.
+        for attempt in range(6):
+            st, d = call("POST", f"/builds/{bid}/relationships/betaGroups",
+                         {"data": [{"type": "betaGroups", "id": g["id"]}]})
+            if st not in (200, 201, 204):
+                st, d = call("POST", f"/betaGroups/{g['id']}/relationships/builds",
+                             {"data": [{"type": "builds", "id": bid}]})
+            if st in (200, 201, 204):
+                added = True
+                break
+            time.sleep(30)
+        if added:
             print(f"build {number} ({platform}) added to {name}")
         else:
-            print(f"::warning::couldn't add build {number} to {name}: {st} {errors(d)}")
+            print(f"::error::couldn't add build {number} to {name}: {st} {errors(d)}")
+            failed = True
 
     st, d = call("POST", "/betaAppReviewSubmissions",
                  {"data": {"type": "betaAppReviewSubmissions",
@@ -138,7 +151,7 @@ def main() -> int:
         print(f"build {number} ({platform}) needs no new review: {errors(d)}")
     else:
         print(f"::warning::Beta App Review submission for build {number}: {st} {errors(d)}")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

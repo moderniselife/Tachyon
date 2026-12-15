@@ -25,6 +25,8 @@ import coil3.compose.AsyncImage
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.Chart
 import dev.tachyon.android.data.ChartItem
+import dev.tachyon.android.data.ChartRequestState
+import dev.tachyon.android.data.WantedItem
 import dev.tachyon.android.data.ChartsResponse
 import dev.tachyon.android.data.MediaRequest
 import dev.tachyon.android.data.TitleCard
@@ -154,6 +156,8 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                             if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
                             ChartListRow(it, onOpen = { open = it }, onOpenTitle = onOpenTitle, onPlay = onPlay, onTrailer = {
                                 scope.launch { runCatching { app.api.chartTrailer(it) }.onSuccess(actions.playTrailer) }
+                            }, onNotify = {
+                                scope.launch { runCatching { app.api.setWanted(it, true) }.onSuccess { vm.refresh() } }
                             })
                         }
                     }
@@ -167,7 +171,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                 } else itemsIndexed(r.value, key = { _, it -> it.id }) { i, req ->
                     Column(Modifier.padding(horizontal = pad)) {
                         if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
-                        RequestLine(req, onPlay)
+                        RequestLine(req, onPlay, onOpenTitle) { open = it }
                     }
                 }
                 is Load.Err -> item { Text(r.message, color = TColors.Ink2, modifier = Modifier.padding(horizontal = pad)) }
@@ -175,7 +179,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
             }
         }
     }
-    open?.let { item -> ChartItemDialog(app, item, onTrailer = { key -> open = null; actions.playTrailer(key) }) { open = null } }
+    open?.let { item -> ChartItemDialog(app, item, onTrailer = { key -> open = null; actions.playTrailer(key) }) { open = null; vm.refresh() } }
 }
 
 private fun serviceName(c: Chart): String =
@@ -183,7 +187,7 @@ private fun serviceName(c: Chart): String =
     else c.name.removePrefix("Top 10 shows on ").removePrefix("Top 10 films on ").removePrefix("Popular shows on ").removePrefix("Popular films on ").removePrefix("Popular on ").substringBefore(" in ")
 
 @Composable
-private fun ChartListRow(it: ChartItem, onOpen: () -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit, onTrailer: () -> Unit) {
+private fun ChartListRow(it: ChartItem, onOpen: () -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit, onTrailer: () -> Unit, onNotify: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.height(87.dp)) {
             // Every poster starts at the same place: the numerals share one column (10 drawn smaller to fit).
@@ -196,14 +200,21 @@ private fun ChartListRow(it: ChartItem, onOpen: () -> Unit, onOpenTitle: (String
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(it.title, color = TColors.Text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(it.season ?: if (it.mediaType == "tv") "Series" else "Film", it.year?.toString()).joinToString(" · "), color = TColors.Ink2, fontSize = 12.5.sp)
+            Text(listOfNotNull(it.season ?: if (it.mediaType == "tv") "Series" else "Film", it.year?.toString(),
+                "On your list".takeIf { _ -> it.titleId == null && it.requested == null && it.wanted }).joinToString(" · "), color = TColors.Ink2, fontSize = 12.5.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 2.dp)) {
                 val id = it.titleId
                 if (id != null) {
                     SmallPill("Play", TIcons.Play) { onPlay(id) }
                     StatusDot(TColors.Ready, "In your library")
                 } else {
-                    SmallPill("Request", TIcons.Plus, onOpen)
+                    val st = ChartRequestState.of(it)
+                    when {
+                        st.requested == ChartRequestState.Requested.MINE -> StatusDot(TColors.Ready, "Requested")
+                        st.requested == ChartRequestState.Requested.OTHERS && st.onList -> StatusDot(TColors.Ready, "Requested · Notifying you")
+                        st.requested == ChartRequestState.Requested.OTHERS -> SmallPill("Notify me", TIcons.Bell, onNotify)
+                        else -> SmallPill("Request", TIcons.Plus, onOpen)
+                    }
                     Row(Modifier.tvClickable(8f, false, onTrailer).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(TIcons.Play, contentDescription = null, tint = TColors.Ink2, modifier = Modifier.size(12.dp))
                         Text("Trailer", color = TColors.Ink2, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -244,28 +255,40 @@ private fun RelatedRow(title: String, items: List<ChartItem>, onOpenTitle: (Stri
 }
 
 @Composable
-fun RequestLine(r: MediaRequest, onPlay: (String) -> Unit) {
+fun RequestLine(r: MediaRequest, onPlay: (String) -> Unit, onOpenTitle: (String) -> Unit = {}, onDetails: (ChartItem) -> Unit = {}) {
     val (dot, label) = requestState(r.status)
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.width(36.dp).height(54.dp).clip(RoundedCornerShape(6.dp)).background(TColors.Fill1)) {
-            r.poster?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(r.title, color = TColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            StatusDot(dot, label)
+        // the poster and name open the title (here) or its details (not yet)
+        Row(
+            Modifier.weight(1f).tvClickable(8f, LocalIsTv.current) {
+                r.titleId?.let(onOpenTitle) ?: onDetails(ChartItem(rank = 0, mediaType = r.mediaType, tmdbId = r.tmdbId, title = r.title, year = r.year, poster = r.poster, requested = "mine"))
+            },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.width(36.dp).height(54.dp).clip(RoundedCornerShape(6.dp)).background(TColors.Fill1)) {
+                r.poster?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(r.title, color = TColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                StatusDot(dot, label)
+            }
         }
         val id = r.titleId
         if (r.status == "available" && id != null) SmallPill("Play", TIcons.Play) { onPlay(id) }
     }
 }
 
-class MyStuffVm(private val app: AppContainer) : androidx.lifecycle.ViewModel() {
+class MyStuffVm(val app: AppContainer) : androidx.lifecycle.ViewModel() {
     var list by mutableStateOf<List<TitleCard>>(emptyList()); private set
     var loved by mutableStateOf<List<TitleCard>?>(null); private set
+    /** Put on My List before the library had it. */
+    var waiting by mutableStateOf<List<WantedItem>>(emptyList()); private set
+    fun refreshWaiting() { viewModelScope.launch { waiting = runCatching { app.api.wanted() }.getOrDefault(emptyList()) } }
     var requests by mutableStateOf<List<MediaRequest>>(emptyList()); private set
     init {
         viewModelScope.launch { list = runCatching { app.api.watchlist(null).items }.getOrDefault(emptyList()) }
         viewModelScope.launch { loved = runCatching { app.api.favorites().items }.getOrDefault(emptyList()) }
+        refreshWaiting()
         viewModelScope.launch { requests = runCatching { app.api.myRequests() }.getOrDefault(emptyList()) }
     }
 }
@@ -275,8 +298,11 @@ class MyStuffVm(private val app: AppContainer) : androidx.lifecycle.ViewModel() 
 fun MyStuffScreen(
     vm: MyStuffVm, f: Features, name: String, onGo: (String) -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit,
     routes: MyStuffRoutes,
+    onTrailer: (String) -> Unit = {},
 ) {
     val pad = 20.dp
+    var openWanted by remember { mutableStateOf<ChartItem?>(null) }
+    openWanted?.let { item -> ChartItemDialog(vm.app, item, onTrailer = { key -> openWanted = null; onTrailer(key) }) { openWanted = null; vm.refreshWaiting() } }
     val tiles = buildList {
         add("Collections" to routes.collections)
         val shows = f.video.firstOrNull { it.kind == "shows" }
@@ -316,6 +342,19 @@ fun MyStuffScreen(
                 }
             }
         }
+        if (vm.waiting.isNotEmpty()) item {
+            Section("Coming to My List") {
+                LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(vm.waiting, key = { "${it.mediaType}-${it.tmdbId}" }) { w ->
+                        Box(Modifier.width(120.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1).tvClickable(8f, LocalIsTv.current) { openWanted = w.chartItem }) {
+                            w.poster?.let { p -> AsyncImage(model = p, contentDescription = "${w.title}, not here yet", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+                            Text("Not here yet", color = TColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(TColors.Ground.copy(alpha = 0.78f), CircleShape).padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                    }
+                }
+            }
+        }
         item {
             Section("Loved") {
                 val l = vm.loved
@@ -343,7 +382,7 @@ fun MyStuffScreen(
                     }
                     if (f.requestsEnabled) vm.requests.take(2).forEach { r ->
                         Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
-                        RequestLine(r, onPlay)
+                        RequestLine(r, onPlay, onOpenTitle) { openWanted = it }
                     }
                 }
             }

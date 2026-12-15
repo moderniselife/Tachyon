@@ -114,6 +114,10 @@ class ApiClient(
             if (maxRating != null) put("maxRating", kotlinx.serialization.json.JsonPrimitive(maxRating))
         }.toString())
 
+    /** Makes a profile the one the account's apps open in (`on = false`: ask again); answers with the profiles. */
+    suspend fun setDefaultProfile(id: String, on: Boolean) =
+        call("PUT", "/profiles/$id/default", emptyMap(), "{\"default\":$on}") { json.decodeFromString(LoginResponse.serializer(), it) }
+
     // ---- profile PIN and rating ----
     /** PUT /profiles/{id}/pin. A null [pin] clears it. Explicit nulls must be sent, so the body is built by hand. */
     suspend fun setProfilePin(profileId: String, pin: String?, currentPin: String?) =
@@ -257,6 +261,12 @@ class ApiClient(
     suspend fun charts() = get("/charts", ChartsResponse.serializer()).charts
     /** A country's charts (the server's own when null), with the countries there are. */
     suspend fun chartsPage(region: String?) = get("/charts", ChartsResponse.serializer(), mapOf("region" to region))
+    /** What this profile put on its list that isn't here yet. */
+    suspend fun wanted() = get("/wanted", WantedResponse.serializer()).items
+    /** Puts a title on (or takes it off) the profile's list; the server tells them when it arrives. */
+    suspend fun setWanted(it: ChartItem, on: Boolean) =
+        if (on) putUnit("/wanted/${it.mediaType}/${it.tmdbId}", json.encodeToString(WantedBody.serializer(), WantedBody(it.title, it.year, it.poster)))
+        else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
     suspend fun chartTrailer(it: ChartItem) = get("/charts/trailer/${it.mediaType}/${it.tmdbId}", TrailerKey.serializer()).key
     suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())
     suspend fun collectionTitles(id: String, cursor: String?) =

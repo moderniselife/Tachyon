@@ -72,6 +72,7 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
 /** Your requests, newest first, each with where it's up to. */
 export function RequestedList() {
   const { data, isLoading } = useMyRequests('mine');
+  const [details, setDetails] = useState<ChartItem | null>(null);
   const items = data?.items ?? [];
   if (isLoading) return <p className="empty">Loading…</p>;
   if (items.length === 0) return <p className="empty">Nothing requested yet. Find something in the Top 10 and press Request: Tachyon tells you when it's ready.</p>;
@@ -81,16 +82,30 @@ export function RequestedList() {
         const s = requestState(r);
         return (
           <li key={r.id} className="nh-req">
-            <span className="nh-req-poster" aria-hidden="true">{r.poster && <img src={r.poster} alt="" loading="lazy" />}</span>
-            <div className="nh-text">
-              <strong>{r.title}</strong>
-              <span className="dot-label"><i style={{ background: s.dot }} />{s.label}{r.detail && r.status !== 'available' ? ` · ${r.detail}` : ''}</span>
-            </div>
+            {/* the poster and name open the title (here) or its details (not yet) */}
+            {r.titleId ? (
+              <Link to={`/title/${r.titleId}`} className="nh-req-open focusable">{reqInfo(r, s)}</Link>
+            ) : (
+              <button type="button" className="nh-req-open focusable" onClick={() => setDetails({ rank: 0, mediaType: r.mediaType, tmdbId: r.tmdbId, title: r.title, year: r.year, overview: null, poster: r.poster, backdrop: null, titleId: null, requested: 'mine' })}>{reqInfo(r, s)}</button>
+            )}
             {r.titleId && r.status === 'available' && <Link to={`/play/${r.titleId}`} className="btn btn-primary btn-sm focusable"><IconPlay size={13} />Play</Link>}
           </li>
         );
       })}
+      {details && <ChartDetail item={details} onClose={() => setDetails(null)} />}
     </ul>
+  );
+}
+
+function reqInfo(r: MediaRequest, s: { dot: string; label: string }) {
+  return (
+    <>
+      <span className="nh-req-poster" aria-hidden="true">{r.poster && <img src={r.poster} alt="" loading="lazy" />}</span>
+      <span className="nh-text">
+        <strong>{r.title}</strong>
+        <span className="dot-label"><i style={{ background: s.dot }} />{s.label}{r.detail && r.status !== 'available' ? ` · ${r.detail}` : ''}</span>
+      </span>
+    </>
   );
 }
 

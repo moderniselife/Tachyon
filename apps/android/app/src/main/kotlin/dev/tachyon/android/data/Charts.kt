@@ -18,7 +18,69 @@ data class ChartItem(
     val backdrop: String? = null,
     val titleId: String? = null,
     val season: String? = null,
+    /** Not here but requested: by this account (`mine`) or someone else (`others`). */
+    val requested: String? = null,
+    /** On this profile's list, waiting for it to arrive. */
+    val wanted: Boolean = false,
 )
+
+/** Something on the profile's list that the library doesn't have yet. */
+@Serializable
+data class WantedItem(
+    val mediaType: String,
+    val tmdbId: Long,
+    val title: String,
+    val year: Int? = null,
+    val poster: String? = null,
+) {
+    /** As a chart item, for the same details dialog. */
+    val chartItem get() = ChartItem(rank = 0, mediaType = mediaType, tmdbId = tmdbId, title = title, year = year, poster = poster, wanted = true)
+}
+
+@Serializable
+data class WantedResponse(val items: List<WantedItem> = emptyList())
+
+@Serializable
+data class WantedBody(val title: String, val year: Int? = null, val poster: String? = null)
+
+/**
+ * Where a title that isn't in the library stands for this person, and what the dialog offers
+ * (the same words as the web app's lib/chartRequest.ts). [created]: what Request just answered
+ * (`watching`: someone else had asked, so it went on the list); [listed]: what the list button did.
+ */
+data class ChartRequestState(val requested: Requested, val onList: Boolean, val primary: String, val primaryDone: Boolean, val status: String) {
+    enum class Requested { MINE, OTHERS, NONE }
+
+    companion object {
+        fun of(item: ChartItem, created: String? = null, listed: Boolean? = null): ChartRequestState {
+            val r = when {
+                item.requested == "mine" || (created != null && created != "watching") -> Requested.MINE
+                item.requested == "others" || created == "watching" -> Requested.OTHERS
+                else -> Requested.NONE
+            }
+            val on = listed ?: (item.wanted || created == "watching")
+            return when {
+                r == Requested.MINE -> ChartRequestState(r, on, "Requested", true, "Requested: you'll be told when it's ready")
+                r == Requested.OTHERS && on -> ChartRequestState(r, on, "Requested · You'll be told", true, "Requested by someone else: you'll be told when it's ready")
+                r == Requested.OTHERS -> ChartRequestState(r, on, "Requested · Notify me", false, "Requested by someone else")
+                else -> ChartRequestState(r, on, if (item.mediaType == "tv") "Request all seasons" else "Request", false,
+                    if (on) "On your list: you'll be told when it's here" else "Not in your library yet")
+            }
+        }
+
+        /** The little badge on a chart poster that isn't in the library. */
+        fun badge(item: ChartItem) = when {
+            item.requested != null -> "Requested"
+            item.wanted -> "On your list"
+            else -> "Not here yet"
+        }
+    }
+}
+
+/** The profile the app opens in without asking: the account's default, unless it needs a PIN. */
+object ProfileStart {
+    fun of(profiles: List<Profile>): Profile? = profiles.firstOrNull { it.isDefault && !it.hasPin }
+}
 
 @Serializable
 data class Chart(

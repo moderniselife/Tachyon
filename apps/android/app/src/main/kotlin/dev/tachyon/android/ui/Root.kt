@@ -57,6 +57,9 @@ fun TachyonRoot(app: AppContainer) {
                         val scope = rememberCoroutineScope()
                         LoginScreen(vm, s.serverUrl) { scope.launch { app.store.clearServer() } }
                     }
+                    // the account's default profile (Settings › When Tachyon opens): straight in
+                    !app.pickedThisLaunch && ProfileStart.of(s.profiles) != null ->
+                        DefaultProfileStart(app, s, ProfileStart.of(s.profiles)!!) { app.pickedThisLaunch = true }
                     // "Who's watching?" when the app starts (as Plex does), and whenever no profile is chosen
                     (s.askProfileOnLaunch && !app.pickedThisLaunch && s.profiles.isNotEmpty()) || (s.profileId == null && s.profiles.size > 1) ->
                         ProfileGate(app, s, onDone = { app.pickedThisLaunch = true })
@@ -67,6 +70,18 @@ fun TachyonRoot(app: AppContainer) {
             }
         }
     }
+}
+
+/** Opens in the account's default profile: switches to it first when the session is on another one. */
+@Composable
+private fun DefaultProfileStart(app: AppContainer, s: Settings, def: Profile, onDone: () -> Unit) {
+    LaunchedEffect(def.id) {
+        if (s.profileId != def.id) {
+            runCatching { app.api.selectProfile(def.id, null) }.onSuccess { app.store.setProfileSession(it, def.id) }
+        }
+        onDone()
+    }
+    Spinner()
 }
 
 @Composable
@@ -252,6 +267,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                                 Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.YOUTUBE, Routes.RECORDINGS, Routes.WATCHLIST, Routes.DOWNLOADS, Routes.SETTINGS, Routes.PROFILES,
                                 Routes::library, Routes::music, Routes::books, Routes::photos,
                             ),
+                            onTrailer = { nav.navigate(Routes.ytPlay(it)) },
                         )
                     }
                 }

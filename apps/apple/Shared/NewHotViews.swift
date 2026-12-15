@@ -122,7 +122,7 @@ struct NewHotView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .sheet(item: $open) { ChartItemSheet(item: $0) }
+        .sheet(item: $open, onDismiss: { Task { await reload() } }) { ChartItemSheet(item: $0) }
         .task(id: "\(app.refreshToken)|\(region ?? "")") { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -188,6 +188,8 @@ private struct ChartList: View {
     let chart: Chart
     @Binding var open: ChartItem?
     @State private var noTrailer: Set<String> = []
+    /// "Notify me" pressed here (before the charts reload).
+    @State private var notifying: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -203,7 +205,8 @@ private struct ChartList: View {
                             .bodyText(15.5, weight: 600)
                             .foregroundStyle(Palette.ink)
                             .lineLimit(2)
-                        Text([it.season ?? (it.mediaType == "tv" ? "Series" : "Film"), it.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                        Text([it.season ?? (it.mediaType == "tv" ? "Series" : "Film"), it.year.map(String.init),
+                              it.titleId == nil && it.requested == nil && it.wanted == true ? "On your list" : nil].compactMap { $0 }.joined(separator: " · "))
                             .bodyText(12.5, style: .caption1)
                             .foregroundStyle(Palette.ink2)
                         HStack(spacing: 12) {
@@ -212,9 +215,21 @@ private struct ChartList: View {
                                     .buttonStyle(SmallPrimaryStyle())
                                 StatusDot(color: Palette.ready, label: "In your library")
                             } else {
-                                if app.requestsStatus?.canRequest == true {
-                                    Button { open = it } label: { Label("Request", systemImage: "plus") }
+                                let st = ChartRequestState(it, listed: notifying.contains(it.id) ? true : nil)
+                                switch st.requested {
+                                case .mine:
+                                    StatusDot(color: Palette.ready, label: "Requested")
+                                case .others where st.onList:
+                                    StatusDot(color: Palette.ready, label: "Requested · Notifying you")
+                                case .others:
+                                    Button { Task { await notify(it) } } label: { Label("Notify me", systemImage: "bell") }
                                         .buttonStyle(SmallPrimaryStyle())
+                                        .accessibilityLabel("\(it.title) is requested: notify me when it's here")
+                                case .none:
+                                    if app.requestsStatus?.canRequest == true {
+                                        Button { open = it } label: { Label("Request", systemImage: "plus") }
+                                            .buttonStyle(SmallPrimaryStyle())
+                                    }
                                 }
                                 Button { Task { await trailer(it) } } label: {
                                     Label(noTrailer.contains(it.id) ? "No trailer" : "Trailer", systemImage: "play.fill")
@@ -243,6 +258,11 @@ private struct ChartList: View {
     private func trailer(_ it: ChartItem) async {
         guard let client = app.client else { return }
         if let key = try? await client.chartTrailer(it) { app.playYouTube(key) } else { noTrailer.insert(it.id) }
+    }
+
+    private func notify(_ it: ChartItem) async {
+        guard let client = app.client else { return }
+        if (try? await client.setWanted(it, on: true)) != nil { notifying.insert(it.id) }
     }
 
     private struct Poster: View {
@@ -363,9 +383,33 @@ struct RequestLine: View {
     @Environment(AppModel.self) private var app
     let request: MediaRequest
     @State private var loaded = false
+    @State private var details: ChartItem?
 
     var body: some View {
         let s = requestState(request.status)
+        HStack(spacing: 12) {
+            // the poster and name open the title (here) or its details (not yet)
+            Group {
+                if let id = request.titleId {
+                    NavigationLink(value: Route.title(id)) { info(s) }
+                } else {
+                    Button { details = ChartItem(rank: 0, mediaType: request.mediaType, tmdbId: request.tmdbId, title: request.title,
+                                                 year: request.year, poster: request.poster, requested: "mine") } label: { info(s) }
+                }
+            }
+            .buttonStyle(FocusRingStyle(radius: 8))
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(request.titleId == nil ? "Shows its details" : "Opens it")
+            if request.status == "available", let id = request.titleId {
+                Button { app.play(id) } label: { Label("Play", systemImage: "play.fill") }
+                    .buttonStyle(SmallPrimaryStyle())
+            }
+        }
+        .padding(.vertical, Metrics.pick(10, tv: 16))
+        .sheet(item: $details) { ChartItemSheet(item: $0) }
+    }
+
+    private func info(_ s: (dot: Color, label: String)) -> some View {
         HStack(spacing: 12) {
             Palette.fill
                 .frame(width: Metrics.pick(36, tv: 64), height: Metrics.pick(54, tv: 96))
@@ -380,13 +424,8 @@ struct RequestLine: View {
                 StatusDot(color: s.dot, label: s.label)
             }
             Spacer(minLength: 0)
-            if request.status == "available", let id = request.titleId {
-                Button { app.play(id) } label: { Label("Play", systemImage: "play.fill") }
-                    .buttonStyle(SmallPrimaryStyle())
-            }
         }
-        .padding(.vertical, Metrics.pick(10, tv: 16))
-        .accessibilityElement(children: .combine)
+        .contentShape(Rectangle())
     }
 }
 
@@ -395,6 +434,8 @@ struct MyStuffView: View {
     @Environment(AppModel.self) private var app
     @State private var list = Loadable<Page<TitleCard>>()
     @State private var loved = Loadable<Page<TitleCard>>()
+    @State private var waiting = Loadable<[WantedItem]>()
+    @State private var openWanted: ChartItem?
     @State private var requests = Loadable<[MediaRequest]>()
     @State private var showSettings = false
 
@@ -433,6 +474,23 @@ struct MyStuffView: View {
                             .bodyText(14)
                             .foregroundStyle(Palette.ink2)
                             .padding(.horizontal, Metrics.gutter)
+                    }
+                }
+                // Put on My List before the library had it: it moves there when it arrives
+                if let items = waiting.value, !items.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionTitle("Coming to My List").padding(.horizontal, Metrics.gutter)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: Metrics.rowSpacing) {
+                                ForEach(items) { w in
+                                    Button { openWanted = w.chartItem } label: { WaitingPoster(item: w) }
+                                        .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                                        .accessibilityLabel("\(w.title), not here yet")
+                                }
+                            }
+                            .padding(.horizontal, Metrics.gutter)
+                        }
+                        .scrollClipDisabled()
                     }
                 }
                 // Loved: what they hearted (Discover learns from it and stops suggesting it)
@@ -521,8 +579,10 @@ struct MyStuffView: View {
         .task(id: app.refreshToken) {
             await list.run(app: app) { try await $0.watchlist(limit: 20) }
             await loved.run(app: app) { try await $0.favorites(limit: 40) }
+            await waiting.run(app: app) { try await $0.wanted() }
             if app.requestsStatus?.enabled == true { await requests.run(app: app) { try await $0.myRequests() } }
         }
+        .sheet(item: $openWanted, onDismiss: { Task { await waiting.run(app: app) { try await $0.wanted() } } }) { ChartItemSheet(item: $0) }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()
@@ -592,5 +652,27 @@ struct MyStuffView: View {
             .background(Palette.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// A poster for something on My List that isn't here yet.
+private struct WaitingPoster: View {
+    let item: WantedItem
+    @State private var loaded = false
+
+    var body: some View {
+        Palette.fill
+            .frame(width: Metrics.posterWidth, height: Metrics.posterHeight)
+            .overlay { CachedImage(url: item.poster.flatMap(URL.init(string:)), loaded: $loaded) }
+            .overlay(alignment: .bottomLeading) {
+                Text("Not here yet")
+                    .bodyText(Metrics.pick(10, tv: 16), weight: 600, style: .caption2)
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Palette.night.opacity(0.78), in: Capsule())
+                    .padding(6)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
     }
 }

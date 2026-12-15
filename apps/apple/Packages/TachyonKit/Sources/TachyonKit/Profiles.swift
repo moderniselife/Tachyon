@@ -37,6 +37,14 @@ public struct PinEntry: Equatable, Sendable {
     }
 }
 
+public enum ProfileStart {
+    /// The profile the app opens in without asking: the account's default, when it can open
+    /// without a PIN (or this device's session is already bound to it).
+    public static func profile(in profiles: [Profile], boundProfileId: String?) -> Profile? {
+        profiles.first { $0.isDefault == true && ProfileUnlocker.canAutoSelect($0, boundProfileId: boundProfileId) }
+    }
+}
+
 public enum ProfileUnlocker {
     /// Storage key that remembers which profile the stored token is bound to.
     public static func boundKey(server: String) -> String { server + "|profile" }

@@ -342,6 +342,23 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
     fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }
     fun setAskProfileOnLaunch(on: Boolean) { viewModelScope.launch { app.store.setAskProfileOnLaunch(on) } }
+    var profileMessage by mutableStateOf<String?>(null); private set
+    /** "When Tachyon opens": `ask`, `last`, or a profile id (the account's default). [current]: today's default. */
+    fun opensIn(choice: String, current: String?) {
+        profileMessage = null
+        viewModelScope.launch {
+            runCatching {
+                if (choice == "ask" || choice == "last") {
+                    app.store.setAskProfileOnLaunch(choice == "ask")
+                    if (current != null) app.store.refreshAccount(app.api.setDefaultProfile(current, false))
+                } else {
+                    val res = app.api.setDefaultProfile(choice, true)
+                    app.store.refreshAccount(res)
+                    if (res.profiles.firstOrNull { it.id == choice }?.hasPin == true) profileMessage = "That profile has a PIN, so Tachyon still asks for it."
+                }
+            }.onFailure { profileMessage = it.message ?: "Couldn't save that." }
+        }
+    }
     fun setDownloadWifiOnly(on: Boolean) { viewModelScope.launch { app.store.setDownloadWifiOnly(on); app.offline.applyNetworkRule() } }
     fun signOut() { viewModelScope.launch { app.store.signOut() } }
     fun changeServer() { viewModelScope.launch { app.store.clearServer() } }

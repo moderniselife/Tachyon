@@ -24,6 +24,7 @@ import coil3.compose.AsyncImage
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.Chart
 import dev.tachyon.android.data.ChartItem
+import dev.tachyon.android.data.ChartRequestState
 import kotlinx.coroutines.launch
 
 /** What a chart row does when an entry is chosen: open the library title, or play a trailer. */
@@ -73,7 +74,7 @@ private fun ChartCard(item: ChartItem, onClick: () -> Unit) {
             item.poster?.let { AsyncImage(model = it, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             if (item.titleId == null) {
                 Text(
-                    "Not here yet", color = TColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                    ChartRequestState.badge(item), color = TColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color(0xC70B0C10), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
@@ -86,8 +87,20 @@ private fun ChartCard(item: ChartItem, onClick: () -> Unit) {
 fun ChartItemDialog(app: AppContainer, item: ChartItem, onTrailer: (String) -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
-    var requested by remember { mutableStateOf(false) }
+    // what Request answered (`watching`: someone else had asked, so it's on the list) and what the list button did
+    var created by remember { mutableStateOf<String?>(null) }
+    var listed by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val st = ChartRequestState.of(item, created, listed)
+    val setList: (Boolean) -> Unit = { on ->
+        busy = true
+        scope.launch {
+            runCatching { app.api.setWanted(item, on) }
+                .onSuccess { listed = on }
+                .onFailure { message = it.message ?: "Your list didn't change." }
+            busy = false
+        }
+    }
     val status by produceState<dev.tachyon.android.data.RequestsStatus?>(null) { value = runCatching { app.api.requestsStatus() }.getOrNull() }
     TDialog(item.title, onDismiss = onDismiss) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
@@ -96,37 +109,42 @@ fun ChartItemDialog(app: AppContainer, item: ChartItem, onTrailer: (String) -> U
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(listOfNotNull(item.year?.toString(), item.season ?: if (item.mediaType == "tv") "Series" else "Film").joinToString(" · "), color = TColors.Ink2, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                StatusDot(if (requested) TColors.Ready else TColors.Wait, if (requested) "Requested" else "Not in your library yet")
+                StatusDot(if (st.requested != ChartRequestState.Requested.NONE || st.onList) TColors.Ready else TColors.Wait, st.status)
             }
         }
         item.overview?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 5, overflow = TextOverflow.Ellipsis) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (status?.canRequest == true) {
+            if (status?.canRequest == true || st.requested != ChartRequestState.Requested.NONE) {
                 TButton(
-                    if (requested) "Requested" else if (busy) "Requesting…" else if (item.mediaType == "tv") "Request all seasons" else "Request",
+                    if (busy) "One moment…" else st.primary,
                     {
-                        busy = true
-                        scope.launch {
-                            runCatching { app.api.createRequest(item.mediaType, item.tmdbId) }
-                                .onSuccess { requested = true }
-                                .onFailure { message = it.message ?: "The request didn't go through." }
-                            busy = false
+                        if (st.requested == ChartRequestState.Requested.OTHERS) setList(true) else {
+                            busy = true
+                            scope.launch {
+                                runCatching { app.api.createRequest(item.mediaType, item.tmdbId) }
+                                    .onSuccess { created = it.status }
+                                    .onFailure { message = it.message ?: "The request didn't go through." }
+                                busy = false
+                            }
                         }
                     },
                     Modifier.fillMaxWidth(),
-                    primary = true, enabled = !requested && !busy,
+                    primary = true, enabled = !st.primaryDone && !busy,
                 )
             }
-            TButton("Watch trailer", {
-                scope.launch {
-                    runCatching { app.api.chartTrailer(item) }.onSuccess(onTrailer).onFailure { message = "There's no trailer for this one." }
-                }
-            }, Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton(if (st.onList) "✓ My List" else "+ My List", { setList(!st.onList) }, Modifier.weight(1f), enabled = !busy)
+                TButton("Trailer", {
+                    scope.launch {
+                        runCatching { app.api.chartTrailer(item) }.onSuccess(onTrailer).onFailure { message = "There's no trailer for this one." }
+                    }
+                }, Modifier.weight(1f))
+            }
             TButton("Close", onDismiss, Modifier.fillMaxWidth())
         }
         when {
             status != null && status?.enabled != true -> Text("Requests aren't set up on this server: ask the admin to add it.", color = TColors.Ink2, fontSize = 12.5.sp)
-            requested -> Text("You'll get a notification when it's ready to watch.", color = TColors.Ink2, fontSize = 12.5.sp)
+            st.requested == ChartRequestState.Requested.NONE && !st.onList -> Text("My List: you'll get a notification when it arrives.", color = TColors.Ink2, fontSize = 12.5.sp)
         }
         message?.let { Text(it, color = TColors.Wait, fontSize = 12.5.sp) }
     }

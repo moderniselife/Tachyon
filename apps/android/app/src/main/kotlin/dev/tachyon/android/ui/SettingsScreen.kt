@@ -68,7 +68,17 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         }
         item {
             Group("Profiles") {
-                ToggleRow("Ask who's watching when Tachyon opens", "Pick a profile, or add one, each time the app starts.", settings.askProfileOnLaunch, vm::setAskProfileOnLaunch)
+                // ask / carry on (this device) or open as a profile (every app on the account)
+                val def = settings.profiles.firstOrNull { it.isDefault }
+                val choice = def?.id ?: if (settings.askProfileOnLaunch) "ask" else "last"
+                val canEdit = settings.profile?.maxRating == null
+                Text("When Tachyon opens", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TButton("Ask who's watching", { vm.opensIn("ask", def?.id) }, selected = choice == "ask", enabled = canEdit)
+                    TButton("Last profile", { vm.opensIn("last", def?.id) }, selected = choice == "last", enabled = canEdit)
+                    settings.profiles.forEach { p -> TButton("Open as ${p.name}", { vm.opensIn(p.id, def?.id) }, selected = choice == p.id, enabled = canEdit) }
+                }
+                Text(vm.profileMessage ?: "Open as a profile is for every app on this account; the other two are for this device.", color = TColors.Muted2, fontSize = 13.sp)
             }
         }
         item {

@@ -36,4 +36,6 @@ object TIcons {
     val Settings = icon("settings", "M12 9a3 3 0 1 1 0 6a3 3 0 1 1 0-6z", "M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2")
     val Play = icon("play", "M7 5l12 7-12 7z", fill = true)
     val Plus = icon("plus", "M12 5v14M5 12h14")
+    val Check = icon("check", "M5 12.5l4.5 4.5L19 7.5")
+    val Bell = icon("bell", "M6 17V11a6 6 0 1 1 12 0v6l1.5 2h-15z", "M10 21h4")
 }

@@ -294,7 +294,10 @@ final class AppModel {
         let bound = settings.serverURL.flatMap { tokens.token(for: ProfileUnlocker.boundKey(server: $0)) }
         let saved = resp.profiles.first { $0.id == settings.profileId }
         lastProfileId = saved?.id
-        if launching && askProfileOnLaunch && !resp.profiles.isEmpty {
+        if let def = ProfileStart.profile(in: resp.profiles, boundProfileId: bound) {
+            // the account opens in its default profile (Settings › When Tachyon opens)
+            select(def)
+        } else if launching && askProfileOnLaunch && !resp.profiles.isEmpty {
             // "Who's watching?" first, as Plex does; adding a profile is there too
             profile = nil
             client.profileId = nil
@@ -342,6 +345,20 @@ final class AppModel {
             if let p = resp.profiles.first(where: { $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }) {
                 _ = pick(p)
             }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Makes a profile the one every app on the account opens in (`nil`: not any more). Returns an error message, or nil.
+    func setDefaultProfile(_ id: String?) async -> String? {
+        guard let client else { return "Not connected to a server." }
+        guard let target = id ?? profiles.first(where: { $0.isDefault == true })?.id else { return nil }
+        do {
+            let resp = try await client.setDefaultProfile(id: target, on: id != nil)
+            profiles = resp.profiles
+            if let p = profile, let fresh = resp.profiles.first(where: { $0.id == p.id }) { profile = fresh }
             return nil
         } catch {
             return error.localizedDescription

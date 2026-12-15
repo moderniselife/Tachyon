@@ -521,6 +521,8 @@ public struct Profile: Decodable, Hashable, Identifiable, Sendable {
     public let color: String?
     public let hasPin: Bool?
     public let maxRating: String?
+    /// The account's apps open in this profile without asking who's watching.
+    public let isDefault: Bool?
 
     /// True when switching to this profile needs a PIN.
     public var needsPin: Bool { hasPin == true }

@@ -165,6 +165,12 @@ public final class TachyonClient: @unchecked Sendable {
         return try await post("/profiles", body: B(name: name, maxRating: maxRating))
     }
 
+    /// Makes a profile the one the account's apps open in (`on: false` asks again); answers with the profiles.
+    public func setDefaultProfile(id: String, on: Bool) async throws -> LoginResponse {
+        struct B: Encodable { let `default`: Bool }
+        return try decode(try await send("PUT", "/profiles/\(Self.segment(id))/default", body: try JSONEncoder().encode(B(default: on))))
+    }
+
     // MARK: Browsing
 
     public func home() async throws -> HomeData { try await get("/home") }

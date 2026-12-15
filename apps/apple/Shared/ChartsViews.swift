@@ -84,7 +84,7 @@ private struct ChartCard: View {
                 .overlay { CachedImage(url: item.poster.flatMap(URL.init(string:)), loaded: $loaded) }
                 .overlay(alignment: .bottomLeading) {
                     if item.titleId == nil {
-                        Text("Not here yet")
+                        Text(ChartRequestState.badge(item))
                             .bodyText(Metrics.pick(10, tv: 16), weight: 600, style: .caption2)
                             .foregroundStyle(Palette.ink)
                             .padding(.horizontal, 7)
@@ -96,7 +96,7 @@ private struct ChartCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.rank). \(item.title)\(item.titleId == nil ? ", not in the library" : "")")
+        .accessibilityLabel("\(item.rank). \(item.title)\(item.titleId == nil ? ", \(ChartRequestState.badge(item).lowercased())" : "")")
     }
 }
 
@@ -107,8 +107,13 @@ struct ChartItemSheet: View {
     let item: ChartItem
     @State private var loaded = false
     @State private var message: String?
-    @State private var requested = false
+    /// What Request answered (`watching`: someone else had asked, so it's on the list).
+    @State private var created: String?
+    /// What the list button did.
+    @State private var listed: Bool?
     @State private var busy = false
+
+    private var st: ChartRequestState { ChartRequestState(item, created: created, listed: listed) }
 
     @State private var height: CGFloat = 420
 
@@ -152,7 +157,7 @@ struct ChartItemSheet: View {
                         .bodyText(Metrics.pick(13.5, tv: 22), style: .subheadline)
                         .foregroundStyle(Palette.ink2)
                         .lineLimit(2)
-                    StatusDot(color: requested ? Palette.ready : Palette.wait, label: requested ? "Requested" : "Not in your library yet")
+                    StatusDot(color: st.requested != .none || st.onList ? Palette.ready : Palette.wait, label: st.status)
                         .padding(.top, 2)
                 }
                 Spacer(minLength: 0)
@@ -165,19 +170,27 @@ struct ChartItemSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 10) {
-                if app.requestsStatus?.canRequest == true {
-                    Button { Task { await request() } } label: {
-                        Label(requested ? "Requested" : busy ? "Requesting…" : item.mediaType == "tv" ? "Request all seasons" : "Request",
-                              systemImage: requested ? "checkmark" : "plus")
+                if app.requestsStatus?.canRequest == true || st.requested != .none {
+                    Button { Task { await primaryAction() } } label: {
+                        Label(busy ? "One moment…" : st.primary,
+                              systemImage: st.primaryDone ? "checkmark" : st.requested == .others ? "bell" : "plus")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(PrimaryButtonStyle())
-                    .disabled(requested || busy)
+                    .disabled(st.primaryDone || busy)
                 }
-                Button { Task { await trailer() } } label: {
-                    Label("Watch trailer", systemImage: "play.fill").frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    Button { Task { await setList(!st.onList) } } label: {
+                        Label("My List", systemImage: st.onList ? "checkmark" : "plus").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(busy)
+                    .accessibilityValue(st.onList ? "On your list" : "")
+                    Button { Task { await trailer() } } label: {
+                        Label("Trailer", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
                 }
-                .buttonStyle(SecondaryButtonStyle())
                 #if os(tvOS)
                 Button { dismiss() } label: { Text("Close").frame(maxWidth: .infinity) }
                     .buttonStyle(SecondaryButtonStyle())
@@ -186,8 +199,9 @@ struct ChartItemSheet: View {
             if app.requestsStatus?.enabled != true {
                 Text("Requests aren't set up on this server: ask the admin to add it.")
                     .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.ink2)
-            } else if requested {
-                Text("You'll get a notification when it's ready to watch.")
+            }
+            if st.requested == .none && !st.onList {
+                Text("My List: you'll get a notification when it arrives.")
                     .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.ink2)
             }
             if let message {
@@ -211,13 +225,25 @@ struct ChartItemSheet: View {
         }
     }
 
-    private func request() async {
+    private func primaryAction() async {
+        if st.requested == .others { return await setList(true) }
         guard let client = app.client else { return }
         busy = true
         defer { busy = false }
         do {
-            _ = try await client.createRequest(mediaType: item.mediaType, tmdbId: item.tmdbId)
-            requested = true
+            created = try await client.createRequest(mediaType: item.mediaType, tmdbId: item.tmdbId).status
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func setList(_ on: Bool) async {
+        guard let client = app.client else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await client.setWanted(item, on: on)
+            listed = on
         } catch {
             message = error.localizedDescription
         }

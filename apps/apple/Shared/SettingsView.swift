@@ -37,15 +37,7 @@ struct SettingsView: View {
                     .padding(Metrics.pick(4, tv: 12))
                 }
 
-                group("Profiles") {
-                    Toggle(isOn: Binding(get: { app.askProfileOnLaunch }, set: { app.setAskProfileOnLaunch($0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Ask who's watching when Tachyon opens")
-                            Text("Pick a profile, or add one, each time the app starts.").foregroundStyle(Palette.muted)
-                        }
-                    }
-                    .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
-                }
+                group("Profiles") { OpensInRow() }
 
                 group("Playback") {
                     Toggle(isOn: Binding(get: { app.evenOutVolume }, set: { app.setEvenOutVolume($0) })) {
@@ -279,6 +271,49 @@ private struct SubtitleSettingsRows: View {
                 error = nil
             } catch {
                 self.error = "Couldn't save that."
+            }
+        }
+    }
+}
+
+/// "When Tachyon opens": ask who's watching, carry on as the last profile (this device), or open
+/// as one profile (every app on the account; a PIN still asks).
+private struct OpensInRow: View {
+    @Environment(AppModel.self) private var app
+    @State private var message: String?
+
+    private var choice: String {
+        if let d = app.profiles.first(where: { $0.isDefault == true }) { return d.id }
+        return app.askProfileOnLaunch ? "ask" : "last"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(selection: Binding(get: { choice }, set: { pick($0) })) {
+                Text("Ask who's watching").tag("ask")
+                Text("Carry on as the last profile").tag("last")
+                ForEach(app.profiles) { p in Text("Open as \(p.name)").tag(p.id) }
+            } label: {
+                Text("When Tachyon opens")
+            }
+            .disabled(app.profile?.maxRating != nil)
+            Text(message ?? "Open as a profile is for every app on this account; the other two are for this device.")
+                .foregroundStyle(Palette.muted)
+        }
+        .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+    }
+
+    private func pick(_ v: String) {
+        message = nil
+        Task {
+            if v == "ask" || v == "last" {
+                app.setAskProfileOnLaunch(v == "ask")
+                if app.profiles.contains(where: { $0.isDefault == true }) { message = await app.setDefaultProfile(nil) }
+            } else {
+                message = await app.setDefaultProfile(v)
+                if message == nil, app.profiles.first(where: { $0.id == v })?.needsPin == true {
+                    message = "That profile has a PIN, so Tachyon still asks for it."
+                }
             }
         }
     }

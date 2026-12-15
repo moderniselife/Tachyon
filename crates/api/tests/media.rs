@@ -765,6 +765,22 @@ async fn music_photos_and_books_end_to_end() {
             .await;
         assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
 
+        // the stream from the start counted as a listen: music picks have it
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let picks = t.get("/music/discover").await;
+        let rows = picks["rows"].as_array().unwrap();
+        assert_eq!(rows[0]["title"], "Jump back in", "{picks}");
+        assert_eq!(rows[0]["items"][0]["title"], "Album One", "{picks}");
+        assert!(
+            rows.iter().any(|r| r["title"] == "Recently added"),
+            "{picks}"
+        );
+        assert_eq!(
+            picks["suggestedArtists"],
+            json!([]),
+            "no music requests here"
+        );
+
         // play queue
         let (_, q) = {
             let r = t
@@ -978,6 +994,17 @@ async fn music_photos_and_books_end_to_end() {
     );
     assert_eq!(cd["resume"]["finished"], false);
     assert_eq!(t.get("/books/continue").await[0]["id"], cid);
+    // book picks: recently added at least, and nothing to request without requests set up
+    let picks = t.get("/books/discover").await;
+    assert!(
+        picks["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["title"] == "Recently added"),
+        "{picks}"
+    );
+    assert_eq!(picks["suggestedBooks"], json!([]));
     assert_eq!(
         t.get("/books?filter=reading").await["items"]
             .as_array()

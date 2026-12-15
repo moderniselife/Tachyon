@@ -46,6 +46,7 @@ pub fn routes() -> Router<ApiState> {
         .route("/music/tracks/:id/stream", get(track_stream))
         .route("/music/tracks/:id/lyrics", get(track_lyrics))
         .route("/music/search", get(music_search))
+        .route("/music/discover", get(music_discover))
         .route("/music/queue", post(music_queue))
         .route("/music/playlists", get(mpl_list).post(mpl_create))
         .route(
@@ -68,6 +69,7 @@ pub fn routes() -> Router<ApiState> {
         .route("/books", get(books))
         .route("/books/series", get(book_series))
         .route("/books/continue", get(books_continue))
+        .route("/books/discover", get(books_discover))
         .route("/books/:id", get(book_detail))
         .route("/books/:id/file", get(book_file))
         .route("/books/:id/parts/:n", get(book_part))
@@ -1039,6 +1041,16 @@ async fn track_stream(
     let Some((source, path, size, lib)) = row.filter(|r| c.lib_ok(r.3)) else {
         return Err(ApiError::not_found("no such track"));
     };
+    // a track starting (not a later range of it) counts as a listen, for music picks
+    let from_start = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .is_none_or(|r| r.trim_start_matches("bytes=").starts_with("0-"));
+    if from_start {
+        let pool = c.pool.clone();
+        let profile = c.profile.0;
+        tokio::spawn(async move { crate::music_discover::record_play(&pool, profile, id).await });
+    }
     let Some(codec) = sq.codec.as_deref().filter(|s| !s.is_empty()) else {
         return serve_source(&state, &source, &path, size, &headers, audio_mime(&path)).await;
     };
@@ -2313,4 +2325,114 @@ async fn mpl_order(
         .await?;
     tx.commit().await?;
     Ok(Json(mpl_detail(&c, id).await?))
+}
+
+#[derive(Deserialize)]
+struct MusicDiscoverQ {
+    library: Option<String>,
+}
+
+/// Music picks for the profile (see `music_discover`): rows of albums, and artists like the ones
+/// it plays that the library doesn't have (when music can be requested).
+async fn music_discover(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(q): Query<MusicDiscoverQ>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let library = q.library.as_deref().and_then(|l| l.parse::<i64>().ok());
+    if library.is_some_and(|l| !c.lib_ok(l)) {
+        return Err(ApiError::not_found("no such library"));
+    }
+    let (rows, wanted) =
+        crate::music_discover::picks(&c.pool, c.profile.0, c.allowed.as_deref(), library).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let items = c.album_cards(&r.albums).await?;
+        if !items.is_empty() {
+            out.push(serde_json::json!({ "id": r.id, "title": r.title, "items": items }));
+        }
+    }
+    let requests = crate::requests::fulfiller(&c.pool).await?.is_some();
+    Ok(Json(serde_json::json!({
+        "rows": out,
+        "suggestedArtists": if requests {
+            wanted.into_iter().map(|(mbid, name)| serde_json::json!({ "mbid": mbid, "name": name })).collect::<Vec<_>>()
+        } else {
+            vec![]
+        },
+    })))
+}
+
+/// Book picks for the profile: more by the authors it reads or listens to, more in the series it
+/// is in, recently added, and (when books can be requested) other books by those authors that the
+/// library doesn't have, from Open Library.
+async fn books_discover(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = ctx(&state, &a).await?;
+    let library = lq.library()?;
+    let kind = lq
+        .kind
+        .clone()
+        .filter(|k| matches!(k.as_str(), "ebook" | "audiobook" | "comic"));
+    let base = |qb: &mut QueryBuilder<'_, Postgres>| {
+        book_from(c.profile)(qb);
+        c.scope(qb, "b.library_id", library);
+        if let Some(k) = &kind {
+            qb.push(" AND b.kind = ").push_bind(k.clone());
+        }
+    };
+    // the authors it has read or listened to most lately
+    let authors: Vec<String> = sqlx::query_scalar(
+        "SELECT b.author FROM book_progress bp JOIN books b ON b.id = bp.book_id
+          WHERE bp.profile_id = $1 AND b.author IS NOT NULL AND bp.percent > 0
+          GROUP BY b.author ORDER BY max(bp.updated_at) DESC LIMIT 3",
+    )
+    .bind(c.profile.0)
+    .fetch_all(&c.pool)
+    .await?;
+    let mut rows = vec![];
+    for author in authors.iter().take(2) {
+        let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+        base(&mut qb);
+        qb.push(" AND b.author = ")
+            .push_bind(author.clone())
+            .push(" AND (bp.percent IS NULL OR bp.percent = 0) ORDER BY b.series NULLS LAST, b.series_index NULLS LAST, b.year NULLS LAST LIMIT 15");
+        let more: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+        if !more.is_empty() {
+            rows.push(json!({ "id": format!("books-author-{author}"), "title": format!("More by {author}"), "items": more.iter().map(BookRow::card).collect::<Vec<_>>() }));
+        }
+    }
+    // the next ones in series it has started
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(
+        " AND (bp.percent IS NULL OR bp.percent = 0) AND b.series IN (
+            SELECT b2.series FROM book_progress p2 JOIN books b2 ON b2.id = p2.book_id
+             WHERE p2.profile_id = ",
+    )
+    .push_bind(c.profile.0)
+    .push(" AND b2.series IS NOT NULL AND p2.percent > 0) ORDER BY b.series, b.series_index NULLS LAST LIMIT 15");
+    let next: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    if !next.is_empty() {
+        rows.push(json!({ "id": "books-series", "title": "Next in your series", "items": next.iter().map(BookRow::card).collect::<Vec<_>>() }));
+    }
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(" ORDER BY b.added_at DESC, b.id DESC LIMIT 15");
+    let added: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    if !added.is_empty() {
+        rows.push(json!({ "id": "books-added", "title": "Recently added", "items": added.iter().map(BookRow::card).collect::<Vec<_>>() }));
+    }
+    // other books by those authors, to request
+    let mut suggested = vec![];
+    if crate::requests::fulfiller(&c.pool).await?.is_some() {
+        if let Some(author) = authors.first() {
+            suggested = crate::book_requests::by_author(&c.pool, author).await;
+        }
+    }
+    Ok(Json(json!({ "rows": rows, "suggestedBooks": suggested })))
 }

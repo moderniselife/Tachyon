@@ -124,6 +124,44 @@ pub fn book_from(v: &Value) -> Option<Book> {
     })
 }
 
+/// Other books by this author that no books library has (in any form), from Open Library, as
+/// search results (best known first). Empty when Open Library can't be reached.
+pub async fn by_author(pool: &PgPool, author: &str) -> Vec<Value> {
+    let Ok(v) = ol(
+        "/search.json",
+        &[
+            ("author", author),
+            ("limit", "20"),
+            ("sort", "editions"),
+            ("fields", "key,title,author_name,first_publish_year,cover_i"),
+        ],
+    )
+    .await
+    else {
+        return vec![];
+    };
+    let books: Vec<Book> = v
+        .get("docs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(book_from)
+        .collect();
+    let (Ok(audio), Ok(ebook)) = (
+        have_books(pool, "audiobook", &books).await,
+        have_books(pool, "ebook", &books).await,
+    ) else {
+        return vec![];
+    };
+    books
+        .iter()
+        .zip(audio.into_iter().zip(ebook))
+        .filter(|(_, (a, e))| !a && !e)
+        .take(12)
+        .map(|(b, _)| json!({ "work": b.work, "title": b.title, "author": b.author, "year": b.year, "cover": b.cover, "inLibrary": false }))
+        .collect()
+}
+
 fn valid_kind(k: &str) -> Result<&str, ApiError> {
     match k {
         "audiobook" | "ebook" => Ok(k),

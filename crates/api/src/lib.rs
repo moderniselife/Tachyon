@@ -39,6 +39,7 @@ pub mod lyrics;
 pub mod media;
 pub mod media_dto;
 mod missing;
+pub mod music_discover;
 pub mod music_requests;
 pub mod notify;
 mod opensubs;

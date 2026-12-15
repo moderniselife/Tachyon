@@ -100,9 +100,14 @@ pub fn release_from(v: &Value) -> Option<Release> {
 
 /// Searches the indexer. Errors never contain the API key.
 pub async fn search(ix: &Indexer, q: &str, movie: bool) -> Result<Vec<Release>, String> {
+    search_in(ix, q, &category(movie).to_string()).await
+}
+
+/// Searches the indexer in Newznab categories (`"3040,3000"`: lossless audio, then any audio).
+pub async fn search_in(ix: &Indexer, q: &str, cat: &str) -> Result<Vec<Release>, String> {
     let c = http()?;
     let base = ix.url.trim_end_matches('/');
-    let cat = category(movie).to_string();
+    let cat = cat.to_string();
     let req = match ix.kind.as_str() {
         "schrodrive" => c
             .get(format!("{base}/api/search"))

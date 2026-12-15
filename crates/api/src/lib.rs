@@ -38,6 +38,7 @@ pub mod lyrics;
 pub mod media;
 pub mod media_dto;
 mod missing;
+pub mod music_requests;
 pub mod notify;
 mod opensubs;
 pub mod parental;
@@ -365,6 +366,7 @@ where
         .merge(discord::router())
         .merge(impressions::router())
         .merge(recs_eval::router())
+        .merge(music_requests::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

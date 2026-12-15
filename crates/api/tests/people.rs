@@ -742,3 +742,88 @@ async fn the_recommendation_check_runs_on_real_history() {
     assert!(v["withoutAlsoWatched"]["hit10"].is_number(), "{v}");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn music_requests_finish_when_the_library_has_the_album() {
+    let Some(t) = T::new().await else { return };
+    let pool = t.cat.pool().clone();
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users ORDER BY id LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let lib = t
+        .cat
+        .upsert_library("Music", LibraryKind::Music, &json!({}))
+        .await
+        .unwrap();
+    let artist: i64 = sqlx::query_scalar(
+        "INSERT INTO music_artists (library_id, name, sort_name, match_key) VALUES ($1, 'Radiohead', 'radiohead', 'radiohead') RETURNING id",
+    )
+    .bind(lib.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO music_albums (library_id, artist_id, title, sort_title, match_key) VALUES ($1, $2, 'OK Computer', 'ok computer', 'ok computer')",
+    )
+    .bind(lib.0)
+    .bind(artist)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let parent: i64 = sqlx::query_scalar(
+        "INSERT INTO extra_requests (kind, ext_id, title, creator, user_id, status) VALUES ('artist', 'a', 'Radiohead', 'Radiohead', $1, 'approved') RETURNING id",
+    )
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (mbid, title) in [("b", "OK Computer"), ("c", "Kid A")] {
+        sqlx::query(
+            "INSERT INTO extra_requests (kind, ext_id, title, creator, user_id, status, parent_id) VALUES ('album', $1, $2, 'Radiohead', $3, 'sent', $4)",
+        )
+        .bind(mbid)
+        .bind(title)
+        .bind(user)
+        .bind(parent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    tachyon_api::music_requests::tick(&pool).await.unwrap();
+    let status = |mbid: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM extra_requests WHERE ext_id = $1")
+                .bind(mbid)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(status("b").await, "available", "by artist and album name");
+    assert_eq!(status("c").await, "sent");
+    assert_eq!(status("a").await, "approved", "one album still to come");
+    sqlx::query("UPDATE extra_requests SET status = 'declined' WHERE ext_id = 'c'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tachyon_api::music_requests::tick(&pool).await.unwrap();
+    assert_eq!(status("a").await, "available");
+    let (st, v) = t.call("GET", "/music/requests", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["requests"].as_array().unwrap().len(), 3, "{v}");
+    let (st, _) = t
+        .call(
+            "POST",
+            "/music/requests",
+            Some(json!({"kind": "album", "mbid": "not-an-id"})),
+        )
+        .await;
+    assert_ne!(
+        st,
+        StatusCode::OK,
+        "music requests need Tachyon's own requests set up"
+    );
+    t.finish().await;
+}

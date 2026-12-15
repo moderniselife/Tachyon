@@ -1,0 +1,945 @@
+//! Music requests: find an artist or album on MusicBrainz, request one album, every studio album
+//! of an artist, or watch an artist for new albums. Approved requests are searched on the same
+//! indexer and sent to the same download client as films and shows (Tachyon's own requests),
+//! FLAC first and MP3 320 when there is no FLAC. An album request is done when the music library
+//! has the album (by MusicBrainz id, or by artist and album name).
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tachyon_media::names::match_key;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+
+use crate::error::ApiError;
+use crate::releases::Release;
+use crate::{ApiState, Authed};
+
+const MB: &str = "https://musicbrainz.org/ws/2";
+const UA: &str = "Tachyon/0.1 (https://github.com/moderniselife/Tachyon)";
+/// Newznab audio categories: lossless (3040) and MP3 (3010), each with "any audio" (3000).
+const CAT_LOSSLESS: &str = "3040,3000";
+const CAT_MP3: &str = "3010,3000";
+/// A sent album gets this long to arrive before the next release is tried.
+const ARRIVAL_HOURS: i64 = 12;
+const MAX_ATTEMPTS: i32 = 8;
+/// A watched artist is checked for new albums this often.
+const WATCH_EVERY_HOURS: i64 = 24;
+
+pub(crate) fn router() -> Router<ApiState> {
+    Router::new()
+        .route("/music/catalog/search", get(search))
+        .route("/music/catalog/artists/:mbid/albums", get(artist_albums))
+        .route("/music/requests", get(list).post(create))
+        .route("/music/requests/:id/approve", post(approve))
+        .route("/music/requests/:id/decline", post(decline))
+        .route("/music/requests/:id", axum::routing::delete(remove))
+}
+
+// ---------- MusicBrainz ----------
+
+/// MusicBrainz asks for at most one request a second from each client.
+async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
+    static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<String, (Instant, Value)>>> = OnceLock::new();
+    let key = format!("{path}?{query:?}");
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((at, v)) = cache.lock().unwrap().get(&key) {
+        if at.elapsed() < Duration::from_secs(600) {
+            return Ok(v.clone());
+        }
+    }
+    {
+        let mut last = LAST.get_or_init(Default::default).lock().await;
+        if let Some(at) = *last {
+            let next = at + Duration::from_millis(1100);
+            if next > Instant::now() {
+                tokio::time::sleep_until(next).await;
+            }
+        }
+        *last = Some(Instant::now());
+    }
+    let res = reqwest::Client::builder()
+        .user_agent(UA)
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| ApiError::bad_gateway(&e.to_string()))?
+        .get(format!("{MB}{path}"))
+        .query(&[("fmt", "json")])
+        .query(query)
+        .send()
+        .await
+        .map_err(|e| ApiError::bad_gateway(&format!("MusicBrainz: {}", e.without_url())))?;
+    if !res.status().is_success() {
+        return Err(ApiError::bad_gateway(&format!(
+            "MusicBrainz answered {}",
+            res.status()
+        )));
+    }
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| ApiError::bad_gateway(&format!("MusicBrainz: {}", e.without_url())))?;
+    let v: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| ApiError::bad_gateway("MusicBrainz answered something that isn't JSON"))?;
+    let mut c = cache.lock().unwrap();
+    if c.len() > 500 {
+        c.clear();
+    }
+    c.insert(key, (Instant::now(), v.clone()));
+    Ok(v)
+}
+
+fn cover_of(release_group: &str) -> String {
+    format!("https://coverartarchive.org/release-group/{release_group}/front-250")
+}
+
+/// An album as MusicBrainz has it (a release group).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Album {
+    pub mbid: String,
+    pub title: String,
+    pub artist: String,
+    pub artist_mbid: Option<String>,
+    pub year: Option<i32>,
+    /// `Album`, `EP`, `Single`.
+    pub kind: String,
+    /// Studio album: an album with no secondary type (not live, a compilation, a soundtrack...).
+    pub studio: bool,
+}
+
+pub fn album_from(v: &Value) -> Option<Album> {
+    let credit = v.get("artist-credit").and_then(Value::as_array);
+    let artist = credit
+        .map(|c| {
+            c.iter()
+                .map(|a| {
+                    format!(
+                        "{}{}",
+                        a.get("name").and_then(Value::as_str).unwrap_or(""),
+                        a.get("joinphrase").and_then(Value::as_str).unwrap_or("")
+                    )
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    let kind = v
+        .get("primary-type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let secondary = v
+        .get("secondary-types")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty());
+    Some(Album {
+        mbid: v.get("id")?.as_str()?.to_string(),
+        title: v.get("title")?.as_str()?.to_string(),
+        artist_mbid: credit
+            .and_then(|c| c.first())
+            .and_then(|a| a.pointer("/artist/id"))
+            .and_then(Value::as_str)
+            .map(String::from),
+        artist,
+        year: v
+            .get("first-release-date")
+            .and_then(Value::as_str)
+            .and_then(|d| d.get(..4))
+            .and_then(|y| y.parse().ok()),
+        studio: kind == "Album" && !secondary,
+        kind,
+    })
+}
+
+/// An artist's studio albums, oldest first.
+async fn studio_albums(artist_mbid: &str) -> Result<Vec<Album>, ApiError> {
+    let v = mb(
+        "/release-group",
+        &[("artist", artist_mbid), ("type", "album"), ("limit", "100")],
+    )
+    .await?;
+    let mut out: Vec<Album> = v
+        .get("release-groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(album_from)
+        .filter(|a| a.studio)
+        .collect();
+    out.sort_by_key(|a| (a.year.unwrap_or(9999), a.title.clone()));
+    Ok(out)
+}
+
+// ---------- the library and requests ----------
+
+/// Which albums (release group ids or "artist|album" keys) the music library has.
+async fn have_albums(pool: &PgPool, albums: &[Album]) -> Result<Vec<bool>, ApiError> {
+    let mbids: Vec<String> = albums.iter().map(|a| a.mbid.clone()).collect();
+    let keys: Vec<String> = albums
+        .iter()
+        .map(|a| format!("{}|{}", match_key(&a.artist), match_key(&a.title)))
+        .collect();
+    let found: Vec<(Option<String>, String)> = sqlx::query_as(
+        "SELECT al.mbid, ar.match_key || '|' || al.match_key FROM music_albums al
+           JOIN music_artists ar ON ar.id = al.artist_id
+          WHERE al.mbid = ANY($1) OR ar.match_key || '|' || al.match_key = ANY($2)",
+    )
+    .bind(&mbids)
+    .bind(&keys)
+    .fetch_all(pool)
+    .await?;
+    Ok(albums
+        .iter()
+        .zip(&keys)
+        .map(|(a, k)| {
+            found
+                .iter()
+                .any(|(m, fk)| m.as_deref() == Some(a.mbid.as_str()) || fk == k)
+        })
+        .collect())
+}
+
+/// The caller's requests by (kind, MusicBrainz id): their status.
+async fn my_requests(
+    pool: &PgPool,
+    a: &Authed,
+) -> Result<HashMap<(String, String), String>, ApiError> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT kind, ext_id, status FROM extra_requests
+          WHERE user_id = $1 AND (profile_id IS NULL OR profile_id = $2) AND kind IN ('album', 'artist')",
+    )
+    .bind(a.user)
+    .bind(a.profile.0)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(k, e, s)| ((k, e), s)).collect())
+}
+
+fn album_json(a: &Album, have: bool, requested: Option<&String>) -> Value {
+    json!({
+        "mbid": a.mbid, "title": a.title, "artist": a.artist, "artistMbid": a.artist_mbid,
+        "year": a.year, "type": a.kind, "studio": a.studio, "cover": cover_of(&a.mbid),
+        "inLibrary": have, "requested": requested,
+    })
+}
+
+async fn may_request_music(
+    state: &ApiState,
+    a: &Authed,
+) -> Result<crate::reqperm::Perms, ApiError> {
+    let pool = state.catalog.pool();
+    if crate::requests::fulfiller(pool).await?.is_none() {
+        return Err(ApiError::not_found(
+            "music requests need Tachyon's own requests with an indexer and download client (Admin › Requests)",
+        ));
+    }
+    if state.qa(a).await?.max_age.is_some() {
+        return Err(ApiError::forbidden("this profile can't request"));
+    }
+    let p = crate::reqperm::perms_of(pool, a.user).await?;
+    if !p.request_movies && !p.request_series {
+        return Err(ApiError::forbidden("you don't have permission to request"));
+    }
+    Ok(p)
+}
+
+#[derive(Deserialize)]
+struct SearchQ {
+    q: String,
+}
+
+async fn search(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(sq): Query<SearchQ>,
+) -> Result<Json<Value>, ApiError> {
+    may_request_music(&state, &a).await?;
+    let q = sq.q.trim();
+    if q.len() < 2 {
+        return Ok(Json(json!({ "artists": [], "albums": [] })));
+    }
+    let pool = state.catalog.pool();
+    let artists_v = mb("/artist", &[("query", q), ("limit", "6")]).await?;
+    let albums_v = mb("/release-group", &[("query", q), ("limit", "15")]).await?;
+    let mine = my_requests(pool, &a).await?;
+    let artists: Vec<Value> = artists_v
+        .get("artists")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|v| v.get("score").and_then(Value::as_i64).unwrap_or(0) >= 60)
+        .filter_map(|v| {
+            let id = v.get("id")?.as_str()?;
+            Some(json!({
+                "mbid": id,
+                "name": v.get("name")?.as_str()?,
+                "disambiguation": v.get("disambiguation").and_then(Value::as_str),
+                "country": v.get("country").and_then(Value::as_str),
+                "requested": mine.get(&("artist".to_string(), id.to_string())),
+            }))
+        })
+        .collect();
+    let albums: Vec<Album> = albums_v
+        .get("release-groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(album_from)
+        .filter(|al| matches!(al.kind.as_str(), "Album" | "EP"))
+        .collect();
+    let have = have_albums(pool, &albums).await?;
+    let albums: Vec<Value> = albums
+        .iter()
+        .zip(have)
+        .map(|(al, h)| album_json(al, h, mine.get(&("album".to_string(), al.mbid.clone()))))
+        .collect();
+    Ok(Json(json!({ "artists": artists, "albums": albums })))
+}
+
+async fn artist_albums(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(mbid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    may_request_music(&state, &a).await?;
+    let pool = state.catalog.pool();
+    let albums = studio_albums(&mbid).await?;
+    let have = have_albums(pool, &albums).await?;
+    let mine = my_requests(pool, &a).await?;
+    Ok(Json(json!({
+        "albums": albums.iter().zip(have).map(|(al, h)| album_json(al, h, mine.get(&("album".to_string(), al.mbid.clone())))).collect::<Vec<_>>(),
+        "requested": mine.get(&("artist".to_string(), mbid.clone())),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewMusic {
+    /// `album` or `artist`.
+    kind: String,
+    mbid: String,
+    /// An artist: also request albums it puts out from now on.
+    #[serde(default)]
+    watch: bool,
+}
+
+async fn insert(
+    pool: &PgPool,
+    a: &Authed,
+    album: &Album,
+    status: &str,
+    parent: Option<i64>,
+) -> Result<Option<i64>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO extra_requests (kind, ext_id, title, creator, year, cover, parent_id, user_id, profile_id, status)
+         VALUES ('album', $1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (kind, ext_id, user_id, (coalesce(profile_id, 0))) DO UPDATE
+            SET status = CASE WHEN extra_requests.status IN ('declined', 'failed') THEN EXCLUDED.status ELSE extra_requests.status END,
+                attempts = CASE WHEN extra_requests.status IN ('declined', 'failed') THEN 0 ELSE extra_requests.attempts END,
+                parent_id = coalesce(extra_requests.parent_id, EXCLUDED.parent_id), updated_at = now()
+         RETURNING id",
+    )
+    .bind(&album.mbid)
+    .bind(&album.title)
+    .bind(&album.artist)
+    .bind(album.year)
+    .bind(cover_of(&album.mbid))
+    .bind(parent)
+    .bind(a.user)
+    .bind(a.profile.0)
+    .bind(status)
+    .fetch_optional(pool)
+    .await?)
+}
+
+async fn create(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<NewMusic>,
+) -> Result<Json<Value>, ApiError> {
+    let p = may_request_music(&state, &a).await?;
+    let pool = state.catalog.pool();
+    let mbid = b.mbid.trim();
+    if mbid.len() != 36 || !mbid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err(ApiError::bad_request("mbid must be a MusicBrainz id"));
+    }
+    let auto = crate::requests::fulfiller(pool)
+        .await?
+        .is_some_and(|f| f.auto_approve)
+        || p.auto_approves("movie");
+    let status = if auto { "approved" } else { "pending" };
+    match b.kind.as_str() {
+        "album" => {
+            let v = mb(
+                &format!("/release-group/{mbid}"),
+                &[("inc", "artist-credits")],
+            )
+            .await?;
+            let album = album_from(&v)
+                .ok_or_else(|| ApiError::not_found("MusicBrainz has no such album"))?;
+            let id = insert(pool, &a, &album, status, None).await?;
+            notify_pending(pool, status, &album.title, &album.artist, a.user).await;
+            Ok(Json(
+                json!({ "id": id.map(|i| i.to_string()), "status": status, "title": album.title }),
+            ))
+        }
+        "artist" => {
+            let v = mb(&format!("/artist/{mbid}"), &[]).await?;
+            let name = v
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ApiError::not_found("MusicBrainz has no such artist"))?
+                .to_string();
+            let parent: i64 = sqlx::query_scalar(
+                "INSERT INTO extra_requests (kind, ext_id, title, creator, watch, user_id, profile_id, status, checked_at)
+                 VALUES ('artist', $1, $2, $2, $3, $4, $5, $6, now())
+                 ON CONFLICT (kind, ext_id, user_id, (coalesce(profile_id, 0))) DO UPDATE
+                    SET watch = extra_requests.watch OR EXCLUDED.watch,
+                        status = CASE WHEN extra_requests.status IN ('declined', 'failed') THEN EXCLUDED.status ELSE extra_requests.status END,
+                        updated_at = now()
+                 RETURNING id",
+            )
+            .bind(mbid)
+            .bind(&name)
+            .bind(b.watch)
+            .bind(a.user)
+            .bind(a.profile.0)
+            .bind(status)
+            .fetch_one(pool)
+            .await?;
+            let albums = studio_albums(mbid).await?;
+            let have = have_albums(pool, &albums).await?;
+            let mut added = 0;
+            for (al, h) in albums.iter().zip(have) {
+                if !h && insert(pool, &a, al, status, Some(parent)).await?.is_some() {
+                    added += 1;
+                }
+            }
+            notify_pending(pool, status, &name, "every studio album", a.user).await;
+            Ok(Json(
+                json!({ "id": parent.to_string(), "status": status, "title": name, "albums": added }),
+            ))
+        }
+        _ => Err(ApiError::bad_request("kind must be album or artist")),
+    }
+}
+
+/// People who manage requests hear about one that waits for them.
+async fn notify_pending(pool: &PgPool, status: &str, title: &str, by: &str, actor: i64) {
+    if status != "pending" {
+        return;
+    }
+    let Ok(recipients) = crate::notify::managers(pool, true).await else {
+        return;
+    };
+    crate::notify::emit(
+        pool,
+        crate::notify::Event {
+            kind: "request_pending".into(),
+            subject: format!("Music request: {title}"),
+            message: format!("{title} ({by}) is waiting for approval."),
+            link: Some("/requests".into()),
+            image: None,
+            recipients,
+            actor: Some(actor),
+            vars: Default::default(),
+        },
+    )
+    .await;
+}
+
+#[derive(sqlx::FromRow)]
+struct ListRow {
+    id: i64,
+    kind: String,
+    ext_id: String,
+    title: String,
+    creator: Option<String>,
+    year: Option<i32>,
+    cover: Option<String>,
+    watch: bool,
+    parent_id: Option<i64>,
+    status: String,
+    detail: Option<String>,
+    username: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Deserialize)]
+struct ListQ {
+    scope: Option<String>,
+}
+
+async fn list(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(lq): Query<ListQ>,
+) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let p = crate::reqperm::perms_of(pool, a.user).await?;
+    let all = lq.scope.as_deref() == Some("all") && p.manage_requests;
+    let rows: Vec<ListRow> =
+        sqlx::query_as(
+            "SELECT r.id, r.kind, r.ext_id, r.title, r.creator, r.year, r.cover, r.watch, r.parent_id, r.status, r.detail, u.name AS username, r.created_at
+               FROM extra_requests r JOIN users u ON u.id = r.user_id
+              WHERE r.kind IN ('album', 'artist') AND ($1 OR (r.user_id = $2 AND (r.profile_id IS NULL OR r.profile_id = $3)))
+              ORDER BY r.created_at DESC, r.id DESC LIMIT 500",
+        )
+        .bind(all)
+        .bind(a.user)
+        .bind(a.profile.0)
+        .fetch_all(pool)
+        .await?;
+    Ok(Json(json!({
+        "requests": rows.into_iter().map(|r| json!({
+            "id": r.id.to_string(), "kind": r.kind, "mbid": r.ext_id, "title": r.title, "artist": r.creator,
+            "year": r.year, "cover": r.cover, "watch": r.watch, "parentId": r.parent_id.map(|p| p.to_string()),
+            "status": r.status, "detail": r.detail, "userName": r.username, "createdAt": r.created_at,
+        })).collect::<Vec<_>>(),
+        "canManage": p.manage_requests,
+    })))
+}
+
+async fn set_status(
+    state: &ApiState,
+    a: &Authed,
+    id: &str,
+    status: &str,
+) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    if !crate::reqperm::perms_of(pool, a.user)
+        .await?
+        .manage_requests
+    {
+        return Err(ApiError::forbidden("you can't approve or decline requests"));
+    }
+    let id: i64 = id.parse().map_err(|_| ApiError::bad_request("bad id"))?;
+    let n = sqlx::query(
+        "UPDATE extra_requests SET status = $2, attempts = 0, next_try_at = NULL, updated_at = now()
+          WHERE (id = $1 OR parent_id = $1) AND status IN ('pending', 'failed', 'declined', 'approved')",
+    )
+    .bind(id)
+    .bind(status)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(ApiError::not_found("no such request waiting"));
+    }
+    Ok(Json(json!({ "ok": true, "status": status })))
+}
+
+async fn approve(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    set_status(&state, &a, &id, "approved").await
+}
+
+async fn decline(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    set_status(&state, &a, &id, "declined").await
+}
+
+async fn remove(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let id: i64 = id.parse().map_err(|_| ApiError::bad_request("bad id"))?;
+    let manage = crate::reqperm::perms_of(pool, a.user)
+        .await?
+        .manage_requests;
+    let n = sqlx::query("DELETE FROM extra_requests WHERE id = $1 AND ($2 OR user_id = $3)")
+        .bind(id)
+        .bind(manage)
+        .bind(a.user)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(ApiError::not_found("no such request"));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- fulfilment ----------
+
+/// FLAC, or MP3 at 320 kbps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Format {
+    Flac,
+    Mp3_320,
+}
+
+fn words(s: &str) -> Vec<String> {
+    match_key(s)
+        .split(' ')
+        .filter(|w| !w.is_empty() && *w != "the" && *w != "and")
+        .map(String::from)
+        .collect()
+}
+
+/// The release to send for an album: one whose name has the artist's and album's words, isn't a
+/// discography, karaoke or tribute (unless the album is called that), not tried before, and is
+/// FLAC (best seeded first) or else MP3 320.
+pub fn pick<'a>(
+    rs: &'a [Release],
+    artist: &str,
+    album: &str,
+    tried: &[String],
+) -> Option<(&'a Release, Format)> {
+    let (aw, bw) = (words(artist), words(album));
+    let album_key = match_key(album);
+    let mut ok: Vec<(&Release, Format)> = rs
+        .iter()
+        .filter(|r| r.seeders > 0 && !tried.contains(&r.title))
+        .filter_map(|r| {
+            let t = match_key(&r.title);
+            let tw: Vec<&str> = t.split(' ').collect();
+            let has = |w: &String| tw.contains(&w.as_str());
+            if !aw.iter().all(has) || !bw.iter().all(has) {
+                return None;
+            }
+            let bad = [
+                "discography",
+                "karaoke",
+                "tribute",
+                "anthology",
+                "complete",
+                "collection",
+            ];
+            if bad.iter().any(|b| tw.contains(b) && !album_key.contains(b)) {
+                return None;
+            }
+            let format = if tw
+                .iter()
+                .any(|w| matches!(*w, "flac" | "alac" | "lossless"))
+            {
+                Format::Flac
+            } else if tw.contains(&"320") || t.contains("320kbps") || t.contains("320 kbps") {
+                Format::Mp3_320
+            } else {
+                return None;
+            };
+            Some((r, format))
+        })
+        .collect();
+    ok.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.seeders.cmp(&a.0.seeders)));
+    ok.into_iter().next()
+}
+
+#[derive(sqlx::FromRow)]
+struct Job {
+    id: i64,
+    title: String,
+    creator: Option<String>,
+    status: String,
+    tried: Value,
+    attempts: i32,
+}
+
+/// Every minute (with the film and show requests): albums the library now has are done, approved
+/// ones are searched and sent, sent ones that never arrived are tried again with the next
+/// release, and watched artists are checked once a day for new albums.
+pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
+    // arrivals: the library has it (by MusicBrainz id, or artist and album name)
+    let open: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, ext_id, title, creator FROM extra_requests WHERE kind = 'album' AND status NOT IN ('available', 'declined')",
+    )
+    .fetch_all(pool)
+    .await?;
+    if !open.is_empty() {
+        let albums: Vec<Album> = open
+            .iter()
+            .map(|(_, mbid, title, creator)| Album {
+                mbid: mbid.clone(),
+                title: title.clone(),
+                artist: creator.clone().unwrap_or_default(),
+                artist_mbid: None,
+                year: None,
+                kind: String::new(),
+                studio: true,
+            })
+            .collect();
+        let have = have_albums(pool, &albums).await?;
+        let done: Vec<i64> = open
+            .iter()
+            .zip(have)
+            .filter(|(_, h)| *h)
+            .map(|(o, _)| o.0)
+            .collect();
+        if !done.is_empty() {
+            sqlx::query(
+                "UPDATE extra_requests SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now() WHERE id = ANY($1)",
+            )
+            .bind(&done)
+            .execute(pool)
+            .await?;
+        }
+    }
+    // an artist request is done when all its albums are
+    sqlx::query(
+        "UPDATE extra_requests p SET status = 'available', updated_at = now()
+          WHERE p.kind = 'artist' AND p.status IN ('approved', 'searching', 'sent')
+            AND NOT EXISTS (SELECT 1 FROM extra_requests c WHERE c.parent_id = p.id AND c.status NOT IN ('available', 'declined'))
+            AND EXISTS (SELECT 1 FROM extra_requests c WHERE c.parent_id = p.id)",
+    )
+    .execute(pool)
+    .await?;
+    let Some(f) = crate::requests::fulfiller(pool).await? else {
+        return Ok(());
+    };
+    watch_artists(pool, f.auto_approve).await;
+    let jobs: Vec<Job> = sqlx::query_as(
+        "SELECT id, title, creator, status, tried, attempts FROM extra_requests
+          WHERE kind = 'album' AND (status IN ('approved', 'searching', 'sent', 'failed')) AND (next_try_at IS NULL OR next_try_at <= now())
+            AND NOT (status = 'failed' AND attempts >= $1)
+          ORDER BY updated_at LIMIT 2",
+    )
+    .bind(MAX_ATTEMPTS)
+    .fetch_all(pool)
+    .await?;
+    for job in jobs {
+        let artist = job.creator.clone().unwrap_or_default();
+        let tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
+        let mut found = None;
+        for (cat, extra) in [(CAT_LOSSLESS, "flac"), (CAT_MP3, "320"), (CAT_LOSSLESS, "")] {
+            let q = format!("{artist} {} {extra}", job.title);
+            match crate::fulfil::search_in(&f.indexer, q.trim(), cat).await {
+                Ok(rs) => {
+                    if let Some((r, fmt)) = pick(&rs, &artist, &job.title, &tried) {
+                        found = Some((r.clone(), fmt));
+                        break;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(album = %job.title, "music search: {e}");
+                    break;
+                }
+            }
+        }
+        let attempts = job.attempts + 1;
+        let backoff = |n: i32| {
+            chrono::Duration::hours(match n {
+                0..=1 => 1,
+                2 => 6,
+                _ => 24,
+            })
+        };
+        match found {
+            Some((r, fmt)) => match crate::fulfil::send(&f.client, &r).await {
+                Ok(()) => {
+                    let mut t = tried.clone();
+                    t.push(r.title.clone());
+                    sqlx::query(
+                        "UPDATE extra_requests SET status = 'sent', detail = $2, tried = $3, attempts = $4,
+                                next_try_at = now() + make_interval(hours => $5), updated_at = now() WHERE id = $1",
+                    )
+                    .bind(job.id)
+                    .bind(format!("Sent {} ({})", r.title, if fmt == Format::Flac { "FLAC" } else { "MP3 320" }))
+                    .bind(json!(t))
+                    .bind(attempts)
+                    .bind(ARRIVAL_HOURS as i32)
+                    .execute(pool)
+                    .await?;
+                }
+                Err(e) => {
+                    sqlx::query("UPDATE extra_requests SET status = 'failed', detail = $2, attempts = $3, next_try_at = now() + $4, updated_at = now() WHERE id = $1")
+                        .bind(job.id)
+                        .bind(format!("The download client refused it: {e}"))
+                        .bind(attempts)
+                        .bind(backoff(attempts))
+                        .execute(pool)
+                        .await?;
+                }
+            },
+            None => {
+                let status = if attempts >= MAX_ATTEMPTS {
+                    "failed"
+                } else {
+                    "searching"
+                };
+                let detail = if job.status == "sent" {
+                    "What was sent never arrived; looking for another release"
+                } else {
+                    "No FLAC or MP3 320 release found yet; trying again later"
+                };
+                sqlx::query("UPDATE extra_requests SET status = $2, detail = $3, attempts = $4, next_try_at = now() + $5, updated_at = now() WHERE id = $1")
+                    .bind(job.id)
+                    .bind(status)
+                    .bind(detail)
+                    .bind(attempts)
+                    .bind(backoff(attempts))
+                    .execute(pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct Watched {
+    id: i64,
+    ext_id: String,
+    user_id: i64,
+    profile_id: Option<i64>,
+    status: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Watched artists, once a day: albums released since the artist was requested are requested too.
+async fn watch_artists(pool: &PgPool, auto: bool) {
+    let due: Vec<Watched> = sqlx::query_as(
+        "SELECT id, ext_id, user_id, profile_id, status, created_at FROM extra_requests
+          WHERE kind = 'artist' AND watch AND status <> 'declined'
+            AND (checked_at IS NULL OR checked_at < now() - make_interval(hours => $1))
+          ORDER BY checked_at NULLS FIRST LIMIT 1",
+    )
+    .bind(WATCH_EVERY_HOURS as i32)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    for Watched {
+        id,
+        ext_id: mbid,
+        user_id: user,
+        profile_id: profile,
+        status,
+        created_at: since,
+    } in due
+    {
+        let _ = sqlx::query("UPDATE extra_requests SET checked_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(pool)
+            .await;
+        let Ok(albums) = studio_albums(&mbid).await else {
+            continue;
+        };
+        let since_year = chrono::Datelike::year(&since);
+        let child = if auto || status != "pending" {
+            "approved"
+        } else {
+            "pending"
+        };
+        for al in albums
+            .iter()
+            .filter(|a| a.year.is_some_and(|y| y >= since_year))
+        {
+            let _ = sqlx::query(
+                "INSERT INTO extra_requests (kind, ext_id, title, creator, year, cover, parent_id, user_id, profile_id, status)
+                 VALUES ('album', $1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&al.mbid)
+            .bind(&al.title)
+            .bind(&al.artist)
+            .bind(al.year)
+            .bind(cover_of(&al.mbid))
+            .bind(id)
+            .bind(user)
+            .bind(profile)
+            .bind(child)
+            .execute(pool)
+            .await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(title: &str, seeders: u32) -> Release {
+        Release {
+            title: title.into(),
+            seeders,
+            magnet: Some("magnet:?xt=urn:btih:x".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn flac_first_then_mp3_320_and_never_the_wrong_album() {
+        let rs = vec![
+            r("Radiohead - OK Computer (1997) [MP3 320]", 50),
+            r("Radiohead - OK Computer OKNOTOK [FLAC]", 90),
+            r("Radiohead - OK Computer (1997) FLAC 24bit", 12),
+            r("Radiohead - Discography 1993-2016 FLAC", 400),
+            r("Radiohead - OK Computer MP3 V0", 80),
+            r("Coldplay - Parachutes FLAC", 300),
+        ];
+        let (best, fmt) = pick(&rs, "Radiohead", "OK Computer", &[]).unwrap();
+        assert_eq!(fmt, Format::Flac);
+        assert_eq!(
+            best.title, "Radiohead - OK Computer OKNOTOK [FLAC]",
+            "most seeded FLAC that names it"
+        );
+        let tried = vec![
+            best.title.clone(),
+            "Radiohead - OK Computer (1997) FLAC 24bit".to_string(),
+        ];
+        let (next, fmt) = pick(&rs, "Radiohead", "OK Computer", &tried).unwrap();
+        assert_eq!(
+            (next.title.as_str(), fmt),
+            ("Radiohead - OK Computer (1997) [MP3 320]", Format::Mp3_320)
+        );
+        assert!(pick(&rs, "Radiohead", "Kid A", &[]).is_none());
+        assert!(
+            pick(
+                &[r("The Beatles - Abbey Road FLAC", 0)],
+                "The Beatles",
+                "Abbey Road",
+                &[]
+            )
+            .is_none(),
+            "no seeders"
+        );
+        assert!(
+            pick(
+                &[r("Beatles - Abbey Road (2019 Mix) FLAC", 3)],
+                "The Beatles",
+                "Abbey Road",
+                &[]
+            )
+            .is_some(),
+            "'the' is optional"
+        );
+    }
+
+    #[test]
+    fn musicbrainz_release_groups_read_right() {
+        let v = json!({
+            "id": "b1392450-e666-3926-a536-22c65f834433", "title": "OK Computer", "primary-type": "Album",
+            "secondary-types": [], "first-release-date": "1997-05-21",
+            "artist-credit": [{"name": "Radiohead", "joinphrase": "", "artist": {"id": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}}]
+        });
+        let a = album_from(&v).unwrap();
+        assert_eq!(
+            (a.title.as_str(), a.artist.as_str(), a.year, a.studio),
+            ("OK Computer", "Radiohead", Some(1997), true)
+        );
+        assert_eq!(
+            a.artist_mbid.as_deref(),
+            Some("a74b1b7f-71a5-4011-9441-d0b5e4122711")
+        );
+        let live = json!({"id": "x", "title": "I Might Be Wrong", "primary-type": "Album", "secondary-types": ["Live"], "artist-credit": []});
+        assert!(!album_from(&live).unwrap().studio);
+        let duet = json!({"id": "y", "title": "Under Pressure", "primary-type": "Single",
+            "artist-credit": [{"name": "Queen", "joinphrase": " & "}, {"name": "David Bowie", "joinphrase": ""}]});
+        assert_eq!(album_from(&duet).unwrap().artist, "Queen & David Bowie");
+    }
+}

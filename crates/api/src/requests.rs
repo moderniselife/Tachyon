@@ -104,6 +104,26 @@ fn public(s: &Settings) -> Value {
     })
 }
 
+/// Where native requests go: the indexer and download client, when Tachyon's own requests are
+/// on and set up (for music and books too, which don't need TMDB).
+pub(crate) struct Fulfiller {
+    pub indexer: crate::fulfil::Indexer,
+    pub client: crate::fulfil::Client,
+    /// Every request is approved without an admin.
+    pub auto_approve: bool,
+}
+
+pub(crate) async fn fulfiller(pool: &PgPool) -> Result<Option<Fulfiller>, ApiError> {
+    let s = settings(pool).await?;
+    Ok(
+        (s.native() && s.enabled && s.indexer.ready() && s.client.ready()).then_some(Fulfiller {
+            indexer: s.indexer,
+            client: s.client,
+            auto_approve: s.auto_approve,
+        }),
+    )
+}
+
 /// Whether requests can be made. Native requests need TMDB (for search) as well.
 fn ready(s: &Settings, tmdb: bool) -> bool {
     if s.native() {
@@ -1691,6 +1711,9 @@ pub fn spawn_worker(pool: PgPool, enricher: Option<std::sync::Arc<tachyon_metada
         loop {
             if let Err(e) = tick(&pool, enricher.as_deref()).await {
                 tracing::warn!("requests worker: {}", e.message);
+            }
+            if let Err(e) = crate::music_requests::tick(&pool).await {
+                tracing::warn!("music requests worker: {}", e.message);
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }

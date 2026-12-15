@@ -169,7 +169,15 @@ jobs:
           key: robolectric-${{ hashFiles('apps/android/app/build.gradle.kts') }}
           restore-keys: robolectric-
       # play: phones, tablets, Android TV; fire: Fire TV (no Google Play services)
-      - run: ./gradlew assemblePlayDebug assembleFireDebug testPlayDebugUnitTest
+      # Maven Central sometimes answers 429 (too many requests) to busy runners: when a build fails
+      # on that alone, wait a minute and try again (twice at most)
+      - run: |
+          for i in 1 2 3; do
+            if ./gradlew assemblePlayDebug assembleFireDebug testPlayDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/gradle.log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then exit 0; fi
+            grep -q "Received status code 429" "$RUNNER_TEMP/gradle.log" && [ "$i" -lt 3 ] || exit 1
+            echo "::warning::Maven Central said 429 (too many requests); trying again in a minute"
+            sleep 60
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: tachyon-android-debug

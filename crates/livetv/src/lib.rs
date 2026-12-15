@@ -36,6 +36,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// Every profile's full channel list, kept briefly: a page of 60 channels otherwise read all
+/// 20,000 from the database (half a second), for every page and every search keystroke.
+const CHANNELS_FRESH: Duration = Duration::from_secs(30);
+
+type ChannelCache = Mutex<HashMap<(i64, bool), (Instant, Arc<Vec<Channel>>)>>;
+
+pub(crate) struct ForgetChannels<'a>(&'a LiveTv);
+
+impl Drop for ForgetChannels<'_> {
+    fn drop(&mut self) {
+        self.0.forget_channels();
+    }
+}
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
@@ -180,6 +194,8 @@ pub struct Core {
     /// The numbers channels are shown with (every playlist starts at 1), worked out at most once
     /// a minute.
     pub(crate) numbers: Mutex<Option<NumbersCache>>,
+    /// Each profile's channel list, kept for `CHANNELS_FRESH`.
+    pub(crate) channel_lists: ChannelCache,
 }
 
 impl Core {
@@ -306,6 +322,7 @@ impl LiveTv {
                 discovered: Mutex::new(HashMap::new()),
                 scanning: Mutex::new(Default::default()),
                 numbers: Mutex::new(None),
+                channel_lists: Default::default(),
             }),
         }
     }
@@ -546,6 +563,7 @@ impl LiveTv {
 
     /// Adds a tuner and refreshes it in the background.
     pub async fn create_tuner(&self, c: TunerConfig) -> Result<Tuner> {
+        self.forget_channels();
         Self::check_tuner(&c)?;
         let id =
             self.core
@@ -571,6 +589,7 @@ impl LiveTv {
     }
 
     pub async fn update_tuner(&self, id: i64, p: TunerPatch) -> Result<Tuner> {
+        self.forget_channels();
         let cur = self
             .core
             .store
@@ -658,11 +677,13 @@ impl LiveTv {
             ));
         }
         self.core.store.delete_tuner(id).await?;
+        self.forget_channels();
         Ok(())
     }
 
     /// Refreshes one tuner (or all) and waits for it.
     pub async fn refresh(&self, tuner: Option<i64>) -> Result<Vec<RefreshReport>> {
+        self.forget_channels();
         match tuner {
             Some(id) => {
                 self.core
@@ -681,6 +702,7 @@ impl LiveTv {
     /// Mirrors the built-in channels and their guide into the "Tachyon channels" tuner now (the
     /// schedule just changed), instead of at the next periodic sync. No-op when they are off.
     pub async fn refresh_virtual(&self) {
+        self.forget_channels();
         if !self.virtual_enabled() {
             return;
         }
@@ -708,9 +730,35 @@ impl LiveTv {
     // ---- channels and guide -------------------------------------------------------------
 
     pub async fn channels(&self, profile: i64, all: bool) -> Result<Vec<Channel>> {
+        if let Some(hit) = self
+            .core
+            .channel_lists
+            .lock()
+            .unwrap()
+            .get(&(profile, all))
+            .filter(|(at, _)| at.elapsed() < CHANNELS_FRESH)
+        {
+            return Ok(hit.1.as_ref().clone());
+        }
         let mut chans = self.core.store.channels(profile, !all).await?;
         self.attach_networks(&mut chans).await?;
+        self.core
+            .channel_lists
+            .lock()
+            .unwrap()
+            .insert((profile, all), (Instant::now(), Arc::new(chans.clone())));
         Ok(chans)
+    }
+
+    /// Drops the kept channel lists (a favourite, a channel switched on or off, a refresh).
+    pub fn forget_channels(&self) {
+        self.core.channel_lists.lock().unwrap().clear();
+    }
+
+    /// Drops the kept channel lists when the returned guard goes out of scope: after the change
+    /// it guards, whichever way the function returns.
+    pub(crate) fn forget_channels_after(&self) -> ForgetChannels<'_> {
+        ForgetChannels(self)
     }
 
     pub async fn channel(&self, profile: i64, id: i64) -> Result<Channel> {
@@ -727,10 +775,12 @@ impl LiveTv {
     pub async fn set_favourite(&self, profile: i64, id: i64, on: bool) -> Result<Channel> {
         self.channel(profile, id).await?;
         self.core.store.set_favourite(profile, id, on).await?;
+        self.forget_channels();
         self.channel(profile, id).await
     }
 
     pub async fn set_channel_enabled(&self, id: i64, enabled: bool) -> Result<()> {
+        self.forget_channels();
         if !self.core.store.set_channel_enabled(id, enabled).await? {
             return Err(LiveTvError::NotFound("channel"));
         }

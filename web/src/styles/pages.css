@@ -489,3 +489,11 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 [data-mode='tv'] .about-list { grid-template-columns: repeat(auto-fill, minmax(36rem, 1fr)); }
 [data-mode='tv'] .about-list dt { font-size: 1.7rem; }
 [data-mode='tv'] .about-list dd, [data-mode='tv'] .tp-tagline { font-size: 2rem; }
+/* music requests */
+.req-kinds { display: flex; gap: 8px; margin: 0 0 12px; }
+.req-kinds .chip.is-on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--text); }
+.req-cover { aspect-ratio: 1; }
+.req-artist .req-text { width: 100%; }
+.req-sublist { margin-top: 12px; }
+.req-sublist .req-hit { background: rgba(255, 255, 255, 0.02); }
+.req-check { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2, var(--muted)); font-size: 14px; }

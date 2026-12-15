@@ -7,6 +7,7 @@ import { RequestQueue } from '../components/RequestQueue';
 import { RequestStrip } from '../components/RequestStrip';
 import { lifecycleLabel, lifecycleOf, quotaBlocks, quotaLines } from '../lib/requestFlow';
 import { IconSearch } from '../components/Icons';
+import { MusicRequests } from '../components/MusicRequests';
 import { SeasonChecklist } from '../components/Missing';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -60,6 +61,7 @@ export default function Requests() {
   usePageTitle('Requests');
   const [params, setParams] = useSearchParams();
   const urlQ = params.get('q') ?? '';
+  const music = params.get('kind') === 'music';
   const [value, setValue] = useState(urlQ);
   const [q, setQ] = useState(urlQ);
   const status = useRequestsStatus();
@@ -73,7 +75,10 @@ export default function Requests() {
   useEffect(() => {
     const t = setTimeout(() => {
       setQ(value.trim());
-      setParams(value.trim() ? { q: value.trim() } : {}, { replace: true });
+      const next: Record<string, string> = {};
+      if (value.trim()) next.q = value.trim();
+      if (params.get('kind') === 'music') next.kind = 'music';
+      setParams(next, { replace: true });
     }, 300);
     return () => clearTimeout(t);
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -87,14 +92,14 @@ export default function Requests() {
     );
   }
   const items = results.data?.items ?? [];
-  return (
-    <div className="search-page">
-      <header className="lib-head"><div className="lib-title"><h1>Requests</h1></div></header>
-      <form className="searchbox searchbox-page searchbox-own" role="search" onSubmit={(e) => e.preventDefault()}>
-        <IconSearch size={20} />
-        <label className="sr-only" htmlFor="req-search">Find a film or series to request</label>
-        <input id="req-search" type="search" placeholder="Find a film or series to request" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />
-      </form>
+  const setKind = (m: boolean) => {
+    const next: Record<string, string> = {};
+    if (q) next.q = q;
+    if (m) next.kind = 'music';
+    setParams(next, { replace: true });
+  };
+  const filmsAndSeries = (
+      <>
       {status.data && !status.data.canRequest && <p className="search-note">This profile can browse but can’t request.</p>}
       {lines.length > 0 && <p className="search-note req-quota" role="status">{lines.join(' · ')}</p>}
       {results.isError && <p className="empty" role="alert">{results.error instanceof ApiError ? results.error.message : 'Search failed.'}</p>}
@@ -121,6 +126,24 @@ export default function Requests() {
           ))}
         </ul>
       )}
+      </>
+  );
+  const prompt = music ? 'Find an artist or album to request' : 'Find a film or series to request';
+  return (
+    <div className="search-page">
+      <header className="lib-head"><div className="lib-title"><h1>Requests</h1></div></header>
+      {status.data?.music && (
+        <div className="chips req-kinds" role="group" aria-label="What to request">
+          <button type="button" className={`chip focusable${music ? '' : ' is-on'}`} aria-pressed={!music} onClick={() => setKind(false)}>Films &amp; series</button>
+          <button type="button" className={`chip focusable${music ? ' is-on' : ''}`} aria-pressed={music} onClick={() => setKind(true)}>Music</button>
+        </div>
+      )}
+      <form className="searchbox searchbox-page searchbox-own" role="search" onSubmit={(e) => e.preventDefault()}>
+        <IconSearch size={20} />
+        <label className="sr-only" htmlFor="req-search">{prompt}</label>
+        <input id="req-search" type="search" placeholder={prompt} value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />
+      </form>
+      {music && status.data?.music ? <MusicRequests q={q} /> : filmsAndSeries}
     </div>
   );
 }

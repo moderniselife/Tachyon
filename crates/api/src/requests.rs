@@ -313,8 +313,11 @@ async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>,
     let limited = state.qa(&a).await?.max_age.is_some();
     let on = ready(&s, state.enricher.is_some());
     let p = crate::reqperm::perms_of(state.catalog.pool(), a.user).await?;
+    let can = !limited && (p.request_movies || p.request_series);
+    // music (and later books) need Tachyon's own requests, not Seerr
+    let music = s.native() && s.enabled && s.indexer.ready() && s.client.ready();
     Ok(Json(
-        json!({ "enabled": on, "canRequest": on && !limited && (p.request_movies || p.request_series) }),
+        json!({ "enabled": on, "canRequest": on && can, "music": music && can }),
     ))
 }
 

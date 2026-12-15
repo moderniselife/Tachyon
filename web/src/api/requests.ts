@@ -5,6 +5,8 @@ import type { Lifecycle, QuotaState } from '../lib/requestFlow';
 export interface RequestsStatus {
   enabled: boolean;
   canRequest: boolean;
+  /** Music can be requested (Tachyon's own requests are set up). */
+  music?: boolean;
 }
 
 export type SeerrStatus = 'none' | 'pending' | 'processing' | 'partial' | 'available';
@@ -289,3 +291,93 @@ export const useLibraryTitleRequests = (titleId: string | undefined, enabled: bo
     staleTime: 30_000,
     retry: false,
   });
+
+// ---- music ----
+
+export interface MusicAlbum {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid?: string | null;
+  year?: number | null;
+  type: string;
+  studio: boolean;
+  cover: string;
+  inLibrary: boolean;
+  /** The caller's request status for it, if they asked. */
+  requested?: string | null;
+}
+
+export interface MusicArtist {
+  mbid: string;
+  name: string;
+  disambiguation?: string | null;
+  country?: string | null;
+  requested?: string | null;
+}
+
+export interface MusicRequest {
+  id: string;
+  kind: 'album' | 'artist';
+  mbid: string;
+  title: string;
+  artist?: string | null;
+  year?: number | null;
+  cover?: string | null;
+  watch: boolean;
+  parentId?: string | null;
+  status: string;
+  detail?: string | null;
+  userName: string;
+  createdAt: string;
+}
+
+export const musicStatusLabel: Record<string, string> = {
+  pending: 'Waiting for approval',
+  approved: 'Approved',
+  searching: 'Looking for it',
+  sent: 'Downloading',
+  available: 'In your library',
+  declined: 'Declined',
+  failed: "Couldn't find it",
+};
+
+export const useMusicSearch = (q: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['requests', 'music', 'search', q],
+    queryFn: ({ signal }) => api.get<{ artists: MusicArtist[]; albums: MusicAlbum[] }>('/music/catalog/search', { q }, signal),
+    enabled: enabled && q.length > 1,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  });
+
+export const useArtistAlbums = (mbid: string | null) =>
+  useQuery({
+    queryKey: ['requests', 'music', 'artist', mbid],
+    queryFn: ({ signal }) => api.get<{ albums: MusicAlbum[]; requested?: string | null }>(`/music/catalog/artists/${mbid}/albums`, undefined, signal),
+    enabled: !!mbid,
+    staleTime: 60_000,
+  });
+
+export const useMusicRequests = (scope: 'mine' | 'all' = 'mine') =>
+  useQuery({
+    queryKey: ['requests', 'music', 'list', scope],
+    queryFn: ({ signal }) => api.get<{ requests: MusicRequest[]; canManage: boolean }>('/music/requests', scope === 'all' ? { scope } : undefined, signal),
+  });
+
+export function useRequestMusic() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { kind: 'album' | 'artist'; mbid: string; watch?: boolean }) => api.post<{ id: string; status: string; title: string; albums?: number }>('/music/requests', b),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests', 'music'] }),
+  });
+}
+
+export function useMusicRequestAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'decline' | 'remove' }) =>
+      action === 'remove' ? api.del(`/music/requests/${id}`) : api.post(`/music/requests/${id}/${action}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests', 'music'] }),
+  });
+}

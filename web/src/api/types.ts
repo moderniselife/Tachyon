@@ -391,6 +391,8 @@ export interface Profile {
   hasPin?: boolean;
   /** Content-rating limit, e.g. "PG". */
   maxRating?: string | null;
+  /** The account's apps open in this profile without asking who's watching. */
+  isDefault?: boolean;
 }
 export interface LoginResponse {
   token: string;

@@ -63,6 +63,8 @@
 .cd-meta { font-size: 13.5px; color: var(--ink-2); }
 .cd-overview { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .cd-acts { display: flex; flex-direction: column; gap: 10px; }
+.cd-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cd-pair .btn { gap: 8px; }
 .btn-block { width: 100%; justify-content: center; min-height: 46px; }
 .cd-note { margin: 0; font-size: 13px; color: var(--ink-2); }
 .cd-seasons { border-top: 0.5px solid var(--hairline); padding-top: 12px; }

@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { chartTrailer, type Chart, type ChartItem } from '../api/charts';
+import { chartTrailer, useSetWanted, type Chart, type ChartItem } from '../api/charts';
 import { ApiError } from '../api/client';
 import { useCreateRequest, useRequestsStatus, useShowSeasons } from '../api/requests';
+import { chartBadge, chartRequestState } from '../lib/chartRequest';
 import { Row } from './Cards';
 import { SeasonChecklist } from './Missing';
 import { TrailerModal } from './TrailerModal';
 
 function ChartCard({ item, onPick }: { item: ChartItem; onPick: (i: ChartItem) => void }) {
-  const label = `${item.rank}. ${item.title}${item.season ? `, ${item.season}` : ''}${item.titleId ? '' : ', not in the library'}`;
+  const label = `${item.rank}. ${item.title}${item.season ? `, ${item.season}` : ''}${item.titleId ? '' : `, ${chartBadge(item).toLowerCase()}`}`;
   return (
     <button type="button" className="chart-card focusable" aria-label={label} onClick={() => onPick(item)}>
       <span className="chart-rank" aria-hidden="true">{item.rank}</span>
       <span className="chart-poster">
         {item.poster ? <img src={item.poster} alt="" loading="lazy" /> : <span className="chart-noart">{item.title}</span>}
-        {!item.titleId && <span className="chart-badge">Not here yet</span>}
+        {!item.titleId && <span className="chart-badge">{chartBadge(item)}</span>}
       </span>
     </button>
   );
@@ -24,17 +25,28 @@ function ChartCard({ item, onPick }: { item: ChartItem; onPick: (i: ChartItem) =
 export function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () => void }) {
   const reqs = useRequestsStatus();
   const create = useCreateRequest();
+  const list = useSetWanted();
+  const [listed, setListed] = useState<boolean | undefined>(undefined);
   const [trailer, setTrailer] = useState<string | null>(null);
   const [noTrailer, setNoTrailer] = useState(false);
   const [pick, setPick] = useState(false);
   const show = item.mediaType === 'tv';
   const seasons = useShowSeasons(item.tmdbId, show && pick);
-  const requested = create.isSuccess;
+  const st = chartRequestState(item, create.data?.status, listed);
+  const requested = st.requested !== 'none';
   const canRequest = !!reqs.data?.canRequest;
+  const setList = (on: boolean) => {
+    setListed(on);
+    list.mutate({ item, on }, { onError: () => setListed(!on) });
+  };
   const playTrailer = () => {
     chartTrailer(item).then((t) => setTrailer(t.key), () => setNoTrailer(true));
   };
-  const request = () => (show ? setPick((v) => !v) : create.mutate({ mediaType: 'movie', tmdbId: item.tmdbId }));
+  const request = () => {
+    if (st.requested === 'others') return setList(true);
+    if (show) return setPick((v) => !v);
+    create.mutate({ mediaType: 'movie', tmdbId: item.tmdbId });
+  };
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !trailer) onClose(); };
     window.addEventListener('keydown', k);
@@ -52,21 +64,27 @@ export function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () =>
           <div className="cd-text">
             <h2 id="cd-title">{item.title}</h2>
             <span className="cd-meta">{[item.season ?? (show ? 'Series' : 'Film'), item.year].filter(Boolean).join(' · ')}</span>
-            <span className="dot-label"><i style={{ background: requested ? 'var(--ready)' : 'var(--wait)' }} />{requested ? 'Requested' : 'Not in your library yet'}</span>
+            <span className="dot-label"><i style={{ background: requested || st.onList ? 'var(--ready)' : 'var(--wait)' }} />{st.status}</span>
           </div>
         </div>
         {item.overview && <p className="cd-overview">{item.overview}</p>}
         <div className="cd-acts">
-          {canRequest && (
-            <button type="button" className="btn btn-primary btn-block focusable" disabled={requested || create.isPending} aria-expanded={show ? pick : undefined} onClick={request} autoFocus>
-              {requested ? 'Requested' : create.isPending ? 'Requesting…' : show ? (pick ? 'Hide seasons' : 'Request…') : 'Request'}
+          {(canRequest || st.requested !== 'none') && (
+            <button type="button" className="btn btn-primary btn-block focusable" disabled={st.primaryDone || create.isPending || list.isPending} aria-expanded={show && st.requested === 'none' ? pick : undefined} onClick={request} autoFocus>
+              {create.isPending ? 'Requesting…' : st.requested === 'none' && show && pick ? 'Hide seasons' : st.primary}
             </button>
           )}
-          <button type="button" className="btn btn-block focusable" onClick={playTrailer} disabled={noTrailer} autoFocus={!canRequest}>
-            {noTrailer ? 'No trailer found' : 'Watch trailer'}
-          </button>
+          <div className="cd-pair">
+            <button type="button" className="btn btn-block focusable" aria-pressed={st.onList} onClick={() => setList(!st.onList)} disabled={list.isPending}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{st.onList ? <path d="M5 12.5l4.5 4.5L19 7.5" /> : <path d="M12 5v14M5 12h14" />}</svg>
+              My List
+            </button>
+            <button type="button" className="btn btn-block focusable" onClick={playTrailer} disabled={noTrailer} autoFocus={!canRequest && st.requested === 'none'}>
+              {noTrailer ? 'No trailer' : 'Trailer'}
+            </button>
+          </div>
         </div>
-        {show && pick && !requested && (
+        {show && pick && st.requested === 'none' && (
           <div className="cd-seasons">
             {seasons.isPending && <p className="cd-note">Loading seasons…</p>}
             {seasons.isError && <p className="cd-note" role="alert">Couldn’t load the seasons.</p>}
@@ -74,7 +92,8 @@ export function ChartDetail({ item, onClose }: { item: ChartItem; onClose: () =>
           </div>
         )}
         {create.isError && <p className="cd-note" role="alert">{create.error instanceof ApiError ? create.error.message : 'The request didn’t go through.'}</p>}
-        {requested && <p className="cd-note">You’ll get a notification when it’s ready to watch.</p>}
+        {list.isError && <p className="cd-note" role="alert">{list.error instanceof ApiError ? list.error.message : 'Your list didn’t change.'}</p>}
+        {!requested && !st.onList && <p className="cd-note">My List: you’ll get a notification when it arrives.</p>}
         {reqs.data && !reqs.data.enabled && <p className="cd-note">Requests aren’t set up on this server: ask the admin to add it.</p>}
       </div>
       {trailer && <TrailerModal keyId={trailer} title={item.title} onClose={() => setTrailer(null)} />}

@@ -27,18 +27,44 @@ const MOCK = import.meta.env.VITE_MOCK === '1';
 /** "Who's watching?" when Tachyon opens: on unless switched off (per browser). */
 function AskProfileSection() {
   const [on, setOn] = useState(askProfileOnStart);
-  const { profiles, profile, setProfileRating } = useAuth();
+  const { profiles, profile, setProfileRating, setDefaultProfile } = useAuth();
+  const def = profiles.find((p) => p.isDefault);
+  const opensIn = def ? def.id : on ? 'ask' : 'last';
   const [msg, setMsg] = useState<string | null>(null);
   // a limited profile can't change limits (the server refuses too)
   const canEdit = !profile?.maxRating;
   return (
     <section className="set-section" aria-labelledby="set-profiles">
       <h2 id="set-profiles">Profiles</h2>
-      <label className="set-field set-check" htmlFor="set-ask-profile">
-        <input id="set-ask-profile" type="checkbox" className="focusable" checked={on} onChange={(e) => { setOn(e.target.checked); writeStore(ASK_PROFILE_KEY, e.target.checked ? null : 'off'); }} />
-        <span>Ask who's watching when Tachyon opens</span>
+      <label className="set-field" htmlFor="set-opens-in">
+        <span>When Tachyon opens</span>
+        <select
+          id="set-opens-in"
+          className="input focusable"
+          value={opensIn}
+          disabled={!canEdit}
+          onChange={(e) => {
+            const v = e.target.value;
+            setMsg(null);
+            if (v === 'ask' || v === 'last') {
+              setOn(v === 'ask');
+              writeStore(ASK_PROFILE_KEY, v === 'ask' ? null : 'off');
+              if (def) setDefaultProfile(null).catch((err: unknown) => setMsg(err instanceof Error ? err.message : 'Could not save that.'));
+            } else {
+              const p = profiles.find((x) => x.id === v);
+              setDefaultProfile(v).then(
+                () => setMsg(p?.hasPin ? `${p.name} has a PIN, so Tachyon still asks for it.` : null),
+                (err: unknown) => setMsg(err instanceof Error ? err.message : 'Could not save that.'),
+              );
+            }
+          }}
+        >
+          <option value="ask">Ask who's watching</option>
+          <option value="last">Carry on as the last profile</option>
+          {profiles.map((p) => <option key={p.id} value={p.id}>Open as {p.name}</option>)}
+        </select>
       </label>
-      <p className="set-note">Pick a profile, or add one, each time Tachyon starts. Switch profile from the account menu any time.</p>
+      <p className="set-note">"Open as" is for every app on this account; the other two are for this browser. Switch profile from My Stuff any time.</p>
       <h3 className="set-h3">Who each profile is for</h3>
       {profiles.map((p) => (
         <label key={p.id} className="set-field" htmlFor={`set-aud-${p.id}`}>

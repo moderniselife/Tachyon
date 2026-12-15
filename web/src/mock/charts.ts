@@ -15,6 +15,8 @@ function items(offset: number, have: (i: number) => boolean) {
       poster: `/mock-art/${f}-poster.webp`,
       backdrop: `/mock-art/${f}-backdrop.webp`,
       titleId: have(i) ? f : null,
+      // someone else asked for #3, you asked for #7, #8 is on your list
+      ...(have(i) ? {} : i === 2 ? { requested: 'others' as const } : i === 6 ? { requested: 'mine' as const } : i === 7 ? { wanted: true } : {}),
     };
   });
 }

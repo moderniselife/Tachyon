@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useWanted, type ChartItem } from '../api/charts';
+import { ChartDetail } from '../components/Charts';
 import { useFavorites, useWatchlistItems } from '../api/hooks';
 import { useDownloads } from '../api/downloads';
 import { useMyRequests, useRequestsStatus } from '../api/requests';
@@ -18,6 +21,9 @@ export default function MyStuff() {
   const name = profile?.name ?? user?.name ?? 'You';
   const list = useWatchlistItems();
   const loved = useFavorites();
+  const wanted = useWanted();
+  const [open, setOpen] = useState<ChartItem | null>(null);
+  const waiting: ChartItem[] = (wanted.data?.items ?? []).map((w) => ({ rank: 0, mediaType: w.mediaType, tmdbId: w.tmdbId, title: w.title, year: w.year, overview: null, poster: w.poster, backdrop: null, titleId: null, wanted: true }));
   const downloads = useDownloads();
   const reqStatus = useRequestsStatus();
   const requests = useMyRequests('mine');
@@ -56,6 +62,20 @@ export default function MyStuff() {
           <p className="empty">Nothing saved yet. Press + on anything to keep it here.</p>
         </section>
       )}
+
+      {waiting.length > 0 && (
+        <Row id="mine-waiting" title="Coming to My List">
+          {waiting.map((w) => (
+            <button key={`${w.mediaType}-${w.tmdbId}`} type="button" className="chart-card focusable" aria-label={`${w.title}, not here yet`} onClick={() => setOpen(w)}>
+              <span className="chart-poster">
+                {w.poster ? <img src={w.poster} alt="" loading="lazy" /> : <span className="chart-noart">{w.title}</span>}
+                <span className="chart-badge">Not here yet</span>
+              </span>
+            </button>
+          ))}
+        </Row>
+      )}
+      {open && <ChartDetail item={open} onClose={() => setOpen(null)} />}
 
       {(loved.data?.items.length ?? 0) > 0 ? (
         <Row id="mine-loved" title="Loved">

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, PROFILE_KEY, setUnauthorizedHandler, TOKEN_KEY } from '../api/client';
 import type { LoginResponse, Profile, User } from '../api/types';
@@ -20,6 +20,13 @@ interface Auth {
   /** Adds a profile to the account and switches to it. */
   addProfile: (name: string, maxRating?: string | null) => Promise<void>;
   setProfileRating: (id: string, maxRating: string | null) => Promise<void>;
+  /** Make a profile the one the account's apps open in (`null`: ask again). */
+  setDefaultProfile: (id: string | null) => Promise<void>;
+}
+
+/** The profile Tachyon opens in without asking: the account's default, unless it needs a PIN. */
+export function startProfile(profiles: Profile[]): Profile | null {
+  return profiles.find((p) => p.isDefault && !p.hasPin) ?? null;
 }
 
 /** "Who's watching?" shows once per app start (browser session), unless switched off. */
@@ -140,10 +147,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfiles(res.profiles);
   }, []);
 
+  const setDefaultProfile = useCallback(async (id: string | null) => {
+    const current = profiles.find((p) => p.isDefault);
+    const target = id ?? current?.id;
+    if (!target) return;
+    const res = await api.put<LoginResponse>(`/profiles/${encodeURIComponent(target)}/default`, { default: id != null });
+    writeJson(PROFILES_KEY, res.profiles);
+    setProfiles(res.profiles);
+  }, [profiles]);
+
+  // Opening Tachyon: straight into the account's default profile, once per app start.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || !token || profilePickedThisSession()) return;
+    const def = startProfile(profiles);
+    if (!def) return;
+    started.current = true;
+    if (def.id === (profileId ?? profiles[0]?.id)) markProfilePicked();
+    else selectProfile(def.id).then(markProfilePicked, () => { started.current = false; });
+  }, [token, profiles, profileId, selectProfile]);
+
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating],
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

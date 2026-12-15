@@ -1,4 +1,9 @@
 import { mockCharts } from './charts';
+
+let mockDefault: string | null = null;
+const mockWanted: { mediaType: 'movie' | 'tv'; tmdbId: number; title: string; year: number | null; poster: string | null; createdAt: string }[] = [
+  { mediaType: 'movie', tmdbId: 1107, title: 'Charge', year: 2024, poster: '/mock-art/charge-poster.webp', createdAt: '2026-12-14T09:00:00Z' },
+];
 import * as db from './data';
 import type { PlayRequest } from '../api/types';
 import { API_BASE } from '../api/client';
@@ -78,7 +83,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
       user: { id: 'u1', name: 'joe', admin: true },
       profiles: [
         { id: 'p1', name: 'Joe', color: '#7C9CFF', hasPin: true },
-        { id: 'p2', name: 'Family', color: '#F0B35A' },
+        { id: 'p2', name: 'Family', color: '#F0B35A', isDefault: mockDefault === 'p2' },
         { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' },
       ],
     });
@@ -91,7 +96,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
       user: { id: 'u1', name: b.username, admin: true },
       profiles: [
         { id: 'p1', name: 'Joe', color: '#7C9CFF', hasPin: true },
-        { id: 'p2', name: 'Family', color: '#F0B35A' },
+        { id: 'p2', name: 'Family', color: '#F0B35A', isDefault: mockDefault === 'p2' },
         { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' },
       ],
     });
@@ -126,6 +131,26 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     return json({ ...h, charts: mockCharts(null).charts });
   }
   if (method === 'GET' && path === '/charts') return json(mockCharts(q.get('region')));
+  if (method === 'PUT' && (m = /^\/profiles\/([^/]+)\/default$/.exec(path))) {
+    const on = !!(body as { default?: boolean } | undefined)?.default;
+    mockDefault = on ? m[1] : mockDefault === m[1] ? null : mockDefault;
+    const profiles = [{ id: 'p1', name: 'Joe', color: '#7C9CFF', hasPin: true }, { id: 'p2', name: 'Family', color: '#F0B35A' }, { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' }].map((p) => ({ ...p, isDefault: p.id === mockDefault }));
+    return json({ token: 'mock-token', user: { id: 'u1', name: 'joe', admin: true }, profiles });
+  }
+  if (method === 'GET' && path === '/wanted') return json({ items: mockWanted });
+  if ((m = /^\/wanted\/(movie|tv)\/(\d+)$/.exec(path))) {
+    const [mt, id] = [m[1] as 'movie' | 'tv', Number(m[2])];
+    const i = mockWanted.findIndex((w) => w.mediaType === mt && w.tmdbId === id);
+    if (method === 'DELETE') {
+      if (i >= 0) mockWanted.splice(i, 1);
+      return new Response(null, { status: 204 });
+    }
+    if (method === 'PUT') {
+      const b = (body ?? {}) as { title?: string; year?: number; poster?: string };
+      if (i < 0) mockWanted.unshift({ mediaType: mt, tmdbId: id, title: b.title ?? 'Something', year: b.year ?? null, poster: b.poster ?? null, createdAt: new Date().toISOString() });
+      return json({ wanted: true });
+    }
+  }
   if (method === 'GET' && path === '/libraries') return json(mockLibraries());
   if (method === 'GET' && path === '/status') return json(db.STATUS);
   if (method === 'GET' && path === '/search') return json({ items: db.search(q.get('q') ?? '') });

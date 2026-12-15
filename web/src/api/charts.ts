@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 
 /** One place in a chart: in the library (titleId) or not (request it). */
@@ -13,6 +13,20 @@ export interface ChartItem {
   backdrop: string | null;
   titleId: string | null;
   season?: string;
+  /** Not here but requested: by this account (`mine`) or someone else (`others`). */
+  requested?: 'mine' | 'others';
+  /** On this profile's list, waiting for it to arrive. */
+  wanted?: boolean;
+}
+
+/** Something on the profile's list that the library doesn't have yet. */
+export interface WantedItem {
+  mediaType: 'movie' | 'tv';
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  poster: string | null;
+  createdAt: string;
 }
 
 export interface Chart {
@@ -45,3 +59,22 @@ export const useCharts = (enabled = true, region?: string) =>
   });
 
 export const chartTrailer = (it: ChartItem) => api.get<{ key: string }>(`/charts/trailer/${it.mediaType}/${it.tmdbId}`);
+
+export const useWanted = (enabled = true) =>
+  useQuery({ queryKey: ['wanted'], queryFn: ({ signal }) => api.get<{ items: WantedItem[] }>('/wanted', undefined, signal), enabled });
+
+/** Puts a title on (or takes it off) the profile's list. Not here yet: Tachyon tells you when it arrives. */
+export function useSetWanted() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ item, on }: { item: Pick<ChartItem, 'mediaType' | 'tmdbId' | 'title' | 'year' | 'poster'>; on: boolean }) =>
+      on
+        ? api.put<{ wanted?: boolean; titleId?: string }>(`/wanted/${item.mediaType}/${item.tmdbId}`, { title: item.title, year: item.year, poster: item.poster })
+        : api.del(`/wanted/${item.mediaType}/${item.tmdbId}`).then(() => ({})),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['wanted'] });
+      void qc.invalidateQueries({ queryKey: ['charts'] });
+      void qc.invalidateQueries({ queryKey: ['watchlist'] });
+    },
+  });
+}

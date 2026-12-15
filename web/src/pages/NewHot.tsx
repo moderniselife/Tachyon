@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { chartTrailer, useCharts, type Chart, type ChartItem } from '../api/charts';
+import { chartTrailer, useCharts, useSetWanted, type Chart, type ChartItem } from '../api/charts';
+import { chartRequestState } from '../lib/chartRequest';
 import { statusLabel, useMyRequests, useRequestsStatus, type MediaRequest } from '../api/requests';
 import { ChartDetail, ChartRow } from '../components/Charts';
 import { Row } from '../components/Cards';
-import { IconChevronDown, IconPlay, IconPlus } from '../components/Icons';
+import { IconBell, IconChevronDown, IconPlay, IconPlus } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { TrailerModal } from '../components/TrailerModal';
 import { useSettings } from '../lib/settings';
@@ -19,9 +20,12 @@ export function requestState(r: Pick<MediaRequest, 'status'>): { dot: string; la
 /** One chart as a numbered list (phones): Play when it's here, otherwise Request and Trailer. */
 function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: ChartItem) => void; onTrailer: (i: ChartItem) => void }) {
   const reqs = useRequestsStatus();
+  const list = useSetWanted();
   return (
     <ol className="nh-list">
-      {chart.items.map((it) => (
+      {chart.items.map((it) => {
+        const st = chartRequestState(it);
+        return (
         <li key={`${it.rank}-${it.mediaType}-${it.tmdbId}`} className="nh-item">
           <span className="nh-rankart">
             <span className={`nh-rank${it.rank >= 10 ? ' is-two' : ''}`} aria-hidden="true">{it.rank}</span>
@@ -33,7 +37,7 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
           </span>
           <div className="nh-text">
             <strong>{it.title}</strong>
-            <span className="nh-meta">{[it.season ?? (it.mediaType === 'tv' ? 'Series' : 'Film'), it.year].filter(Boolean).join(' · ')}</span>
+            <span className="nh-meta">{[it.season ?? (it.mediaType === 'tv' ? 'Series' : 'Film'), it.year, !it.titleId && st.requested === 'none' && st.onList ? 'On your list' : null].filter(Boolean).join(' · ')}</span>
             <div className="nh-acts">
               {it.titleId ? (
                 <>
@@ -42,14 +46,25 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
                 </>
               ) : (
                 <>
-                  {reqs.data?.canRequest && <button type="button" className="btn btn-primary btn-sm focusable" onClick={() => onOpen(it)}><IconPlus size={13} />Request</button>}
+                  {st.requested === 'mine' ? (
+                    <span className="dot-label"><i style={{ background: 'var(--ready)' }} />Requested</span>
+                  ) : st.requested === 'others' ? (
+                    st.onList ? (
+                      <span className="dot-label"><i style={{ background: 'var(--ready)' }} />Requested · Notifying you</span>
+                    ) : (
+                      <button type="button" className="btn btn-primary btn-sm focusable" aria-label={`${it.title} is requested: notify me when it's here`} disabled={list.isPending} onClick={() => list.mutate({ item: it, on: true })}><IconBell size={13} />Notify me</button>
+                    )
+                  ) : (
+                    reqs.data?.canRequest && <button type="button" className="btn btn-primary btn-sm focusable" onClick={() => onOpen(it)}><IconPlus size={13} />Request</button>
+                  )}
                   <button type="button" className="btn btn-text btn-sm focusable" onClick={() => onTrailer(it)}><IconPlay size={12} />Trailer</button>
                 </>
               )}
             </div>
           </div>
         </li>
-      ))}
+        );
+      })}
     </ol>
   );
 }

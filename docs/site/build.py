@@ -289,24 +289,21 @@ CREDITS = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Credits · Tachyon</title>
 <meta name="description" content="Image credits for the film artwork shown in Tachyon's screenshots.">
-<meta name="theme-color" content="#05060a">
+<meta name="theme-color" content="#050506">
 <link rel="canonical" href="{site}/credits.html">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&amp;family=Inter:wght@400..700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&amp;family=Geist+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 <div class="page">
-<div class="wrap" style="padding-top: 24px">
-<header class="topnav glass">
-<a class="brand" href="./"><svg width="30" height="20" viewBox="0 0 30 20" aria-hidden="true"><path d="M2 5h12M2 10h9M2 15h12" stroke="#8aa9ff" stroke-width="2.4" stroke-linecap="round"/><circle cx="21" cy="10" r="6" fill="#8aa9ff"/></svg><span>Tachyon</span></a>
-<nav aria-label="Main"><a class="topnav-link" href="./">Home</a><a class="topnav-link" href="docs/">Docs</a></nav>
-<a class="btn btn-sm" href="https://github.com/moderniselife/tachyon">GitHub</a>
+<header class="topnav wrap">
+<a class="brand" href="./"><svg width="26" height="18" viewBox="0 0 30 20" aria-hidden="true"><path d="M2 5h12M2 10h9M2 15h12" stroke="#A8B8FF" stroke-width="2.4" stroke-linecap="round"/><circle cx="21" cy="10" r="6" fill="#A8B8FF"/></svg><span>Tachyon</span></a>
+<nav class="navlinks" aria-label="Main"><a href="./">Home</a><a href="docs/">Docs</a><a href="https://github.com/moderniselife/tachyon">GitHub</a></nav>
 </header>
-</div>
 <main class="prose">
 {body}
 </main>

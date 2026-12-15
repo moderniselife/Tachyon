@@ -309,6 +309,14 @@ struct Cli {
 enum Cmd {
     /// Run the server.
     Serve,
+    /// Create the look-only diagnostics account (for a support bot), or give it a new password.
+    /// The password is read from the TACHYON_DIAGNOSTICS_PASSWORD environment variable, so it
+    /// never appears in the process list or shell history.
+    DiagnosticsAccount {
+        /// The account's username.
+        #[arg(long, default_value = "diagnostics")]
+        name: String,
+    },
     /// Run a stateless transcode worker for a Tachyon server (see docs: "Transcode workers").
     Worker(worker::WorkerArgs),
     /// Build and store the open index of one file, and print what it cost.
@@ -1871,6 +1879,18 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Metadata { cmd } => {
             let (catalog, cfg) = open_catalog(&cli.config).await?;
             metadata_cli::run(catalog, &cfg, cmd).await?;
+        }
+        Cmd::DiagnosticsAccount { name } => {
+            let password = std::env::var("TACHYON_DIAGNOSTICS_PASSWORD")
+                .map_err(|_| anyhow::anyhow!("set TACHYON_DIAGNOSTICS_PASSWORD to the account's password"))?;
+            let (catalog, _) = open_catalog(&cli.config).await?;
+            let made = tachyon_api::admin::ensure_diagnostics_account(catalog.pool(), &name, &password)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            println!(
+                "{name}: {} (look-only diagnostics account)",
+                if made { "created" } else { "password and permissions updated" }
+            );
         }
         Cmd::Serve => {
             let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?

@@ -268,6 +268,39 @@ pub fn is_read_only(perms: &Value) -> bool {
 /// A caller with a valid token whose account is an admin; everyone else gets 403.
 pub struct AdminAuthed(pub Authed);
 
+/// Make `name` the look-only diagnostics account with `password` (`tachyon diagnostics-account`):
+/// created if missing, else its password and permissions are set. Never an admin's account.
+/// Returns whether it was created.
+pub async fn ensure_diagnostics_account(
+    pool: &sqlx::PgPool,
+    name: &str,
+    password: &str,
+) -> Result<bool, ApiError> {
+    let name = check_username(name)?;
+    crate::accounts::check_password(password, &name)?;
+    let hash = crate::auth::hash_password(password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    let perms = json!({ "diagnostics": true, "readOnly": true });
+    let existing: Option<(i64, Value)> =
+        sqlx::query_as("SELECT id, permissions FROM users WHERE name = $1")
+            .bind(&name)
+            .fetch_optional(pool)
+            .await?;
+    match existing {
+        Some((_, p)) if is_admin(&p) => Err(ApiError::conflict(
+            "that username belongs to an admin: pick another name",
+        )),
+        Some((id, _)) => {
+            aq::set_password(pool, id, &hash).await?;
+            aq::update_user(pool, id, None, Some(&perms)).await?;
+            Ok(false)
+        }
+        None => {
+            aq::insert_user(pool, &name, &hash, &perms).await?;
+            Ok(true)
+        }
+    }
+}
+
 /// An admin, or the diagnostics account: for pages that only show how the server is doing.
 /// `admin` is false for the diagnostics account, which gets keys taken out of what it reads.
 pub struct DiagAuthed {

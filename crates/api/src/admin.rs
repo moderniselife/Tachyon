@@ -257,12 +257,38 @@ pub fn permissions_json(admin: bool, libraries: Option<&[i64]>, max_rating: Opti
 /// The diagnostics account: may read the admin's health pages (logs, sessions, history, tasks,
 /// the dashboard), with keys taken out of the logs, and change nothing (see `is_read_only`).
 pub fn is_diagnostics(perms: &Value) -> bool {
-    perms.get("diagnostics").and_then(Value::as_bool).unwrap_or(false)
+    perms
+        .get("diagnostics")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
-/// An account that can only look: every request other than GET is refused.
+/// An account that can only look: every request other than GET is refused, except
+/// [`read_only_may`]'s.
 pub fn is_read_only(perms: &Value) -> bool {
-    perms.get("readOnly").and_then(Value::as_bool).unwrap_or(false)
+    perms
+        .get("readOnly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// What a look-only account may still do: start playing a title, a live channel or a YouTube
+/// video, and stop it, to see whether playback works. Not progress (no watch history), nothing
+/// else. `path` with or without the `/api/v1` prefix.
+pub fn read_only_may(method: &str, path: &str) -> bool {
+    if method != "POST" {
+        return false;
+    }
+    let p = path.strip_prefix("/api/v1").unwrap_or(path);
+    let s: Vec<&str> = p.trim_matches('/').split('/').collect();
+    matches!(
+        s.as_slice(),
+        ["titles", _, "play"]
+            | ["channels", _, "play"]
+            | ["sessions", _, "stop"]
+            | ["youtube", "videos", _, "play"]
+            | ["youtube", "sessions", _, "stop"]
+    )
 }
 
 /// A caller with a valid token whose account is an admin; everyone else gets 403.
@@ -278,8 +304,10 @@ pub async fn ensure_diagnostics_account(
 ) -> Result<bool, ApiError> {
     let name = check_username(name)?;
     crate::accounts::check_password(password, &name)?;
-    let hash = crate::auth::hash_password(password).map_err(|e| ApiError::internal(&e.to_string()))?;
-    let perms = json!({ "diagnostics": true, "readOnly": true });
+    let hash =
+        crate::auth::hash_password(password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    let perms =
+        json!({ "diagnostics": true, "readOnly": true, "requests": { "manageIssues": true } });
     let existing: Option<(i64, Value)> =
         sqlx::query_as("SELECT id, permissions FROM users WHERE name = $1")
             .bind(&name)
@@ -320,8 +348,14 @@ where
         let a = Authed::from_request_parts(parts, state).await?;
         let st = ApiState::from_ref(state);
         match aq::permissions_of(st.catalog.pool(), a.user).await? {
-            Some(p) if is_admin(&p) => Ok(DiagAuthed { authed: a, admin: true }),
-            Some(p) if is_diagnostics(&p) => Ok(DiagAuthed { authed: a, admin: false }),
+            Some(p) if is_admin(&p) => Ok(DiagAuthed {
+                authed: a,
+                admin: true,
+            }),
+            Some(p) if is_diagnostics(&p) => Ok(DiagAuthed {
+                authed: a,
+                admin: false,
+            }),
             Some(_) => Err(ApiError::forbidden("admin access required")),
             None => Err(ApiError::unauthorized("user no longer exists")),
         }
@@ -1641,6 +1675,11 @@ async fn update_user(
     if diagnostics {
         perms["diagnostics"] = json!(true);
         perms["readOnly"] = json!(true);
+        // reads everyone's issue reports (changing them is still refused: read-only)
+        if !perms["requests"].is_object() {
+            perms["requests"] = json!({});
+        }
+        perms["requests"]["manageIssues"] = json!(true);
     }
     aq::update_user(pool, id, name.as_deref(), Some(&perms)).await?;
     let u = aq::users(pool)
@@ -2221,10 +2260,22 @@ async fn log_stream(
     Ok(Sse::new(head.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
 
+/// `deploy-status.json` in the server's folder: what the deploy scripts last said (a build
+/// waiting for nobody to be watching, or the one that went live), so the admin panel and the
+/// diagnostics account can tell what's running from what's coming.
+async fn deploy_status() -> Option<Value> {
+    let raw = tokio::fs::read("deploy-status.json").await.ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
 async fn about(State(st): State<ApiState>, _d: DiagAuthed) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({
         "name": "Tachyon",
         "version": env!("CARGO_PKG_VERSION"),
+        // the git commit this server was built from (set by the build), and the deploy waiting
+        // to go in, if any (`deploy-status.json` beside the server, written by the deploy scripts)
+        "commit": option_env!("TACHYON_COMMIT").filter(|c| !c.is_empty()),
+        "deploy": deploy_status().await,
         "license": "AGPL-3.0-or-later",
         "repository": "https://github.com/moderniselife/tachyon",
         "os": std::env::consts::OS,
@@ -2240,6 +2291,21 @@ async fn about(State(st): State<ApiState>, _d: DiagAuthed) -> Result<Json<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_only_account_may_only_play_and_stop() {
+        assert!(read_only_may("POST", "/api/v1/titles/5/play"));
+        assert!(read_only_may("POST", "/titles/5/play"));
+        assert!(read_only_may("POST", "/channels/c9/play"));
+        assert!(read_only_may("POST", "/sessions/abc/stop"));
+        assert!(read_only_may("POST", "/youtube/videos/xyz/play"));
+        assert!(read_only_may("POST", "/youtube/sessions/s1/stop"));
+        assert!(!read_only_may("POST", "/sessions/abc/progress"));
+        assert!(!read_only_may("POST", "/titles/5/watched"));
+        assert!(!read_only_may("DELETE", "/titles/5/play"));
+        assert!(!read_only_may("POST", "/admin/users"));
+        assert!(!read_only_may("POST", "/titles/5/play/extra"));
+    }
 
     #[test]
     fn permissions_parse() {

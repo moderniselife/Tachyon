@@ -328,7 +328,8 @@ impl ApiState {
         Ok(queries::Q {
             allowed: admin::allowed_libraries(&perms),
             max_age,
-            show_hidden: a.show_hidden && (admin::is_admin(&perms) || admin::is_diagnostics(&perms)),
+            show_hidden: a.show_hidden
+                && (admin::is_admin(&perms) || admin::is_diagnostics(&perms)),
             ..self.q()
         })
     }
@@ -586,11 +587,18 @@ where
             }
             profile = p;
         }
-        // A look-only account (the diagnostics account) can't change anything.
-        if !matches!(parts.method, axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS) {
+        // A look-only account (the diagnostics account) can't change anything, except to play
+        // something and stop it again, to see whether it works.
+        if !matches!(
+            parts.method,
+            axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+        ) && !admin::read_only_may(parts.method.as_str(), parts.uri.path())
+        {
             let perms = admin_queries::permissions_of(state.catalog.pool(), claims.user).await?;
             if perms.as_ref().is_some_and(admin::is_read_only) {
-                return Err(ApiError::forbidden("this account can only look, not change anything"));
+                return Err(ApiError::forbidden(
+                    "this account can only look, not change anything",
+                ));
             }
         }
         let show_hidden = parts

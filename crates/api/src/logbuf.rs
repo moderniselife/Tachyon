@@ -252,8 +252,18 @@ mod tests {
 /// diagnostics account): they see what happened, not the keys.
 pub fn redact(message: &str) -> String {
     const KEYS: [&str; 12] = [
-        "token=", "api_key=", "apikey=", "key=", "password=", "pass=", "passwd=", "secret=",
-        "sig=", "signature=", "auth=", "cookie=",
+        "token=",
+        "api_key=",
+        "apikey=",
+        "key=",
+        "password=",
+        "pass=",
+        "passwd=",
+        "secret=",
+        "sig=",
+        "signature=",
+        "auth=",
+        "cookie=",
     ];
     let lower = message.to_ascii_lowercase();
     let b = message.as_bytes();
@@ -264,7 +274,9 @@ pub fn redact(message: &str) -> String {
                 .find(q as char)
                 .map_or(message.len(), |n| from + 1 + n + 1),
             _ => message[from..]
-                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ')' | ']' | '}' | ';'))
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ')' | ']' | '}' | ';')
+                })
                 .map_or(message.len(), |n| from + n),
         }
     };
@@ -328,20 +340,36 @@ mod redact_tests {
             redact("GET /api/v1/stream/5?token=abc.def&x=1 failed"),
             "GET /api/v1/stream/5?token=[hidden]&x=1 failed"
         );
-        assert_eq!(redact("refresh access_token=zz9 ok"), "refresh access_token=[hidden] ok");
-        assert_eq!(redact("tmdb api_key=XYZ123 timed out"), "tmdb api_key=[hidden] timed out");
-        assert_eq!(redact("Authorization: Bearer eyJhbGci.x.y sent"), "Authorization: Bearer [hidden] sent");
+        assert_eq!(
+            redact("refresh access_token=zz9 ok"),
+            "refresh access_token=[hidden] ok"
+        );
+        assert_eq!(
+            redact("tmdb api_key=XYZ123 timed out"),
+            "tmdb api_key=[hidden] timed out"
+        );
+        assert_eq!(
+            redact("Authorization: Bearer eyJhbGci.x.y sent"),
+            "Authorization: Bearer [hidden] sent"
+        );
         assert_eq!(
             redact("webdav https://joe:s3cret@dav.example.com/media/a.mkv: 503"),
             "webdav https://[hidden]@dav.example.com/media/a.mkv: 503"
         );
-        assert_eq!(redact("login password=\"hunter 2\" bad"), "login password=[hidden] bad");
+        assert_eq!(
+            redact("login password=\"hunter 2\" bad"),
+            "login password=[hidden] bad"
+        );
     }
 
     #[test]
     fn ordinary_text_is_left_alone() {
-        let s = "subtitles: 0 results for The Office S02E05 (en) monkey=3 https://example.com/x?page=2";
+        let s =
+            "subtitles: 0 results for The Office S02E05 (en) monkey=3 https://example.com/x?page=2";
         assert_eq!(redact(s), s);
-        assert_eq!(redact("épisode 2 — pas de sous-titres"), "épisode 2 — pas de sous-titres");
+        assert_eq!(
+            redact("épisode 2 — pas de sous-titres"),
+            "épisode 2 — pas de sous-titres"
+        );
     }
 }

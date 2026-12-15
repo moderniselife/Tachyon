@@ -435,7 +435,10 @@ async fn markers_loop(
             // a season nobody is watching gives way, once it has enough to work with, to one
             // somebody has just started
             if !watched && probed.len() >= 2 && watched_waiting(&catalog, season, &skip).await {
-                tracing::info!(season, "markers: making way for a season someone is watching");
+                tracing::info!(
+                    season,
+                    "markers: making way for a season someone is watching"
+                );
                 break;
             }
             wait_until_quiet(&app).await;
@@ -447,7 +450,12 @@ async fn markers_loop(
                 }
             }
             if i + 1 < n {
-                tokio::time::sleep(if watched { WATCHED_PAUSE.min(pause) } else { pause }).await;
+                tokio::time::sleep(if watched {
+                    WATCHED_PAUSE.min(pause)
+                } else {
+                    pause
+                })
+                .await;
             }
         }
         if probed.len() < 2 {

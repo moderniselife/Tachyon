@@ -295,7 +295,7 @@ fn default_true() -> bool {
 #[derive(Parser)]
 #[command(
     name = "tachyon",
-    version,
+    version = env!("TACHYON_VERSION_LONG"),
     about = "Tachyon media server (Phase 0 prototype)"
 )]
 struct Cli {
@@ -1881,15 +1881,21 @@ async fn main() -> anyhow::Result<()> {
             metadata_cli::run(catalog, &cfg, cmd).await?;
         }
         Cmd::DiagnosticsAccount { name } => {
-            let password = std::env::var("TACHYON_DIAGNOSTICS_PASSWORD")
-                .map_err(|_| anyhow::anyhow!("set TACHYON_DIAGNOSTICS_PASSWORD to the account's password"))?;
+            let password = std::env::var("TACHYON_DIAGNOSTICS_PASSWORD").map_err(|_| {
+                anyhow::anyhow!("set TACHYON_DIAGNOSTICS_PASSWORD to the account's password")
+            })?;
             let (catalog, _) = open_catalog(&cli.config).await?;
-            let made = tachyon_api::admin::ensure_diagnostics_account(catalog.pool(), &name, &password)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let made =
+                tachyon_api::admin::ensure_diagnostics_account(catalog.pool(), &name, &password)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
             println!(
                 "{name}: {} (look-only diagnostics account)",
-                if made { "created" } else { "password and permissions updated" }
+                if made {
+                    "created"
+                } else {
+                    "password and permissions updated"
+                }
             );
         }
         Cmd::Serve => {

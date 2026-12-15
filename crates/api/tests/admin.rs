@@ -1907,33 +1907,65 @@ async fn the_diagnostics_account_can_look_but_not_change_anything() {
     t.setup_admin().await;
     t.seed().await;
     let u = t
-        .post_ok("/admin/users", json!({"name": "helper", "password": "quiet harbour 7"}))
+        .post_ok(
+            "/admin/users",
+            json!({"name": "helper", "password": "quiet harbour 7"}),
+        )
         .await;
     let id = u["id"].as_str().unwrap().to_owned();
     // an admin can't be the look-only account too
     let (s, _) = t
-        .call("PATCH", &format!("/admin/users/{id}"), Some(json!({"admin": true, "diagnostics": true})))
+        .call(
+            "PATCH",
+            &format!("/admin/users/{id}"),
+            Some(json!({"admin": true, "diagnostics": true})),
+        )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, v) = t
-        .call("PATCH", &format!("/admin/users/{id}"), Some(json!({"diagnostics": true})))
+        .call(
+            "PATCH",
+            &format!("/admin/users/{id}"),
+            Some(json!({"diagnostics": true})),
+        )
         .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["diagnostics"], true);
     let helper = t.login("helper", "quiet harbour 7").await;
 
     // the health pages
-    for path in ["/admin/dashboard", "/admin/sessions", "/admin/activity/history", "/admin/tasks", "/admin/about"] {
+    for path in [
+        "/admin/dashboard",
+        "/admin/sessions",
+        "/admin/activity/history",
+        "/admin/tasks",
+        "/admin/about",
+    ] {
         let (s, v) = t.send("GET", path, None, Some(&helper), &[]).await;
         assert_eq!(s, StatusCode::OK, "{path}: {v}");
     }
     // logs, with keys taken out
     let tag = format!("diag-test-{}", std::process::id());
-    LogBuffer::global().push(Level::Warn, "tachyon::api", format!("{tag} GET /x?token=sekrit failed"));
-    let (s, v) = t.send("GET", &format!("/admin/logs?q={tag}"), None, Some(&helper), &[]).await;
+    LogBuffer::global().push(
+        Level::Warn,
+        "tachyon::api",
+        format!("{tag} GET /x?token=sekrit failed"),
+    );
+    let (s, v) = t
+        .send(
+            "GET",
+            &format!("/admin/logs?q={tag}"),
+            None,
+            Some(&helper),
+            &[],
+        )
+        .await;
     assert_eq!(s, StatusCode::OK);
     let line = v["lines"][0]["message"].as_str().unwrap();
-    assert!(line.contains("token=[hidden]") && !line.contains("sekrit"), "{line}");
+    assert!(
+        line.contains("token=[hidden]") && !line.contains("sekrit"),
+        "{line}"
+    );
 
     // nothing else of the admin's
     for path in ["/admin/settings", "/admin/users", "/admin/sources"] {
@@ -1942,11 +1974,42 @@ async fn the_diagnostics_account_can_look_but_not_change_anything() {
     }
     // and no changes anywhere, even its own
     let (s, v) = t
-        .send("POST", "/admin/users", Some(json!({"name": "x", "password": "password1"})), Some(&helper), &[])
+        .send(
+            "POST",
+            "/admin/users",
+            Some(json!({"name": "x", "password": "password1"})),
+            Some(&helper),
+            &[],
+        )
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
-    let (s, _) = t.send("POST", "/titles/1/watched", Some(json!({})), Some(&helper), &[]).await;
+    let (s, _) = t
+        .send(
+            "POST",
+            "/titles/1/watched",
+            Some(json!({})),
+            Some(&helper),
+            &[],
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+    // it may try playing something (refused for being look-only would be 403; anything else is
+    // the play itself answering)
+    let (s, v) = t
+        .send(
+            "POST",
+            "/titles/1/play",
+            Some(json!({})),
+            Some(&helper),
+            &[],
+        )
+        .await;
+    assert_ne!(s, StatusCode::FORBIDDEN, "{v}");
+    // and read everyone's issue reports
+    let (s, v) = t
+        .send("GET", "/issues?scope=all", None, Some(&helper), &[])
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
     // but it can browse like anyone
     let (s, _) = t.send("GET", "/titles", None, Some(&helper), &[]).await;
     assert_ne!(s, StatusCode::FORBIDDEN);

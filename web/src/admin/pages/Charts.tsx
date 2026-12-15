@@ -13,6 +13,8 @@ interface Options {
   custom: CustomList[];
   onHome: boolean;
   regions: string[];
+  autoRequest: boolean;
+  autoRequestAllCountries: boolean;
 }
 
 interface Status {
@@ -59,6 +61,20 @@ export default function ChartsAdmin() {
               <Card title="Options">
                 <Toggle checked={d.options.enabled} onChange={(v) => save.mutate({ enabled: v })} label="Show charts" />
                 <Toggle checked={d.options.onHome} onChange={(v) => save.mutate({ onHome: v })} label="Also on Home" description="Under Continue watching. They're always at the top of Collections." />
+                <Toggle
+                  checked={d.options.autoRequest}
+                  onChange={(v) => save.mutate({ autoRequest: v })}
+                  label="Request what the Top 10s have and the library doesn't"
+                  description="Approved straight away in the server owner's name; a show gets its latest season. Up to 30 each time the charts refresh. Anything someone already asked for, or you declined, is left alone. Needs Tachyon's own requests (not Seerr)."
+                />
+                {d.options.autoRequest && (
+                  <Toggle
+                    checked={d.options.autoRequestAllCountries}
+                    onChange={(v) => save.mutate({ autoRequestAllCountries: v })}
+                    label="From every country's Top 10s"
+                    description={`Off: only ${d.region}'s.`}
+                  />
+                )}
                 <p className="ad-muted">
                   The server's country is {d.region} (Settings › Metadata). Netflix publishes its official weekly Top 10; for the others Tachyon ranks what's newest and most popular on that service in your country, from TMDB.
                 </p>

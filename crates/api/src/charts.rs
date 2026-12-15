@@ -129,6 +129,10 @@ pub(crate) struct Opts {
     pub on_home: bool,
     /// Countries with charts of their own (ISO codes). The server's own country always comes first.
     pub regions: Vec<String>,
+    /// Request what the Top 10s have and the library doesn't, approved, as the server's owner.
+    pub auto_request: bool,
+    /// ... from every country's Top 10s, not just the server's own country.
+    pub auto_request_all_countries: bool,
 }
 
 impl Default for Opts {
@@ -139,6 +143,8 @@ impl Default for Opts {
             custom: vec![],
             on_home: true,
             regions: ["AU", "NZ", "US", "CA", "GB"].map(String::from).to_vec(),
+            auto_request: true,
+            auto_request_all_countries: false,
         }
     }
 }
@@ -229,7 +235,7 @@ async fn region(pool: &PgPool) -> String {
 
 // ---- the charts ------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartItem {
     pub rank: usize,
@@ -949,6 +955,9 @@ pub(crate) async fn rebuild(state: &ApiState) {
         errors = ?errors,
         "charts built"
     );
+    if o.auto_request {
+        request_missing(state, &by_region, &home, o.auto_request_all_countries).await;
+    }
     let mut b = built().lock().unwrap();
     b.building = false;
     b.at = Some(Instant::now());
@@ -962,6 +971,137 @@ pub(crate) async fn rebuild(state: &ApiState) {
             .map(|(_, c)| c.clone())
             .unwrap_or_default();
         b.by_region = by_region;
+    }
+}
+
+/// At most this many Top 10 titles are requested by one build (the rest wait for the next).
+const AUTO_REQUESTS_PER_BUILD: usize = 30;
+
+/// The Top 10 entries worth requesting: from the services' own Top 10s (not "Popular" lists or
+/// custom ones), in the server's country or every country, each title once, best rank first.
+fn top10_entries<'a>(
+    by_region: &'a [(String, Vec<Chart>)],
+    home: &str,
+    all_countries: bool,
+) -> Vec<&'a ChartItem> {
+    let mut out: Vec<&ChartItem> = by_region
+        .iter()
+        .filter(|(r, _)| all_countries || r == home)
+        .flat_map(|(_, charts)| charts)
+        .filter(|c| matches!(c.kind.as_str(), "official" | "top10"))
+        .flat_map(|c| &c.items)
+        .collect();
+    out.sort_by_key(|i| i.rank);
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|i| seen.insert((i.media_type == "tv", i.tmdb_id)));
+    out
+}
+
+/// The season of a show to request: its latest numbered one that has started airing.
+fn latest_season(d: &tachyon_metadata::tmdb::Details, today: &str) -> Option<i32> {
+    d.seasons
+        .iter()
+        .filter(|s| s.season_number > 0)
+        .filter(|s| s.air_date.as_deref().is_some_and(|a| a <= today))
+        .map(|s| s.season_number)
+        .max()
+}
+
+/// Requests what the Top 10s have and the library doesn't (Admin › Charts, on by default), so the
+/// library keeps up with what everyone is watching: approved straight away, in the server
+/// owner's name, a show's latest season only. A title anyone already asked for (even one an
+/// admin turned down) is left alone. Only with Tachyon's own requests (not Seerr).
+async fn request_missing(
+    state: &ApiState,
+    by_region: &[(String, Vec<Chart>)],
+    home: &str,
+    all_countries: bool,
+) {
+    let pool = state.catalog.pool();
+    if !crate::requests::native_mode(pool).await.unwrap_or(false) {
+        return;
+    }
+    let Some(tmdb) = state.enricher.as_deref().map(|e| e.tmdb()) else {
+        return;
+    };
+    let Ok(Some(owner)) = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM users WHERE permissions->>'admin' = 'true' ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    else {
+        return;
+    };
+    let entries = top10_entries(by_region, home, all_countries);
+    let movies: Vec<i64> = entries
+        .iter()
+        .filter(|i| i.media_type != "tv")
+        .map(|i| i.tmdb_id)
+        .collect();
+    let shows: Vec<i64> = entries
+        .iter()
+        .filter(|i| i.media_type == "tv")
+        .map(|i| i.tmdb_id)
+        .collect();
+    let known: Vec<(bool, i64)> = sqlx::query_as(
+        "SELECT kind = 'show', tmdb_id FROM titles
+          WHERE (kind = 'movie' AND tmdb_id = ANY($1)) OR (kind = 'show' AND tmdb_id = ANY($2))
+         UNION
+         SELECT media_type = 'tv', tmdb_id FROM media_requests
+          WHERE (media_type = 'movie' AND tmdb_id = ANY($1)) OR (media_type = 'tv' AND tmdb_id = ANY($2))",
+    )
+    .bind(&movies)
+    .bind(&shows)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let known: std::collections::HashSet<(bool, i64)> = known.into_iter().collect();
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let mut asked = vec![];
+    for it in entries
+        .into_iter()
+        .filter(|i| !known.contains(&(i.media_type == "tv", i.tmdb_id)))
+        .take(AUTO_REQUESTS_PER_BUILD)
+    {
+        let tv = it.media_type == "tv";
+        let seasons = if tv {
+            let Ok(d) = tmdb.tv(it.tmdb_id).await else {
+                continue;
+            };
+            match latest_season(&d, &today) {
+                Some(n) => Some(json!([n])),
+                None => continue,
+            }
+        } else {
+            None
+        };
+        let done = sqlx::query(
+            "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, backend, status)
+             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, 'native', 'approved')
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(owner)
+        .bind(if tv { "tv" } else { "movie" })
+        .bind(it.tmdb_id)
+        .bind(&it.title)
+        .bind(it.year)
+        // stored as TMDB's path ("/abc.jpg"), like requests made in the apps
+        .bind(
+            it.poster
+                .as_deref()
+                .filter(|p| p.contains("/t/p/"))
+                .and_then(|p| p.rsplit('/').next())
+                .map(|f| format!("/{f}")),
+        )
+        .bind(seasons)
+        .execute(pool)
+        .await;
+        if matches!(done, Ok(r) if r.rows_affected() > 0) {
+            asked.push(it.title.clone());
+        }
+    }
+    if !asked.is_empty() {
+        tracing::info!(count = asked.len(), titles = ?asked, "requested Top 10 titles the library doesn't have");
     }
 }
 
@@ -1414,6 +1554,73 @@ async fn admin_refresh(State(state): State<ApiState>, _a: AdminAuthed) -> Json<V
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn top10_entries_take_each_title_once_from_the_right_charts() {
+        let item = |rank: usize, tv: bool, id: i64| ChartItem {
+            rank,
+            media_type: if tv { "tv" } else { "movie" }.into(),
+            tmdb_id: id,
+            title: format!("t{id}"),
+            ..Default::default()
+        };
+        let chart = |kind: &str, items: Vec<ChartItem>| Chart {
+            id: kind.into(),
+            name: kind.into(),
+            service: None,
+            kind: kind.into(),
+            week: None,
+            items,
+            related: vec![],
+        };
+        let by_region = vec![
+            (
+                "AU".to_string(),
+                vec![
+                    chart("official", vec![item(1, true, 10), item(2, false, 20)]),
+                    chart("popular", vec![item(1, false, 30)]),
+                    chart("top10", vec![item(1, true, 10), item(3, true, 40)]),
+                ],
+            ),
+            (
+                "US".to_string(),
+                vec![chart("top10", vec![item(1, false, 50)])],
+            ),
+        ];
+        let ids = |v: Vec<&ChartItem>| v.iter().map(|i| i.tmdb_id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(top10_entries(&by_region, "AU", false)),
+            vec![10, 20, 40]
+        );
+        let all = ids(top10_entries(&by_region, "AU", true));
+        assert_eq!(all.len(), 4);
+        assert!(all.contains(&50) && !all.contains(&30));
+    }
+
+    #[test]
+    fn the_latest_season_that_has_started_is_requested() {
+        let season = |n: i32, air: Option<&str>| tachyon_metadata::tmdb::SeasonSummary {
+            season_number: n,
+            air_date: air.map(String::from),
+            ..Default::default()
+        };
+        let d = tachyon_metadata::tmdb::Details {
+            seasons: vec![
+                season(0, Some("2020-01-01")),
+                season(1, Some("2022-11-23")),
+                season(2, Some("2025-08-06")),
+                season(3, Some("2027-05-01")),
+                season(4, None),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(latest_season(&d, "2026-12-15"), Some(2));
+        let none = tachyon_metadata::tmdb::Details {
+            seasons: vec![season(1, Some("2027-01-01"))],
+            ..Default::default()
+        };
+        assert_eq!(latest_season(&none, "2026-12-15"), None);
+    }
+
     #[test]
     fn certifications_are_read_from_tmdb_answers() {
         let film = json!({"results": [

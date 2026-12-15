@@ -12,6 +12,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that changes how things are built, signed or deployed: red, so it's read closely.
+  # Workflows run with the signing secrets once merged, and server changes deploy by themselves.
+  sensitive:
+    name: Changes to CI, deploy or signing (review with care)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Files that need a careful review
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD -- .github deploy 'crates/*/build.rs' build.rs \
+            apps/apple/Signing apps/apple/Config 'apps/apple/project.yml' 'apps/android/app/build.gradle*' \
+            'apps/android/build.gradle*' 'apps/android/settings.gradle*' 'apps/android/gradle' 'apps/xbox/*.csproj' \
+            'web/package.json' 'web/package-lock.json' Cargo.lock | head -60)
+          if [ -n "$changed" ]; then
+            echo "::error::This pull request changes how Tachyon is built, signed or deployed. Read these closely before merging:"
+            printf '%s\n' "$changed" | sed 's/^/  /'
+            echo "Merged, workflows run with the signing secrets and server changes deploy by themselves."
+            exit 1
+          fi
+          echo "No changes to CI, deploy, signing or dependencies."
+
   # Job-level `if` cannot call hashFiles (it runs before checkout), so detect the native apps here.
   detect:
     runs-on: ubuntu-latest

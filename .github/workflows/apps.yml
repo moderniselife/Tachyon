@@ -11,8 +11,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Build jobs can only read: the code they build (build scripts, tests) runs with this token.
+# Only `publish`, which uploads what they built, can write releases.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: apps-${{ github.ref }}
@@ -355,6 +357,8 @@ jobs:
     # Publish whatever built; one platform failing should not block the other's download.
     if: ${{ always() && (needs.apple.result == 'success' || needs.macos.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success' || needs.xbox.result == 'success') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}

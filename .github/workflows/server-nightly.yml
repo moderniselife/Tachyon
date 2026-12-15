@@ -17,8 +17,9 @@ on:
       - ".github/workflows/server-nightly.yml"
   workflow_dispatch:
 
+# The build can only read (build scripts run during it); only `publish` can write the release.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: server-nightly
@@ -68,6 +69,24 @@ jobs:
             --arg subject "$(git log -1 --format=%s)" \
             '{commit: $commit, builtAt: $built, subject: $subject, sha256: {"tachyon-x86_64-linux.xz": $bin, "tachyon-web.tgz": $web}}' > out/server.json
           cat out/server.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-nightly
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish as server-nightly
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-nightly
+          path: out
       - name: Publish as server-nightly
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,9 @@
+# How Tachyon is built, signed and deployed: changes here need the owner's review.
+/.github/                    @moderniselife
+/deploy/                     @moderniselife
+/crates/*/build.rs           @moderniselife
+/apps/apple/Signing/         @moderniselife
+/apps/apple/Config/          @moderniselife
+/apps/apple/project.yml      @moderniselife
+/apps/android/app/build.gradle.kts @moderniselife
+/apps/xbox/*.csproj          @moderniselife

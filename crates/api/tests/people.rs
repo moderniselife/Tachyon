@@ -921,3 +921,90 @@ async fn book_requests_finish_when_a_books_library_has_it_in_that_form() {
     assert_eq!(v["requests"].as_array().unwrap().len(), 2, "{v}");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn a_music_file_read_again_under_a_better_name_leaves_no_empty_album_behind() {
+    let Some(t) = T::new().await else { return };
+    let pool = t.cat.pool().clone();
+    let lib = t
+        .cat
+        .upsert_library("Music", LibraryKind::Music, &json!({}))
+        .await
+        .unwrap();
+    let profile: i64 = sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let track = |file_id: i64, artist: &str, album: &str| NewTrack {
+        file_id,
+        library_id: lib.0,
+        artist: artist.into(),
+        artist_key: artist.to_lowercase(),
+        artist_sort: artist.to_lowercase(),
+        album: album.into(),
+        album_key: album.to_lowercase(),
+        album_sort: album.to_lowercase(),
+        title: format!("Track {file_id}"),
+        disc: 1,
+        ..Default::default()
+    };
+    // first read: the folder name, scene style
+    let scene = "Rebstar-Bad_Karma-2012-ThePirateBay";
+    let old = t
+        .cat
+        .store_track(&track(9001, "music", scene))
+        .await
+        .unwrap();
+    t.cat
+        .store_track(&track(9002, "music", scene))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO music_plays (profile_id, file_id, album_id, artist_id) SELECT $1, 9001, album_id, artist_id FROM music_tracks WHERE file_id = 9001")
+        .bind(profile)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // read again: one file moves, the album keeps the other
+    let new = t
+        .cat
+        .store_track(&track(9001, "Rebstar", "Bad Karma"))
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    let albums = |id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM music_albums WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(albums(old).await, 1, "the old album still holds a track");
+    let played: i64 = sqlx::query_scalar("SELECT album_id FROM music_plays WHERE file_id = 9001")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(played, new, "the play follows its track");
+    // the last file moves: the old album and the artist called "music" go
+    t.cat
+        .store_track(&track(9002, "Rebstar", "Bad Karma"))
+        .await
+        .unwrap();
+    assert_eq!(albums(old).await, 0);
+    let stray: i64 = sqlx::query_scalar("SELECT count(*) FROM music_artists WHERE name = 'music'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stray, 0);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM music_plays")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1,
+        "no plays lost"
+    );
+    t.finish().await;
+}

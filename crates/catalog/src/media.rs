@@ -263,6 +263,12 @@ impl Catalog {
     /// Returns the album id.
     pub async fn store_track(&self, t: &NewTrack) -> Result<i64> {
         let mut tx = self.pool().begin().await?;
+        // Where this file was filed before, if it was read already: a re-read can move it.
+        let before: Option<(i64, i64)> =
+            sqlx::query_as("SELECT album_id, artist_id FROM music_tracks WHERE file_id = $1")
+                .bind(t.file_id)
+                .fetch_optional(&mut *tx)
+                .await?;
         let artist: i64 = sqlx::query_scalar(
             "INSERT INTO music_artists (library_id, name, sort_name, match_key) VALUES ($1, $2, $3, $4)
              ON CONFLICT (library_id, match_key) DO UPDATE SET name = music_artists.name
@@ -338,6 +344,31 @@ impl Catalog {
         .bind(&t.mbid_track)
         .execute(&mut *tx)
         .await?;
+        if let Some((old_album, old_artist)) = before.filter(|b| *b != (album, artist)) {
+            // The file moved (a better name or new tags): its plays follow it, and the album and
+            // artist it leaves behind go if nothing else is in them.
+            sqlx::query("UPDATE music_plays SET album_id = $2, artist_id = $3 WHERE file_id = $1")
+                .bind(t.file_id)
+                .bind(album)
+                .bind(artist)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "DELETE FROM music_albums a WHERE a.id = $1
+                   AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = a.id)",
+            )
+            .bind(old_album)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "DELETE FROM music_artists ar WHERE ar.id = $1
+                   AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = ar.id)
+                   AND NOT EXISTS (SELECT 1 FROM music_albums a WHERE a.artist_id = ar.id)",
+            )
+            .bind(old_artist)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(album)
     }

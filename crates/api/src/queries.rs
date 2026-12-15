@@ -493,6 +493,7 @@ impl Q<'_> {
     ) -> EpisodeCard {
         let ready = best.is_some_and(|b| self.hooks.is_ready(&b.source, &b.path));
         EpisodeCard {
+            note: None,
             card: r.card(now, &self.badges),
             show_id: r.show_id.map(|i| i.to_string()).unwrap_or_default(),
             show_title: r.show_name.clone().unwrap_or_default(),
@@ -1201,6 +1202,28 @@ impl Q<'_> {
         .await?)
     }
 
+    /// What to tell the viewer when the episode after `cur` isn't the next one in numbering
+    /// (an episode or a whole season isn't in the library) or starts a new season.
+    async fn skip_note(
+        &self,
+        cur: TitleId,
+        next: &EpisodeCard,
+    ) -> Result<Option<String>, ApiError> {
+        let row: Option<(Option<i32>, Option<i32>)> = sqlx::query_as(
+            "SELECT se.season_number, e.episode_number FROM titles e JOIN titles se ON se.id = e.parent_id
+             WHERE e.id = $1 AND e.kind = 'episode'",
+        )
+        .bind(cur.0)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(match (row, next.season_number, next.episode_number) {
+            (Some((Some(cs), Some(ce))), Some(ns), Some(ne)) => {
+                skip_text(cs, ce, ns, ne, &next.code)
+            }
+            _ => None,
+        })
+    }
+
     /// Up to `n` playable episodes after `id` in watch order.
     pub async fn following_n(&self, id: TitleId, n: i64) -> Result<Vec<i64>, ApiError> {
         Ok(sqlx::query_scalar(
@@ -1424,6 +1447,13 @@ impl Q<'_> {
         let ready = self.hooks.is_ready(&file.source, &file.path);
         let next = match self.following(target).await? {
             Some(n) => self.episode_card(TitleId(n), profile).await?,
+            None => None,
+        };
+        let next = match next {
+            Some(mut n) => {
+                n.note = self.skip_note(target, &n).await?;
+                Some(n)
+            }
             None => None,
         };
         let direct_url = self.hooks.stream_url(
@@ -1870,6 +1900,35 @@ pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
         .map(|e| e.0)
 }
 
+/// The line for going from season `cs` episode `ce` to `ns` `ne`: None when it is simply the
+/// next episode of the same season.
+pub(crate) fn skip_text(cs: i32, ce: i32, ns: i32, ne: i32, code: &str) -> Option<String> {
+    if ns == cs {
+        return match ne - ce - 1 {
+            n if n <= 0 => None,
+            1 => Some(format!(
+                "Episode {} isn't available, so it was skipped. Now on {code}.",
+                ce + 1
+            )),
+            _ => Some(format!(
+                "Episodes {} to {} aren't available, so they were skipped. Now on {code}.",
+                ce + 1,
+                ne - 1
+            )),
+        };
+    }
+    let mut text = format!("Now on season {ns}");
+    match ns - cs - 1 {
+        0 => {}
+        1 => text += &format!(" (season {} isn't available)", cs + 1),
+        _ => text += &format!(" (seasons {} to {} aren't available)", cs + 1, ns - 1),
+    }
+    if ne > 1 {
+        text += &format!(", starting at episode {ne} since earlier ones aren't available");
+    }
+    Some(text + ".")
+}
+
 /// Describes a probed file to the decision engine.
 pub(crate) fn media_info(
     container: &str,
@@ -1941,6 +2000,27 @@ pub fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_cata
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_and_new_seasons_are_told() {
+        assert_eq!(skip_text(1, 5, 1, 6, "S1E6"), None);
+        assert_eq!(
+            skip_text(1, 5, 1, 7, "S1E7").as_deref(),
+            Some("Episode 6 isn't available, so it was skipped. Now on S1E7.")
+        );
+        assert_eq!(
+            skip_text(1, 5, 1, 9, "S1E9").as_deref(),
+            Some("Episodes 6 to 8 aren't available, so they were skipped. Now on S1E9.")
+        );
+        assert_eq!(
+            skip_text(1, 10, 2, 1, "S2E1").as_deref(),
+            Some("Now on season 2.")
+        );
+        assert_eq!(
+            skip_text(1, 10, 3, 3, "S3E3").as_deref(),
+            Some("Now on season 3 (season 2 isn't available), starting at episode 3 since earlier ones aren't available.")
+        );
+    }
     use chrono::Duration;
 
     #[test]

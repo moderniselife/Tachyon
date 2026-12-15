@@ -153,6 +153,8 @@ public struct EpisodeCard: Card, Decodable, Hashable, Identifiable, Sendable {
     public let rating: Double?
     /// Directors, writers and guest stars, from TMDB.
     public let credits: EpisodeCredits?
+    /// Set on a play session's `next` card when the server skipped ahead ("Episode 6 isn't available...").
+    public let note: String?
 }
 
 /// A row item or play-session title: an `EpisodeCard` when it carries `showId`, else a `TitleCard`.

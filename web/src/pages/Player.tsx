@@ -125,6 +125,7 @@ function NextCard({ next, countdown, onPlay, onCancel }: { next: EpisodeCard; co
         <span className="nextcard-h">{countdown !== null ? `Playing in ${countdown} s` : 'Up next'}</span>
         <span className="nextcard-t">{next.code} {'·'} {next.title}</span>
         <span className="nextcard-s">{next.ready ? 'Warmed · starts instantly' : next.showTitle}</span>
+        {next.note && <span className="nextcard-s nextcard-note">{next.note}</span>}
         <div className="nextcard-actions">
           <button type="button" className="btn btn-primary focusable" onClick={onPlay}><IconPlay size={14} />Play now</button>
           {countdown !== null && <button type="button" className="btn focusable" onClick={onCancel}>Cancel</button>}
@@ -153,7 +154,7 @@ function PlayerInner({ id }: { id: string }) {
   const [session, setSession] = useState<PlaySession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(() => (location.state as { note?: string } | null)?.note ?? null);
   // Versions that already failed in this visit, so failover never loops.
   const failedVersions = useRef<Set<string>>(new Set());
   const [pos, setPos] = useState(0);
@@ -737,12 +738,12 @@ function PlayerInner({ id }: { id: string }) {
   const playNext = useCallback(() => {
     if (queueId) {
       void api.post<QueueStep>(`/queues/${queueId}/next`).then((step) => {
-        if (step.item) navigate(`/play/${step.item.id}?queue=${queueId}`, { replace: true, state: { t0: performance.now() } });
+        if (step.item) navigate(`/play/${step.item.id}?queue=${queueId}`, { replace: true, state: { t0: performance.now(), note: (step.item as EpisodeCard).note ?? undefined } });
       });
       return;
     }
     const n = sessionRef.current?.next;
-    if (n) navigate(`/play/${n.id}`, { replace: true, state: { t0: performance.now() } });
+    if (n) navigate(`/play/${n.id}`, { replace: true, state: { t0: performance.now(), note: n.note ?? undefined } });
   }, [navigate, queueId]);
 
   // autoplay countdown after the episode ends

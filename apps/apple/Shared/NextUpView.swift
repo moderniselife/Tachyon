@@ -20,6 +20,13 @@ struct NextUpView: View {
                         .display(Metrics.pick(20, tv: 36), weight: 600)
                         .foregroundStyle(Palette.text)
                         .multilineTextAlignment(.center)
+                    if let note = n.note, !note.isEmpty {
+                        Text(note)
+                            .bodyText(Metrics.pick(14, tv: 24))
+                            .foregroundStyle(Palette.soft)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: Metrics.isTV ? 900 : 420)
+                    }
                 }
                 if let c = controller.countdown {
                     Text("Starting in \(c) s")
@@ -41,6 +48,30 @@ struct NextUpView: View {
             .padding(24)
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A brief, non-focusable banner at the top of the player: why the episode that just started is the one it is.
+struct EpisodeNoteBanner: View {
+    let controller: PlaybackController
+
+    var body: some View {
+        Group {
+            if let note = controller.episodeNote {
+                Text(note)
+                    .bodyText(Metrics.pick(14, tv: 24))
+                    .foregroundStyle(Palette.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Metrics.pick(16, tv: 28))
+                    .padding(.vertical, Metrics.pick(10, tv: 16))
+                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(maxWidth: Metrics.isTV ? 900 : 560)
+                    .padding(.top, Metrics.pick(64, tv: 100))
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: controller.episodeNote)
+        .allowsHitTesting(false)
     }
 }
 

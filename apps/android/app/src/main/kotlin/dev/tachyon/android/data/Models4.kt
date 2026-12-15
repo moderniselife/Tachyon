@@ -45,7 +45,7 @@ data class Preferences(val subtitleLanguage: String? = null, val autoSubtitles: 
 // ---- Requests (Seerr) ----
 
 @Serializable
-data class RequestsStatus(val enabled: Boolean = false, val canRequest: Boolean = false)
+data class RequestsStatus(val enabled: Boolean = false, val canRequest: Boolean = false, val music: Boolean = false)
 
 @Serializable
 data class RequestHit(

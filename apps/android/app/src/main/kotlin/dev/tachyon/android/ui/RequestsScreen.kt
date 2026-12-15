@@ -36,7 +36,16 @@ class RequestsVm(private val app: AppContainer, initialQuery: String = "") : Vie
     var requested by mutableStateOf<Set<String>>(emptySet()); private set
     var pending by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
+    /** Showing music (artists and albums) rather than films and series. */
+    var music by mutableStateOf(false); private set
+    /** The music half, made when first shown. */
+    val musicVm by lazy { MusicRequestsVm(app) }
     private var job: Job? = null
+
+    fun showMusic(on: Boolean) {
+        music = on
+        if (on) musicVm.onQuery(query, immediate = true) else onQuery(query, immediate = true)
+    }
 
     init {
         viewModelScope.launch { status = runCatching { app.api.requestsStatus() }.getOrDefault(RequestsStatus()) }
@@ -48,6 +57,7 @@ class RequestsVm(private val app: AppContainer, initialQuery: String = "") : Vie
 
     fun onQuery(q: String, immediate: Boolean = false) {
         query = q
+        if (music) { musicVm.onQuery(q, immediate); return }
         job?.cancel()
         if (q.trim().length < 2) { results = null; return }
         job = viewModelScope.launch {
@@ -89,12 +99,22 @@ fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit, onOpenTmdb: (S
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Requests", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
+        if (status?.music == true) item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Films & series", !vm.music) { vm.showMusic(false) }
+                Chip("Music", vm.music) { vm.showMusic(true) }
+            }
+        }
         item {
             TTextField(
-                vm.query, vm::onQuery, "Find a film or series to request", Modifier.widthIn(max = 640.dp),
+                vm.query, vm::onQuery, if (vm.music) "Find an artist or album to request" else "Find a film or series to request", Modifier.widthIn(max = 640.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { vm.onQuery(vm.query, immediate = true) }),
             )
+        }
+        if (vm.music) {
+            musicRequestItems(vm.musicVm)
+            return@LazyColumn
         }
         if (status != null && !status.canRequest) item { Text("This profile can browse but can't request.", color = TColors.Muted, fontSize = 13.sp) }
         vm.error?.let { e -> item { Text(e, color = Color(0xFFFF8A80), fontSize = 13.sp) } }

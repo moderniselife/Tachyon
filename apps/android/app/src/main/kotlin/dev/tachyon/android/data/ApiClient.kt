@@ -194,6 +194,14 @@ class ApiClient(
     suspend fun downloadSubtitle(titleId: String, osFileId: Long, language: String, fileId: String?) =
         post("/titles/$titleId/subtitles/download", SubtitleDownload.serializer(), json.encodeToString(SubtitleDownloadBody.serializer(), SubtitleDownloadBody(osFileId, language, fileId)))
     suspend fun requestsStatus() = get("/requests/status", RequestsStatus.serializer())
+    // music requests
+    suspend fun musicSearch(q: String) = get("/music/catalog/search", MusicSearch.serializer(), mapOf("q" to q))
+    suspend fun artistAlbums(mbid: String) = get("/music/catalog/artists/$mbid/albums", ArtistAlbums.serializer())
+    suspend fun musicRequests(all: Boolean = false) = get("/music/requests", MusicRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
+    suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
+        post("/music/requests", MusicRequested.serializer(), json.encodeToString(NewMusicRequest.serializer(), NewMusicRequest(kind, mbid, watch)))
+    suspend fun musicRequestAction(id: String, action: String) =
+        if (action == "remove") call("DELETE", "/music/requests/$id", emptyMap(), null) { } else postUnit("/music/requests/$id/$action")
     suspend fun requestSearch(q: String) = get("/requests/search", RequestHits.serializer(), mapOf("q" to q)).items
     suspend fun createRequest(mediaType: String, tmdbId: Long, seasons: List<Int>? = null, episodes: List<EpisodeRef>? = null) =
         post("/requests", CreatedRequest.serializer(), json.encodeToString(CreateRequestBody.serializer(), CreateRequestBody(mediaType, tmdbId, seasons, episodes)))

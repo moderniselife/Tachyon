@@ -6,12 +6,16 @@ name: TestFlight
 #   ASC_KEY_ID      the key's ID
 #   ASC_ISSUER_ID   the issuer ID shown above the keys list
 #   ASC_KEY_P8      the contents of the downloaded AuthKey_<id>.p8 file
-# Runs by hand (Actions > TestFlight > Run workflow) or on a tag v*.
+# Runs on every change to the Apple apps on main, on a tag v*, or by hand (Actions > TestFlight).
 
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    # every change to the Apple apps that reaches main (merged pull requests, beta fixes included)
+    branches: [main]
+    paths:
+      - "apps/apple/**"
 
 permissions:
   contents: read

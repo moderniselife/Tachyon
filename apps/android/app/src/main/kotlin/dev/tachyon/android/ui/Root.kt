@@ -255,6 +255,9 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         onPlay = { nav.navigate(Routes.player(it)) }, onTellTaste = { nav.navigate(Routes.taste(edit = true)) },
                         onWatchChannel = { nav.navigate(Routes.liveplay(it)) },
                         onOpenTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
+                        hasMusic = features.music.isNotEmpty(), hasBooks = features.books.isNotEmpty(),
+                        onOpenAlbum = { nav.navigate(Routes.album(it)) },
+                        onOpenBook = { nav.navigate(Routes.BOOK.replace("{id}", it.id)) },
                     )
                 }
             }

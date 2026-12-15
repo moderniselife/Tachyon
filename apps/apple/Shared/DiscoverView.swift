@@ -3,7 +3,11 @@ import TachyonKit
 
 /// Search before anything is typed: suggestions built from the profile's taste and what it watches.
 struct DiscoverView: View {
+    /// What Discover is about: films and shows, or the music and book picks.
+    private enum Kind: String { case video, music, audiobook, ebook }
+
     @Environment(AppModel.self) private var app
+    @State private var kind: Kind = .video
     @State private var page: DiscoverPage?
     @State private var pick = 0
     @State private var genre: String?
@@ -11,6 +15,51 @@ struct DiscoverView: View {
     @State private var loading = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(22, tv: 44)) {
+            kindChips
+            switch shownKind {
+            case .music:
+                MusicPicksSection(tileWidth: Metrics.pick(140, pad: 170, tv: 260))
+            case .audiobook, .ebook:
+                BookPicksSection(tile: Metrics.posterWidth, audiobooksOnly: shownKind == .audiobook, kind: shownKind.rawValue)
+                    .id(shownKind)
+            case .video:
+                videoDiscover
+            }
+        }
+    }
+
+    /// Music, Audiobooks and E-books show only when the server has those libraries.
+    /// Apple TV has no reader, so no E-books there.
+    private var kinds: [(Kind, String)] {
+        var k: [(Kind, String)] = [(.video, "Films & shows")]
+        if !app.libraries(of: .music).isEmpty { k.append((.music, "Music")) }
+        if !app.libraries(of: .books).isEmpty {
+            k.append((.audiobook, "Audiobooks"))
+            if !Metrics.isTV { k.append((.ebook, "E-books")) }
+        }
+        return k
+    }
+
+    private var shownKind: Kind { kinds.contains { $0.0 == kind } ? kind : .video }
+
+    @ViewBuilder private var kindChips: some View {
+        if kinds.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(kinds, id: \.0) { k in
+                        Button { kind = k.0 } label: { Chip(label: k.1, selected: shownKind == k.0) }
+                            .buttonStyle(FocusRingStyle(radius: 30))
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.vertical, 8)
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    private var videoDiscover: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(22, tv: 44)) {
             chips
             if let error, page == nil {

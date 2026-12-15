@@ -2,7 +2,7 @@ name: TestFlight
 
 # Signs the iPhone/iPad and Apple TV apps and uploads them to App Store Connect, where they show
 # up in TestFlight. Signing is automatic (Xcode creates the certificate and profiles) with an
-# App Store Connect API key kept in three repository secrets:
+# App Store Connect API key kept in three secrets of the "release" environment:
 #   ASC_KEY_ID      the key's ID
 #   ASC_ISSUER_ID   the issuer ID shown above the keys list
 #   ASC_KEY_P8      the contents of the downloaded AuthKey_<id>.p8 file

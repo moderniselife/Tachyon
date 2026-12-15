@@ -812,7 +812,7 @@ async fn home(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Home>, ApiError> {
     let q = state.qa(&a).await?;
-    let mut home = q.home(a.profile).await?;
+    let mut home = q.home_at(a.profile, a.tz_offset).await?;
     let charts = if charts::on_home(state.catalog.pool()).await {
         charts::current(&state, &a, &headers)
             .await

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
 use tachyon_catalog::{ProfileId, TitleId};
@@ -907,7 +907,13 @@ impl Q<'_> {
         })
     }
 
-    pub async fn home(&self, profile: ProfileId) -> Result<Home, ApiError> {
+    /// Home, with Continue watching in the order they're most likely to pick up now (see
+    /// `resume_score`), given the app's time zone (minutes east of UTC).
+    pub async fn home_at(
+        &self,
+        profile: ProfileId,
+        tz_offset: Option<i32>,
+    ) -> Result<Home, ApiError> {
         // In progress: movies and episodes with a position.
         let in_progress: Vec<(i64, Option<i64>, Option<DateTime<Utc>>)> = sqlx::query_as(
             "SELECT w.title_id, sh.id, w.last_played FROM watch_state w
@@ -957,21 +963,58 @@ impl Q<'_> {
                 .filter(|r| ok.contains(&r.0))
                 .collect::<Vec<_>>()
         };
-        let mut entries: Vec<(i64, DateTime<Utc>)> = Vec::new();
+        // (what to play, its show or movie, last watched)
+        let mut entries: Vec<(i64, i64, DateTime<Utc>)> = Vec::new();
         let mut shows_seen = std::collections::HashSet::new();
         for (title, show, at) in &in_progress {
             if show.is_none_or(|s| shows_seen.insert(s)) {
-                entries.push((*title, at.unwrap_or_else(Utc::now)));
+                entries.push((*title, show.unwrap_or(*title), at.unwrap_or_else(Utc::now)));
             }
         }
         for (show, at) in finished {
             if shows_seen.insert(show) {
                 if let Some(next) = self.next_episode(TitleId(show), profile).await? {
-                    entries.push((next.0, at));
+                    entries.push((next.0, show, at));
                 }
             }
         }
-        entries.sort_by_key(|e| std::cmp::Reverse(e.1));
+        // how they've been watching each: plays in the last week, and at what local hours
+        let roots: Vec<i64> = entries.iter().map(|e| e.1).collect();
+        let habits: HashMap<i64, (i64, Vec<i32>)> = sqlx::query_as::<_, (i64, i64, Vec<i32>)>(
+            "SELECT coalesce(sh.id, t.id),
+                    count(*) FILTER (WHERE w.last_played > now() - interval '7 days'),
+                    array_agg(extract(hour FROM w.last_played + make_interval(mins => $3))::int)
+             FROM watch_state w JOIN titles t ON t.id = w.title_id
+             LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+             LEFT JOIN titles sh ON sh.id = se.parent_id
+             WHERE w.profile_id = $1 AND w.last_played IS NOT NULL AND coalesce(sh.id, t.id) = ANY($2)
+             GROUP BY 1",
+        )
+        .bind(profile.0)
+        .bind(&roots)
+        .bind(tz_offset.unwrap_or(0))
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(|(id, week, hours)| (id, (week, hours)))
+        .collect();
+        let now = Utc::now();
+        let now_part = tz_offset.map(|tz| {
+            crate::discover::daypart((now + chrono::Duration::minutes(i64::from(tz))).hour())
+        });
+        let score = |e: &(i64, i64, DateTime<Utc>)| {
+            let (week, hours) = habits.get(&e.1).cloned().unwrap_or_default();
+            let share = now_part.map_or(0.0, |p| {
+                let n = hours.len().max(1) as f32;
+                hours
+                    .iter()
+                    .filter(|h| crate::discover::daypart(h.rem_euclid(24) as u32) == p)
+                    .count() as f32
+                    / n
+            });
+            resume_score((now - e.2).num_minutes() as f32 / 60.0, week, share)
+        };
+        entries.sort_by(|a, b| score(b).total_cmp(&score(a)).then(b.2.cmp(&a.2)));
         entries.truncate(20);
         let ids: Vec<i64> = entries.iter().map(|e| e.0).collect();
         let continue_items = self.cards(&ids, profile).await?;
@@ -1992,5 +2035,30 @@ mod tests {
             Some(1)
         );
         assert_eq!(pick_next(&[]), None);
+    }
+}
+
+/// How likely something in Continue watching is to be picked up now: recent beats old (log of
+/// days), a show they're working through this week beats one they dipped into, and something
+/// they usually watch at this time of day gets a nudge. Ties keep the most recent first.
+pub fn resume_score(hours_since: f32, plays_this_week: i64, same_time_of_day: f32) -> f32 {
+    -(1.0 + hours_since.max(0.0) / 24.0).ln()
+        + 0.3 * (plays_this_week.min(8) as f32)
+        + 0.8 * same_time_of_day
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::resume_score;
+
+    #[test]
+    fn a_binge_and_the_usual_time_beat_a_slightly_more_recent_dip() {
+        // a film left half-watched two hours ago vs a show watched five times this week, last
+        // night, usually at this time of day
+        assert!(resume_score(20.0, 5, 0.9) > resume_score(2.0, 1, 0.0));
+        // but weeks-old stays below anything from today
+        assert!(resume_score(24.0 * 30.0, 2, 0.5) < resume_score(3.0, 1, 0.0));
+        // nothing else to go on: most recent first
+        assert!(resume_score(1.0, 0, 0.0) > resume_score(5.0, 0, 0.0));
     }
 }

@@ -71,13 +71,15 @@ suspend fun AppContainer.startQueue(req: QueueRequest): PlayQueue? = runCatching
 class TitleActionsVm(private val app: AppContainer, private val id: String) : ViewModel() {
     var inWatchlist by mutableStateOf<Boolean?>(null)
     var favorite by mutableStateOf<Boolean?>(null)
+    /** "Not for me": rated one star (2 of 10), so recommendations leave it and titles like it out. */
+    var disliked by mutableStateOf<Boolean?>(null)
     var playlists by mutableStateOf<List<PlaylistSummary>>(emptyList()); private set
     var message by mutableStateOf<String?>(null)
 
     // Ask the server to get the file ready while the page is read, so Play starts at once.
     init { viewModelScope.launch { runCatching { app.api.warm(id) } } }
 
-    fun sync(d: TitleDetail) { inWatchlist = d.inWatchlist; favorite = d.favorite }
+    fun sync(d: TitleDetail) { inWatchlist = d.inWatchlist; favorite = d.favorite; disliked = (d.userRating ?: Int.MAX_VALUE) <= DISLIKE_RATING }
 
     fun toggleWatchlist() {
         val on = !(inWatchlist ?: false)
@@ -88,7 +90,31 @@ class TitleActionsVm(private val app: AppContainer, private val id: String) : Vi
     fun toggleFavorite() {
         val on = !(favorite ?: false)
         favorite = on
-        viewModelScope.launch { runCatching { app.api.setFavorite(id, on) }.onFailure { favorite = !on } }
+        val undoDislike = on && disliked == true
+        if (undoDislike) disliked = false
+        viewModelScope.launch {
+            runCatching {
+                app.api.setFavorite(id, on)
+                if (undoDislike) app.api.setRating(id, null)
+            }.onFailure { favorite = !on; if (undoDislike) disliked = true }
+        }
+    }
+
+    fun toggleDislike() {
+        val on = !(disliked ?: false)
+        disliked = on
+        val wasLoved = on && favorite == true
+        if (wasLoved) favorite = false
+        viewModelScope.launch {
+            runCatching {
+                app.api.setRating(id, if (on) DISLIKE_RATING else null)
+                if (wasLoved) app.api.setFavorite(id, false)
+            }.onFailure { disliked = !on; if (wasLoved) favorite = true }
+        }
+    }
+
+    companion object {
+        const val DISLIKE_RATING = 2
     }
 
     /** What "Report a problem" offers. */

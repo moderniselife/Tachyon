@@ -9,7 +9,7 @@ import { Art } from '../components/Art';
 import { useAmbient } from '../components/Ambient';
 import { DownloadButton } from '../components/DownloadButton';
 import { Badge } from '../components/Badge';
-import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar } from '../components/Icons';
+import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar, IconThumbDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { MoreWays } from '../components/MoreWays';
 import { MoreActions } from '../components/MoreActions';
@@ -45,6 +45,9 @@ function BackLink() {
     <Link to="/" className="back-link focusable"><IconBack size={20} />Home</Link>
   );
 }
+
+/** "Not for me": one star (2 of 10), so recommendations leave it and titles like it out. */
+const DISLIKE_RATING = 2;
 
 /** The heart and a 1-5 star rating for one episode: how Discover tells a great episode from a dud. */
 function EpisodeMarks({ ep }: { ep: EpisodeCard }) {
@@ -187,6 +190,7 @@ export default function Title() {
   const watchlistMut = useToggleWatchlist();
   const favoriteMut = useToggleFavorite();
   const rateMut = useRate();
+  const disliked = t?.userRating != null && t.userRating <= DISLIKE_RATING;
   const isAdmin = !!useAuth().user?.admin;
   usePageTitle(t?.title);
 
@@ -368,9 +372,24 @@ export default function Title() {
           <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
             {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>
-          <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.favorite} aria-label={t.favorite ? 'Loved' : 'Love this'} title={t.favorite ? 'Loved' : 'Love this'} onClick={() => favoriteMut.mutate({ id, on: !t.favorite })}>
+          <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.favorite} aria-label={t.favorite ? 'Loved' : 'Love this'} title={t.favorite ? 'Loved' : 'Love this'} onClick={() => {
+            if (!t.favorite && disliked) rateMut.mutate({ id, rating: null });
+            favoriteMut.mutate({ id, on: !t.favorite });
+          }}>
             <IconHeart size={20} />
           </button>
+          {(isMovie || t.kind === 'show') && (
+            <button type="button" className="btn btn-icon focusable" aria-pressed={disliked} aria-label={disliked ? "Not for you: Tachyon won't suggest it" : 'Not for me'} title={disliked ? "Not for you: Tachyon won't suggest it or things like it" : 'Not for me'} onClick={() => {
+              if (disliked) {
+                rateMut.mutate({ id, rating: null });
+              } else {
+                rateMut.mutate({ id, rating: DISLIKE_RATING });
+                if (t.favorite) favoriteMut.mutate({ id, on: false });
+              }
+            }}>
+              <IconThumbDown size={20} />
+            </button>
+          )}
           {t.playable && (isMovie || t.kind === 'episode' || next) && (
             <DownloadButton
               iconOnly

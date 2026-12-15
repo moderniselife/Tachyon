@@ -37,6 +37,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
         LaunchedEffect(d) { actions.sync(d) }
         TitleBody(
             d, vm.episodes, vm.selectedSeason?.id, actions.inWatchlist, actions.favorite, actions.message,
+            disliked = actions.disliked, onToggleDislike = actions::toggleDislike,
             onPlay, onShuffle, onBack,
             onToggleWatched = vm::toggleWatched, onSelectSeason = vm::selectSeason,
             onToggleWatchlist = actions::toggleWatchlist, onToggleFavorite = actions::toggleFavorite,
@@ -121,6 +122,8 @@ internal fun TitleBody(
     inWatchlist: Boolean?,
     favorite: Boolean?,
     message: String?,
+    disliked: Boolean? = null,
+    onToggleDislike: () -> Unit = {},
     onPlay: (String, String?) -> Unit,
     onShuffle: (String) -> Unit,
     onBack: () -> Unit,
@@ -234,6 +237,9 @@ internal fun TitleBody(
                         val onList = inWatchlist == true
                         TIconButton(if (onList) TIcon.Check else TIcon.Plus, if (onList) "Remove from watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
                         TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Loved. Remove the heart" else "Love this", { onToggleFavorite() }, selected = favorite == true)
+                        if (isMovie || d.kind == "show") {
+                            TIconButton(if (disliked == true) TIcon.ThumbDownFilled else TIcon.ThumbDown, if (disliked == true) "Not for you. Tachyon won't suggest it. Undo" else "Not for me", { onToggleDislike() }, selected = disliked == true)
+                        }
                         if (isMovie && d.playable) {
                             download(d.id, d.runtimeMs, null, (chosen ?: Versions.default(d.versions))?.size, pickedFile, false)
                         } else if (d.kind == "show" && d.next != null) {

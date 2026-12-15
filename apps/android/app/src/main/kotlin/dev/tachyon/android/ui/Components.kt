@@ -224,7 +224,7 @@ fun TButton(
 }
 
 /** The small set of icons the title page's round buttons use, drawn as strokes. */
-enum class TIcon { Plus, Check, Heart, HeartFilled, Download, More }
+enum class TIcon { Plus, Check, Heart, HeartFilled, ThumbDown, ThumbDownFilled, Download, More }
 
 @Composable
 private fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
@@ -245,6 +245,23 @@ private fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
                     close()
                 }
                 if (icon == TIcon.HeartFilled) drawPath(heart, color) else drawPath(heart, color, style = stroke)
+            }
+            TIcon.ThumbDown, TIcon.ThumbDownFilled -> {
+                // a hand pointing down: the cuff on the right, the thumb towards the bottom
+                val hand = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0.68f * w, 0.2f * w)
+                    lineTo(0.36f * w, 0.2f * w)
+                    cubicTo(0.3f * w, 0.2f * w, 0.27f * w, 0.24f * w, 0.26f * w, 0.28f * w)
+                    lineTo(0.2f * w, 0.54f * w)
+                    cubicTo(0.19f * w, 0.6f * w, 0.23f * w, 0.64f * w, 0.29f * w, 0.64f * w)
+                    lineTo(0.44f * w, 0.64f * w)
+                    lineTo(0.41f * w, 0.76f * w)
+                    cubicTo(0.4f * w, 0.82f * w, 0.47f * w, 0.86f * w, 0.51f * w, 0.82f * w)
+                    lineTo(0.68f * w, 0.6f * w)
+                    close()
+                }
+                if (icon == TIcon.ThumbDownFilled) drawPath(hand, color) else drawPath(hand, color, style = stroke)
+                drawLine(color, p(0.76f, 0.2f), p(0.76f, 0.6f), stroke.width, stroke.cap)
             }
             TIcon.Download -> {
                 drawLine(color, p(0.5f, 0.18f), p(0.5f, 0.62f), stroke.width, stroke.cap)

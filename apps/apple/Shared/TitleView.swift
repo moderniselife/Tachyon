@@ -13,6 +13,8 @@ final class TitleModel {
     var watchedOverride: Bool?
     var watchlistOverride: Bool?
     var favoriteOverride: Bool?
+    /// "Not for me" (one star, 2 of 10) set or cleared on this page, ahead of the next load.
+    var dislikeOverride: Bool?
     /// A one-line result to show (after marking the wrong language).
     var notice: String?
     /// The version picked on the title page; nil plays the server's default.
@@ -114,8 +116,40 @@ final class TitleModel {
         favoriteOverride = target
         do {
             try await client.setFavorite(id: id, on: target)
+            // loving it takes back a "Not for me"
+            if target, isDisliked(d) {
+                dislikeOverride = false
+                try await client.setRating(id: id, rating: nil)
+            }
+            app.tasteChanged()
         } catch {
             favoriteOverride = !target
+            self.error = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    /// "Not for me": the lowest rating but one star, so recommendations leave this title and ones
+    /// like it out.
+    static let dislikeRating = 2
+
+    func isDisliked(_ d: TitleDetail) -> Bool {
+        dislikeOverride ?? ((d.userRating ?? Int.max) <= Self.dislikeRating)
+    }
+
+    func toggleDislike(app: AppModel) async {
+        guard let client = app.client, let d = detail else { return }
+        let target = !isDisliked(d)
+        dislikeOverride = target
+        do {
+            try await client.setRating(id: d.id, rating: target ? Self.dislikeRating : nil)
+            if target, favoriteOverride ?? d.favorite {
+                favoriteOverride = false
+                try await client.setFavorite(id: d.id, on: false)
+            }
+            app.tasteChanged()
+        } catch {
+            dislikeOverride = !target
             self.error = error.localizedDescription
             app.handle(error)
         }
@@ -356,6 +390,17 @@ struct TitleView: View {
             }
             .buttonStyle(IconButtonStyle())
             .accessibilityLabel(fav ? "Loved. Remove the heart" : "Love this")
+
+            if d.kind == .movie || d.kind == .show {
+                let disliked = model.isDisliked(d)
+                Button {
+                    Task { await model.toggleDislike(app: app) }
+                } label: {
+                    Image(systemName: disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                }
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel(disliked ? "Not for you. Tachyon won't suggest it. Undo" : "Not for me")
+            }
 
             #if os(iOS)
             if d.kind == .movie || d.kind == .episode {

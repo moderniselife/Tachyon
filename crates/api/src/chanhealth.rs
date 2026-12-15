@@ -1,7 +1,9 @@
 //! How reliably each live channel starts, so a list can show which ones work: green above 90%,
-//! red at 10% or below, amber between. Outcomes come from people playing channels and from an
-//! hourly check of up to 100 internet (playlist) channels; tuner devices are only learned from
-//! plays, since a check would take a tuner.
+//! red at 10% or below, amber between. Outcomes come from people playing channels, from a check
+//! of every internet (playlist) channel at least once a day (`PER_HOUR`), and from a check of
+//! any channel shown in a list without a result yet (it has one within a minute or so, the next
+//! time the list loads). Tuner devices are only learned from plays, since a check would take a
+//! tuner.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -121,6 +123,14 @@ pub async fn annotate(pool: &PgPool, items: &mut [Value]) {
         return;
     }
     let h = of(pool, &ids).await;
+    let unknown: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !h.contains_key(id))
+        .collect();
+    if !unknown.is_empty() {
+        check_soon(pool.clone(), unknown);
+    }
     for i in items.iter_mut() {
         let id = i.get("id").and_then(|v| {
             v.as_str()
@@ -133,40 +143,94 @@ pub async fn annotate(pool: &PgPool, items: &mut [Value]) {
     }
 }
 
-// ---- the hourly check ------------------------------------------------------------------------
+// ---- the checks ----------------------------------------------------------------------------
 
-/// Channels checked an hour, at most, spread across it.
-const PER_HOUR: i64 = 100;
+/// Channels checked an hour in the background, at most: enough to go round 20,000 channels a day.
+const PER_HOUR: i64 = 900;
+/// Checks running at once.
+const AT_ONCE: usize = 6;
+/// Channels shown in lists checked at once, at most, per list load.
+const SOON_MAX: usize = 60;
+
+fn http() -> &'static reqwest::Client {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+/// Checks these channels now (in the background), if they're internet channels and nobody is
+/// checking them already: a list shows their health the next time it loads.
+pub fn check_soon(pool: PgPool, ids: Vec<i64>) {
+    static BUSY: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+        std::sync::OnceLock::new();
+    let busy = BUSY.get_or_init(Default::default);
+    let ids: Vec<i64> = {
+        let mut b = busy.lock().unwrap();
+        if b.len() > 5000 {
+            return; // a check storm: let the background round catch up
+        }
+        ids.into_iter()
+            .filter(|id| b.insert(*id))
+            .take(SOON_MAX)
+            .collect()
+    };
+    if ids.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        let due: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT c.id, c.stream_url FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id
+             WHERE c.id = ANY($1) AND t.kind = 'm3u' AND c.enabled AND NOT c.drm",
+        )
+        .bind(&ids)
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+        check_all(&pool, due).await;
+        let mut b = busy.lock().unwrap();
+        for id in ids {
+            b.remove(&id);
+        }
+    });
+}
+
+async fn check_all(pool: &PgPool, due: Vec<(i64, String)>) {
+    use futures::StreamExt;
+    futures::stream::iter(due)
+        .for_each_concurrent(AT_ONCE, |(id, url)| async move {
+            let res = check(http(), &url).await;
+            record(pool, id, res.is_ok(), Source::Check, res.err().as_deref()).await;
+        })
+        .await;
+}
 
 pub fn spawn_worker(pool: PgPool) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(300)).await;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .build()
-            .unwrap_or_default();
         loop {
             let started = std::time::Instant::now();
+            // never checked first, then failing ones every 6 hours, working ones once a day
             let due: Vec<(i64, String)> = sqlx::query_as(
                 "SELECT c.id, c.stream_url FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id
                  LEFT JOIN tv_channel_health h ON h.channel_id = c.id
                  WHERE t.kind = 'm3u' AND c.enabled AND NOT c.drm
-                   AND (h.checked_at IS NULL OR h.checked_at < now() - interval '6 hours')
+                   AND (h.checked_at IS NULL
+                        OR h.checked_at < now() - CASE WHEN h.score > 0.6 THEN interval '24 hours' ELSE interval '6 hours' END)
                  ORDER BY h.checked_at NULLS FIRST, random() LIMIT $1",
             )
-            .bind(PER_HOUR)
+            .bind(PER_HOUR / 6)
             .fetch_all(&pool)
             .await
             .unwrap_or_default();
-            let gap = Duration::from_secs(3600 / PER_HOUR as u64);
-            for (id, url) in due {
-                let res = check(&http, &url).await;
-                record(&pool, id, res.is_ok(), Source::Check, res.err().as_deref()).await;
-                tokio::time::sleep(gap).await;
-            }
-            let left = Duration::from_secs(3600).saturating_sub(started.elapsed());
-            tokio::time::sleep(left.max(Duration::from_secs(60))).await;
+            check_all(&pool, due).await;
+            // six rounds an hour
+            let left = Duration::from_secs(600).saturating_sub(started.elapsed());
+            tokio::time::sleep(left.max(Duration::from_secs(30))).await;
         }
     });
 }

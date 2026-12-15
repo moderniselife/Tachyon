@@ -180,6 +180,7 @@ extension View {
             Group {
             switch route {
             case .title(let id): TitleView(id: id)
+            case .tmdbTitle(let mediaType, let tmdbId): TmdbTitleView(mediaType: mediaType, tmdbId: tmdbId)
             case .library(let lib): LibraryView(library: lib)
             case .collection(let id): CollectionView(id: id)
             case .playlist(let id): PlaylistView(id: id)

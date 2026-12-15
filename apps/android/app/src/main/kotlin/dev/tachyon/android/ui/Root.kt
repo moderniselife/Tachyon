@@ -121,9 +121,12 @@ private object Routes {
     const val READER = "reader/{id}"
     const val LIBRARY = "library/{id}"
     const val TITLE = "title/{id}"
+    const val TMDB = "tmdb/{media}/{id}"
     const val PLAYER = "player/{id}?queue={queue}&file={file}"
     fun library(id: String) = "library/$id"
     fun title(id: String) = "title/$id"
+    /** The full page for a title the library doesn't have; [media] is `movie` or `tv`. */
+    fun tmdb(media: String, id: Long) = "tmdb/$media/$id"
     fun player(id: String, queue: String? = null, file: String? = null): String {
         val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) })
         return "player/$id" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
@@ -193,6 +196,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         val open: (TitleCard) -> Unit = { c ->
             if (c.isEpisode && c.playable) nav.navigate(Routes.player(c.id)) else nav.navigate(Routes.title(c.id))
         }
+        val chartActions = ChartActions({ nav.navigate(Routes.title(it)) }, { media, id -> nav.navigate(Routes.tmdb(media, id)) }, { nav.navigate(Routes.ytPlay(it)) })
         val shell: @Composable (String, @Composable (@Composable () -> Unit) -> Unit) -> Unit = { route, content ->
             Shell(route, nav, features, settings, app.audio, content)
         }
@@ -230,7 +234,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         vm,
                         HomeActions(
                             { nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) },
-                            chartRow = { c -> ChartRow(app, c, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) }), onSeeAll = { nav.navigate(Routes.NEWHOT) { launchSingleTop = true } }) },
+                            chartRow = { c -> ChartRow(c, chartActions, onSeeAll = { nav.navigate(Routes.NEWHOT) { launchSingleTop = true } }) },
                         ),
                         header,
                     )
@@ -250,7 +254,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         vm, open, if (features.requestsEnabled) ({ q -> nav.navigate("${Routes.REQUESTS}?q=" + android.net.Uri.encode(q)) }) else null,
                         onPlay = { nav.navigate(Routes.player(it)) }, onTellTaste = { nav.navigate(Routes.taste(edit = true)) },
                         onWatchChannel = { nav.navigate(Routes.liveplay(it)) },
-                        onTrailer = { nav.navigate(Routes.ytPlay(it)) },
+                        onOpenTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                     )
                 }
             }
@@ -268,13 +272,16 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             composable(Routes.REQUESTS_ROUTE, listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 val q = e.arguments?.getString("q").orEmpty()
                 val vm: RequestsVm = viewModel(key = "requests-$q", factory = VmFactory { RequestsVm(app, q) })
-                shell(Routes.REQUESTS) { _ -> RequestsScreen(vm) { nav.navigate(Routes.title(it)) } }
+                shell(Routes.REQUESTS) { _ -> RequestsScreen(vm, { nav.navigate(Routes.title(it)) }, { media, id -> nav.navigate(Routes.tmdb(media, id)) }) }
             }
             composable(Routes.MORE) {
                 if (app.isTv) {
                     shell(Routes.MORE) { header -> MoreScreen(features, header, true) { nav.navigate(it) } }
                 } else {
                     val vm: MyStuffVm = viewModel(key = "mine-${settings.profileId}", factory = VmFactory { MyStuffVm(app) })
+                    // back from a title's page: My List may have changed there
+                    var first by remember { mutableStateOf(true) }
+                    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refreshWaiting() }
                     shell(Routes.MORE) { _ ->
                         MyStuffScreen(
                             vm, features, settings.profile?.name ?: settings.user?.name ?: "You", onGo = { nav.navigate(it) }, onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
@@ -282,16 +289,19 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                                 Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.YOUTUBE, Routes.RECORDINGS, Routes.WATCHLIST, Routes.DOWNLOADS, Routes.SETTINGS, Routes.PROFILES,
                                 Routes::library, Routes::music, Routes::books, Routes::photos,
                             ),
-                            onTrailer = { nav.navigate(Routes.ytPlay(it)) },
+                            onOpenTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                         )
                     }
                 }
             }
             composable(Routes.NEWHOT) {
                 val vm: NewHotVm = viewModel(key = "newhot-${settings.profileId}", factory = VmFactory { NewHotVm(app) })
+                // back from a title's page: its request may have changed there
+                var first by remember { mutableStateOf(true) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
                 shell(Routes.NEWHOT) { _ ->
                     NewHotScreen(
-                        app, vm, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) }),
+                        app, vm, chartActions,
                         onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
                     )
                 }
@@ -326,7 +336,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             composable(Routes.COLLECTIONS) {
                 val vm: CollectionsVm = viewModel(key = "collections", factory = VmFactory { CollectionsVm(app) })
                 shell(Routes.COLLECTIONS) { _ ->
-                    CollectionsScreen(vm, chartRow = { c -> ChartRow(app, c, ChartActions({ nav.navigate(Routes.title(it)) }, { nav.navigate(Routes.ytPlay(it)) })) }) {
+                    CollectionsScreen(vm, chartRow = { c -> ChartRow(c, chartActions) }) {
                         nav.navigate(Routes.collection(it.id))
                     }
                 }
@@ -416,6 +426,22 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             }
             composable(Routes.READER, idArg) { e ->
                 ReaderWebScreen(settings.serverUrl.orEmpty(), settings.token, settings.profileId, e.arg("id")) { nav.popBackStack() }
+            }
+            composable(
+                Routes.TMDB,
+                listOf(navArgument("media") { type = NavType.StringType }, navArgument("id") { type = NavType.LongType }),
+            ) { e ->
+                val media = e.arg("media")
+                val tmdbId = e.arguments?.getLong("id") ?: 0L
+                val vm: TmdbTitleVm = viewModel(key = "tmdb-$media-$tmdbId", factory = VmFactory { TmdbTitleVm(app, media, tmdbId) })
+                TmdbTitleScreen(
+                    vm,
+                    onBack = { nav.popBackStack() },
+                    onTrailer = { nav.navigate(Routes.ytPlay(it)) },
+                    // the library has it after all: its own page takes this one's place
+                    onOpenTitle = { id -> nav.navigate(Routes.title(id)) { popUpTo(Routes.TMDB) { inclusive = true } } },
+                    onOpenTmdb = { m, id -> nav.navigate(Routes.tmdb(m, id)) },
+                )
             }
             composable(Routes.TITLE, idArg) { e ->
                 val id = e.arg("id")

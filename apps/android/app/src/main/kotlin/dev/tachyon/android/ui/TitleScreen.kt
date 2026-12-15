@@ -79,15 +79,28 @@ private fun NotInLibrary(d: TitleDetail, vm: TitleVm) {
     }
 }
 
+/** One season (or episode) with its Request button, or "Requested". [onOpen] makes the words a button too (a season that opens its episodes). */
 @Composable
-private fun SeasonRequestRow(title: String, detail: String, requested: Boolean, busy: Boolean, onRequest: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) {
+internal fun SeasonRequestRow(
+    title: String, detail: String, requested: Boolean, busy: Boolean,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+    compact: Boolean = false,
+    showRequest: Boolean = true,
+    onOpen: (() -> Unit)? = null,
+    onRequest: () -> Unit,
+) {
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        leading?.invoke()
+        Column(Modifier.weight(1f).then(if (onOpen != null) Modifier.tvClickable(10f, LocalIsTv.current, onOpen) else Modifier)) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(detail, color = TColors.Ink2, fontSize = 13.sp)
+            if (detail.isNotBlank()) Text(detail, color = TColors.Ink2, fontSize = 13.sp)
         }
         if (requested) Text("Requested", color = TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        else TButton(if (busy) "Requesting…" else "Request", onRequest)
+        else if (showRequest) {
+            val label = if (busy) "Requesting…" else "Request"
+            if (compact) SmallPill(label, false, onRequest) else TButton(label, onRequest)
+        }
     }
 }
 
@@ -203,6 +216,7 @@ internal fun TitleBody(
                 if (d.tags.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(d.tags) { t -> Text(t, color = TColors.Muted2, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TColors.Fill).padding(horizontal = 8.dp, vertical = 4.dp)) }
                     }
+                    d.facts.tagline?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Ink2, fontSize = 15.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
                     d.overview?.let { Text(it, color = TColors.Muted2, fontSize = if (tv) 15.sp else 15.sp, lineHeight = 22.sp, maxLines = if (tv) 4 else 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 640.dp)) }
                     if (d.readyCount != null && d.episodeCount != null && d.readyCount > 0) {
                         Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
@@ -291,6 +305,7 @@ internal fun TitleBody(
                         }
                     }
                     notInLibrary?.invoke()
+                    AboutSection(dev.tachyon.android.data.TmdbLogic.factRows(d.facts), d.facts.imdbId)
                 }
                 if (d.art.poster != null) {
                     ArtBox(d.art, d.title, ArtKind.Poster, Modifier.padding(start = pad).offset(y = (-56).dp).width(if (tv) 120.dp else 104.dp).aspectRatio(2f / 3f), corner = 14.dp, showTitleWhenEmpty = false)

@@ -57,6 +57,7 @@ export function extrasFor(def: db.Def): Partial<TitleDetail> {
     crew,
     keywords: [...def.genres.map((g) => g.toLowerCase()), 'based on novel', 'sequel'].slice(0, 6),
     trailers: [{ key: 'aqz-KE-bpKQ', name: 'Official Trailer', type: 'Trailer' }],
+    facts: { tagline: 'Some stories take their time.', status: def.kind === 'show' ? 'Returning Series' : 'Released', networks: def.kind === 'show' ? ['Mock Network'] : [], studios: ['Mock Studios'], originalLanguage: 'en', spokenLanguages: ['en'], countries: ['US'], imdbId: 'tt0000001', tmdbId: 1 },
     ratings: hasRatings ? { imdb: 8.1, imdbVotes: 640000, rottenTomatoes: 92, metacritic: 81 } : undefined,
     collection: def.id === 'blade-runner-2049' ? { id: '3', name: 'Blade Runner Collection' } : undefined,
     moreLikeThis: more,

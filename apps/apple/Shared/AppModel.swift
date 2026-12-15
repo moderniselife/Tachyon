@@ -7,6 +7,8 @@ import Observation
 
 enum Route: Hashable {
     case title(String)
+    /// A movie or show the library doesn't have (a chart entry, a search result, a request): TMDB's page for it.
+    case tmdbTitle(mediaType: String, tmdbId: Int)
     case library(Library)
     case collection(String)
     case playlist(String)

@@ -222,6 +222,9 @@ pub struct TitleDetail {
     /// The title in the configured metadata language, when it differs from the library name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub localized_title: Option<String>,
+    /// Tagline, status, networks, studios, languages, countries and the IMDb / TMDB ids.
+    #[serde(default)]
+    pub facts: crate::people::TitleFacts,
 }
 
 /// One playable copy (file) of a title.

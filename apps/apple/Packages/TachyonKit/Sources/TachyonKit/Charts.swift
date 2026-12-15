@@ -51,7 +51,7 @@ public struct WantedItem: Decodable, Hashable, Identifiable, Sendable {
 
     public var id: String { "\(mediaType)-\(tmdbId)" }
 
-    /// As a chart item, for the same details sheet.
+    /// As a chart item.
     public var chartItem: ChartItem {
         ChartItem(rank: 0, mediaType: mediaType, tmdbId: tmdbId, title: title, year: year, poster: poster, wanted: true)
     }

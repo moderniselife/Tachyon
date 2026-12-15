@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { requestParts, statusLabel, useCancelRequest, useCreateRequest, useMissing, useMyRequests, useRequestSearch, useRequestsMe, useRequestsStatus, type RequestHit } from '../api/requests';
+import { tmdbHref } from '../api/tmdb';
 import { RequestQueue } from '../components/RequestQueue';
 import { RequestStrip } from '../components/RequestStrip';
 import { lifecycleLabel, lifecycleOf, quotaBlocks, quotaLines } from '../lib/requestFlow';
@@ -20,7 +21,7 @@ function Hit({ h, canRequest, blocked }: { h: RequestHit; canRequest: boolean; b
     <li className="req-hit">
       <span className="req-poster" aria-hidden="true">{h.poster ? <img src={h.poster} alt="" loading="lazy" /> : null}</span>
       <div className="req-text">
-        <strong>{h.title}</strong>
+        <strong>{h.titleId ? h.title : <Link to={tmdbHref(h.mediaType, h.tmdbId)} className="focusable">{h.title}</Link>}</strong>
         <span className="req-meta">{[h.year, h.mediaType === 'tv' ? 'Series' : 'Film'].filter(Boolean).join(' · ')}</span>
         {h.overview && <p className="req-overview">{h.overview}</p>}
         <div className="req-actions">
@@ -110,7 +111,7 @@ export default function Requests() {
           {mine.data.items.map((r) => (
             <li key={r.id}>
               <span className="req-poster req-poster-sm" aria-hidden="true">{r.poster ? <img src={r.poster} alt="" loading="lazy" /> : null}</span>
-              <span className="req-text"><strong>{r.title}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>{r.declineReason && <span className="req-meta">Declined: {r.declineReason}</span>}</span>
+              <span className="req-text"><strong>{r.titleId ? r.title : <Link to={tmdbHref(r.mediaType, r.tmdbId)} className="focusable">{r.title}</Link>}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>{r.declineReason && <span className="req-meta">Declined: {r.declineReason}</span>}</span>
               <span className={`chip is-static req-status req-${r.status}`}>{lifecycleLabel[r.lifecycle ?? lifecycleOf(r.status)] ?? statusLabel[r.status]}</span>
               {r.titleId && <Link className="btn focusable" to={`/title/${r.titleId}`}>Watch</Link>}
               {(!r.titleId || r.status !== 'available') && (

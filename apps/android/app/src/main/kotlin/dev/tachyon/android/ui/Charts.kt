@@ -16,34 +16,32 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
 import coil3.compose.AsyncImage
-import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.Chart
 import dev.tachyon.android.data.ChartItem
 import dev.tachyon.android.data.ChartRequestState
-import kotlinx.coroutines.launch
 
-/** What a chart row does when an entry is chosen: open the library title, or play a trailer. */
-data class ChartActions(val openTitle: (String) -> Unit, val playTrailer: (String) -> Unit)
+/**
+ * What a chart row does when an entry is chosen: open the library title, open the full page for a
+ * title the library doesn't have (`openTmdb`: media type and TMDB id), or play a trailer.
+ */
+data class ChartActions(val openTitle: (String) -> Unit, val openTmdb: (String, Long) -> Unit, val playTrailer: (String) -> Unit)
 
-/** A chart as a row of ranked posters, Netflix style. Not in the library: details, trailer, Request. */
+/** A chart as a row of ranked posters, Netflix style. Not in the library: its full page, with Request and the trailer. */
 @Composable
-fun ChartRow(app: AppContainer, chart: Chart, actions: ChartActions, onSeeAll: (() -> Unit)? = null) {
+fun ChartRow(chart: Chart, actions: ChartActions, onSeeAll: (() -> Unit)? = null) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
-    var open by remember { mutableStateOf<ChartItem?>(null) }
     Section(chart.name, onTitle = onSeeAll) {
         LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(chart.items, key = { "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { item ->
-                ChartCard(item) { if (item.titleId != null) actions.openTitle(item.titleId) else open = item }
+                ChartCard(item) { if (item.titleId != null) actions.openTitle(item.titleId) else actions.openTmdb(item.mediaType, item.tmdbId) }
             }
         }
     }
-    open?.let { item -> ChartItemDialog(app, item, onTrailer = { key -> open = null; actions.playTrailer(key) }) { open = null } }
 }
 
 /** A Netflix-style Top 10 numeral: heavy, as tall as [height], dark inside with a grey outline. */
@@ -79,73 +77,5 @@ private fun ChartCard(item: ChartItem, onClick: () -> Unit) {
                 )
             }
         }
-    }
-}
-
-/** Something the library doesn't have: what it is, its trailer, and Request. */
-@Composable
-fun ChartItemDialog(app: AppContainer, item: ChartItem, onTrailer: (String) -> Unit, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var message by remember { mutableStateOf<String?>(null) }
-    // what Request answered (`watching`: someone else had asked, so it's on the list) and what the list button did
-    var created by remember { mutableStateOf<String?>(null) }
-    var listed by remember { mutableStateOf<Boolean?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    val st = ChartRequestState.of(item, created, listed)
-    val setList: (Boolean) -> Unit = { on ->
-        busy = true
-        scope.launch {
-            runCatching { app.api.setWanted(item, on) }
-                .onSuccess { listed = on }
-                .onFailure { message = it.message ?: "Your list didn't change." }
-            busy = false
-        }
-    }
-    val status by produceState<dev.tachyon.android.data.RequestsStatus?>(null) { value = runCatching { app.api.requestsStatus() }.getOrNull() }
-    TDialog(item.title, onDismiss = onDismiss) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.width(84.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1)) {
-                item.poster?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(listOfNotNull(item.year?.toString(), item.season ?: if (item.mediaType == "tv") "Series" else "Film").joinToString(" · "), color = TColors.Ink2, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                StatusDot(if (st.requested != ChartRequestState.Requested.NONE || st.onList) TColors.Ready else TColors.Wait, st.status)
-            }
-        }
-        item.overview?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 5, overflow = TextOverflow.Ellipsis) }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (status?.canRequest == true || st.requested != ChartRequestState.Requested.NONE) {
-                TButton(
-                    if (busy) "One moment…" else st.primary,
-                    {
-                        if (st.requested == ChartRequestState.Requested.OTHERS) setList(true) else {
-                            busy = true
-                            scope.launch {
-                                runCatching { app.api.createRequest(item.mediaType, item.tmdbId) }
-                                    .onSuccess { created = it.status }
-                                    .onFailure { message = it.message ?: "The request didn't go through." }
-                                busy = false
-                            }
-                        }
-                    },
-                    Modifier.fillMaxWidth(),
-                    primary = true, enabled = !st.primaryDone && !busy,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TButton(if (st.onList) "✓ My List" else "+ My List", { setList(!st.onList) }, Modifier.weight(1f), enabled = !busy)
-                TButton("Trailer", {
-                    scope.launch {
-                        runCatching { app.api.chartTrailer(item) }.onSuccess(onTrailer).onFailure { message = "There's no trailer for this one." }
-                    }
-                }, Modifier.weight(1f))
-            }
-            TButton("Close", onDismiss, Modifier.fillMaxWidth())
-        }
-        when {
-            status != null && status?.enabled != true -> Text("Requests aren't set up on this server: ask the admin to add it.", color = TColors.Ink2, fontSize = 12.5.sp)
-            st.requested == ChartRequestState.Requested.NONE && !st.onList -> Text("My List: you'll get a notification when it arrives.", color = TColors.Ink2, fontSize = 12.5.sp)
-        }
-        message?.let { Text(it, color = TColors.Wait, fontSize = 12.5.sp) }
     }
 }

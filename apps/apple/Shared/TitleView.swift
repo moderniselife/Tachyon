@@ -627,6 +627,31 @@ struct TitleView: View {
         }
     }
 
+    /// The tagline, in italics, above the story.
+    @ViewBuilder
+    private func tagline(_ d: TitleDetail, size: CGFloat) -> some View {
+        if let t = d.facts?.tagline {
+            Text(t).bodyText(size, weight: 500, style: .callout).italic().foregroundStyle(Palette.soft)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Status, networks, studios, languages, countries and IMDb id, when the server sent them.
+    @ViewBuilder
+    private func aboutFacts(_ d: TitleDetail) -> some View {
+        let rows = d.facts?.aboutRows() ?? []
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
+                Text("About")
+                    .display(Metrics.pick(18, tv: 28))
+                    .foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, Metrics.pick(12, tv: 24))
+                FactsBlock(rows: rows)
+            }
+        }
+    }
+
     @ViewBuilder
     private func content(_ d: TitleDetail) -> some View {
         #if os(tvOS)
@@ -648,6 +673,7 @@ struct TitleView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Text(d.title).display(80, weight: 700).foregroundStyle(Palette.text).lineLimit(2).minimumScaleFactor(0.5)
                         .shadow(color: .black.opacity(0.45), radius: 18, y: 2)
+                    tagline(d, size: 24)
                     if let o = d.overview {
                         Text(o).bodyText(24).foregroundStyle(Palette.soft).lineLimit(4).frame(maxWidth: 900, alignment: .leading)
                             .shadow(color: .black.opacity(0.45), radius: 14, y: 1)
@@ -656,6 +682,7 @@ struct TitleView: View {
                     seasonPicker(d)
                     episodeList(d)
                     notInLibrary(d)
+                    aboutFacts(d)
                 }
                 .padding(.trailing, Metrics.gutter)
                 .padding(.vertical, 20)
@@ -711,9 +738,11 @@ struct TitleView: View {
                     ratingsLine(d, size: 13)
                     tagRow(d)
                     buttons(d)
+                    tagline(d, size: 15)
                     if let o = d.overview {
                         Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
                     }
+                    aboutFacts(d)
                 }
                 .padding(.horizontal, Metrics.gutter)
                 .padding(.top, 12)
@@ -775,12 +804,14 @@ struct TitleView: View {
                         ratingsLine(d, size: 13)
                         tagRow(d)
                         buttons(d)
+                        tagline(d, size: 15)
                         if let o = d.overview {
                             Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
                         }
                         seasonPicker(d)
                         episodeList(d)
                         notInLibrary(d)
+                        aboutFacts(d)
                     }
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.top, 20)

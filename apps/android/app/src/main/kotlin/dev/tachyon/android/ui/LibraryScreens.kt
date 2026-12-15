@@ -76,13 +76,11 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
 }
 
 @Composable
-fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onTrailer: (String) -> Unit = {}) {
+fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onOpenTmdb: (String, Long) -> Unit = { _, _ -> }) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     // what the library doesn't have, only where requests are on
     val outside = if (onRequestIt != null) vm.outside else emptyList()
-    var opened by remember { mutableStateOf<dev.tachyon.android.data.ChartItem?>(null) }
-    opened?.let { item -> ChartItemDialog(vm.app, item, onTrailer = { key -> opened = null; onTrailer(key) }) { opened = null } }
     Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TTextField(
             vm.query, vm::onQuery, "Search titles",
@@ -109,7 +107,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Not in the library", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                                 LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(FocusRoom)) {
-                                    items(outside, key = { "${it.mediaType}-${it.tmdbId}" }) { h -> OutsideCard(h) { opened = h.asChartItem() } }
+                                    items(outside, key = { "${it.mediaType}-${it.tmdbId}" }) { h -> OutsideCard(h) { onOpenTmdb(h.mediaType, h.tmdbId) } }
                                 }
                             }
                         }
@@ -129,11 +127,6 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
         }
     }
 }
-
-private fun dev.tachyon.android.data.RequestHit.asChartItem() = dev.tachyon.android.data.ChartItem(
-    rank = 0, mediaType = mediaType, tmdbId = tmdbId, title = title, year = year, overview = overview, poster = poster,
-    titleId = titleId, requested = if (status in setOf("pending", "processing", "partial")) "others" else null,
-)
 
 /** A search match the library doesn't have: its poster, marked Request (or Requested). */
 @Composable

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
-import type { Credit, ExternalRatings, TitleCard } from '../api/types';
+import type { Credit, ExternalRatings, TitleCard, TitleFacts } from '../api/types';
+import { factRows } from '../lib/titleFacts';
 import { PosterCard, Row } from './Cards';
 
 function Avatar({ name, photo }: { name: string; photo: string | null }) {
@@ -74,5 +75,24 @@ export function RatingsBar({ ratings }: { ratings?: ExternalRatings }) {
     <ul className="ext-ratings" aria-label="Ratings">
       {items.map(([name, value]) => <li key={name}><span className="ext-rating-value">{value}</span><span className="ext-rating-name">{name}</span></li>)}
     </ul>
+  );
+}
+
+/** The "About" block: status, networks, studios, languages, countries and the IMDb link. */
+export function FactsBlock({ facts }: { facts?: TitleFacts }) {
+  const rows = factRows(facts);
+  if (rows.length === 0) return null;
+  return (
+    <section className="about" aria-labelledby="about-title">
+      <h2 id="about-title" className="row-title">About</h2>
+      <dl className="about-list">
+        {rows.map((r) => (
+          <div key={r.label}>
+            <dt>{r.label}</dt>
+            <dd>{r.href ? <a href={r.href} target="_blank" rel="noopener noreferrer" className="focusable">{r.value}</a> : r.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }

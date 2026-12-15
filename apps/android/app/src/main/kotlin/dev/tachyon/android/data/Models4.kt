@@ -81,7 +81,7 @@ data class MediaRequest(
 data class MediaRequests(val items: List<MediaRequest> = emptyList())
 
 @Serializable
-data class CreateRequestBody(val mediaType: String, val tmdbId: Long, val seasons: List<Int>? = null)
+data class CreateRequestBody(val mediaType: String, val tmdbId: Long, val seasons: List<Int>? = null, val episodes: List<EpisodeRef>? = null)
 
 @Serializable
 data class BackdropPosters(val posters: List<String> = emptyList())
@@ -95,16 +95,29 @@ data class MissingReport(
     val requested: RequestedParts = RequestedParts(),
 ) {
     fun isRequested(season: Int) = requested.all || season in requested.seasons
+    fun isEpisodeRequested(season: Int, episode: Int) = isRequested(season) || EpisodeRef(season, episode) in requested.episodes
 }
 
 @Serializable
-data class MissingSeason(val number: Int, val name: String? = null, val episodeCount: Int = 0, val haveCount: Int = 0, val wholeSeasonMissing: Boolean = false)
+data class MissingSeason(
+    val number: Int,
+    val name: String? = null,
+    val airDate: String? = null,
+    val episodeCount: Int = 0,
+    val haveCount: Int = 0,
+    val wholeSeasonMissing: Boolean = false,
+    /** The aired episodes the library doesn't have. */
+    val missing: List<MissingEpisode> = emptyList(),
+)
+
+@Serializable
+data class MissingEpisode(val episode: Int, val name: String? = null, val airDate: String? = null, val still: String? = null)
 
 @Serializable
 data class UpcomingSeason(val number: Int, val name: String? = null, val airDate: String? = null, val announced: Boolean = false)
 
 @Serializable
-data class RequestedParts(val all: Boolean = false, val seasons: List<Int> = emptyList())
+data class RequestedParts(val all: Boolean = false, val seasons: List<Int> = emptyList(), val episodes: List<EpisodeRef> = emptyList())
 
 @Serializable
 data class CreatedRequest(val id: String = "", val title: String = "", val status: String = "")

@@ -267,10 +267,12 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let ratings: ExternalRatings?
     /// Every available copy of a movie or episode, best first; empty when the server has no version list.
     public let versions: [Version]
+    /// Status, networks, studios, languages, countries and IMDb id; nil on an older server.
+    public let facts: TitleFacts?
 
     private enum Keys: String, CodingKey {
         case overview, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
-        case inWatchlist, favorite, userRating, rating, ratings, versions
+        case inWatchlist, favorite, userRating, rating, ratings, versions, facts
     }
 
     public init(from decoder: Decoder) throws {
@@ -293,6 +295,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         rating = try c.decodeIfPresent(Double.self, forKey: .rating)
         ratings = (try? c.decodeIfPresent(ExternalRatings.self, forKey: .ratings)) ?? nil
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
+        facts = (try? c.decodeIfPresent(TitleFacts.self, forKey: .facts)) ?? nil
     }
 
     public var id: String { card.id }

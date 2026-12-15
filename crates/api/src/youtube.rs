@@ -313,6 +313,32 @@ async fn items(pool: &PgPool, profile: i64, entries: &[Entry]) -> Vec<Value> {
         .collect()
 }
 
+/// [`items`]' progress fields brought up to date on items read earlier.
+async fn reprogress(pool: &PgPool, profile: i64, list: &mut [Value]) {
+    let ids: Vec<String> = list
+        .iter()
+        .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let prog = progress_for(pool, profile, &ids).await;
+    for v in list.iter_mut() {
+        let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        if let Some(o) = v.as_object_mut() {
+            match prog.get(&id) {
+                Some((pos, fin)) => {
+                    o.insert("positionS".into(), json!(pos));
+                    o.insert("finished".into(), json!(fin));
+                }
+                None => {
+                    o.remove("positionS");
+                    o.remove("finished");
+                }
+            }
+        }
+    }
+}
+
 async fn recent(pool: &PgPool, profile: i64, limit: i64) -> Result<Vec<Value>, ApiError> {
     let rows: Vec<ProgressRow> = sqlx::query_as(
         "SELECT video_id, title, channel, channel_id, thumbnail, duration_s, position_s, finished, updated_at
@@ -415,6 +441,7 @@ async fn link(
     a: Authed,
     Json(b): Json<LinkBody>,
 ) -> Result<Json<Value>, ApiError> {
+    forget_feeds(a.profile.0);
     let yt = yt(&state)?;
     let c = checked(&yt, &b.cookies).await?;
     sqlx::query(
@@ -439,6 +466,7 @@ async fn put_prefs(
     a: Authed,
     Json(b): Json<PrefsBody>,
 ) -> Result<Json<Value>, ApiError> {
+    forget_feeds(a.profile.0);
     if let Some(m) = b.mark_watched {
         sqlx::query("UPDATE youtube_links SET mark_watched = $2 WHERE profile_id = $1")
             .bind(a.profile.0)
@@ -450,6 +478,7 @@ async fn put_prefs(
 }
 
 async fn unlink(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    forget_feeds(a.profile.0);
     sqlx::query("DELETE FROM youtube_links WHERE profile_id = $1")
         .bind(a.profile.0)
         .execute(state.catalog.pool())
@@ -470,22 +499,50 @@ fn section(r: Result<Vec<Value>, ApiError>) -> Value {
 }
 
 /// Continue watching, Subscriptions and Recommended in one go.
-async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
-    let acc = access(&state, &a).await?;
+/// YouTube's feeds for one profile: the subscriptions section, recommended items and who picked
+/// them. Reading them runs yt-dlp (seconds), so home keeps them for a while per profile.
+type Feeds = (Value, Vec<Value>, &'static str);
+
+/// Shown as they are for this long; after that shown once more while they're read again.
+const FEEDS_FRESH: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const FEEDS_KEEP: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+
+/// Whose feeds: the profile and which account reads them (its own, the server's, none), so
+/// linking or unlinking an account starts afresh.
+fn feeds_key(acc: &Access) -> String {
+    format!("{}|{}", acc.profile, acc.who.name().unwrap_or("none"))
+}
+
+/// Forget a profile's kept feeds (after "not interested", or an account change).
+fn forget_feeds(profile: i64) {
+    let prefix = format!("{profile}|");
+    feeds_cache()
+        .lock()
+        .unwrap()
+        .retain(|k, _| !k.starts_with(&prefix));
+}
+
+fn feeds_cache() -> &'static std::sync::Mutex<HashMap<String, (std::time::Instant, Feeds)>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (std::time::Instant, Feeds)>>> =
+        std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+async fn read_feeds(state: &ApiState, acc: &Access) -> Feeds {
     let pool = state.catalog.pool();
     let c = acc.cookies.as_deref();
     let subs = async {
         if c.is_none() {
             return Ok(vec![]);
         }
-        let l = with(pool, &acc, acc.yt.feed(Feed::Subscriptions, c, 40).await).await?;
+        let l = with(pool, acc, acc.yt.feed(Feed::Subscriptions, c, 40).await).await?;
         Ok(items(pool, acc.profile, &l.entries).await)
     };
     // YouTube's own picks when it has any (a signed-in account with history); Tachyon's otherwise
     let rec = async {
         if c.is_some() {
             if let Ok(f) = acc.yt.feed(Feed::Recommended, c, 40).await {
-                after(pool, &acc, f.cookies, None).await;
+                after(pool, acc, f.cookies, None).await;
                 if !f.value.entries.is_empty() {
                     return (items(pool, acc.profile, &f.value.entries).await, "youtube");
                 }
@@ -496,10 +553,52 @@ async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, A
                 .await;
         (items(pool, acc.profile, &picks).await, "tachyon")
     };
-    let (subs, (rec, by), cont) = tokio::join!(subs, rec, recent(pool, acc.profile, 20));
+    let (subs, (rec, by)) = tokio::join!(subs, rec);
+    let feeds = (section(subs), rec, by);
+    // a failed subscriptions read isn't kept: the next visit tries again
+    if feeds.0.get("error").is_none() {
+        feeds_cache()
+            .lock()
+            .unwrap()
+            .insert(feeds_key(acc), (std::time::Instant::now(), feeds.clone()));
+    }
+    feeds
+}
+
+async fn home(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    let acc = access(&state, &a).await?;
+    let pool = state.catalog.pool();
+    let cached = feeds_cache()
+        .lock()
+        .unwrap()
+        .get(&feeds_key(&acc))
+        .filter(|(at, _)| at.elapsed() < FEEDS_KEEP)
+        .cloned();
+    let feeds = match cached {
+        Some((at, feeds)) => {
+            if at.elapsed() > FEEDS_FRESH {
+                // show these now, and read new ones for next time
+                let (st, a2) = (state.clone(), a.clone());
+                tokio::spawn(async move {
+                    if let Ok(acc) = access(&st, &a2).await {
+                        read_feeds(&st, &acc).await;
+                    }
+                });
+            }
+            feeds
+        }
+        None => read_feeds(&state, &acc).await,
+    };
+    let cont = recent(pool, acc.profile, 20).await?;
+    let (mut subs, mut rec, by) = feeds;
+    // kept feeds still show how far this profile got in each video as of now
+    if let Some(list) = subs.get_mut("items").and_then(Value::as_array_mut) {
+        reprogress(pool, acc.profile, list).await;
+    }
+    reprogress(pool, acc.profile, &mut rec).await;
     Ok(Json(json!({
-        "continue": cont?,
-        "subscriptions": section(subs),
+        "continue": cont,
+        "subscriptions": subs,
         "recommended": {"items": rec},
         "recommendedBy": by,
         "account": acc.who.name(),
@@ -625,6 +724,7 @@ async fn not_interested(
         .execute(state.catalog.pool())
         .await?;
     crate::youtube_reco::forget(a.profile.0);
+    forget_feeds(a.profile.0);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -867,6 +967,8 @@ async fn admin_put(
     _a: AdminAuthed,
     Json(b): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
+    // the server's settings change who reads which feeds: start every profile afresh
+    feeds_cache().lock().unwrap().clear();
     let pool = state.catalog.pool();
     let mut cur = serde_json::to_value(opts(pool).await).unwrap_or_default();
     if let (Some(o), Some(n)) = (cur.as_object_mut(), b.as_object()) {

@@ -198,17 +198,24 @@ private struct ChartList: View {
                     // Every poster starts at the same place: the numerals share one column.
                     HStack(alignment: .bottom, spacing: -12) {
                         RankNumeral(n: it.rank, height: 87, column: 64)
-                        Poster(item: it)
+                        Poster(item: it, open: $open)
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(it.title)
-                            .bodyText(15.5, weight: 600)
-                            .foregroundStyle(Palette.ink)
-                            .lineLimit(2)
-                        Text([it.season ?? (it.mediaType == "tv" ? "Series" : "Film"), it.year.map(String.init),
-                              it.titleId == nil && it.requested == nil && it.wanted == true ? "On your list" : nil].compactMap { $0 }.joined(separator: " · "))
-                            .bodyText(12.5, style: .caption1)
-                            .foregroundStyle(Palette.ink2)
+                        // The title opens the title page, or the details sheet for what the library doesn't have.
+                        opens(it) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(it.title)
+                                    .bodyText(15.5, weight: 600)
+                                    .foregroundStyle(Palette.ink)
+                                    .lineLimit(2)
+                                Text([it.season ?? (it.mediaType == "tv" ? "Series" : "Film"), it.year.map(String.init),
+                                      it.titleId == nil && it.requested == nil && it.wanted == true ? "On your list" : nil].compactMap { $0 }.joined(separator: " · "))
+                                    .bodyText(12.5, style: .caption1)
+                                    .foregroundStyle(Palette.ink2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
                         HStack(spacing: 12) {
                             if let id = it.titleId {
                                 Button { app.play(id) } label: { Label("Play", systemImage: "play.fill") }
@@ -255,6 +262,16 @@ private struct ChartList: View {
         }
     }
 
+    /// What tapping an entry does: its title page when the library has it, else its details (Request, trailer).
+    @ViewBuilder
+    private func opens<L: View>(_ it: ChartItem, @ViewBuilder label: () -> L) -> some View {
+        if let id = it.titleId {
+            NavigationLink(value: Route.title(id)) { label() }.buttonStyle(.plain)
+        } else {
+            Button { open = it } label: { label() }.buttonStyle(.plain)
+        }
+    }
+
     private func trailer(_ it: ChartItem) async {
         guard let client = app.client else { return }
         if let key = try? await client.chartTrailer(it) { app.playYouTube(key) } else { noTrailer.insert(it.id) }
@@ -268,6 +285,7 @@ private struct ChartList: View {
     private struct Poster: View {
         @Environment(AppModel.self) private var app
         let item: ChartItem
+        @Binding var open: ChartItem?
         @State private var loaded = false
 
         var body: some View {
@@ -278,7 +296,7 @@ private struct ChartList: View {
             if let id = item.titleId {
                 NavigationLink(value: Route.title(id)) { art }.buttonStyle(.plain)
             } else {
-                art
+                Button { open = item } label: { art }.buttonStyle(.plain)
             }
         }
     }

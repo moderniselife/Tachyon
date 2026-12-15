@@ -5,25 +5,24 @@ name: TestFlight - give builds to external testers
 # does this by itself for every new build; this is for ones it missed.
 
 on:
+  # every 20 minutes: a build only becomes addable some time after it finishes processing
+  schedule:
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
     inputs:
       builds:
-        description: Build numbers, space-separated (e.g. "46 47")
-        required: true
+        description: Build numbers, space-separated (e.g. "46 47"); empty adds every recent build the testers don't have
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   share:
-    name: ${{ matrix.platform }}
+    name: Share builds
     runs-on: ubuntu-latest
     # the App Store Connect key lives in the "release" environment (main and v* tags only)
     environment: release
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [IOS, TV_OS]
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -34,7 +33,7 @@ jobs:
       - name: Add the builds to the external groups
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILDS: ${{ inputs.builds }}
+          BUILDS: ${{ inputs.builds || '' }}
         run: |
           set -euo pipefail
           umask 077
@@ -45,9 +44,15 @@ jobs:
           changes=$(git log -15 --no-merges --format='- %s' -- apps web crates | head -c 3600)
           notes=$(printf "What's new in this build:\n%s\n\nSomething wrong? Use Report issue in the app." "$changes")
           status=0
-          for b in $BUILDS; do
-            case "$b" in (*[!0-9]*|'') echo "::error::not a build number: $b"; status=1; continue;; esac
-            "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py com.mojolayers.tachyon "${{ matrix.platform }}" "$b" "$notes" || status=1
-          done
+          if [ -z "${BUILDS// /}" ]; then
+            "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py --sweep com.mojolayers.tachyon || status=1
+          else
+            for b in $BUILDS; do
+              case "$b" in (*[!0-9]*|'') echo "::error::not a build number: $b"; status=1; continue;; esac
+              for platform in IOS TV_OS; do
+                "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py com.mojolayers.tachyon "$platform" "$b" "$notes" || status=1
+              done
+            done
+          fi
           rm -f "$ASC_KEY_PATH"
           exit $status

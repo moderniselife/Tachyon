@@ -138,7 +138,7 @@ def main() -> int:
         added = False
         # Apple sometimes answers 404 for a build that has only just finished processing: try the
         # build's side and the group's side of the link, a few times.
-        for attempt in range(40):  # up to 20 minutes
+        for attempt in range(int(os.environ.get("ADD_TRIES", "40"))):
             st, d = call("POST", f"/builds/{bid}/relationships/betaGroups",
                          {"data": [{"type": "betaGroups", "id": g["id"]}]})
             if st not in (200, 201, 204):
@@ -157,5 +157,53 @@ def main() -> int:
     return 1 if failed else 0
 
 
+def sweep(bundle: str) -> int:
+    """Every recent build Apple has finished setting up for TestFlight (it has its beta details)
+    that an external group doesn't have yet: submit it for review and add it. Run every 20 minutes:
+    a build only becomes addable some time after it finishes processing."""
+    q = urllib.parse.urlencode({"filter[bundleId]": bundle})
+    st, apps = call("GET", f"/apps?{q}")
+    if st != 200 or not apps.get("data"):
+        print(f"::error::no App Store Connect app for {bundle}")
+        return 1
+    app = apps["data"][0]["id"]
+    st, groups = call("GET", f"/apps/{app}/betaGroups?limit=200")
+    external = [g for g in groups.get("data", []) if not g["attributes"].get("isInternalGroup")]
+    q = urllib.parse.urlencode({
+        "filter[app]": app, "sort": "-uploadedDate", "limit": "8",
+        "fields[builds]": "version,processingState,expired,buildBetaDetail,preReleaseVersion",
+        "include": "buildBetaDetail,preReleaseVersion",
+    })
+    st, builds = call("GET", f"/builds?{q}")
+    inc = {(i["type"], i["id"]): i for i in builds.get("included", [])}
+    failed = False
+    for g in external:
+        st, have = call("GET", f"/betaGroups/{g['id']}/builds?limit=50&fields[builds]=version")
+        in_group = {b["id"] for b in have.get("data", [])}
+        for b in builds.get("data", []):
+            a, rel = b["attributes"], b["relationships"]
+            if b["id"] in in_group or a.get("expired") or a.get("processingState") != "VALID":
+                continue
+            plat = inc.get(("preReleaseVersions", (rel.get("preReleaseVersion", {}).get("data") or {}).get("id")), {})
+            plat = plat.get("attributes", {}).get("platform", "?")
+            detail = (rel.get("buildBetaDetail", {}).get("data") or {}).get("id")
+            if not detail or ("buildBetaDetails", detail) not in inc:
+                print(f"build {a['version']} ({plat}): Apple hasn't finished setting it up for TestFlight yet")
+                continue
+            call("POST", "/betaAppReviewSubmissions",
+                 {"data": {"type": "betaAppReviewSubmissions",
+                           "relationships": {"build": {"data": {"type": "builds", "id": b["id"]}}}}})
+            st, d = call("POST", f"/betaGroups/{g['id']}/relationships/builds",
+                         {"data": [{"type": "builds", "id": b["id"]}]})
+            if st in (200, 201, 204):
+                print(f"build {a['version']} ({plat}) added to {g['attributes'].get('name')}")
+            else:
+                print(f"::warning::build {a['version']} ({plat}): {st} {errors(d)}")
+                failed = True
+    return 1 if failed else 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--sweep":
+        sys.exit(sweep(sys.argv[2]))
     sys.exit(main())

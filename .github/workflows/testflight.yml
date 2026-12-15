@@ -27,7 +27,7 @@ jobs:
     runs-on: macos-latest
     # the App Store Connect key lives in the "release" environment (main and v* tags only)
     environment: release
-    timeout-minutes: 140
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -157,7 +157,7 @@ jobs:
       # add this one to them, with the change as "What to Test", and submit it for review.
       - name: Give the build to external testers
         working-directory: .
-        timeout-minutes: 75
+        timeout-minutes: 50
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/asc"
@@ -171,7 +171,10 @@ jobs:
           [ -n "$changes" ] || changes="- $(git log -1 --format=%s)"
           notes=$(printf "What's new in this build:\n%s\n\nSomething wrong? Use Report issue in the app." "$changes")
           echo "$notes"
-          "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py com.mojolayers.tachyon "$platform" "$GITHUB_RUN_NUMBER" "$notes"
+          # a build only becomes addable a while after processing: the "TestFlight - give builds to
+          # external testers" workflow sweeps every 20 minutes and adds it then
+          ADD_TRIES=2 "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py com.mojolayers.tachyon "$platform" "$GITHUB_RUN_NUMBER" "$notes" \
+            || echo "::notice::not added to the external testers yet: the sweep every 20 minutes will"
 
       - name: Remove the API key
         if: always()

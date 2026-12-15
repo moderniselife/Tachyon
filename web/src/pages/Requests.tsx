@@ -8,6 +8,7 @@ import { RequestStrip } from '../components/RequestStrip';
 import { lifecycleLabel, lifecycleOf, quotaBlocks, quotaLines } from '../lib/requestFlow';
 import { IconSearch } from '../components/Icons';
 import { MusicRequests } from '../components/MusicRequests';
+import { BookRequests } from '../components/BookRequests';
 import { SeasonChecklist } from '../components/Missing';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -61,7 +62,9 @@ export default function Requests() {
   usePageTitle('Requests');
   const [params, setParams] = useSearchParams();
   const urlQ = params.get('q') ?? '';
-  const music = params.get('kind') === 'music';
+  const kindParam = params.get('kind');
+  const music = kindParam === 'music';
+  const books = kindParam === 'books';
   const [value, setValue] = useState(urlQ);
   const [q, setQ] = useState(urlQ);
   const status = useRequestsStatus();
@@ -77,7 +80,8 @@ export default function Requests() {
       setQ(value.trim());
       const next: Record<string, string> = {};
       if (value.trim()) next.q = value.trim();
-      if (params.get('kind') === 'music') next.kind = 'music';
+      const k = params.get('kind');
+      if (k === 'music' || k === 'books') next.kind = k;
       setParams(next, { replace: true });
     }, 300);
     return () => clearTimeout(t);
@@ -92,10 +96,10 @@ export default function Requests() {
     );
   }
   const items = results.data?.items ?? [];
-  const setKind = (m: boolean) => {
+  const setKind = (k: '' | 'music' | 'books') => {
     const next: Record<string, string> = {};
     if (q) next.q = q;
-    if (m) next.kind = 'music';
+    if (k) next.kind = k;
     setParams(next, { replace: true });
   };
   const filmsAndSeries = (
@@ -128,14 +132,15 @@ export default function Requests() {
       )}
       </>
   );
-  const prompt = music ? 'Find an artist or album to request' : 'Find a film or series to request';
+  const prompt = music ? 'Find an artist or album to request' : books ? 'Find a book to request' : 'Find a film or series to request';
   return (
     <div className="search-page">
       <header className="lib-head"><div className="lib-title"><h1>Requests</h1></div></header>
-      {status.data?.music && (
+      {(status.data?.music || status.data?.books) && (
         <div className="chips req-kinds" role="group" aria-label="What to request">
-          <button type="button" className={`chip focusable${music ? '' : ' is-on'}`} aria-pressed={!music} onClick={() => setKind(false)}>Films &amp; series</button>
-          <button type="button" className={`chip focusable${music ? ' is-on' : ''}`} aria-pressed={music} onClick={() => setKind(true)}>Music</button>
+          <button type="button" className={`chip focusable${music || books ? '' : ' is-on'}`} aria-pressed={!music && !books} onClick={() => setKind('')}>Films &amp; series</button>
+          {status.data?.music && <button type="button" className={`chip focusable${music ? ' is-on' : ''}`} aria-pressed={music} onClick={() => setKind('music')}>Music</button>}
+          {status.data?.books && <button type="button" className={`chip focusable${books ? ' is-on' : ''}`} aria-pressed={books} onClick={() => setKind('books')}>Books</button>}
         </div>
       )}
       <form className="searchbox searchbox-page searchbox-own" role="search" onSubmit={(e) => e.preventDefault()}>
@@ -143,7 +148,7 @@ export default function Requests() {
         <label className="sr-only" htmlFor="req-search">{prompt}</label>
         <input id="req-search" type="search" placeholder={prompt} value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus={!urlQ} />
       </form>
-      {music && status.data?.music ? <MusicRequests q={q} /> : filmsAndSeries}
+      {music && status.data?.music ? <MusicRequests q={q} /> : books && status.data?.books ? <BookRequests q={q} /> : filmsAndSeries}
     </div>
   );
 }

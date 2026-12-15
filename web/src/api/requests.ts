@@ -7,6 +7,8 @@ export interface RequestsStatus {
   canRequest: boolean;
   /** Music can be requested (Tachyon's own requests are set up). */
   music?: boolean;
+  /** Audiobooks and e-books can be requested. */
+  books?: boolean;
 }
 
 export type SeerrStatus = 'none' | 'pending' | 'processing' | 'partial' | 'available';
@@ -379,5 +381,65 @@ export function useMusicRequestAction() {
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'decline' | 'remove' }) =>
       action === 'remove' ? api.del(`/music/requests/${id}`) : api.post(`/music/requests/${id}/${action}`),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests', 'music'] }),
+  });
+}
+
+// ---- books (audiobooks and e-books) ----
+
+export type BookKind = 'audiobook' | 'ebook';
+
+export interface BookHit {
+  work: string;
+  title: string;
+  author?: string | null;
+  year?: number | null;
+  cover?: string | null;
+  inLibrary: boolean;
+  requested?: string | null;
+}
+
+export interface BookRequest {
+  id: string;
+  kind: BookKind;
+  work: string;
+  title: string;
+  author?: string | null;
+  year?: number | null;
+  cover?: string | null;
+  status: string;
+  detail?: string | null;
+  userName: string;
+  createdAt: string;
+}
+
+export const useBookSearch = (q: string, kind: BookKind) =>
+  useQuery({
+    queryKey: ['requests', 'books', 'search', kind, q],
+    queryFn: ({ signal }) => api.get<{ books: BookHit[] }>('/books/catalog/search', { q, kind }, signal),
+    enabled: q.length > 1,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  });
+
+export const useBookRequests = (scope: 'mine' | 'all' = 'mine') =>
+  useQuery({
+    queryKey: ['requests', 'books', 'list', scope],
+    queryFn: ({ signal }) => api.get<{ requests: BookRequest[]; canManage: boolean }>('/books/requests', scope === 'all' ? { scope } : undefined, signal),
+  });
+
+export function useRequestBook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { kind: BookKind; work: string }) => api.post<{ id: string; status: string; title: string }>('/books/requests', b),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests', 'books'] }),
+  });
+}
+
+export function useBookRequestAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'decline' | 'remove' }) =>
+      action === 'remove' ? api.del(`/books/requests/${id}`) : api.post(`/books/requests/${id}/${action}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests', 'books'] }),
   });
 }

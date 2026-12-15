@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getParty, rememberParty } from '../api/party';
+import { androidAppLink, canOpenInAndroidApp } from '../lib/appLink';
 import type { Party } from '../api/party';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -51,6 +52,7 @@ export default function JoinParty() {
           <p>Play, pause and skipping stay in step for everyone. You can leave any time from the player.</p>
           <div className="jp-acts">
             <button type="button" className="btn btn-primary focusable" autoFocus onClick={join}>Join</button>
+            {canOpenInAndroidApp() && <a className="btn focusable" href={androidAppLink('party', party.code)}>Open in app</a>}
             <button type="button" className="btn focusable" onClick={() => { setParty(null); setTyped(''); }}>Use another code</button>
           </div>
         </section>

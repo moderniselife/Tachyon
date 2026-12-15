@@ -204,6 +204,20 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 runCatching { nav.navigate(Routes.taste(edit = false)) }
             }
         }
+        // A link from the web app's "Open in app": a live channel plays; a watch party asks to join.
+        var joinCode by remember { mutableStateOf<String?>(null) }
+        val link = PendingLink.link
+        LaunchedEffect(link) {
+            when (link) {
+                is DeepLink.Live -> nav.navigate(Routes.liveplay(link.channelId))
+                is DeepLink.Party -> joinCode = link.code
+                null -> return@LaunchedEffect
+            }
+            PendingLink.link = null
+        }
+        joinCode?.let { code ->
+            JoinPartyDialog(app, onJoin = { id -> joinCode = null; nav.navigate(Routes.player(id)) }, initialCode = code) { joinCode = null }
+        }
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
         NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {

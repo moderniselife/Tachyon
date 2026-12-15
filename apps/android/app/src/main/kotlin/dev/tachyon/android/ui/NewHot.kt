@@ -421,27 +421,31 @@ data class MyStuffRoutes(
 
 /** Type the code a friend sent or read out, see whose party it is, Join (opens the player). */
 @Composable
-internal fun JoinPartyDialog(app: dev.tachyon.android.AppContainer, onJoin: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun JoinPartyDialog(app: dev.tachyon.android.AppContainer, onJoin: (String) -> Unit, initialCode: String = "", onDismiss: () -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var code by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf(initialCode) }
     var found by remember { mutableStateOf<dev.tachyon.android.data.Party?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    fun find() {
+        if (busy || code.length != 6) return
+        scope.launch {
+            busy = true; error = null
+            runCatching { app.api.party(code) }
+                .onSuccess { found = it }
+                .onFailure { error = "No watch party with that code. Check it with whoever sent it, or it may have ended." }
+            busy = false
+        }
+    }
+    // Opened from a link: look the party up straight away.
+    LaunchedEffect(Unit) { if (initialCode.isNotEmpty()) find() }
     TDialog("Join a watch party", onDismiss) {
         val p = found
         if (p == null) {
             TTextField(code, { code = dev.tachyon.android.data.PartySync.normalise(it).take(6) }, "Party code")
             error?.let { Text(it, color = TColors.Text, fontSize = 14.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TButton(if (busy) "Looking…" else "Find party", {
-                    if (!busy && code.length == 6) scope.launch {
-                        busy = true; error = null
-                        runCatching { app.api.party(code) }
-                            .onSuccess { found = it }
-                            .onFailure { error = "No watch party with that code. Check it with whoever sent it, or it may have ended." }
-                        busy = false
-                    }
-                }, primary = true)
+                TButton(if (busy) "Looking…" else "Find party", { find() }, primary = true)
                 TButton("Cancel", onDismiss)
             }
         } else {

@@ -1224,7 +1224,7 @@ pub async fn auto_request(pool: &PgPool, cfg: &HideConfig) -> Result<usize, ApiE
         } else {
             "pending"
         };
-        let id = request_hidden(pool, owner, profile, status, &h, true).await?;
+        let id = request_hidden(pool, owner, None, status, &h, true).await?;
         sqlx::query("INSERT INTO lang_auto_requests (title_id, request_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(h.id).bind(id).execute(pool).await?;
         if status == "pending" {
             crate::requests::notify_request(pool, id, "request_pending", Some(owner), None).await;

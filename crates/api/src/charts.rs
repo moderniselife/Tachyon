@@ -275,6 +275,10 @@ pub struct Chart {
     /// Titles like the #1 (TMDB's recommendations for it); only those in the library are sent.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<ChartItem>,
+    /// More of what's popular on the service (not sent): a profile with an age limit has the
+    /// entries that don't fit replaced from here, so its Top 10 is still ten long.
+    #[serde(skip)]
+    pub spare: Vec<ChartItem>,
 }
 
 #[derive(Default)]
@@ -526,6 +530,7 @@ async fn popular(
     tmdb: &tachyon_metadata::tmdb::TmdbClient,
     region: &str,
     ids: &[i64],
+    limit: usize,
 ) -> (Vec<ChartItem>, Vec<ChartItem>) {
     let ids: String = ids.iter().map(i64::to_string).collect::<Vec<_>>().join("|");
     let mut out = (vec![], vec![]);
@@ -565,7 +570,7 @@ async fn popular(
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
         let ranked = all
             .into_iter()
-            .take(10)
+            .take(limit)
             .enumerate()
             .map(|(i, (_, mut it))| {
                 it.rank = i + 1;
@@ -830,6 +835,7 @@ pub(crate) async fn rebuild(state: &ApiState) {
                                         week: Some(week.clone()),
                                         items,
                                         related: vec![],
+                                        spare: vec![],
                                     });
                                 }
                                 continue;
@@ -865,7 +871,7 @@ pub(crate) async fn rebuild(state: &ApiState) {
                         }
                     }
                     let fallback = if real.0.is_empty() || real.1.is_empty() {
-                        popular(tmdb, region, ids).await
+                        popular(tmdb, region, ids, 10).await
                     } else {
                         (vec![], vec![])
                     };
@@ -899,6 +905,7 @@ pub(crate) async fn rebuild(state: &ApiState) {
                                 week: None,
                                 items,
                                 related: vec![],
+                                spare: vec![],
                             });
                             continue;
                         }
@@ -911,6 +918,7 @@ pub(crate) async fn rebuild(state: &ApiState) {
                                 week: None,
                                 items,
                                 related: vec![],
+                                spare: vec![],
                             });
                         }
                     }
@@ -937,14 +945,36 @@ pub(crate) async fn rebuild(state: &ApiState) {
                                     week: None,
                                     items,
                                     related: vec![],
+                                    spare: vec![],
                                 });
                             }
                             Err(e) => errors.push(e),
                         }
                     }
                 }
+                let mut pools: HashMap<String, (Vec<ChartItem>, Vec<ChartItem>)> = HashMap::new();
                 for c in &mut charts {
                     c.related = related(tmdb, c.items.first()).await;
+                    let Some(key) = c.service.clone().filter(|_| c.kind != "custom") else {
+                        continue;
+                    };
+                    let Some(ids) = available.get(key.as_str()) else {
+                        continue;
+                    };
+                    if !pools.contains_key(&key) {
+                        pools.insert(key.clone(), popular(tmdb, region, ids, 40).await);
+                    }
+                    let pool = &pools[&key];
+                    let from = if c.id.ends_with("-shows") {
+                        &pool.0
+                    } else {
+                        &pool.1
+                    };
+                    c.spare = from
+                        .iter()
+                        .filter(|i| !c.items.iter().any(|x| x.tmdb_id == i.tmdb_id))
+                        .cloned()
+                        .collect();
                 }
                 by_region.push((region.clone(), charts));
             }
@@ -1153,7 +1183,7 @@ async fn with_library(
     let mut movies: Vec<i64> = vec![];
     let mut shows: Vec<i64> = vec![];
     for c in &charts {
-        for i in c.items.iter().chain(&c.related) {
+        for i in c.items.iter().chain(&c.related).chain(&c.spare) {
             if i.media_type == "tv" {
                 shows.push(i.tmdb_id)
             } else {
@@ -1183,7 +1213,7 @@ async fn with_library(
         .collect();
     // open requests for what isn't here, and whether this account made one
     let asked: Vec<(String, i64, bool)> = sqlx::query_as(
-        "SELECT media_type, tmdb_id, bool_or(user_id = $3 AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)) FROM media_requests
+        "SELECT media_type, tmdb_id, bool_or(user_id = $3 AND profile_id IS NOT NULL AND ($4::bigint IS NULL OR profile_id = $4)) FROM media_requests
           WHERE status <> 'declined' AND ((media_type = 'movie' AND tmdb_id = ANY($1)) OR (media_type = 'tv' AND tmdb_id = ANY($2)))
           GROUP BY media_type, tmdb_id",
     )
@@ -1201,7 +1231,12 @@ async fn with_library(
     Ok(charts
         .into_iter()
         .map(|mut c| {
-            for i in c.items.iter_mut().chain(c.related.iter_mut()) {
+            for i in c
+                .items
+                .iter_mut()
+                .chain(c.related.iter_mut())
+                .chain(c.spare.iter_mut())
+            {
                 let key = (i.media_type == "tv", i.tmdb_id);
                 i.title_id = have.get(&key).map(i64::to_string);
                 if i.title_id.is_none() {
@@ -1268,12 +1303,14 @@ fn certs_from(v: &Value, tv: bool) -> Certs {
     out
 }
 
-/// The age an entry is meant for in the first of `order`'s countries that rates it.
+/// The age an entry is meant for: the strictest rating any of `order`'s countries gives it
+/// (the caller's, the server's, then the US), or None when none of them rates it.
 fn age_in(certs: &Certs, order: &[String]) -> Option<i32> {
     order
         .iter()
-        .find_map(|c| certs.get(c))
-        .and_then(|r| crate::parental::rating_age(r))
+        .filter_map(|c| certs.get(c))
+        .filter_map(|r| crate::parental::rating_age(r))
+        .max()
 }
 
 async fn certs_of(tmdb: &tachyon_metadata::TmdbClient, tv: bool, id: i64) -> Option<Certs> {
@@ -1298,9 +1335,14 @@ async fn certs_of(tmdb: &tachyon_metadata::TmdbClient, tv: bool, id: i64) -> Opt
     Some(c)
 }
 
-/// The charts cut down to what a profile limited to `max_age` may see: entries the library has
-/// and the caller may open (already so by `title_id`), and the others only when TMDB rates them
-/// within the limit (no rating: left out). Ranks count again from 1 and empty charts go.
+/// How many entries a chart has.
+const TOP: usize = 10;
+
+/// The charts cut down to what a profile limited to `max_age` may see, still ten long where the
+/// service has enough: entries the library has and the caller may open (`title_id`), and the
+/// others only when TMDB rates them within the limit in the caller's country, the server's and
+/// the US (no rating, or one over the limit anywhere: left out). What's missing is filled from
+/// the service's next most popular. Ranks count from 1 and empty charts go.
 async fn for_age_limit(
     state: &ApiState,
     charts: Vec<Chart>,
@@ -1310,45 +1352,69 @@ async fn for_age_limit(
     let Some(tmdb) = state.enricher.as_deref().map(|e| e.tmdb()) else {
         return vec![];
     };
-    let order = tachyon_metadata::tmdb::country_order(region);
-    let mut todo: Vec<(bool, i64)> = charts
-        .iter()
-        .flat_map(|c| &c.items)
-        .filter(|i| i.title_id.is_none())
-        .map(|i| (i.media_type == "tv", i.tmdb_id))
-        .collect();
-    todo.sort_unstable();
-    todo.dedup();
-    let ages: HashMap<(bool, i64), Option<i32>> = futures::stream::iter(todo)
-        .map(|(tv, id)| {
-            let order = &order;
-            async move {
-                (
-                    (tv, id),
-                    certs_of(tmdb, tv, id).await.and_then(|c| age_in(&c, order)),
-                )
+    let home = self::region(state.catalog.pool()).await;
+    let mut order: Vec<String> = vec![];
+    for c in region.into_iter().chain([home.as_str(), "US"]) {
+        let c = c.trim().to_uppercase();
+        if !c.is_empty() && !order.contains(&c) {
+            order.push(c);
+        }
+    }
+    let fits = |ages: &HashMap<(bool, i64), Option<i32>>, i: &ChartItem| {
+        i.title_id.is_some()
+            || ages
+                .get(&(i.media_type == "tv", i.tmdb_id))
+                .copied()
+                .flatten()
+                .is_some_and(|a| a <= max_age)
+    };
+    let mut ages: HashMap<(bool, i64), Option<i32>> = HashMap::new();
+    let mut out = vec![];
+    for mut c in charts {
+        let mut kept: Vec<ChartItem> = vec![];
+        let mut rest = std::mem::take(&mut c.spare).into_iter();
+        let mut todo: Vec<ChartItem> = std::mem::take(&mut c.items);
+        // the chart's own entries first, then the spare ones in batches until ten fit
+        loop {
+            let need: Vec<(bool, i64)> = todo
+                .iter()
+                .filter(|i| i.title_id.is_none())
+                .map(|i| (i.media_type == "tv", i.tmdb_id))
+                .filter(|k| !ages.contains_key(k))
+                .collect();
+            let found: Vec<((bool, i64), Option<i32>)> = futures::stream::iter(need)
+                .map(|(tv, id)| {
+                    let order = &order;
+                    async move {
+                        (
+                            (tv, id),
+                            certs_of(tmdb, tv, id).await.and_then(|c| age_in(&c, order)),
+                        )
+                    }
+                })
+                .buffer_unordered(8)
+                .collect()
+                .await;
+            ages.extend(found);
+            kept.extend(todo.into_iter().filter(|i| fits(&ages, i)));
+            if kept.len() >= TOP {
+                break;
             }
-        })
-        .buffer_unordered(8)
-        .collect()
-        .await;
-    charts
-        .into_iter()
-        .filter_map(|mut c| {
-            c.items.retain(|i| {
-                i.title_id.is_some()
-                    || ages
-                        .get(&(i.media_type == "tv", i.tmdb_id))
-                        .copied()
-                        .flatten()
-                        .is_some_and(|a| a <= max_age)
-            });
-            for (n, i) in c.items.iter_mut().enumerate() {
-                i.rank = n + 1;
+            todo = rest.by_ref().take(16).collect();
+            if todo.is_empty() {
+                break;
             }
-            (!c.items.is_empty()).then_some(c)
-        })
-        .collect()
+        }
+        kept.truncate(TOP);
+        for (n, i) in kept.iter_mut().enumerate() {
+            i.rank = n + 1;
+        }
+        c.items = kept;
+        if !c.items.is_empty() {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The country the caller is connecting from, when the request came through Cloudflare (its
@@ -1398,6 +1464,10 @@ async fn current_in(
     if stale {
         let st = state.clone();
         tokio::spawn(async move { rebuild(&st).await });
+    }
+    let mut charts = charts;
+    if max_age.is_none() {
+        charts.iter_mut().for_each(|c| c.spare.clear());
     }
     let charts = with_library(state, a, charts).await?;
     Ok(match max_age {
@@ -1571,6 +1641,7 @@ mod tests {
             week: None,
             items,
             related: vec![],
+            spare: vec![],
         };
         let by_region = vec![
             (
@@ -1645,6 +1716,15 @@ mod tests {
         assert_eq!(age_in(&c, &order("AU")), Some(15));
         assert_eq!(age_in(&c, &order("GB")), Some(15)); // GB none, then AU
         assert_eq!(age_in(&Certs::new(), &order("AU")), None);
+        // the strictest country wins, so a G in one place and an R in another is an R
+        let mut c = Certs::new();
+        c.insert("US".into(), "G".into());
+        c.insert("AU".into(), "MA15+".into());
+        assert_eq!(age_in(&c, &order("US")), Some(15));
+        // a country that doesn't rate it doesn't make it unrated
+        let mut c = Certs::new();
+        c.insert("US".into(), "G".into());
+        assert_eq!(age_in(&c, &order("AU")), Some(0));
     }
 
     use super::*;
@@ -1669,6 +1749,7 @@ mod tests {
             week: None,
             items: vec![],
             related: vec![],
+            spare: vec![],
         };
         assert_eq!(
             hero_label(&c("Top 10 shows on Netflix in Australia", "official"), 2),

@@ -182,7 +182,7 @@ pub async fn used(
     let rows: Vec<(Option<Value>, Option<Value>)> = sqlx::query_as(
         "SELECT seasons, episodes FROM media_requests
          WHERE user_id = $1 AND media_type = $2 AND status <> 'declined' AND created_at > now() - make_interval(days => $3::int)
-           AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)",
+           AND profile_id IS NOT NULL AND ($4::bigint IS NULL OR profile_id = $4)",
     )
     .bind(user)
     .bind(media_type)

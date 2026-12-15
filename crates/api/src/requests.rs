@@ -565,7 +565,7 @@ async fn open_parts(
     tmdb_id: i64,
 ) -> Result<Option<(Option<Vec<i32>>, Vec<Ep>)>, ApiError> {
     let row: Option<(Option<Value>, Option<Value>, String)> =
-        sqlx::query_as("SELECT seasons, episodes, status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3 AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)").bind(media_type).bind(tmdb_id).bind(a.user).bind(crate::reqperm::profile_scope(pool, a).await?).fetch_optional(pool).await?;
+        sqlx::query_as("SELECT seasons, episodes, status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3 AND profile_id IS NOT NULL AND ($4::bigint IS NULL OR profile_id = $4)").bind(media_type).bind(tmdb_id).bind(a.user).bind(crate::reqperm::profile_scope(pool, a).await?).fetch_optional(pool).await?;
     Ok(row
         .filter(|r| !matches!(r.2.as_str(), "available" | "declined"))
         .map(|(s, e, _)| {
@@ -609,10 +609,10 @@ async fn create(
     if b.seasons.is_none() && b.episodes.is_none() {
         let other: Option<(i64, String, Option<i32>, Option<String>)> = sqlx::query_as(
             "SELECT id, title, year, poster_path FROM media_requests
-              WHERE media_type = $1 AND tmdb_id = $2 AND (user_id <> $3 OR ($4::bigint IS NOT NULL AND profile_id IS NOT NULL AND profile_id <> $4)) AND status NOT IN ('declined', 'available')
+              WHERE media_type = $1 AND tmdb_id = $2 AND (user_id <> $3 OR profile_id IS NULL OR ($4::bigint IS NOT NULL AND profile_id <> $4)) AND status NOT IN ('declined', 'available')
                 AND seasons IS NULL AND episodes IS NULL
                 AND NOT EXISTS (SELECT 1 FROM media_requests m WHERE m.media_type = $1 AND m.tmdb_id = $2 AND m.user_id = $3
-                                AND ($4::bigint IS NULL OR m.profile_id IS NULL OR m.profile_id = $4))
+                                AND m.profile_id IS NOT NULL AND ($4::bigint IS NULL OR m.profile_id = $4))
               ORDER BY created_at LIMIT 1",
         )
         .bind(&b.media_type)
@@ -796,7 +796,7 @@ async fn native_create(
     };
     let before: Option<String> = sqlx::query_scalar(
         "SELECT status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3
-          AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)",
+          AND profile_id IS NOT NULL AND ($4::bigint IS NULL OR profile_id = $4)",
     )
     .bind(&b.media_type)
     .bind(b.tmdb_id)
@@ -893,8 +893,11 @@ struct Row {
 }
 
 /// Does a request belong to the caller's profile (any of the account's, when `scope` is None)?
+///
+/// A request with no profile was made by the server itself (a Top 10 title it asked for), and is
+/// nobody's: it only counts as "requested" for everyone.
 fn mine_profile(profile: Option<i64>, scope: Option<i64>) -> bool {
-    scope.is_none() || profile.is_none() || profile == scope
+    profile.is_some() && (scope.is_none() || profile == scope)
 }
 
 /// Seerr request status: 1 pending approval, 2 approved, 3 declined, 4 failed, 5 completed;
@@ -934,7 +937,7 @@ async fn list(
         "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.profile_id, r.decline_reason, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
                 (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
-         WHERE ($1 OR (r.user_id = $2 AND ($4::bigint IS NULL OR r.profile_id IS NULL OR r.profile_id = $4))) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
+         WHERE ($1 OR (r.user_id = $2 AND r.profile_id IS NOT NULL AND ($4::bigint IS NULL OR r.profile_id = $4))) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
     )
     .bind(all)
     .bind(a.user)
@@ -2059,10 +2062,11 @@ mod tests {
         assert!(super::mine_profile(Some(1), Some(1)));
         assert!(!super::mine_profile(Some(2), Some(1)));
         assert!(
-            super::mine_profile(None, Some(1)),
-            "older requests have no profile"
+            !super::mine_profile(None, Some(1)),
+            "the server's own requests are nobody's"
         );
         assert!(super::mine_profile(Some(2), None), "whole account");
+        assert!(!super::mine_profile(None, None));
     }
 
     use super::*;

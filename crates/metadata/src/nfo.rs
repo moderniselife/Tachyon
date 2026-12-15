@@ -521,15 +521,25 @@ impl NfoImporter {
     }
 
     /// Titles whose NFO has not been looked for: movies and shows, and the episodes of shows that
-    /// have a `tvshow.nfo`.
+    /// have a `tvshow.nfo`. Movies and shows come from a small index of the unchecked ones, and
+    /// episodes are reached from the few shows with an NFO, rather than looking at every one of
+    /// the (hundreds of thousands of) episodes that are never checked.
     pub async fn pending(&self, limit: i64, exclude: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT t.id FROM titles t
-             LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
-             LEFT JOIN titles sh ON sh.id = se.parent_id
-             WHERE NOT (t.metadata ? 'nfoCheckedAt') AND t.id <> ALL($2)
-               AND (t.kind IN ('movie', 'show') OR (t.kind = 'episode' AND sh.metadata->>'nfo' = 'true'))
-             ORDER BY (t.kind = 'episode'), t.added_at DESC, t.id DESC LIMIT $1",
+            "SELECT id FROM (
+               (SELECT t.id, false AS ep, t.added_at FROM titles t
+                 WHERE t.kind IN ('movie', 'show') AND NOT (t.metadata ? 'nfoCheckedAt')
+                   AND t.id <> ALL($2)
+                 ORDER BY t.added_at DESC, t.id DESC LIMIT $1)
+               UNION ALL
+               (SELECT t.id, true, t.added_at FROM titles sh
+                  JOIN titles se ON se.parent_id = sh.id
+                  JOIN titles t ON t.parent_id = se.id AND t.kind = 'episode'
+                 WHERE sh.kind = 'show' AND sh.metadata->>'nfo' = 'true'
+                   AND NOT (t.metadata ? 'nfoCheckedAt') AND t.id <> ALL($2)
+                 ORDER BY t.added_at DESC, t.id DESC LIMIT $1)
+             ) x
+             ORDER BY ep, added_at DESC, id DESC LIMIT $1",
         )
         .bind(limit)
         .bind(exclude)

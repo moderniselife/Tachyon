@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useWatchlistItems } from '../api/hooks';
+import { useFavorites, useWatchlistItems } from '../api/hooks';
 import { useDownloads } from '../api/downloads';
 import { useMyRequests, useRequestsStatus } from '../api/requests';
 import { useYouTubeStatus } from '../api/youtube';
@@ -17,6 +17,7 @@ export default function MyStuff() {
   const { profile, user } = useAuth();
   const name = profile?.name ?? user?.name ?? 'You';
   const list = useWatchlistItems();
+  const loved = useFavorites();
   const downloads = useDownloads();
   const reqStatus = useRequestsStatus();
   const requests = useMyRequests('mine');
@@ -53,6 +54,17 @@ export default function MyStuff() {
         <section className="row">
           <h2 className="row-title">My List</h2>
           <p className="empty">Nothing saved yet. Press + on anything to keep it here.</p>
+        </section>
+      )}
+
+      {(loved.data?.items.length ?? 0) > 0 ? (
+        <Row id="mine-loved" title="Loved">
+          {loved.data!.items.slice(0, 40).map((t) => <PosterCard key={t.id} item={t} />)}
+        </Row>
+      ) : (
+        <section className="row">
+          <h2 className="row-title">Loved</h2>
+          <p className="empty">Press the heart on anything you love: it lands here, and your recommendations learn from it.</p>
         </section>
       )}
 

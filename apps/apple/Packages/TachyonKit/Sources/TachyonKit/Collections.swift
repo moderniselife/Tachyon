@@ -129,6 +129,11 @@ public extension TachyonClient {
         try await get("/collections/\(Self.segment(id))/titles", query: ["limit": String(limit), "cursor": cursor])
     }
 
+    /// What this profile hearted, newest first.
+    func favorites(cursor: String? = nil, limit: Int = 60) async throws -> Page<TitleCard> {
+        try await get("/favorites", query: ["limit": String(limit), "cursor": cursor])
+    }
+
     func watchlist(cursor: String? = nil, limit: Int = 60) async throws -> Page<TitleCard> {
         try await get("/watchlist", query: ["limit": String(limit), "cursor": cursor])
     }

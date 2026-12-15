@@ -394,6 +394,7 @@ struct RequestLine: View {
 struct MyStuffView: View {
     @Environment(AppModel.self) private var app
     @State private var list = Loadable<Page<TitleCard>>()
+    @State private var loved = Loadable<Page<TitleCard>>()
     @State private var requests = Loadable<[MediaRequest]>()
     @State private var showSettings = false
 
@@ -429,6 +430,32 @@ struct MyStuffView: View {
                         .scrollClipDisabled()
                     } else if list.value != nil {
                         Text("Nothing saved yet. Press + on anything to keep it here.")
+                            .bodyText(14)
+                            .foregroundStyle(Palette.ink2)
+                            .padding(.horizontal, Metrics.gutter)
+                    }
+                }
+                // Loved: what they hearted (Discover learns from it and stops suggesting it)
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle("Loved").padding(.horizontal, Metrics.gutter)
+                    if let items = loved.value?.items, !items.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: Metrics.rowSpacing) {
+                                ForEach(items.prefix(40)) { t in
+                                    NavigationLink(value: Route.title(t.id)) {
+                                        ArtView(art: t.art, title: t.title, shape: .poster, titleSize: 14, pixelWidth: 300)
+                                            .frame(width: Metrics.posterWidth, height: Metrics.posterHeight)
+                                            .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+                                    }
+                                    .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                                    .accessibilityLabel(t.title)
+                                }
+                            }
+                            .padding(.horizontal, Metrics.gutter)
+                        }
+                        .scrollClipDisabled()
+                    } else if loved.value != nil {
+                        Text("Press the heart on anything you love: it lands here, and your recommendations learn from it.")
                             .bodyText(14)
                             .foregroundStyle(Palette.ink2)
                             .padding(.horizontal, Metrics.gutter)
@@ -493,6 +520,7 @@ struct MyStuffView: View {
         .ambientPage()
         .task(id: app.refreshToken) {
             await list.run(app: app) { try await $0.watchlist(limit: 20) }
+            await loved.run(app: app) { try await $0.favorites(limit: 40) }
             if app.requestsStatus?.enabled == true { await requests.run(app: app) { try await $0.myRequests() } }
         }
         .sheet(isPresented: $showSettings) {

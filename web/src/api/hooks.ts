@@ -78,6 +78,8 @@ export function useCollectionTitles(id: string) {
 }
 
 export const useMarks = () => useQuery({ queryKey: ['marks'], queryFn: ({ signal }) => api.get<Marks>('/marks', undefined, signal), staleTime: 30_000 });
+/** Everything this profile has hearted, newest first. */
+export const useFavorites = () => useQuery({ queryKey: ['favorites'], queryFn: ({ signal }) => api.get<Page<TitleCard>>('/favorites', { limit: 200 }, signal) });
 export const useWatchlistItems = () => useQuery({ queryKey: ['watchlist'], queryFn: ({ signal }) => api.get<Page<TitleCard>>('/watchlist', { limit: 200 }, signal) });
 
 function invalidateMarks(qc: ReturnType<typeof useQueryClient>) {

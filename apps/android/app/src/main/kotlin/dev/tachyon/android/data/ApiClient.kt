@@ -232,6 +232,8 @@ class ApiClient(
     suspend fun discover(pick: Int, genre: String?) = get("/discover", DiscoverPage.serializer(), mapOf("pick" to pick.takeIf { it > 0 }?.toString(), "genre" to genre))
     suspend fun notInterested(id: String) = postUnit("/titles/$id/not-interested")
     suspend fun recordDiscoverOpen(id: String) = runCatching { postUnit("/taste/events", "{\"titleId\":\"$id\",\"kind\":\"open\",\"source\":\"discover\"}") }
+    /** What this profile hearted, newest first. */
+    suspend fun favorites() = get("/favorites", Page.serializer(TitleCard.serializer()), mapOf("limit" to "60"))
     suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
     suspend fun setWatchlist(id: String, on: Boolean) = if (on) putUnit("/titles/$id/watchlist") else call("DELETE", "/titles/$id/watchlist") { }
     /** The title page opened: the server prepares the file Play would start (one round trip to a slow source). */

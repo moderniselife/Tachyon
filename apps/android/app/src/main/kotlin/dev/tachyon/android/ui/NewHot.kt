@@ -261,9 +261,11 @@ fun RequestLine(r: MediaRequest, onPlay: (String) -> Unit) {
 
 class MyStuffVm(private val app: AppContainer) : androidx.lifecycle.ViewModel() {
     var list by mutableStateOf<List<TitleCard>>(emptyList()); private set
+    var loved by mutableStateOf<List<TitleCard>?>(null); private set
     var requests by mutableStateOf<List<MediaRequest>>(emptyList()); private set
     init {
         viewModelScope.launch { list = runCatching { app.api.watchlist(null).items }.getOrDefault(emptyList()) }
+        viewModelScope.launch { loved = runCatching { app.api.favorites().items }.getOrDefault(emptyList()) }
         viewModelScope.launch { requests = runCatching { app.api.myRequests() }.getOrDefault(emptyList()) }
     }
 }
@@ -310,6 +312,18 @@ fun MyStuffScreen(
                 } else {
                     LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(vm.list.take(20), key = { it.id }) { t -> PosterCard(t, { onOpenTitle(t.id) }) }
+                    }
+                }
+            }
+        }
+        item {
+            Section("Loved") {
+                val l = vm.loved
+                if (l != null && l.isEmpty()) {
+                    Text("Press the heart on anything you love: it lands here, and your recommendations learn from it.", color = TColors.Ink2, fontSize = 14.sp, modifier = Modifier.padding(horizontal = pad))
+                } else if (l != null) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(l.take(40), key = { it.id }) { t -> PosterCard(t, { onOpenTitle(t.id) }) }
                     }
                 }
             }

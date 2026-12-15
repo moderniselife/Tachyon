@@ -1213,7 +1213,9 @@ pub async fn auto_request(pool: &PgPool, cfg: &HideConfig) -> Result<usize, ApiE
         if let Some(q) = perms.quota_for(media_type) {
             let eps: Vec<(i32, i32)> = episodes.iter().map(|e| (e.season, e.episode)).collect();
             let cost = crate::reqperm::cost(media_type, None, &eps);
-            if crate::reqperm::used(pool, owner, media_type, q.days).await? + cost > q.limit {
+            if crate::reqperm::used(pool, owner, profile, media_type, q.days).await? + cost
+                > q.limit
+            {
                 continue;
             }
         }
@@ -1768,7 +1770,7 @@ pub(crate) async fn request_english(
     let row: (i64,) = sqlx::query_as(
         "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, backend, status, episodes, detail, want_audio)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'native', $9, $10, $11, 'en')
-         ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, backend = 'native', want_audio = 'en',
+         ON CONFLICT (media_type, tmdb_id, user_id, (coalesce(profile_id, 0))) DO UPDATE SET seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, backend = 'native', want_audio = 'en',
              status = CASE WHEN media_requests.status IN ('declined', 'failed', 'available', 'pending') THEN EXCLUDED.status ELSE media_requests.status END,
              attempts = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') THEN 0 ELSE media_requests.attempts END,
              fulfilled = CASE WHEN media_requests.status IN ('declined', 'failed', 'available') THEN '[]'::jsonb ELSE media_requests.fulfilled END,

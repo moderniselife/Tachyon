@@ -13,13 +13,20 @@ final class LiveController {
         case loading
         case playing
         case failed(String)
+        /// The server went away (a restart or an update): the channel starts again by itself.
+        case restarting
     }
 
     var phase: Phase = .loading
     var session: LivePlaySession?
+    /// The channel's name, kept through a restart for the "Tachyon is restarting" card.
+    var channelName: String?
     let player = AVPlayer()
 
     @ObservationIgnored private var client: TachyonClient?
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private var channelId: String?
+    @ObservationIgnored private var waitTask: Task<Void, Never>?
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     /// Which start the watchdogs belong to (a retry or a new channel makes older ones moot).
     @ObservationIgnored private var attempt = 0
@@ -27,6 +34,8 @@ final class LiveController {
     func start(channelId: String, app: AppModel) async {
         guard let client = app.client else { return }
         self.client = client
+        self.app = app
+        self.channelId = channelId
         phase = .loading
         attempt += 1
         let mine = attempt
@@ -49,13 +58,28 @@ final class LiveController {
                 return
             }
             session = live
+            channelName = live.channel.name
             let item = AVPlayerItem(url: url)
             player.replaceCurrentItem(with: item)
             item.publisher(for: \.status)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] status in
                     Task { @MainActor in
-                        if status == .failed { self?.phase = .failed(item.error?.localizedDescription ?? "The channel could not be played.") }
+                        if status == .failed { self?.failedOrRestarting(item.error?.localizedDescription ?? "The channel could not be played.") }
+                    }
+                }
+                .store(in: &cancellables)
+            // stuck buffering for 10 s once it had started: maybe the server went away
+            player.publisher(for: \.timeControlStatus)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] status in
+                    guard status == .waitingToPlayAtSpecifiedRate else { return }
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(10))
+                        guard let self, self.attempt == mine, self.phase == .playing,
+                              self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+                              self.player.currentTime().seconds > 0.1, let client = self.client else { return }
+                        if await !client.serverUp() { self.serverGone() }
                     }
                 }
                 .store(in: &cancellables)
@@ -77,14 +101,46 @@ final class LiveController {
             if let e = error as? ApiError, e.code == "tuner_busy" || e.status == 409 {
                 phase = .failed("Every tuner is busy with other channels or recordings. Try again in a moment.")
             } else if let e = error as? ApiError, e.status == 502 {
-                phase = .failed("The channel did not start. The tuner may be unreachable.")
+                failedOrRestarting("The channel did not start. The tuner may be unreachable.")
             } else {
-                phase = .failed(error.localizedDescription)
+                failedOrRestarting(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Something failed: a restart if the server isn't answering, otherwise a real failure.
+    private func failedOrRestarting(_ reason: String) {
+        guard let client else { phase = .failed(reason); return }
+        Task { @MainActor in
+            if await client.serverUp() { self.phase = .failed(reason) } else { self.serverGone() }
+        }
+    }
+
+    /// Hold on "Tachyon is restarting" and check every few seconds; when the server answers, start
+    /// the channel again (the old session went with the server).
+    private func serverGone() {
+        if phase == .restarting { return }
+        cancellables.removeAll()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        session = nil
+        phase = .restarting
+        waitTask?.cancel()
+        waitTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, let client = self.client, let app = self.app, let id = self.channelId else { return }
+                if await client.serverUp() {
+                    await self.start(channelId: id, app: app)
+                    return
+                }
             }
         }
     }
 
     func stop() {
+        waitTask?.cancel()
+        waitTask = nil
         cancellables.removeAll()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -175,6 +231,8 @@ struct LivePlayerScreen: View {
                         .buttonStyle(SecondaryButtonStyle())
                         .padding(.top, 8)
                 }
+            case .restarting:
+                ServerRestartingCard(live: true, atMs: 0, title: controller.channelName) { app.livePlaying = nil }
             case .failed(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)
@@ -204,6 +262,36 @@ struct LivePlayerScreen: View {
             NowWatching.shared.end(controller.player)
             controller.stop()
         }
+    }
+}
+
+/// "Tachyon is restarting", for the Live TV and YouTube players (the film and episode player has
+/// its own in its status view): the stream comes back by itself when the server does.
+struct ServerRestartingCard: View {
+    let live: Bool
+    let atMs: Int
+    let title: String?
+    let onLeave: () -> Void
+
+    var body: some View {
+        VStack(spacing: Metrics.pick(16, tv: 28)) {
+            Circle().fill(Color.accentColor).frame(width: 14, height: 14)
+                .phaseAnimator([0.3, 1.0]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 1.2) }
+                .accessibilityHidden(true)
+            Text("Tachyon is restarting")
+                .display(Metrics.pick(22, tv: 40), weight: 600)
+                .foregroundStyle(Palette.text)
+            Text(live
+                 ? "The server is being updated. As soon as it's back, \(title ?? "the channel") comes back on by itself. No need to do anything."
+                 : "The server is being updated. As soon as it's back, \(title ?? "this") carries on from \(Format.timecode(ms: atMs)). No need to do anything.")
+                .bodyText(Metrics.pick(15, tv: 24))
+                .foregroundStyle(Palette.soft)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+            Button("Leave the player", action: onLeave).buttonStyle(SecondaryButtonStyle())
+        }
+        .padding(32)
+        .accessibilityElement(children: .contain)
     }
 }
 

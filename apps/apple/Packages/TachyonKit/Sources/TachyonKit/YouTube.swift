@@ -206,9 +206,10 @@ public extension TachyonClient {
     }
 
     /// Starts a video (where the profile left off, unless `restart`). `maxHeight` caps the picture.
-    func youtubePlay(_ id: String, restart: Bool = false, maxHeight: Int? = nil) async throws -> YouTubePlay {
-        struct B: Encodable { let restart: Bool; let maxHeight: Int? }
-        return try decode(try await send("POST", "/youtube/videos/\(id)/play", body: try JSONEncoder().encode(B(restart: restart, maxHeight: maxHeight))))
+    /// `startS`: carry on from here (after a server restart), instead of where the profile got to.
+    func youtubePlay(_ id: String, restart: Bool = false, maxHeight: Int? = nil, startS: Double? = nil) async throws -> YouTubePlay {
+        struct B: Encodable { let restart: Bool; let maxHeight: Int?; let startS: Double? }
+        return try decode(try await send("POST", "/youtube/videos/\(id)/play", body: try JSONEncoder().encode(B(restart: restart, maxHeight: maxHeight, startS: startS))))
     }
 
     func youtubeProgress(_ id: String, positionS: Double, durationS: Double?) async throws {

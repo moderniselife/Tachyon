@@ -962,7 +962,7 @@ private fun PartyPanel(link: PartyLink, serverBase: String, curPos: () -> Long, 
 
 /** The server is away (a restart or an update): calm, and playback carries on by itself from [atMs]. */
 @Composable
-private fun ServerRestarting(atMs: Long, onLeave: () -> Unit) {
+internal fun ServerRestarting(atMs: Long, onLeave: () -> Unit, live: Boolean = false, title: String? = null) {
     val tv = LocalIsTv.current
     val accent = LocalAccent.current
     val focus = remember { FocusRequester() }
@@ -975,7 +975,8 @@ private fun ServerRestarting(atMs: Long, onLeave: () -> Unit) {
             Box(Modifier.size(14.dp).clip(CircleShape).background(accent.copy(alpha = glow)))
             Text("Tachyon is restarting", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 34.sp else 22.sp)
             Text(
-                "The server is being updated. As soon as it's back, this carries on from ${Format.clock(atMs)}. No need to do anything.",
+                if (live) "The server is being updated. As soon as it's back, ${title ?: "the channel"} comes back on by itself. No need to do anything."
+                else "The server is being updated. As soon as it's back, ${title ?: "this"} carries on from ${Format.clock(atMs)}. No need to do anything.",
                 color = TColors.Muted2, fontSize = if (tv) 20.sp else 15.sp, lineHeight = if (tv) 28.sp else 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             TButton("Leave the player", onLeave, Modifier.focusRequester(focus))

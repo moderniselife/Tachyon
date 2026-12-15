@@ -211,9 +211,10 @@ class ApiClient(
     suspend fun youtubeFeed(feed: YouTubeFeed) = get("/youtube/feed/${feed.path}", YouTubeList.serializer(), mapOf("limit" to "60")).items
     suspend fun youtubeSearch(q: String) = get("/youtube/search", YouTubeList.serializer(), mapOf("q" to q, "limit" to "40")).items
     suspend fun youtubeChannel(id: String) = get("/youtube/channel/$id", YouTubeChannelPage.serializer(), mapOf("limit" to "60"))
-    suspend fun youtubePlay(id: String, restart: Boolean = false, maxHeight: Int? = null) =
+    suspend fun youtubePlay(id: String, restart: Boolean = false, maxHeight: Int? = null, startS: Double? = null) =
         post("/youtube/videos/$id/play", YouTubePlay.serializer(), kotlinx.serialization.json.buildJsonObject {
             put("restart", kotlinx.serialization.json.JsonPrimitive(restart))
+            if (startS != null && startS > 0) put("startS", kotlinx.serialization.json.JsonPrimitive(startS))
             if (maxHeight != null) put("maxHeight", kotlinx.serialization.json.JsonPrimitive(maxHeight))
         }.toString())
     suspend fun youtubeProgress(id: String, positionS: Double, durationS: Double?) =

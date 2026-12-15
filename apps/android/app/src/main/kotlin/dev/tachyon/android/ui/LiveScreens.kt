@@ -304,6 +304,11 @@ private fun RecordingsTab(vm: RecordingsVm, onPlay: (String) -> Unit) {
 
 @Composable
 fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Unit) {
+    if (vm.restarting) {
+        val name = (vm.session as? Load.Ok)?.value?.channel?.name ?: channels.firstOrNull { it.id == vm.channelId }?.name
+        ServerRestarting(0L, { vm.stayAway(); onExit() }, live = true, title = name)
+        return
+    }
     when (val s = vm.session) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             BackHandler { onExit() }
@@ -357,11 +362,13 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) started = true }
-            override fun onPlayerError(e: PlaybackException) { error = e.localizedMessage ?: "Playback failed" }
+            override fun onPlayerError(e: PlaybackException) { val why = e.localizedMessage ?: "Playback failed"; vm.checkServer { error = why } }
         }
         player.addListener(l)
         onDispose { vm.stop(session.id); player.removeListener(l); player.release() }
     }
+    // stuck buffering after it had started: maybe the server went away
+    LaunchedEffect(buffering, started) { if (buffering && started) { delay(10_000); vm.checkServer { } } }
     LaunchedEffect(overlay, last) { if (overlay) { delay(5000); if (System.currentTimeMillis() - last >= 4900) overlay = false } }
     val idx = channels.indexOfFirst { it.id == session.channel.id }
     fun zap(d: Int) {

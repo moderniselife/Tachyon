@@ -263,9 +263,32 @@ class RecordingsVm(private val app: AppContainer) : ViewModel() {
 class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewModel() {
     var session by mutableStateOf<Load<LivePlaySession>>(Load.Loading); private set
     var channels by mutableStateOf<List<Channel>>(emptyList()); private set
+    /** The server went away (a restart or an update): "Tachyon is restarting", then the channel
+     *  starts again by itself. */
+    var restarting by mutableStateOf(false); private set
+    private var waitJob: kotlinx.coroutines.Job? = null
     init {
         start(channelId)
     }
+
+    fun serverGone() {
+        if (restarting) return
+        restarting = true
+        waitJob?.cancel()
+        waitJob = viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(3000)
+                if (app.api.serverUp()) { restarting = false; start(channelId); return@launch }
+            }
+        }
+    }
+
+    /** Something failed: if the server is gone, wait for it; else [orElse] (show the failure). */
+    fun checkServer(orElse: () -> Unit) {
+        viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() }
+    }
+
+    fun stayAway() { waitJob?.cancel(); restarting = false }
 
     fun start(id: String) {
         channelId = id
@@ -273,6 +296,7 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
         viewModelScope.launch {
             // a start that never answers gives up after 75 s (the server allows 45 s and a retry)
             val r = kotlinx.coroutines.withTimeoutOrNull(75_000) { loading { app.api.livePlay(id, app.deviceProfile) } }
+            if (channelId == id && r is Load.Err && !app.api.serverUp()) { serverGone(); return@launch }
             if (channelId == id) session = r ?: Load.Err("This channel didn't start. It may be off air or not working right now: try another channel.")
         }
         // the channels either side, for channel up and down (not all 20,000)

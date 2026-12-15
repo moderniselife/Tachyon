@@ -113,9 +113,42 @@ class YouTubeChannelVm(private val app: AppContainer, private val id: String) : 
 
 class YouTubePlayerVm(private val app: AppContainer, val videoId: String, private val restart: Boolean) : ViewModel() {
     var play by mutableStateOf<Load<YouTubePlay>>(Load.Loading); private set
+    /** Where the video was last seen playing, to carry on from after a server restart. */
+    var lastPosS = 0.0
+    /** The server went away (a restart or an update): "Tachyon is restarting", then the video
+     *  starts again where it was. */
+    var restarting by mutableStateOf(false); private set
+    var wasLive = false; private set
+    private var waitJob: kotlinx.coroutines.Job? = null
     init { start() }
-    fun start() { play = Load.Loading; viewModelScope.launch { play = loading { app.api.youtubePlay(videoId, restart) } } }
-    fun report(positionS: Double, durationS: Double?) { app.scope.launch { runCatching { app.api.youtubeProgress(videoId, positionS, durationS) } } }
+    fun start() {
+        play = Load.Loading
+        val from = lastPosS.takeIf { it > 0 }
+        viewModelScope.launch {
+            val r = loading { app.api.youtubePlay(videoId, restart && from == null, startS = from) }
+            if (r is Load.Err && !app.api.serverUp()) { serverGone(); return@launch }
+            if (r is Load.Ok) wasLive = r.value.live
+            play = r
+        }
+    }
+    fun serverGone() {
+        if (restarting) return
+        restarting = true
+        waitJob?.cancel()
+        waitJob = viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(3000)
+                if (app.api.serverUp()) { restarting = false; start(); return@launch }
+            }
+        }
+    }
+    /** Something failed: if the server is gone, wait for it; else [orElse] (show the failure). */
+    fun checkServer(orElse: () -> Unit) { viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() } }
+    fun stayAway() { waitJob?.cancel(); restarting = false }
+    fun report(positionS: Double, durationS: Double?) {
+        if (positionS > 0) lastPosS = positionS
+        app.scope.launch { runCatching { app.api.youtubeProgress(videoId, positionS, durationS) } }
+    }
     fun stop(session: String) { app.scope.launch { runCatching { app.api.youtubeStop(session) } } }
 }
 
@@ -304,6 +337,10 @@ fun YouTubeSignInRows(vm: YouTubeVm) {
 
 @Composable
 fun YouTubePlayerScreen(vm: YouTubePlayerVm, onExit: () -> Unit) {
+    if (vm.restarting) {
+        ServerRestarting((vm.lastPosS * 1000).toLong(), { vm.stayAway(); onExit() }, live = vm.wasLive, title = (vm.play as? Load.Ok)?.value?.video?.title)
+        return
+    }
     when (val s = vm.play) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             Spinner()
@@ -355,7 +392,11 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
     }
     DisposableEffect(player) {
         val l = object : Player.Listener {
-            override fun onPlayerError(e: PlaybackException) { error = e.localizedMessage ?: "Playback failed" }
+            override fun onPlayerError(e: PlaybackException) {
+                if (!play.live && player.currentPosition > 0) vm.lastPosS = player.currentPosition / 1000.0
+                val why = e.localizedMessage ?: "Playback failed"
+                vm.checkServer { error = why }
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) report() }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) report(ended = true) }
         }
@@ -363,9 +404,14 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
         onDispose { report(); vm.stop(play.id); player.removeListener(l); player.release() }
     }
     LaunchedEffect(player) {
+        var stuck = 0
         while (true) {
-            delay(15_000)
-            if (player.isPlaying) report()
+            delay(5_000)
+            if (player.isPlaying && !play.live && player.currentPosition > 0) vm.lastPosS = player.currentPosition / 1000.0
+            // stuck buffering for a while: maybe the server went away
+            stuck = if (player.playbackState == Player.STATE_BUFFERING && vm.lastPosS > 0) stuck + 1 else 0
+            if (stuck == 2) vm.checkServer { }
+            if (player.isPlaying && (System.currentTimeMillis() / 5000) % 3 == 0L) report()
         }
     }
     BackHandler { onExit() }

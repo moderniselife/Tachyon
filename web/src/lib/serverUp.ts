@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../api/client';
 
 /** Whether the Tachyon server answers right now (a few seconds at most). A proxy in front answering
@@ -29,4 +30,25 @@ export function waitForServer(onBack: () => void, everyMs = 3000): () => void {
   };
   timer = window.setTimeout(() => void tick(), everyMs);
   return () => { stopped = true; window.clearTimeout(timer); };
+}
+
+/** For a player: `check(orElse)` after something failed asks whether the server is there; if not,
+ *  `restarting` turns true (show "Tachyon is restarting") until it answers again, then `onBack`
+ *  runs once (start the stream again) and `restarting` turns false. If it is there, `orElse` runs
+ *  (the failure is real: show it). */
+export function useServerRestart(onBack: () => void): { restarting: boolean; check: (orElse: () => void) => void } {
+  const [restarting, setRestarting] = useState(false);
+  const back = useRef(onBack);
+  back.current = onBack;
+  const check = useCallback((orElse: () => void) => {
+    void serverUp().then((up) => (up ? orElse() : setRestarting(true)));
+  }, []);
+  useEffect(() => {
+    if (!restarting) return;
+    return waitForServer(() => {
+      setRestarting(false);
+      back.current();
+    });
+  }, [restarting]);
+  return { restarting, check };
 }

@@ -18,13 +18,22 @@ final class YouTubeController {
         case loading
         case playing
         case failed(String)
+        /// The server went away (a restart or an update): the video carries on by itself.
+        case restarting
     }
 
     var phase: Phase = .loading
     var play: YouTubePlay?
+    /// Kept through a restart: the title for the card, where it was, whether it's a live stream.
+    var title: String?
+    var lastSeconds: Double = 0
+    var wasLive = false
     let player = AVPlayer()
 
     @ObservationIgnored private var client: TachyonClient?
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private var videoId: String?
+    @ObservationIgnored private var waitTask: Task<Void, Never>?
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var lastReport = Date.distantPast
@@ -32,10 +41,14 @@ final class YouTubeController {
     func start(videoId: String, app: AppModel, restart: Bool = false) async {
         guard let client = app.client else { return }
         self.client = client
+        self.app = app
+        self.videoId = videoId
         phase = .loading
         PlatformAudio.activate(movie: true)
+        // after a server restart: carry on from where it was
+        let from = (!wasLive && lastSeconds > 0) ? lastSeconds : nil
         do {
-            let p = try await client.youtubePlay(videoId, restart: restart)
+            let p = try await client.youtubePlay(videoId, restart: restart && from == nil, startS: from)
             if Task.isCancelled {
                 try? await client.youtubeStop(session: p.id)
                 return
@@ -46,6 +59,8 @@ final class YouTubeController {
                 return
             }
             play = p
+            title = p.video.title
+            wasLive = p.live
             let item = AVPlayerItem(url: url)
             #if os(tvOS)
             item.externalMetadata = [Self.meta(.commonIdentifierTitle, p.video.title), Self.meta(.iTunesMetadataTrackSubTitle, p.video.channel ?? "YouTube")]
@@ -55,7 +70,7 @@ final class YouTubeController {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] status in
                     Task { @MainActor in
-                        if status == .failed { self?.phase = .failed(item.error?.localizedDescription ?? "The video could not be played.") }
+                        if status == .failed { self?.failedOrRestarting(item.error?.localizedDescription ?? "The video could not be played.") }
                     }
                 }
                 .store(in: &cancellables)
@@ -64,14 +79,66 @@ final class YouTubeController {
                 .sink { [weak self] _ in Task { @MainActor in self?.report(force: true, ended: true) } }
                 .store(in: &cancellables)
             timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1), queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.report(force: false) }
+                Task { @MainActor in self?.tick() }
             }
             phase = .playing
             player.play()
         } catch {
             if Task.isCancelled { return }
             app.handle(error)
-            phase = .failed(error.localizedDescription)
+            failedOrRestarting(error.localizedDescription)
+        }
+    }
+
+    /// Every 5 s: remember where it is, save progress now and then, and notice a stall that may be
+    /// the server going away.
+    @ObservationIgnored private var stalledTicks = 0
+    private func tick() {
+        let t = player.currentTime().seconds
+        if t.isFinite, t > 0, player.rate > 0, !wasLive { lastSeconds = t }
+        report(force: false)
+        if phase == .playing, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, t > 0.1 {
+            stalledTicks += 1
+            if stalledTicks == 2, let client {
+                Task { @MainActor in if await !client.serverUp() { self.serverGone() } }
+            }
+        } else {
+            stalledTicks = 0
+        }
+    }
+
+    /// Something failed: a restart if the server isn't answering, otherwise a real failure.
+    private func failedOrRestarting(_ reason: String) {
+        let t = player.currentTime().seconds
+        if t.isFinite, t > 0, !wasLive { lastSeconds = t }
+        guard let client else { phase = .failed(reason); return }
+        Task { @MainActor in
+            if await client.serverUp() { self.phase = .failed(reason) } else { self.serverGone() }
+        }
+    }
+
+    /// Hold on "Tachyon is restarting" and check every few seconds; when the server answers, start
+    /// the video again where it was (the old session went with the server).
+    private func serverGone() {
+        if phase == .restarting { return }
+        if let o = timeObserver { player.removeTimeObserver(o) }
+        timeObserver = nil
+        cancellables.removeAll()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        play = nil
+        stalledTicks = 0
+        phase = .restarting
+        waitTask?.cancel()
+        waitTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, let client = self.client, let app = self.app, let id = self.videoId else { return }
+                if await client.serverUp() {
+                    await self.start(videoId: id, app: app)
+                    return
+                }
+            }
         }
     }
 
@@ -98,6 +165,8 @@ final class YouTubeController {
     }
 
     func stop() {
+        waitTask?.cancel()
+        waitTask = nil
         report(force: true)
         if let o = timeObserver { player.removeTimeObserver(o) }
         timeObserver = nil
@@ -153,6 +222,8 @@ struct YouTubePlayerScreen: View {
                     ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                     Text("Getting the video from YouTube").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
                 }
+            case .restarting:
+                ServerRestartingCard(live: controller.wasLive, atMs: Int(controller.lastSeconds * 1000), title: controller.title) { app.youtubePlaying = nil }
             case .failed(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useServerRestart } from '../lib/serverUp';
+import { ServerRestarting } from '../player/ServerRestarting';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
 import { fmtViews, playYouTube, reportYouTube, stopYouTube, type YtPlay } from '../api/youtube';
@@ -45,6 +47,21 @@ function Watch({ id }: { id: string }) {
 
   const durationS = play?.durationMs ? play.durationMs / 1000 : 0;
 
+  // a server restart: "Tachyon is restarting", then the video starts again where it was
+  const [attempt, setAttempt] = useState(0);
+  const { restarting, check } = useServerRestart(() => {
+    setPlay(null);
+    setMediaError(null);
+    setWaiting(true);
+    setAttempt((a) => a + 1);
+  });
+  // stuck buffering after it had started: maybe the server went away
+  useEffect(() => {
+    if (!waiting || restarting || lastPos.current <= 0) return;
+    const t = setTimeout(() => check(() => undefined), 10_000);
+    return () => clearTimeout(t);
+  }, [waiting, restarting, check]);
+
   const report = useCallback((keepalive = false) => {
     const p = playRef.current;
     if (!p || p.live || lastPos.current <= 0) return;
@@ -55,7 +72,10 @@ function Watch({ id }: { id: string }) {
   useEffect(() => {
     let cancelled = false;
     const t = Number(params.get('t'));
-    const body = Number.isFinite(t) && t > 0 ? { startS: t } : params.get('restart') ? { restart: true } : {};
+    // after a server restart: carry on where it was
+    const body = attempt > 0 && lastPos.current > 0
+      ? { startS: lastPos.current }
+      : Number.isFinite(t) && t > 0 ? { startS: t } : params.get('restart') ? { restart: true } : {};
     playYouTube(id, body).then(
       (p) => {
         if (cancelled) {
@@ -67,7 +87,7 @@ function Watch({ id }: { id: string }) {
         setPos(p.startMs / 1000);
         setPlay(p);
       },
-      (e: Error) => !cancelled && setError(e.message || "The video couldn't be started."),
+      (e: Error) => !cancelled && check(() => setError(e.message || "The video couldn't be started.")),
     );
     const leave = () => {
       report(true);
@@ -87,7 +107,7 @@ function Watch({ id }: { id: string }) {
         v.load();
       }
     };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // save progress now and then while playing
   useEffect(() => {
@@ -148,7 +168,8 @@ function Watch({ id }: { id: string }) {
           recovered = true;
           h.recoverMediaError();
         } else {
-          setMediaError(`The video stopped (${d.details}).`);
+          const why = `The video stopped (${d.details}).`;
+          check(() => setMediaError(why));
         }
       });
       h.loadSource(url);
@@ -159,7 +180,7 @@ function Watch({ id }: { id: string }) {
       gone = true;
       hls?.destroy();
     };
-  }, [play]);
+  }, [play, check]);
 
   const wake = useCallback(() => {
     setActive(true);
@@ -227,6 +248,9 @@ function Watch({ id }: { id: string }) {
     if (videoRef.current) videoRef.current.muted = muted;
   }, [muted, play]);
 
+  if (restarting) {
+    return <div className="player"><ServerRestarting live={!!play?.live} atMs={lastPos.current * 1000} title={play?.video.title ?? 'the video'} onLeave={goBack} /></div>;
+  }
   if (error) {
     return (
       <div className="player-msg" role="alert">
@@ -261,7 +285,7 @@ function Watch({ id }: { id: string }) {
             if (el.buffered.length) setBuffered(el.buffered.end(el.buffered.length - 1));
           }}
           onEnded={() => { lastPos.current = durationS || lastPos.current; report(); }}
-          onError={() => setMediaError("This browser couldn't play the video.")}
+          onError={() => check(() => setMediaError("This browser couldn't play the video."))}
         />
       )}
       {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}

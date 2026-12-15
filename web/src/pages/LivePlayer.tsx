@@ -8,6 +8,8 @@ import { PipButton, usePictureInPicture } from '../components/PipButton';
 import { GuideOverlay } from '../livetv/GuideOverlay';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconShare, IconVolume } from '../components/Icons';
 import { shareLink } from '../lib/shareLink';
+import { useServerRestart } from '../lib/serverUp';
+import { ServerRestarting } from '../player/ServerRestarting';
 import { appLink, canOpenInApp } from '../lib/appLink';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
 import { clientProfile } from '../lib/capabilities';
@@ -90,6 +92,22 @@ function LivePlayerInner({ id }: { id: string }) {
 
   // Tuners can take a while to hand over a first picture: say so rather than leave a bare spinner.
   const [slowStart, setSlowStart] = useState(false);
+  // a server restart: "Tachyon is restarting", then the channel starts again by itself
+  const [attempt, setAttempt] = useState(0);
+  const { restarting, check } = useServerRestart(() => {
+    sessionRef.current = null;
+    started.current = false;
+    setSession(null);
+    setMediaError(null);
+    setWaiting(true);
+    setAttempt((a) => a + 1);
+  });
+  // stuck buffering after it had started: maybe the server went away
+  useEffect(() => {
+    if (!waiting || !started.current || restarting) return;
+    const t = setTimeout(() => check(() => undefined), 10_000);
+    return () => clearTimeout(t);
+  }, [waiting, restarting, check]);
   useEffect(() => {
     setSlowStart(false);
     if (session) return;
@@ -99,10 +117,10 @@ function LivePlayerInner({ id }: { id: string }) {
 
   // A start that never answers: give up after 75 s (the server allows 45 s and one retry).
   useEffect(() => {
-    if (session || error) return;
+    if (session || error || restarting) return;
     const t = setTimeout(() => setError(`${channel ? channel.name : 'This channel'} didn't start. It may be off air or not working right now: try another channel.`), 75_000);
     return () => clearTimeout(t);
-  }, [id, session, error, channel]);
+  }, [id, session, error, channel, restarting]);
 
   // start (or join) the live stream
   useEffect(() => {
@@ -117,7 +135,7 @@ function LivePlayerInner({ id }: { id: string }) {
         setSession(s);
         if (s.url.startsWith('mock:')) setWaiting(false);
       },
-      (e: Error) => !cancelled && setError(e.message || 'Could not start the channel'),
+      (e: Error) => !cancelled && check(() => setError(e.message || 'Could not start the channel')),
     );
     const leave = () => stop();
     window.addEventListener('pagehide', leave);
@@ -126,7 +144,7 @@ function LivePlayerInner({ id }: { id: string }) {
       window.removeEventListener('pagehide', leave);
       stop();
     };
-  }, [id, stop]);
+  }, [id, stop, attempt, check]);
 
   // Connected to a Cast device: the channel's HLS URL goes to the receiver (the session id is its credential).
   useEffect(() => {
@@ -206,7 +224,8 @@ function LivePlayerInner({ id }: { id: string }) {
           recovered = true;
           h.recoverMediaError();
         } else {
-          setMediaError(`The stream stopped (${d.details}). The channel may have gone off air or the tuner is busy.`);
+          const why = `The stream stopped (${d.details}). The channel may have gone off air or the tuner is busy.`;
+          check(() => setMediaError(why));
         }
       });
       h.loadSource(url);
@@ -217,7 +236,7 @@ function LivePlayerInner({ id }: { id: string }) {
       gone = true;
       hls?.destroy();
     };
-  }, [session, noMedia]);
+  }, [session, noMedia, check]);
 
   const wake = useCallback(() => {
     setActive(true);
@@ -297,6 +316,9 @@ function LivePlayerInner({ id }: { id: string }) {
     if (videoRef.current) videoRef.current.muted = muted;
   }, [muted, session]);
 
+  if (restarting) {
+    return <div className="player"><ServerRestarting live atMs={0} title={channel?.name ?? 'the channel'} onLeave={goBack} /></div>;
+  }
   if (error) {
     return (
       <div className="player-msg" role="alert">
@@ -324,7 +346,7 @@ function LivePlayerInner({ id }: { id: string }) {
           onPause={() => !castingRef.current && setPaused(true)}
           onWaiting={() => setWaiting(true)}
           onCanPlay={() => setWaiting(false)}
-          onError={() => setMediaError("This browser couldn't play the stream.")}
+          onError={() => check(() => setMediaError("This browser couldn't play the stream."))}
         />
       )}
       {casting && <div className="pl-casting" role="status"><strong>Casting to {cast.device ?? 'your device'}</strong><span>{channel ? `${channel.number} ${channel.name}` : 'Live TV'}</span></div>}

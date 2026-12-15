@@ -66,7 +66,6 @@ struct NewHotView: View {
     @State private var service: String?
     @State private var films = false
     @State private var page = Loadable<ChartsResponse>()
-    @State private var open: ChartItem?
 
     private var charts: [Chart] { (page.value?.charts ?? []).filter { !$0.items.isEmpty } }
     /// One per service (Netflix has a chart for shows and one for films).
@@ -105,7 +104,7 @@ struct NewHotView: View {
                     if Metrics.isTV || Metrics.isPad {
                         ChartRow(chart: chart)
                     } else {
-                        ChartList(chart: chart, open: $open).padding(.horizontal, Metrics.gutter)
+                        ChartList(chart: chart).padding(.horizontal, Metrics.gutter)
                     }
                     if let related = chart.related, !related.isEmpty, let first = chart.items.first {
                         RelatedRow(title: "Because \(first.title) is #1: like it, and already here", items: related)
@@ -122,7 +121,6 @@ struct NewHotView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .sheet(item: $open, onDismiss: { Task { await reload() } }) { ChartItemSheet(item: $0) }
         .task(id: "\(app.refreshToken)|\(region ?? "")") { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
@@ -186,7 +184,6 @@ struct NewHotView: View {
 private struct ChartList: View {
     @Environment(AppModel.self) private var app
     let chart: Chart
-    @Binding var open: ChartItem?
     @State private var noTrailer: Set<String> = []
     /// "Notify me" pressed here (before the charts reload).
     @State private var notifying: Set<String> = []
@@ -198,10 +195,10 @@ private struct ChartList: View {
                     // Every poster starts at the same place: the numerals share one column.
                     HStack(alignment: .bottom, spacing: -12) {
                         RankNumeral(n: it.rank, height: 87, column: 64)
-                        Poster(item: it, open: $open)
+                        Poster(item: it)
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        // The title opens the title page, or the details sheet for what the library doesn't have.
+                        // The title opens the title page, or the full page for what the library doesn't have.
                         opens(it) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(it.title)
@@ -234,7 +231,7 @@ private struct ChartList: View {
                                         .accessibilityLabel("\(it.title) is requested: notify me when it's here")
                                 case .none:
                                     if app.requestsStatus?.canRequest == true {
-                                        Button { open = it } label: { Label("Request", systemImage: "plus") }
+                                        NavigationLink(value: it.route) { Label("Request", systemImage: "plus") }
                                             .buttonStyle(SmallPrimaryStyle())
                                     }
                                 }
@@ -262,14 +259,10 @@ private struct ChartList: View {
         }
     }
 
-    /// What tapping an entry does: its title page when the library has it, else its details (Request, trailer).
-    @ViewBuilder
+    /// What tapping an entry does: its title page when the library has it, else the full page
+    /// for it (Request, trailer, seasons).
     private func opens<L: View>(_ it: ChartItem, @ViewBuilder label: () -> L) -> some View {
-        if let id = it.titleId {
-            NavigationLink(value: Route.title(id)) { label() }.buttonStyle(.plain)
-        } else {
-            Button { open = it } label: { label() }.buttonStyle(.plain)
-        }
+        NavigationLink(value: it.route) { label() }.buttonStyle(.plain)
     }
 
     private func trailer(_ it: ChartItem) async {
@@ -285,7 +278,6 @@ private struct ChartList: View {
     private struct Poster: View {
         @Environment(AppModel.self) private var app
         let item: ChartItem
-        @Binding var open: ChartItem?
         @State private var loaded = false
 
         var body: some View {
@@ -293,11 +285,7 @@ private struct ChartList: View {
                 .frame(width: 58, height: 87)
                 .overlay { CachedImage(url: item.poster.flatMap(URL.init(string:)), loaded: $loaded) }
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            if let id = item.titleId {
-                NavigationLink(value: Route.title(id)) { art }.buttonStyle(.plain)
-            } else {
-                Button { open = item } label: { art }.buttonStyle(.plain)
-            }
+            NavigationLink(value: item.route) { art }.buttonStyle(.plain)
         }
     }
 }
@@ -401,30 +389,27 @@ struct RequestLine: View {
     @Environment(AppModel.self) private var app
     let request: MediaRequest
     @State private var loaded = false
-    @State private var details: ChartItem?
 
     var body: some View {
         let s = requestState(request.status)
         HStack(spacing: 12) {
-            // the poster and name open the title (here) or its details (not yet)
+            // the poster and name open the title (here) or its full page (not yet)
             Group {
                 if let id = request.titleId {
                     NavigationLink(value: Route.title(id)) { info(s) }
                 } else {
-                    Button { details = ChartItem(rank: 0, mediaType: request.mediaType, tmdbId: request.tmdbId, title: request.title,
-                                                 year: request.year, poster: request.poster, requested: "mine") } label: { info(s) }
+                    NavigationLink(value: Route.tmdbTitle(mediaType: request.mediaType, tmdbId: request.tmdbId)) { info(s) }
                 }
             }
             .buttonStyle(FocusRingStyle(radius: 8))
             .accessibilityElement(children: .combine)
-            .accessibilityHint(request.titleId == nil ? "Shows its details" : "Opens it")
+            .accessibilityHint(request.titleId == nil ? "Opens its page" : "Opens it")
             if request.status == "available", let id = request.titleId {
                 Button { app.play(id) } label: { Label("Play", systemImage: "play.fill") }
                     .buttonStyle(SmallPrimaryStyle())
             }
         }
         .padding(.vertical, Metrics.pick(10, tv: 16))
-        .sheet(item: $details) { ChartItemSheet(item: $0) }
     }
 
     private func info(_ s: (dot: Color, label: String)) -> some View {
@@ -453,7 +438,6 @@ struct MyStuffView: View {
     @State private var list = Loadable<Page<TitleCard>>()
     @State private var loved = Loadable<Page<TitleCard>>()
     @State private var waiting = Loadable<[WantedItem]>()
-    @State private var openWanted: ChartItem?
     @State private var requests = Loadable<[MediaRequest]>()
     @State private var showSettings = false
     @State private var joining = false
@@ -505,7 +489,7 @@ struct MyStuffView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: Metrics.rowSpacing) {
                                 ForEach(items) { w in
-                                    Button { openWanted = w.chartItem } label: { WaitingPoster(item: w) }
+                                    NavigationLink(value: Route.tmdbTitle(mediaType: w.mediaType, tmdbId: w.tmdbId)) { WaitingPoster(item: w) }
                                         .buttonStyle(FocusRingStyle(radius: Radius.poster))
                                         .accessibilityLabel("\(w.title), not here yet")
                                 }
@@ -605,7 +589,6 @@ struct MyStuffView: View {
             if app.requestsStatus?.enabled == true { await requests.run(app: app) { try await $0.myRequests() } }
         }
         .sheet(isPresented: $joining) { JoinPartySheet() }
-        .sheet(item: $openWanted, onDismiss: { Task { await waiting.run(app: app) { try await $0.wanted() } } }) { ChartItemSheet(item: $0) }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()

@@ -37,6 +37,7 @@ import YouTube from './pages/YouTube';
 import YouTubeChannel from './pages/YouTubeChannel';
 import YouTubeWatch from './pages/YouTubeWatch';
 
+const TmdbTitle = lazy(() => import('./pages/TmdbTitle'));
 const AdminRoutes = lazy(() => import('./admin/routes'));
 const Invite = lazy(() => import('./admin/Invite'));
 const Setup = lazy(() => import('./admin/Setup'));
@@ -72,6 +73,7 @@ export default function App() {
           <Route index element={<Home />} />
           <Route path="library/:id" element={<Library />} />
           <Route path="title/:id" element={<Title />} />
+          <Route path="tmdb/:media/:id" element={<Suspense fallback={null}><TmdbTitle /></Suspense>} />
           <Route path="people/:id" element={<Person />} />
           <Route path="album/:id" element={<AlbumPage />} />
           <Route path="music/playlist/:id" element={<MusicPlaylistPage />} />

@@ -885,6 +885,7 @@ impl Q<'_> {
             certifications: x.certifications,
             original_title: x.original_title,
             localized_title: x.localized_title,
+            facts: x.facts,
             versions,
             more_versions,
             in_watchlist,

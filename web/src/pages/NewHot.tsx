@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { chartTrailer, useCharts, useSetWanted, type Chart, type ChartItem } from '../api/charts';
+import { tmdbHref } from '../api/tmdb';
 import { chartRequestState } from '../lib/chartRequest';
 import { statusLabel, useMyRequests, useRequestsStatus, type MediaRequest } from '../api/requests';
-import { ChartDetail, ChartRow } from '../components/Charts';
+import { ChartRow } from '../components/Charts';
 import { Row } from '../components/Cards';
 import { IconBell, IconChevronDown, IconPlay, IconPlus } from '../components/Icons';
 import { Menu } from '../components/Menu';
@@ -18,7 +19,7 @@ export function requestState(r: Pick<MediaRequest, 'status'>): { dot: string; la
 }
 
 /** One chart as a numbered list (phones): Play when it's here, otherwise Request and Trailer. */
-function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: ChartItem) => void; onTrailer: (i: ChartItem) => void }) {
+function ChartList({ chart, onTrailer }: { chart: Chart; onTrailer: (i: ChartItem) => void }) {
   const reqs = useRequestsStatus();
   const list = useSetWanted();
   return (
@@ -32,7 +33,7 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
             {it.titleId ? (
               <Link to={`/title/${it.titleId}`} className="nh-poster focusable" aria-label={it.title}>{it.poster && <img src={it.poster} alt="" loading="lazy" />}</Link>
             ) : (
-              <button type="button" className="nh-poster focusable" aria-label={`${it.title}: details`} onClick={() => onOpen(it)}>{it.poster && <img src={it.poster} alt="" loading="lazy" />}</button>
+              <Link to={tmdbHref(it.mediaType, it.tmdbId)} className="nh-poster focusable" aria-label={`${it.title}: details`}>{it.poster && <img src={it.poster} alt="" loading="lazy" />}</Link>
             )}
           </span>
           <div className="nh-text">
@@ -55,7 +56,7 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
                       <button type="button" className="btn btn-primary btn-sm focusable" aria-label={`${it.title} is requested: notify me when it's here`} disabled={list.isPending} onClick={() => list.mutate({ item: it, on: true })}><IconBell size={13} />Notify me</button>
                     )
                   ) : (
-                    reqs.data?.canRequest && <button type="button" className="btn btn-primary btn-sm focusable" onClick={() => onOpen(it)}><IconPlus size={13} />Request</button>
+                    reqs.data?.canRequest && <Link to={tmdbHref(it.mediaType, it.tmdbId)} className="btn btn-primary btn-sm focusable"><IconPlus size={13} />Request</Link>
                   )}
                   <button type="button" className="btn btn-text btn-sm focusable" onClick={() => onTrailer(it)}><IconPlay size={12} />Trailer</button>
                 </>
@@ -72,7 +73,6 @@ function ChartList({ chart, onOpen, onTrailer }: { chart: Chart; onOpen: (i: Cha
 /** Your requests, newest first, each with where it's up to. */
 export function RequestedList() {
   const { data, isLoading } = useMyRequests('mine');
-  const [details, setDetails] = useState<ChartItem | null>(null);
   const items = data?.items ?? [];
   if (isLoading) return <p className="empty">Loading…</p>;
   if (items.length === 0) return <p className="empty">Nothing requested yet. Find something in the Top 10 and press Request: Tachyon tells you when it's ready.</p>;
@@ -82,17 +82,12 @@ export function RequestedList() {
         const s = requestState(r);
         return (
           <li key={r.id} className="nh-req">
-            {/* the poster and name open the title (here) or its details (not yet) */}
-            {r.titleId ? (
-              <Link to={`/title/${r.titleId}`} className="nh-req-open focusable">{reqInfo(r, s)}</Link>
-            ) : (
-              <button type="button" className="nh-req-open focusable" onClick={() => setDetails({ rank: 0, mediaType: r.mediaType, tmdbId: r.tmdbId, title: r.title, year: r.year, overview: null, poster: r.poster, backdrop: null, titleId: null, requested: 'mine' })}>{reqInfo(r, s)}</button>
-            )}
+            {/* the poster and name open the title (here) or its full page (not yet) */}
+            <Link to={r.titleId ? `/title/${r.titleId}` : tmdbHref(r.mediaType, r.tmdbId)} className="nh-req-open focusable">{reqInfo(r, s)}</Link>
             {r.titleId && r.status === 'available' && <Link to={`/play/${r.titleId}`} className="btn btn-primary btn-sm focusable"><IconPlay size={13} />Play</Link>}
           </li>
         );
       })}
-      {details && <ChartDetail item={details} onClose={() => setDetails(null)} />}
     </ul>
   );
 }
@@ -138,10 +133,10 @@ export default function NewHot() {
     else next.set(k, v);
     setParams(next, { replace: true });
   };
-  const [open, setOpen] = useState<ChartItem | null>(null);
   const [trailer, setTrailer] = useState<{ key: string; title: string } | null>(null);
-  const playTrailer = (it: ChartItem) => chartTrailer(it).then((t) => setTrailer({ key: t.key, title: it.title }), () => setOpen(it));
-  const pick = (i: ChartItem) => (i.titleId ? navigate(`/title/${i.titleId}`) : setOpen(i));
+  const open = (i: ChartItem) => navigate(tmdbHref(i.mediaType, i.tmdbId));
+  const playTrailer = (it: ChartItem) => chartTrailer(it).then((t) => setTrailer({ key: t.key, title: it.title }), () => open(it));
+  const pick = (i: ChartItem) => (i.titleId ? navigate(`/title/${i.titleId}`) : open(i));
   const regionName = data?.regions?.find((r) => r.code === data.region)?.name ?? data?.region ?? '';
   const others = charts.filter((c) => c !== chart);
   return (
@@ -187,7 +182,7 @@ export default function NewHot() {
       ) : (
         <>
           {chart.week && <p className="nh-note">{chart.kind === 'official' ? `The service's own Top 10, week of ${new Date(chart.week).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}</p>}
-          {mode === 'mobile' ? <ChartList chart={chart} onOpen={setOpen} onTrailer={playTrailer} /> : <ChartRow chart={chart} />}
+          {mode === 'mobile' ? <ChartList chart={chart} onTrailer={playTrailer} /> : <ChartRow chart={chart} />}
           {(chart.related?.length ?? 0) > 0 && (
             <Row id="nh-related" title={`Because ${chart.items[0].title} is #1: like it, and already here`} className="row-landscape">
               {chart.related!.map((it) => (
@@ -201,7 +196,6 @@ export default function NewHot() {
           {mode !== 'mobile' && others.map((c) => <ChartRow key={c.id} chart={c} />)}
         </>
       )}
-      {open && <ChartDetail item={open} onClose={() => setOpen(null)} />}
       {trailer && <TrailerModal keyId={trailer.key} title={trailer.title} onClose={() => setTrailer(null)} />}
     </div>
   );

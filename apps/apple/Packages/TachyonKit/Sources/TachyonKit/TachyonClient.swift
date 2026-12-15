@@ -290,11 +290,13 @@ public final class TachyonClient: @unchecked Sendable {
         let tmdbId: Int
         /// Whole seasons (shows); nil asks for the whole show.
         let seasons: [Int]?
+        /// Single episodes (shows); nil leaves them out.
+        let episodes: [EpisodeRef]?
     }
 
     @discardableResult
-    public func createRequest(mediaType: String, tmdbId: Int, seasons: [Int]? = nil) async throws -> CreatedRequest {
-        try await post("/requests", body: CreateRequestBody(mediaType: mediaType, tmdbId: tmdbId, seasons: seasons))
+    public func createRequest(mediaType: String, tmdbId: Int, seasons: [Int]? = nil, episodes: [EpisodeRef]? = nil) async throws -> CreatedRequest {
+        try await post("/requests", body: CreateRequestBody(mediaType: mediaType, tmdbId: tmdbId, seasons: seasons, episodes: episodes))
     }
 
     public func myRequests() async throws -> [MediaRequest] {

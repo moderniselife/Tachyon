@@ -19,7 +19,7 @@ import { LibraryRequestStrip } from '../components/RequestStrip';
 import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary, UpcomingSeasonPanel } from '../components/Missing';
 import { PlayLink } from '../components/PlayLink';
 import { RecapCard } from '../components/Recap';
-import { CastRow, CrewLine, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
+import { CastRow, CrewLine, FactsBlock, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
 import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
 import { useAuth } from '../lib/auth';
@@ -351,6 +351,7 @@ export default function Title() {
           <h1 className="tp-h1">{t.title}</h1>
         )}
         {t.originalTitle && t.originalTitle !== t.title && <p className="tp-original">{t.originalTitle}</p>}
+        {t.facts?.tagline && <p className="tp-tagline">{t.facts.tagline}</p>}
         <RatingsBar ratings={t.ratings} />
         {t.overview && <p className="tp-overview">{t.overview}</p>}
         <CrewLine crew={t.crew ?? []} />
@@ -475,6 +476,7 @@ export default function Title() {
         )}
 
         <CastRow cast={t.cast ?? []} />
+        <FactsBlock facts={t.facts} />
         <KeywordChips keywords={t.keywords ?? []} />
         <MoreLikeThis items={t.moreLikeThis ?? []} />
       </div>

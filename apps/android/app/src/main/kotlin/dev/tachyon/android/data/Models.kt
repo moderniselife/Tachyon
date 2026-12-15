@@ -121,6 +121,8 @@ data class TitleDetail(
     val ratings: ExternalRatings? = null,
     /** Every available copy of a movie or episode, best first. */
     val versions: List<Version> = emptyList(),
+    /** Tagline, status, networks, studios, languages, countries and the IMDb id; empty on older servers. */
+    val facts: TitleFacts = TitleFacts(),
 )
 
 /** One playable copy (file) of a title; see "Versions, editions and picking" in docs/api.md. */

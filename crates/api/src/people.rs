@@ -66,6 +66,67 @@ pub struct CollectionLink {
     pub name: String,
 }
 
+/// The "about" facts of a movie or show: from TMDB, for the library's titles (stored by
+/// enrichment) and for titles the library doesn't have (`/tmdb/{media}/{id}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagline: Option<String>,
+    /// Returning Series, Ended, Released, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub studios: Vec<String>,
+    /// ISO 639-1 code of the original language (`en`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_language: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spoken_languages: Vec<String>,
+    /// ISO 3166-1 codes of the countries it comes from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub countries: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imdb_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<i64>,
+}
+
+impl TitleFacts {
+    /// From a library title's stored metadata.
+    pub(crate) fn from_meta(meta: &Value, tmdb_id: Option<i64>) -> Self {
+        let text = |k: &str| {
+            meta.get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let list = |k: &str| -> Vec<String> {
+            meta.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        TitleFacts {
+            tagline: text("tagline"),
+            status: text("status"),
+            networks: list("networks"),
+            studios: list("studios"),
+            original_language: text("originalLanguage"),
+            spoken_languages: list("spokenLanguages"),
+            countries: list("originCountry"),
+            imdb_id: text("imdbId"),
+            tmdb_id,
+        }
+    }
+}
+
 /// Everything extra on a movie's or show's detail.
 #[derive(Debug, Default)]
 pub(crate) struct DetailExtras {
@@ -82,6 +143,7 @@ pub(crate) struct DetailExtras {
     pub certifications: std::collections::BTreeMap<String, String>,
     pub original_title: Option<String>,
     pub localized_title: Option<String>,
+    pub facts: TitleFacts,
 }
 
 #[derive(sqlx::FromRow)]
@@ -136,6 +198,7 @@ impl Q<'_> {
         if !matches!(kind, "movie" | "show") {
             return Ok(x);
         }
+        x.facts = TitleFacts::from_meta(meta, meta.get("tmdbId").and_then(Value::as_i64));
         x.keywords = strings("keywords");
         x.original_title = text("originalTitle");
         x.localized_title = text("localizedTitle");
@@ -477,4 +540,33 @@ async fn person(
 
 pub(crate) fn router() -> Router<ApiState> {
     Router::new().route("/people/:id", get(person))
+}
+
+#[cfg(test)]
+mod facts_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn facts_come_from_the_stored_metadata() {
+        let meta = json!({
+            "tagline": "Eat or be eaten", "status": "Returning Series", "networks": ["Fox"],
+            "studios": ["Studio A", "Studio B"], "originalLanguage": "en",
+            "spokenLanguages": ["en", "es"], "originCountry": ["US"], "imdbId": "tt123",
+        });
+        let f = TitleFacts::from_meta(&meta, Some(42));
+        assert_eq!(f.tagline.as_deref(), Some("Eat or be eaten"));
+        assert_eq!(f.status.as_deref(), Some("Returning Series"));
+        assert_eq!(f.networks, vec!["Fox"]);
+        assert_eq!(f.studios.len(), 2);
+        assert_eq!(f.spoken_languages, vec!["en", "es"]);
+        assert_eq!(f.countries, vec!["US"]);
+        assert_eq!((f.imdb_id.as_deref(), f.tmdb_id), (Some("tt123"), Some(42)));
+    }
+
+    #[test]
+    fn a_title_with_nothing_stored_has_empty_facts() {
+        let f = TitleFacts::from_meta(&json!({}), None);
+        assert_eq!(f, TitleFacts::default());
+    }
 }

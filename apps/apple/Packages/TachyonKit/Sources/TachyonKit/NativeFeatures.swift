@@ -366,7 +366,19 @@ public struct MissingReport: Decodable, Sendable {
         public let episodeCount: Int
         public let haveCount: Int
         public let wholeSeasonMissing: Bool
+        /// The aired episodes the library doesn't have (all of them, for a show it doesn't have at all).
+        public let missing: [MissingEpisode]?
         public var id: Int { number }
+    }
+
+    /// An aired episode the library has no file for.
+    public struct MissingEpisode: Decodable, Sendable, Identifiable {
+        public let episode: Int
+        public let name: String?
+        public let airDate: String?
+        /// An absolute image URL.
+        public let still: String?
+        public var id: Int { episode }
     }
 
     /// A season with nothing out yet: listed by TMDB (`announced`), or the next one of a show still running.
@@ -381,10 +393,22 @@ public struct MissingReport: Decodable, Sendable {
     public struct Requested: Decodable, Sendable {
         public let all: Bool
         public let seasons: [Int]
+        /// Single episodes asked for (empty on a server that doesn't list them).
+        public let episodes: [EpisodeRef]
 
-        public init(all: Bool, seasons: [Int]) {
+        private enum Keys: String, CodingKey { case all, seasons, episodes }
+
+        public init(all: Bool, seasons: [Int], episodes: [EpisodeRef] = []) {
             self.all = all
             self.seasons = seasons
+            self.episodes = episodes
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            all = try c.decodeIfPresent(Bool.self, forKey: .all) ?? false
+            seasons = try c.decodeIfPresent([Int].self, forKey: .seasons) ?? []
+            episodes = ((try? c.decodeIfPresent([EpisodeRef].self, forKey: .episodes)) ?? nil) ?? []
         }
     }
 
@@ -404,6 +428,16 @@ public struct MissingReport: Decodable, Sendable {
     }
 
     public func isRequested(_ season: Int) -> Bool { requested.all || requested.seasons.contains(season) }
+
+    /// An episode is covered by a request for the whole show, its season, or itself.
+    public func isRequested(season: Int, episode: Int) -> Bool {
+        isRequested(season) || requested.episodes.contains(EpisodeRef(season: season, episode: episode))
+    }
+
+    /// The aired episodes listed for a season.
+    public func episodes(ofSeason number: Int) -> [MissingEpisode] {
+        seasons.first { $0.number == number }?.missing ?? []
+    }
 }
 
 public extension TachyonClient {

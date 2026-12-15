@@ -58,7 +58,7 @@ export const useCharts = (enabled = true, region?: string) =>
     refetchInterval: (q) => (q.state.data && q.state.data.charts.length === 0 && q.state.data.building ? 15_000 : false),
   });
 
-export const chartTrailer = (it: ChartItem) => api.get<{ key: string }>(`/charts/trailer/${it.mediaType}/${it.tmdbId}`);
+export const chartTrailer = (it: Pick<ChartItem, 'mediaType' | 'tmdbId'>) => api.get<{ key: string }>(`/charts/trailer/${it.mediaType}/${it.tmdbId}`);
 
 export const useWanted = (enabled = true) =>
   useQuery({ queryKey: ['wanted'], queryFn: ({ signal }) => api.get<{ items: WantedItem[] }>('/wanted', undefined, signal), enabled });

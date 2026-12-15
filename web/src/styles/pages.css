@@ -480,3 +480,11 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .jp-code { font-size: 28px; letter-spacing: 0.2em; text-transform: uppercase; max-width: 280px; }
 .jp-error { color: var(--text) !important; }
 .jp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.tp-tagline { margin: -4px 0 0; color: var(--muted-2); font-size: 16px; font-style: italic; }
+.about-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px 28px; margin: 10px 0 0; }
+.about-list dt { font-size: 13px; color: var(--muted); }
+.about-list dd { margin: 2px 0 0; font-size: 15px; }
+.about-list a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+[data-mode='tv'] .about-list { grid-template-columns: repeat(auto-fill, minmax(36rem, 1fr)); }
+[data-mode='tv'] .about-list dt { font-size: 1.7rem; }
+[data-mode='tv'] .about-list dd, [data-mode='tv'] .tp-tagline { font-size: 2rem; }

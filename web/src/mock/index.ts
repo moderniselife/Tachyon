@@ -17,6 +17,7 @@ import { handleLiveTv, handleLiveTvAdmin } from './livetv';
 import { extrasFor, handlePeople } from './people';
 import { handleMedia, installMediaOverride } from './media';
 import { handleRequests } from './requests';
+import { handleTmdb } from './tmdb';
 import { handleSubtitles } from './subtitles';
 import { handleTrakt } from './trakt';
 import { handleTaste } from './taste';
@@ -65,6 +66,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (req) return req;
   const dl = handleDownloads(method, path, body);
   if (dl) return dl;
+  const tmdb = handleTmdb(method, path);
+  if (tmdb) return json(tmdb.body, tmdb.status);
   const trakt = handleTrakt(method, path, q, body);
   if (trakt) return trakt;
   const subs = handleSubtitles(method, path, q, body);

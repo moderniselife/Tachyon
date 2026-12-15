@@ -1,0 +1,26 @@
+/* The page for a title the library doesn't have (TMDB). Reuses the title page's layout. */
+.tmdb-poster { padding: 0; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+.tmdb-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tmdb-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.tmdb-rating { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 15px; }
+.tmdb-rating svg { color: var(--accent); fill: currentColor; }
+.tmdb-rating small { color: var(--muted); font-weight: 500; }
+.tmdb-seasons { display: flex; flex-direction: column; gap: 10px; }
+.tmdb-seasons-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tmdb-seasons-head .row-title { margin: 0; }
+.tmdb-season-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tmdb-season { border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.045); padding: 8px; }
+.tmdb-season-head { display: flex; align-items: center; gap: 12px; }
+.tmdb-season-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 4px; border: 0; border-radius: 12px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.tmdb-season-toggle:disabled { cursor: default; }
+.tmdb-season-poster { flex: none; width: 48px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+.tmdb-season-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tmdb-season-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tmdb-season-text span { font-size: 13.5px; color: var(--muted); }
+.tmdb-season-body { padding: 8px 4px 4px; display: flex; flex-direction: column; gap: 10px; }
+.tmdb-season-overview { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--muted-2); }
+/* On this page the episodes are the point, so they aren't dimmed. */
+.tmdb-season-body .ep-missing { opacity: 1; }
+.tmdb-season-body .ep-thumb-missing img { filter: none; }
+[data-mode='tv'] .tmdb-season-text span { font-size: 1.8rem; }
+[data-mode='tv'] .tmdb-season-poster { width: 8rem; }

@@ -114,7 +114,7 @@ export default function Search() {
       {has && !ask && <LiveSearchResults q={active} />}
       {has && !ask && music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="Music · " /></div>}
       {has && q.data && items.length === 0 && musicCount === 0 && <p className="empty">No matches.</p>}
-      {has && !ask && reqs?.enabled && <NotInLibrary items={more} canRequest={!!reqs.canRequest} pending={tmdb.isFetching && !tmdb.data} failed={tmdb.isError} />}
+      {has && !ask && reqs?.enabled && <NotInLibrary items={more} pending={tmdb.isFetching && !tmdb.data} failed={tmdb.isError} />}
       {has && !ask && yt?.available && <p className="search-note"><Link className="focusable" to={`/youtube?q=${encodeURIComponent(active)}`}>Search YouTube for “{active}”</Link></p>}
       {has && !ask && q.data && reqs?.canRequest && more.length === 0 && !tmdb.isFetching && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}
     </div>

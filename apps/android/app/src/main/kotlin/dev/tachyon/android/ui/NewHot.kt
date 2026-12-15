@@ -94,7 +94,6 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
     var tab by remember { mutableStateOf(0) }
     var service by remember { mutableStateOf<String?>(null) }
     var films by remember { mutableStateOf(false) }
-    var open by remember { mutableStateOf<ChartItem?>(null) }
     var regionMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val requestsOn = (vm.requests as? Load.Ok)?.value != null
@@ -146,15 +145,15 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                 chart == null && vm.page is Load.Loading -> item { Box(Modifier.height(200.dp)) { Spinner() } }
                 chart == null -> item { Text("No charts yet. An admin can turn them on in Admin › Top 10 charts.", color = TColors.Ink2, modifier = Modifier.padding(horizontal = pad)) }
                 tv -> {
-                    item { ChartRow(app, chart, actions) }
+                    item { ChartRow(chart, actions) }
                     if (chart.related.isNotEmpty()) item { RelatedRow("Because ${chart.items.first().title} is #1: like it, and already here", chart.related, onOpenTitle) }
-                    items(charts.filter { it.id != chart.id }, key = { "c-${it.id}" }) { ChartRow(app, it, actions) }
+                    items(charts.filter { it.id != chart.id }, key = { "c-${it.id}" }) { ChartRow(it, actions) }
                 }
                 else -> {
                     itemsIndexed(chart.items, key = { _, it -> "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { i, it ->
                         Column(Modifier.padding(horizontal = pad)) {
                             if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
-                            ChartListRow(it, onOpen = { open = it }, onOpenTitle = onOpenTitle, onPlay = onPlay, onTrailer = {
+                            ChartListRow(it, onOpen = { actions.openTmdb(it.mediaType, it.tmdbId) }, onOpenTitle = onOpenTitle, onPlay = onPlay, onTrailer = {
                                 scope.launch { runCatching { app.api.chartTrailer(it) }.onSuccess(actions.playTrailer) }
                             }, onNotify = {
                                 scope.launch { runCatching { app.api.setWanted(it, true) }.onSuccess { vm.refresh() } }
@@ -171,7 +170,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                 } else itemsIndexed(r.value, key = { _, it -> it.id }) { i, req ->
                     Column(Modifier.padding(horizontal = pad)) {
                         if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
-                        RequestLine(req, onPlay, onOpenTitle) { open = it }
+                        RequestLine(req, onPlay, onOpenTitle) { actions.openTmdb(it.mediaType, it.tmdbId) }
                     }
                 }
                 is Load.Err -> item { Text(r.message, color = TColors.Ink2, modifier = Modifier.padding(horizontal = pad)) }
@@ -179,7 +178,6 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
             }
         }
     }
-    open?.let { item -> ChartItemDialog(app, item, onTrailer = { key -> open = null; actions.playTrailer(key) }) { open = null; vm.refresh() } }
 }
 
 private fun serviceName(c: Chart): String =
@@ -298,13 +296,12 @@ class MyStuffVm(val app: AppContainer) : androidx.lifecycle.ViewModel() {
 fun MyStuffScreen(
     vm: MyStuffVm, f: Features, name: String, onGo: (String) -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit,
     routes: MyStuffRoutes,
-    onTrailer: (String) -> Unit = {},
+    /** Opens the full page for a title the library doesn't have: media type and TMDB id. */
+    onOpenTmdb: (String, Long) -> Unit,
 ) {
     val pad = 20.dp
-    var openWanted by remember { mutableStateOf<ChartItem?>(null) }
     var joining by remember { mutableStateOf(false) }
     if (joining) JoinPartyDialog(vm.app, onJoin = { id -> joining = false; onPlay(id) }) { joining = false }
-    openWanted?.let { item -> ChartItemDialog(vm.app, item, onTrailer = { key -> openWanted = null; onTrailer(key) }) { openWanted = null; vm.refreshWaiting() } }
     val tiles = buildList {
         add("Collections" to routes.collections)
         val shows = f.video.firstOrNull { it.kind == "shows" }
@@ -351,7 +348,7 @@ fun MyStuffScreen(
             Section("Coming to My List") {
                 LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(vm.waiting, key = { "${it.mediaType}-${it.tmdbId}" }) { w ->
-                        Box(Modifier.width(120.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1).tvClickable(8f, LocalIsTv.current) { openWanted = w.chartItem }) {
+                        Box(Modifier.width(120.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1).tvClickable(8f, LocalIsTv.current) { onOpenTmdb(w.mediaType, w.tmdbId) }) {
                             w.poster?.let { p -> AsyncImage(model = p, contentDescription = "${w.title}, not here yet", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
                             Text("Not here yet", color = TColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(TColors.Ground.copy(alpha = 0.78f), CircleShape).padding(horizontal = 7.dp, vertical = 3.dp))
@@ -387,7 +384,7 @@ fun MyStuffScreen(
                     }
                     if (f.requestsEnabled) vm.requests.take(2).forEach { r ->
                         Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
-                        RequestLine(r, onPlay, onOpenTitle) { openWanted = it }
+                        RequestLine(r, onPlay, onOpenTitle) { onOpenTmdb(it.mediaType, it.tmdbId) }
                     }
                 }
             }

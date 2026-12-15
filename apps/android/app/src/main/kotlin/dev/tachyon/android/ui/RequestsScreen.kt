@@ -79,7 +79,7 @@ class RequestsVm(private val app: AppContainer, initialQuery: String = "") : Vie
 }
 
 @Composable
-fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit) {
+fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit, onOpenTmdb: (String, Long) -> Unit = { _, _ -> }) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     val status = vm.status
@@ -103,14 +103,14 @@ fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit) {
             is Load.Loading -> item { Text("Searching…", color = TColors.Muted, fontSize = 13.sp) }
             is Load.Err -> item { Text(r.message, color = Color(0xFFFF8A80), fontSize = 13.sp) }
             is Load.Ok -> if (r.value.isEmpty()) item { Text("No matches.", color = TColors.Muted) } else
-                items(r.value, key = { vm.key(it) }) { h -> HitRow(vm, h, status?.canRequest == true, onOpenTitle) }
+                items(r.value, key = { vm.key(it) }) { h -> HitRow(vm, h, status?.canRequest == true, onOpenTitle, onOpenTmdb) }
         }
         item { Spacer(Modifier.height(6.dp)); Text("Your requests", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) }
         when (val m = vm.mine) {
             is Load.Loading -> item { Text("Loading…", color = TColors.Muted, fontSize = 13.sp) }
             is Load.Err -> item { Text(m.message, color = Color(0xFFFF8A80), fontSize = 13.sp) }
             is Load.Ok -> if (m.value.isEmpty()) item { Text("Nothing requested yet.", color = TColors.Muted) } else
-                items(m.value, key = { it.id }) { r -> MineRow(vm, r, onOpenTitle) }
+                items(m.value, key = { it.id }) { r -> MineRow(vm, r, onOpenTitle, onOpenTmdb) }
         }
     }
 }
@@ -123,9 +123,9 @@ private fun Poster(url: String?, w: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-private fun HitRow(vm: RequestsVm, h: RequestHit, canRequest: Boolean, onOpenTitle: (String) -> Unit) {
+private fun HitRow(vm: RequestsVm, h: RequestHit, canRequest: Boolean, onOpenTitle: (String) -> Unit, onOpenTmdb: (String, Long) -> Unit) {
     val done = h.status != "none" || h.key in vm.requested
-    Row(Modifier.fillMaxWidth().widthIn(max = 720.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().widthIn(max = 720.dp).tvClickable(14f, LocalIsTv.current) { h.titleId?.let(onOpenTitle) ?: onOpenTmdb(h.mediaType, h.tmdbId) }.clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Poster(h.poster, 64.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -143,8 +143,8 @@ private fun HitRow(vm: RequestsVm, h: RequestHit, canRequest: Boolean, onOpenTit
 private val RequestHit.key get() = "$mediaType-$tmdbId"
 
 @Composable
-private fun MineRow(vm: RequestsVm, r: MediaRequest, onOpenTitle: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().widthIn(max = 720.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun MineRow(vm: RequestsVm, r: MediaRequest, onOpenTitle: (String) -> Unit, onOpenTmdb: (String, Long) -> Unit) {
+    Row(Modifier.fillMaxWidth().widthIn(max = 720.dp).tvClickable(14f, LocalIsTv.current) { r.titleId?.let(onOpenTitle) ?: onOpenTmdb(r.mediaType, r.tmdbId) }.clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Poster(r.poster, 40.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

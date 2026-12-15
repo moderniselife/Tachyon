@@ -187,8 +187,14 @@ class ApiClient(
         post("/titles/$titleId/subtitles/download", SubtitleDownload.serializer(), json.encodeToString(SubtitleDownloadBody.serializer(), SubtitleDownloadBody(osFileId, language, fileId)))
     suspend fun requestsStatus() = get("/requests/status", RequestsStatus.serializer())
     suspend fun requestSearch(q: String) = get("/requests/search", RequestHits.serializer(), mapOf("q" to q)).items
-    suspend fun createRequest(mediaType: String, tmdbId: Long, seasons: List<Int>? = null) =
-        post("/requests", CreatedRequest.serializer(), json.encodeToString(CreateRequestBody.serializer(), CreateRequestBody(mediaType, tmdbId, seasons)))
+    suspend fun createRequest(mediaType: String, tmdbId: Long, seasons: List<Int>? = null, episodes: List<EpisodeRef>? = null) =
+        post("/requests", CreatedRequest.serializer(), json.encodeToString(CreateRequestBody.serializer(), CreateRequestBody(mediaType, tmdbId, seasons, episodes)))
+    /** What TMDB knows about a title the library may not have (`media` is `movie` or `tv`). */
+    suspend fun tmdbTitle(media: String, tmdbId: Long) = get("/tmdb/$media/$tmdbId", TmdbTitle.serializer())
+    /** A show's seasons with their episodes by TMDB id, shaped like [missing]. */
+    suspend fun showSeasons(tmdbId: Long) = get("/requests/shows/$tmdbId/seasons", MissingReport.serializer())
+    /** The open requests for a title (a film, or a show) by TMDB id. */
+    suspend fun requestsFor(media: String, tmdbId: Long) = get("/requests/for/$media/$tmdbId", TitleRequests.serializer())
     suspend fun missing(titleId: String) = get("/titles/$titleId/missing", MissingReport.serializer())
     suspend fun myRequests() = get("/requests", MediaRequests.serializer()).items
     suspend fun cancelRequest(id: String) = call("DELETE", "/requests/$id") { }

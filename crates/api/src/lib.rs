@@ -43,6 +43,7 @@ mod parties;
 mod people;
 pub mod plexfriends;
 pub mod plexsync;
+mod preview;
 mod queries;
 pub mod releases;
 pub mod reqperm;
@@ -364,6 +365,7 @@ where
         .merge(people::router())
         .merge(discover::router())
         .merge(missing::router())
+        .merge(preview::router())
         .merge(accounts::router())
         .merge(langhide::user_router())
         .route("/auth/login", post(login))

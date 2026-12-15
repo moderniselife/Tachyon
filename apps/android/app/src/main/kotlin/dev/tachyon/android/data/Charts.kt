@@ -33,7 +33,7 @@ data class WantedItem(
     val year: Int? = null,
     val poster: String? = null,
 ) {
-    /** As a chart item, for the same details dialog. */
+    /** As a chart item, which is what the request and My List calls take. */
     val chartItem get() = ChartItem(rank = 0, mediaType = mediaType, tmdbId = tmdbId, title = title, year = year, poster = poster, wanted = true)
 }
 

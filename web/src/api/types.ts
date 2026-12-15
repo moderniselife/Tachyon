@@ -121,6 +121,21 @@ export interface TitleDetail extends TitleCard {
   certifications?: Record<string, string>;
   originalTitle?: string;
   localizedTitle?: string;
+  /** Tagline, status, networks and the like (all optional or empty when unknown). */
+  facts?: TitleFacts;
+}
+
+/** The "About" details of a title, from TMDB. Languages and countries are ISO codes. */
+export interface TitleFacts {
+  tagline?: string | null;
+  status?: string | null;
+  networks?: string[];
+  studios?: string[];
+  originalLanguage?: string | null;
+  spokenLanguages?: string[];
+  countries?: string[];
+  imdbId?: string | null;
+  tmdbId?: number | null;
 }
 
 export interface Credit {

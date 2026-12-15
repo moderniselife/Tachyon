@@ -9,7 +9,6 @@ struct SearchView: View {
     @State private var channelTotal = 0
     /// Matches the library doesn't have (TMDB, through Requests): open one to request it.
     @State private var outside: [RequestHit] = []
-    @State private var open: ChartItem?
     @State private var searching = false
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
@@ -65,10 +64,9 @@ struct SearchView: View {
         #endif
         .ambientPage()
         .task(id: query) { await search() }
-        .sheet(item: $open) { ChartItemSheet(item: $0) }
     }
 
-    /// Not in the library: what TMDB has by that name, each opening a sheet to request it or watch its trailer.
+    /// Not in the library: what TMDB has by that name, each opening its own page to request it or watch its trailer.
     private var outsideResults: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
             Text("Not in the library").bodyText(Metrics.pick(20, tv: 32), weight: 700, style: .title3).foregroundStyle(Palette.text)
@@ -76,7 +74,7 @@ struct SearchView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
                     ForEach(outside) { h in
-                        Button { open = Self.chartItem(h) } label: { OutsidePoster(hit: h) }
+                        NavigationLink(value: Route.tmdbTitle(mediaType: h.mediaType, tmdbId: h.tmdbId)) { OutsidePoster(hit: h) }
                             .buttonStyle(FocusRingStyle(radius: Radius.poster))
                             .accessibilityLabel("\(h.title)\(h.year.map { ", \($0)" } ?? ""), not in the library")
                     }
@@ -86,12 +84,6 @@ struct SearchView: View {
             .scrollClipDisabled()
         }
         .padding(.bottom, 12)
-    }
-
-    static func chartItem(_ h: RequestHit) -> ChartItem {
-        let asked = ["pending", "processing", "partial"].contains(h.status)
-        return ChartItem(rank: 0, mediaType: h.mediaType, tmdbId: h.tmdbId, title: h.title, year: h.year, overview: h.overview,
-                         poster: h.poster, titleId: h.titleId, requested: asked ? "others" : nil)
     }
 
     /// Live TV channels matching the search, under the titles.

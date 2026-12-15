@@ -121,6 +121,7 @@ fun BooksScreen(app: AppContainer, libraryId: String, onOpen: (BookCard) -> Unit
     val pad = screenPad()
     var kind by remember { mutableStateOf<String?>(null) }
     val vm: PagedListVm<BookCard> = viewModel(key = "books-$libraryId-$kind", factory = VmFactory { PagedListVm { c -> app.api.books(libraryId, kind, c) } })
+    val picks: PicksVm = viewModel(key = "book-picks-$libraryId", factory = VmFactory { PicksVm(app, libraryId, books = true) })
     val state = rememberGridPaging(vm::loadMore, vm.items.size)
     LazyVerticalGrid(
         state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
@@ -133,6 +134,7 @@ fun BooksScreen(app: AppContainer, libraryId: String, onOpen: (BookCard) -> Unit
                 bookKinds.forEach { (k, label) -> Chip(label, kind == k) { kind = k } }
             }
         }
+        if (kind == null) item(span = { GridItemSpan(maxLineSpan) }) { BookPicksSection(picks, onOpen) }
         itemsIndexed(vm.items, key = { _, b -> b.id }) { _, b ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ArtBox(b.art, b.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvClickable(10f, tv) { onOpen(b) }, corner = 10.dp, titleSize = 14) {

@@ -117,3 +117,17 @@ object BookLogic {
     fun kindLabel(k: String) = if (k == "audiobook") "Audiobook" else "E-book"
     fun meta(author: String?, year: Int?) = listOfNotNull(author, year?.toString()).joinToString(" · ")
 }
+
+/** Music picks for a library (`/music/discover`). */
+@Serializable
+data class MusicPicks(val rows: List<PickRow<AlbumCard>> = emptyList(), val suggestedArtists: List<SuggestedArtist> = emptyList())
+
+@Serializable
+data class PickRow<T>(val id: String, val title: String, val items: List<T> = emptyList())
+
+@Serializable
+data class SuggestedArtist(val mbid: String, val name: String)
+
+/** Book picks for a library (`/books/discover`). */
+@Serializable
+data class BookPicks(val rows: List<PickRow<BookCard>> = emptyList(), val suggestedBooks: List<BookHit> = emptyList())

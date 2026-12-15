@@ -52,10 +52,11 @@ fun AlbumTile(a: AlbumCard, onClick: () -> Unit) {
 }
 
 @Composable
-fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>, actions: MusicActions) {
+fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>, actions: MusicActions, picks: PicksVm? = null) {
     val tv = LocalIsTv.current
     val pad = screenPad()
-    var tab by remember { mutableStateOf(0) }
+    // -1: For you (picks), 0: albums, 1: artists
+    var tab by remember { mutableStateOf(if (picks != null) -1 else 0) }
     val albumsState = rememberGridPaging(albums::loadMore, albums.items.size)
     val artistsState = rememberGridPaging(artists::loadMore, artists.items.size)
     val cell = if (tv) 130.dp else 150.dp
@@ -68,10 +69,13 @@ fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ScreenTitle("Music", Modifier.padding(end = 12.dp))
+                if (picks != null) Chip("For you", tab == -1) { tab = -1 }
                 Chip("Albums", tab == 0) { tab = 0 }; Chip("Artists", tab == 1) { tab = 1 }
             }
         }
-        if (tab == 0) {
+        if (tab == -1 && picks != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) { MusicPicksSection(picks, actions.openAlbum) }
+        } else if (tab == 0) {
             items(albums.items, key = { it.id }) { a -> AlbumTile(a) { actions.openAlbum(a.id) } }
             pagedFooter(albums.loading, albums.error, albums.items.isEmpty(), "No albums yet. The server tags new music in the background.", albums::loadMore)
         } else {

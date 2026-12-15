@@ -395,7 +395,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val id = e.arg("id")
                 val albums: PagedListVm<AlbumCard> = viewModel(key = "albums-$id", factory = VmFactory { PagedListVm { c -> app.api.albums(id, "title", c) } })
                 val artists: PagedListVm<ArtistCard> = viewModel(key = "artists-$id", factory = VmFactory { PagedListVm { c -> app.api.artists(id, c) } })
-                shell(Routes.music(id)) { _ -> MusicScreen(albums, artists, musicActions) }
+                val picks: PicksVm = viewModel(key = "music-picks-$id", factory = VmFactory { PicksVm(app, id, books = false) })
+                shell(Routes.music(id)) { _ -> MusicScreen(albums, artists, musicActions, picks) }
             }
             composable(Routes.ALBUM, idArg) { e ->
                 val id = e.arg("id")

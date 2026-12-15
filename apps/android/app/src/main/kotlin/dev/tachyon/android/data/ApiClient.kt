@@ -200,6 +200,10 @@ class ApiClient(
     suspend fun musicRequests(all: Boolean = false) = get("/music/requests", MusicRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
     suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
         post("/music/requests", MusicRequested.serializer(), json.encodeToString(NewMusicRequest.serializer(), NewMusicRequest(kind, mbid, watch)))
+    // picks for music and books libraries
+    suspend fun musicPicks(library: String) = get("/music/discover", MusicPicks.serializer(), mapOf("library" to library))
+    suspend fun bookPicks(library: String) = get("/books/discover", BookPicks.serializer(), mapOf("library" to library))
+
     // book requests (audiobooks and e-books)
     suspend fun bookSearch(q: String, kind: String) = get("/books/catalog/search", BookSearch.serializer(), mapOf("q" to q, "kind" to kind))
     suspend fun bookRequests(all: Boolean = false) = get("/books/requests", BookRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))

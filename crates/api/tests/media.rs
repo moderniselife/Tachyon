@@ -768,6 +768,16 @@ async fn music_photos_and_books_end_to_end() {
         // the stream from the start counted as a listen: music picks have it
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let picks = t.get("/music/discover").await;
+        assert!(picks["empty"].is_null(), "{picks}");
+        assert!(
+            picks["genres"].is_array() && picks["canRequest"].is_boolean(),
+            "{picks}"
+        );
+        // a genre chip with no albums in it is just empty, never an error
+        assert!(t.get("/music/discover?genre=nonexistent").await["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         let rows = picks["rows"].as_array().unwrap();
         assert_eq!(rows[0]["title"], "Jump back in", "{picks}");
         assert_eq!(rows[0]["items"][0]["title"], "Album One", "{picks}");
@@ -996,6 +1006,14 @@ async fn music_photos_and_books_end_to_end() {
     assert_eq!(t.get("/books/continue").await[0]["id"], cid);
     // book picks: recently added at least, and nothing to request without requests set up
     let picks = t.get("/books/discover").await;
+    // new fields for the apps: nothing to say about an empty library, and no genres without requests
+    assert!(picks["empty"].is_null(), "{picks}");
+    assert_eq!(picks["canRequest"], false, "{picks}");
+    assert_eq!(picks["genres"], serde_json::json!([]), "{picks}");
+    assert!(
+        t.get("/books/discover?kind=ebook").await["rows"].is_array(),
+        "one form at a time still works"
+    );
     assert!(
         picks["rows"]
             .as_array()

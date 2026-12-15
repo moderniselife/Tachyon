@@ -750,7 +750,7 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
             })
         };
         match found {
-            Some((r, fmt)) => match crate::fulfil::send(&f.client, &r).await {
+            Some((r, fmt)) => match crate::fulfil::send_as(&f.client, &r, Some("music")).await {
                 Ok(()) => {
                     let mut t = tried.clone();
                     t.push(r.title.clone());

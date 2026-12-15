@@ -360,12 +360,12 @@ fun DiscoverSection(
         }
         if (shown == "music") {
             val picks: PicksVm = viewModel(key = "discover-music", factory = VmFactory { PicksVm(vm.app, "", books = false) })
-            Box(Modifier.padding(horizontal = pad)) { MusicPicksSection(picks, onOpenAlbum) }
+            Box(Modifier.padding(horizontal = pad)) { MusicPicksSection(picks, onOpenAlbum, discover = true) }
             return@Column
         }
         if (shown == "audiobook" || shown == "ebook") {
             val picks: PicksVm = viewModel(key = "discover-$shown", factory = VmFactory { PicksVm(vm.app, "", books = true, kind = shown) })
-            Box(Modifier.padding(horizontal = pad)) { BookPicksSection(picks, onOpenBook) }
+            Box(Modifier.padding(horizontal = pad)) { BookPicksSection(picks, onOpenBook, discover = true) }
             return@Column
         }
         LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {

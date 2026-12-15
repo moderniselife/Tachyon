@@ -2330,6 +2330,8 @@ async fn mpl_order(
 #[derive(Deserialize)]
 struct MusicDiscoverQ {
     library: Option<String>,
+    genre: Option<String>,
+    pick: Option<u32>,
 }
 
 /// Music picks for the profile (see `music_discover`): rows of albums, and artists like the ones
@@ -2344,24 +2346,60 @@ async fn music_discover(
     if library.is_some_and(|l| !c.lib_ok(l)) {
         return Err(ApiError::not_found("no such library"));
     }
-    let (rows, wanted) =
-        crate::music_discover::picks(&c.pool, c.profile.0, c.allowed.as_deref(), library).await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
+    let page = crate::music_discover::picks(
+        &c.pool,
+        c.profile.0,
+        c.allowed.as_deref(),
+        library,
+        q.genre.as_deref(),
+        q.pick.unwrap_or(0),
+    )
+    .await?;
+    let mut out = Vec::with_capacity(page.rows.len());
+    for r in page.rows {
         let items = c.album_cards(&r.albums).await?;
         if !items.is_empty() {
             out.push(serde_json::json!({ "id": r.id, "title": r.title, "items": items }));
         }
     }
     let requests = crate::requests::fulfiller(&c.pool).await?.is_some();
+    let hero = match page.pick {
+        Some((id, reason)) => c
+            .album_cards(&[id])
+            .await?
+            .into_iter()
+            .next()
+            .map(|item| serde_json::json!({ "item": item, "reason": reason })),
+        None => None,
+    };
+    let empty = (page.total == 0).then(|| {
+        let how = if requests {
+            "Request an artist below, or add music to a music library."
+        } else {
+            "Add music to a music library, or an admin can turn on requests in Admin > Requests."
+        };
+        serde_json::json!({ "title": "No music yet", "message": how, "canRequest": requests })
+    });
     Ok(Json(serde_json::json!({
         "rows": out,
         "suggestedArtists": if requests {
-            wanted.into_iter().map(|(mbid, name)| serde_json::json!({ "mbid": mbid, "name": name })).collect::<Vec<_>>()
+            page.wanted.into_iter().map(|(mbid, name)| serde_json::json!({ "mbid": mbid, "name": name })).collect::<Vec<_>>()
         } else {
             vec![]
         },
+        "suggestedTitle": if page.history { "Artists you might like" } else { "Popular this week" },
+        "genres": page.genres.into_iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect::<Vec<_>>(),
+        "pick": hero,
+        "empty": empty,
+        "canRequest": requests,
     })))
+}
+
+#[derive(Deserialize)]
+struct BooksDiscoverQ {
+    /// An Open Library subject (a genre chip): shows books of it to request.
+    genre: Option<String>,
+    pick: Option<u32>,
 }
 
 /// Book picks for the profile: more by the authors it reads or listens to, more in the series it
@@ -2371,6 +2409,7 @@ async fn books_discover(
     State(state): State<ApiState>,
     a: Authed,
     Query(lq): Query<ListQuery>,
+    Query(extra): Query<BooksDiscoverQ>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let c = ctx(&state, &a).await?;
     let library = lq.library()?;
@@ -2424,15 +2463,124 @@ async fn books_discover(
     base(&mut qb);
     qb.push(" ORDER BY b.added_at DESC, b.id DESC LIMIT 15");
     let added: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    let mut shown: Vec<BookRow> = vec![];
+    // books in progress
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(" AND bp.percent > 0 AND bp.percent < 95 AND COALESCE(bp.finished, false) = false ORDER BY bp.updated_at DESC LIMIT 15");
+    let unfinished: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    if !unfinished.is_empty() {
+        rows.insert(0, json!({ "id": "books-unfinished", "title": "Pick up where you left off", "items": unfinished.iter().map(BookRow::card).collect::<Vec<_>>() }));
+    }
     if !added.is_empty() {
         rows.push(json!({ "id": "books-added", "title": "Recently added", "items": added.iter().map(BookRow::card).collect::<Vec<_>>() }));
     }
-    // other books by those authors, to request
+    // the first book of series it hasn't started
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(
+        " AND b.series IS NOT NULL AND (bp.percent IS NULL OR bp.percent = 0)
+          AND (SELECT count(*) FROM books s WHERE s.series = b.series AND s.library_id = b.library_id) >= 2
+          AND NOT EXISTS (SELECT 1 FROM books s WHERE s.series = b.series AND s.series_index < b.series_index)
+          AND b.series NOT IN (SELECT b2.series FROM book_progress p2 JOIN books b2 ON b2.id = p2.book_id WHERE p2.profile_id = ",
+    )
+    .push_bind(c.profile.0)
+    .push(" AND b2.series IS NOT NULL AND p2.percent > 0) ORDER BY md5(b.id::text || current_date::text) LIMIT 15");
+    let starts: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    if starts.len() >= 2 {
+        rows.push(json!({ "id": "books-series-start", "title": "Start a series", "items": starts.iter().map(BookRow::card).collect::<Vec<_>>() }));
+    }
+    // short listens and quick reads
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(" AND (bp.percent IS NULL OR bp.percent = 0) AND ((b.kind = 'audiobook' AND b.duration_ms > 0 AND b.duration_ms < 21600000) OR (b.kind = 'ebook' AND b.pages > 0 AND b.pages < 250)) ORDER BY md5(b.id::text || current_date::text) LIMIT 15");
+    let short: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    if short.len() >= 3 {
+        let title = match kind.as_deref() {
+            Some("audiobook") => "Short listens",
+            Some("ebook") => "Quick reads",
+            _ => "Short listens and quick reads",
+        };
+        rows.push(json!({ "id": "books-short", "title": title, "items": short.iter().map(BookRow::card).collect::<Vec<_>>() }));
+    }
+    // something from the shelf, a different pick each day
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(" AND (bp.percent IS NULL OR bp.percent = 0) ORDER BY md5(b.id::text || current_date::text) LIMIT 15");
+    let shelf: Vec<BookRow> = qb.build_query_as().fetch_all(&c.pool).await?;
+    if shelf.len() >= 4 {
+        rows.push(json!({ "id": "books-shelf", "title": "From your shelves", "items": shelf.iter().map(BookRow::card).collect::<Vec<_>>() }));
+    }
+    // the hero: something half-read, else a recent book with a cover
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {BOOK_COLS}"));
+    base(&mut qb);
+    qb.push(" AND b.art_key IS NOT NULL AND (bp.percent IS NULL OR bp.percent < 95) ORDER BY (bp.percent > 0) DESC NULLS LAST, md5(b.id::text || current_date::text || ")
+        .push_bind(extra.pick.unwrap_or(0).to_string())
+        .push(") LIMIT 1");
+    shown.extend(qb.build_query_as::<BookRow>().fetch_all(&c.pool).await?);
+    let hero = shown.first().map(|b| {
+        let why = if b.percent.unwrap_or(0.0) > 0.0 {
+            "You're partway through"
+        } else {
+            "From your library"
+        };
+        json!({ "item": b.card(), "reason": why })
+    });
+    // the whole library's size for this form, for an empty page
+    let mut qb = QueryBuilder::<Postgres>::new("SELECT count(*)");
+    base(&mut qb);
+    let total: i64 = qb.build_query_scalar().fetch_one(&c.pool).await?;
+
+    // other books to request
+    let requests = crate::requests::fulfiller(&c.pool).await?.is_some();
     let mut suggested = vec![];
-    if crate::requests::fulfiller(&c.pool).await?.is_some() {
-        if let Some(author) = authors.first() {
+    let mut suggested_title = "More by authors you read".to_string();
+    let genres: Vec<serde_json::Value> = if requests {
+        crate::book_requests::SUBJECTS
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect()
+    } else {
+        vec![]
+    };
+    if requests {
+        if let Some(g) = extra.genre.as_deref().filter(|g| !g.is_empty()) {
+            suggested = crate::book_requests::by_subject(&c.pool, g).await;
+            let name = crate::book_requests::SUBJECTS
+                .iter()
+                .find(|s| s.0 == g)
+                .map_or(g, |s| s.1);
+            suggested_title = format!("{name} to request");
+            rows.clear();
+        } else if let Some(author) = authors.first() {
             suggested = crate::book_requests::by_author(&c.pool, author).await;
         }
+        if suggested.is_empty() && extra.genre.is_none() {
+            suggested = crate::book_requests::trending(&c.pool).await;
+            suggested_title = "Trending to request".to_string();
+        }
     }
-    Ok(Json(json!({ "rows": rows, "suggestedBooks": suggested })))
+    let what = match kind.as_deref() {
+        Some("audiobook") => "audiobooks",
+        Some("ebook") => "e-books",
+        Some("comic") => "comics",
+        _ => "books",
+    };
+    let empty = (total == 0).then(|| {
+        let how = if requests {
+            format!("No {what} in your libraries yet. Request one below and it shows up once it's downloaded.")
+        } else {
+            format!("No {what} in your libraries yet. Add some to a books library, or an admin can turn on requests in Admin > Requests.")
+        };
+        json!({ "title": format!("No {what} yet"), "message": how, "canRequest": requests })
+    });
+    Ok(Json(json!({
+        "rows": rows,
+        "suggestedBooks": suggested,
+        "suggestedTitle": suggested_title,
+        "genres": genres,
+        "pick": hero,
+        "empty": empty,
+        "canRequest": requests,
+    })))
 }

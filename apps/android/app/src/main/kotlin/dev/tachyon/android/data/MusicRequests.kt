@@ -120,7 +120,27 @@ object BookLogic {
 
 /** Music picks for a library (`/music/discover`). */
 @Serializable
-data class MusicPicks(val rows: List<PickRow<AlbumCard>> = emptyList(), val suggestedArtists: List<SuggestedArtist> = emptyList())
+data class MusicPicks(
+    val rows: List<PickRow<AlbumCard>> = emptyList(),
+    val suggestedArtists: List<SuggestedArtist> = emptyList(),
+    val suggestedTitle: String? = null,
+    val genres: List<PicksGenre> = emptyList(),
+    val pick: PicksHero<AlbumCard>? = null,
+    val empty: PicksEmpty? = null,
+    val canRequest: Boolean = false,
+)
+
+/** Tonight's pick on a picks page: one item and why it's there. */
+@Serializable
+data class PicksHero<T>(val item: T, val reason: String = "")
+
+/** A genre chip on a picks page: pass `id` back as `genre`. */
+@Serializable
+data class PicksGenre(val id: String, val name: String)
+
+/** Shown instead of rows when there's nothing yet: what's missing and what to do. */
+@Serializable
+data class PicksEmpty(val title: String = "", val message: String = "", val canRequest: Boolean = false)
 
 @Serializable
 data class PickRow<T>(val id: String, val title: String, val items: List<T> = emptyList())
@@ -130,4 +150,12 @@ data class SuggestedArtist(val mbid: String, val name: String)
 
 /** Book picks for a library (`/books/discover`). */
 @Serializable
-data class BookPicks(val rows: List<PickRow<BookCard>> = emptyList(), val suggestedBooks: List<BookHit> = emptyList())
+data class BookPicks(
+    val rows: List<PickRow<BookCard>> = emptyList(),
+    val suggestedBooks: List<BookHit> = emptyList(),
+    val suggestedTitle: String? = null,
+    val genres: List<PicksGenre> = emptyList(),
+    val pick: PicksHero<BookCard>? = null,
+    val empty: PicksEmpty? = null,
+    val canRequest: Boolean = false,
+)

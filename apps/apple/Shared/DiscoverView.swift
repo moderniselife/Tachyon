@@ -19,10 +19,11 @@ struct DiscoverView: View {
             kindChips
             switch shownKind {
             case .music:
-                MusicPicksSection(tileWidth: Metrics.pick(140, pad: 170, tv: 260))
-            case .audiobook, .ebook:
-                BookPicksSection(tile: Metrics.posterWidth, audiobooksOnly: shownKind == .audiobook, kind: shownKind.rawValue)
-                    .id(shownKind)
+                MediaDiscoverView(media: .music).id(shownKind)
+            case .audiobook:
+                MediaDiscoverView(media: .audiobook).id(shownKind)
+            case .ebook:
+                MediaDiscoverView(media: .ebook).id(shownKind)
             case .video:
                 videoDiscover
             }

@@ -127,7 +127,8 @@ pub fn book_from(v: &Value) -> Option<Book> {
 /// Other books by this author that no books library has (in any form), from Open Library, as
 /// search results (best known first). Empty when Open Library can't be reached.
 pub async fn by_author(pool: &PgPool, author: &str) -> Vec<Value> {
-    let Ok(v) = ol(
+    requestable(
+        pool,
         "/search.json",
         &[
             ("author", author),
@@ -135,13 +136,62 @@ pub async fn by_author(pool: &PgPool, author: &str) -> Vec<Value> {
             ("sort", "editions"),
             ("fields", "key,title,author_name,first_publish_year,cover_i"),
         ],
+        "docs",
     )
     .await
+}
+
+/// The subjects offered as genre chips for books to request: (Open Library subject, name).
+pub const SUBJECTS: &[(&str, &str)] = &[
+    ("fantasy", "Fantasy"),
+    ("science_fiction", "Sci-fi"),
+    ("mystery", "Mystery"),
+    ("thriller", "Thriller"),
+    ("romance", "Romance"),
+    ("historical_fiction", "Historical fiction"),
+    ("biography", "Biography"),
+    ("history", "History"),
+    ("young_adult_fiction", "Young adult"),
+    ("horror", "Horror"),
+];
+
+/// Well-known books in a subject that no books library has, from Open Library.
+pub async fn by_subject(pool: &PgPool, subject: &str) -> Vec<Value> {
+    if !SUBJECTS.iter().any(|s| s.0 == subject) {
+        return vec![];
+    }
+    requestable(
+        pool,
+        "/search.json",
+        &[
+            ("subject", subject),
+            ("limit", "30"),
+            ("sort", "editions"),
+            ("fields", "key,title,author_name,first_publish_year,cover_i"),
+        ],
+        "docs",
+    )
+    .await
+}
+
+/// What readers are picking up today, from Open Library, minus what the libraries have.
+pub async fn trending(pool: &PgPool) -> Vec<Value> {
+    requestable(pool, "/trending/daily.json", &[("limit", "30")], "works").await
+}
+
+/// Books from an Open Library list (`field` holds them) that no books library has, in any form.
+async fn requestable(
+    pool: &PgPool,
+    path: &str,
+    params: &[(&str, &str)],
+    field: &str,
+) -> Vec<Value> {
+    let Ok(Ok(v)) = tokio::time::timeout(std::time::Duration::from_secs(5), ol(path, params)).await
     else {
         return vec![];
     };
     let books: Vec<Book> = v
-        .get("docs")
+        .get(field)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -707,7 +757,17 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
             })
         };
         match found {
-            Some((r, fmt)) => match crate::fulfil::send(&f.client, &r).await {
+            Some((r, fmt)) => match crate::fulfil::send_as(
+                &f.client,
+                &r,
+                Some(if job.kind == "audiobook" {
+                    "audiobooks"
+                } else {
+                    "books"
+                }),
+            )
+            .await
+            {
                 Ok(()) => {
                     let mut t = tried.clone();
                     t.push(r.title.clone());

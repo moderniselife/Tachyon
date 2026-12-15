@@ -53,6 +53,21 @@ final class PicksTests: XCTestCase {
         XCTAssertEqual(p.suggestedArtists.first?.name, "Portishead")
     }
 
+    func testReadsNewPicksFieldsAndOldServers() throws {
+        let old = try JSONDecoder().decode(MusicPicks.self, from: Data(#"{"rows":[],"suggestedArtists":[]}"#.utf8))
+        XCTAssertNil(old.pick)
+        XCTAssertNil(old.genres)
+        let p = try JSONDecoder().decode(BookPicks.self, from: Data("""
+        {"rows":[],"suggestedBooks":[],"suggestedTitle":"Trending to request","canRequest":true,
+         "genres":[{"id":"fantasy","name":"Fantasy"}],
+         "empty":{"title":"No audiobooks yet","message":"Request one below.","canRequest":true},"pick":null}
+        """.utf8))
+        XCTAssertEqual(p.genres?.first?.name, "Fantasy")
+        XCTAssertEqual(p.empty?.title, "No audiobooks yet")
+        XCTAssertEqual(p.suggestedTitle, "Trending to request")
+        XCTAssertNil(p.pick)
+    }
+
     func testReadsEmptyBookPicks() throws {
         let p = try JSONDecoder().decode(BookPicks.self, from: Data(#"{"rows":[],"suggestedBooks":[]}"#.utf8))
         XCTAssertTrue(p.rows.isEmpty)

@@ -123,12 +123,53 @@ pub async fn picks(
     profile: i64,
     allowed: Option<&[i64]>,
     library: Option<i64>,
-) -> Result<(Vec<PickRow>, Vec<Similar>), sqlx::Error> {
+    genre: Option<&str>,
+    pick: u32,
+) -> Result<MusicPage, sqlx::Error> {
     let allowed: Option<Vec<i64>> = allowed.map(<[i64]>::to_vec);
     // albums a profile may see: `$2` allowed libraries (or all), `$3` one library (or all)
     const SCOPE: &str = "($2::bigint[] IS NULL OR a.library_id = ANY($2)) AND ($3::bigint IS NULL OR a.library_id = $3)
-        AND EXISTS (SELECT 1 FROM music_tracks t JOIN files f ON f.id = t.file_id AND f.state = 'available' WHERE t.album_id = a.id)";
+        AND EXISTS (SELECT 1 FROM music_tracks t JOIN files f ON f.id = t.file_id AND f.state = 'available' WHERE t.album_id = a.id) AND $1::bigint IS NOT NULL";
     let mut rows = vec![];
+    let genre = genre
+        .map(|g| g.trim().to_lowercase())
+        .filter(|g| !g.is_empty());
+
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM music_albums a WHERE {SCOPE}"
+    ))
+    .bind(profile)
+    .bind(&allowed)
+    .bind(library)
+    .fetch_one(pool)
+    .await?;
+    // the genre chips: the library's most common first genres
+    let genres: Vec<(String, String)> = sqlx::query_as::<_, (String, i64)>(&format!(
+        "SELECT split_part(lower(a.genre), ';', 1) AS g, count(*) AS n FROM music_albums a
+          WHERE a.genre IS NOT NULL AND {SCOPE} GROUP BY g HAVING split_part(lower(a.genre), ';', 1) <> '' AND count(*) >= 2
+          ORDER BY n DESC, g LIMIT 14"
+    ))
+    .bind(profile)
+    .bind(&allowed)
+    .bind(library)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(g, _)| (g.clone(), title_case(&g)))
+    .collect();
+    let hero = hero_pick(pool, &allowed, library, genre.as_deref(), pick, profile).await?;
+
+    if let Some(g) = &genre {
+        rows = genre_rows(pool, &allowed, library, g).await?;
+        return Ok(MusicPage {
+            rows,
+            wanted: vec![],
+            genres,
+            pick: hero,
+            total,
+            history: false,
+        });
+    }
 
     let recent: Vec<i64> = sqlx::query_scalar(&format!(
         "SELECT a.id FROM music_plays p JOIN music_albums a ON a.id = p.album_id
@@ -282,7 +323,314 @@ pub async fn picks(
             albums: added,
         });
     }
-    Ok((rows, wanted))
+    let history = !top.is_empty();
+    // with or without a listening history, a library has more to offer than what's newest
+    let mut extra = library_rows(pool, profile, &allowed, library, &genres, history, &top).await?;
+    rows.append(&mut extra);
+    // nothing played yet: what people are listening to this week (to request)
+    if wanted.is_empty() {
+        let mut popular = popular_artists().await;
+        popular.retain(|(m, n)| {
+            !by_mbid.contains_key(m.as_str()) && !by_key.contains_key(match_key(n).as_str())
+        });
+        popular.truncate(12);
+        wanted = popular;
+    }
+    Ok(MusicPage {
+        rows,
+        wanted,
+        genres,
+        pick: hero,
+        total,
+        history,
+    })
+}
+
+/// What `picks` found.
+pub struct MusicPage {
+    pub rows: Vec<PickRow>,
+    /// Artists to request.
+    pub wanted: Vec<Similar>,
+    /// Genre chips: (key, name).
+    pub genres: Vec<(String, String)>,
+    /// The hero album and why it's there.
+    pub pick: Option<(i64, String)>,
+    /// Albums this profile can see.
+    pub total: i64,
+    /// Whether the profile has listened to anything lately.
+    pub history: bool,
+}
+
+const SCOPE_Q: &str = "($2::bigint[] IS NULL OR a.library_id = ANY($2)) AND ($3::bigint IS NULL OR a.library_id = $3)
+        AND EXISTS (SELECT 1 FROM music_tracks t JOIN files f ON f.id = t.file_id AND f.state = 'available' WHERE t.album_id = a.id) AND $1::bigint IS NOT NULL";
+
+fn title_case(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or_else(String::new, |f| {
+                f.to_uppercase().collect::<String>() + c.as_str()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Tonight's album: a recent one with art first, then anything with art; `pick` walks to the next.
+async fn hero_pick(
+    pool: &PgPool,
+    allowed: &Option<Vec<i64>>,
+    library: Option<i64>,
+    genre: Option<&str>,
+    pick: u32,
+    profile: i64,
+) -> Result<Option<(i64, String)>, sqlx::Error> {
+    let row: Option<(i64, bool, bool)> = sqlx::query_as(&format!(
+        "SELECT a.id, a.added_at > now() - interval '30 days',
+                EXISTS (SELECT 1 FROM music_plays p WHERE p.album_id = a.id AND p.profile_id = $1)
+           FROM music_albums a
+          WHERE a.art_key IS NOT NULL AND {SCOPE_Q}
+            AND ($4::text IS NULL OR lower(a.genre) LIKE $4 || '%')
+          ORDER BY (a.added_at > now() - interval '30 days') DESC, md5(a.id::text || current_date::text || $5::text)
+          LIMIT 1"
+    ))
+    .bind(profile)
+    .bind(allowed)
+    .bind(library)
+    .bind(genre)
+    .bind(pick.to_string())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id, fresh, played)| {
+        let why = if fresh {
+            "New here"
+        } else if played {
+            "Back for another listen"
+        } else {
+            "From your library"
+        };
+        (id, why.to_string())
+    }))
+}
+
+/// The rows for one genre chip.
+async fn genre_rows(
+    pool: &PgPool,
+    allowed: &Option<Vec<i64>>,
+    library: Option<i64>,
+    genre: &str,
+) -> Result<Vec<PickRow>, sqlx::Error> {
+    let name = title_case(genre);
+    let mut rows = vec![];
+    let newest: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT a.id FROM music_albums a WHERE lower(a.genre) LIKE $4 || '%' AND {SCOPE_Q} ORDER BY a.added_at DESC, a.id DESC LIMIT 15"
+    ))
+    .bind(0i64)
+    .bind(allowed)
+    .bind(library)
+    .bind(genre)
+    .fetch_all(pool)
+    .await?;
+    if !newest.is_empty() {
+        rows.push(PickRow {
+            id: format!("music-genre-new-{genre}"),
+            title: format!("New in {name}"),
+            albums: newest,
+        });
+    }
+    let shuffled: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT a.id FROM music_albums a WHERE lower(a.genre) LIKE $4 || '%' AND {SCOPE_Q}
+          ORDER BY md5(a.id::text || current_date::text) LIMIT 30"
+    ))
+    .bind(0i64)
+    .bind(allowed)
+    .bind(library)
+    .bind(genre)
+    .fetch_all(pool)
+    .await?;
+    if shuffled.len() > 3 {
+        rows.push(PickRow {
+            id: format!("music-genre-{genre}"),
+            title: format!("All of {name}"),
+            albums: shuffled,
+        });
+    }
+    Ok(rows)
+}
+
+/// Rows that need no history: a few genres, decades, a rediscover row, and deep dives into the
+/// biggest artists when nothing has been played yet.
+async fn library_rows(
+    pool: &PgPool,
+    profile: i64,
+    allowed: &Option<Vec<i64>>,
+    library: Option<i64>,
+    genres: &[(String, String)],
+    history: bool,
+    top: &[(i64, String, Option<String>)],
+) -> Result<Vec<PickRow>, sqlx::Error> {
+    let mut rows = vec![];
+    // a few genres, a different handful each day
+    let mut chosen: Vec<&(String, String)> = genres.iter().collect();
+    let day: i64 = sqlx::query_scalar("SELECT (current_date - date '2000-01-01')::bigint")
+        .fetch_one(pool)
+        .await?;
+    if !chosen.is_empty() {
+        let n = chosen.len();
+        chosen.rotate_left((day as usize) % n);
+    }
+    for (key, name) in chosen.into_iter().take(3) {
+        let ids: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT a.id FROM music_albums a WHERE lower(a.genre) LIKE $4 || '%' AND {SCOPE_Q}
+             ORDER BY md5(a.id::text || current_date::text) LIMIT 15"
+        ))
+        .bind(profile)
+        .bind(allowed)
+        .bind(library)
+        .bind(key)
+        .fetch_all(pool)
+        .await?;
+        if ids.len() >= 4 {
+            rows.push(PickRow {
+                id: format!("music-genre-{key}"),
+                title: format!("Some {name}"),
+                albums: ids,
+            });
+        }
+    }
+    // decades with enough albums, two a day
+    let decades: Vec<i32> = sqlx::query_scalar(&format!(
+        "SELECT (a.year / 10 * 10)::int AS d FROM music_albums a WHERE a.year IS NOT NULL AND a.year >= 1900 AND {SCOPE_Q}
+          GROUP BY d HAVING count(*) >= 6 ORDER BY md5(d::text || current_date::text) LIMIT 2"
+    ))
+    .bind(profile)
+    .bind(allowed)
+    .bind(library)
+    .fetch_all(pool)
+    .await?;
+    for d in decades {
+        let ids: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT a.id FROM music_albums a WHERE a.year >= $4 AND a.year < $4 + 10 AND {SCOPE_Q}
+             ORDER BY md5(a.id::text || current_date::text) LIMIT 15"
+        ))
+        .bind(profile)
+        .bind(allowed)
+        .bind(library)
+        .bind(d)
+        .fetch_all(pool)
+        .await?;
+        rows.push(PickRow {
+            id: format!("music-decade-{d}"),
+            title: format!("From the {d}s"),
+            albums: ids,
+        });
+    }
+    if history {
+        // albums it hasn't played for a while
+        let old: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT a.id FROM music_albums a
+              WHERE {SCOPE_Q}
+                AND EXISTS (SELECT 1 FROM music_plays p WHERE p.album_id = a.id AND p.profile_id = $1)
+                AND NOT EXISTS (SELECT 1 FROM music_plays p WHERE p.album_id = a.id AND p.profile_id = $1 AND p.played_at > now() - interval '90 days')
+              ORDER BY md5(a.id::text || current_date::text) LIMIT 15"
+        ))
+        .bind(profile)
+        .bind(allowed)
+        .bind(library)
+        .fetch_all(pool)
+        .await?;
+        if old.len() >= 3 {
+            rows.push(PickRow {
+                id: "music-rediscover".into(),
+                title: "Worth another listen".into(),
+                albums: old,
+            });
+        }
+    } else {
+        // no history: the library's biggest artists, a few albums each
+        let _ = top;
+        let big: Vec<(i64, String)> = sqlx::query_as(&format!(
+            "SELECT ar.id, ar.name FROM music_albums a JOIN music_artists ar ON ar.id = a.artist_id
+              WHERE {SCOPE_Q} AND lower(ar.name) NOT IN ('unknown artist', 'various artists', 'music')
+              GROUP BY ar.id, ar.name HAVING count(*) >= 3
+              ORDER BY count(*) DESC, md5(ar.id::text || current_date::text) LIMIT 2"
+        ))
+        .bind(profile)
+        .bind(allowed)
+        .bind(library)
+        .fetch_all(pool)
+        .await?;
+        for (id, name) in big {
+            let ids: Vec<i64> = sqlx::query_scalar(&format!(
+                "SELECT a.id FROM music_albums a WHERE a.artist_id = $4 AND {SCOPE_Q} ORDER BY a.year NULLS LAST, a.id LIMIT 15"
+            ))
+            .bind(profile)
+            .bind(allowed)
+            .bind(library)
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+            rows.push(PickRow {
+                id: format!("music-artist-{id}"),
+                title: format!("Deep in {name}"),
+                albums: ids,
+            });
+        }
+    }
+    Ok(rows)
+}
+
+/// What ListenBrainz listeners played most this week: MusicBrainz id and name. Cached a day;
+/// empty when it can't be reached in a few seconds.
+pub async fn popular_artists() -> Vec<Similar> {
+    type Cache = std::sync::Mutex<Option<(Instant, Vec<Similar>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((at, v)) = cache.lock().unwrap().as_ref() {
+        if at.elapsed() < Duration::from_secs(86_400) {
+            return v.clone();
+        }
+    }
+    let got = async {
+        let res = reqwest::Client::builder()
+            .user_agent("Tachyon/0.1 (https://github.com/moderniselife/Tachyon)")
+            .timeout(Duration::from_secs(4))
+            .build()
+            .ok()?
+            .get("https://api.listenbrainz.org/1/stats/sitewide/artists")
+            .query(&[("range", "week"), ("count", "50")])
+            .send()
+            .await
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let v: Value = serde_json::from_slice(&res.bytes().await.ok()?).ok()?;
+        Some(popular_from(&v))
+    }
+    .await
+    .unwrap_or_default();
+    *cache.lock().unwrap() = Some((Instant::now(), got.clone()));
+    got
+}
+
+/// ListenBrainz's sitewide artist stats: `payload.artists[].{artist_name, artist_mbids}`.
+pub fn popular_from(v: &Value) -> Vec<Similar> {
+    let Some(list) = v.pointer("/payload/artists").and_then(Value::as_array) else {
+        return vec![];
+    };
+    list.iter()
+        .filter_map(|a| {
+            let name = a.get("artist_name")?.as_str()?.to_string();
+            let mbid = a
+                .get("artist_mbids")?
+                .as_array()?
+                .first()?
+                .as_str()?
+                .to_string();
+            Some((mbid, name))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -307,5 +655,18 @@ mod tests {
         let wrapped = json!([{"type": "dataset", "data": [{"artist_mbid": "c", "name": "Portishead", "score": 1}]}]);
         assert_eq!(similar_from(&wrapped, "a").len(), 1);
         assert!(similar_from(&json!({"error": "x"}), "a").is_empty());
+    }
+
+    #[test]
+    fn popular_artists_read_from_sitewide_stats() {
+        let v = json!({"payload": {"artists": [
+            {"artist_name": "Radiohead", "artist_mbids": ["a"], "listen_count": 9},
+            {"artist_name": "No id", "artist_mbids": []}
+        ]}});
+        assert_eq!(
+            popular_from(&v),
+            vec![("a".to_string(), "Radiohead".to_string())]
+        );
+        assert!(popular_from(&json!({})).is_empty());
     }
 }

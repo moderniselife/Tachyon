@@ -447,6 +447,17 @@ fn noise(id: i64, seed: u64) -> f32 {
     (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
+/// Made for children: rated for young children and animated or family, or unrated and family.
+/// (TV-G alone isn't enough: plenty of documentaries and cooking shows are TV-G.)
+pub fn for_children(it: &Item) -> bool {
+    let bit = |id: &str| genre_index(id).map_or(0, |g| 1u32 << g);
+    match it.age {
+        Some(a) if a <= 8 => it.genres & (bit("family") | bit("animation")) != 0,
+        None => it.genres & bit("family") != 0,
+        _ => false,
+    }
+}
+
 /// Every allowed, unwatched title, best first.
 pub fn rank(
     u: &Universe,
@@ -480,13 +491,29 @@ pub fn rank(
             }
         }
     }
+    // Who the profile watches as: a profile whose seeds are grown-up (South Park, ted) isn't
+    // shown children's shows just because TMDB lists a cartoon as "similar", unless it loves
+    // family titles or watches children's things too (a parent watching with a child).
+    let (mut grown, mut young) = (0f32, 0f32);
+    for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
+        match u.get(id) {
+            Some(it) if for_children(it) => young += w,
+            Some(it) if it.age.is_some_and(|a| a >= 13) => grown += w,
+            _ => {}
+        }
+    }
+    let family_bit = genre_index("family").map_or(0, |g| 1u32 << g);
+    let grown_up = grown > 0.0 && grown >= 3.0 * young && sig.love_genres & family_bit == 0;
     let personal = !sig.is_empty();
     let jitter = if personal { 1.0 } else { 4.0 };
     let mut out: Vec<Scored> = u
         .items
         .iter()
         .enumerate()
-        .filter(|(_, it)| !sig.exclude.contains(&it.id) && allowed(it))
+        // children's titles aren't suggested to grown-up taste at all (Search still finds them)
+        .filter(|(_, it)| {
+            !sig.exclude.contains(&it.id) && allowed(it) && !(grown_up && for_children(it))
+        })
         .map(|(i, it)| {
             let (sim, because) = pull.get(&i).copied().unwrap_or((0.0, None));
             let bits: Vec<usize> = (0..GENRES.len())
@@ -1438,6 +1465,68 @@ mod tests {
         );
         assert!(engagement(false, 1, 1, 0, true) > engagement(false, 0, 1, 40 * 60_000, true));
         assert!(engagement(false, 0, 1, 3 * 60_000, true) < 0.0);
+    }
+
+    #[test]
+    fn grown_up_taste_isnt_shown_childrens_shows() {
+        let aged = |mut it: Item, age: i32| {
+            it.age = Some(age);
+            it
+        };
+        let u = Universe::new(vec![
+            aged(
+                item(
+                    1,
+                    true,
+                    101,
+                    &["Animation", "Comedy"],
+                    8.7,
+                    &[102, 103, 104],
+                ),
+                17,
+            ), // South Park
+            aged(
+                item(2, true, 102, &["Animation", "Kids", "Comedy"], 7.5, &[]),
+                7,
+            ), // Danger Mouse
+            aged(item(3, true, 103, &["Animation", "Comedy"], 7.6, &[]), 17), // Big Mouth
+            aged(item(4, true, 104, &["Documentary"], 7.0, &[]), 0),          // a TV-G documentary
+        ]);
+        let sig = Signals {
+            seeds: vec![(1, 3.0)],
+            exclude: [1].into(),
+            ..Default::default()
+        };
+        let r = rank(&u, &sig, &|_| true, 7);
+        assert!(
+            r.iter().all(|s| s.id != 2),
+            "no Danger Mouse because you liked South Park"
+        );
+        assert!(
+            r.iter().any(|s| s.id == 3 && s.because == Some(1)),
+            "Big Mouth still is"
+        );
+        assert!(
+            r.iter().any(|s| s.id == 4 && s.because.is_some()),
+            "TV-G alone isn't children's"
+        );
+
+        // a parent who also watches children's things still gets them
+        let u2 = Universe::new(vec![
+            aged(
+                item(1, true, 101, &["Animation", "Comedy"], 8.7, &[102]),
+                17,
+            ),
+            aged(item(2, true, 102, &["Animation", "Kids"], 7.5, &[]), 7),
+            aged(item(5, true, 105, &["Animation", "Kids"], 8.9, &[102]), 0), // Bluey
+        ]);
+        let sig2 = Signals {
+            seeds: vec![(1, 3.0), (5, 3.0)],
+            exclude: [1, 5].into(),
+            ..Default::default()
+        };
+        let r2 = rank(&u2, &sig2, &|_| true, 7);
+        assert!(r2.iter().find(|s| s.id == 2).unwrap().because.is_some());
     }
 
     #[test]

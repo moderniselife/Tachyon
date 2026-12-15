@@ -19,8 +19,8 @@ export interface Chart {
   id: string;
   name: string;
   service: string | null;
-  /** official: the service's own Top 10; popular: TMDB popularity there; custom: an admin's list. */
-  kind: 'official' | 'popular' | 'custom';
+  /** official: the service's own Top 10; top10: a daily Top 10 (MDBList); popular: TMDB popularity there; custom: an admin's list. */
+  kind: 'official' | 'top10' | 'popular' | 'custom';
   week: string | null;
   items: ChartItem[];
   /** Titles like the #1 that the library already has. */

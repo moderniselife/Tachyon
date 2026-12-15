@@ -138,7 +138,7 @@ impl Default for Opts {
             services: vec![],
             custom: vec![],
             on_home: true,
-            regions: ["AU", "NZ", "US", "GB"].map(String::from).to_vec(),
+            regions: ["AU", "NZ", "US", "CA", "GB"].map(String::from).to_vec(),
         }
     }
 }
@@ -239,7 +239,8 @@ pub struct Chart {
     pub id: String,
     pub name: String,
     pub service: Option<String>,
-    /// `official` (the service's own Top 10), `popular` (TMDB popularity) or `custom`.
+    /// `official` (the service's own Top 10), `top10` (a daily Top 10 from MDBList), `popular`
+    /// (TMDB popularity) or `custom`.
     pub kind: String,
     /// The week an official chart covers.
     pub week: Option<String>,
@@ -551,6 +552,95 @@ async fn popular(
     out
 }
 
+/// Daily Top 10s on MDBList, by country and service: (region, service, shows list, films list).
+/// Only lists that really are a ranked Top 10 (about ten titles, refreshed daily) belong here;
+/// "Popular on" and whole-catalogue lists don't. Where a country has none, the chart falls back
+/// to TMDB popularity.
+const TOP10_FEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "US",
+        "prime",
+        "snoak/top-10-amazon-prime-shows-in-the-us",
+        "snoak/top-10-amazon-prime-movies-in-the-us",
+    ),
+    (
+        "US",
+        "apple",
+        "snoak/top-10-apple-tv-shows-in-the-us",
+        "snoak/top-10-apple-tv-movies-in-the-us",
+    ),
+    (
+        "US",
+        "disney",
+        "snoak/top-10-disney-shows-in-the-us",
+        "snoak/top-10-disney-movies-in-the-us",
+    ),
+    (
+        "US",
+        "paramount",
+        "snoak/top-10-paramount-shows-in-the-us",
+        "snoak/top-10-paramount-movies-in-the-us",
+    ),
+    (
+        "US",
+        "max",
+        "snoak/top-10-hbo-max-shows-in-the-us",
+        "snoak/top-10-hbo-max-movies-in-the-us",
+    ),
+    (
+        "CA",
+        "prime",
+        "snoak/top-10-amazon-prime-shows-in-canada",
+        "snoak/top-10-amazon-prime-movies-in-canada",
+    ),
+    (
+        "CA",
+        "apple",
+        "snoak/top-10-apple-tv-shows-in-canada",
+        "snoak/top-10-apple-tv-movies-in-canada",
+    ),
+    (
+        "CA",
+        "disney",
+        "snoak/top-10-disney-shows-in-canada",
+        "snoak/top-10-disney-movies-in-canada",
+    ),
+    (
+        "CA",
+        "paramount",
+        "snoak/top-10-paramount-shows-in-canada",
+        "snoak/top-10-paramount-movies-in-canada",
+    ),
+];
+
+/// The MDBList Top 10 feeds for a service in a country, if there are any.
+pub(crate) fn top10_feed(region: &str, service: &str) -> Option<(&'static str, &'static str)> {
+    TOP10_FEEDS
+        .iter()
+        .find(|(r, s, _, _)| *r == region && *s == service)
+        .map(|(_, _, shows, films)| (*shows, *films))
+}
+
+/// A Top 10 list from MDBList, as chart items in its order (at most ten).
+async fn top10(
+    http: &reqwest::Client,
+    tmdb: &tachyon_metadata::tmdb::TmdbClient,
+    slug: &str,
+    tv: bool,
+) -> Result<Vec<ChartItem>, String> {
+    let entries = custom_list(http, None, &format!("https://mdblist.com/lists/{slug}")).await?;
+    let mut items = vec![];
+    for (wanted_tv, id) in entries.into_iter().filter(|(t, _)| *t == tv).take(10) {
+        let path = format!("/{}/{id}", if wanted_tv { "tv" } else { "movie" });
+        if let Ok(v) = tmdb.get_json(&path, &[]).await {
+            if let Some(it) = item_from(tmdb, items.len() + 1, wanted_tv, &v) {
+                items.push(it);
+            }
+        }
+    }
+    Ok(items)
+}
+
 /// A public MDBList or Trakt list as (media, tmdb id) pairs, in its order.
 async fn custom_list(
     http: &reqwest::Client,
@@ -727,8 +817,62 @@ pub(crate) async fn rebuild(state: &ApiState) {
                         }
                         continue;
                     };
-                    let (shows, films) = popular(tmdb, region, ids).await;
-                    for (label, items) in [("shows", shows), ("films", films)] {
+                    // a real Top 10 where MDBList has one; TMDB popularity otherwise (and for
+                    // whichever half the feed couldn't give)
+                    let mut real: (Vec<ChartItem>, Vec<ChartItem>) = (vec![], vec![]);
+                    if let Some((shows_slug, films_slug)) = top10_feed(region, s.key) {
+                        for (tv, slug) in [(true, shows_slug), (false, films_slug)] {
+                            match top10(&http, tmdb, slug, tv).await {
+                                Ok(items) if items.len() >= 5 => {
+                                    if tv {
+                                        real.0 = items
+                                    } else {
+                                        real.1 = items
+                                    }
+                                }
+                                Ok(_) => errors.push(format!("MDBList's {slug} is nearly empty: showing what's popular instead.")),
+                                Err(e) => errors.push(format!("MDBList: {e}")),
+                            }
+                        }
+                    }
+                    let fallback = if real.0.is_empty() || real.1.is_empty() {
+                        popular(tmdb, region, ids).await
+                    } else {
+                        (vec![], vec![])
+                    };
+                    let halves = [
+                        (
+                            "shows",
+                            !real.0.is_empty(),
+                            if real.0.is_empty() {
+                                fallback.0
+                            } else {
+                                real.0
+                            },
+                        ),
+                        (
+                            "films",
+                            !real.1.is_empty(),
+                            if real.1.is_empty() {
+                                fallback.1
+                            } else {
+                                real.1
+                            },
+                        ),
+                    ];
+                    for (label, is_top10, items) in halves {
+                        if is_top10 && !items.is_empty() {
+                            charts.push(Chart {
+                                id: format!("{}-{label}", s.key),
+                                name: format!("Top 10 {label} on {} in {place}", s.name),
+                                service: Some(s.key.into()),
+                                kind: "top10".into(),
+                                week: None,
+                                items,
+                                related: vec![],
+                            });
+                            continue;
+                        }
                         if !items.is_empty() {
                             charts.push(Chart {
                                 id: format!("{}-{label}", s.key),
@@ -1088,6 +1232,16 @@ async fn admin_refresh(State(state): State<ApiState>, _a: AdminAuthed) -> Json<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top10_feeds_are_only_where_known() {
+        assert!(top10_feed("US", "disney").is_some());
+        assert!(top10_feed("CA", "prime").is_some());
+        assert!(top10_feed("CA", "max").is_none());
+        assert!(top10_feed("AU", "disney").is_none());
+        // Netflix keeps its own official Top 10
+        assert!(TOP10_FEEDS.iter().all(|(_, s, _, _)| *s != "netflix"));
+    }
 
     #[test]
     fn country_from_the_connection() {

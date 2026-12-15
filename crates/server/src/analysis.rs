@@ -161,7 +161,9 @@ const IDLE_LOOK: Duration = Duration::from_secs(60);
 const WATCHED_PAUSE: Duration = Duration::from_secs(30);
 
 /// Titles watched in the last 60 days: the next three unwatched episodes after the latest one.
-const UPCOMING: &str = "upcoming AS (
+/// MATERIALIZED: worked out once per query. Used inside `EXISTS (...)` per row, Postgres otherwise
+/// inlines it and works it out again for every row (a 70 s query on a large library).
+const UPCOMING: &str = "upcoming AS MATERIALIZED (
     SELECT u.id FROM (
         SELECT e2.id, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
         FROM (SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n

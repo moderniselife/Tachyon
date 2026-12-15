@@ -22,8 +22,10 @@ pub struct Catalog {
 impl Catalog {
     /// Connect to Postgres. Does not migrate; call [`Catalog::migrate`].
     pub async fn connect(url: &str) -> Result<Self> {
+        // Room for the app's requests while the background workers (intro detection, previews,
+        // posters, metadata, Live TV checks) hold connections for their longer queries.
         let pool = PgPoolOptions::new()
-            .max_connections(16)
+            .max_connections(40)
             .connect(url)
             .await?;
         Ok(Self::from_pool(pool))

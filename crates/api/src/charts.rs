@@ -235,7 +235,7 @@ async fn region(pool: &PgPool) -> String {
 
 // ---- the charts ------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartItem {
     pub rank: usize,
@@ -256,11 +256,11 @@ pub struct ChartItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested: Option<String>,
     /// On this profile's list, waiting for it to arrive.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chart {
     pub id: String,
@@ -273,7 +273,7 @@ pub struct Chart {
     pub week: Option<String>,
     pub items: Vec<ChartItem>,
     /// Titles like the #1 (TMDB's recommendations for it); only those in the library are sent.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<ChartItem>,
     /// More of what's popular on the service (not sent): a profile with an age limit has the
     /// entries that don't fit replaced from here, so its Top 10 is still ten long.
@@ -988,18 +988,95 @@ pub(crate) async fn rebuild(state: &ApiState) {
     if o.auto_request {
         request_missing(state, &by_region, &home, o.auto_request_all_countries).await;
     }
-    let mut b = built().lock().unwrap();
-    b.building = false;
-    b.at = Some(Instant::now());
-    b.region = home.clone();
-    b.errors = errors;
-    b.built_at = Some(Utc::now());
-    if by_region.iter().any(|(_, c)| !c.is_empty()) || b.by_region.is_empty() {
+    let saved = {
+        let mut b = built().lock().unwrap();
+        b.building = false;
+        b.at = Some(Instant::now());
+        b.region = home.clone();
+        b.errors = errors;
+        b.built_at = Some(Utc::now());
+        let any = by_region.iter().any(|(_, c)| !c.is_empty());
+        if any || b.by_region.is_empty() {
+            b.charts = by_region
+                .iter()
+                .find(|(r, _)| r == &home)
+                .map(|(_, c)| c.clone())
+                .unwrap_or_default();
+            b.by_region = by_region;
+        }
+        any.then(|| Saved::of(&b))
+    };
+    if let Some(saved) = saved {
+        saved.store(pool).await;
+    }
+}
+
+/// The last charts built, kept in `settings` so a restart (every update) shows them at once
+/// instead of an empty New & Hot while the next build runs (a few minutes).
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    region: String,
+    by_region: Vec<(String, Vec<Chart>)>,
+    /// Each chart's spare entries, in the same order (`Chart` doesn't serialise them).
+    spares: Vec<Vec<Vec<ChartItem>>>,
+    built_at: Option<DateTime<Utc>>,
+}
+
+impl Saved {
+    fn of(b: &Built) -> Saved {
+        Saved {
+            region: b.region.clone(),
+            by_region: b.by_region.clone(),
+            spares: b
+                .by_region
+                .iter()
+                .map(|(_, cs)| cs.iter().map(|c| c.spare.clone()).collect())
+                .collect(),
+            built_at: b.built_at,
+        }
+    }
+
+    async fn store(&self, pool: &PgPool) {
+        let Ok(v) = serde_json::to_value(self) else {
+            return;
+        };
+        if let Err(e) = sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES ('charts_saved', $1, now()) ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()")
+            .bind(v)
+            .execute(pool)
+            .await
+        {
+            tracing::warn!("saving the charts failed: {e}");
+        }
+    }
+
+    async fn load(pool: &PgPool) -> Option<Saved> {
+        let v: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'charts_saved'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()?;
+        serde_json::from_value(v).ok()
+    }
+
+    /// Fills an empty `Built` (after a restart) with these charts. `at` stays unset, so the next
+    /// build still runs; what's shown meanwhile is the last one.
+    fn restore(self, b: &mut Built) {
+        if !b.by_region.is_empty() {
+            return;
+        }
+        let mut by_region = self.by_region;
+        for ((_, charts), spares) in by_region.iter_mut().zip(self.spares) {
+            for (c, spare) in charts.iter_mut().zip(spares) {
+                c.spare = spare;
+            }
+        }
         b.charts = by_region
             .iter()
-            .find(|(r, _)| r == &home)
+            .find(|(r, _)| r == &self.region)
             .map(|(_, c)| c.clone())
             .unwrap_or_default();
+        b.region = self.region;
+        b.built_at = self.built_at;
         b.by_region = by_region;
     }
 }
@@ -1163,6 +1240,9 @@ async fn related(
 /// Builds the charts at start and every 6 hours.
 pub fn spawn_worker(state: ApiState) {
     tokio::spawn(async move {
+        if let Some(saved) = Saved::load(state.catalog.pool()).await {
+            saved.restore(&mut built().lock().unwrap());
+        }
         tokio::time::sleep(Duration::from_secs(30)).await;
         loop {
             if opts(state.catalog.pool()).await.enabled {
@@ -1624,6 +1704,49 @@ async fn admin_refresh(State(state): State<ApiState>, _a: AdminAuthed) -> Json<V
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_charts_come_back_with_their_spares() {
+        let item = |rank: usize| ChartItem {
+            rank,
+            media_type: "tv".into(),
+            tmdb_id: rank as i64,
+            title: format!("T{rank}"),
+            ..Default::default()
+        };
+        let chart = Chart {
+            id: "netflix-shows".into(),
+            name: "Top 10 shows".into(),
+            service: Some("netflix".into()),
+            kind: "official".into(),
+            week: None,
+            items: vec![item(1), item(2)],
+            related: vec![],
+            spare: vec![item(11)],
+        };
+        let mut b = Built {
+            region: "AU".into(),
+            by_region: vec![("AU".into(), vec![chart])],
+            ..Default::default()
+        };
+        let json = serde_json::to_value(super::Saved::of(&b)).unwrap();
+        let back: super::Saved = serde_json::from_value(json).unwrap();
+        b = Built::default();
+        back.restore(&mut b);
+        assert_eq!(b.region, "AU");
+        assert_eq!(
+            b.charts.len(),
+            1,
+            "the server's own country's charts are Home's"
+        );
+        assert_eq!(b.charts[0].items.len(), 2);
+        assert_eq!(
+            b.by_region[0].1[0].spare.len(),
+            1,
+            "spares are kept for age-limited profiles"
+        );
+        assert!(b.at.is_none(), "the next build still runs");
+    }
+
     #[test]
     fn top10_entries_take_each_title_once_from_the_right_charts() {
         let item = |rank: usize, tv: bool, id: i64| ChartItem {

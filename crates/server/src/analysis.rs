@@ -153,6 +153,13 @@ async fn wait_until_quiet(app: &App) {
     }
 }
 
+/// How long the intro queue waits before looking again when it has nothing to do.
+const IDLE_LOOK: Duration = Duration::from_secs(60);
+
+/// The gap between episodes of a season someone is watching (others keep the configured pace).
+/// Each episode is a few short reads, so this stays gentle on the sources.
+const WATCHED_PAUSE: Duration = Duration::from_secs(30);
+
 /// Titles watched in the last 60 days: the next three unwatched episodes after the latest one.
 const UPCOMING: &str = "upcoming AS (
     SELECT u.id FROM (
@@ -287,23 +294,47 @@ struct Ep {
 
 /// The season most worth analysing next: episodes without markers, preferring what is about to
 /// be watched, then the newest. Returns its id.
-async fn next_season(catalog: &Catalog, skip: &[i64]) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar(&format!(
+/// The next season to analyse, and whether someone is watching it (one of its episodes is among
+/// the next few someone will watch).
+async fn next_season(
+    catalog: &Catalog,
+    skip: &[i64],
+    skip_seasons: &[i64],
+) -> Result<Option<(i64, bool)>, sqlx::Error> {
+    sqlx::query_as(&format!(
         "WITH {UPCOMING}
-         SELECT se.id FROM titles se
+         SELECT se.id, bool_or(EXISTS (SELECT 1 FROM upcoming u WHERE u.id = e.id)) AS watched FROM titles se
          JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
          JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
          JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
          LEFT JOIN media_markers m ON m.title_id = e.id
-         WHERE se.kind = 'season' AND se.season_number > 0 AND NOT (e.id = ANY($1))
+         WHERE se.kind = 'season' AND se.season_number > 0 AND NOT (e.id = ANY($1)) AND NOT (se.id = ANY($2))
          GROUP BY se.id
          HAVING count(DISTINCT e.id) >= 2 AND count(DISTINCT e.id) FILTER (WHERE m.title_id IS NULL) > 0
-         ORDER BY bool_or(EXISTS (SELECT 1 FROM upcoming u WHERE u.id = e.id)) DESC, max(e.added_at) DESC, se.id
+         ORDER BY watched DESC, max(e.added_at) DESC, se.id
          LIMIT 1"
     ))
     .bind(skip)
+    .bind(skip_seasons)
     .fetch_optional(catalog.pool())
     .await
+}
+
+/// Whether a season other than `season` has an episode someone is about to watch that still
+/// has no markers.
+async fn watched_waiting(catalog: &Catalog, season: i64, skip: &[i64]) -> bool {
+    sqlx::query_scalar::<_, bool>(&format!(
+        "WITH {UPCOMING}
+         SELECT EXISTS (SELECT 1 FROM upcoming u JOIN titles e ON e.id = u.id
+                        JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
+                        WHERE e.parent_id <> $1 AND NOT (e.id = ANY($2))
+                          AND NOT EXISTS (SELECT 1 FROM media_markers m WHERE m.title_id = e.id))"
+    ))
+    .bind(season)
+    .bind(skip)
+    .fetch_one(catalog.pool())
+    .await
+    .unwrap_or(false)
 }
 
 /// Up to `limit` indexed episodes of a season in watch order, those still without markers
@@ -315,27 +346,34 @@ async fn season_episodes(
     skip: &[i64],
     limit: usize,
 ) -> Result<Vec<Ep>, sqlx::Error> {
-    let rows: Vec<(i64, String, String, i64, bool)> = sqlx::query_as(
-        "SELECT DISTINCT ON (e.episode_number, e.id) e.id, s.name, f.path, f.duration_ms, m.title_id IS NULL
+    let rows: Vec<(i64, String, String, i64, bool, bool)> = sqlx::query_as(&format!(
+        "WITH {UPCOMING}
+         SELECT DISTINCT ON (e.episode_number, e.id) e.id, s.name, f.path, f.duration_ms, m.title_id IS NULL,
+                EXISTS (SELECT 1 FROM upcoming u WHERE u.id = e.id)
          FROM titles e JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
          JOIN sources s ON s.id = f.source_id
          JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
          LEFT JOIN media_markers m ON m.title_id = e.id
          WHERE e.parent_id = $1 AND e.kind = 'episode' AND NOT (e.id = ANY($2))
-         ORDER BY e.episode_number, e.id, f.size DESC",
-    )
+         ORDER BY e.episode_number, e.id, f.size DESC"
+    ))
     .bind(season)
     .bind(skip)
     .fetch_all(catalog.pool())
     .await?;
-    // the first `limit` entries starting at the first one that still needs markers
-    let first = rows.iter().position(|r| r.4).unwrap_or(0);
+    // the first `limit` entries starting at the episode someone is about to watch, else at the
+    // first one that still needs markers
+    let first = rows
+        .iter()
+        .position(|r| r.4 && r.5)
+        .or_else(|| rows.iter().position(|r| r.4))
+        .unwrap_or(0);
     let start = first.min(rows.len().saturating_sub(limit));
     Ok(rows
         .into_iter()
         .skip(start)
         .take(limit)
-        .map(|(title, source, path, d, _)| Ep {
+        .map(|(title, source, path, d, _, _)| Ep {
             title,
             url: crate::playback::background_url(backend.loopback_url(&source, &path)),
             duration_ms: d,
@@ -360,15 +398,21 @@ async fn markers_loop(
 ) {
     let pause = Duration::from_secs_f64(3600.0 / s.markers_per_hour as f64);
     let mut failed: HashMap<i64, Instant> = HashMap::new();
+    // seasons with too few readable episodes for now: looked at again after a day
+    let mut thin: HashMap<i64, Instant> = HashMap::new();
     tokio::time::sleep(Duration::from_secs(120)).await;
     loop {
         failed.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
+        thin.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
         let skip: Vec<i64> = failed.keys().copied().collect();
+        let skip_seasons: Vec<i64> = thin.keys().copied().collect();
         wait_until_quiet(&app).await;
-        let season = match next_season(&catalog, &skip).await {
+        let (season, watched) = match next_season(&catalog, &skip, &skip_seasons).await {
             Ok(Some(s)) => s,
+            // nothing to do: look again soon, so a show someone has just started is picked up
+            // within a minute or so
             Ok(None) => {
-                tokio::time::sleep(Duration::from_secs(600)).await;
+                tokio::time::sleep(IDLE_LOOK).await;
                 continue;
             }
             Err(e) => {
@@ -380,13 +424,20 @@ async fn markers_loop(
         let eps = match season_episodes(&catalog, &backend, season, &skip, 6).await {
             Ok(e) if e.len() >= 2 => e,
             _ => {
-                tokio::time::sleep(Duration::from_secs(600)).await;
+                thin.insert(season, Instant::now());
                 continue;
             }
         };
         tasks.start("markers");
         let mut probed = Vec::new();
-        for ep in eps {
+        let n = eps.len();
+        for (i, ep) in eps.into_iter().enumerate() {
+            // a season nobody is watching gives way, once it has enough to work with, to one
+            // somebody has just started
+            if !watched && probed.len() >= 2 && watched_waiting(&catalog, season, &skip).await {
+                tracing::info!(season, "markers: making way for a season someone is watching");
+                break;
+            }
             wait_until_quiet(&app).await;
             match probe_episode(&s.ffmpeg, &ep, method).await {
                 Ok(p) => probed.push(p),
@@ -395,7 +446,9 @@ async fn markers_loop(
                     failed.insert(ep.title, Instant::now());
                 }
             }
-            tokio::time::sleep(pause).await;
+            if i + 1 < n {
+                tokio::time::sleep(if watched { WATCHED_PAUSE.min(pause) } else { pause }).await;
+            }
         }
         if probed.len() < 2 {
             for p in &probed {

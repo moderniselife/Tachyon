@@ -1,0 +1,145 @@
+"""Give a build that was just uploaded to App Store Connect to the external TestFlight groups.
+
+TestFlight hands new builds to internal testers by itself, but an external group (Friends and
+family) only gets a build someone adds to it, and an external build has to go through Beta App
+Review first. This waits for the build to finish processing, adds it to every external group,
+fills in "What to Test", and submits it for review. Apple approves later builds of an approved
+version within minutes, usually automatically.
+
+Usage: testflight_groups.py <bundle id> <platform: IOS|TV_OS> <build number> <what to test>
+Reads ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH from the environment. Prints no secrets.
+"""
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import jwt  # PyJWT
+
+API = "https://api.appstoreconnect.apple.com/v1"
+
+
+def token() -> str:
+    with open(os.environ["ASC_KEY_PATH"]) as f:
+        key = f.read()
+    now = int(time.time())
+    return jwt.encode(
+        {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+        key,
+        algorithm="ES256",
+        headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"},
+    )
+
+
+def call(method: str, path: str, body=None, ok=(200, 201, 204)):
+    url = path if path.startswith("http") else API + path
+    req = urllib.request.Request(url, method=method)
+    req.add_header("Authorization", "Bearer " + token())
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, data, timeout=60) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            detail = json.loads(raw)
+        except ValueError:
+            detail = {}
+        if e.code in ok:
+            return e.code, detail
+        return e.code, detail
+
+
+def errors(detail) -> str:
+    return "; ".join(
+        f"{e.get('code', '')}: {e.get('detail', e.get('title', ''))}" for e in detail.get("errors", [])
+    ) or "no detail"
+
+
+def main() -> int:
+    bundle, platform, number, notes = sys.argv[1:5]
+    q = urllib.parse.urlencode({"filter[bundleId]": bundle})
+    st, apps = call("GET", f"/apps?{q}")
+    if st != 200 or not apps.get("data"):
+        print(f"::error::no App Store Connect app for {bundle} ({st} {errors(apps)})")
+        return 1
+    app = apps["data"][0]["id"]
+
+    # the build shows up a few minutes after the upload, then processes
+    q = urllib.parse.urlencode(
+        {"filter[app]": app, "filter[version]": number, "filter[preReleaseVersion.platform]": platform}
+    )
+    build = None
+    deadline = time.time() + 45 * 60
+    while time.time() < deadline:
+        st, found = call("GET", f"/builds?{q}")
+        if st == 200 and found.get("data"):
+            b = found["data"][0]
+            state = b["attributes"].get("processingState")
+            if state == "VALID":
+                build = b
+                break
+            if state in ("FAILED", "INVALID"):
+                print(f"::error::build {number} ({platform}) is {state} in App Store Connect")
+                return 1
+            print(f"build {number} ({platform}): {state}")
+        else:
+            print(f"build {number} ({platform}): not in App Store Connect yet")
+        time.sleep(30)
+    if build is None:
+        print(f"::error::build {number} ({platform}) didn't finish processing in 45 minutes")
+        return 1
+    bid = build["id"]
+
+    if build["attributes"].get("usesNonExemptEncryption") is None:
+        call("PATCH", f"/builds/{bid}", {"data": {"type": "builds", "id": bid,
+                                                  "attributes": {"usesNonExemptEncryption": False}}})
+
+    # What to Test, in every language the build has (en-AU and en-US are added if missing)
+    st, locs = call("GET", f"/builds/{bid}/betaBuildLocalizations")
+    have = {l["attributes"]["locale"]: l["id"] for l in locs.get("data", [])} if st == 200 else {}
+    for locale in set(have) | {"en-US"}:
+        if locale in have:
+            call("PATCH", f"/betaBuildLocalizations/{have[locale]}",
+                 {"data": {"type": "betaBuildLocalizations", "id": have[locale], "attributes": {"whatsNew": notes}}})
+        else:
+            call("POST", "/betaBuildLocalizations",
+                 {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": locale, "whatsNew": notes},
+                           "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+
+    st, groups = call("GET", f"/apps/{app}/betaGroups?limit=200")
+    external = [g for g in groups.get("data", []) if not g["attributes"].get("isInternalGroup")]
+    if not external:
+        print("No external TestFlight groups: nothing to add the build to.")
+        return 0
+    for g in external:
+        st, d = call("POST", f"/betaGroups/{g['id']}/relationships/builds",
+                     {"data": [{"type": "builds", "id": bid}]})
+        name = g["attributes"].get("name", g["id"])
+        if st in (200, 201, 204):
+            print(f"build {number} ({platform}) added to {name}")
+        else:
+            print(f"::warning::couldn't add build {number} to {name}: {st} {errors(d)}")
+
+    st, d = call("POST", "/betaAppReviewSubmissions",
+                 {"data": {"type": "betaAppReviewSubmissions",
+                           "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+    if st in (200, 201):
+        print(f"build {number} ({platform}) submitted for Beta App Review")
+    elif st == 409:
+        print(f"build {number} ({platform}) needs no new review: {errors(d)}")
+    else:
+        print(f"::warning::Beta App Review submission for build {number}: {st} {errors(d)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

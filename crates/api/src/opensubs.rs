@@ -101,8 +101,14 @@ async fn call(
     // A good status with a body that isn't JSON (a challenge or error page in front of the API)
     // would read as "no subtitles found"; say what happened instead.
     if status.is_success() && v.is_null() {
-        tracing::warn!(path, bytes = bytes.len(), "OpenSubtitles answered with something that is not JSON");
-        return Err(ApiError::bad_gateway("OpenSubtitles sent an answer Tachyon could not read"));
+        tracing::warn!(
+            path,
+            bytes = bytes.len(),
+            "OpenSubtitles answered with something that is not JSON"
+        );
+        return Err(ApiError::bad_gateway(
+            "OpenSubtitles sent an answer Tachyon could not read",
+        ));
     }
     if !status.is_success() {
         let msg = v
@@ -346,6 +352,79 @@ async fn lookup(pool: &PgPool, id: i64) -> Result<Vec<(&'static str, String)>, A
     Ok(q)
 }
 
+/// The same title asked for by name (and year, or season and episode) instead of by TMDB/IMDb
+/// id, for when OpenSubtitles knows the show under another id and the id search finds nothing.
+async fn lookup_by_name(
+    pool: &PgPool,
+    id: i64,
+) -> Result<Option<Vec<(&'static str, String)>>, ApiError> {
+    type NameRow = (String, String, Option<i32>, Option<i32>, Option<i32>);
+    let r: Option<NameRow> = sqlx::query_as(
+        "SELECT t.kind, coalesce(sh.name, t.name), coalesce(t.year, sh.year), se.season_number, t.episode_number
+         FROM titles t LEFT JOIN titles se ON se.id = t.parent_id AND t.kind = 'episode' LEFT JOIN titles sh ON sh.id = se.parent_id
+         WHERE t.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((kind, name, year, season, ep)) = r else {
+        return Ok(None);
+    };
+    let mut q: Vec<(&'static str, String)> = vec![("query", name)];
+    match (kind.as_str(), season, ep) {
+        ("movie", _, _) => {
+            if let Some(y) = year {
+                q.push(("year", y.to_string()));
+            }
+        }
+        ("episode", Some(s), Some(e)) => {
+            q.push(("season_number", s.to_string()));
+            q.push(("episode_number", e.to_string()));
+        }
+        _ => return Ok(None),
+    }
+    Ok(Some(q))
+}
+
+/// The subtitles OpenSubtitles has for a title in `lang`: by TMDB/IMDb id, and, when that finds
+/// nothing and `by_name` is set (the Find subtitles search, not the automatic fetch), by name.
+async fn find_hits(
+    s: &Settings,
+    pool: &PgPool,
+    id: i64,
+    lang: &str,
+    by_name: bool,
+) -> Result<Vec<Hit>, ApiError> {
+    let ask = |mut query: Vec<(&'static str, String)>| {
+        query.push(("languages", lang.to_string()));
+        // The API wants its parameters in alphabetical order (it redirects otherwise).
+        query.sort_by(|x, y| x.0.cmp(y.0));
+        async move {
+            call(s, reqwest::Method::GET, "/subtitles", &query, None, None)
+                .await
+                .map(|v| hits_from(&v))
+        }
+    };
+    let by_id = lookup(pool, id).await?;
+    let used_name = by_id.iter().any(|(k, _)| *k == "query");
+    let hits = ask(by_id).await?;
+    if !hits.is_empty() || used_name || !by_name {
+        return Ok(hits);
+    }
+    match lookup_by_name(pool, id).await? {
+        Some(q) => {
+            let hits = ask(q).await?;
+            tracing::info!(
+                title = id,
+                found = hits.len(),
+                "subtitle search by name after the id search found none"
+            );
+            Ok(hits)
+        }
+        None => Ok(hits),
+    }
+}
+
 fn langs(raw: Option<&str>) -> Result<String, ApiError> {
     let l: Vec<String> = raw
         .unwrap_or("en")
@@ -378,14 +457,16 @@ async fn search(
     let s = configured(&state).await?;
     let tid = parse_id(&id)?;
     state.qa(&a).await?.check_title(tid).await?;
-    let mut query = lookup(state.catalog.pool(), tid.0).await?;
-    query.push(("languages", langs(q.lang.as_deref())?));
-    // The API wants its parameters in alphabetical order (it redirects otherwise).
-    query.sort_by(|x, y| x.0.cmp(y.0));
-    let v = call(&s, reqwest::Method::GET, "/subtitles", &query, None, None).await?;
-    let items = hits_from(&v);
-    // what was asked and what came back, so "none found" can be told from a bad lookup
-    tracing::info!(title = tid.0, query = ?query, found = items.len(), "subtitle search");
+    let items = find_hits(
+        &s,
+        state.catalog.pool(),
+        tid.0,
+        &langs(q.lang.as_deref())?,
+        true,
+    )
+    .await?;
+    // what came back, so "none found" can be told from a bad lookup
+    tracing::info!(title = tid.0, found = items.len(), "subtitle search");
     Ok(Json(json!({ "items": items })))
 }
 
@@ -558,12 +639,8 @@ pub(crate) async fn auto_fetch(
         t.push((title, lang.to_owned(), Instant::now()));
     }
     let s = configured(state).await?;
-    let mut query = lookup(state.catalog.pool(), title).await?;
-    query.push(("languages", langs(Some(lang))?));
-    query.sort_by(|x, y| x.0.cmp(y.0));
-    let v = call(&s, reqwest::Method::GET, "/subtitles", &query, None, None).await?;
+    let mut hits = find_hits(&s, state.catalog.pool(), title, &langs(Some(lang))?, false).await?;
     // best first (people-made, trusted, most downloaded); plain over hearing-impaired
-    let mut hits = hits_from(&v);
     hits.sort_by_key(|h| h.machine_translated || h.ai_translated);
     let Some(best) = hits
         .iter()

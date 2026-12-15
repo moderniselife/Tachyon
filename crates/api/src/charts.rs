@@ -1034,7 +1034,8 @@ async fn with_library(
     // libraries their account may see is "not here" for them (Request / Trailer), not a Play
     // button that leads to "no such title".
     let ids: Vec<i64> = rows.iter().map(|(_, _, id)| *id).collect();
-    let seen: std::collections::HashSet<i64> = state.qa(a).await?.visible(ids).await?.into_iter().collect();
+    let seen: std::collections::HashSet<i64> =
+        state.qa(a).await?.visible(ids).await?.into_iter().collect();
     let have: HashMap<(bool, i64), i64> = rows
         .into_iter()
         .filter(|(_, _, id)| seen.contains(id))

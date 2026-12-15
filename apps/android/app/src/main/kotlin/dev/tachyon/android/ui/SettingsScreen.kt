@@ -53,6 +53,28 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         if (youtube != null) item {
             Group("YouTube") { YouTubeSignInRows(youtube) }
         }
+        if (vm.discord != null) item {
+            Group("Discord") {
+                val d = vm.discord
+                val code = vm.discordCode
+                when {
+                    d?.linked == true -> {
+                        Text("Linked. When you report a problem on Discord, the Tachyon helper can see your devices, what you played and how it went, and your reports, so it doesn't have to ask.", color = TColors.Muted, fontSize = 13.sp)
+                        TButton("Unlink Discord", vm::unlinkDiscord)
+                    }
+                    code != null -> {
+                        Text(code.code, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 44.sp else 34.sp, letterSpacing = 6.sp)
+                        Text(code.hint.replace("CODE", code.code) + " The code works for ten minutes; this shows when it's linked.", color = TColors.Muted, fontSize = 13.sp)
+                        TButton("Cancel", vm::cancelDiscordCode)
+                    }
+                    else -> {
+                        Text("Link your Discord account so the Tachyon helper on Discord can look up your devices, plays and reports when you ask it for help. You can unlink any time.", color = TColors.Muted, fontSize = 13.sp)
+                        TButton("Link Discord", vm::linkDiscord, primary = true)
+                        vm.discordError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
+                    }
+                }
+            }
+        }
         item {
             Group("Accent colour") {
                 Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

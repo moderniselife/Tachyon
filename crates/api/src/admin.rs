@@ -273,7 +273,8 @@ pub fn is_read_only(perms: &Value) -> bool {
 }
 
 /// What a look-only account may still do: start playing a title, a live channel or a YouTube
-/// video, and stop it, to see whether playback works. Not progress (no watch history), nothing
+/// video, and stop it, to see whether playback works; and link a Discord account with the code
+/// its owner made (see `discord`). Not progress (no watch history), nothing
 /// else. `path` with or without the `/api/v1` prefix.
 pub fn read_only_may(method: &str, path: &str) -> bool {
     if method != "POST" {
@@ -288,6 +289,7 @@ pub fn read_only_may(method: &str, path: &str) -> bool {
             | ["sessions", _, "stop"]
             | ["youtube", "videos", _, "play"]
             | ["youtube", "sessions", _, "stop"]
+            | ["discord", "link"]
     )
 }
 
@@ -1149,6 +1151,19 @@ async fn sessions(State(st): State<ApiState>, _d: DiagAuthed) -> Json<Value> {
 }
 
 // ---- activity -----------------------------------------------------------------------------
+
+/// The latest plays of one account (by its name), as the activity history shows them.
+pub(crate) async fn history_of(
+    pool: &sqlx::PgPool,
+    user: &str,
+    limit: i64,
+) -> Result<Vec<Value>, ApiError> {
+    Ok(aq::history(pool, "", Some(user), limit, 0)
+        .await?
+        .iter()
+        .map(history_json)
+        .collect())
+}
 
 fn history_json(h: &aq::HistoryRow) -> Value {
     json!({
@@ -2305,6 +2320,7 @@ mod tests {
         assert!(!read_only_may("DELETE", "/titles/5/play"));
         assert!(!read_only_may("POST", "/admin/users"));
         assert!(!read_only_may("POST", "/titles/5/play/extra"));
+        assert!(read_only_may("POST", "/discord/link"));
     }
 
     #[test]

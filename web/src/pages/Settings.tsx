@@ -9,6 +9,7 @@ import { writeStore } from '../lib/storage';
 import { usePageTitle } from '../lib/usePageTitle';
 import { AUDIENCES, audienceOf } from '../lib/audience';
 import TraktSection from './TraktSection';
+import DiscordSection from './DiscordSection';
 import PlexSection from './PlexSection';
 import YouTubeSection from './YouTubeSection';
 
@@ -203,6 +204,7 @@ export default function Settings() {
       <PlexSection />
       <YouTubeSection />
       <TraktSection />
+      {!MOCK && <DiscordSection />}
 
       <section className="set-section" aria-labelledby="set-acct">
         <h2 id="set-acct">Account</h2>

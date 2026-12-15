@@ -2015,3 +2015,132 @@ async fn the_diagnostics_account_can_look_but_not_change_anything() {
     assert_ne!(s, StatusCode::FORBIDDEN);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn discord_linking_by_code() {
+    let mut t = t!();
+    t.setup_admin().await;
+    t.seed().await;
+    t.post_ok(
+        "/admin/users",
+        json!({"name": "viewer", "password": "green kettle 31"}),
+    )
+    .await;
+    let viewer = t.login("viewer", "green kettle 31").await;
+    let h = t
+        .post_ok(
+            "/admin/users",
+            json!({"name": "helper", "password": "quiet harbour 7"}),
+        )
+        .await;
+    let hid = h["id"].as_str().unwrap().to_owned();
+    t.call(
+        "PATCH",
+        &format!("/admin/users/{hid}"),
+        Some(json!({"diagnostics": true})),
+    )
+    .await;
+    let helper = t.login("helper", "quiet harbour 7").await;
+
+    // not linked yet; a code to send
+    let (s, v) = t.send("GET", "/me/discord", None, Some(&viewer), &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["linked"], false);
+    assert!(v["hint"].as_str().is_some_and(|h| !h.is_empty()));
+    let (_, c) = t
+        .send(
+            "POST",
+            "/me/discord/code",
+            Some(json!({})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    let code = c["code"].as_str().unwrap().to_owned();
+    assert_eq!(code.len(), 6);
+
+    // only the helper can redeem it, and only a real Discord id
+    let (s, _) = t
+        .send(
+            "POST",
+            "/discord/link",
+            Some(json!({"code": code, "discordId": "990"})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = t
+        .send(
+            "POST",
+            "/discord/link",
+            Some(json!({"code": code, "discordId": "not-an-id"})),
+            Some(&helper),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, v) = t
+        .send(
+            "POST",
+            "/discord/link",
+            Some(json!({"code": code.to_lowercase(), "discordId": "400481644198363156"})),
+            Some(&helper),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["user"], "viewer");
+    // a code works once
+    let (s, _) = t
+        .send(
+            "POST",
+            "/discord/link",
+            Some(json!({"code": code, "discordId": "400481644198363156"})),
+            Some(&helper),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // the helper looks them up by Discord id; the person sees it linked and can unlink
+    let (s, v) = t
+        .send(
+            "GET",
+            "/discord/accounts/400481644198363156",
+            None,
+            Some(&helper),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["user"], "viewer");
+    assert!(v["recentPlays"].is_array() && v["issues"].is_array() && v["profiles"].is_array());
+    let (s, _) = t
+        .send(
+            "GET",
+            "/discord/accounts/400481644198363156",
+            None,
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (_, v) = t.send("GET", "/me/discord", None, Some(&viewer), &[]).await;
+    assert_eq!(v["linked"], true);
+    let (s, _) = t
+        .send("DELETE", "/me/discord", None, Some(&viewer), &[])
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = t
+        .send(
+            "GET",
+            "/discord/accounts/400481644198363156",
+            None,
+            Some(&helper),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    t.finish().await;
+}

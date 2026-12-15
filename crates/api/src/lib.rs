@@ -19,6 +19,7 @@ pub mod charts;
 pub mod collections;
 pub mod copy;
 pub mod datamove;
+mod discord;
 pub mod discover;
 pub mod downloads;
 pub mod dto;
@@ -359,6 +360,7 @@ where
         .merge(wanted::router())
         .merge(trailers::router())
         .merge(parties::router())
+        .merge(discord::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

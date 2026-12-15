@@ -154,6 +154,9 @@ class ApiClient(
     suspend fun createDownload(titleId: String, quality: String, profile: DeviceProfile, fileId: String? = null) =
         post("/titles/$titleId/downloads", ServerDownload.serializer(), json.encodeToString(NewDownloadBody.serializer(), NewDownloadBody(quality, profile, fileId)))
     suspend fun deleteDownload(id: String) = call("DELETE", "/downloads/$id") { }
+    suspend fun discordStatus() = get("/me/discord", DiscordStatus.serializer())
+    suspend fun discordCode() = post("/me/discord/code", DiscordCode.serializer(), "{}")
+    suspend fun discordUnlink() = call("DELETE", "/me/discord") { }
     /** Reports what was watched offline; the server keeps whichever of it and its own record is newer. */
     suspend fun reportOfflineProgress(titleId: String, positionMs: Long, played: Boolean, at: String) =
         postUnit("/titles/$titleId/progress-offline", json.encodeToString(OfflineProgressBody.serializer(), OfflineProgressBody(positionMs, played, at)))

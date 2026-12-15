@@ -78,6 +78,8 @@ struct SettingsView: View {
                     group("YouTube") { YouTubeSignInRows() }
                 }
 
+                group("Discord") { DiscordRows() }
+
                 group("Profile") {
                     row("Watching as", value: app.profile?.name ?? "")
                     if app.profiles.count > 1 {
@@ -272,6 +274,84 @@ private struct SubtitleSettingsRows: View {
                 error = nil
             } catch {
                 self.error = "Couldn't save that."
+            }
+        }
+    }
+}
+
+/// Settings > Discord: get a code to send to the Tachyon helper on Discord, which links this
+/// account so it can look up what went wrong when you report something; unlink any time.
+private struct DiscordRows: View {
+    @Environment(AppModel.self) private var app
+    @State private var status: DiscordStatus?
+    @State private var code: DiscordCode?
+    @State private var error: String?
+    @State private var watch: Task<Void, Never>?
+
+    var body: some View {
+        Group {
+            if status?.linked == true {
+                note("Linked. When you report a problem on Discord, the Tachyon helper can see your devices, what you played and how it went, and your reports, so it doesn't have to ask.")
+                Button("Unlink Discord") { unlink() }.buttonStyle(SecondaryButtonStyle())
+            } else if let code {
+                Text(code.code)
+                    .font(.system(size: Metrics.pick(34, tv: 56), weight: .semibold, design: .monospaced))
+                    .tracking(6)
+                    .foregroundStyle(Palette.text)
+                    .accessibilityLabel("Code \(code.code.map(String.init).joined(separator: " "))")
+                note(code.hint.replacingOccurrences(of: "CODE", with: code.code) + " The code works for ten minutes; this shows when it's linked.")
+                Button("Cancel") { watch?.cancel(); self.code = nil }.buttonStyle(SecondaryButtonStyle())
+            } else {
+                note("Link your Discord account so the Tachyon helper on Discord can look up your devices, plays and reports when you ask it for help. You can unlink any time.")
+                Button("Link Discord") { start() }.buttonStyle(PrimaryButtonStyle())
+                if let error {
+                    Text(error).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.wait)
+                }
+            }
+        }
+        .task { status = try? await app.client?.discordStatus() }
+        .onDisappear { watch?.cancel() }
+    }
+
+    private func note(_ s: String) -> some View {
+        Text(s)
+            .bodyText(Metrics.pick(13, tv: 22))
+            .foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func start() {
+        guard let client = app.client else { return }
+        error = nil
+        Task {
+            do {
+                let c = try await client.discordCode()
+                code = c
+                watch?.cancel()
+                // watch for the link while the code shows (ten minutes)
+                watch = Task {
+                    for _ in 0..<150 {
+                        try? await Task.sleep(for: .seconds(4))
+                        if Task.isCancelled { return }
+                        if let s = try? await client.discordStatus(), s.linked {
+                            status = s
+                            code = nil
+                            return
+                        }
+                    }
+                    code = nil
+                }
+            } catch {
+                self.error = "Couldn't get a code. Try again."
+            }
+        }
+    }
+
+    private func unlink() {
+        guard let client = app.client else { return }
+        Task {
+            if (try? await client.discordUnlink()) != nil {
+                status = try? await client.discordStatus()
             }
         }
     }

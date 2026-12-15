@@ -366,6 +366,36 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
         }
     }
     fun setDownloadWifiOnly(on: Boolean) { viewModelScope.launch { app.store.setDownloadWifiOnly(on); app.offline.applyNetworkRule() } }
+    /** Settings > Discord: linked or not, and the code being shown while linking. */
+    var discord by mutableStateOf<dev.tachyon.android.data.DiscordStatus?>(null); private set
+    var discordCode by mutableStateOf<dev.tachyon.android.data.DiscordCode?>(null); private set
+    var discordError by mutableStateOf<String?>(null); private set
+    private var discordWatch: kotlinx.coroutines.Job? = null
+    init { viewModelScope.launch { discord = runCatching { app.api.discordStatus() }.getOrNull() } }
+    fun linkDiscord() {
+        discordError = null
+        viewModelScope.launch {
+            runCatching { app.api.discordCode() }
+                .onSuccess { code ->
+                    discordCode = code
+                    // watch for the link while the code shows (ten minutes)
+                    discordWatch?.cancel()
+                    discordWatch = viewModelScope.launch {
+                        repeat(150) {
+                            kotlinx.coroutines.delay(4000)
+                            val s = runCatching { app.api.discordStatus() }.getOrNull()
+                            if (s?.linked == true) { discord = s; discordCode = null; return@launch }
+                        }
+                        discordCode = null
+                    }
+                }
+                .onFailure { discordError = "Couldn't get a code. Try again." }
+        }
+    }
+    fun cancelDiscordCode() { discordWatch?.cancel(); discordCode = null }
+    fun unlinkDiscord() {
+        viewModelScope.launch { runCatching { app.api.discordUnlink() }.onSuccess { discord = discord?.copy(linked = false, discordId = null, linkedAt = null) } }
+    }
     fun signOut() { viewModelScope.launch { app.store.signOut() } }
     fun changeServer() { viewModelScope.launch { app.store.clearServer() } }
     fun selectProfile(id: String) { viewModelScope.launch { app.store.setProfile(id) } }

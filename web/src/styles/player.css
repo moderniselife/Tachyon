@@ -156,3 +156,16 @@
 [data-mode='tv'] .pl-party h2 { font-size: 26px; }
 [data-mode='tv'] .pl-party p, [data-mode='tv'] .pl-party-who { font-size: 20px; }
 [data-mode='tv'] .pl-party-code { font-size: 48px !important; }
+
+/* The server is restarting: a calm card, and playback carries on by itself */
+.pl-restarting { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 40%, rgba(60, 72, 140, 0.35), transparent 60%), #07080d; z-index: 40; padding: 24px; }
+.pl-restarting-card { max-width: 460px; text-align: center; display: grid; justify-items: center; gap: 14px; }
+.pl-restarting-card h2 { margin: 0; font-size: 24px; }
+.pl-restarting-card p { margin: 0 0 6px; color: var(--muted-2); line-height: 1.5; font-size: 15px; }
+.pl-restarting-card strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.pl-restarting-pulse { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); animation: pl-pulse 1.8s ease-out infinite; margin-bottom: 6px; }
+@keyframes pl-pulse { to { box-shadow: 0 0 0 22px transparent; } }
+@media (prefers-reduced-motion: reduce) { .pl-restarting-pulse { animation: none; } }
+[data-mode='tv'] .pl-restarting-card h2 { font-size: 36px; }
+[data-mode='tv'] .pl-restarting-card p { font-size: 22px; }
+[data-mode='tv'] .pl-restarting-card { max-width: 720px; }

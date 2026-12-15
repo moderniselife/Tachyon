@@ -3,6 +3,8 @@ import { SUB_STEP_MS, applyTiming, nudge, timingLabel } from '../lib/subtitleTim
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preferNativeHls } from '../lib/nativeHls';
 import { useWatchParty } from '../player/useWatchParty';
+import { ServerRestarting } from '../player/ServerRestarting';
+import { serverUp, waitForServer } from '../lib/serverUp';
 import { PartyStrip, WatchTogether } from '../player/WatchTogether';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
@@ -175,6 +177,9 @@ function PlayerInner({ id }: { id: string }) {
   const [nextDismissed, setNextDismissed] = useState(false);
   const [fs, setFs] = useState(false);
   const [restartKey, setRestartKey] = useState(0);
+  // The server went away (a restart or an update): where to carry on from when it's back.
+  const [restarting, setRestarting] = useState<number | null>(null);
+  const posRef = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
   // Opening a file on a slow remote source (WebDAV) can take most of a minute before the first frame.
   const [slowStart, setSlowStart] = useState(false);
@@ -237,7 +242,13 @@ function PlayerInner({ id }: { id: string }) {
       },
       (e: Error) => {
         pendingSub.current = null;
-        if (!cancelled) setError(e.message || 'Could not start playback');
+        if (cancelled) return;
+        // a server that's restarting answers nothing: wait for it instead of failing
+        void serverUp().then((up) => {
+          if (cancelled) return;
+          if (up) setError(e.message || 'Could not start playback');
+          else setRestarting(w.startMs ?? posRef.current);
+        });
       },
     );
     return () => {
@@ -282,6 +293,12 @@ function PlayerInner({ id }: { id: string }) {
   // A stream that dies mid-play switches to another release of the same title at the same
   // position (same edition first), instead of stopping.
   const streamFailed = useCallback((why: string) => {
+    void serverUp().then((up) => {
+      if (up) streamFailedNow(why);
+      else setRestarting(posRef.current || sessionRef.current?.startMs || 0);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const streamFailedNow = useCallback((why: string) => {
     const s = sessionRef.current;
     if (s?.fileId) {
       failedVersions.current.add(s.fileId);
@@ -298,6 +315,36 @@ function PlayerInner({ id }: { id: string }) {
   const goBackRef = useRef<() => void>(() => undefined);
   const streamFailedRef = useRef(streamFailed);
   streamFailedRef.current = streamFailed;
+  posRef.current = pos > 0 ? pos : posRef.current;
+
+  // While the server is away: hold the picture, check every few seconds, and when it answers
+  // start a new session where it stopped (the old one died with the server).
+  useEffect(() => {
+    if (restarting === null) return;
+    videoRef.current?.pause();
+    return waitForServer(() => {
+      const at = restarting;
+      wanted.current = { ...wanted.current, startMs: at };
+      restartedAt.current = performance.now();
+      sessionRef.current = null;
+      setSession(null);
+      setStartedIn(null);
+      setWaiting(true);
+      setMediaError(null);
+      setError(null);
+      setRestarting(null);
+      setRestartKey((k) => k + 1);
+    });
+  }, [restarting]);
+
+  // Stuck loading mid-play for a while: if the server has gone, that's why.
+  useEffect(() => {
+    if (!waiting || paused || startedIn === null || restarting !== null || castingRef.current) return;
+    const t = window.setTimeout(() => {
+      void serverUp().then((up) => { if (!up) setRestarting(posRef.current); });
+    }, 10_000);
+    return () => window.clearTimeout(t);
+  }, [waiting, paused, startedIn, restarting]);
 
   useEffect(() => {
     if (!notice) return;
@@ -907,6 +954,10 @@ function PlayerInner({ id }: { id: string }) {
     else seekTo(skip.toMs);
   };
 
+  if (restarting !== null) {
+    return <div className="player"><ServerRestarting atMs={restarting} title={ep ? `${ep.showTitle} ${ep.code}` : title?.title ?? ''} onLeave={() => goBackRef.current()} /></div>;
+  }
+
   if (error) {
     return (
       <div className="player-msg" role="alert">
@@ -1000,7 +1051,7 @@ function PlayerInner({ id }: { id: string }) {
             const played = !!v && v.currentTime > 1;
             const why = usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.";
             if (played || v?.error?.code === 2) streamFailed(why);
-            else setMediaError(why);
+            else void serverUp().then((up) => (up ? setMediaError(why) : setRestarting(posRef.current || session.startMs)));
           }}
         >
           {gen.subtitles.map((t) => (

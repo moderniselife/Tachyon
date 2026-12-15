@@ -25,6 +25,8 @@ final class PlaybackController {
         case playing
         case unsupported(String)
         case failed(String)
+        /// The server went away (a restart or an update): playback carries on from here when it's back.
+        case restarting(atMs: Int)
     }
 
     var phase: Phase = .loading
@@ -121,8 +123,46 @@ final class PlaybackController {
             begin(session: s, client: client)
         } catch {
             if Task.isCancelled { return }
+            // nothing answering: the server is restarting, so wait for it instead of failing
+            if !(await client.serverUp()) {
+                serverGone(atMs: startMs ?? positionMs)
+                return
+            }
             app.handle(error)
             phase = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Server restarts
+
+    @ObservationIgnored private var waitTask: Task<Void, Never>?
+    @ObservationIgnored private var stallTask: Task<Void, Never>?
+
+    /// Hold here and check every few seconds; when the server answers, start a new session at `atMs`
+    /// (the old one went with the server).
+    private func serverGone(atMs: Int) {
+        if case .restarting = phase { return }
+        player.pause()
+        phase = .restarting(atMs: atMs)
+        waitTask?.cancel()
+        waitTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self, let client = self.client, let app = self.app, let id = self.currentTitleId else { return }
+                if await client.serverUp() {
+                    let file = self.currentFileId
+                    await self.start(titleId: id, app: app, queue: self.queue, fileId: file, startMs: atMs)
+                    return
+                }
+            }
+        }
+    }
+
+    /// The stream failed: a restart if the server isn't answering, otherwise a real failure.
+    private func failedOrRestarting(_ reason: String, atMs: Int) {
+        guard let client else { phase = .failed(reason); return }
+        Task {
+            if await client.serverUp() { phase = .failed(reason) } else { serverGone(atMs: atMs) }
         }
     }
 
@@ -230,6 +270,15 @@ final class PlaybackController {
                     guard let self else { return }
                     self.isPlaying = status == .playing
                     self.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                    // stuck loading mid-play for a while: if the server has gone, that's why
+                    self.stallTask?.cancel()
+                    if self.isBuffering, self.currentSeconds > 0 {
+                        self.stallTask = Task { [weak self] in
+                            try? await Task.sleep(nanoseconds: 10_000_000_000)
+                            guard let self, !Task.isCancelled, self.isBuffering, let client = self.client else { return }
+                            if !(await client.serverUp()) { self.serverGone(atMs: self.positionMs) }
+                        }
+                    }
                     self.refreshNowPlaying()
                     if status == .playing, self.startedInMs == nil {
                         self.startedInMs = Int(Date().timeIntervalSince(self.requestedAt) * 1000)
@@ -276,6 +325,7 @@ final class PlaybackController {
             Task { await seekToStartAndPlay() }
         case .failed:
             let reason = item.error?.localizedDescription ?? "The stream could not be opened."
+            let at = positionMs
             // let go of the failed stream: nothing for the lock screen, PiP or AirPlay to hold on to
             player.pause()
             player.replaceCurrentItem(with: nil)
@@ -285,7 +335,7 @@ final class PlaybackController {
                 nowPlayingInstalled = false
             }
             #endif
-            phase = .failed(reason)
+            failedOrRestarting(reason, atMs: at)
         default:
             break
         }
@@ -535,6 +585,8 @@ final class PlaybackController {
     /// Leaving the player leaves the watch party.
     func stop() {
         party.leave()
+        waitTask?.cancel()
+        stallTask?.cancel()
         if let client, let s = session {
             let pos = finished ? (s.durationMs ?? positionMs) : positionMs
             let id = s.id

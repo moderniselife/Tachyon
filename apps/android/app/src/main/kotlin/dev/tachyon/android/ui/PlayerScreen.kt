@@ -26,6 +26,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -77,6 +78,7 @@ fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit) {
 
 @Composable
 private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit) {
+    vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }); return }
     when (val s = vm.session) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { Spinner() }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -269,6 +271,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var duration by remember { mutableLongStateOf(session.durationMs ?: 0L) }
     var playing by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
+    val errScope = androidx.compose.runtime.rememberCoroutineScope()
+    // stuck loading mid-play for a while: if the server has gone, that's why
+    LaunchedEffect(buffering) {
+        if (!buffering || !player.playWhenReady || player.currentPosition <= 0) return@LaunchedEffect
+        delay(10_000)
+        if (buffering && !vm.serverUp()) vm.serverGone(player.currentPosition)
+    }
     var ended by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
@@ -306,7 +315,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 if (state == Player.STATE_READY && player.duration > 0) duration = player.duration
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
-            override fun onPlayerError(e: PlaybackException) { error = e.localizedMessage ?: "Playback failed (${e.errorCodeName})" }
+            override fun onPlayerError(e: PlaybackException) {
+                val msg = e.localizedMessage ?: "Playback failed (${e.errorCodeName})"
+                val at = player.currentPosition
+                // the server going away (a restart) isn't a broken stream: wait for it and carry on
+                errScope.launch { if (vm.serverUp()) error = msg else vm.serverGone(at) }
+            }
             // watch together: the viewer's own play / pause / seek go to the party
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && castSession == null) vm.party.local(if (playWhenReady) "play" else "pause", playWhenReady, player.currentPosition)
@@ -942,6 +956,29 @@ private fun PartyPanel(link: PartyLink, serverBase: String, curPos: () -> Long, 
                 TButton("Leave", { link.leave(); onClose() })
                 TButton("Close", onClose)
             }
+        }
+    }
+}
+
+/** The server is away (a restart or an update): calm, and playback carries on by itself from [atMs]. */
+@Composable
+private fun ServerRestarting(atMs: Long, onLeave: () -> Unit) {
+    val tv = LocalIsTv.current
+    val accent = LocalAccent.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    BackHandler { onLeave() }
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
+    val glow by pulse.animateFloat(0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(1400), androidx.compose.animation.core.RepeatMode.Reverse), label = "glow")
+    Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0x593C488C), Color(0xFF07080D)))), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = if (tv) 720.dp else 420.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(14.dp).clip(CircleShape).background(accent.copy(alpha = glow)))
+            Text("Tachyon is restarting", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 34.sp else 22.sp)
+            Text(
+                "The server is being updated. As soon as it's back, this carries on from ${Format.clock(atMs)}. No need to do anything.",
+                color = TColors.Muted2, fontSize = if (tv) 20.sp else 15.sp, lineHeight = if (tv) 28.sp else 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            TButton("Leave the player", onLeave, Modifier.focusRequester(focus))
         }
     }
 }

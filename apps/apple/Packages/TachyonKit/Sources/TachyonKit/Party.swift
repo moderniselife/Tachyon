@@ -74,6 +74,19 @@ public enum PartySync {
 }
 
 public extension TachyonClient {
+    /// The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down).
+    func serverUp() async -> Bool {
+        guard let u = url("/health") else { return false }
+        var r = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+        r.httpMethod = "GET"
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: r)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0) / 100 == 2
+        } catch {
+            return false
+        }
+    }
+
     func createParty(titleId: String, positionMs: Int, playing: Bool) async throws -> Party {
         struct B: Encodable { let titleId: String; let positionMs: Int; let playing: Bool }
         return try await post("/parties", body: B(titleId: titleId, positionMs: max(0, positionMs), playing: playing))

@@ -68,6 +68,19 @@ struct PlayerStatusView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: Metrics.isTV ? 1000 : 480)
                 Button("Close", action: onClose).buttonStyle(PrimaryButtonStyle())
+            case .restarting(let atMs):
+                Circle().fill(Color.accentColor).frame(width: 14, height: 14)
+                    .phaseAnimator([0.3, 1.0]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 1.2) }
+                    .accessibilityHidden(true)
+                Text("Tachyon is restarting")
+                    .display(Metrics.pick(22, tv: 40), weight: 600)
+                    .foregroundStyle(Palette.text)
+                Text("The server is being updated. As soon as it's back, this carries on from \(Format.timecode(ms: atMs)). No need to do anything.")
+                    .bodyText(Metrics.pick(15, tv: 24))
+                    .foregroundStyle(Palette.soft)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+                Button("Leave the player", action: onClose).buttonStyle(SecondaryButtonStyle())
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(34, tv: 64))).foregroundStyle(Palette.muted)
                 Text("Playback failed")

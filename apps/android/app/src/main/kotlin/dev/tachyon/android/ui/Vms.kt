@@ -386,6 +386,30 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     var currentId = startId
         private set
 
+    /** The server went away (a restart or an update) at this position: shown as "restarting", and
+     *  playback starts again from here by itself when it answers. */
+    var restartingAt by mutableStateOf<Long?>(null)
+        private set
+    private var waitJob: Job? = null
+    suspend fun serverUp() = app.api.serverUp()
+    fun serverGone(positionMs: Long) {
+        if (restartingAt != null) return
+        restartingAt = positionMs
+        waitJob?.cancel()
+        waitJob = viewModelScope.launch {
+            while (true) {
+                delay(3000)
+                if (app.api.serverUp()) {
+                    val at = restartingAt ?: 0L
+                    restartingAt = null
+                    load(currentId, startMs = at)
+                    return@launch
+                }
+            }
+        }
+    }
+    fun stayAway() { waitJob?.cancel(); restartingAt = null }
+
     /** Watch together: in step with [ActiveParty] when there is one. */
     val party = PartyLink(app.api, viewModelScope, { currentId }, { load(it) })
     init { party.resume() }
@@ -476,7 +500,12 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
         if (audio != null) audioIndex = audio
         if (subtitle != null) subtitleIndex = subtitle
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId) } }
+        viewModelScope.launch {
+            val r = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId) }
+            // nothing answering: the server is restarting, so wait for it instead of failing
+            if (r is Load.Err && !app.api.serverUp()) { serverGone(startMs ?: 0L); return@launch }
+            session = r
+        }
     }
 
     /** New play call for the same title with a different audio track or burned-in subtitle, resuming at [startMs]. */

@@ -268,6 +268,13 @@ class ApiClient(
     suspend fun setWanted(it: ChartItem, on: Boolean) =
         if (on) putUnit("/wanted/${it.mediaType}/${it.tmdbId}", json.encodeToString(WantedBody.serializer(), WantedBody(it.title, it.year, it.poster)))
         else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
+    /** The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down). */
+    suspend fun serverUp(): Boolean = runCatching {
+        val c = conn()
+        val req = Request.Builder().url("${c.baseUrl.trimEnd('/')}${Api.BASE}/health").get().build()
+        http.newBuilder().callTimeout(4, TimeUnit.SECONDS).build().newCall(req).await().use { it.isSuccessful }
+    }.getOrDefault(false)
+
     // ---- watch together ----
     private fun partyBody(vararg pairs: Pair<String, Any?>) = kotlinx.serialization.json.buildJsonObject {
         for ((k, v) in pairs) when (v) {

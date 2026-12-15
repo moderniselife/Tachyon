@@ -2,6 +2,7 @@ package dev.tachyon.android
 
 import android.content.res.Configuration
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +10,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.media3.common.Player
+import dev.tachyon.android.data.DeepLink
+import dev.tachyon.android.data.PendingLink
 import dev.tachyon.android.ui.LocalInPip
 import dev.tachyon.android.ui.PipHost
 import dev.tachyon.android.ui.TachyonRoot
@@ -49,6 +52,19 @@ class MainActivity : ComponentActivity(), PipHost {
                 checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
             ) { asked = true; askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
         }
+        if (savedInstanceState == null) takeLink(intent)
         setContent { CompositionLocalProvider(LocalInPip provides inPip.value) { TachyonRoot(container) } }
+    }
+
+    /** Already open and a link arrives (singleTop): the same as opening with it. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeLink(intent)
+    }
+
+    private fun takeLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        DeepLink.parse(intent.dataString)?.let { PendingLink.link = it }
     }
 }

@@ -54,6 +54,8 @@ struct HomeView: View {
             let s = y < -60
             if s != scrolled { withAnimation(.easeOut(duration: 0.2)) { scrolled = s } }
         }
+        // iOS 18+ reports scrolling directly (the geometry preference above can miss it there)
+        .scrolledPast(60, into: $scrolled)
         // The billboard runs up under the status bar (and, on TV, edge to edge; the rows keep
         // their own gutter, which is wider than the TV's safe area).
         .ignoresSafeArea(edges: Metrics.isTV ? [.top, .horizontal] : .top)
@@ -346,3 +348,20 @@ private extension View {
     }
 }
 #endif
+
+extension View {
+    /// Sets `flag` once the scroll view has scrolled `distance` points, for a header that goes
+    /// frosted when there's content under it.
+    @ViewBuilder
+    func scrolledPast(_ distance: CGFloat, into flag: Binding<Bool>) -> some View {
+        if #available(iOS 18, tvOS 18, macOS 15, *) {
+            onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.contentInsets.top > distance
+            } action: { _, s in
+                if s != flag.wrappedValue { withAnimation(.easeOut(duration: 0.2)) { flag.wrappedValue = s } }
+            }
+        } else {
+            self
+        }
+    }
+}

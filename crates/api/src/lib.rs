@@ -12,6 +12,7 @@ pub mod art;
 pub mod auth;
 pub mod backdrop;
 pub mod badges;
+pub mod book_requests;
 pub mod canary;
 pub mod chanhealth;
 mod channels;
@@ -367,6 +368,7 @@ where
         .merge(impressions::router())
         .merge(recs_eval::router())
         .merge(music_requests::router())
+        .merge(book_requests::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

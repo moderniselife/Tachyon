@@ -317,7 +317,7 @@ async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>,
     // music (and later books) need Tachyon's own requests, not Seerr
     let music = s.native() && s.enabled && s.indexer.ready() && s.client.ready();
     Ok(Json(
-        json!({ "enabled": on, "canRequest": on && can, "music": music && can }),
+        json!({ "enabled": on, "canRequest": on && can, "music": music && can, "books": music && can }),
     ))
 }
 
@@ -1735,6 +1735,9 @@ pub fn spawn_worker(pool: PgPool, enricher: Option<std::sync::Arc<tachyon_metada
             }
             if let Err(e) = crate::music_requests::tick(&pool).await {
                 tracing::warn!("music requests worker: {}", e.message);
+            }
+            if let Err(e) = crate::book_requests::tick(&pool).await {
+                tracing::warn!("book requests worker: {}", e.message);
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }

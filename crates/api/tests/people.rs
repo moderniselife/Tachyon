@@ -870,3 +870,53 @@ async fn a_request_isnt_ready_while_its_only_copy_is_hidden_for_its_language() {
     assert_eq!(v["items"][0]["titleId"], s.matrix.0.to_string());
     t.finish().await;
 }
+
+#[tokio::test]
+async fn book_requests_finish_when_a_books_library_has_it_in_that_form() {
+    let Some(t) = T::new().await else { return };
+    let pool = t.cat.pool().clone();
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users ORDER BY id LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let lib = t
+        .cat
+        .upsert_library("Books", LibraryKind::Books, &json!({}))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO books (library_id, kind, ident, title, sort_title, author, format) VALUES ($1, 'audiobook', 'dune', 'Dune: Book One', 'dune', 'Frank Herbert', 'm4b')",
+    )
+    .bind(lib.0)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (kind, work) in [("audiobook", "OL1W"), ("ebook", "OL2W")] {
+        sqlx::query(
+            "INSERT INTO extra_requests (kind, ext_id, title, creator, user_id, status) VALUES ($1, $2, 'Dune', 'Frank Herbert', $3, 'sent')",
+        )
+        .bind(kind)
+        .bind(work)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    tachyon_api::book_requests::tick(&pool).await.unwrap();
+    let status = |work: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM extra_requests WHERE ext_id = $1")
+                .bind(work)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(status("OL1W").await, "available", "the audiobook is there");
+    assert_eq!(status("OL2W").await, "sent", "the e-book isn't");
+    let (st, v) = t.call("GET", "/books/requests", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["requests"].as_array().unwrap().len(), 2, "{v}");
+    t.finish().await;
+}

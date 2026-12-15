@@ -507,7 +507,8 @@ async fn list(
     })))
 }
 
-async fn set_status(
+/// Approve or decline any extra request (music or books) and the albums it brought along.
+pub(crate) async fn set_status(
     state: &ApiState,
     a: &Authed,
     id: &str,
@@ -556,6 +557,15 @@ async fn remove(
     State(state): State<ApiState>,
     a: Authed,
     Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    remove_request(&state, &a, &id).await
+}
+
+/// Remove an extra request (music or books): your own, or anyone's if you manage requests.
+pub(crate) async fn remove_request(
+    state: &ApiState,
+    a: &Authed,
+    id: &str,
 ) -> Result<Json<Value>, ApiError> {
     let pool = state.catalog.pool();
     let id: i64 = id.parse().map_err(|_| ApiError::bad_request("bad id"))?;

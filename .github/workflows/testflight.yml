@@ -21,6 +21,8 @@ jobs:
   upload:
     name: ${{ matrix.platform }} to TestFlight
     runs-on: macos-latest
+    # the App Store Connect key lives in the "release" environment (main and v* tags only)
+    environment: release
     timeout-minutes: 60
     strategy:
       fail-fast: false

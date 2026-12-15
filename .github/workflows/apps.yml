@@ -162,6 +162,8 @@ jobs:
   android:
     name: Android (phone and TV APK)
     runs-on: ubuntu-latest
+    # the signing key lives in the "release" environment, which only main and v* tags can use
+    environment: release
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -264,6 +266,8 @@ jobs:
   # One UWP package that runs on Xbox and on Windows PCs: x64 (Xbox, most PCs) and ARM64 PCs.
   xbox:
     name: Xbox and Windows (${{ matrix.platform }})
+    # the signing certificate lives in the "release" environment (main and v* tags only)
+    environment: release
     strategy:
       fail-fast: false
       matrix:

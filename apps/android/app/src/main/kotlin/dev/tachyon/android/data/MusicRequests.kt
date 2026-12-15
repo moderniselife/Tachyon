@@ -76,3 +76,44 @@ object MusicLogic {
     /** Your own list: albums and artists, but not the albums an artist request brought along. */
     fun own(all: List<MusicRequest>): List<MusicRequest> = all.filter { it.parentId == null || it.kind == "album" }
 }
+
+/** A book on Open Library, with whether a books library has it in the asked form. */
+@Serializable
+data class BookHit(
+    val work: String,
+    val title: String,
+    val author: String? = null,
+    val year: Int? = null,
+    val cover: String? = null,
+    val inLibrary: Boolean = false,
+    val requested: String? = null,
+)
+
+@Serializable
+data class BookSearch(val books: List<BookHit> = emptyList())
+
+@Serializable
+data class BookRequest(
+    val id: String,
+    val kind: String,
+    val work: String,
+    val title: String,
+    val author: String? = null,
+    val year: Int? = null,
+    val cover: String? = null,
+    val status: String,
+    val detail: String? = null,
+    val userName: String = "",
+    val createdAt: String = "",
+)
+
+@Serializable
+data class BookRequests(val requests: List<BookRequest> = emptyList(), val canManage: Boolean = false)
+
+@Serializable
+data class NewBookRequest(val kind: String, val work: String)
+
+object BookLogic {
+    fun kindLabel(k: String) = if (k == "audiobook") "Audiobook" else "E-book"
+    fun meta(author: String?, year: Int?) = listOfNotNull(author, year?.toString()).joinToString(" · ")
+}

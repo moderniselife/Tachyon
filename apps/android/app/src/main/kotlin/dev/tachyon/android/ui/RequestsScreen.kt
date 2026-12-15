@@ -36,15 +36,22 @@ class RequestsVm(private val app: AppContainer, initialQuery: String = "") : Vie
     var requested by mutableStateOf<Set<String>>(emptySet()); private set
     var pending by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
-    /** Showing music (artists and albums) rather than films and series. */
-    var music by mutableStateOf(false); private set
-    /** The music half, made when first shown. */
+    /** What's being requested: `` (films and series), `music` or `books`. */
+    var section by mutableStateOf(""); private set
+    val music get() = section == "music"
+    val books get() = section == "books"
+    /** The music and books parts, made when first shown. */
     val musicVm by lazy { MusicRequestsVm(app) }
+    val booksVm by lazy { BookRequestsVm(app) }
     private var job: Job? = null
 
-    fun showMusic(on: Boolean) {
-        music = on
-        if (on) musicVm.onQuery(query, immediate = true) else onQuery(query, immediate = true)
+    fun show(s: String) {
+        section = s
+        when (s) {
+            "music" -> musicVm.onQuery(query, immediate = true)
+            "books" -> booksVm.onQuery(query, immediate = true)
+            else -> onQuery(query, immediate = true)
+        }
     }
 
     init {
@@ -58,6 +65,7 @@ class RequestsVm(private val app: AppContainer, initialQuery: String = "") : Vie
     fun onQuery(q: String, immediate: Boolean = false) {
         query = q
         if (music) { musicVm.onQuery(q, immediate); return }
+        if (books) { booksVm.onQuery(q, immediate); return }
         job?.cancel()
         if (q.trim().length < 2) { results = null; return }
         job = viewModelScope.launch {
@@ -99,21 +107,26 @@ fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit, onOpenTmdb: (S
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Requests", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
-        if (status?.music == true) item {
+        if (status?.music == true || status?.books == true) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Films & series", !vm.music) { vm.showMusic(false) }
-                Chip("Music", vm.music) { vm.showMusic(true) }
+                Chip("Films & series", vm.section == "") { vm.show("") }
+                if (status.music) Chip("Music", vm.music) { vm.show("music") }
+                if (status.books) Chip("Books", vm.books) { vm.show("books") }
             }
         }
         item {
             TTextField(
-                vm.query, vm::onQuery, if (vm.music) "Find an artist or album to request" else "Find a film or series to request", Modifier.widthIn(max = 640.dp),
+                vm.query, vm::onQuery, if (vm.music) "Find an artist or album to request" else if (vm.books) "Find a book to request" else "Find a film or series to request", Modifier.widthIn(max = 640.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { vm.onQuery(vm.query, immediate = true) }),
             )
         }
         if (vm.music) {
             musicRequestItems(vm.musicVm)
+            return@LazyColumn
+        }
+        if (vm.books) {
+            bookRequestItems(vm.booksVm)
             return@LazyColumn
         }
         if (status != null && !status.canRequest) item { Text("This profile can browse but can't request.", color = TColors.Muted, fontSize = 13.sp) }

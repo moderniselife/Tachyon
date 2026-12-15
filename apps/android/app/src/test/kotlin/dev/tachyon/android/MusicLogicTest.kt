@@ -27,3 +27,15 @@ class MusicLogicTest {
         assertEquals("EP", MusicLogic.albumMeta(MusicAlbum(mbid = "c", title = "x", type = "EP")))
     }
 }
+
+class BookLogicTest {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    @Test fun readsBooksAndLabels() {
+        val s = json.decodeFromString(dev.tachyon.android.data.BookSearch.serializer(), """{"books":[{"work":"OL893415W","title":"Dune","author":"Frank Herbert","year":1965,"cover":null,"inLibrary":false}]}""")
+        assertEquals("Frank Herbert · 1965", dev.tachyon.android.data.BookLogic.meta(s.books[0].author, s.books[0].year))
+        assertEquals("E-book", dev.tachyon.android.data.BookLogic.kindLabel("ebook"))
+        val st = json.decodeFromString(dev.tachyon.android.data.RequestsStatus.serializer(), """{"enabled":true,"canRequest":true,"music":true,"books":true}""")
+        assertEquals(true, st.books)
+    }
+}

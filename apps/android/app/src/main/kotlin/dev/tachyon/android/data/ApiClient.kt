@@ -200,6 +200,13 @@ class ApiClient(
     suspend fun musicRequests(all: Boolean = false) = get("/music/requests", MusicRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
     suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
         post("/music/requests", MusicRequested.serializer(), json.encodeToString(NewMusicRequest.serializer(), NewMusicRequest(kind, mbid, watch)))
+    // book requests (audiobooks and e-books)
+    suspend fun bookSearch(q: String, kind: String) = get("/books/catalog/search", BookSearch.serializer(), mapOf("q" to q, "kind" to kind))
+    suspend fun bookRequests(all: Boolean = false) = get("/books/requests", BookRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
+    suspend fun requestBook(kind: String, work: String) =
+        post("/books/requests", MusicRequested.serializer(), json.encodeToString(NewBookRequest.serializer(), NewBookRequest(kind, work)))
+    suspend fun bookRequestAction(id: String, action: String) =
+        if (action == "remove") call("DELETE", "/books/requests/$id", emptyMap(), null) { } else postUnit("/books/requests/$id/$action")
     suspend fun musicRequestAction(id: String, action: String) =
         if (action == "remove") call("DELETE", "/music/requests/$id", emptyMap(), null) { } else postUnit("/music/requests/$id/$action")
     suspend fun requestSearch(q: String) = get("/requests/search", RequestHits.serializer(), mapOf("q" to q)).items

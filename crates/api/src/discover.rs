@@ -156,6 +156,18 @@ pub struct Universe {
     cowatch: HashMap<usize, Vec<(usize, f32)>>,
 }
 
+impl Universe {
+    /// The same library without "also watched" (to measure what it adds).
+    pub fn without_cowatch(&self) -> Universe {
+        Universe {
+            items: self.items.clone(),
+            by_id: self.by_id.clone(),
+            by_tmdb: self.by_tmdb.clone(),
+            cowatch: HashMap::new(),
+        }
+    }
+}
+
 /// Neighbours kept per title, and the fewest shared viewers that count.
 const COWATCH_KEEP: usize = 20;
 const COWATCH_MIN: u32 = 2;
@@ -579,7 +591,16 @@ pub fn engagement(show: bool, played: i64, touched: i64, max_position_ms: i64, q
     }
 }
 
-pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiError> {
+/// What a profile told us and did, as stored: its taste settings, hearts and ratings, what it
+/// watched, and what it opened or dismissed in the last 90 days (the input to `signals_from`).
+pub struct SignalInputs {
+    pub taste: Option<(Vec<String>, Vec<String>)>,
+    pub marks: Vec<Mark>,
+    pub watched: Vec<Watched>,
+    pub events: Vec<(i64, String, i64)>,
+}
+
+pub async fn signal_inputs(pool: &PgPool, profile: ProfileId) -> Result<SignalInputs, ApiError> {
     let taste = sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
         "SELECT genres_love, genres_avoid FROM taste_profiles WHERE profile_id = $1",
     )
@@ -619,7 +640,17 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
     .bind(profile.0)
     .fetch_all(pool)
     .await?;
-    let mut s = signals_from(taste, &marks, &watched, &events, Utc::now());
+    Ok(SignalInputs {
+        taste,
+        marks,
+        watched,
+        events,
+    })
+}
+
+pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiError> {
+    let i = signal_inputs(pool, profile).await?;
+    let mut s = signals_from(i.taste, &i.marks, &i.watched, &i.events, Utc::now());
     // what the apps showed and what happened, faded to now
     let shown = sqlx::query_as::<_, (i64, f32, bool, i64)>(
         "SELECT title_id, (exposure * exp(-extract(epoch FROM now() - last_shown) / $2))::real, opened > 0, focus_ms

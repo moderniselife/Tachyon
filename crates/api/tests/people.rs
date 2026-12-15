@@ -731,3 +731,14 @@ async fn impressions_add_up_and_passed_over_titles_sink() {
     assert_eq!(st, StatusCode::BAD_REQUEST);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn the_recommendation_check_runs_on_real_history() {
+    let Some(t) = T::new().await else { return };
+    let _s = seed(&t).await;
+    let (st, v) = t.call("GET", "/admin/recommendations/eval", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["current"]["profiles"].is_number(), "{v}");
+    assert!(v["withoutAlsoWatched"]["hit10"].is_number(), "{v}");
+    t.finish().await;
+}

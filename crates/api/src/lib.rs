@@ -47,6 +47,7 @@ pub mod plexfriends;
 pub mod plexsync;
 mod preview;
 mod queries;
+mod recs_eval;
 pub mod releases;
 pub mod reqperm;
 pub mod requests;
@@ -363,6 +364,7 @@ where
         .merge(parties::router())
         .merge(discord::router())
         .merge(impressions::router())
+        .merge(recs_eval::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

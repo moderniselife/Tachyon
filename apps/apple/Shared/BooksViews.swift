@@ -80,6 +80,9 @@ struct BooksView: View {
                         .scrollClipDisabled()
                     }
                 }
+                if filter == .all || (Metrics.isTV && filter == .audiobook) {
+                    BookPicksSection(tile: tile, audiobooksOnly: Metrics.isTV)
+                }
                 if pager.items.isEmpty, pager.isLoading {
                     Spinner()
                 } else if pager.items.isEmpty, let e = pager.error {

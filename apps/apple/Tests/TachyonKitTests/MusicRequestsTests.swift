@@ -39,3 +39,22 @@ final class BookRequestsTests: XCTestCase {
         XCTAssertTrue(st.books)
     }
 }
+
+final class PicksTests: XCTestCase {
+    func testReadsMusicPicks() throws {
+        let p = try JSONDecoder().decode(MusicPicks.self, from: Data("""
+        {"rows":[{"id":"music-recent","title":"Jump back in","items":[
+          {"id":"5","title":"OK Computer","artist":"Radiohead","artistId":"2","year":1997,"genre":"Rock","compilation":false,"trackCount":12,"durationMs":3200000,
+           "art":{"poster":null,"backdrop":null,"thumb":null,"bg":"#222","ink":"#fff"},"meta":"1997"}]}],
+         "suggestedArtists":[{"mbid":"c","name":"Portishead"}]}
+        """.utf8))
+        XCTAssertEqual(p.rows.first?.title, "Jump back in")
+        XCTAssertEqual(p.rows.first?.items.first?.title, "OK Computer")
+        XCTAssertEqual(p.suggestedArtists.first?.name, "Portishead")
+    }
+
+    func testReadsEmptyBookPicks() throws {
+        let p = try JSONDecoder().decode(BookPicks.self, from: Data(#"{"rows":[],"suggestedBooks":[]}"#.utf8))
+        XCTAssertTrue(p.rows.isEmpty)
+    }
+}

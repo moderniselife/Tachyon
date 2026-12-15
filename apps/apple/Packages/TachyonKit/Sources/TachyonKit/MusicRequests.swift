@@ -208,3 +208,34 @@ public extension TachyonClient {
         }
     }
 }
+
+// MARK: - Picks (music and books libraries)
+
+public struct PickRow<Item: Decodable & Hashable & Sendable & Identifiable>: Decodable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let items: [Item]
+}
+
+public struct SuggestedArtist: Decodable, Hashable, Sendable, Identifiable {
+    public let mbid: String
+    public let name: String
+    public var id: String { mbid }
+}
+
+/// `/music/discover`: rows of album picks, and artists like yours that the library doesn't have.
+public struct MusicPicks: Decodable, Hashable, Sendable {
+    public let rows: [PickRow<AlbumCard>]
+    public let suggestedArtists: [SuggestedArtist]
+}
+
+/// `/books/discover`: rows of book picks, and books by your authors that no library has.
+public struct BookPicks: Decodable, Hashable, Sendable {
+    public let rows: [PickRow<BookCard>]
+    public let suggestedBooks: [BookHit]
+}
+
+public extension TachyonClient {
+    func musicPicks() async throws -> MusicPicks { try await get("/music/discover") }
+    func bookPicks() async throws -> BookPicks { try await get("/books/discover") }
+}

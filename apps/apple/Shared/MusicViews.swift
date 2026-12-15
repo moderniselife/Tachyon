@@ -22,11 +22,11 @@ struct CoverImage: View {
     }
 }
 
-private enum MusicTab: Hashable { case albums, artists }
+private enum MusicTab: Hashable { case forYou, albums, artists }
 
 struct MusicView: View {
     @Environment(AppModel.self) private var app
-    @State private var tab: MusicTab = .albums
+    @State private var tab: MusicTab = .forYou
     @State private var albums = Pager<AlbumCard>()
     @State private var artists = Pager<ArtistCard>()
 
@@ -39,8 +39,9 @@ struct MusicView: View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Music")
-                ChipBar(options: [(MusicTab.albums, "Albums"), (MusicTab.artists, "Artists")], selection: $tab)
+                ChipBar(options: [(MusicTab.forYou, "For you"), (MusicTab.albums, "Albums"), (MusicTab.artists, "Artists")], selection: $tab)
                 switch tab {
+                case .forYou: MusicPicksSection(tileWidth: tileWidth)
                 case .albums: albumGrid
                 case .artists: artistGrid
                 }

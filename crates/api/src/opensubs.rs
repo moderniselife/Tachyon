@@ -98,6 +98,12 @@ async fn call(
         .await
         .map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
     let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    // A good status with a body that isn't JSON (a challenge or error page in front of the API)
+    // would read as "no subtitles found"; say what happened instead.
+    if status.is_success() && v.is_null() {
+        tracing::warn!(path, bytes = bytes.len(), "OpenSubtitles answered with something that is not JSON");
+        return Err(ApiError::bad_gateway("OpenSubtitles sent an answer Tachyon could not read"));
+    }
     if !status.is_success() {
         let msg = v
             .get("message")
@@ -377,7 +383,10 @@ async fn search(
     // The API wants its parameters in alphabetical order (it redirects otherwise).
     query.sort_by(|x, y| x.0.cmp(y.0));
     let v = call(&s, reqwest::Method::GET, "/subtitles", &query, None, None).await?;
-    Ok(Json(json!({ "items": hits_from(&v) })))
+    let items = hits_from(&v);
+    // what was asked and what came back, so "none found" can be told from a bad lookup
+    tracing::info!(title = tid.0, query = ?query, found = items.len(), "subtitle search");
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]

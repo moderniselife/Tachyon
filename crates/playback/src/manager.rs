@@ -818,8 +818,18 @@ impl PlaybackService {
                     s.last_segment.load(Ordering::Relaxed),
                     run.first,
                 );
-                if s.idle() > Duration::from_secs(self.cfg.idle_secs) {
-                    tracing::info!(session = %s.id, "client stopped fetching: stopping ffmpeg");
+                // A player with a full buffer stops fetching for a while (AVPlayer often holds
+                // a minute or more). A paused ffmpeg costs nothing and carries on from where it
+                // was; killing it means the next segment waits for a fresh ffmpeg to reopen and
+                // seek the file, which on a slow source stalls playback. So a paused one is
+                // kept ten times as long.
+                let idle_limit = if run.paused {
+                    self.cfg.idle_secs.saturating_mul(10)
+                } else {
+                    self.cfg.idle_secs
+                };
+                if s.idle() > Duration::from_secs(idle_limit) {
+                    tracing::info!(session = %s.id, paused = run.paused, "client stopped fetching: stopping ffmpeg");
                     self.kill_run(&mut run).await;
                 } else if ahead > self.cfg.ahead_segments && !run.paused {
                     // Pause, don't kill: a new ffmpeg has to open and seek the input again,

@@ -204,6 +204,8 @@ function PlayerInner({ id }: { id: string }) {
   // A downloaded subtitle to select once the restarted session is in: the tracks it had before.
   const pendingSub = useRef<{ before: number[] } | null>(null);
   const restartedAt = useRef<number | null>(null);
+  /** Times this play was reopened after the stream stopped coming. */
+  const stallReloads = useRef(0);
   const jsHls = useRef(false);
   // Casting: a second play session (Chromecast profile) feeds the remote player; the local video stays paused.
   const cast = useCast();
@@ -339,14 +341,28 @@ function PlayerInner({ id }: { id: string }) {
     });
   }, [restarting]);
 
+  useEffect(() => {
+    stallReloads.current = 0;
+  }, [id]);
+
   // Stuck loading mid-play for a while: if the server has gone, that's why.
   useEffect(() => {
     if (!waiting || paused || startedIn === null || restarting !== null || castingRef.current) return;
     const t = window.setTimeout(() => {
       void serverUp().then((up) => { if (!up) setRestarting(posRef.current); });
     }, 10_000);
-    return () => window.clearTimeout(t);
-  }, [waiting, paused, startedIn, restarting]);
+    // The server is fine but the stream stopped coming: after 25 s, open it again from here
+    // (a fresh session), at most twice a play.
+    const reopen = window.setTimeout(() => {
+      if (stallReloads.current >= 2) return;
+      stallReloads.current += 1;
+      switchTo(wanted.current.audio, wanted.current.sub);
+    }, 25_000);
+    return () => {
+      window.clearTimeout(t);
+      window.clearTimeout(reopen);
+    };
+  }, [waiting, paused, startedIn, restarting, switchTo]);
 
   useEffect(() => {
     if (!notice) return;

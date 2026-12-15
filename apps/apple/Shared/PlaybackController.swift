@@ -102,6 +102,7 @@ final class PlaybackController {
     /// `fileId` plays one specific version; `startMs` resumes there (switching version mid-playback).
     func start(titleId: String, app: AppModel, queue: QueueCursor? = nil, fileId: String? = nil, startMs: Int? = nil) async {
         self.app = app
+        if currentTitleId != titleId { stallReloads = 0 }
         currentTitleId = titleId
         guard let client = app.client else { return }
         self.client = client
@@ -137,6 +138,8 @@ final class PlaybackController {
 
     @ObservationIgnored private var waitTask: Task<Void, Never>?
     @ObservationIgnored private var stallTask: Task<Void, Never>?
+    /// Times this play was reopened after the stream stopped coming (see the stall watch).
+    @ObservationIgnored private var stallReloads = 0
 
     /// Hold here and check every few seconds; when the server answers, start a new session at `atMs`
     /// (the old one went with the server).
@@ -276,7 +279,15 @@ final class PlaybackController {
                         self.stallTask = Task { [weak self] in
                             try? await Task.sleep(nanoseconds: 10_000_000_000)
                             guard let self, !Task.isCancelled, self.isBuffering, let client = self.client else { return }
-                            if !(await client.serverUp()) { self.serverGone(atMs: self.positionMs) }
+                            if !(await client.serverUp()) { self.serverGone(atMs: self.positionMs); return }
+                            // the server is fine but the stream has stopped coming: after 25 s in all,
+                            // open it again from here (a fresh session), at most twice a play
+                            try? await Task.sleep(nanoseconds: 15_000_000_000)
+                            guard !Task.isCancelled, self.isBuffering, self.stallReloads < 2,
+                                  let app = self.app, let id = self.currentTitleId else { return }
+                            self.stallReloads += 1
+                            let at = self.positionMs
+                            await self.start(titleId: id, app: app, queue: self.queue, fileId: self.currentFileId, startMs: at)
                         }
                     }
                     self.refreshNowPlaying()

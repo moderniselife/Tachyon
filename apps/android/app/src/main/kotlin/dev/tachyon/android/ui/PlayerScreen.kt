@@ -276,7 +276,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     LaunchedEffect(buffering) {
         if (!buffering || !player.playWhenReady || player.currentPosition <= 0) return@LaunchedEffect
         delay(10_000)
-        if (buffering && !vm.serverUp()) vm.serverGone(player.currentPosition)
+        if (!buffering) return@LaunchedEffect
+        if (!vm.serverUp()) { vm.serverGone(player.currentPosition); return@LaunchedEffect }
+        // the server is fine but the stream stopped coming: after 25 s, open it again from here
+        delay(15_000)
+        if (buffering && player.playWhenReady) vm.reopenAfterStall(player.currentPosition)
     }
     var ended by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

@@ -525,8 +525,19 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     suspend fun castSession(startMs: Long, uhd: Boolean): PlaySession =
         app.api.play(currentId, CastLogic.profile(uhd), audioIndex, null, startMs, fileId)
 
+    /** Times this play was reopened after the stream stopped coming (at most twice a play). */
+    var stallReloads = 0; private set
+
+    /** The stream stopped coming though the server is fine: open it again from here. */
+    fun reopenAfterStall(startMs: Long): Boolean {
+        if (stallReloads >= 2) return false
+        stallReloads++
+        load(currentId, startMs = startMs)
+        return true
+    }
+
     fun load(id: String, audio: Int? = null, subtitle: Int? = null, startMs: Long? = null) {
-        if (id != currentId) { audioIndex = null; subtitleIndex = null; fileId = null }
+        if (id != currentId) { audioIndex = null; subtitleIndex = null; fileId = null; stallReloads = 0 }
         currentId = id
         if (audio != null) audioIndex = audio
         if (subtitle != null) subtitleIndex = subtitle

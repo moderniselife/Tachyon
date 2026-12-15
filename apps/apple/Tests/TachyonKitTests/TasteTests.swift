@@ -56,6 +56,17 @@ final class TasteTests: XCTestCase {
         XCTAssertNil(plain.credits)
     }
 
+    func testEpisodeNote() throws {
+        let plain = try decode(EpisodeCard.self, Fixtures.episodeCard)
+        XCTAssertNil(plain.note)
+        let e = try decode(EpisodeCard.self, """
+        {"id":"e7","kind":"episode","title":"Seven","year":null,"badge":null,"art":{"poster":null,"backdrop":null,"thumb":null,"bg":"#000000","ink":"#FFFFFF"},"meta":"","progress":null,"playable":true,
+         "showId":"s1","showTitle":"Show","seasonNumber":1,"episodeNumber":7,"absoluteNumber":null,"code":"S01 E07","durationMs":null,"positionMs":null,"watched":false,"ready":false,"overview":null,
+         "note":"Episode 6 isn't available, so it was skipped. Now on S1E7."}
+        """)
+        XCTAssertEqual(e.note, "Episode 6 isn't available, so it was skipped. Now on S1E7.")
+    }
+
     func testRatingsLine() throws {
         let r = try decode(ExternalRatings.self, #"{"tmdb":8.4,"imdb":null,"rottenTomatoes":92,"metacritic":null}"#)
         XCTAssertEqual(r.line, "TMDB 8.4 \u{00B7} Rotten Tomatoes 92%")

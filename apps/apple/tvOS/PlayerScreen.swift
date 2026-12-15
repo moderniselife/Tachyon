@@ -55,6 +55,7 @@ struct PlayerScreen: View {
             }
         }
         .overlay(alignment: .top) { RestartNoticeBanner() }
+        .overlay(alignment: .top) { EpisodeNoteBanner(controller: controller) }
         .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onDisappear { controller.stop() }
         .fullScreenCover(isPresented: $showFind, onDismiss: {

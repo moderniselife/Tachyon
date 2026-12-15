@@ -40,6 +40,8 @@ final class PlaybackController {
     var startedInMs: Int?
     var next: EpisodeCard?
     var showNextCard = false
+    /// Why the episode that just started isn't the obvious next one; shown for about 5 s.
+    var episodeNote: String?
     var countdown: Int?
     var audioOptions: [MediaOption] = []
     var subtitleOptions: [MediaOption] = []
@@ -73,6 +75,7 @@ final class PlaybackController {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var noteTask: Task<Void, Never>?
     @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var legibleGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var didSeekToStart = false
@@ -179,6 +182,8 @@ final class PlaybackController {
         startedInMs = nil
         next = nil
         showNextCard = false
+        episodeNote = nil
+        noteTask?.cancel()
         countdown = nil
         skipAction = nil
         audioOptions = []
@@ -703,8 +708,22 @@ final class PlaybackController {
         }
         guard let next, let app else { return }
         let id = next.id
+        let note = next.note
         stop()
         await start(titleId: id, app: app)
+        showEpisodeNote(note)
+    }
+
+    /// Shows the server's note about the new episode for about 5 seconds.
+    private func showEpisodeNote(_ note: String?) {
+        noteTask?.cancel()
+        guard let note, !note.isEmpty else { return }
+        episodeNote = note
+        noteTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if Task.isCancelled { return }
+            self?.episodeNote = nil
+        }
     }
 }
 

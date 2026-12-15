@@ -65,6 +65,7 @@ struct PlayerScreen: View {
             }
         }
         .overlay(alignment: .top) { RestartNoticeBanner() }
+        .overlay(alignment: .top) { EpisodeNoteBanner(controller: controller) }
         .hideSystemOverlays()
         #if os(macOS)
         // Mouse and keyboard: moving the pointer shows the controls; Space plays or pauses,

@@ -40,6 +40,8 @@ export interface EpisodeCard extends TitleCard {
   /** TMDB's audience score for the episode, out of 10. */
   rating?: number | null;
   credits?: EpisodeCredits | null;
+  /** Set on a session's `next` card when the server moved on differently (an episode skipped, a new season). */
+  note?: string | null;
 }
 
 export interface EpisodeCredits {

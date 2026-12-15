@@ -421,7 +421,7 @@ pub struct Signals {
     pub avoid_genres: u32,
     /// Title id → weight: positive seeds pull similar titles up, negative ones push them down.
     pub seeds: Vec<(i64, f32)>,
-    /// Watched, loved, dismissed: never suggested.
+    /// Watched, dismissed or rated low: never suggested (a heart or a high rating isn't one).
     pub exclude: HashSet<i64>,
     /// Seeds they hearted or rated well (the rest are what they watched): "loved" vs "watched".
     pub loved: HashSet<i64>,
@@ -586,7 +586,7 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
     .bind(profile.0)
     .fetch_optional(pool)
     .await?;
-    // The heart and 1-10 ratings: a show or movie marked directly is a seed (and never suggested);
+    // The heart and 1-10 ratings: a show or movie marked directly is a seed (suggested again unless rated low or watched);
     // marked episodes and seasons count, more gently, for their show.
     let marks = sqlx::query_as::<_, Mark>(
         "WITH marks AS (
@@ -680,12 +680,17 @@ pub fn signals_from(
         } else {
             rating.map(|r| (r as f32 - 5.5) / 1.5).unwrap_or(0.0)
         };
-        if direct && (fav || rating.is_some_and(|r| r >= 8)) {
+        let liked = fav || rating.is_some_and(|r| r >= 8);
+        if direct && liked {
             s.loved.insert(root);
         }
         if direct {
             *weights.entry(root).or_default() += w;
-            s.exclude.insert(root);
+            // A title you hearted or rated well stays where you can find it again (watching it
+            // still takes it off); one you rated low is never suggested.
+            if !liked {
+                s.exclude.insert(root);
+            }
         } else {
             *weights.entry(root).or_default() += w / 6.0;
         }
@@ -2549,7 +2554,26 @@ mod tests {
 
 #[cfg(test)]
 mod exposure_tests {
-    use super::Exposure;
+    #[test]
+    fn a_hearted_title_stays_suggested_until_watched_and_a_low_rating_hides_it() {
+        // (root, marked directly, hearted, rating)
+        let marks: Vec<Mark> = vec![
+            (1, true, true, None),
+            (2, true, false, Some(9)),
+            (3, true, false, Some(2)),
+        ];
+        let s = signals_from(None, &marks, &[], &[], Utc::now());
+        assert!(!s.exclude.contains(&1) && !s.exclude.contains(&2));
+        assert!(s.exclude.contains(&3));
+        assert!(s.loved.contains(&1) && s.loved.contains(&2));
+        // watching it takes it off
+        let watched: Vec<Watched> = vec![(1, false, 1, 1, 1000, Some(Utc::now()))];
+        let s = signals_from(None, &marks, &watched, &[], Utc::now());
+        assert!(s.exclude.contains(&1));
+    }
+
+    use super::{signals_from, Exposure, Mark, Watched};
+    use chrono::Utc;
 
     #[test]
     fn passed_over_sinks_and_a_long_look_rises() {

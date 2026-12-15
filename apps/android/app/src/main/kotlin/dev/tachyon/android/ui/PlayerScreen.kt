@@ -570,6 +570,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             ) {
                 Text(if (countdown > 0) "Next in $countdown" else if (vm.inQueue) "Up next in queue" else "Next episode", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(listOfNotNull(next.code, next.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                next.note?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Text, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TButton(if (vm.inQueue) "Play next" else "Next episode", { playNext() }, primary = true, modifier = if (skip == Skip.None) Modifier.focusRequester(skipFocus) else Modifier)
                     TButton("Dismiss", { nextDismissed = true; countdown = -1 })
@@ -625,6 +626,23 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
         RestartNoticeBanner(vm::restartNotice)
+        EpisodeNoteBanner(vm.episodeNote) { vm.episodeNote = null }
+    }
+}
+
+/** A short, non-focusable message over the episode that just started ("Episode 6 isn't available, so it was skipped. Now on S1E7."). Goes away after about 5 s. */
+@Composable
+internal fun EpisodeNoteBanner(note: String?, onDone: () -> Unit) {
+    val tv = LocalIsTv.current
+    LaunchedEffect(note) { if (note != null) { delay(5_000); onDone() } }
+    val n = note ?: return
+    Box(Modifier.fillMaxSize().padding(bottom = if (tv) 96.dp else 80.dp), contentAlignment = Alignment.BottomCenter) {
+        Text(
+            n,
+            color = TColors.Text, fontSize = if (tv) 20.sp else 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.widthIn(max = if (tv) 900.dp else 560.dp).padding(horizontal = 16.dp)
+                .background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+        )
     }
 }
 

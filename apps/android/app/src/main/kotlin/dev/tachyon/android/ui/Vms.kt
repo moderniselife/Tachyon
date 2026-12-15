@@ -482,6 +482,8 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     val inQueue: Boolean get() = queue != null
     val nextCard: TitleCard? get() = queue?.upcoming ?: (session as? Load.Ok)?.value?.next?.takeIf { queue == null }
     val hasPrevious: Boolean get() = queue?.hasPrevious == true
+    /** Shown briefly over the episode that just started, when the server skipped or jumped to get to it. */
+    var episodeNote by mutableStateOf<String?>(null)
 
     init {
         if (queueId != null) viewModelScope.launch { runCatching { app.api.queue(queueId) }.getOrNull()?.let { q ->
@@ -556,7 +558,7 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     /** Next entry of the queue, or the next episode the server prepared. */
     fun advance() {
         val q = queue
-        if (q == null) { nextCard?.let { load(it.id) }; return }
+        if (q == null) { nextCard?.let { episodeNote = it.note?.takeIf { n -> n.isNotBlank() }; load(it.id) }; return }
         viewModelScope.launch {
             val step = runCatching { app.api.queueNext(q.id) }.getOrNull()
             q.apply(step ?: return@launch)?.let { load(it.id) }

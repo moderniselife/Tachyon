@@ -89,6 +89,10 @@ pub struct EpisodeCard {
     /// Directors, writers and guest stars, from TMDB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits: Option<EpisodeCredits>,
+    /// Said when this is what plays after an episode and something was skipped to get here:
+    /// "Episode 5 isn't available, so it was skipped. Now on S1E6."
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A row item: a plain card or an episode card (they serialise flat either way).

@@ -47,6 +47,8 @@ data class TitleCard(
     val credits: EpisodeCredits? = null,
     /** On Discover: why it's there ("Because you liked Severance"). */
     val reason: String? = null,
+    /** On a play session's next-episode card: why it isn't simply the next number ("Episode 6 isn't available, so it was skipped. Now on S1E7."). */
+    val note: String? = null,
 ) {
     val isEpisode: Boolean get() = kind == "episode"
 }

@@ -541,6 +541,9 @@ pub struct Authed {
     pub session: Option<String>,
     /// When the token (and its session) ends, unix seconds.
     pub expires: i64,
+    /// The app's time zone, minutes east of UTC (`X-Tachyon-Tz-Offset`), for "what you watch at
+    /// this time of day".
+    pub tz_offset: Option<i32>,
 }
 
 #[axum::async_trait]
@@ -612,6 +615,12 @@ where
             .get("x-tachyon-show-hidden")
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let tz_offset = parts
+            .headers
+            .get("x-tachyon-tz-offset")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|m| (-14 * 60..=14 * 60).contains(m));
         Ok(Authed {
             user: claims.user,
             profile: ProfileId(profile),
@@ -619,6 +628,7 @@ where
             show_hidden,
             session: claims.sid,
             expires: claims.expires,
+            tz_offset,
         })
     }
 }
@@ -826,7 +836,7 @@ async fn home(
     }
     // Recommendations, like the big services: "Top picks" and "Because you watched …" follow
     // Continue watching. The full set stays on Search.
-    match discover::home_recs(&q, a.profile, &trending).await {
+    match discover::home_recs(&q, a.profile, a.tz_offset, &trending).await {
         Ok(Some(recs)) => {
             if let Some((id, reason)) = recs.pick {
                 if let Ok(d) = q.detail(TitleId(id), a.profile).await {

@@ -58,6 +58,8 @@ class ApiClient(
         val req = Request.Builder().url(url).apply {
             c.token?.let { header("Authorization", "Bearer $it") }
             c.profileId?.let { header("X-Tachyon-Profile", it) }
+            // the time zone, so recommendations know what time of day it is here
+            header("X-Tachyon-Tz-Offset", (java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000).toString())
             header("Accept", "application/json")
             when (method) {
                 "GET" -> get()

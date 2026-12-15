@@ -72,6 +72,8 @@ public final class TachyonClient: @unchecked Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let profileId { req.setValue(profileId, forHTTPHeaderField: "X-Tachyon-Profile") }
+        // the time zone, so recommendations know what time of day it is here
+        req.setValue(String(TimeZone.current.secondsFromGMT() / 60), forHTTPHeaderField: "X-Tachyon-Tz-Offset")
         if let body {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

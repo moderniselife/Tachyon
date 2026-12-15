@@ -52,6 +52,8 @@ function headers(extra?: HeadersInit): Headers {
   const profile = readStore(PROFILE_KEY);
   if (profile) h.set('X-Tachyon-Profile', profile);
   if (readStore(SHOW_HIDDEN_KEY) === '1') h.set('X-Tachyon-Show-Hidden', '1');
+  // the time zone, so recommendations know what time of day it is here
+  h.set('X-Tachyon-Tz-Offset', String(-new Date().getTimezoneOffset()));
   return h;
 }
 

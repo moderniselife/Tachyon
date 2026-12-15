@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -151,7 +151,16 @@ pub struct Universe {
     pub items: Vec<Item>,
     by_id: HashMap<i64, usize>,
     by_tmdb: HashMap<(bool, i64), usize>,
+    /// "People here who watched this also watched": each title's closest titles by who watched
+    /// both, with how close (0..1). From this server's own viewing (`with_cowatch`).
+    cowatch: HashMap<usize, Vec<(usize, f32)>>,
 }
+
+/// Neighbours kept per title, and the fewest shared viewers that count.
+const COWATCH_KEEP: usize = 20;
+const COWATCH_MIN: u32 = 2;
+/// A profile's most recent titles that count for co-watching (keeps the work bounded).
+const COWATCH_PER_PROFILE: usize = 300;
 
 impl Universe {
     pub fn new(mut items: Vec<Item>) -> Self {
@@ -177,7 +186,56 @@ impl Universe {
             items,
             by_id,
             by_tmdb,
+            cowatch: HashMap::new(),
         }
+    }
+
+    /// Learn "people who watched this also watched" from what each profile here watched (title
+    /// ids, most recent first). Closeness is cosine over shared viewers, shrunk when few profiles
+    /// share it (two viewers in common is a hint, ten is a pattern): c / sqrt(n_a n_b) * c / (c + 3).
+    pub fn with_cowatch(mut self, profiles: &[Vec<i64>]) -> Self {
+        let mut n: HashMap<usize, u32> = HashMap::new();
+        let mut c: HashMap<(usize, usize), u32> = HashMap::new();
+        for titles in profiles {
+            let mut idx: Vec<usize> = titles
+                .iter()
+                .take(COWATCH_PER_PROFILE)
+                .filter_map(|id| self.by_id.get(id).copied())
+                .collect();
+            idx.sort_unstable();
+            idx.dedup();
+            for (k, &a) in idx.iter().enumerate() {
+                *n.entry(a).or_default() += 1;
+                for &b in &idx[k + 1..] {
+                    *c.entry((a, b)).or_default() += 1;
+                }
+            }
+        }
+        let mut near: HashMap<usize, Vec<(usize, f32)>> = HashMap::new();
+        for ((a, b), shared) in c {
+            if shared < COWATCH_MIN {
+                continue;
+            }
+            let (na, nb) = (n[&a] as f32, n[&b] as f32);
+            let s = shared as f32;
+            let sim = s / (na * nb).sqrt() * s / (s + 3.0);
+            near.entry(a).or_default().push((b, sim));
+            near.entry(b).or_default().push((a, sim));
+        }
+        for v in near.values_mut() {
+            v.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+            v.truncate(COWATCH_KEEP);
+        }
+        self.cowatch = near;
+        self
+    }
+
+    /// Titles people here watched along with `id`, closest first.
+    pub fn also_watched(&self, id: i64) -> &[(usize, f32)] {
+        self.by_id
+            .get(&id)
+            .and_then(|i| self.cowatch.get(i))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn get(&self, id: i64) -> Option<&Item> {
@@ -329,6 +387,20 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
     .await?
     .into_iter()
     .collect();
+    // what each profile watched (show or movie), most recent first, for "also watched"
+    let history: Vec<(i64, Vec<i64>)> = sqlx::query_as(
+        "SELECT profile_id, array_agg(root ORDER BY last DESC) FROM (
+             SELECT w.profile_id, coalesce(sh.id, t.id) AS root, max(w.last_played) AS last
+             FROM watch_state w JOIN titles t ON t.id = w.title_id
+             LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+             LEFT JOIN titles sh ON sh.id = se.parent_id
+             WHERE (w.played OR w.position_ms > 0) AND t.kind IN ('movie', 'episode')
+             GROUP BY 1, 2) x
+         GROUP BY 1",
+    )
+    .fetch_all(pool)
+    .await?;
+    let history: Vec<Vec<i64>> = history.into_iter().map(|(_, v)| v).collect();
     let now = Utc::now();
     let items = rows
         .into_iter()
@@ -337,7 +409,7 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
             item_from_row(r, w, now)
         })
         .collect();
-    Ok(Universe::new(items))
+    Ok(Universe::new(items).with_cowatch(&history))
 }
 
 // ---------- what a profile has told us ----------
@@ -357,6 +429,84 @@ pub struct Signals {
     pub no_kids: bool,
     /// What the apps showed this profile and what it did with it (`impressions`).
     pub exposure: HashMap<i64, Exposure>,
+    /// Per genre: how much more (or less) this profile watches it at this time of day than
+    /// usual (`daypart_lift`). Empty: no time of day known, or too little to go on.
+    pub daypart: Vec<f32>,
+}
+
+/// Morning (5-12), afternoon (12-17), evening (17-22) and late night (22-5).
+pub fn daypart(hour: u32) -> usize {
+    match hour % 24 {
+        5..=11 => 0,
+        12..=16 => 1,
+        17..=21 => 2,
+        _ => 3,
+    }
+}
+
+/// Plays in a time of day before it says anything.
+const DAYPART_MIN: usize = 12;
+
+/// What this profile watches at this time of day, by genre, against what it watches overall:
+/// cartoons in the morning, horror late at night. `plays` is (show or movie, local hour) for
+/// each thing played; the answer is a lift per genre (share now minus share overall, times 2),
+/// or nothing when this time of day has fewer than `DAYPART_MIN` plays.
+pub fn daypart_lift(u: &Universe, plays: &[(i64, u32)], now_hour: u32) -> Vec<f32> {
+    let now = daypart(now_hour);
+    let (mut all, mut here) = ([0f32; 32], [0f32; 32]);
+    let (mut n_all, mut n_here) = (0usize, 0usize);
+    for &(id, hour) in plays {
+        let Some(it) = u.get(id) else { continue };
+        let at_now = daypart(hour) == now;
+        n_all += 1;
+        if at_now {
+            n_here += 1;
+        }
+        for g in 0..GENRES.len() {
+            if it.genres & (1 << g) != 0 {
+                all[g] += 1.0;
+                if at_now {
+                    here[g] += 1.0;
+                }
+            }
+        }
+    }
+    if n_here < DAYPART_MIN || n_all == 0 {
+        return vec![];
+    }
+    (0..GENRES.len())
+        .map(|g| 2.0 * (here[g] / n_here as f32 - all[g] / n_all as f32))
+        .collect()
+}
+
+/// `daypart_lift` for a profile, from its plays of the last year in the app's time zone.
+pub async fn with_daypart(
+    pool: &PgPool,
+    u: &Universe,
+    sig: &mut Signals,
+    profile: ProfileId,
+    tz_offset: Option<i32>,
+) -> Result<(), ApiError> {
+    let Some(tz) = tz_offset else { return Ok(()) };
+    let plays: Vec<(i64, i32)> = sqlx::query_as(
+        "SELECT coalesce(sh.id, t.id), extract(hour FROM w.last_played + make_interval(mins => $2))::int
+         FROM watch_state w JOIN titles t ON t.id = w.title_id
+         LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+         LEFT JOIN titles sh ON sh.id = se.parent_id
+         WHERE w.profile_id = $1 AND t.kind IN ('movie', 'episode') AND (w.played OR w.position_ms > 0)
+           AND w.last_played > now() - interval '365 days'",
+    )
+    .bind(profile.0)
+    .bind(tz)
+    .fetch_all(pool)
+    .await?;
+    let plays: Vec<(i64, u32)> = plays
+        .into_iter()
+        .map(|(id, h)| (id, h.rem_euclid(24) as u32))
+        .collect();
+    let now_hour = (Utc::now() + chrono::Duration::minutes(i64::from(tz))).hour();
+    sig.daypart = daypart_lift(u, &plays, now_hour);
+    Ok(())
 }
 
 /// One title's showings to a profile: how much it has been shown (weighted by place in the row,
@@ -820,14 +970,22 @@ pub fn rank(
                 }
             }
         }
-        for j in u.related_of(seed_item) {
+        // TMDB's "similar" and "recommended", then what people here watched alongside it
+        // (a close co-watch pulls about as hard as a TMDB recommendation)
+        let tmdb_related = u.related_of(seed_item).map(|j| (j, 1.0));
+        let here = u
+            .also_watched(id)
+            .iter()
+            .map(|&(j, s)| (j, (2.0 * s).min(1.2)));
+        for (j, k) in tmdb_related.chain(here) {
             if mostly_grown && !kid_seed && for_children(&u.items[j]) {
                 continue;
             }
+            let wk = w * k;
             let e = pull.entry(j).or_insert((0.0, None));
-            e.0 += w;
-            if w > 0.0 && e.1.is_none_or(|(bw, _)| w > bw) {
-                e.1 = Some((w, id));
+            e.0 += wk;
+            if wk > 0.0 && e.1.is_none_or(|(bw, _)| wk > bw) {
+                e.1 = Some((wk, id));
             }
         }
     }
@@ -858,6 +1016,12 @@ pub fn rank(
                 bits.iter().map(|&g| aff[g]).sum::<f32>() / (bits.len() as f32).sqrt()
             };
             let off_audience = if mostly_grown && kid { 4.0 } else { 0.0 };
+            // what they tend to watch at this time of day
+            let now = if sig.daypart.is_empty() || bits.is_empty() {
+                0.0
+            } else {
+                bits.iter().map(|&g| sig.daypart[g]).sum::<f32>() / (bits.len() as f32).sqrt()
+            };
             let avoid = if it.genres & sig.avoid_genres != 0 {
                 4.0
             } else {
@@ -883,6 +1047,7 @@ pub fn rank(
                 + fresh
                 + known
                 + shown
+                + now
                 + jitter * noise(it.id, seed);
             Scored {
                 id: it.id,
@@ -1498,10 +1663,12 @@ pub(crate) struct HomeRecs {
 pub(crate) async fn home_recs(
     q: &Q<'_>,
     profile: ProfileId,
+    tz_offset: Option<i32>,
     trending: &[Trending],
 ) -> Result<Option<HomeRecs>, ApiError> {
     let u = universe(q.pool).await?;
-    let sig = signals(q.pool, profile).await?;
+    let mut sig = signals(q.pool, profile).await?;
+    with_daypart(q.pool, &u, &mut sig, profile, tz_offset).await?;
     let ok = allowed_fn(q);
     let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
     let names: HashMap<i64, String> =
@@ -1746,6 +1913,7 @@ async fn discover(
             dq.pick.unwrap_or(0),
             dq.genre.as_deref().and_then(genre_index),
             day_seed(a.profile),
+            a.tz_offset,
         )
         .await?,
     ))
@@ -1757,9 +1925,11 @@ pub(crate) async fn discover_page(
     pick: usize,
     genre: Option<usize>,
     seed: u64,
+    tz_offset: Option<i32>,
 ) -> Result<Discover, ApiError> {
     let u = universe(q.pool).await?;
-    let sig = signals(q.pool, profile).await?;
+    let mut sig = signals(q.pool, profile).await?;
+    with_daypart(q.pool, &u, &mut sig, profile, tz_offset).await?;
     let ok = allowed_fn(q);
     let ranked = rank(&u, &sig, &ok, seed);
     let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
@@ -2237,6 +2407,61 @@ mod tests {
         );
         assert_eq!(ranked.iter().find(|s| s.id == 2).unwrap().because, Some(1));
         assert_eq!(ranked.iter().find(|s| s.id == 4).unwrap().because, None);
+    }
+
+    #[test]
+    fn what_people_here_watch_together_pulls_up_with_a_reason() {
+        // Abbott (4) has no TMDB neighbours; three profiles here watched it and the horror show (5)
+        let sig = Signals {
+            seeds: vec![(4, 3.0)],
+            exclude: [4].into(),
+            ..Default::default()
+        };
+        let before = rank(&library(), &sig, &|_| true, 7);
+        let pos = |r: &[Scored], id| r.iter().position(|s| s.id == id).unwrap();
+        let u = library().with_cowatch(&[vec![4, 5], vec![5, 4, 2], vec![4, 5, 6], vec![1, 2]]);
+        assert_eq!(
+            u.also_watched(4).first().map(|&(j, _)| u.items[j].id),
+            Some(5)
+        );
+        assert!(
+            u.also_watched(4).iter().all(|&(j, _)| u.items[j].id != 2),
+            "one shared viewer isn't enough"
+        );
+        let after = rank(&u, &sig, &|_| true, 7);
+        assert!(pos(&after, 5) < pos(&before, 5), "{after:?}");
+        assert_eq!(after.iter().find(|s| s.id == 5).unwrap().because, Some(4));
+    }
+
+    #[test]
+    fn what_they_watch_at_this_time_of_day_rises() {
+        let u = library();
+        // evenings: dramas (Severance 1, Dark 3); mornings: comedy (Abbott 4), a dozen times each
+        let mut plays = vec![];
+        for _ in 0..12 {
+            plays.push((1, 20));
+            plays.push((3, 21));
+            plays.push((4, 8));
+        }
+        let morning = daypart_lift(&u, &plays, 9);
+        let comedy = genre_index("comedy").unwrap();
+        let drama = genre_index("drama").unwrap();
+        assert!(morning[comedy] > 0.0 && morning[drama] < 0.0);
+        let night = daypart_lift(&u, &plays, 2);
+        assert!(night.is_empty(), "no late-night plays: nothing to say");
+        let sig = |daypart| Signals {
+            daypart,
+            ..Default::default()
+        };
+        let pos = |r: &[Scored], id| r.iter().position(|s| s.id == id).unwrap();
+        let flat = rank(&u, &sig(vec![]), &|_| true, 7);
+        let am = rank(&u, &sig(morning), &|_| true, 7);
+        assert!(
+            pos(&am, 6) <= pos(&flat, 6),
+            "the comedy film rises in the morning"
+        );
+        assert_eq!(daypart(23), daypart(3));
+        assert_ne!(daypart(8), daypart(20));
     }
 
     #[test]

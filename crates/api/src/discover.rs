@@ -267,19 +267,49 @@ fn cache() -> &'static Cache {
     static C: OnceLock<Cache> = OnceLock::new();
     C.get_or_init(Default::default)
 }
+/// Databases whose library is being rebuilt right now (one rebuild at a time each).
+fn rebuilding() -> &'static Mutex<HashSet<String>> {
+    static R: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
 const UNIVERSE_TTL: Duration = Duration::from_secs(600);
+/// How long an old library may still be served while a new one is built behind it.
+const UNIVERSE_KEEP: Duration = Duration::from_secs(6 * 3600);
 
 /// Every playable movie and show with a poster, rebuilt every ten minutes (per database, so tests
-/// with their own databases don't share one).
+/// with their own databases don't share one). Building it reads the whole library (1.5 s on a
+/// large one), so once there is one, an old one is served while a new one is built in the
+/// background: only the very first request waits.
 pub async fn universe(pool: &PgPool) -> Result<Arc<Universe>, ApiError> {
     let key = pool
         .connect_options()
         .get_database()
         .unwrap_or("")
         .to_string();
-    if let Some((at, u)) = cache().lock().unwrap().get(&key) {
+    let kept = cache().lock().unwrap().get(&key).cloned();
+    if let Some((at, u)) = kept {
         if at.elapsed() < UNIVERSE_TTL {
-            return Ok(u.clone());
+            return Ok(u);
+        }
+        if at.elapsed() < UNIVERSE_KEEP {
+            if rebuilding().lock().unwrap().insert(key.clone()) {
+                let pool = pool.clone();
+                tokio::spawn(async move {
+                    match build_universe(&pool).await {
+                        Ok(u) => {
+                            cache()
+                                .lock()
+                                .unwrap()
+                                .insert(key.clone(), (Instant::now(), Arc::new(u)));
+                        }
+                        Err(e) => {
+                            tracing::warn!("recommendations: rebuilding the library: {}", e.message)
+                        }
+                    }
+                    rebuilding().lock().unwrap().remove(&key);
+                });
+            }
+            return Ok(u);
         }
     }
     let u = Arc::new(build_universe(pool).await?);
@@ -288,6 +318,15 @@ pub async fn universe(pool: &PgPool) -> Result<Arc<Universe>, ApiError> {
         .unwrap()
         .insert(key, (Instant::now(), u.clone()));
     Ok(u)
+}
+
+/// Builds the library once at start-up, so the first Home after a restart doesn't wait for it.
+pub fn warm(pool: PgPool) {
+    tokio::spawn(async move {
+        if let Err(e) = universe(&pool).await {
+            tracing::warn!("recommendations: warming the library: {}", e.message);
+        }
+    });
 }
 
 /// Drop the cached library (after a test adds titles, say).

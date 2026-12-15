@@ -32,7 +32,7 @@ import dev.tachyon.android.util.Format
 import dev.tachyon.android.util.Versions
 
 @Composable
-fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: TitleActionsVm, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onDownloads: () -> Unit, onBack: () -> Unit) {
+fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: TitleActionsVm, onPlay: (String, String?) -> Unit, onShuffle: (String) -> Unit, onDownloads: () -> Unit, onBack: () -> Unit, onTrailer: (String) -> Unit = {}) {
     LoadView(vm.detail, onRetry = { vm.refresh() }) { d ->
         LaunchedEffect(d) { actions.sync(d) }
         TitleBody(
@@ -47,6 +47,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             problems = actions.problems, onLoadProblems = actions::loadProblems, onReport = actions::report,
             episodeMarks = EpisodeMarks(vm.loved, vm.ratings, vm::toggleLove, vm::rate),
             notInLibrary = { NotInLibrary(d, vm) },
+            onTrailer = { actions.trailer(onTrailer) },
         )
     }
 }
@@ -121,6 +122,7 @@ internal fun TitleBody(
     problems: List<dev.tachyon.android.data.IssueProblem> = emptyList(),
     onLoadProblems: () -> Unit = {},
     onReport: (targetId: String, problem: dev.tachyon.android.data.IssueProblem, note: String?) -> Unit = { _, _, _ -> },
+    onTrailer: (() -> Unit)? = null,
     episodeMarks: EpisodeMarks = EpisodeMarks(),
     notInLibrary: (@Composable () -> Unit)? = null,
 ) {
@@ -235,6 +237,7 @@ internal fun TitleBody(
                         }
                         TDialog("More", { more = false }) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (onTrailer != null && (d.kind == "movie" || d.kind == "show")) TButton("Watch trailer", { more = false; onTrailer() })
                                 if (chosen != null) TButton("Version: ${chosen.label}", { more = false; versionPicker = true })
                                 if (d.kind == "show") TButton("Shuffle", { more = false; onShuffle(d.id) })
                                 TButton("Add to playlist", { more = false; onAddToPlaylist(); picker = true })

@@ -268,6 +268,8 @@ class ApiClient(
     suspend fun setWanted(it: ChartItem, on: Boolean) =
         if (on) putUnit("/wanted/${it.mediaType}/${it.tmdbId}", json.encodeToString(WantedBody.serializer(), WantedBody(it.title, it.year, it.poster)))
         else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
+    /** A trailer for a movie or show in the library: TMDB's, else one found on YouTube. */
+    suspend fun titleTrailer(id: String) = get("/titles/$id/trailer", TrailerKey.serializer()).key
     suspend fun chartTrailer(it: ChartItem) = get("/charts/trailer/${it.mediaType}/${it.tmdbId}", TrailerKey.serializer()).key
     suspend fun collection(id: String) = get("/collections/$id", CollectionSummary.serializer())
     suspend fun collectionTitles(id: String, cursor: String?) =

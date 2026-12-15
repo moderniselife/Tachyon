@@ -121,7 +121,55 @@ export function moveFocus(dir: Dir, root: ParentNode = document): HTMLElement | 
   if (idx < 0) return null;
   const next = others[idx];
   next.focus({ preventScroll: true });
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  revealFocused(next, dir);
   return next;
+}
+
+/** The nearest ancestor that scrolls sideways (a row of posters). */
+function rowScroller(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const s = getComputedStyle(p);
+    if ((s.overflowX === 'auto' || s.overflowX === 'scroll') && p.scrollWidth > p.clientWidth) return p;
+  }
+  return null;
+}
+
+/**
+ * How far the page has to move so a box sits inside [margin, height - margin], or 0 when it
+ * already does. A box taller than the room left is lined up at its top.
+ */
+export function verticalShift(top: number, bottom: number, height: number, margin: number): number {
+  if (top >= margin && bottom <= height - margin) return 0;
+  if (bottom - top > height - 2 * margin || top < margin) return top - margin;
+  return bottom - (height - margin);
+}
+
+/**
+ * Brings the newly focused element into view without the page bouncing (a TV, a remote).
+ * Sideways moves scroll only their own row; the page moves only on up/down, and only when the
+ * row isn't already comfortably on screen, measured on the row itself rather than the focused
+ * card (which grows a little when focused). One scroll at a time: two smooth scrolls racing each
+ * other (the row's and the page's) shook the whole screen up and down on Xbox.
+ */
+function revealFocused(el: HTMLElement, dir: Dir) {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const behavior: ScrollBehavior = reduce ? 'auto' : 'smooth';
+  const scroller = rowScroller(el);
+  if (scroller) {
+    const r = el.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    const pad = Math.min(80, s.width * 0.08);
+    let dx = 0;
+    if (r.left < s.left + pad) dx = r.left - (s.left + pad);
+    else if (r.right > s.right - pad) dx = r.right - (s.right - pad);
+    if (dx !== 0) scroller.scrollBy({ left: dx, behavior });
+  }
+  const sideways = dir === 'left' || dir === 'right';
+  const block = (el.closest('section, .row, [data-focus-row]') as HTMLElement | null) ?? el;
+  const b = block.getBoundingClientRect();
+  const margin = window.innerHeight * 0.12;
+  // a sideways move inside a row that's on screen never moves the page
+  if (sideways && b.bottom > 0 && b.top < window.innerHeight) return;
+  const dy = verticalShift(b.top, b.bottom, window.innerHeight, margin);
+  if (Math.abs(dy) > 2) window.scrollBy({ top: dy, behavior: sideways ? 'auto' : behavior });
 }

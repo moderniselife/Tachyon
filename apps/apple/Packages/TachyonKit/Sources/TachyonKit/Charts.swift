@@ -164,6 +164,12 @@ public extension TachyonClient {
         return t.key
     }
 
+    /// The YouTube key of a trailer for a movie or show in the library (TMDB's, else one found on YouTube).
+    func titleTrailer(id: String) async throws -> String {
+        let t: TrailerKey = try await get("/titles/\(id)/trailer")
+        return t.key
+    }
+
     /// Collections worth browsing (or found by name); `all` adds franchises with one film here.
     func collections(query: String?, byName: Bool = false, all: Bool = false) async throws -> [CollectionSummary] {
         try await get("/collections", query: ["q": query, "sort": byName ? "name" : nil, "all": all ? "1" : nil])

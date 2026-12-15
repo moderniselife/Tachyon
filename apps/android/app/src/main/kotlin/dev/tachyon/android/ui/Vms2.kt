@@ -112,6 +112,12 @@ class TitleActionsVm(private val app: AppContainer, private val id: String) : Vi
         }
     }
 
+    fun trailer(onKey: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { app.api.titleTrailer(id) }.fold({ onKey(it) }, { message = "There's no trailer for this one." })
+        }
+    }
+
     fun loadPlaylists() { viewModelScope.launch { playlists = runCatching { app.api.playlists() }.getOrDefault(emptyList()) } }
 
     fun addToPlaylist(playlistId: String) {

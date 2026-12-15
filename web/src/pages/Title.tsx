@@ -197,6 +197,21 @@ export default function Title() {
   const [watched, setWatched] = useState<boolean | null>(null);
   const [pickedFile, setPickedFile] = useState<string | null>(null);
   const [trailer, setTrailer] = useState<Trailer | null>(null);
+  const [trailerLoading, setTrailerLoading] = useState(false);
+  const [trailerMissing, setTrailerMissing] = useState(false);
+  // TMDB's trailer when the title has one, else the server finds one (TMDB again, then YouTube).
+  const openTrailer = async () => {
+    const known = t?.trailers?.[0];
+    if (known) { setTrailer(known); return; }
+    setTrailerLoading(true);
+    try {
+      setTrailer(await api.get<Trailer>(`/titles/${id}/trailer`));
+    } catch {
+      setTrailerMissing(true);
+    } finally {
+      setTrailerLoading(false);
+    }
+  };
   const [missingSeason, setMissingSeason] = useState<number | null>(null);
 
   // Default to the season holding the next-up episode.
@@ -366,8 +381,10 @@ export default function Title() {
             />
           )}
           <MoreActions>
-            {(t.trailers?.length ?? 0) > 0 && (
-              <button type="button" className="btn focusable" onClick={() => setTrailer(t.trailers![0])}><IconPlay size={20} />Trailer</button>
+            {(isMovie || t.kind === 'show') && (
+              <button type="button" className="btn focusable" disabled={trailerLoading || trailerMissing} onClick={() => void openTrailer()}>
+                <IconPlay size={20} />{trailerLoading ? 'Finding trailer…' : trailerMissing ? 'No trailer found' : 'Trailer'}
+              </button>
             )}
             {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
             {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}

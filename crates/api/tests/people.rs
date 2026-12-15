@@ -472,3 +472,138 @@ async fn keyword_chips_search_by_keyword_and_hero_shows_the_logo() {
     );
     t.finish().await;
 }
+
+#[tokio::test]
+async fn every_movie_and_show_can_ask_for_a_trailer() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    // known from TMDB already
+    let (st, d) = t
+        .call("GET", &format!("/titles/{}/trailer", s.matrix.0), None)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    assert_eq!(d["key"], "vKQi3bBA1y8");
+    // nothing listed and nowhere to look (no TMDB, no YouTube here): a 404, remembered for a week
+    let (st, _) = t
+        .call("GET", &format!("/titles/{}/trailer", s.reloaded.0), None)
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let checked: Option<String> =
+        sqlx::query_scalar("SELECT metadata->>'trailerCheckedAt' FROM titles WHERE id = $1")
+            .bind(s.reloaded.0)
+            .fetch_one(t.cat.pool())
+            .await
+            .unwrap();
+    assert!(checked.is_some());
+    let (st, _) = t.call("GET", "/titles/999999/trailer", None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn watch_together_keeps_everyone_in_step() {
+    let Some(mut t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let joe = t.token.clone();
+    let (st, p) = t
+        .call(
+            "POST",
+            "/parties",
+            Some(json!({"titleId": s.matrix.0.to_string(), "positionMs": 60_000, "playing": true})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{p}");
+    let code = p["code"].as_str().unwrap().to_owned();
+    assert_eq!(p["title"], "The Matrix");
+    assert_eq!(p["host"], true);
+    assert_eq!(p["members"].as_array().unwrap().len(), 1);
+    let v1 = p["version"].as_i64().unwrap();
+
+    // a friend on the same server joins by code (any case, any dash) with a beat
+    let (st, _) = t
+        .call(
+            "POST",
+            "/admin/users",
+            Some(json!({"name": "sam", "password": "pw resu 2026"})),
+        )
+        .await;
+    assert!(st.is_success());
+    t.token.clear();
+    let (_, l) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": "sam", "password": "pw resu 2026"})),
+        )
+        .await;
+    t.token = l["token"].as_str().unwrap().to_owned();
+    let lower = format!("{}-{}", &code[..3], &code[3..]).to_lowercase();
+    let (st, _) = t
+        .call(
+            "POST",
+            &format!("/parties/{code}/control"),
+            Some(json!({"playing": false, "positionMs": 1})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "only members steer the party");
+    let (st, p) = t
+        .call(
+            "POST",
+            &format!("/parties/{lower}/beat"),
+            Some(json!({"positionMs": 0, "buffering": true})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["host"], false);
+    assert_eq!(p["members"].as_array().unwrap().len(), 2);
+    assert!(p["positionNowMs"].as_i64().unwrap() >= 60_000);
+    // sam pauses at 75s
+    let (st, p) = t
+        .call(
+            "POST",
+            &format!("/parties/{code}/control"),
+            Some(json!({"playing": false, "positionMs": 75_000})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["version"].as_i64().unwrap(), v1 + 1);
+
+    // joe's next beat sees it
+    t.token = joe.clone();
+    let (_, p) = t
+        .call(
+            "POST",
+            &format!("/parties/{code}/beat"),
+            Some(json!({"positionMs": 76_000})),
+        )
+        .await;
+    assert_eq!(p["playing"], false);
+    assert_eq!(p["positionNowMs"], 75_000);
+    assert_eq!(p["version"].as_i64().unwrap(), v1 + 1);
+    assert_eq!(p["changedBy"], "sam");
+    // moving the party on to another title
+    let (st, p) = t
+        .call(
+            "POST",
+            &format!("/parties/{code}/control"),
+            Some(json!({"playing": true, "positionMs": 0, "titleId": s.reloaded.0.to_string()})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["titleId"], s.reloaded.0.to_string());
+
+    // a wrong code, then everyone leaving ends the party
+    let (st, _) = t.call("POST", "/parties/ZZZZZZ/beat", None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = t
+        .call("POST", &format!("/parties/{code}/leave"), None)
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    t.token = l["token"].as_str().unwrap().to_owned();
+    let (st, _) = t
+        .call("POST", &format!("/parties/{code}/leave"), None)
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    let (st, _) = t.call("GET", &format!("/parties/{code}"), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    t.finish().await;
+}

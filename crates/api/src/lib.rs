@@ -39,6 +39,7 @@ mod missing;
 pub mod notify;
 mod opensubs;
 pub mod parental;
+mod parties;
 mod people;
 pub mod plexfriends;
 pub mod plexsync;
@@ -46,6 +47,7 @@ mod queries;
 pub mod releases;
 pub mod reqperm;
 pub mod requests;
+mod trailers;
 pub mod trakt;
 mod versions;
 mod vtt_shift;
@@ -353,6 +355,8 @@ where
         .merge(youtube::router())
         .merge(charts::router())
         .merge(wanted::router())
+        .merge(trailers::router())
+        .merge(parties::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isBackKey, pickNext, type Box } from './focus';
+import { isBackKey, pickNext, verticalShift, type Box } from './focus';
 
 const box = (left: number, top: number, w = 100, h = 60): Box => ({ left, top, right: left + w, bottom: top + h });
 
@@ -38,5 +38,19 @@ describe('isBackKey', () => {
     expect(isBackKey({ key: 'Escape', keyCode: 27 })).toBe(true);
     expect(isBackKey({ key: 'Unidentified', keyCode: 10009 })).toBe(true);
     expect(isBackKey({ key: 'a', keyCode: 65 })).toBe(false);
+  });
+});
+
+
+describe('verticalShift', () => {
+  it('leaves a row that is already on screen alone', () => {
+    expect(verticalShift(200, 500, 1000, 100)).toBe(0);
+  });
+  it('brings a row below the fold up, and one above down', () => {
+    expect(verticalShift(800, 1100, 1000, 100)).toBe(200);
+    expect(verticalShift(40, 300, 1000, 100)).toBe(-60);
+  });
+  it('lines a row taller than the screen up at its top', () => {
+    expect(verticalShift(300, 1500, 1000, 100)).toBe(200);
   });
 });

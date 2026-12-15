@@ -173,6 +173,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     if (def.kind === 'movie') return json([]);
     return json(def.absolute ? db.episodesOf(def, 1) : db.seasonCards(def));
   }
+  if (method === 'GET' && /^\/titles\/[^/]+\/trailer$/.test(path)) return json({ key: 'dQw4w9WgXcQ', name: 'Official Trailer', type: 'Trailer' });
   if (method === 'GET' && (m = /^\/titles\/([^/]+)\/next$/.exec(path))) {
     const def = db.find(m[1]);
     return def ? json(db.detail(def).next) : notFound('Title');

@@ -202,6 +202,7 @@ struct TitleView: View {
     /// "Something else" asks for a few words before it is sent.
     @State private var describing: (id: String, problem: IssueProblem)?
     @State private var describeText = ""
+    @State private var trailerNote: String?
     #if os(macOS)
     private let sizeClass: UserInterfaceSizeClass? = .regular
     #else
@@ -375,6 +376,11 @@ struct TitleView: View {
         } message: {
             Text(model.notice ?? "")
         }
+        .alert("Trailer", isPresented: Binding(get: { trailerNote != nil }, set: { if !$0 { trailerNote = nil } })) {
+            Button("OK", role: .cancel) { trailerNote = nil }
+        } message: {
+            Text(trailerNote ?? "")
+        }
         .alert("Report a problem", isPresented: Binding(get: { model.reportNotice != nil }, set: { if !$0 { model.reportNotice = nil } })) {
             Button("OK", role: .cancel) { model.reportNotice = nil }
         } message: {
@@ -395,8 +401,22 @@ struct TitleView: View {
     }
 
     /// Everything that isn't used every day: versions, shuffle, wrong language.
+    private func playTrailer(_ d: TitleDetail) async {
+        guard let client = app.client else { return }
+        do {
+            app.playYouTube(try await client.titleTrailer(id: d.id))
+        } catch {
+            trailerNote = "There's no trailer for this one."
+        }
+    }
+
     private func moreMenu(_ d: TitleDetail) -> some View {
         Menu {
+            if d.kind == .movie || d.kind == .show {
+                Button { Task { await playTrailer(d) } } label: {
+                    Label("Watch trailer", systemImage: "film")
+                }
+            }
             if let chosen = chosenVersion(d) {
                 let groups = VersionPicker.groups(d.versions)
                 Menu("Version: \(chosen.label)") {

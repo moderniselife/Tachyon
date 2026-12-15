@@ -408,7 +408,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val actions: TitleActionsVm = viewModel(key = "title-actions-$id", factory = VmFactory { TitleActionsVm(app, id) })
                 var first by remember { mutableStateOf(true) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refresh() }
-                TitleScreen(app, vm, actions, onPlay = { id, file -> nav.navigate(Routes.player(id, file = file)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onDownloads = { nav.navigate(Routes.DOWNLOADS) }, onBack = { nav.popBackStack() })
+                TitleScreen(app, vm, actions, onPlay = { id, file -> nav.navigate(Routes.player(id, file = file)) }, onShuffle = { playQueue(QueueState.request(titleId = it, shuffle = true)) }, onDownloads = { nav.navigate(Routes.DOWNLOADS) }, onBack = { nav.popBackStack() }, onTrailer = { nav.navigate(Routes.ytPlay(it)) })
             }
             composable(
                 Routes.PLAYER,

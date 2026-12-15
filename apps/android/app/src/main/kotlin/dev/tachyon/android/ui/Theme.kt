@@ -90,6 +90,7 @@ val LocalIsTv = compositionLocalOf { false }
 data class MediaCtx(val base: String = "", val token: String? = null)
 val LocalMedia = compositionLocalOf { MediaCtx() }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TachyonTheme(accent: Color, isTv: Boolean, content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
@@ -111,7 +112,12 @@ fun TachyonTheme(accent: Color, isTv: Boolean, content: @Composable () -> Unit) 
         labelMedium = base.copy(fontWeight = FontWeight.Medium, fontSize = if (isTv) 14.sp else 12.sp),
         labelSmall = base.copy(fontWeight = FontWeight.Medium, fontSize = if (isTv) 13.sp else 11.sp),
     )
-    CompositionLocalProvider(LocalAccent provides accent, LocalIsTv provides isTv) {
+    val scrollSpec = if (isTv) CalmBringIntoView else androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    CompositionLocalProvider(
+        LocalAccent provides accent,
+        LocalIsTv provides isTv,
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides scrollSpec,
+    ) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)
     }
 }

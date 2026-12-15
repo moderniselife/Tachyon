@@ -4,9 +4,9 @@
 
 <p align="center">
   <img src="docs/brand/icon-256.png" alt="" width="96"><br>
-  <b>Every film you own. One press away.</b><br>
-  A media server for libraries too big for anything else: it starts any title in about a second,
-  wherever the file lives, on every screen in the house.
+  <b>Feels like the streaming apps you know. Holds everything you own.</b><br>
+  A media server your whole household can use without a manual, built for libraries too big for
+  anything else: any title starts in about a second, wherever the file lives, on every screen.
 </p>
 
 <p align="center">
@@ -18,9 +18,17 @@
 
 ---
 
-Tachyon is a media server for very large libraries (aiming at 10 PB and millions of files) whose
-files mostly live on remote sources: debrid services, WebDAV servers, rclone mounts and plain
-local disks. It keeps a catalog in Postgres, caches the parts of each file a player reads to
+Tachyon is two things at once.
+
+**For the people watching**, it feels like the streaming services they already use: a home screen
+that learns what they like (and says why: "Because you watched…"), the week's Top 10s from the
+big services, Continue watching that knows what they're likely to pick up next, Watch together
+with friends, kids' profiles, and a Request button for films, series, albums, audiobooks and
+e-books. Apps for the phone, the tablet, the TV, the browser and the games console.
+
+**Underneath**, it's a media server for very large libraries (aiming at 10 PB and millions of
+files) whose files mostly live on remote sources: debrid services, WebDAV servers, rclone mounts
+and plain local disks. It keeps a catalog in Postgres, caches the parts of each file a player reads to
 open it, and streams the rest with read-ahead, so any title starts quickly however far away its
 file is. It serves a web app, an admin panel, native apps for Apple and Android devices and TVs,
 and a Jellyfin-compatible API.
@@ -78,13 +86,20 @@ a 3,434-file anime library.
   file, chapters, intro and credits markers, trickplay, loudness levelling, subtitles
   (embedded, external, OpenSubtitles, AI transcription and translation), Chromecast and AirPlay,
   and offline downloads.
-- **Live TV and DVR:** HDHomeRun and M3U tuners, XMLTV guides, recordings and series rules.
+- **Live TV and DVR:** HDHomeRun and M3U tuners, XMLTV guides, recordings and series rules, a
+  green, amber or red health dot on every channel, and Watch together for live channels.
+- **Discovery:** recommendations that learn from what each profile watches, rates and scrolls
+  past, what people on the same server watch together, and the time of day, with a check that
+  measures them against real viewing. New & Hot with the streaming services' Top 10s per
+  country, and anything missing from them requested automatically.
 - **People:** users, profiles with PINs and rating limits, invites, watchlist, favourites,
-  ratings, playlists, Trakt sync, and requests (on its own through an indexer and a download
-  client such as SchroDrive, or through Seerr).
-- **Apps:** the web app (with a 10-foot TV mode) and admin panel, iOS, iPadOS and tvOS
-  (SwiftUI), Android and Android TV (Compose). A Jellyfin-compatible API lets Jellyfin clients
-  (Infuse, Swiftfin, Findroid …) connect too.
+  ratings, playlists, Watch together (films, shows and Live TV), Trakt sync, and requests for
+  films, series, albums, whole artists, audiobooks and e-books (on its own through an indexer and
+  a download client such as SchroDrive, or through Seerr for films and series).
+- **Apps:** the web app (with a 10-foot TV mode) and admin panel, iOS, iPadOS, tvOS and watchOS
+  with CarPlay (SwiftUI), Android, Android TV and Fire TV (Compose), Xbox, and desktop apps for
+  Windows, macOS and Linux. A Jellyfin-compatible API lets Jellyfin clients (Infuse, Swiftfin,
+  Findroid …) connect too.
 - **AI, bring your own model:** Anthropic, OpenAI or any OpenAI-compatible server (a local one
   works) for natural-language search, recaps, subtitle translation and library organisation.
   Off until you configure it.
@@ -101,7 +116,8 @@ curl -fsSL https://raw.githubusercontent.com/moderniselife/Tachyon/main/deploy/i
 
 ### Apps
 
-Sideloadable iOS, tvOS, Android and Android TV builds are on the
+iPhone, iPad and Apple TV builds go to TestFlight testers. Sideloadable iOS, tvOS, Android,
+Android TV, Fire TV and desktop builds are on the
 [Releases page](https://github.com/moderniselife/tachyon/releases) (rolling `nightly` prerelease
 and tagged releases). Steps are in [docs/install-apps.md](docs/install-apps.md).
 
@@ -160,6 +176,9 @@ Each `[[sources]]` entry:
 | `start_chunk_seconds` | off | Per-source start chunk, in seconds. |
 
 ## Development
+
+Working with an AI coding agent (or are one)? Start with [AGENTS.md](AGENTS.md): the rules,
+commands and layout in one page, plus step-by-step skills in `.agents/skills/`.
 
 Requirements: a recent stable Rust toolchain, Node.js 22, and Postgres 16 or 17 for the tests.
 

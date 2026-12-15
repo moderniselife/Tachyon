@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tachyon — your whole library, a tap away</title>
-<meta name="description" content="Tachyon is an open source, self-hosted media server for very large libraries on remote storage. Your next episode starts in a fraction of a second on web, phone and TV, with Live TV, requests and your own AI.">
+<title>Tachyon — feels like the streaming apps you know, holds everything you own</title>
+<meta name="description" content="Tachyon is an open source, self-hosted media server that feels like the streaming apps you know: picks that learn, Top 10s, watch together and requests for films, shows, music and books. Built for very large libraries, titles start in a fraction of a second on web, phone and TV.">
 <meta name="theme-color" content="#05060a">
 <link rel="canonical" href="https://tachyon.mojolayers.com/">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tachyon">
-<meta property="og:title" content="Tachyon — your whole library, a tap away">
-<meta property="og:description" content="An open source, self-hosted media server for very large libraries on remote storage. The next episode starts in a fraction of a second, on every screen you own.">
+<meta property="og:title" content="Tachyon — feels like the streaming apps you know, holds everything you own">
+<meta property="og:description" content="A self-hosted media server that feels like the streaming apps you know, built for libraries of any size. Titles start in a fraction of a second, on every screen you own.">
 <meta property="og:url" content="https://tachyon.mojolayers.com/">
 <meta property="og:image" content="https://tachyon.mojolayers.com/img/web-home.webp">
 <meta property="og:image:width" content="1440">
@@ -44,8 +44,8 @@
 
 <div class="hero-copy" id="main" tabindex="-1">
 <p class="badge glass-thin"><i></i>Pre-release · open source · self-hosted</p>
-<h1>Your whole library, a tap away.</h1>
-<p class="lede">Tachyon is a media server for very large libraries that live on remote storage. It gets each title ready before you press Play, so your next episode starts in a fraction of a second, on every screen you own.</p>
+<h1>Feels like the streaming apps you know. Holds everything you own.</h1>
+<p class="lede">Tachyon looks and works like the services your household already uses: a home screen that learns what you like, the week's Top 10s, Continue watching and Watch together, on the phone, the TV and the browser. Underneath, it's built for libraries of any size, and it gets each title ready before you press Play, so it starts in a fraction of a second.</p>
 <div class="cta">
 <a class="btn btn-primary btn-lg" href="docs/install.html">Get started</a>
 <a class="btn btn-lg" href="https://github.com/moderniselife/tachyon/releases">Download the apps</a>
@@ -59,11 +59,29 @@
 </div>
 </section>
 
+<!-- Familiar -->
+<section id="features" class="sec tight">
+<div class="wrap stack" style="gap: 48px">
+<div class="stack g18" style="max-width: 760px">
+<h2 class="h2">Familiar from the first tap.</h2>
+<p class="lede">Nobody in the house needs a manual. If they've used a streaming app, they already know their way around.</p>
+</div>
+<div class="cards">
+<div class="glass-thin card"><h3>Picks that get to know you</h3><p class="muted">Home learns from what you watch, what you scroll past, the time of day and what others on your server enjoy, and explains each pick: "Because you watched…".</p></div>
+<div class="glass-thin card"><h3>New &amp; Hot</h3><p class="muted">The week's Top 10s from the big streaming services, for your country. Anything that isn't in your library yet can be fetched for you.</p></div>
+<div class="glass-thin card"><h3>Pick up where you left off</h3><p class="muted">Continue watching puts first what you're most likely to want now, and the next episode is ready before the credits roll.</p></div>
+<div class="glass-thin card"><h3>Watch together</h3><p class="muted">Share a code and everyone watches the same film, episode or live channel in step, wherever they are.</p></div>
+<div class="glass-thin card"><h3>Ask for anything</h3><p class="muted">Films, series, albums, whole artists, audiobooks and e-books: request it in the app and it turns up in your library.</p></div>
+<div class="glass-thin card"><h3>A profile each</h3><p class="muted">Profiles with their own picks, lists and history, kids' profiles with rating limits, and a PIN when you want one.</p></div>
+</div>
+</div>
+</section>
+
 <!-- Speed -->
-<section id="features" class="sec">
+<section class="sec">
 <div class="wrap split split-420 center">
 <div class="stack g20">
-<h2 class="h2">Built for petabytes. Started in a blink.</h2>
+<h2 class="h2">And under the hood: built for petabytes, started in a blink.</h2>
 <p class="lede">Your files stay where they are: debrid services, WebDAV, rclone mounts or local disks. Tachyon keeps the small part a player reads to open each file, and streams the rest with read-ahead, Next episodes are made ready ahead of time, and any other title starts getting ready the moment you open its page. A file nobody has opened before still costs a round trip or two to the source, so on a slow server that first play takes several seconds.</p>
 <p class="dim note">Running every day on a 1.5 PB home library of 517,000 files, and designed for 10 PB.</p>
 </div>
@@ -98,10 +116,11 @@
 </div>
 <ul class="glass-thin applist">
 <li><span>Web, with a TV mode</span><span class="muted">Any browser · installable</span></li>
-<li><span>iPhone and iPad, including iPhone Duo</span><span class="muted">Sideload builds today</span></li>
-<li><span>Apple TV</span><span class="muted">Sideload builds today</span></li>
-<li><span>Android and Android TV</span><span class="muted">APK today</span></li>
-<li><span>Xbox</span><span class="soon">Coming soon</span></li>
+<li><span>iPhone and iPad, including iPhone Duo</span><span class="muted">TestFlight beta · sideload builds</span></li>
+<li><span>Apple TV</span><span class="muted">TestFlight beta · sideload builds</span></li>
+<li><span>Android, Android TV and Fire TV</span><span class="muted">APK today</span></li>
+<li><span>Windows, Mac and Linux</span><span class="muted">Desktop builds today</span></li>
+<li><span>Xbox</span><span class="soon">Preview build</span></li>
 <li><span>Jellyfin apps: Swiftfin, Findroid and more</span><span class="muted">Sign in and go</span></li>
 </ul>
 </div>
@@ -130,7 +149,7 @@
 <div class="shot"><img src="img/web-requests.webp" width="1440" height="780" loading="lazy" decoding="async" alt="Requests in Tachyon, with missing seasons to pick from"></div>
 <div class="stack g18">
 <h2 class="h2">Ask for it. Tachyon finds it.</h2>
-<p class="lede">Search shows what you have and what you don't. Request a film, a season or the episodes a show is missing, and Tachyon sends it to your download client and tries another release if one fails. No separate request app to run.</p>
+<p class="lede">Search shows what you have and what you don't. Request a film, a season, the episodes a show is missing, an album, every album by an artist, an audiobook or an e-book, and Tachyon sends it to your download client and tries another release if one fails. Music comes as FLAC when there is one. No separate request app to run.</p>
 </div>
 </div>
 </section>
@@ -144,7 +163,7 @@
 <div class="glass-thin card"><h3>Your own AI, or none</h3><p class="muted">Connect Anthropic, OpenAI or a model on your own machine for search in plain words, recaps and subtitle translation. It stays off until you set it up.</p></div>
 <div class="glass-thin card"><h3>For the whole household</h3><p class="muted">Profiles with PINs and rating limits, invites, and per-person library access.</p></div>
 <div class="glass-thin card"><h3>Away from home</h3><p class="muted">Remote access with a reachability check, offline downloads on web, Android and iOS, and casting to Chromecast and AirPlay.</p></div>
-<div class="glass-thin card"><h3>More than films and shows</h3><p class="muted">Music, photos, books and audiobooks, with Trakt scrobbling and sync per profile.</p></div>
+<div class="glass-thin card"><h3>More than films and shows</h3><p class="muted">Music, photos, books and audiobooks, all requestable, with Trakt scrobbling and sync per profile.</p></div>
 <div class="glass-thin card"><h3>Subtitles that turn up</h3><p class="muted">Subtitles inside the file, subtitle files next to it, and OpenSubtitles, converted for every player.</p></div>
 </div>
 </div>

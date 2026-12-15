@@ -198,8 +198,9 @@ struct MediaRow: View {
             SectionTitle(row.title).padding(.horizontal, Metrics.gutter)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
-                    ForEach(row.items) { item in
+                    ForEach(Array(row.items.enumerated()), id: \.element.id) { i, item in
                         cell(item)
+                            .impression(item.destinationId, surface: row.id, slot: i)
                     }
                 }
                 .padding(.horizontal, Metrics.gutter)

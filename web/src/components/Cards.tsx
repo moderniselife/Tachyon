@@ -1,3 +1,4 @@
+import { useRowImpressions } from '../lib/impressions';
 import { useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { EpisodeCard, TitleCard } from '../api/types';
@@ -39,9 +40,9 @@ export function LandscapeCard({ item }: { item: TitleCard | EpisodeCard }) {
     </>
   );
   return item.playable ? (
-    <PlayLink id={item.id} className="card card-land" aria-label={label}>{inner}</PlayLink>
+    <PlayLink id={item.id} className="card card-land" aria-label={label} data-title={ep ? ep.showId : item.id}>{inner}</PlayLink>
   ) : (
-    <Link to={titleHref(item)} className="card card-land" aria-label={label}>{inner}</Link>
+    <Link to={titleHref(item)} className="card card-land" aria-label={label} data-title={ep ? ep.showId : item.id}>{inner}</Link>
   );
 }
 
@@ -70,7 +71,7 @@ function WatchlistButton({ id }: { id: string }) {
 /** 2:3 poster. `caption` adds name and meta underneath (library grid). */
 export function PosterCard({ item, caption = false, badge = true }: { item: TitleCard; caption?: boolean; badge?: boolean }) {
   return (
-    <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}`}>
+    <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}`} data-title={item.kind === 'movie' || item.kind === 'show' ? item.id : undefined}>
       <Art art={item.art} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
         {badge && item.badge && <Badge badge={item.badge} className="card-badge" />}
         {(item.kind === 'movie' || item.kind === 'show') && <WatchlistButton id={item.id} />}
@@ -117,6 +118,8 @@ export function PosterSkeleton({ caption = false }: { caption?: boolean }) {
 export function Row({ title, id, children, className = '', href }: { title: string; id: string; children: ReactNode; className?: string; href?: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const { mode } = useSettings();
+  // what this row showed, and what happened with it (recommendations learn from it)
+  useRowImpressions(scroller, id);
   const by = (dir: 1 | -1) => {
     const el = scroller.current;
     if (!el) return;

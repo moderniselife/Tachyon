@@ -355,6 +355,40 @@ pub struct Signals {
     pub loved: HashSet<i64>,
     /// Grown-ups only (Settings): children's titles neither count nor get suggested.
     pub no_kids: bool,
+    /// What the apps showed this profile and what it did with it (`impressions`).
+    pub exposure: HashMap<i64, Exposure>,
+}
+
+/// One title's showings to a profile: how much it has been shown (weighted by place in the row,
+/// fading over weeks), whether it was ever opened, and how long it held focus or the mouse.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Exposure {
+    pub seen: f32,
+    pub opened: bool,
+    pub focus_ms: i64,
+}
+
+impl Exposure {
+    /// How the showings move a title's score. Shown over and over and never opened: down, more
+    /// with every showing but slowly (log), at most 2.5, and fading back over a few weeks (the
+    /// `seen` figure fades). Hovered or focused for a while without opening: a little up: they
+    /// looked. Opened: nothing here (opening is its own signal).
+    pub fn adjust(&self) -> f32 {
+        if self.opened {
+            return 0.0;
+        }
+        let fatigue = if self.seen >= 1.5 {
+            -(0.9 * self.seen.ln()).min(2.5)
+        } else {
+            0.0
+        };
+        let interest = match self.focus_ms {
+            2500.. => 0.35,
+            1200.. => 0.15,
+            _ => 0.0,
+        };
+        fatigue + interest
+    }
 }
 
 impl Signals {
@@ -436,6 +470,28 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
     .fetch_all(pool)
     .await?;
     let mut s = signals_from(taste, &marks, &watched, &events, Utc::now());
+    // what the apps showed and what happened, faded to now
+    let shown = sqlx::query_as::<_, (i64, f32, bool, i64)>(
+        "SELECT title_id, (exposure * exp(-extract(epoch FROM now() - last_shown) / $2))::real, opened > 0, focus_ms
+           FROM title_impressions WHERE profile_id = $1 AND last_shown > now() - interval '120 days'",
+    )
+    .bind(profile.0)
+    .bind(crate::impressions::FADE_SECS)
+    .fetch_all(pool)
+    .await?;
+    s.exposure = shown
+        .into_iter()
+        .map(|(id, seen, opened, focus_ms)| {
+            (
+                id,
+                Exposure {
+                    seen,
+                    opened,
+                    focus_ms,
+                },
+            )
+        })
+        .collect();
     s.no_kids = sqlx::query_scalar::<_, bool>("SELECT no_kids FROM profiles WHERE id = $1")
         .bind(profile.0)
         .fetch_optional(pool)
@@ -814,11 +870,19 @@ pub fn rank(
             let fresh = if it.added_days < 30.0 { 0.3 } else { 0.0 };
             let known =
                 ((it.refs as f32).ln_1p() * 0.15).min(0.6) + (it.watchers as f32 * 0.2).min(0.6);
+            // what the apps showed and what happened: passed over again and again sinks, a long
+            // look rises a little, and something never shown gets a small chance to be seen
+            let shown = match sig.exposure.get(&it.id) {
+                Some(e) => e.adjust(),
+                None if personal => 0.1,
+                None => 0.0,
+            };
             let score = 2.2 * sim.min(6.0) + genre - avoid - off_audience
                 + release_age(it.year, this_year, usual)
                 + quality
                 + fresh
                 + known
+                + shown
                 + jitter * noise(it.id, seed);
             Scored {
                 id: it.id,
@@ -2255,5 +2319,45 @@ mod tests {
         );
         assert!(!p.personalised);
         assert_eq!(p.pick.unwrap().1, "Picked at random from your library");
+    }
+}
+
+#[cfg(test)]
+mod exposure_tests {
+    use super::Exposure;
+
+    #[test]
+    fn passed_over_sinks_and_a_long_look_rises() {
+        let once = Exposure {
+            seen: 1.0,
+            opened: false,
+            focus_ms: 0,
+        };
+        assert_eq!(once.adjust(), 0.0);
+        let often = Exposure {
+            seen: 6.0,
+            opened: false,
+            focus_ms: 0,
+        };
+        let very = Exposure {
+            seen: 40.0,
+            opened: false,
+            focus_ms: 0,
+        };
+        assert!(often.adjust() < 0.0);
+        assert!(very.adjust() < often.adjust());
+        assert!(very.adjust() >= -2.5);
+        let looked = Exposure {
+            seen: 1.0,
+            opened: false,
+            focus_ms: 3000,
+        };
+        assert!(looked.adjust() > 0.0);
+        let opened = Exposure {
+            seen: 40.0,
+            opened: true,
+            focus_ms: 0,
+        };
+        assert_eq!(opened.adjust(), 0.0);
     }
 }

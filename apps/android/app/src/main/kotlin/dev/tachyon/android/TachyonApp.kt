@@ -36,6 +36,17 @@ class AppContainer(private val context: Context) {
 
     val api = ApiClient(conn = { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") })
 
+    init {
+        // what the rows showed, sent every 20 seconds (see Impressions)
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(20_000)
+                if (_settings.value?.conn?.token.isNullOrBlank()) continue
+                dev.tachyon.android.data.Impressions.take()?.let { body -> runCatching { api.reportImpressions(body) } }
+            }
+        }
+    }
+
     val audio = dev.tachyon.android.audio.AudioHub(context.applicationContext, scope, api) { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") }
 
     val deviceProfile: dev.tachyon.android.data.DeviceProfile by lazy {

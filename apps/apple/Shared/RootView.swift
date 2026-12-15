@@ -20,7 +20,10 @@ struct RootView: View {
         .environment(\.accent, app.accentColor)
         .tint(app.accentColor)
         .preferredColorScheme(.dark)
-        .task { await app.bootstrap() }
+        .task {
+            ImpressionSender.start(app)
+            await app.bootstrap()
+        }
         .task(id: app.phase) {
             app.syncTopShelf()
             if app.phase == .ready {
@@ -179,7 +182,7 @@ extension View {
         navigationDestination(for: Route.self) { route in
             Group {
             switch route {
-            case .title(let id): TitleView(id: id)
+            case .title(let id): TitleView(id: id).onAppear { ImpressionLog.shared.opened(titleId: id) }
             case .tmdbTitle(let mediaType, let tmdbId): TmdbTitleView(mediaType: mediaType, tmdbId: tmdbId)
             case .library(let lib): LibraryView(library: lib)
             case .collection(let id): CollectionView(id: id)

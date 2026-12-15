@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -364,10 +365,11 @@ fun DiscoverSection(vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) 
                         row.subtitle?.let { Text(it, color = TColors.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                     LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
-                        items(row.items, key = { it.id }) { c ->
+                        itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val open = { vm.recordOpen(c.id); onOpen(c) }
-                                if (row.style == "landscape") LandscapeCard(c, open) else PosterCard(c, open)
+                                if (row.style == "landscape") LandscapeCard(c, open, surface = row.id, slot = i)
+                                else PosterCard(c, open, surface = row.id, slot = i)
                                 c.reason?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(if (row.style == "landscape") (if (tv) 180.dp else 208.dp) else (if (tv) 112.dp else 124.dp))) }
                             }
                         }

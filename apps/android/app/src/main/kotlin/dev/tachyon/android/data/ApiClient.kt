@@ -90,6 +90,9 @@ class ApiClient(
 
     private suspend fun postUnit(path: String, body: String? = null) = call("POST", path, emptyMap(), body) { }
 
+    /** What the rows showed and what happened (see [Impressions]). */
+    suspend fun reportImpressions(body: String) = postUnit("/events/impressions", body)
+
     // ---- auth ----
     /** Posters for the sign-in screens (public, `GET /auth/backdrop`): absolute addresses, or none. */
     suspend fun backdropPosters(baseUrl: String): List<String> =

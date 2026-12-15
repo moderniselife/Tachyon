@@ -674,3 +674,60 @@ async fn watch_together_on_live_tv_moves_everyone_to_the_same_channel() {
     assert_eq!(st, StatusCode::BAD_REQUEST);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn impressions_add_up_and_passed_over_titles_sink() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let pool = t.cat.pool().clone();
+    let m = s.matrix.0.to_string();
+    // seen three times at the front of a row, never opened; one short glimpse doesn't count
+    for _ in 0..3 {
+        let (st, _) = t
+            .call("POST", "/events/impressions", Some(json!({"items": [
+                {"titleId": m, "surface": "home-top", "slot": 0, "visibleMs": 4000, "focusMs": 0, "opened": false},
+                {"titleId": "999999999", "surface": "home-top", "slot": 1, "visibleMs": 4000},
+            ]})))
+            .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+    t.call(
+        "POST",
+        "/events/impressions",
+        Some(json!({"items": [{"titleId": m, "slot": 0, "visibleMs": 200}]})),
+    )
+    .await;
+    let (shown, exposure, opened): (i32, f32, i32) =
+        sqlx::query_as("SELECT shown, exposure, opened FROM title_impressions WHERE title_id = $1")
+            .bind(s.matrix.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(shown, 3);
+    assert!((exposure - 3.0).abs() < 0.05, "{exposure}");
+    assert_eq!(opened, 0);
+    // opening it counts; further along a row counts for less
+    t.call(
+        "POST",
+        "/events/impressions",
+        Some(json!({"items": [{"titleId": m, "slot": 6, "visibleMs": 3000, "opened": true}]})),
+    )
+    .await;
+    let (shown, exposure, opened): (i32, f32, i32) =
+        sqlx::query_as("SELECT shown, exposure, opened FROM title_impressions WHERE title_id = $1")
+            .bind(s.matrix.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((shown, opened), (4, 1));
+    assert!(exposure > 3.2 && exposure < 3.5, "{exposure}");
+    // too many in one go is refused
+    let many: Vec<_> = (0..301)
+        .map(|_| json!({"titleId": m, "visibleMs": 2000}))
+        .collect();
+    let (st, _) = t
+        .call("POST", "/events/impressions", Some(json!({"items": many})))
+        .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}

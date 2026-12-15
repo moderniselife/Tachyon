@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -75,8 +76,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<d
                             contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 12.dp),
                         ) {
-                            items(row.items, key = { it.id }) { c ->
-                                if (row.landscape) LandscapeCard(c, { actions.open(c) }) else PosterCard(c, { actions.open(c) })
+                            itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->
+                                if (row.landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i)
+                                else PosterCard(c, { actions.open(c) }, surface = row.id, slot = i)
                             }
                         }
                     }

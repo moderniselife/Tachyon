@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 
 /** Link to /play/:id that stamps the click time so the player can measure "started in".
  *  `fileId` plays one specific version of the title. */
-export function PlayLink({ id, fileId, className, children, ...rest }: { id: string; fileId?: string | null; className?: string; children: ReactNode; 'aria-label'?: string }) {
+export function PlayLink({ id, fileId, className, children, ...rest }: { id: string; fileId?: string | null; className?: string; children: ReactNode; 'aria-label'?: string; 'data-title'?: string }) {
   const navigate = useNavigate();
   const to = fileId ? `/play/${id}?file=${encodeURIComponent(fileId)}` : `/play/${id}`;
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {

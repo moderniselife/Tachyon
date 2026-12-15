@@ -109,13 +109,13 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 3.d
 }
 
 @Composable
-fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0) {
     val tv = LocalIsTv.current
     val w = if (tv) 112.dp else 124.dp
-    Column(modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.width(w).impression(card, surface, slot), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, card.title, ArtKind.Poster,
-            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv, onClick),
+            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv) { recordOpened(card, surface, slot); onClick() },
             corner = 14.dp, titleSize = if (tv) 14 else 15,
         ) {
             BadgePill(card.badge, Modifier.align(Alignment.TopStart).padding(8.dp), small = true)
@@ -129,13 +129,13 @@ fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifi
 }
 
 @Composable
-fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0) {
     val tv = LocalIsTv.current
     val w = if (tv) 180.dp else 208.dp
-    Column(modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.width(w).impression(card, surface, slot), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, if (card.isEpisode) (card.showTitle ?: card.title) else card.title, ArtKind.Thumb,
-            Modifier.width(w).aspectRatio(16f / 9f).tvClickable(16f, tv, onClick), corner = 16.dp, titleSize = if (tv) 15 else 17,
+            Modifier.width(w).aspectRatio(16f / 9f).tvClickable(16f, tv) { recordOpened(card, surface, slot); onClick() }, corner = 16.dp, titleSize = if (tv) 15 else 17,
         ) {
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
         }

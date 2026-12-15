@@ -176,7 +176,7 @@ private struct DiscoverRowView: View {
             .padding(.horizontal, Metrics.gutter)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
-                    ForEach(row.items) { item in
+                    ForEach(Array(row.items.enumerated()), id: \.element.id) { i, item in
                         NavigationLink(value: Route.title(item.card.id)) {
                             VStack(alignment: .leading, spacing: 4) {
                                 if row.landscape {
@@ -194,6 +194,7 @@ private struct DiscoverRowView: View {
                             }
                         }
                         .buttonStyle(FocusRingStyle(radius: row.landscape ? Radius.landscape : Radius.poster))
+                        .impression(item.card.id, surface: row.id, slot: i)
                     }
                 }
                 .padding(.horizontal, Metrics.gutter)

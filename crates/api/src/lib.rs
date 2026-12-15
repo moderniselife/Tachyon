@@ -26,6 +26,7 @@ pub mod dto;
 mod edit;
 mod error;
 pub mod fulfil;
+mod impressions;
 mod issues;
 pub mod langhide;
 pub mod langsig;
@@ -361,6 +362,7 @@ where
         .merge(trailers::router())
         .merge(parties::router())
         .merge(discord::router())
+        .merge(impressions::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

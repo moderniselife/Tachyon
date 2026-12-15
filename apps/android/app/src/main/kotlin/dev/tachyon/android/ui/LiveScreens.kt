@@ -404,7 +404,14 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
                 session.next?.let { Text("Next: ${it.title}  ${Iso.ms(it.start)?.let(::clock) ?: ""}", color = TColors.Muted2, fontSize = 13.sp) }
                 if (session.method == "transcode") Text("Transcoding", color = TColors.Dim, fontSize = 11.sp)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TButton("Channel -", { zap(-1) }); TButton("Channel +", { zap(1) }); TButton("Back", onExit)
+                    TButton("Channel -", { zap(-1) }); TButton("Channel +", { zap(1) })
+                    TButton("Share", {
+                        val url = media.base.trimEnd('/') + "/live/" + session.channel.id
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, "Watch ${session.channel.name} live on Tachyon: $url")
+                        runCatching { context.startActivity(android.content.Intent.createChooser(send, "Share ${session.channel.name}")) }
+                    })
+                    TButton("Back", onExit)
                 }
                 if (tv) Text("Up / Down changes channel", color = TColors.Dim, fontSize = 11.sp)
             }

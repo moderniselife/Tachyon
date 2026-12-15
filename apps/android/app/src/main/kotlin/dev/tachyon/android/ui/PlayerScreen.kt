@@ -25,6 +25,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,7 +93,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val onSe
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit) {
@@ -211,9 +213,26 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) { error = e.localizedMessage ?: "Playback failed (${e.errorCodeName})" }
+            // watch together: the viewer's own play / pause / seek go to the party
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && castSession == null) vm.party.local(if (playWhenReady) "play" else "pause", playWhenReady, player.currentPosition)
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && castSession == null) vm.party.local("seek", player.playWhenReady, newPosition.positionMs)
+            }
         }
         player.addListener(l)
+        vm.party.player = object : PartyPlayer {
+            override fun positionMs() = player.currentPosition
+            override fun paused() = !player.playWhenReady
+            override fun buffering() = player.playbackState == Player.STATE_BUFFERING
+            override fun seek(ms: Long) = player.seekTo(ms)
+            override fun play() = player.play()
+            override fun pause() = player.pause()
+        }
+        vm.party.resume()
         onDispose {
+            vm.party.player = null
             // Final position goes to the server even when the screen is torn down.
             val cs = castSession
             if (cs != null) vm.stop(cs.id, lastCastPos)
@@ -414,6 +433,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             playing, position, duration, accent, playFocus,
             onBack = { stopAndLeave(onExit) }, onMenu = { menu = it; poke() }, onPrevious = { stopAndLeave { vm.back() } },
             onSeekBy = { seekBy(it) }, onSeekTo = { seekTo(it); poke() }, onTogglePlay = { togglePlay() }, onNext = { playNext() },
+            partyLabel = vm.party.party?.let { p -> if (p.members.size > 1) "Together · ${p.members.size}" else "Party ${p.code}" } ?: "Watch together",
           )
         }
 
@@ -450,6 +470,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         // ---- track menus ----
         if (inPip) {
             // the window shows the picture only
+        } else if (menu == Menu.Party) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
+                PartyPanel(vm.party, LocalMedia.current.base, curPos = { curPos() }, playing = playing, onClose = { menu = Menu.None })
+            }
         } else if (menu == Menu.Find) {
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
@@ -501,6 +525,7 @@ internal fun PlayerControls(
     playing: Boolean, position: Long, duration: Long, accent: Color, playFocus: FocusRequester,
     onBack: () -> Unit, onMenu: (Menu) -> Unit, onPrevious: () -> Unit, onSeekBy: (Long) -> Unit, onSeekTo: (Long) -> Unit,
     onTogglePlay: () -> Unit, onNext: () -> Unit,
+    partyLabel: String = "Watch together",
 ) {
           Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
@@ -525,6 +550,7 @@ internal fun PlayerControls(
                 PlayerChip("Subtitles") { onMenu(Menu.Subs) }
                 if (session.chapters.size > 1) PlayerChip("Chapters") { onMenu(Menu.Chapters) }
                 if (session.versions.size > 1 && !casting) PlayerChip("Version") { onMenu(Menu.Version) }
+                if (!casting) PlayerChip(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) }
                 if (castEnabled) PlayerChip(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) }
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -759,6 +785,57 @@ private fun versionOptions(session: PlaySession, vm: PlayerVm, position: Long): 
         g.versions.map { v ->
             val label = if (groups.size > 1) "${g.name}: ${Versions.text(v)}" else Versions.text(v)
             MenuOption(label, v.fileId == current) { if (v.fileId != current) vm.switchVersion(v.fileId, position) }
+        }
+    }
+}
+
+/** Watch together: start a party, or see its code and who's here, invite, leave. */
+@Composable
+private fun PartyPanel(link: PartyLink, serverBase: String, curPos: () -> Long, playing: Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val p = link.party
+    val first = remember { FocusRequester() }
+    LaunchedEffect(p?.code) { runCatching { first.requestFocus() } }
+    Column(
+        Modifier.padding(24.dp).width(360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(18.dp)
+            .pointerInput(Unit) { detectTapGestures { } },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (p == null) {
+            Text("Watch together", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            Text("Start a watch party and send the link to friends on this server. Play, pause and skipping stay in step for everyone.", color = TColors.Ink2, fontSize = 14.sp)
+            link.note?.let { Text(it, fontSize = 14.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton(if (busy) "Starting…" else "Start a watch party", {
+                    if (!busy) scope.launch {
+                        busy = true
+                        runCatching { link.start(curPos(), playing) }.onFailure { link.note = it.message ?: "Couldn't start a watch party." }
+                        busy = false
+                    }
+                }, Modifier.focusRequester(first), primary = true)
+                TButton("Close", onClose)
+            }
+        } else {
+            Text("Watch party", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            Text(p.code, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = 6.sp,
+                modifier = Modifier.semantics { contentDescription = "Code " + p.code.toList().joinToString(" ") })
+            Text("Friends open the link, or tap Join a watch party in My Stuff and type the code.", color = TColors.Ink2, fontSize = 14.sp)
+            p.members.forEach { m ->
+                Text(m.name + (if (m.you) " (you)" else "") + (if (m.host) " · started it" else "") + (if (m.buffering) " · loading" else ""),
+                    fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton("Invite", {
+                    val url = serverBase.trimEnd('/') + "/party/" + p.code
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, "Watch ${p.showTitle ?: p.title} with me on Tachyon: $url (code ${p.code})")
+                    runCatching { context.startActivity(android.content.Intent.createChooser(send, "Invite to watch together")) }
+                }, Modifier.focusRequester(first), primary = true)
+                TButton("Leave", { link.leave(); onClose() })
+                TButton("Close", onClose)
+            }
         }
     }
 }

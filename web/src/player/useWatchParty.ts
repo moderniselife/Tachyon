@@ -122,6 +122,17 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
     return () => { stop = true; window.clearInterval(id); window.clearInterval(clear); };
   }, [code, ready, titleId, video, navigate, keep, lost, send]);
 
+  // Leaving the player leaves the party; moving to another episode (or following the party) doesn't.
+  useEffect(() => () => {
+    window.setTimeout(() => {
+      const c = currentParty();
+      if (c && !window.location.pathname.startsWith('/play/')) {
+        forgetParty();
+        void leaveParty(c.code).catch(() => undefined);
+      }
+    }, 1500);
+  }, []);
+
   const start = useCallback(async () => {
     const v = video.current;
     const p = await createParty(titleId, (v?.currentTime ?? 0) * 1000, !!v && !v.paused);

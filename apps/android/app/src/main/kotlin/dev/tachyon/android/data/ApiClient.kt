@@ -268,6 +268,23 @@ class ApiClient(
     suspend fun setWanted(it: ChartItem, on: Boolean) =
         if (on) putUnit("/wanted/${it.mediaType}/${it.tmdbId}", json.encodeToString(WantedBody.serializer(), WantedBody(it.title, it.year, it.poster)))
         else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
+    // ---- watch together ----
+    private fun partyBody(vararg pairs: Pair<String, Any?>) = kotlinx.serialization.json.buildJsonObject {
+        for ((k, v) in pairs) when (v) {
+            is Boolean -> put(k, kotlinx.serialization.json.JsonPrimitive(v))
+            is Number -> put(k, kotlinx.serialization.json.JsonPrimitive(v))
+            is String -> put(k, kotlinx.serialization.json.JsonPrimitive(v))
+        }
+    }.toString()
+    suspend fun createParty(titleId: String, positionMs: Long, playing: Boolean) =
+        post("/parties", Party.serializer(), partyBody("titleId" to titleId, "positionMs" to positionMs, "playing" to playing))
+    suspend fun party(code: String) = get("/parties/${PartySync.normalise(code)}", Party.serializer())
+    suspend fun partyBeat(code: String, positionMs: Long, buffering: Boolean) =
+        post("/parties/$code/beat", Party.serializer(), partyBody("positionMs" to positionMs, "buffering" to buffering))
+    suspend fun partyControl(code: String, playing: Boolean, positionMs: Long, titleId: String? = null) =
+        post("/parties/$code/control", Party.serializer(), partyBody("playing" to playing, "positionMs" to positionMs, "titleId" to titleId))
+    suspend fun leaveParty(code: String) = postUnit("/parties/$code/leave", "{}")
+
     /** A trailer for a movie or show in the library: TMDB's, else one found on YouTube. */
     suspend fun titleTrailer(id: String) = get("/titles/$id/trailer", TrailerKey.serializer()).key
     suspend fun chartTrailer(it: ChartItem) = get("/charts/trailer/${it.mediaType}/${it.tmdbId}", TrailerKey.serializer()).key

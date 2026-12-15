@@ -380,6 +380,19 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     var session by mutableStateOf<Load<PlaySession>>(Load.Loading)
     var currentId = startId
         private set
+
+    /** Watch together: in step with [ActiveParty] when there is one. */
+    val party = PartyLink(app.api, viewModelScope, { currentId }, { load(it) })
+    init { party.resume() }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    override fun onCleared() {
+        // leaving the player leaves the party (the screen's scope is already gone)
+        val c = ActiveParty.code
+        ActiveParty.clear()
+        if (c != null) kotlinx.coroutines.GlobalScope.launch { runCatching { app.api.leaveParty(c) } }
+        super.onCleared()
+    }
     /** Server play queue (playlist / collection / show), when this player was started from one. */
     var queue by mutableStateOf<QueueState?>(null)
         private set

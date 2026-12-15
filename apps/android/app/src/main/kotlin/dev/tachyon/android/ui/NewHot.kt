@@ -302,6 +302,8 @@ fun MyStuffScreen(
 ) {
     val pad = 20.dp
     var openWanted by remember { mutableStateOf<ChartItem?>(null) }
+    var joining by remember { mutableStateOf(false) }
+    if (joining) JoinPartyDialog(vm.app, onJoin = { id -> joining = false; onPlay(id) }) { joining = false }
     openWanted?.let { item -> ChartItemDialog(vm.app, item, onTrailer = { key -> openWanted = null; onTrailer(key) }) { openWanted = null; vm.refreshWaiting() } }
     val tiles = buildList {
         add("Collections" to routes.collections)
@@ -330,6 +332,9 @@ fun MyStuffScreen(
                     Icon(TIcons.Settings, contentDescription = "Settings", tint = TColors.Ink2, modifier = Modifier.size(22.dp))
                 }
             }
+        }
+        item {
+            Row(Modifier.padding(horizontal = pad)) { TButton("Join a watch party", { joining = true }) }
         }
         item {
             Section("My List", onTitle = { onGo(routes.watchlist) }) {
@@ -413,3 +418,43 @@ data class MyStuffRoutes(
     val downloads: String, val settings: String, val profiles: String,
     val library: (String) -> String, val music: (String) -> String, val books: (String) -> String, val photos: (String) -> String,
 )
+
+/** Type the code a friend sent or read out, see whose party it is, Join (opens the player). */
+@Composable
+internal fun JoinPartyDialog(app: dev.tachyon.android.AppContainer, onJoin: (String) -> Unit, onDismiss: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var code by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<dev.tachyon.android.data.Party?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    TDialog("Join a watch party", onDismiss) {
+        val p = found
+        if (p == null) {
+            TTextField(code, { code = dev.tachyon.android.data.PartySync.normalise(it).take(6) }, "Party code")
+            error?.let { Text(it, color = TColors.Text, fontSize = 14.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton(if (busy) "Looking…" else "Find party", {
+                    if (!busy && code.length == 6) scope.launch {
+                        busy = true; error = null
+                        runCatching { app.api.party(code) }
+                            .onSuccess { found = it }
+                            .onFailure { error = "No watch party with that code. Check it with whoever sent it, or it may have ended." }
+                        busy = false
+                    }
+                }, primary = true)
+                TButton("Cancel", onDismiss)
+            }
+        } else {
+            val host = p.members.firstOrNull { it.host }?.name
+            Text((if (host != null) "$host's watch party" else "Watch party") + " · ${p.members.size} watching", color = TColors.Ink2, fontSize = 14.sp)
+            Text(if (p.showTitle != null) "${p.showTitle}: ${p.title}" else p.title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton("Join", {
+                    ActiveParty.set(p.code, p.titleId, null)
+                    onJoin(p.titleId)
+                }, primary = true)
+                TButton("Cancel", onDismiss)
+            }
+        }
+    }
+}

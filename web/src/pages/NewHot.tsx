@@ -94,7 +94,7 @@ export default function NewHot() {
     const seen: { key: string; label: string }[] = [];
     for (const c of charts) {
       const key = c.service ?? c.id;
-      if (!seen.some((s) => s.key === key)) seen.push({ key, label: c.service ? c.name.replace(/^(Top 10 (shows|films) on |Popular on )/, '').replace(/ in .*$/, '') : c.name });
+      if (!seen.some((s) => s.key === key)) seen.push({ key, label: c.service ? c.name.replace(/^(Top 10 (shows|films) on |Popular (shows |films )?on )/, '').replace(/ in .*$/, '') : c.name });
     }
     return seen;
   }, [charts]);

@@ -36,8 +36,10 @@ export function mockCharts(region: string | null) {
     charts: [
       { id: 'netflix-shows', name: `Top 10 shows on Netflix in ${place}`, service: 'netflix', kind: 'official', week: '2026-12-07', items: withSecondSeason(items(shift, (i) => i === 0 || i === 4)), related },
       { id: 'netflix-films', name: `Top 10 films on Netflix in ${place}`, service: 'netflix', kind: 'official', week: '2026-12-07', items: items(shift + 2, (i) => i === 1), related },
-      { id: 'disney', name: `Popular on Disney+ in ${place}`, service: 'disney', kind: 'popular', week: null, items: items(shift + 5, (i) => i < 2), related },
-      { id: 'prime', name: `Popular on Prime Video in ${place}`, service: 'prime', kind: 'popular', week: null, items: items(shift + 7, () => false), related },
+      { id: 'disney-shows', name: `Popular shows on Disney+ in ${place}`, service: 'disney', kind: 'popular', week: null, items: items(shift + 5, (i) => i < 2), related },
+      { id: 'disney-films', name: `Popular films on Disney+ in ${place}`, service: 'disney', kind: 'popular', week: null, items: items(shift + 6, (i) => i === 3), related },
+      { id: 'prime-shows', name: `Popular shows on Prime Video in ${place}`, service: 'prime', kind: 'popular', week: null, items: items(shift + 7, () => false), related },
+      { id: 'prime-films', name: `Popular films on Prime Video in ${place}`, service: 'prime', kind: 'popular', week: null, items: items(shift + 8, () => false), related },
     ],
   };
 }

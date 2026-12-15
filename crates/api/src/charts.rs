@@ -6,7 +6,7 @@
 //!   the data Netflix publishes at netflix.com/tudum/top10.
 //! - The other services (Disney+, Prime Video, Apple TV+, Stan, Binge, Paramount+, Hulu, Max ...):
 //!   what's most popular on each in the country right now, from TMDB's streaming data. These
-//!   services publish no Top 10, so these are labelled "Popular on".
+//!   services publish no Top 10, so these are labelled "Popular shows/films on".
 //! - Custom lists the admin adds: any public MDBList or Trakt list (the kind a friend's
 //!   Kometa-made Plex collections come from).
 //!
@@ -490,26 +490,26 @@ pub(crate) fn freshness(date: &str, now: DateTime<Utc>) -> f64 {
     }
 }
 
-/// Most popular on a service in the country, shows and films together.
+/// Most popular on a service in the country: its top 10 shows and its top 10 films, each
+/// ranked on its own (like Netflix's two charts).
 async fn popular(
     tmdb: &tachyon_metadata::tmdb::TmdbClient,
     region: &str,
     ids: &[i64],
-) -> Vec<ChartItem> {
+) -> (Vec<ChartItem>, Vec<ChartItem>) {
     let ids: String = ids.iter().map(i64::to_string).collect::<Vec<_>>().join("|");
-    let mut all: Vec<(f64, ChartItem)> = vec![];
-    for (kind, tv) in [("movie", false), ("tv", true)] {
-        let q = [
-            ("watch_region", region),
-            ("with_watch_providers", ids.as_str()),
-            ("with_watch_monetization_types", "flatrate"),
-            ("sort_by", "popularity.desc"),
-            ("include_adult", "false"),
-            ("page", "1"),
-        ];
+    let mut out = (vec![], vec![]);
+    for (kind, tv) in [("tv", true), ("movie", false)] {
+        let mut all: Vec<(f64, ChartItem)> = vec![];
         for page in ["1", "2"] {
-            let mut q = q;
-            q[5] = ("page", page);
+            let q = [
+                ("watch_region", region),
+                ("with_watch_providers", ids.as_str()),
+                ("with_watch_monetization_types", "flatrate"),
+                ("sort_by", "popularity.desc"),
+                ("include_adult", "false"),
+                ("page", page),
+            ];
             let Ok(v) = tmdb.get_json(&format!("/discover/{kind}"), &q).await else {
                 continue;
             };
@@ -520,8 +520,6 @@ async fn popular(
                 .flatten()
             {
                 let pop = r.get("popularity").and_then(Value::as_f64).unwrap_or(0.0);
-                // a show's popularity runs higher than a film's on TMDB: weigh them alike
-                let pop = if tv { pop * 0.8 } else { pop };
                 if let Some(it) = item_from(tmdb, 0, tv, r) {
                     // what people watch there now is mostly new: a 20-year-old procedural with
                     // endless reruns counts for less
@@ -534,16 +532,23 @@ async fn popular(
                 }
             }
         }
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let ranked = all
+            .into_iter()
+            .take(10)
+            .enumerate()
+            .map(|(i, (_, mut it))| {
+                it.rank = i + 1;
+                it
+            })
+            .collect();
+        if tv {
+            out.0 = ranked;
+        } else {
+            out.1 = ranked;
+        }
     }
-    all.sort_by(|a, b| b.0.total_cmp(&a.0));
-    all.into_iter()
-        .take(10)
-        .enumerate()
-        .map(|(i, (_, mut it))| {
-            it.rank = i + 1;
-            it
-        })
-        .collect()
+    out
 }
 
 /// A public MDBList or Trakt list as (media, tmdb id) pairs, in its order.
@@ -722,17 +727,19 @@ pub(crate) async fn rebuild(state: &ApiState) {
                         }
                         continue;
                     };
-                    let items = popular(tmdb, region, ids).await;
-                    if !items.is_empty() {
-                        charts.push(Chart {
-                            id: s.key.into(),
-                            name: format!("Popular on {} in {place}", s.name),
-                            service: Some(s.key.into()),
-                            kind: "popular".into(),
-                            week: None,
-                            items,
-                            related: vec![],
-                        });
+                    let (shows, films) = popular(tmdb, region, ids).await;
+                    for (label, items) in [("shows", shows), ("films", films)] {
+                        if !items.is_empty() {
+                            charts.push(Chart {
+                                id: format!("{}-{label}", s.key),
+                                name: format!("Popular {label} on {} in {place}", s.name),
+                                service: Some(s.key.into()),
+                                kind: "popular".into(),
+                                week: None,
+                                items,
+                                related: vec![],
+                            });
+                        }
                     }
                 }
                 // your own lists are the same everywhere: built once, shown with the server's country

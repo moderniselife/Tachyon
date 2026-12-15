@@ -180,7 +180,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
 
 private fun serviceName(c: Chart): String =
     if (c.service == null) c.name
-    else c.name.removePrefix("Top 10 shows on ").removePrefix("Top 10 films on ").removePrefix("Popular on ").substringBefore(" in ")
+    else c.name.removePrefix("Top 10 shows on ").removePrefix("Top 10 films on ").removePrefix("Popular shows on ").removePrefix("Popular films on ").removePrefix("Popular on ").substringBefore(" in ")
 
 @Composable
 private fun ChartListRow(it: ChartItem, onOpen: () -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit, onTrailer: () -> Unit) {

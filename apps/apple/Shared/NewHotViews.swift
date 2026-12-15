@@ -76,7 +76,7 @@ struct NewHotView: View {
             let key = c.service ?? c.id
             guard !out.contains(where: { $0.0 == key }) else { continue }
             var name = c.name
-            for p in ["Top 10 shows on ", "Top 10 films on ", "Popular on "] where name.hasPrefix(p) { name.removeFirst(p.count) }
+            for p in ["Top 10 shows on ", "Top 10 films on ", "Popular shows on ", "Popular films on ", "Popular on "] where name.hasPrefix(p) { name.removeFirst(p.count) }
             if let r = name.range(of: " in ") { name = String(name[..<r.lowerBound]) }
             out.append((key, name))
         }

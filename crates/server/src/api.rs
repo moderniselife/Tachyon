@@ -408,6 +408,46 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             }
         }
     })
+    .layer(compression())
+}
+
+/// gzip or Brotli for text: JSON (a full Live TV channel list is several MB, its guide tens of
+/// MB), the web app's scripts and styles, playlists and subtitles. Video, audio, images and
+/// event streams go out as they are.
+fn compression(
+) -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
+    use tower_http::compression::{
+        predicate::SizeAbove, CompressionLayer, CompressionLevel, Predicate,
+    };
+    let textual = |_: StatusCode,
+                   _: axum::http::Version,
+                   h: &axum::http::HeaderMap,
+                   _: &axum::http::Extensions| {
+        let ct = h
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let ct = ct
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        (ct.starts_with("text/") && ct != "text/event-stream")
+            || matches!(
+                ct.as_str(),
+                "application/json"
+                    | "application/javascript"
+                    | "application/xml"
+                    | "image/svg+xml"
+                    | "application/vnd.apple.mpegurl"
+                    | "application/x-mpegurl"
+                    | "application/manifest+json"
+            )
+    };
+    CompressionLayer::new()
+        .quality(CompressionLevel::Precise(4))
+        .compress_when(SizeAbove::new(1024).and(textual))
 }
 
 /// Caching for the web app: the HTML page must be checked every time (a deploy changes which
@@ -540,6 +580,56 @@ pub async fn media_cors(req: Request, next: Next) -> Response {
 
 #[cfg(test)]
 mod cors_tests {
+    #[tokio::test]
+    async fn json_and_text_are_compressed_and_video_is_not() {
+        use axum::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE};
+        use tower::ServiceExt;
+        let big = "x".repeat(50_000);
+        let (json, video) = (big.clone(), big);
+        let app: axum::Router = axum::Router::new()
+            .route(
+                "/json",
+                axum::routing::get(move || {
+                    let b = json.clone();
+                    async move { ([(CONTENT_TYPE, "application/json")], b) }
+                }),
+            )
+            .route(
+                "/video",
+                axum::routing::get(move || {
+                    let b = video.clone();
+                    async move { ([(CONTENT_TYPE, "video/mp4")], b) }
+                }),
+            )
+            .route(
+                "/small",
+                axum::routing::get(|| async { ([(CONTENT_TYPE, "application/json")], "{}") }),
+            )
+            .layer(super::compression());
+        let get = |p: &'static str| {
+            axum::http::Request::builder()
+                .uri(p)
+                .header(ACCEPT_ENCODING, "gzip, br")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        let r = app.clone().oneshot(get("/json")).await.unwrap();
+        assert!(
+            r.headers().get(CONTENT_ENCODING).is_some(),
+            "JSON is compressed"
+        );
+        let r = app.clone().oneshot(get("/video")).await.unwrap();
+        assert!(
+            r.headers().get(CONTENT_ENCODING).is_none(),
+            "video goes out as it is"
+        );
+        let r = app.oneshot(get("/small")).await.unwrap();
+        assert!(
+            r.headers().get(CONTENT_ENCODING).is_none(),
+            "tiny replies aren't worth it"
+        );
+    }
+
     use super::*;
     use axum::routing::get;
     use tower::ServiceExt;

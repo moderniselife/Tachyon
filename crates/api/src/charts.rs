@@ -1078,15 +1078,136 @@ async fn with_library(
         .collect())
 }
 
-/// For profiles with a rating limit there are no charts: they'd show anything.
-async fn limited(state: &ApiState, a: &Authed) -> Result<bool, ApiError> {
+/// The age limit of the caller's profile and account, if they have one.
+async fn limit_age(state: &ApiState, a: &Authed) -> Result<Option<i32>, ApiError> {
     let pool = state.catalog.pool();
     let perms = crate::admin_queries::permissions_of(pool, a.user)
         .await?
         .unwrap_or_default();
-    Ok(crate::parental::limit_for(pool, &perms, a.profile.0)
-        .await?
-        .is_some())
+    crate::parental::limit_for(pool, &perms, a.profile.0).await
+}
+
+// ---- charts for profiles with an age limit ----------------------------------------------------
+
+/// TMDB's age ratings of a title by country, kept a week: a limited profile's Top 10 only has
+/// what fits its limit, and not-in-library entries need TMDB's rating to tell.
+type Certs = std::collections::BTreeMap<String, String>;
+type CertEntry = ((bool, i64), Instant, Certs);
+static CERTS: Mutex<Vec<CertEntry>> = Mutex::new(Vec::new());
+const CERTS_KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+const CERTS_MAX: usize = 4000;
+
+/// `country -> rating` from TMDB's `release_dates` (films) or `content_ratings` (shows) answer.
+fn certs_from(v: &Value, tv: bool) -> Certs {
+    let mut out = Certs::new();
+    for r in v
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(cc) = r.get("iso_3166_1").and_then(Value::as_str) else {
+            continue;
+        };
+        let rating = if tv {
+            r.get("rating").and_then(Value::as_str)
+        } else {
+            r.get("release_dates")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d.get("certification").and_then(Value::as_str))
+                .find(|c| !c.is_empty())
+        };
+        if let Some(c) = rating.filter(|c| !c.trim().is_empty()) {
+            out.entry(cc.to_ascii_uppercase())
+                .or_insert_with(|| c.trim().to_string());
+        }
+    }
+    out
+}
+
+/// The age an entry is meant for in the first of `order`'s countries that rates it.
+fn age_in(certs: &Certs, order: &[String]) -> Option<i32> {
+    order
+        .iter()
+        .find_map(|c| certs.get(c))
+        .and_then(|r| crate::parental::rating_age(r))
+}
+
+async fn certs_of(tmdb: &tachyon_metadata::TmdbClient, tv: bool, id: i64) -> Option<Certs> {
+    if let Some((_, at, c)) = CERTS.lock().unwrap().iter().find(|(k, ..)| *k == (tv, id)) {
+        if at.elapsed() < CERTS_KEEP {
+            return Some(c.clone());
+        }
+    }
+    let path = if tv {
+        format!("/tv/{id}/content_ratings")
+    } else {
+        format!("/movie/{id}/release_dates")
+    };
+    let v = tmdb.get_json(&path, &[]).await.ok()?;
+    let c = certs_from(&v, tv);
+    let mut cache = CERTS.lock().unwrap();
+    cache.retain(|(k, at, _)| *k != (tv, id) && at.elapsed() < CERTS_KEEP);
+    if cache.len() >= CERTS_MAX {
+        cache.remove(0);
+    }
+    cache.push(((tv, id), Instant::now(), c.clone()));
+    Some(c)
+}
+
+/// The charts cut down to what a profile limited to `max_age` may see: entries the library has
+/// and the caller may open (already so by `title_id`), and the others only when TMDB rates them
+/// within the limit (no rating: left out). Ranks count again from 1 and empty charts go.
+async fn for_age_limit(
+    state: &ApiState,
+    charts: Vec<Chart>,
+    max_age: i32,
+    region: Option<&str>,
+) -> Vec<Chart> {
+    let Some(tmdb) = state.enricher.as_deref().map(|e| e.tmdb()) else {
+        return vec![];
+    };
+    let order = tachyon_metadata::tmdb::country_order(region);
+    let mut todo: Vec<(bool, i64)> = charts
+        .iter()
+        .flat_map(|c| &c.items)
+        .filter(|i| i.title_id.is_none())
+        .map(|i| (i.media_type == "tv", i.tmdb_id))
+        .collect();
+    todo.sort_unstable();
+    todo.dedup();
+    let ages: HashMap<(bool, i64), Option<i32>> = futures::stream::iter(todo)
+        .map(|(tv, id)| {
+            let order = &order;
+            async move {
+                (
+                    (tv, id),
+                    certs_of(tmdb, tv, id).await.and_then(|c| age_in(&c, order)),
+                )
+            }
+        })
+        .buffer_unordered(8)
+        .collect()
+        .await;
+    charts
+        .into_iter()
+        .filter_map(|mut c| {
+            c.items.retain(|i| {
+                i.title_id.is_some()
+                    || ages
+                        .get(&(i.media_type == "tv", i.tmdb_id))
+                        .copied()
+                        .flatten()
+                        .is_some_and(|a| a <= max_age)
+            });
+            for (n, i) in c.items.iter_mut().enumerate() {
+                i.rank = n + 1;
+            }
+            (!c.items.is_empty()).then_some(c)
+        })
+        .collect()
 }
 
 /// The country the caller is connecting from, when the request came through Cloudflare (its
@@ -1103,7 +1224,7 @@ pub(crate) fn connection_country(headers: &axum::http::HeaderMap) -> Option<Stri
         .then_some(c)
 }
 
-/// The charts for this caller (empty when off or rating-limited): those of the country they're
+/// The charts for this caller (empty when off; for a limited profile, only what fits its limit): those of the country they're
 /// connecting from when it was built, else the server's. Starts a build when none is fresh.
 pub(crate) async fn current(
     state: &ApiState,
@@ -1119,9 +1240,10 @@ async fn current_in(
     region: Option<&str>,
 ) -> Result<Vec<Chart>, ApiError> {
     let pool = state.catalog.pool();
-    if !opts(pool).await.enabled || limited(state, a).await? {
+    if !opts(pool).await.enabled {
         return Ok(vec![]);
     }
+    let max_age = limit_age(state, a).await?;
     let (charts, stale) = {
         let b = built().lock().unwrap();
         let picked = region
@@ -1136,7 +1258,11 @@ async fn current_in(
         let st = state.clone();
         tokio::spawn(async move { rebuild(&st).await });
     }
-    with_library(state, a, charts).await
+    let charts = with_library(state, a, charts).await?;
+    Ok(match max_age {
+        Some(age) => for_age_limit(state, charts, age, region).await,
+        None => charts,
+    })
 }
 
 #[derive(Deserialize)]
@@ -1287,6 +1413,32 @@ async fn admin_refresh(State(state): State<ApiState>, _a: AdminAuthed) -> Json<V
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn certifications_are_read_from_tmdb_answers() {
+        let film = json!({"results": [
+            {"iso_3166_1": "US", "release_dates": [{"certification": ""}, {"certification": "PG"}]},
+            {"iso_3166_1": "AU", "release_dates": [{"certification": "M"}]},
+        ]});
+        let c = certs_from(&film, false);
+        assert_eq!(c.get("US").map(String::as_str), Some("PG"));
+        assert_eq!(c.get("AU").map(String::as_str), Some("M"));
+        let show = json!({"results": [{"iso_3166_1": "US", "rating": "TV-Y7"}, {"iso_3166_1": "GB", "rating": ""}]});
+        let c = certs_from(&show, true);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.get("US").map(String::as_str), Some("TV-Y7"));
+    }
+
+    #[test]
+    fn the_age_comes_from_the_first_country_that_rates_it() {
+        let mut c = Certs::new();
+        c.insert("US".into(), "TV-Y7".into());
+        c.insert("AU".into(), "M".into());
+        let order = |p: &str| tachyon_metadata::tmdb::country_order(Some(p));
+        assert_eq!(age_in(&c, &order("AU")), Some(15));
+        assert_eq!(age_in(&c, &order("GB")), Some(15)); // GB none, then AU
+        assert_eq!(age_in(&Certs::new(), &order("AU")), None);
+    }
+
     use super::*;
 
     #[test]

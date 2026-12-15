@@ -1325,3 +1325,115 @@ async fn issues_are_reported_discussed_and_resolved() {
     );
     t.finish().await;
 }
+
+/// Asking for something someone else already asked for doesn't make a second request: it puts
+/// it on your list ("Notify me"). Lists keep what isn't here yet; when it arrives it moves to the
+/// watchlist and you're told (unless your own request already told you).
+#[tokio::test]
+async fn notify_me_and_lists_for_what_isnt_here_yet() {
+    let t = t!();
+    t.native(json!({"autoApprove": true})).await;
+    let (_, ann) = t.user("ann").await;
+    let (_, ben) = t.user("ben").await;
+    let v = t
+        .ok_as(
+            &ann,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 700})),
+        )
+        .await;
+    assert_ne!(v["status"], "watching", "{v}");
+    // ben asks for the same: no second request, just on his list
+    let v = t
+        .ok_as(
+            &ben,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 700})),
+        )
+        .await;
+    assert_eq!(v["status"], "watching", "{v}");
+    assert_eq!(
+        t.ok_as(&ben, "GET", "/requests", None).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    // and something nobody requested, put on his list from a Top 10
+    let v = t.ok_as(&ben, "PUT", "/wanted/movie/701", None).await;
+    assert_eq!(v["wanted"], true, "{v}");
+    let w = t.ok_as(&ben, "GET", "/wanted", None).await;
+    let items = w["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{w}");
+    assert!(
+        items
+            .iter()
+            .any(|i| i["tmdbId"] == 701 && i["title"] == "Movie 701"),
+        "{w}"
+    );
+    // take one back off
+    let (s, _) = t.call_as(&ben, "DELETE", "/wanted/movie/701", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    t.ok_as(
+        &ben,
+        "PUT",
+        "/wanted/movie/701",
+        Some(json!({"title": "Movie 701"})),
+    )
+    .await;
+
+    // 700 arrives
+    let movie = t
+        .cat
+        .upsert_movie(&NewTitle {
+            year: Some(2010),
+            tmdb_id: Some(700),
+            ..NewTitle::new("Movie 700")
+        })
+        .await
+        .unwrap();
+    let src = t
+        .cat
+        .upsert_source("near", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src, "/x/700.mkv", 1_000_000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(f, movie).await.unwrap();
+    tachyon_api::requests::tick(t.cat.pool(), None)
+        .await
+        .unwrap();
+    let w = t.ok_as(&ben, "GET", "/wanted", None).await;
+    assert_eq!(
+        w["items"].as_array().unwrap().len(),
+        1,
+        "700 left the list: {w}"
+    );
+    let wl = t.ok_as(&ben, "GET", "/watchlist", None).await;
+    assert!(
+        wl.to_string().contains(&movie.0.to_string()),
+        "on his watchlist: {wl}"
+    );
+    let n = t.notifications(&ben).await;
+    assert!(
+        n.iter()
+            .any(|x| x["kind"] == "list_available" && x["link"] == format!("/title/{}", movie.0)),
+        "{n:?}"
+    );
+    // ann's own request told her; no second note
+    let n = t.notifications(&ann).await;
+    assert_eq!(
+        n.iter().filter(|x| x["kind"] == "list_available").count(),
+        0,
+        "{n:?}"
+    );
+    // once it's here, "My List" puts it straight on the watchlist
+    let v = t.ok_as(&ann, "PUT", "/wanted/movie/700", None).await;
+    assert_eq!(v["titleId"], movie.0.to_string(), "{v}");
+    t.finish().await;
+}

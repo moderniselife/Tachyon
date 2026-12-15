@@ -602,6 +602,37 @@ async fn create(
     if b.media_type == "movie" && (b.seasons.is_some() || b.episodes.is_some()) {
         return Err(ApiError::bad_request("seasons and episodes are for shows"));
     }
+    // Someone else already asked for all of it: no second request, just "Notify me".
+    if b.seasons.is_none() && b.episodes.is_none() {
+        let other: Option<(i64, String, Option<i32>, Option<String>)> = sqlx::query_as(
+            "SELECT id, title, year, poster_path FROM media_requests
+              WHERE media_type = $1 AND tmdb_id = $2 AND user_id <> $3 AND status NOT IN ('declined', 'available')
+                AND seasons IS NULL AND episodes IS NULL
+                AND NOT EXISTS (SELECT 1 FROM media_requests m WHERE m.media_type = $1 AND m.tmdb_id = $2 AND m.user_id = $3)
+              ORDER BY created_at LIMIT 1",
+        )
+        .bind(&b.media_type)
+        .bind(b.tmdb_id)
+        .bind(a.user)
+        .fetch_optional(state.catalog.pool())
+        .await?;
+        if let Some((id, title, year, poster)) = other {
+            let poster = poster.map(|p| format!("{TMDB_IMG}{p}"));
+            crate::wanted::add_row(
+                state.catalog.pool(),
+                a.profile.0,
+                &b.media_type,
+                b.tmdb_id,
+                &title,
+                year,
+                poster.as_deref(),
+            )
+            .await?;
+            return Ok(Json(
+                json!({ "id": id.to_string(), "title": title, "status": "watching" }),
+            ));
+        }
+    }
     let perms = check_request(&state, &a, &b).await?;
     if s.native() {
         return native_create(&state, &a, &s, &perms, b).await;
@@ -1662,6 +1693,10 @@ pub async fn tick(
     pool: &PgPool,
     enricher: Option<&tachyon_metadata::Enricher>,
 ) -> Result<(), ApiError> {
+    // What profiles put on their lists before it was here: on their watchlists now.
+    if let Err(e) = crate::wanted::arrivals(pool).await {
+        tracing::warn!("list arrivals: {}", e.message);
+    }
     // Requests the library already satisfies are finished (and their owners told).
     let done: Vec<i64> = sqlx::query_scalar(
         "UPDATE media_requests r SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now()

@@ -231,6 +231,12 @@ pub struct ChartItem {
     /// Netflix's season name, for shows ("Wednesday: Season 2").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub season: Option<String>,
+    /// Not in the library but requested: `mine` (this account asked) or `others`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested: Option<String>,
+    /// On this profile's list, waiting for it to arrive.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wanted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -431,6 +437,8 @@ fn item_from(
         backdrop: s("backdrop_path").map(|p| tmdb.image_url("w780", &p)),
         title_id: None,
         season: None,
+        requested: None,
+        wanted: false,
     })
 }
 
@@ -981,7 +989,11 @@ pub fn spawn_worker(state: ApiState) {
 }
 
 /// The charts with each entry linked to the library where it has it.
-async fn with_library(pool: &PgPool, charts: Vec<Chart>) -> Result<Vec<Chart>, ApiError> {
+async fn with_library(
+    pool: &PgPool,
+    a: &Authed,
+    charts: Vec<Chart>,
+) -> Result<Vec<Chart>, ApiError> {
     let mut movies: Vec<i64> = vec![];
     let mut shows: Vec<i64> = vec![];
     for c in &charts {
@@ -1006,13 +1018,34 @@ async fn with_library(pool: &PgPool, charts: Vec<Chart>) -> Result<Vec<Chart>, A
         .into_iter()
         .map(|(t, k, id)| ((k == "show", t), id))
         .collect();
+    // open requests for what isn't here, and whether this account made one
+    let asked: Vec<(String, i64, bool)> = sqlx::query_as(
+        "SELECT media_type, tmdb_id, bool_or(user_id = $3) FROM media_requests
+          WHERE status <> 'declined' AND ((media_type = 'movie' AND tmdb_id = ANY($1)) OR (media_type = 'tv' AND tmdb_id = ANY($2)))
+          GROUP BY media_type, tmdb_id",
+    )
+    .bind(&movies)
+    .bind(&shows)
+    .bind(a.user)
+    .fetch_all(pool)
+    .await?;
+    let asked: HashMap<(bool, i64), bool> = asked
+        .into_iter()
+        .map(|(m, t, mine)| ((m == "tv", t), mine))
+        .collect();
+    let wanted = crate::wanted::wanted_of(pool, a.profile.0).await?;
     Ok(charts
         .into_iter()
         .map(|mut c| {
             for i in c.items.iter_mut().chain(c.related.iter_mut()) {
-                i.title_id = have
-                    .get(&(i.media_type == "tv", i.tmdb_id))
-                    .map(i64::to_string);
+                let key = (i.media_type == "tv", i.tmdb_id);
+                i.title_id = have.get(&key).map(i64::to_string);
+                if i.title_id.is_none() {
+                    i.requested = asked
+                        .get(&key)
+                        .map(|mine| if *mine { "mine" } else { "others" }.to_string());
+                    i.wanted = wanted.contains(&key);
+                }
             }
             // "like it, and already here": only what the library has
             c.related.retain(|i| i.title_id.is_some());
@@ -1080,7 +1113,7 @@ async fn current_in(
         let st = state.clone();
         tokio::spawn(async move { rebuild(&st).await });
     }
-    with_library(pool, charts).await
+    with_library(pool, a, charts).await
 }
 
 #[derive(Deserialize)]

@@ -48,6 +48,7 @@ pub mod requests;
 pub mod trakt;
 mod versions;
 mod vtt_shift;
+mod wanted;
 pub mod youtube;
 mod youtube_reco;
 pub use queries::probed_to_info;
@@ -350,6 +351,7 @@ where
         .merge(plexsync::router())
         .merge(youtube::router())
         .merge(charts::router())
+        .merge(wanted::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())
         .merge(downloads::router())

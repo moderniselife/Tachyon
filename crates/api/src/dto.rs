@@ -550,6 +550,9 @@ pub struct ProfileDto {
     /// Content-rating limit of the profile, e.g. "PG" or "TV-14".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_rating: Option<String>,
+    /// The account's apps open in this profile without asking who's watching.
+    #[serde(default)]
+    pub is_default: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

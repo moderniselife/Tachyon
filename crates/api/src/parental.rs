@@ -30,6 +30,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/profiles", post(add_profile))
         .route("/profiles/:id/pin", put(set_pin))
         .route("/profiles/:id/rating", put(set_rating))
+        .route("/profiles/:id/default", put(set_default))
 }
 
 /// Profiles one account may have.
@@ -105,6 +106,51 @@ async fn add_profile(
             profiles,
         }),
     ))
+}
+
+#[derive(Deserialize)]
+struct DefaultBody {
+    default: bool,
+}
+
+/// `PUT /profiles/{id}/default` `{ "default": true }`: the account's apps open in this profile
+/// without asking who's watching (`false` asks again). From an unrestricted profile only, so a
+/// child's profile can't make itself the one everyone lands in. Answers like `/auth/me`.
+async fn set_default(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<DefaultBody>,
+) -> Result<Json<LoginResponse>, ApiError> {
+    let pool = state.catalog.pool();
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such profile"))?;
+    if !state.q().profile_belongs(id, a.user).await? {
+        return Err(ApiError::not_found("no such profile"));
+    }
+    let perms = crate::admin_queries::permissions_of(pool, a.user)
+        .await?
+        .unwrap_or_default();
+    if limit_for(pool, &perms, a.profile.0).await?.is_some() {
+        return Err(ApiError::forbidden(
+            "Profiles with a rating limit can't choose the default profile.",
+        ));
+    }
+    sqlx::query(
+        "UPDATE users SET default_profile_id = CASE WHEN $3 THEN $2 WHEN default_profile_id = $2 THEN NULL ELSE default_profile_id END WHERE id = $1",
+    )
+    .bind(a.user)
+    .bind(id)
+    .bind(b.default)
+    .execute(pool)
+    .await?;
+    let (user, profiles) = state.q().user_with_profiles(a.user).await?;
+    Ok(Json(LoginResponse {
+        token: a.token,
+        user,
+        profiles,
+    }))
 }
 
 #[derive(Deserialize)]

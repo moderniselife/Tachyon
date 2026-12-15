@@ -961,3 +961,111 @@ async fn people_add_their_own_profiles() {
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
     t.finish().await;
 }
+
+/// The account picks the profile its apps open in; a rating-limited profile can't pick.
+#[tokio::test]
+async fn the_default_profile() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    let (_, _) = t.make_user(&admin, "amy").await;
+    let (_, v) = t.login("amy", PW, None).await;
+    let amy = v["token"].as_str().unwrap().to_owned();
+    assert!(
+        v["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["isDefault"] == false),
+        "{v}"
+    );
+    let (_, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Kids", "maxRating": "PG"})),
+        )
+        .await;
+    let kids = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Kids")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (s, v) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kids}/default"),
+            Some(&amy),
+            Some(json!({"default": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let def: Vec<&str> = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["isDefault"] == true)
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(def, vec!["Kids"]);
+    let (_, me) = t.call("GET", "/auth/me", Some(&amy), None).await;
+    assert!(me["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["name"] == "Kids" && p["isDefault"] == true));
+    // from the kids profile: not allowed
+    let (_, sw) = t
+        .call(
+            "POST",
+            "/auth/profile",
+            Some(&amy),
+            Some(json!({"profileId": kids})),
+        )
+        .await;
+    let kid_tok = sw["token"].as_str().unwrap().to_owned();
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kids}/default"),
+            Some(&kid_tok),
+            Some(json!({"default": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // someone else's profile: not found
+    let (_, _) = t.make_user(&admin, "bob").await;
+    let (_, b) = t.login("bob", PW, None).await;
+    let bob = b["token"].as_str().unwrap().to_owned();
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kids}/default"),
+            Some(&bob),
+            Some(json!({"default": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // off again
+    let (_, v) = t
+        .call(
+            "PUT",
+            &format!("/profiles/{kids}/default"),
+            Some(&amy),
+            Some(json!({"default": false})),
+        )
+        .await;
+    assert!(
+        v["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["isDefault"] == false),
+        "{v}"
+    );
+    t.finish().await;
+}

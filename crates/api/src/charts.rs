@@ -1005,10 +1005,11 @@ pub fn spawn_worker(state: ApiState) {
 
 /// The charts with each entry linked to the library where it has it.
 async fn with_library(
-    pool: &PgPool,
+    state: &ApiState,
     a: &Authed,
     charts: Vec<Chart>,
 ) -> Result<Vec<Chart>, ApiError> {
+    let pool = state.catalog.pool();
     let mut movies: Vec<i64> = vec![];
     let mut shows: Vec<i64> = vec![];
     for c in &charts {
@@ -1029,8 +1030,14 @@ async fn with_library(
     .bind(&shows)
     .fetch_all(pool)
     .await?;
+    // Only what this caller can open: a title hidden by language, parental limits or the
+    // libraries their account may see is "not here" for them (Request / Trailer), not a Play
+    // button that leads to "no such title".
+    let ids: Vec<i64> = rows.iter().map(|(_, _, id)| *id).collect();
+    let seen: std::collections::HashSet<i64> = state.qa(a).await?.visible(ids).await?.into_iter().collect();
     let have: HashMap<(bool, i64), i64> = rows
         .into_iter()
+        .filter(|(_, _, id)| seen.contains(id))
         .map(|(t, k, id)| ((k == "show", t), id))
         .collect();
     // open requests for what isn't here, and whether this account made one
@@ -1128,7 +1135,7 @@ async fn current_in(
         let st = state.clone();
         tokio::spawn(async move { rebuild(&st).await });
     }
-    with_library(pool, a, charts).await
+    with_library(state, a, charts).await
 }
 
 #[derive(Deserialize)]

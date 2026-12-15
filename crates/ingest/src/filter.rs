@@ -80,6 +80,21 @@ pub fn skip_file_any(name: &str) -> bool {
         || is_sample_file(name) && is_video_name(name)
 }
 
+/// [`skip_path`] for any kind of media: video, audio, photos or books (see [`skip_file_any`]).
+pub fn skip_path_any(path: &str) -> bool {
+    let mut segs = path.split('/').filter(|s| !s.is_empty()).peekable();
+    while let Some(seg) = segs.next() {
+        if segs.peek().is_some() {
+            if skip_dir(seg) {
+                return true;
+            }
+        } else {
+            return skip_file_any(seg);
+        }
+    }
+    true
+}
+
 /// Whether a path is hidden (a dot or junk folder somewhere in it, or a hidden file name).
 pub fn is_hidden_path(path: &str) -> bool {
     path.split('/')

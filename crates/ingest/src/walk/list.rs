@@ -6,11 +6,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use super::stream_from_channel;
 use crate::error::{IngestError, Result};
 use crate::event::FileEvent;
-use crate::filter::{clean_path, skip_path};
+use crate::filter::{clean_path, skip_path_any};
 
 /// Parse one line of a path list: `path`, or `size<TAB>path`. Blank lines and `#` comments give
-/// `None`. Backslashes and a leading `./` or `/` are normalised away. Lines that are not video
-/// files (or are hidden or samples) also give `None`.
+/// `None`. Backslashes and a leading `./` or `/` are normalised away. Lines that are not media
+/// (video, audio, photos or books), are hidden, or are video samples also give `None`; the
+/// ingester then keeps only what the file's library takes.
 pub fn parse_list_line(line: &str) -> Option<(Option<u64>, String)> {
     let line = line.trim_end_matches(['\r', '\n']);
     if line.trim().is_empty() || line.trim_start().starts_with('#') {
@@ -24,7 +25,7 @@ pub fn parse_list_line(line: &str) -> Option<(Option<u64>, String)> {
         None => (None, line),
     };
     let path = clean_path(path.trim_matches(|c| c == '\t' || c == ' ').trim());
-    if path.is_empty() || skip_path(&path) {
+    if path.is_empty() || skip_path_any(&path) {
         return None;
     }
     Some((size, path))

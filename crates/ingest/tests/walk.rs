@@ -388,6 +388,13 @@ fn path_list_lines() {
     assert_eq!(parse_list_line("# comment"), None);
     assert_eq!(parse_list_line("Movies/readme.txt"), None);
     assert_eq!(parse_list_line("Movies/Samples/x.mkv"), None);
+    // music and books go through too: the library rules decide what is kept
+    assert_eq!(
+        parse_list_line("12\tmusic/Artist - Album/01. Song.flac"),
+        Some((Some(12), "music/Artist - Album/01. Song.flac".to_string()))
+    );
+    assert!(parse_list_line("audiobooks/Book/Book.m4b").is_some());
+    assert_eq!(parse_list_line("music/Artist - Album/00.Info.nfo"), None);
     assert_eq!(parse_list_line("Movies/.cache/x.mkv"), None);
     assert_eq!(parse_list_line("99\tMovies/x-sample.mkv"), None);
 }

@@ -409,6 +409,28 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
         }
     })
     .layer(compression())
+    .layer(axum::middleware::from_fn(log_slow))
+}
+
+/// Logs API replies that took over 250 ms to start (JSON only: streams and files are long by
+/// nature), so slow pages show up in the server log with their path.
+async fn log_slow(req: Request, next: Next) -> Response {
+    let started = std::time::Instant::now();
+    let path = req.uri().path().to_owned();
+    let method = req.method().clone();
+    let res = next.run(req).await;
+    let ms = started.elapsed().as_millis();
+    if ms > 250 {
+        let json = res
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.starts_with("application/json"));
+        if json {
+            tracing::info!(%method, path = %path, ms = ms as u64, status = res.status().as_u16(), "slow request");
+        }
+    }
+    res
 }
 
 /// gzip or Brotli for text: JSON (a full Live TV channel list is several MB, its guide tens of

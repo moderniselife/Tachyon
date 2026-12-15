@@ -109,7 +109,7 @@ async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<Value>
             json!({ "enabled": false, "canPlay": false, "canRecord": false, "tuners": [] }),
         ));
     };
-    let tuners = tv.tuner_status().await?;
+    let tuners = tv.tuner_status_light().await?;
     let list: Vec<Value> = tuners
         .iter()
         .map(|t| json!({ "id": t.tuner.id.to_string(), "name": t.tuner.name, "tunerCount": t.tuner.tuner_count, "inUse": t.in_use, "recordings": t.recordings, "enabled": t.tuner.enabled, "channels": t.tuner.channel_count }))

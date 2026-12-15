@@ -458,10 +458,22 @@ impl LiveTv {
     // ---- tuners -------------------------------------------------------------------------
 
     pub async fn tuner_status(&self) -> Result<Vec<TunerStatus>> {
+        self.tuner_status_with(true).await
+    }
+
+    /// [`Self::tuner_status`] without the programme counts, for the apps (quick).
+    pub async fn tuner_status_light(&self) -> Result<Vec<TunerStatus>> {
+        self.tuner_status_with(false).await
+    }
+
+    async fn tuner_status_with(&self, programmes: bool) -> Result<Vec<TunerStatus>> {
         let c = &self.core;
-        Ok(c.store
-            .tuners()
-            .await?
+        let tuners = if programmes {
+            c.store.tuners().await?
+        } else {
+            c.store.tuners_light().await?
+        };
+        Ok(tuners
             .into_iter()
             .map(|t| {
                 let mut chans = c.slots.channels(t.id);

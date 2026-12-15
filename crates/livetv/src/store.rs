@@ -89,6 +89,18 @@ impl Store {
             .await
     }
 
+    /// [`Self::tuners`] without counting each tuner's upcoming programmes (a scan of the whole
+    /// guide): for the apps' Live TV status, which doesn't show that number.
+    pub async fn tuners_light(&self) -> Result<Vec<Tuner>> {
+        let sql = TUNER_SQL.replace(
+            "(SELECT count(*) FROM tv_programmes p JOIN tv_channels c ON c.id = p.channel_id WHERE c.tuner_id = t.id AND p.stop_at > now())",
+            "0::bigint",
+        );
+        sqlx::query_as(&format!("{sql} ORDER BY t.id"))
+            .fetch_all(&self.pool)
+            .await
+    }
+
     pub async fn tuner(&self, id: i64) -> Result<Option<Tuner>> {
         sqlx::query_as(&format!("{TUNER_SQL} WHERE t.id = $1"))
             .bind(id)

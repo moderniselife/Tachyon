@@ -27,7 +27,7 @@ jobs:
     runs-on: macos-latest
     # the App Store Connect key lives in the "release" environment (main and v* tags only)
     environment: release
-    timeout-minutes: 110
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       matrix:
@@ -157,7 +157,7 @@ jobs:
       # add this one to them, with the change as "What to Test", and submit it for review.
       - name: Give the build to external testers
         working-directory: .
-        timeout-minutes: 50
+        timeout-minutes: 75
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/asc"

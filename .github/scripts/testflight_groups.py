@@ -115,6 +115,18 @@ def main() -> int:
                  {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": locale, "whatsNew": notes},
                            "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
 
+    # Review first: Apple answers 404 to adding a build to an external group until it has been
+    # submitted for Beta App Review (seen on builds 46 to 48).
+    st, d = call("POST", "/betaAppReviewSubmissions",
+                 {"data": {"type": "betaAppReviewSubmissions",
+                           "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+    if st in (200, 201):
+        print(f"build {number} ({platform}) submitted for Beta App Review")
+    elif st == 409:
+        print(f"build {number} ({platform}) needs no new review: {errors(d)}")
+    else:
+        print(f"::warning::Beta App Review submission for build {number}: {st} {errors(d)}")
+
     st, groups = call("GET", f"/apps/{app}/betaGroups?limit=200")
     external = [g for g in groups.get("data", []) if not g["attributes"].get("isInternalGroup")]
     failed = False
@@ -126,7 +138,7 @@ def main() -> int:
         added = False
         # Apple sometimes answers 404 for a build that has only just finished processing: try the
         # build's side and the group's side of the link, a few times.
-        for attempt in range(6):
+        for attempt in range(40):  # up to 20 minutes
             st, d = call("POST", f"/builds/{bid}/relationships/betaGroups",
                          {"data": [{"type": "betaGroups", "id": g["id"]}]})
             if st not in (200, 201, 204):
@@ -142,15 +154,6 @@ def main() -> int:
             print(f"::error::couldn't add build {number} to {name}: {st} {errors(d)}")
             failed = True
 
-    st, d = call("POST", "/betaAppReviewSubmissions",
-                 {"data": {"type": "betaAppReviewSubmissions",
-                           "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
-    if st in (200, 201):
-        print(f"build {number} ({platform}) submitted for Beta App Review")
-    elif st == 409:
-        print(f"build {number} ({platform}) needs no new review: {errors(d)}")
-    else:
-        print(f"::warning::Beta App Review submission for build {number}: {st} {errors(d)}")
     return 1 if failed else 0
 
 

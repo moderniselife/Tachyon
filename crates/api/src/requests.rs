@@ -35,6 +35,8 @@ struct Settings {
     auto_approve: bool,
     /// Admin requests are approved without a click (on unless switched off: `None` = on).
     auto_approve_admins: Option<bool>,
+    /// Requests and their limits count for the whole account, not each profile (off by default).
+    per_account: bool,
     /// Server-wide request limits per user (a user's own limits override them).
     movie_quota: crate::reqperm::Quota,
     series_quota: crate::reqperm::Quota,
@@ -94,7 +96,7 @@ pub(crate) async fn starts_approved(
 fn public(s: &Settings) -> Value {
     json!({
         "enabled": s.enabled, "mode": if s.native() { "native" } else { "seerr" }, "url": s.url, "hasKey": !s.api_key.is_empty(),
-        "autoApprove": s.auto_approve, "autoApproveAdmins": s.auto_approve_admins.unwrap_or(true),
+        "autoApprove": s.auto_approve, "autoApproveAdmins": s.auto_approve_admins.unwrap_or(true), "perAccount": s.per_account,
         "movieQuota": s.movie_quota, "seriesQuota": s.series_quota,
         "indexer": { "kind": s.indexer.kind, "url": s.indexer.url, "hasKey": !s.indexer.api_key.is_empty() },
         "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category },
@@ -302,7 +304,8 @@ async fn me(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, Api
     let pool = state.catalog.pool();
     let p = crate::reqperm::perms_of(pool, a.user).await?;
     let limited = state.qa(&a).await?.max_age.is_some();
-    let quota = crate::reqperm::quota_status(pool, a.user, &p).await?;
+    let scope = crate::reqperm::profile_scope(pool, &a).await?;
+    let quota = crate::reqperm::quota_status(pool, a.user, scope, &p).await?;
     let text = |k: &str| {
         quota
             .get(k)
@@ -562,7 +565,7 @@ async fn open_parts(
     tmdb_id: i64,
 ) -> Result<Option<(Option<Vec<i32>>, Vec<Ep>)>, ApiError> {
     let row: Option<(Option<Value>, Option<Value>, String)> =
-        sqlx::query_as("SELECT seasons, episodes, status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3").bind(media_type).bind(tmdb_id).bind(a.user).fetch_optional(pool).await?;
+        sqlx::query_as("SELECT seasons, episodes, status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3 AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)").bind(media_type).bind(tmdb_id).bind(a.user).bind(crate::reqperm::profile_scope(pool, a).await?).fetch_optional(pool).await?;
     Ok(row
         .filter(|r| !matches!(r.2.as_str(), "available" | "declined"))
         .map(|(s, e, _)| {
@@ -606,14 +609,16 @@ async fn create(
     if b.seasons.is_none() && b.episodes.is_none() {
         let other: Option<(i64, String, Option<i32>, Option<String>)> = sqlx::query_as(
             "SELECT id, title, year, poster_path FROM media_requests
-              WHERE media_type = $1 AND tmdb_id = $2 AND user_id <> $3 AND status NOT IN ('declined', 'available')
+              WHERE media_type = $1 AND tmdb_id = $2 AND (user_id <> $3 OR ($4::bigint IS NOT NULL AND profile_id IS NOT NULL AND profile_id <> $4)) AND status NOT IN ('declined', 'available')
                 AND seasons IS NULL AND episodes IS NULL
-                AND NOT EXISTS (SELECT 1 FROM media_requests m WHERE m.media_type = $1 AND m.tmdb_id = $2 AND m.user_id = $3)
+                AND NOT EXISTS (SELECT 1 FROM media_requests m WHERE m.media_type = $1 AND m.tmdb_id = $2 AND m.user_id = $3
+                                AND ($4::bigint IS NULL OR m.profile_id IS NULL OR m.profile_id = $4))
               ORDER BY created_at LIMIT 1",
         )
         .bind(&b.media_type)
         .bind(b.tmdb_id)
         .bind(a.user)
+        .bind(crate::reqperm::profile_scope(state.catalog.pool(), &a).await?)
         .fetch_optional(state.catalog.pool())
         .await?;
         if let Some((id, title, year, poster)) = other {
@@ -693,7 +698,7 @@ async fn create(
     let row: (i64,) = sqlx::query_as(
         "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, seerr_request_id, episodes)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seerr_request_id = EXCLUDED.seerr_request_id,
+         ON CONFLICT (media_type, tmdb_id, user_id, (coalesce(profile_id, 0))) DO UPDATE SET seerr_request_id = EXCLUDED.seerr_request_id,
              seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, status = 'pending', updated_at = now()
          RETURNING id",
     )
@@ -746,7 +751,8 @@ async fn check_request(
                 .unwrap_or(0);
             (crate::reqperm::cost("tv", ns.as_deref(), &eps(&ne)) - before).max(0)
         };
-        let used = crate::reqperm::used(pool, a.user, &b.media_type, q.days).await?;
+        let scope = crate::reqperm::profile_scope(pool, a).await?;
+        let used = crate::reqperm::used(pool, a.user, scope, &b.media_type, q.days).await?;
         if cost > 0 && used + cost > q.limit {
             let st = crate::reqperm::quota_state(q, used);
             return Err(ApiError::forbidden(&format!(
@@ -766,6 +772,7 @@ async fn native_create(
     b: NewRequest,
 ) -> Result<Json<Value>, ApiError> {
     let tmdb = tmdb_of(state)?;
+    let scope = crate::reqperm::profile_scope(state.catalog.pool(), a).await?;
     let d = if b.media_type == "movie" {
         tmdb.movie(b.tmdb_id).await
     } else {
@@ -788,11 +795,13 @@ async fn native_create(
         "pending"
     };
     let before: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3",
+        "SELECT status FROM media_requests WHERE media_type = $1 AND tmdb_id = $2 AND user_id = $3
+          AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)",
     )
     .bind(&b.media_type)
     .bind(b.tmdb_id)
     .bind(a.user)
+    .bind(scope)
     .fetch_optional(state.catalog.pool())
     .await?;
     let (m_seasons, m_episodes) = if b.media_type == "tv" {
@@ -809,7 +818,7 @@ async fn native_create(
     let row: (i64, String) = sqlx::query_as(
         "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, year, poster_path, seasons, backend, status, episodes)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'native', $9, $10)
-         ON CONFLICT (media_type, tmdb_id, user_id) DO UPDATE SET seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, backend = 'native',
+         ON CONFLICT (media_type, tmdb_id, user_id, (coalesce(profile_id, 0))) DO UPDATE SET seasons = EXCLUDED.seasons, episodes = EXCLUDED.episodes, backend = 'native',
              status = CASE WHEN media_requests.status IN ('declined', 'failed') OR (media_requests.status = 'available' AND EXCLUDED.media_type = 'tv') THEN EXCLUDED.status ELSE media_requests.status END,
              attempts = CASE WHEN media_requests.status IN ('declined', 'failed') OR (media_requests.status = 'available' AND EXCLUDED.media_type = 'tv') THEN 0 ELSE media_requests.attempts END,
              created_at = CASE WHEN media_requests.status IN ('declined', 'failed') THEN now() ELSE media_requests.created_at END,
@@ -878,8 +887,14 @@ struct Row {
     backend: String,
     detail: Option<String>,
     user_id: i64,
+    profile_id: Option<i64>,
     decline_reason: Option<String>,
     decided_by_name: Option<String>,
+}
+
+/// Does a request belong to the caller's profile (any of the account's, when `scope` is None)?
+fn mine_profile(profile: Option<i64>, scope: Option<i64>) -> bool {
+    scope.is_none() || profile.is_none() || profile == scope
 }
 
 /// Seerr request status: 1 pending approval, 2 approved, 3 declined, 4 failed, 5 completed;
@@ -914,15 +929,17 @@ async fn list(
     if all {
         require_manage(&state, &a).await?;
     }
+    let scope = crate::reqperm::profile_scope(pool, &a).await?;
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.decline_reason, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
+        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.profile_id, r.decline_reason, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
                 (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
-         WHERE ($1 OR r.user_id = $2) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
+         WHERE ($1 OR (r.user_id = $2 AND ($4::bigint IS NULL OR r.profile_id IS NULL OR r.profile_id = $4))) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
     )
     .bind(all)
     .bind(a.user)
     .bind(q.status.as_deref().filter(|s| !s.is_empty()))
+    .bind(scope)
     .fetch_all(pool)
     .await?;
     // Refresh statuses that can still change (best effort; Seerr being down keeps the last ones).
@@ -969,7 +986,7 @@ async fn list(
                 "id": r.id.to_string(), "user": r.user_name, "mediaType": r.media_type, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year,
                 "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "episodes": r.episodes, "fulfilled": r.fulfilled, "status": r.status,
                 "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()), "backend": r.backend, "detail": r.detail,
-                "userId": r.user_id.to_string(), "mine": r.user_id == a.user, "declineReason": r.decline_reason, "decidedBy": r.decided_by_name,
+                "userId": r.user_id.to_string(), "mine": r.user_id == a.user && mine_profile(r.profile_id, scope), "declineReason": r.decline_reason, "decidedBy": r.decided_by_name,
                 "lifecycle": crate::reqperm::lifecycle(&r.status, r.fulfilled.as_array().is_some_and(|f| !f.is_empty())),
                 "canRetry": r.backend == "native" && matches!(r.status.as_str(), "failed" | "sent" | "searching"),
             })
@@ -1066,6 +1083,11 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
             Some(m @ ("native" | "seerr")) => m.to_owned(),
             _ => return Err(ApiError::bad_request("mode must be native or seerr")),
         };
+    }
+    if let Some(v) = b.get("perAccount") {
+        s.per_account = v
+            .as_bool()
+            .ok_or_else(|| ApiError::bad_request("perAccount must be true or false"))?;
     }
     if let Some(v) = b.get("autoApproveAdmins") {
         s.auto_approve_admins = Some(
@@ -1472,9 +1494,11 @@ async fn title_requests(
         Option<String>,
         chrono::DateTime<chrono::Utc>,
         String,
+        Option<i64>,
     );
+    let scope = crate::reqperm::profile_scope(pool, a).await?;
     let rows: Vec<R> = sqlx::query_as(
-        "SELECT r.id, r.user_id, u.name, r.status, r.seasons, r.episodes, r.fulfilled, r.decline_reason, r.created_at, r.backend
+        "SELECT r.id, r.user_id, u.name, r.status, r.seasons, r.episodes, r.fulfilled, r.decline_reason, r.created_at, r.backend, r.profile_id
          FROM media_requests r JOIN users u ON u.id = r.user_id WHERE r.media_type = $1 AND r.tmdb_id = $2 AND r.status <> 'declined' ORDER BY r.created_at",
     )
     .bind(media_type)
@@ -1484,7 +1508,7 @@ async fn title_requests(
     let items: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let mine = r.1 == a.user;
+            let mine = r.1 == a.user && mine_profile(r.10, scope);
             json!({
                 "id": r.0.to_string(), "status": r.3, "lifecycle": crate::reqperm::lifecycle(&r.3, r.6.as_array().is_some_and(|f| !f.is_empty())), "mine": mine,
                 "requestedBy": (manager || mine).then_some(r.2), "seasons": r.4, "episodes": r.5, "createdAt": r.8,
@@ -2030,6 +2054,17 @@ async fn mark_part_arrivals(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_request_is_mine_when_it_is_my_profiles_or_the_account_is_shared() {
+        assert!(super::mine_profile(Some(1), Some(1)));
+        assert!(!super::mine_profile(Some(2), Some(1)));
+        assert!(
+            super::mine_profile(None, Some(1)),
+            "older requests have no profile"
+        );
+        assert!(super::mine_profile(Some(2), None), "whole account");
+    }
+
     use super::*;
 
     #[test]

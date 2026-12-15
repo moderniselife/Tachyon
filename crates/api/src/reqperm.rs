@@ -33,6 +33,9 @@ pub struct Defaults {
     pub series_quota: Quota,
     /// Admin requests are approved without anyone clicking (on by default).
     pub auto_approve_admins: bool,
+    /// Requests, and the limits on them, count for the whole account instead of each profile
+    /// (off by default: they belong to the profile that made them).
+    pub per_account: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,14 +172,22 @@ pub fn quota_state(q: Quota, used: i64) -> QuotaState {
 }
 
 /// How much of the quota the user has used in the window (declined requests are given back).
-pub async fn used(pool: &PgPool, user: i64, media_type: &str, days: i64) -> Result<i64, ApiError> {
+pub async fn used(
+    pool: &PgPool,
+    user: i64,
+    profile: Option<i64>,
+    media_type: &str,
+    days: i64,
+) -> Result<i64, ApiError> {
     let rows: Vec<(Option<Value>, Option<Value>)> = sqlx::query_as(
         "SELECT seasons, episodes FROM media_requests
-         WHERE user_id = $1 AND media_type = $2 AND status <> 'declined' AND created_at > now() - make_interval(days => $3::int)",
+         WHERE user_id = $1 AND media_type = $2 AND status <> 'declined' AND created_at > now() - make_interval(days => $3::int)
+           AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)",
     )
     .bind(user)
     .bind(media_type)
     .bind(days.clamp(1, 3650) as i32)
+    .bind(profile)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -193,13 +204,18 @@ pub async fn used(pool: &PgPool, user: i64, media_type: &str, days: i64) -> Resu
 }
 
 /// Both quotas for the user: `{ "movie": QuotaState|null, "tv": QuotaState|null }`.
-pub async fn quota_status(pool: &PgPool, user: i64, p: &Perms) -> Result<Value, ApiError> {
+pub async fn quota_status(
+    pool: &PgPool,
+    user: i64,
+    profile: Option<i64>,
+    p: &Perms,
+) -> Result<Value, ApiError> {
     let mut m = Map::new();
     for t in ["movie", "tv"] {
         m.insert(
             t.into(),
             match p.quota_for(t) {
-                Some(q) => json!(quota_state(q, used(pool, user, t, q.days).await?)),
+                Some(q) => json!(quota_state(q, used(pool, user, profile, t, q.days).await?)),
                 None => Value::Null,
             },
         );
@@ -240,7 +256,17 @@ pub async fn defaults(pool: &PgPool) -> Result<Defaults, ApiError> {
             .get("autoApproveAdmins")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        per_account: v
+            .get("perAccount")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
+}
+
+/// The profile a caller's requests are limited to: their own profile (the default), or `None`
+/// when the server counts requests for the whole account.
+pub async fn profile_scope(pool: &PgPool, a: &crate::Authed) -> Result<Option<i64>, ApiError> {
+    Ok((!defaults(pool).await?.per_account).then_some(a.profile.0))
 }
 
 pub async fn perms_of(pool: &PgPool, user: i64) -> Result<Perms, ApiError> {
@@ -376,6 +402,7 @@ mod tests {
     fn d() -> Defaults {
         Defaults {
             auto_approve_admins: true,
+            per_account: false,
             ..Default::default()
         }
     }

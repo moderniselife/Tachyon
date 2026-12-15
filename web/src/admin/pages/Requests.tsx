@@ -20,6 +20,7 @@ export interface RequestsConfig {
   hasKey: boolean;
   autoApprove: boolean;
   autoApproveAdmins: boolean;
+  perAccount: boolean;
   movieQuota: { limit: number; days: number };
   seriesQuota: { limit: number; days: number };
   indexer: { kind: string; url: string; hasKey: boolean };
@@ -71,6 +72,7 @@ export default function Requests() {
   const [key, setKey] = useState('');
   const [auto, setAuto] = useState(false);
   const [autoAdmin, setAutoAdmin] = useState(true);
+  const [perAccount, setPerAccount] = useState(false);
   const [mq, setMq] = useState({ limit: '', days: '' });
   const [sq, setSq] = useState({ limit: '', days: '' });
   const [ix, setIx] = useState({ kind: 'schrodrive', url: '', apiKey: '' });
@@ -84,6 +86,7 @@ export default function Requests() {
     setUrl(d.url);
     setAuto(d.autoApprove);
     setAutoAdmin(d.autoApproveAdmins);
+    setPerAccount(d.perAccount ?? false);
     setMq({ limit: d.movieQuota.limit ? String(d.movieQuota.limit) : '', days: d.movieQuota.days ? String(d.movieQuota.days) : '' });
     setSq({ limit: d.seriesQuota.limit ? String(d.seriesQuota.limit) : '', days: d.seriesQuota.days ? String(d.seriesQuota.days) : '' });
     setIx({ kind: d.indexer.kind || 'schrodrive', url: d.indexer.url, apiKey: '' });
@@ -99,6 +102,7 @@ export default function Requests() {
     ...(key ? { apiKey: key } : {}),
     autoApprove: auto,
     autoApproveAdmins: autoAdmin,
+    perAccount,
     movieQuota: { limit: numberOr(mq.limit, 0), days: mq.limit ? numberOr(mq.days, 7) : 0 },
     seriesQuota: { limit: numberOr(sq.limit, 0), days: sq.limit ? numberOr(sq.days, 7) : 0 },
     indexer: { kind: ix.kind, url: ix.url, ...(ix.apiKey ? { apiKey: ix.apiKey } : {}) },
@@ -133,6 +137,7 @@ export default function Requests() {
         >
           <Toggle checked={enabled} onChange={setEnabled} label="Allow requests" description="Profiles with a rating limit can’t request." />
           <Toggle checked={autoAdmin} onChange={setAutoAdmin} label="Approve admin requests automatically" description="Admins’ own requests skip the approval queue. People with their own approval settings are set under Users." />
+          <Toggle checked={perAccount} onChange={setPerAccount} label="Share requests across an account’s profiles" description="Off: each profile sees only its own requests, and request limits count per profile. On: everything an account requests is shared by its profiles and counted together." />
           <Field label="Default film limit" hint="Requests per person per period; leave empty for no limit. Set per person under Users.">
             <span className="ad-inline">
               <input className="ad-input" inputMode="numeric" aria-label="Films allowed" value={mq.limit} onChange={(e) => setMq({ ...mq, limit: e.target.value })} placeholder="No limit" />

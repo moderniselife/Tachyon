@@ -218,7 +218,7 @@ pub(crate) async fn arrivals(pool: &PgPool) -> Result<(), ApiError> {
     let rows: Vec<R> = sqlx::query_as(
         "SELECT w.profile_id, p.user_id, w.media_type, w.tmdb_id, w.title, w.poster, t.id, p.name,
                 -- their own request for it tells them already
-                EXISTS (SELECT 1 FROM media_requests r WHERE r.user_id = p.user_id AND r.media_type = w.media_type AND r.tmdb_id = w.tmdb_id)
+                EXISTS (SELECT 1 FROM media_requests r WHERE r.user_id = p.user_id AND (r.profile_id IS NULL OR r.profile_id = p.id) AND r.media_type = w.media_type AND r.tmdb_id = w.tmdb_id)
          FROM wanted_titles w
          JOIN profiles p ON p.id = w.profile_id
          JOIN LATERAL (SELECT id FROM titles t WHERE t.tmdb_id = w.tmdb_id AND t.playable

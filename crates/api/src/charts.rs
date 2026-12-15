@@ -1043,13 +1043,14 @@ async fn with_library(
         .collect();
     // open requests for what isn't here, and whether this account made one
     let asked: Vec<(String, i64, bool)> = sqlx::query_as(
-        "SELECT media_type, tmdb_id, bool_or(user_id = $3) FROM media_requests
+        "SELECT media_type, tmdb_id, bool_or(user_id = $3 AND ($4::bigint IS NULL OR profile_id IS NULL OR profile_id = $4)) FROM media_requests
           WHERE status <> 'declined' AND ((media_type = 'movie' AND tmdb_id = ANY($1)) OR (media_type = 'tv' AND tmdb_id = ANY($2)))
           GROUP BY media_type, tmdb_id",
     )
     .bind(&movies)
     .bind(&shows)
     .bind(a.user)
+    .bind(crate::reqperm::profile_scope(pool, a).await?)
     .fetch_all(pool)
     .await?;
     let asked: HashMap<(bool, i64), bool> = asked

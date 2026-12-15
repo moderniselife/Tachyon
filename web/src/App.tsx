@@ -22,6 +22,7 @@ import Settings from './pages/Settings';
 import Person from './pages/Person';
 import Title from './pages/Title';
 import Watchlist from './pages/Watchlist';
+import JoinParty from './pages/JoinParty';
 import NewHot from './pages/NewHot';
 import MyStuff from './pages/MyStuff';
 import Requests from './pages/Requests';
@@ -82,6 +83,8 @@ export default function App() {
           <Route path="collections" element={<Collections />} />
           <Route path="collections/:id" element={<Collection />} />
           <Route path="watchlist" element={<Watchlist />} />
+          <Route path="party" element={<JoinParty />} />
+          <Route path="party/:code" element={<JoinParty />} />
           <Route path="new" element={<NewHot />} />
           <Route path="mine" element={<MyStuff />} />
           <Route path="downloads" element={<Downloads />} />

@@ -173,6 +173,25 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     if (def.kind === 'movie') return json([]);
     return json(def.absolute ? db.episodesOf(def, 1) : db.seasonCards(def));
   }
+  if ((m = /^\/parties(?:\/([A-Za-z0-9-]+))?(?:\/(beat|control|leave))?$/.exec(path))) {
+    const now = Date.now();
+    const st = (globalThis as unknown as { __party?: Record<string, unknown> }).__party;
+    if (method === 'POST' && !m[1]) {
+      const b = (body ?? {}) as { titleId?: string; positionMs?: number; playing?: boolean };
+      const p = { code: 'K7MQ2X', titleId: b.titleId ?? '1', title: 'Arrival', showTitle: null, playing: !!b.playing, positionMs: b.positionMs ?? 0, rate: 1, version: 1, changedBy: 'Joe', updatedAt: now, host: true,
+        members: [{ name: 'Joe', host: true, you: true, positionMs: 0, buffering: false }, { name: 'Scott', host: false, you: false, positionMs: 0, buffering: false }] };
+      (globalThis as unknown as { __party?: unknown }).__party = p;
+      return json({ ...p, positionNowMs: p.positionMs, serverNow: now }, 201);
+    }
+    if (!st) return notFound('Watch party');
+    if (m[2] === 'leave') { (globalThis as unknown as { __party?: unknown }).__party = undefined; return empty(); }
+    if (m[2] === 'control') {
+      const b = (body ?? {}) as { positionMs?: number; playing?: boolean; titleId?: string };
+      Object.assign(st, { playing: !!b.playing, positionMs: b.positionMs ?? 0, version: (st.version as number) + 1, updatedAt: now, titleId: b.titleId ?? st.titleId });
+    }
+    const pos = (st.positionMs as number) + (st.playing ? now - (st.updatedAt as number) : 0);
+    return json({ ...st, positionNowMs: pos, serverNow: now });
+  }
   if (method === 'GET' && /^\/titles\/[^/]+\/trailer$/.test(path)) return json({ key: 'dQw4w9WgXcQ', name: 'Official Trailer', type: 'Trailer' });
   if (method === 'GET' && (m = /^\/titles\/([^/]+)\/next$/.exec(path))) {
     const def = db.find(m[1]);

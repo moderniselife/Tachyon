@@ -471,3 +471,12 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .audience-label { font-size: 15px; font-weight: 600; color: var(--ink, #F2F3F5); }
 .audience-hint { font-size: 12.5px; color: var(--ink-2, var(--muted)); }
 .set-h3 { margin: 20px 0 8px; font-size: 15px; font-weight: 600; }
+
+/* Join a watch party */
+.jp-card { max-width: 560px; margin: 8px 0 32px; padding: 24px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); display: grid; gap: 12px; }
+.jp-card h2 { margin: 0; font-size: 24px; }
+.jp-card p { margin: 0; color: var(--muted-2); line-height: 1.5; }
+.jp-who { font-size: 14px; }
+.jp-code { font-size: 28px; letter-spacing: 0.2em; text-transform: uppercase; max-width: 280px; }
+.jp-error { color: var(--text) !important; }
+.jp-acts { display: flex; gap: 8px; flex-wrap: wrap; }

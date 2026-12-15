@@ -6,7 +6,8 @@ import { fmtTime, useNeighbours, type LivePlaySession } from '../api/livetv';
 import { CastButtons } from '../components/CastButton';
 import { PipButton, usePictureInPicture } from '../components/PipButton';
 import { GuideOverlay } from '../livetv/GuideOverlay';
-import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconVolume } from '../components/Icons';
+import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconShare, IconVolume } from '../components/Icons';
+import { shareLink } from '../lib/shareLink';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
 import { clientProfile } from '../lib/capabilities';
 import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
@@ -34,6 +35,7 @@ function LivePlayerInner({ id }: { id: string }) {
   const [active, setActive] = useState(true);
   // The guide over the picture (the Guide button, or g): channels change without leaving.
   const [guideOpen, setGuideOpen] = useState(false);
+  const [shared, setShared] = useState<string | null>(null);
   const closeGuide = useCallback(() => setGuideOpen(false), []);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cast = useCast();
@@ -375,6 +377,9 @@ function LivePlayerInner({ id }: { id: string }) {
           <span className="pl-spacer" />
           <CastButtons media={videoRef} dep={session?.id} />
           <PipButton video={videoRef} dep={session?.id} />
+          <button type="button" className="pl-btn focusable" aria-label={shared ?? 'Share this channel'} onClick={() => void shareLink(`${window.location.origin}/live/${id}`, channel?.name ?? 'Live TV', `Watch ${channel?.name ?? 'this channel'} live on Tachyon`).then((r) => { setShared(r === 'copied' ? 'Link copied' : r === 'failed' ? 'Couldn\u2019t share' : null); window.setTimeout(() => setShared(null), 3000); })}>
+            <IconShare size={22} /><span className="pl-btn-l">{shared ?? 'Share'}</span>
+          </button>
           <button type="button" className="pl-btn focusable" aria-pressed={guideOpen} onClick={() => setGuideOpen((g) => !g)}>Guide</button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>

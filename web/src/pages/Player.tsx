@@ -2,6 +2,8 @@ import { SUB_STEP_MS, applyTiming, nudge, timingLabel } from '../lib/subtitleTim
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preferNativeHls } from '../lib/nativeHls';
+import { useWatchParty } from '../player/useWatchParty';
+import { PartyStrip, WatchTogether } from '../player/WatchTogether';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
@@ -183,6 +185,7 @@ function PlayerInner({ id }: { id: string }) {
   }, [session, restartKey]);
 
   const videoRef = useRef<VideoEx>(null);
+  const party = useWatchParty(id, videoRef, !!session);
   const stageRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<PlaySession | null>(null);
   const hideTimer = useRef<number>();
@@ -1103,6 +1106,7 @@ function PlayerInner({ id }: { id: string }) {
         <div className="pl-titles">
           <span className="pl-t1">{ep?.showTitle ?? title?.title ?? ' '}</span>
           <span className="pl-t2">{ep ? `${ep.code} · ${ep.title}` : title?.meta ?? ''}</span>
+          <PartyStrip party={party.party} />
         </div>
         {session && info && <FactsCard s={session} startedIn={startedIn} className="facts-float" onVersion={switchVersion} />}
       </div>
@@ -1137,6 +1141,7 @@ function PlayerInner({ id }: { id: string }) {
           {audioMenu('pl-btn', <><IconAudio size={22} /><span className="pl-btn-l">Audio</span></>)}
           {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
           {chapters.length > 1 && chapterMenu('pl-btn', <><IconQueue size={22} /><span className="pl-btn-l">Chapters</span></>)}
+          {!casting && <WatchTogether party={party.party} code={party.code} ended={party.ended} start={party.start} leave={party.leave} />}
           <CastButtons media={videoRef} dep={session?.id} />
           <PipButton video={videoRef} dep={session?.id} />
           <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>

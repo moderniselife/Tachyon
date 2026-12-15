@@ -1,0 +1,142 @@
+import Foundation
+
+/// An album on MusicBrainz, with whether the library has it and whether you asked for it.
+public struct MusicAlbum: Decodable, Hashable, Identifiable, Sendable {
+    public let mbid: String
+    public let title: String
+    public let artist: String
+    public let year: Int?
+    public let type: String
+    public let studio: Bool
+    public let cover: String
+    public let inLibrary: Bool
+    public let requested: String?
+    public var id: String { mbid }
+
+    private enum Keys: String, CodingKey { case mbid, title, artist, year, type, studio, cover, inLibrary, requested }
+
+    public init(mbid: String, title: String, artist: String = "", year: Int? = nil, type: String = "Album", studio: Bool = true, cover: String = "", inLibrary: Bool = false, requested: String? = nil) {
+        self.mbid = mbid
+        self.title = title
+        self.artist = artist
+        self.year = year
+        self.type = type
+        self.studio = studio
+        self.cover = cover
+        self.inLibrary = inLibrary
+        self.requested = requested
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        mbid = try c.decode(String.self, forKey: .mbid)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? ""
+        studio = try c.decodeIfPresent(Bool.self, forKey: .studio) ?? false
+        cover = try c.decodeIfPresent(String.self, forKey: .cover) ?? ""
+        inLibrary = try c.decodeIfPresent(Bool.self, forKey: .inLibrary) ?? false
+        requested = try c.decodeIfPresent(String.self, forKey: .requested)
+    }
+
+    /// "Radiohead · 1997 · Album".
+    public var meta: String {
+        [artist.isEmpty ? nil : artist, year.map(String.init), type == "EP" ? "EP" : (studio ? "Album" : (type.isEmpty ? nil : type))]
+            .compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+}
+
+public struct MusicArtist: Decodable, Hashable, Identifiable, Sendable {
+    public let mbid: String
+    public let name: String
+    public let disambiguation: String?
+    public let country: String?
+    public let requested: String?
+    public var id: String { mbid }
+}
+
+public struct MusicSearchResult: Decodable, Hashable, Sendable {
+    public let artists: [MusicArtist]
+    public let albums: [MusicAlbum]
+}
+
+public struct ArtistAlbums: Decodable, Hashable, Sendable {
+    public let albums: [MusicAlbum]
+    public let requested: String?
+}
+
+public struct MusicRequest: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let mbid: String
+    public let title: String
+    public let artist: String?
+    public let year: Int?
+    public let cover: String?
+    public let watch: Bool
+    public let parentId: String?
+    public let status: String
+    public let detail: String?
+    public let userName: String?
+}
+
+public struct MusicRequestList: Decodable, Hashable, Sendable {
+    public let requests: [MusicRequest]
+    public let canManage: Bool
+}
+
+public struct MusicRequested: Decodable, Hashable, Sendable {
+    public let id: String?
+    public let status: String
+    public let title: String?
+    public let albums: Int?
+}
+
+public enum MusicLogic {
+    public static func statusLabel(_ s: String) -> String {
+        switch s {
+        case "pending": return "Waiting for approval"
+        case "approved": return "Approved"
+        case "searching": return "Looking for it"
+        case "sent": return "Downloading"
+        case "available": return "In your library"
+        case "declined": return "Declined"
+        case "failed": return "Couldn\u{2019}t find it"
+        default: return s
+        }
+    }
+
+    /// Your own list: albums and artists, not the albums an artist request brought along.
+    public static func own(_ all: [MusicRequest]) -> [MusicRequest] {
+        all.filter { $0.parentId == nil || $0.kind == "album" }
+    }
+}
+
+public extension TachyonClient {
+    func musicSearch(_ q: String) async throws -> MusicSearchResult {
+        try await get("/music/catalog/search", query: ["q": q])
+    }
+
+    func artistAlbums(_ mbid: String) async throws -> ArtistAlbums {
+        try await get("/music/catalog/artists/\(Self.segment(mbid))/albums")
+    }
+
+    func musicRequests(all: Bool = false) async throws -> MusicRequestList {
+        try await get("/music/requests", query: ["scope": all ? "all" : nil])
+    }
+
+    func requestMusic(kind: String, mbid: String, watch: Bool = false) async throws -> MusicRequested {
+        struct B: Encodable { let kind: String; let mbid: String; let watch: Bool }
+        return try await post("/music/requests", body: B(kind: kind, mbid: mbid, watch: watch))
+    }
+
+    /// `approve`, `decline` or `remove`.
+    func musicRequestAction(id: String, action: String) async throws {
+        if action == "remove" {
+            _ = try await send("DELETE", "/music/requests/\(Self.segment(id))")
+        } else {
+            _ = try await send("POST", "/music/requests/\(Self.segment(id))/\(action)", body: Data("{}".utf8))
+        }
+    }
+}

@@ -18,6 +18,8 @@ struct RequestsView: View {
     @State private var pending: String?
     @State private var actionError: String?
     @State private var didSeed = false
+    /// Showing music (artists and albums) rather than films and series.
+    @State private var music = false
 
     private var status: RequestsStatus? { app.requestsStatus }
 
@@ -34,15 +36,20 @@ struct RequestsView: View {
                         .bodyText(Metrics.pick(15, tv: 24))
                         .foregroundStyle(Palette.muted)
                 } else {
+                    if status?.music == true { kindPicker }
                     searchField
-                    if let status, !status.canRequest {
-                        Text("This profile can browse but can\u{2019}t request.")
-                            .bodyText(Metrics.pick(13, tv: 20), style: .footnote)
-                            .foregroundStyle(Palette.muted)
+                    if music {
+                        MusicRequestsSection(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                    } else {
+                        if let status, !status.canRequest {
+                            Text("This profile can browse but can\u{2019}t request.")
+                                .bodyText(Metrics.pick(13, tv: 20), style: .footnote)
+                                .foregroundStyle(Palette.muted)
+                        }
+                        if let actionError { ErrorBanner(message: actionError) }
+                        results
+                        mineSection
                     }
-                    if let actionError { ErrorBanner(message: actionError) }
-                    results
-                    mineSection
                 }
             }
             .padding(.horizontal, Metrics.gutter)
@@ -56,13 +63,26 @@ struct RequestsView: View {
             if !didSeed { didSeed = true; query = initialQuery }
             await loadMine()
         }
-        .task(id: query) { await search() }
+        .task(id: music ? "music:" + query : query) { await search() }
+    }
+
+    private var prompt: String { music ? "Find an artist or album to request" : "Find a film or series to request" }
+
+    private var kindPicker: some View {
+        HStack(spacing: 8) {
+            Button { music = false } label: { Chip(label: "Films & series", selected: !music) }
+                .buttonStyle(FocusRingStyle(radius: 30))
+            Button { music = true } label: { Chip(label: "Music", selected: music) }
+                .buttonStyle(FocusRingStyle(radius: 30))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("What to request")
     }
 
     private var searchField: some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted).accessibilityHidden(true)
-            TextField("Find a film or series to request", text: $query)
+            TextField(prompt, text: $query)
                 .bodyText(Metrics.pick(17, tv: 28))
                 .foregroundStyle(Palette.text)
                 #if os(iOS)
@@ -70,7 +90,7 @@ struct RequestsView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 #endif
-                .accessibilityLabel("Find a film or series to request")
+                .accessibilityLabel(prompt)
             if searching { ProgressView().tint(Palette.muted) }
         }
         .padding(.horizontal, Metrics.pick(14, tv: 24))
@@ -184,7 +204,7 @@ struct RequestsView: View {
 
     private func search() async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard q.count > 1, let client = app.client, status?.enabled != false else {
+        guard !music, q.count > 1, let client = app.client, status?.enabled != false else {
             hits = []
             searching = false
             searchError = nil

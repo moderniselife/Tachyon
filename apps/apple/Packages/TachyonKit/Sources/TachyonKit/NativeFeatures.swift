@@ -226,10 +226,22 @@ public enum SubtitleLogic {
 public struct RequestsStatus: Decodable, Hashable, Sendable {
     public let enabled: Bool
     public let canRequest: Bool
+    /// Music can be requested (Tachyon's own requests are set up).
+    public let music: Bool
 
-    public init(enabled: Bool, canRequest: Bool) {
+    public init(enabled: Bool, canRequest: Bool, music: Bool = false) {
         self.enabled = enabled
         self.canRequest = canRequest
+        self.music = music
+    }
+
+    private enum Keys: String, CodingKey { case enabled, canRequest, music }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        canRequest = try c.decodeIfPresent(Bool.self, forKey: .canRequest) ?? false
+        music = try c.decodeIfPresent(Bool.self, forKey: .music) ?? false
     }
 
     public static let disabled = RequestsStatus(enabled: false, canRequest: false)

@@ -96,6 +96,8 @@ private struct TopBar: View {
     static let pinned: [AppSection] = [.home, .shows, .movies, .liveTV, .newHot, .watchlist]
     /// Search starts the bar as an icon; Settings is the last thing in Browse.
     private static let tools: [AppSection] = [.search, .settings]
+    /// The tabs sit 4 points apart: a standard ring gap would run over the next tab's pill.
+    static let ringGap: CGFloat = 2
 
     private var bar: [AppSection] { Self.pinned.filter { app.visibleSections.contains($0) } }
     private var menu: [AppSection] {
@@ -136,7 +138,7 @@ private struct TopBar: View {
                         }
                         .modifier(TabLabel(selected: inMenu, highlight: highlight))
                     }
-                    .buttonStyle(FocusRingStyle(radius: 30))
+                    .buttonStyle(FocusRingStyle(radius: 30, gap: TopBar.ringGap))
                     .focused(focus, equals: .libraries)
                     .accessibilityLabel(inMenu ? "Browse, showing \(selection.title)" : "Browse")
                 }
@@ -169,7 +171,7 @@ private struct TopBar: View {
         Button { withAnimation(Motion.spring) { selection = section } } label: {
             label().modifier(TabLabel(selected: selection == section, highlight: highlight))
         }
-        .buttonStyle(FocusRingStyle(radius: 30))
+        .buttonStyle(FocusRingStyle(radius: 30, gap: TopBar.ringGap))
         .focused(focus, equals: .section(section))
         .accessibilityLabel(section.title)
         .accessibilityAddTraits(selection == section ? [.isButton, .isSelected] : [.isButton])

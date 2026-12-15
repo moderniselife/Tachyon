@@ -221,18 +221,22 @@ struct LandscapeCard: View {
 struct FocusRingStyle: ButtonStyle {
     var radius: CGFloat = 14
     var scale: CGFloat = 1.0
+    /// How far outside the label the ring sits; nil is the standard gap. Items packed side by side
+    /// (the Apple TV top bar's tabs) pass a small one so the ring stays off the neighbouring tab.
+    var gap: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        Ring(configuration: configuration, radius: radius, scale: scale)
+        Ring(configuration: configuration, radius: radius, scale: scale, gap: gap ?? Ring.defaultGap)
     }
 
     private struct Ring: View {
         let configuration: ButtonStyleConfiguration
         let radius: CGFloat
         let scale: CGFloat
+        let gap: CGFloat
         @Environment(\.isFocused) private var isFocused
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        static let gap: CGFloat = Metrics.isTV ? 12 : 6
+        static let defaultGap: CGFloat = Metrics.isTV ? 12 : 6
 
         var body: some View {
             configuration.label
@@ -240,9 +244,9 @@ struct FocusRingStyle: ButtonStyle {
                     if isFocused {
                         // Focused cards lift and catch a light edge, held off the art and the text
                         // under it so the ring never touches (or clips) what it frames.
-                        RoundedRectangle(cornerRadius: radius + Self.gap, style: .continuous)
+                        RoundedRectangle(cornerRadius: radius + gap, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.92), lineWidth: 3)
-                            .padding(-Self.gap)
+                            .padding(-gap)
                     }
                 }
                 .scaleEffect(isFocused && !reduceMotion ? 1.05 * scale : (configuration.isPressed ? 0.97 : 1))

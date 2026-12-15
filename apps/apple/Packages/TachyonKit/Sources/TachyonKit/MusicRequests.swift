@@ -140,3 +140,71 @@ public extension TachyonClient {
         }
     }
 }
+
+// MARK: - Books (audiobooks and e-books)
+
+/// A book on Open Library, with whether a books library has it in the asked form.
+public struct BookHit: Decodable, Hashable, Identifiable, Sendable {
+    public let work: String
+    public let title: String
+    public let author: String?
+    public let year: Int?
+    public let cover: String?
+    public let inLibrary: Bool
+    public let requested: String?
+    public var id: String { work }
+
+    /// "Frank Herbert · 1965".
+    public var meta: String { [author, year.map(String.init)].compactMap { $0 }.joined(separator: " \u{00B7} ") }
+}
+
+public struct BookSearchResult: Decodable, Hashable, Sendable {
+    public let books: [BookHit]
+}
+
+public struct BookRequest: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let work: String
+    public let title: String
+    public let author: String?
+    public let year: Int?
+    public let cover: String?
+    public let status: String
+    public let detail: String?
+    public let userName: String?
+}
+
+public struct BookRequestList: Decodable, Hashable, Sendable {
+    public let requests: [BookRequest]
+    public let canManage: Bool
+}
+
+public enum BookLogic {
+    public static func kindLabel(_ k: String) -> String { k == "audiobook" ? "Audiobook" : "E-book" }
+}
+
+public extension TachyonClient {
+    /// `kind`: `audiobook` or `ebook`.
+    func bookSearch(_ q: String, kind: String) async throws -> BookSearchResult {
+        try await get("/books/catalog/search", query: ["q": q, "kind": kind])
+    }
+
+    func bookRequests(all: Bool = false) async throws -> BookRequestList {
+        try await get("/books/requests", query: ["scope": all ? "all" : nil])
+    }
+
+    func requestBook(kind: String, work: String) async throws -> MusicRequested {
+        struct B: Encodable { let kind: String; let work: String }
+        return try await post("/books/requests", body: B(kind: kind, work: work))
+    }
+
+    /// `approve`, `decline` or `remove`.
+    func bookRequestAction(id: String, action: String) async throws {
+        if action == "remove" {
+            _ = try await send("DELETE", "/books/requests/\(Self.segment(id))")
+        } else {
+            _ = try await send("POST", "/books/requests/\(Self.segment(id))/\(action)", body: Data("{}".utf8))
+        }
+    }
+}

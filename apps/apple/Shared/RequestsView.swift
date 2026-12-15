@@ -18,8 +18,10 @@ struct RequestsView: View {
     @State private var pending: String?
     @State private var actionError: String?
     @State private var didSeed = false
-    /// Showing music (artists and albums) rather than films and series.
-    @State private var music = false
+    /// What's being requested: `` (films and series), `music` or `books`.
+    @State private var section = ""
+    private var music: Bool { section == "music" }
+    private var books: Bool { section == "books" }
 
     private var status: RequestsStatus? { app.requestsStatus }
 
@@ -36,10 +38,12 @@ struct RequestsView: View {
                         .bodyText(Metrics.pick(15, tv: 24))
                         .foregroundStyle(Palette.muted)
                 } else {
-                    if status?.music == true { kindPicker }
+                    if status?.music == true || status?.books == true { kindPicker }
                     searchField
                     if music {
                         MusicRequestsSection(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                    } else if books {
+                        BookRequestsSection(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
                     } else {
                         if let status, !status.canRequest {
                             Text("This profile can browse but can\u{2019}t request.")
@@ -63,17 +67,25 @@ struct RequestsView: View {
             if !didSeed { didSeed = true; query = initialQuery }
             await loadMine()
         }
-        .task(id: music ? "music:" + query : query) { await search() }
+        .task(id: section + ":" + query) { await search() }
     }
 
-    private var prompt: String { music ? "Find an artist or album to request" : "Find a film or series to request" }
+    private var prompt: String {
+        music ? "Find an artist or album to request" : books ? "Find a book to request" : "Find a film or series to request"
+    }
 
     private var kindPicker: some View {
         HStack(spacing: 8) {
-            Button { music = false } label: { Chip(label: "Films & series", selected: !music) }
+            Button { section = "" } label: { Chip(label: "Films & series", selected: section.isEmpty) }
                 .buttonStyle(FocusRingStyle(radius: 30))
-            Button { music = true } label: { Chip(label: "Music", selected: music) }
-                .buttonStyle(FocusRingStyle(radius: 30))
+            if status?.music == true {
+                Button { section = "music" } label: { Chip(label: "Music", selected: music) }
+                    .buttonStyle(FocusRingStyle(radius: 30))
+            }
+            if status?.books == true {
+                Button { section = "books" } label: { Chip(label: "Books", selected: books) }
+                    .buttonStyle(FocusRingStyle(radius: 30))
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("What to request")
@@ -204,7 +216,7 @@ struct RequestsView: View {
 
     private func search() async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !music, q.count > 1, let client = app.client, status?.enabled != false else {
+        guard section.isEmpty, q.count > 1, let client = app.client, status?.enabled != false else {
             hits = []
             searching = false
             searchError = nil

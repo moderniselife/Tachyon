@@ -27,3 +27,15 @@ final class MusicRequestsTests: XCTestCase {
         XCTAssertEqual(MusicAlbum(mbid: "c", title: "x", type: "EP").meta, "EP")
     }
 }
+
+final class BookRequestsTests: XCTestCase {
+    func testReadsBooks() throws {
+        let s = try JSONDecoder().decode(BookSearchResult.self, from: Data("""
+        {"books":[{"work":"OL893415W","title":"Dune","author":"Frank Herbert","year":1965,"cover":null,"inLibrary":false,"requested":null}]}
+        """.utf8))
+        XCTAssertEqual(s.books.first?.meta, "Frank Herbert \u{00B7} 1965")
+        XCTAssertEqual(BookLogic.kindLabel("ebook"), "E-book")
+        let st = try JSONDecoder().decode(RequestsStatus.self, from: Data(#"{"enabled":true,"canRequest":true,"music":true,"books":true}"#.utf8))
+        XCTAssertTrue(st.books)
+    }
+}

@@ -228,20 +228,24 @@ public struct RequestsStatus: Decodable, Hashable, Sendable {
     public let canRequest: Bool
     /// Music can be requested (Tachyon's own requests are set up).
     public let music: Bool
+    /// Audiobooks and e-books can be requested.
+    public let books: Bool
 
-    public init(enabled: Bool, canRequest: Bool, music: Bool = false) {
+    public init(enabled: Bool, canRequest: Bool, music: Bool = false, books: Bool = false) {
         self.enabled = enabled
         self.canRequest = canRequest
         self.music = music
+        self.books = books
     }
 
-    private enum Keys: String, CodingKey { case enabled, canRequest, music }
+    private enum Keys: String, CodingKey { case enabled, canRequest, music, books }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         canRequest = try c.decodeIfPresent(Bool.self, forKey: .canRequest) ?? false
         music = try c.decodeIfPresent(Bool.self, forKey: .music) ?? false
+        books = try c.decodeIfPresent(Bool.self, forKey: .books) ?? false
     }
 
     public static let disabled = RequestsStatus(enabled: false, canRequest: false)

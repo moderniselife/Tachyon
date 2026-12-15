@@ -248,6 +248,12 @@ public final class TachyonClient: @unchecked Sendable {
         return try decode(try await send("PUT", "/preferences", body: try JSONEncoder().encode(B(subtitleLanguage: language, autoSubtitles: always))))
     }
 
+    /// `PUT /preferences {"noKids": …}`: grown-ups-only recommendations for this profile.
+    public func setNoKids(_ on: Bool) async throws -> SubtitlePreferences {
+        struct B: Encodable { let noKids: Bool }
+        return try decode(try await send("PUT", "/preferences", body: try JSONEncoder().encode(B(noKids: on))))
+    }
+
     /// `GET /preferences`: the profile's preferred subtitle language, nil when unset.
     public func preferredSubtitleLanguage() async throws -> String? {
         let p: SubtitlePreferences = try await get("/preferences")

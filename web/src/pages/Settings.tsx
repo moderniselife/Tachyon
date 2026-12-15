@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAiStatus, usePreferences, useSetAutoSubtitles, useSetSubtitleLanguage } from '../api/ai';
+import { useAiStatus, usePreferences, useSetAutoSubtitles, useSetNoKids, useSetSubtitleLanguage } from '../api/ai';
 import { useSubtitlesStatus } from '../api/subtitles';
 import { IconBack, IconCheck } from '../components/Icons';
 import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
@@ -101,6 +101,7 @@ export default function Settings() {
   const prefs = usePreferences();
   const setLang = useSetSubtitleLanguage();
   const setAuto = useSetAutoSubtitles();
+  const setNoKids = useSetNoKids();
   const osubs = useSubtitlesStatus();
   return (
     <div className="settings">
@@ -111,6 +112,11 @@ export default function Settings() {
         <h2 id="set-taste">Your taste</h2>
         <p className="set-hint">The genres, shows and movies {profile?.name ?? 'this profile'} loves. Discover on the Search page is built from them, on every device.</p>
         <Link to="/taste?edit" className="btn focusable">Change your picks</Link>
+        <label className="set-field set-check" htmlFor="set-no-kids">
+          <input id="set-no-kids" type="checkbox" className="focusable" checked={!!prefs.data?.noKids} disabled={prefs.isPending || setNoKids.isPending} onChange={(e) => setNoKids.mutate(e.target.checked)} />
+          <span>Grown-ups only</span>
+        </label>
+        <p className="set-note">For a profile the kids watch on sometimes: their cartoons in its history stop counting, and no children's titles are suggested here. They're still in the library, and a profile of their own gets them.</p>
       </section>
 
       <section className="set-section" aria-labelledby="set-accent">

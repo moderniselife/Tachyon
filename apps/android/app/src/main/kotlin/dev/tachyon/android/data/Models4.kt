@@ -40,7 +40,7 @@ data class SubtitleDownloadBody(val osFileId: Long, val language: String, val fi
 data class SubtitleDownload(val saved: JsonElement? = null, val remaining: Int? = null, val resetTime: JsonElement? = null)
 
 @Serializable
-data class Preferences(val subtitleLanguage: String? = null, val autoSubtitles: Boolean = false)
+data class Preferences(val subtitleLanguage: String? = null, val autoSubtitles: Boolean = false, val noKids: Boolean = false)
 
 // ---- Requests (Seerr) ----
 

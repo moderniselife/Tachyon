@@ -59,6 +59,8 @@ export interface Preferences {
   subtitleLanguage: string | null;
   /** Subtitles on for everything in subtitleLanguage, fetched from OpenSubtitles when a file has none. */
   autoSubtitles?: boolean;
+  /** Grown-ups only: children's titles in the history don't count and none are suggested. */
+  noKids?: boolean;
 }
 
 export const usePreferences = () =>
@@ -77,6 +79,18 @@ export function useSetAutoSubtitles() {
   return useMutation({
     mutationFn: (autoSubtitles: boolean) => api.put<Preferences>('/preferences', { autoSubtitles }),
     onSuccess: (r) => qc.setQueryData(['preferences'], r),
+  });
+}
+
+export function useSetNoKids() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (noKids: boolean) => api.put<Preferences>('/preferences', { noKids }),
+    onSuccess: (r) => {
+      qc.setQueryData(['preferences'], r);
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      void qc.invalidateQueries({ queryKey: ['discover'] });
+    },
   });
 }
 

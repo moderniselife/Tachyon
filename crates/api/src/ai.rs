@@ -209,10 +209,21 @@ async fn auto_subtitles(st: &ApiState, profile: ProfileId) -> bool {
         .unwrap_or(false)
 }
 
+async fn no_kids(st: &ApiState, profile: ProfileId) -> bool {
+    sqlx::query_scalar::<_, bool>("SELECT no_kids FROM profiles WHERE id = $1")
+        .bind(profile.0)
+        .fetch_optional(st.catalog.pool())
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
 async fn preferences_json(st: &ApiState, profile: ProfileId) -> Value {
     json!({
         "subtitleLanguage": preferred_language(st, profile).await,
         "autoSubtitles": auto_subtitles(st, profile).await,
+        "noKids": no_kids(st, profile).await,
     })
 }
 
@@ -223,6 +234,8 @@ async fn get_preferences(State(st): State<ApiState>, a: Authed) -> Result<Json<V
 /// `{"subtitleLanguage": "es"}` sets the preferred subtitle language (ISO 639-1 or a language
 /// name), `null` or `""` clears it. `{"autoSubtitles": true}` turns subtitles on in that
 /// language for everything, fetching them from OpenSubtitles when a file has none.
+/// `{"noKids": true}`: recommendations for grown-ups only (children's titles in the history
+/// don't count and none are suggested).
 async fn put_preferences(
     State(st): State<ApiState>,
     a: Authed,
@@ -254,6 +267,16 @@ async fn put_preferences(
             .as_bool()
             .ok_or_else(|| ApiError::bad_request("autoSubtitles must be true or false"))?;
         sqlx::query("UPDATE profiles SET auto_subtitles = $2 WHERE id = $1")
+            .bind(a.profile.0)
+            .bind(on)
+            .execute(st.catalog.pool())
+            .await?;
+    }
+    if let Some(v) = b.get("noKids") {
+        let on = v
+            .as_bool()
+            .ok_or_else(|| ApiError::bad_request("noKids must be true or false"))?;
+        sqlx::query("UPDATE profiles SET no_kids = $2 WHERE id = $1")
             .bind(a.profile.0)
             .bind(on)
             .execute(st.catalog.pool())

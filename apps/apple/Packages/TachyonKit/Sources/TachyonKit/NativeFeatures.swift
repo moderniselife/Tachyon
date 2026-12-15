@@ -119,10 +119,13 @@ public struct SubtitlePreferences: Decodable, Sendable {
     public let subtitleLanguage: String?
     /// Subtitles on for everything in `subtitleLanguage`, fetched from OpenSubtitles when missing.
     public let autoSubtitles: Bool?
+    /// Grown-ups only: children's titles in the history don't count and none are suggested.
+    public let noKids: Bool?
 
-    public init(subtitleLanguage: String?, autoSubtitles: Bool?) {
+    public init(subtitleLanguage: String?, autoSubtitles: Bool?, noKids: Bool? = nil) {
         self.subtitleLanguage = subtitleLanguage
         self.autoSubtitles = autoSubtitles
+        self.noKids = noKids
     }
 }
 

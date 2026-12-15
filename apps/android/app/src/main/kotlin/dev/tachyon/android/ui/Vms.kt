@@ -338,6 +338,7 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     }
     fun setSubtitleLanguage(code: String) { viewModelScope.launch { runCatching { app.api.setPreferences(subtitleLanguage = code) }.onSuccess { prefs = it } } }
     fun setAutoSubtitles(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(autoSubtitles = on) }.onSuccess { prefs = it } } }
+    fun setNoKids(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(noKids = on) }.onSuccess { prefs = it } } }
     fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
     fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }

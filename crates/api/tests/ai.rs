@@ -1147,6 +1147,23 @@ async fn always_on_subtitles_is_a_profile_setting() {
 }
 
 #[tokio::test]
+async fn grown_ups_only_is_a_profile_setting() {
+    let t = t!();
+    assert_eq!(t.ok("GET", "/preferences", None).await["noKids"], false);
+    let v = t
+        .ok("PUT", "/preferences", Some(json!({"noKids": true})))
+        .await;
+    assert_eq!(v["noKids"], true);
+    assert_eq!(
+        t.call("PUT", "/preferences", Some(json!({"noKids": 1})))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn preferred_subtitle_language_is_a_profile_setting() {
     let t = t!();
     assert_eq!(

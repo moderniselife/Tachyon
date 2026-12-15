@@ -173,8 +173,9 @@ class ApiClient(
     suspend fun subtitlesStatus() = get("/subtitles/status", SubtitlesStatus.serializer()).enabled
     suspend fun preferences() = get("/preferences", Preferences.serializer())
     /** Changes only what's given: the subtitle language (`""` clears it) and/or always-on subtitles. */
-    suspend fun setPreferences(subtitleLanguage: String? = null, autoSubtitles: Boolean? = null): Preferences {
+    suspend fun setPreferences(subtitleLanguage: String? = null, autoSubtitles: Boolean? = null, noKids: Boolean? = null): Preferences {
         val body = kotlinx.serialization.json.buildJsonObject {
+            if (noKids != null) put("noKids", kotlinx.serialization.json.JsonPrimitive(noKids))
             if (subtitleLanguage != null) put("subtitleLanguage", kotlinx.serialization.json.JsonPrimitive(subtitleLanguage))
             if (autoSubtitles != null) put("autoSubtitles", kotlinx.serialization.json.JsonPrimitive(autoSubtitles))
         }.toString()

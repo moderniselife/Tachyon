@@ -85,6 +85,7 @@ struct SettingsView: View {
                             .buttonStyle(SecondaryButtonStyle())
                     }
                     OpensInRow()
+                    GrownUpsRow()
                 }
 
                 if !app.profiles.isEmpty {
@@ -314,6 +315,50 @@ private struct OpensInRow: View {
                 if message == nil, app.profiles.first(where: { $0.id == v })?.needsPin == true {
                     message = "That profile has a PIN, so Tachyon still asks for it."
                 }
+            }
+        }
+    }
+}
+
+/// "Grown-ups only": for a profile the kids watch on sometimes.
+private struct GrownUpsRow: View {
+    @Environment(AppModel.self) private var app
+    @State private var on = false
+    @State private var loaded = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { on }, set: { v in on = v; save(v) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Grown-ups only")
+                    Text("The kids' cartoons in this profile's history stop counting, and no children's titles are suggested here.")
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .disabled(!loaded)
+            if let error {
+                Text(error).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.wait)
+            }
+        }
+        .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+        .task {
+            guard let client = app.client, let p = try? await client.subtitlePreferences() else { return }
+            on = p.noKids ?? false
+            loaded = true
+        }
+    }
+
+    private func save(_ v: Bool) {
+        error = nil
+        Task {
+            guard let client = app.client else { return }
+            do {
+                _ = try await client.setNoKids(v)
+                app.refreshToken &+= 1
+            } catch {
+                self.error = error.localizedDescription
+                on = !v
             }
         }
     }

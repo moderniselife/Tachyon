@@ -225,7 +225,7 @@ pub fn forget_universe() {
     cache().lock().unwrap().clear();
 }
 
-type UniverseRow = (
+pub type UniverseRow = (
     i64,
     String,
     Option<i64>,
@@ -238,7 +238,69 @@ type UniverseRow = (
     DateTime<Utc>,
     Value,
     Option<i32>,
+    Option<String>,
+    Option<String>,
 );
+
+/// The year that says how fresh a title is: a show's latest episode (South Park is still new),
+/// else its release year.
+pub fn fresh_year(
+    show: bool,
+    year: Option<i32>,
+    last_air: Option<&str>,
+    release: Option<&str>,
+) -> Option<i32> {
+    let y = |d: Option<&str>| d.and_then(|d| d.get(..4)?.parse::<i32>().ok());
+    if show {
+        y(last_air).or(year).or(y(release))
+    } else {
+        year.or(y(release))
+    }
+}
+
+/// One title as the ranking sees it, from its row.
+pub fn item_from_row(r: UniverseRow, watchers: u32, now: DateTime<Utc>) -> Item {
+    let (
+        id,
+        kind,
+        tmdb,
+        library,
+        age,
+        genres,
+        rating,
+        runtime,
+        backdrop,
+        added,
+        related,
+        year,
+        last_air,
+        release,
+    ) = r;
+    let names: Vec<String> = serde_json::from_value(genres).unwrap_or_default();
+    let show = kind == "show";
+    Item {
+        id,
+        show,
+        tmdb,
+        library,
+        age,
+        genres: genre_bits(&names),
+        rating: rating.map(|r| r as f32).filter(|r| *r > 0.0),
+        runtime_min: runtime
+            .filter(|_| !show)
+            .map(|ms| (ms / 60_000) as i32)
+            .filter(|m| *m > 0),
+        backdrop,
+        added_days: ((now - added).num_hours() as f32 / 24.0).max(0.0),
+        related: related
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_i64).collect())
+            .unwrap_or_default(),
+        watchers,
+        refs: 0,
+        year: fresh_year(show, year, last_air.as_deref(), release.as_deref()),
+    }
+}
 
 async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
     let rows: Vec<UniverseRow> = sqlx::query_as(&format!(
@@ -249,7 +311,7 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
                 coalesce(t.metadata->>'backdrop', '') <> '',
                 t.added_at,
                 coalesce(t.metadata->'similar', '[]'::jsonb) || coalesce(t.metadata->'recommendations', '[]'::jsonb),
-                t.year
+                t.year, t.metadata->>'lastAirDate', t.metadata->>'releaseDate'
          FROM titles t
          WHERE t.kind IN ('movie', 'show') AND {PLAYABLE} AND coalesce(t.metadata->>'poster', '') <> ''"
     ))
@@ -270,47 +332,10 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
     let now = Utc::now();
     let items = rows
         .into_iter()
-        .map(
-            |(
-                id,
-                kind,
-                tmdb,
-                library,
-                age,
-                genres,
-                rating,
-                runtime,
-                backdrop,
-                added,
-                related,
-                year,
-            )| {
-                let names: Vec<String> = serde_json::from_value(genres).unwrap_or_default();
-                let show = kind == "show";
-                Item {
-                    id,
-                    show,
-                    tmdb,
-                    library,
-                    age,
-                    genres: genre_bits(&names),
-                    rating: rating.map(|r| r as f32).filter(|r| *r > 0.0),
-                    runtime_min: runtime
-                        .filter(|_| !show)
-                        .map(|ms| (ms / 60_000) as i32)
-                        .filter(|m| *m > 0),
-                    backdrop,
-                    added_days: ((now - added).num_hours() as f32 / 24.0).max(0.0),
-                    related: related
-                        .as_array()
-                        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                        .unwrap_or_default(),
-                    watchers: watchers.get(&id).copied().unwrap_or(0) as u32,
-                    refs: 0,
-                    year,
-                }
-            },
-        )
+        .map(|r| {
+            let w = watchers.get(&r.0).copied().unwrap_or(0) as u32;
+            item_from_row(r, w, now)
+        })
         .collect();
     Ok(Universe::new(items))
 }
@@ -328,6 +353,8 @@ pub struct Signals {
     pub exclude: HashSet<i64>,
     /// Seeds they hearted or rated well (the rest are what they watched): "loved" vs "watched".
     pub loved: HashSet<i64>,
+    /// Grown-ups only (Settings): children's titles neither count nor get suggested.
+    pub no_kids: bool,
 }
 
 impl Signals {
@@ -350,18 +377,17 @@ pub fn recency(days: i64) -> f32 {
 /// How much watching a title says about liking it. `played` episodes (or the movie finished),
 /// `touched` episodes started, the furthest a lone start got, and whether it has gone quiet.
 pub fn engagement(show: bool, played: i64, touched: i64, max_position_ms: i64, quiet: bool) -> f32 {
+    // how much time it got: a show watched for 190 episodes says far more than one film
     if show {
         match played {
-            p if p >= 6 => 3.0,
-            p if p >= 3 => 2.0,
-            p if p >= 1 => 0.8,
+            p if p >= 1 => (0.8 + 0.7 * (1.0 + p as f32).ln()).min(5.0),
             _ if touched > 0 && quiet && max_position_ms < 10 * 60_000 => -0.6,
             _ => 0.3,
         }
     } else if played > 0 {
-        2.5
+        1.5
     } else if max_position_ms >= 30 * 60_000 {
-        1.0
+        0.8
     } else if quiet && max_position_ms < 10 * 60_000 {
         -0.8
     } else {
@@ -370,25 +396,15 @@ pub fn engagement(show: bool, played: i64, touched: i64, max_position_ms: i64, q
 }
 
 pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiError> {
-    let mut s = Signals::default();
-    if let Some((love, avoid)) = sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
+    let taste = sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
         "SELECT genres_love, genres_avoid FROM taste_profiles WHERE profile_id = $1",
     )
     .bind(profile.0)
     .fetch_optional(pool)
-    .await?
-    {
-        for g in love.iter().filter_map(|g| genre_index(g)) {
-            s.love_genres |= 1 << g;
-        }
-        for g in avoid.iter().filter_map(|g| genre_index(g)) {
-            s.avoid_genres |= 1 << g;
-        }
-    }
-    let mut weights: HashMap<i64, f32> = HashMap::new();
+    .await?;
     // The heart and 1-10 ratings: a show or movie marked directly is a seed (and never suggested);
     // marked episodes and seasons count, more gently, for their show.
-    for (root, direct, fav, rating) in sqlx::query_as::<_, (i64, bool, bool, Option<i16>)>(
+    let marks = sqlx::query_as::<_, Mark>(
         "WITH marks AS (
              SELECT title_id, true AS fav, NULL::smallint AS rating FROM user_favorites WHERE profile_id = $1
              UNION ALL SELECT title_id, false, rating FROM user_ratings WHERE profile_id = $1)
@@ -399,21 +415,7 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
     )
     .bind(profile.0)
     .fetch_all(pool)
-    .await?
-    {
-        // 10 → +3, 8 → +1.7, 5 → about nothing, 2 → -2.3.
-        let w = if fav { 3.0 } else { rating.map(|r| (r as f32 - 5.5) / 1.5).unwrap_or(0.0) };
-        if direct && (fav || rating.is_some_and(|r| r >= 8)) {
-            s.loved.insert(root);
-        }
-        if direct {
-            *weights.entry(root).or_default() += w;
-            s.exclude.insert(root);
-        } else {
-            *weights.entry(root).or_default() += w / 6.0;
-        }
-    }
-    type Watched = (i64, bool, i64, i64, i64, Option<DateTime<Utc>>);
+    .await?;
     let watched: Vec<Watched> = sqlx::query_as(
         "SELECT coalesce(sh.id, t.id) AS root, bool_or(t.kind = 'episode'),
                 count(*) FILTER (WHERE w.played), count(*) FILTER (WHERE w.position_ms > 0 OR w.played),
@@ -427,8 +429,62 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
     .bind(profile.0)
     .fetch_all(pool)
     .await?;
-    let now = Utc::now();
-    for (root, show, played, touched, max_pos, last) in watched {
+    let events = sqlx::query_as::<_, (i64, String, i64)>(
+        "SELECT title_id, kind, count(*) FROM title_events WHERE profile_id = $1 AND at > now() - interval '90 days' GROUP BY 1, 2",
+    )
+    .bind(profile.0)
+    .fetch_all(pool)
+    .await?;
+    let mut s = signals_from(taste, &marks, &watched, &events, Utc::now());
+    s.no_kids = sqlx::query_scalar::<_, bool>("SELECT no_kids FROM profiles WHERE id = $1")
+        .bind(profile.0)
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or(false);
+    Ok(s)
+}
+
+/// A heart or rating: (show or movie it counts for, marked directly, hearted, rating).
+pub type Mark = (i64, bool, bool, Option<i16>);
+/// Watching: (show or movie, is a show, episodes played, started, furthest, last watched).
+pub type Watched = (i64, bool, i64, i64, i64, Option<DateTime<Utc>>);
+
+/// A profile's signals from what it told us and did (pure, so real data can be replayed).
+pub fn signals_from(
+    taste: Option<(Vec<String>, Vec<String>)>,
+    marks: &[Mark],
+    watched: &[Watched],
+    events: &[(i64, String, i64)],
+    now: DateTime<Utc>,
+) -> Signals {
+    let mut s = Signals::default();
+    if let Some((love, avoid)) = taste {
+        for g in love.iter().filter_map(|g| genre_index(g)) {
+            s.love_genres |= 1 << g;
+        }
+        for g in avoid.iter().filter_map(|g| genre_index(g)) {
+            s.avoid_genres |= 1 << g;
+        }
+    }
+    let mut weights: HashMap<i64, f32> = HashMap::new();
+    for &(root, direct, fav, rating) in marks {
+        // 10 → +3, 8 → +1.7, 5 → about nothing, 2 → -2.3.
+        let w = if fav {
+            3.0
+        } else {
+            rating.map(|r| (r as f32 - 5.5) / 1.5).unwrap_or(0.0)
+        };
+        if direct && (fav || rating.is_some_and(|r| r >= 8)) {
+            s.loved.insert(root);
+        }
+        if direct {
+            *weights.entry(root).or_default() += w;
+            s.exclude.insert(root);
+        } else {
+            *weights.entry(root).or_default() += w / 6.0;
+        }
+    }
+    for &(root, show, played, touched, max_pos, last) in watched {
         let quiet = last.is_none_or(|l| now - l > chrono::Duration::days(3));
         // what they watch now says more than a film someone played on their account years ago
         let age = last.map_or(10_000, |l| (now - l).num_days());
@@ -436,20 +492,14 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
             engagement(show, played, touched, max_pos, quiet) * recency(age);
         s.exclude.insert(root);
     }
-    for (id, kind, n) in sqlx::query_as::<_, (i64, String, i64)>(
-        "SELECT title_id, kind, count(*) FROM title_events WHERE profile_id = $1 AND at > now() - interval '90 days' GROUP BY 1, 2",
-    )
-    .bind(profile.0)
-    .fetch_all(pool)
-    .await?
-    {
+    for (id, kind, n) in events {
         match kind.as_str() {
             "dismiss" => {
-                *weights.entry(id).or_default() -= 2.0;
-                s.exclude.insert(id);
+                *weights.entry(*id).or_default() -= 2.0;
+                s.exclude.insert(*id);
             }
             // Opening a title page is a small sign of interest; it doesn't make a title "seen".
-            "view" | "open" => *weights.entry(id).or_default() += (0.15 * n as f32).min(0.5),
+            "view" | "open" => *weights.entry(*id).or_default() += (0.15 * *n as f32).min(0.5),
             _ => {}
         }
     }
@@ -459,7 +509,7 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
         .collect();
     s.seeds
         .sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    Ok(s)
+    s
 }
 
 // ---------- ranking ----------
@@ -489,11 +539,12 @@ fn noise(id: i64, seed: u64) -> f32 {
 pub fn for_children(it: &Item) -> bool {
     let bit = |id: &str| genre_index(id).map_or(0, |g| 1u32 << g);
     match it.age {
-        // TV-Y, TV-Y7, TV-G, G cartoons (Danger Mouse); a PG cartoon (Futurama, King of the Hill)
-        // is for grown-ups unless it's a family film (Despicable Me)
+        // TV-Y, TV-Y7, TV-G, G cartoons and family titles (Danger Mouse, Mickey Mouse Clubhouse)
         Some(a) if a <= 7 => it.genres & (bit("family") | bit("animation")) != 0,
-        Some(8) => it.genres & bit("family") != 0,
-        None => it.genres & bit("family") != 0,
+        // a PG cartoon (Futurama, King of the Hill) or "family" sitcom (Frasier) is for grown-ups;
+        // a PG animated family film (Despicable Me) isn't
+        Some(8) => !it.show && it.genres & bit("family") != 0 && it.genres & bit("animation") != 0,
+        None => it.genres & bit("family") != 0 && it.genres & bit("animation") != 0,
         _ => false,
     }
 }
@@ -501,6 +552,9 @@ pub fn for_children(it: &Item) -> bool {
 /// Who a profile watches as: the weight of its children's seeds and of its grown-up ones.
 pub fn audience(u: &Universe, sig: &Signals) -> (f32, f32) {
     let (mut young, mut grown) = (0f32, 0f32);
+    if sig.no_kids {
+        return (0.0, 1.0);
+    }
     for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
         match u.get(id) {
             Some(it) if for_children(it) => young += w,
@@ -517,7 +571,8 @@ pub fn audience(u: &Universe, sig: &Signals) -> (f32, f32) {
 pub fn kid_majority(u: &Universe, sig: &Signals) -> bool {
     let (young, grown) = audience(u, sig);
     let family_bit = genre_index("family").map_or(0, |g| 1u32 << g);
-    sig.love_genres & family_bit != 0 || young > 1.5 * grown
+    // ticking "family" at sign-up (for the kids, often) tips it only when it's close
+    young > 2.0 * grown || (sig.love_genres & family_bit != 0 && young > grown)
 }
 
 /// How old what a profile watches usually is (years, weighted by how much each counts), so
@@ -525,6 +580,9 @@ pub fn kid_majority(u: &Universe, sig: &Signals) -> bool {
 pub fn usual_age(u: &Universe, sig: &Signals, this_year: i32) -> f32 {
     let (mut sum, mut w_all) = (0f32, 0f32);
     for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
+        if sig.no_kids && u.get(id).is_some_and(for_children) {
+            continue;
+        }
         if let Some(y) = u.get(id).and_then(|it| it.year) {
             sum += w * (this_year - y).clamp(0, 60) as f32;
             w_all += w;
@@ -554,7 +612,7 @@ pub fn release_age(year: Option<i32>, this_year: i32, usual: f32) -> f32 {
     let excess = age - (usual + 10.0);
     fresh
         - if excess > 0.0 {
-            (excess / 12.0).min(1.6)
+            (excess / 6.0).min(4.0)
         } else {
             0.0
         }
@@ -566,8 +624,13 @@ pub const CALIBRATION: f32 = 0.8;
 /// Genre proportions of what the profile watches (each seed shares its weight over its genres).
 fn genre_mix(u: &Universe, sig: &Signals) -> Vec<f32> {
     let mut p = vec![0f32; GENRES.len()];
+    // the grown-ups' mix, unless the profile is mostly children's
+    let with_kids = kid_majority(u, sig);
     for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
         let Some(it) = u.get(id) else { continue };
+        if !with_kids && for_children(it) {
+            continue;
+        }
         let bits: Vec<usize> = (0..GENRES.len())
             .filter(|g| it.genres & (1 << g) != 0)
             .collect();
@@ -663,8 +726,8 @@ pub fn rank(
     let (young, grown) = audience(u, sig);
     let family_bit = genre_index("family").map_or(0, |g| 1u32 << g);
     let loves_family = sig.love_genres & family_bit != 0;
-    // mostly grown-up: children's titles aren't suggested at all
-    let grown_up = grown > 0.0 && grown >= 3.0 * young && !loves_family;
+    // mostly grown-up (or grown-ups only): children's titles aren't suggested at all
+    let grown_up = sig.no_kids || (grown > 0.0 && grown >= 3.0 * young && !loves_family);
     // not mostly children's (a family sharing a profile): children's titles come only from
     // children's seeds ("Because you watched Peppa Pig"), never from South Park, and grown-up
     // animation doesn't make every cartoon look like a match
@@ -688,6 +751,9 @@ pub fn rank(
     for &(id, w) in &sig.seeds {
         let Some(seed_item) = u.get(id) else { continue };
         let kid_seed = for_children(seed_item);
+        if sig.no_kids && kid_seed {
+            continue;
+        }
         for i in 0..GENRES.len() {
             if seed_item.genres & (1 << i) != 0 {
                 if !mostly_grown || !kid_seed {
@@ -1373,14 +1439,6 @@ pub(crate) async fn home_recs(
     let u = universe(q.pool).await?;
     let sig = signals(q.pool, profile).await?;
     let ok = allowed_fn(q);
-    let all_ranked = rank(&u, &sig, &ok, day_seed(profile));
-    // a family sharing a profile: the children's titles get a row of their own, and stay out of
-    // the billboard, Top picks and the other rows
-    let kids_ok = kid_majority(&u, &sig);
-    let is_kid = |id: i64| u.get(id).is_some_and(for_children);
-    let (kid_ranked, ranked): (Vec<Scored>, Vec<Scored>) = all_ranked
-        .into_iter()
-        .partition(|s| !kids_ok && is_kid(s.id));
     let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
     let names: HashMap<i64, String> =
         sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM titles WHERE id = ANY($1)")
@@ -1389,34 +1447,30 @@ pub(crate) async fn home_recs(
             .await?
             .into_iter()
             .collect();
-    let p = plan(&u, &sig, &ranked, &names, 0, None);
-    let hot = trending_pick(&u, &ranked, trending);
-    if !p.personalised {
-        return Ok(hot.map(|pick| HomeRecs {
+    let kid_profile = q.max_age.is_some_and(|m| m <= 8);
+    let Some(l) = home_layout(
+        &u,
+        &sig,
+        &ok,
+        day_seed(profile),
+        kid_profile,
+        trending,
+        &names,
+    ) else {
+        return Ok(None);
+    };
+    let HomeLayout {
+        pick,
+        top,
+        picked,
+        kids,
+    } = l;
+    if top.is_empty() && picked.is_empty() {
+        return Ok(pick.map(|pick| HomeRecs {
             pick: Some(pick),
             rows: vec![],
         }));
     }
-    let pick = hot.or(p.pick.clone());
-    let pick_id = pick.as_ref().map(|x| x.0);
-    let rest: Vec<Scored> = ranked
-        .iter()
-        .filter(|s| Some(s.id) != pick_id)
-        .cloned()
-        .collect();
-    let top: Vec<i64> = calibrate(&u, &sig, &rest, ROW, CALIBRATION);
-    let picked: Vec<&PlanRow> = p
-        .rows
-        .iter()
-        .filter(|r| r.id.starts_with("because:"))
-        .take(2)
-        .chain(p.rows.iter().filter(|r| r.id.starts_with("genre:")).take(1))
-        .collect();
-    let kids: Vec<i64> = if audience(&u, &sig).0 > 0.0 {
-        kid_ranked.iter().map(|s| s.id).take(ROW).collect()
-    } else {
-        vec![]
-    };
     let mut all = top.clone();
     all.extend(picked.iter().flat_map(|r| r.items.iter().map(|i| i.0)));
     all.extend(&kids);
@@ -1452,7 +1506,7 @@ pub(crate) async fn home_recs(
             items,
         });
     }
-    for r in picked {
+    for r in &picked {
         let items = to_cards(&mut r.items.iter().map(|i| i.0));
         if items.len() >= 4 {
             rows.push(crate::dto::Row {
@@ -1473,6 +1527,113 @@ pub(crate) async fn home_recs(
         });
     }
     Ok(Some(HomeRecs { pick, rows }))
+}
+
+/// Home's recommendations, before cards: the billboard, Top picks, "Because you watched" and
+/// genre rows, and the children's row.
+pub struct HomeLayout {
+    pub pick: Option<(i64, String)>,
+    pub top: Vec<i64>,
+    pub picked: Vec<PlanRow>,
+    pub kids: Vec<i64>,
+}
+
+/// Lays out Home for a profile (pure, so it can be replayed on real data). `kid_profile`: the
+/// profile has a children's rating limit. `None` when there's nothing at all to show.
+pub fn home_layout(
+    u: &Universe,
+    sig: &Signals,
+    ok: &dyn Fn(&Item) -> bool,
+    seed: u64,
+    kid_profile: bool,
+    trending: &[Trending],
+    names: &HashMap<i64, String>,
+) -> Option<HomeLayout> {
+    let all_ranked = rank(u, sig, ok, seed);
+    // children's titles are for the billboard, Top picks and the other rows only on a child's
+    // profile or one whose viewing is mostly children's; anywhere else (a family sharing a
+    // profile) they get a row of their own
+    let kids_ok = kid_profile || kid_majority(u, sig);
+    let is_kid = |id: i64| u.get(id).is_some_and(for_children);
+    let (kid_ranked, ranked): (Vec<Scored>, Vec<Scored>) = all_ranked
+        .into_iter()
+        .partition(|s| !kids_ok && is_kid(s.id));
+    let p = plan(u, sig, &ranked, names, 0, None);
+    let hot = trending_pick(u, &ranked, trending);
+    if !p.personalised {
+        return hot.map(|pick| HomeLayout {
+            pick: Some(pick),
+            top: vec![],
+            picked: vec![],
+            kids: vec![],
+        });
+    }
+    let pick = hot.or(p.pick.clone());
+    let pick_id = pick.as_ref().map(|x| x.0);
+    let rest: Vec<Scored> = ranked
+        .iter()
+        .filter(|s| Some(s.id) != pick_id)
+        .cloned()
+        .collect();
+    // a few old ones are fine; a row of them isn't
+    let this_year = Utc::now().year();
+    let usual = usual_age(u, sig, this_year);
+    let old = |id: i64| {
+        u.get(id)
+            .is_some_and(|it| release_age(it.year, this_year, usual) < -1.0)
+    };
+    let sprinkle = |ids: Vec<i64>| -> Vec<i64> {
+        let mut n = 0;
+        ids.into_iter()
+            .filter(|id| {
+                if old(*id) {
+                    n += 1;
+                    n <= 2
+                } else {
+                    true
+                }
+            })
+            .collect()
+    };
+    let top: Vec<i64> = sprinkle(calibrate(u, sig, &rest, ROW + 6, CALIBRATION))
+        .into_iter()
+        .take(ROW)
+        .collect();
+    let picked: Vec<PlanRow> = p
+        .rows
+        .iter()
+        .filter(|r| r.id.starts_with("because:"))
+        .take(2)
+        .chain(p.rows.iter().filter(|r| r.id.starts_with("genre:")).take(1))
+        .map(|r| {
+            let keep: HashSet<i64> = sprinkle(r.items.iter().map(|i| i.0).collect())
+                .into_iter()
+                .collect();
+            PlanRow {
+                items: r
+                    .items
+                    .iter()
+                    .filter(|i| keep.contains(&i.0))
+                    .cloned()
+                    .collect(),
+                ..r.clone()
+            }
+        })
+        .collect();
+    let kids: Vec<i64> = if audience(u, sig).0 > 0.0 {
+        sprinkle(kid_ranked.iter().map(|s| s.id).take(ROW + 10).collect())
+            .into_iter()
+            .take(ROW)
+            .collect()
+    } else {
+        vec![]
+    };
+    Some(HomeLayout {
+        pick,
+        top,
+        picked,
+        kids,
+    })
 }
 
 /// A library title in today's charts: its id, the billboard's line for it, and whether the chart
@@ -1922,6 +2083,36 @@ mod tests {
         assert!(release_age(Some(1981), 2026, 5.0) < -1.0);
         // watches 90s sitcoms: a 1995 show is fine
         assert!(release_age(Some(1995), 2026, 25.0) > -0.1);
+    }
+
+    #[test]
+    fn grown_ups_only_ignores_the_childrens_history() {
+        let aged = |mut it: Item, age: i32| {
+            it.age = Some(age);
+            it
+        };
+        let u = Universe::new(vec![
+            aged(
+                item(1, true, 101, &["Animation", "Comedy"], 8.7, &[103]),
+                17,
+            ), // South Park
+            aged(item(2, true, 102, &["Animation"], 7.0, &[104]), 0), // Peppa Pig
+            aged(item(3, true, 103, &["Animation", "Comedy"], 7.6, &[]), 17), // Big Mouth
+            aged(item(4, true, 104, &["Animation"], 8.9, &[]), 0),    // Bluey
+        ]);
+        let mut sig = Signals {
+            seeds: vec![(1, 2.0), (2, 6.0)],
+            exclude: [1, 2].into(),
+            ..Default::default()
+        };
+        assert!(kid_majority(&u, &sig), "mostly Peppa Pig");
+        sig.no_kids = true;
+        assert!(!kid_majority(&u, &sig));
+        let r = rank(&u, &sig, &|_| true, 7);
+        assert!(r.iter().all(|s| s.id != 4), "no Bluey: {r:?}");
+        assert!(r.iter().any(|s| s.id == 3 && s.because == Some(1)));
+        let l = home_layout(&u, &sig, &|_| true, 7, false, &[], &HashMap::new()).unwrap();
+        assert!(l.kids.is_empty());
     }
 
     #[test]

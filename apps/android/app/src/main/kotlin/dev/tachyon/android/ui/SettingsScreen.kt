@@ -79,6 +79,11 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                     settings.profiles.forEach { p -> TButton("Open as ${p.name}", { vm.opensIn(p.id, def?.id) }, selected = choice == p.id, enabled = canEdit) }
                 }
                 Text(vm.profileMessage ?: "Open as a profile is for every app on this account; the other two are for this device.", color = TColors.Muted2, fontSize = 13.sp)
+                ToggleRow(
+                    "Grown-ups only",
+                    "The kids' cartoons in this profile's history stop counting, and no children's titles are suggested here.",
+                    vm.prefs?.noKids == true,
+                ) { if (vm.prefs != null) vm.setNoKids(it) }
             }
         }
         item {

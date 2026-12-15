@@ -161,6 +161,21 @@ pub(crate) fn country_name(code: &str) -> String {
     .to_string()
 }
 
+/// The billboard's line for a chart title: "#2 on Netflix in Australia", "Popular on Disney+ in the US".
+pub(crate) fn hero_label(c: &Chart, rank: usize) -> String {
+    // "Top 10 shows on Netflix in Australia" → "on Netflix in Australia"
+    let rest = c
+        .name
+        .find(" on ")
+        .map(|i| &c.name[i + 1..])
+        .unwrap_or(&c.name);
+    match c.kind.as_str() {
+        "official" | "top10" => format!("#{rank} {rest} today"),
+        "popular" => format!("Popular {rest}"),
+        _ => format!("#{rank} in {}", c.name),
+    }
+}
+
 /// Countries the admin can add.
 const PICKABLE: &[&str] = &["AU", "NZ", "US", "GB", "CA", "IE", "IN", "DE", "FR", "JP"];
 
@@ -1274,6 +1289,31 @@ mod tests {
         assert!(top10_feed("AU", "disney").is_none());
         // Netflix keeps its own official Top 10
         assert!(TOP10_FEEDS.iter().all(|(_, s, _, _)| *s != "netflix"));
+    }
+
+    #[test]
+    fn hero_labels() {
+        let c = |name: &str, kind: &str| Chart {
+            id: "x".into(),
+            name: name.into(),
+            service: None,
+            kind: kind.into(),
+            week: None,
+            items: vec![],
+            related: vec![],
+        };
+        assert_eq!(
+            hero_label(&c("Top 10 shows on Netflix in Australia", "official"), 2),
+            "#2 on Netflix in Australia today"
+        );
+        assert_eq!(
+            hero_label(&c("Popular films on Disney+ in the US", "popular"), 4),
+            "Popular on Disney+ in the US"
+        );
+        assert_eq!(
+            hero_label(&c("Staff picks", "custom"), 1),
+            "#1 in Staff picks"
+        );
     }
 
     #[test]

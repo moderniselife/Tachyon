@@ -195,6 +195,16 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
     val pick: (Profile) -> Unit = { p -> if (p.id == settings.profileId) onDone() else vm.pick(p) }
     if (vm.target?.hasPin == true) PinPad(vm) else ProfilePicker(
         settings, onPick = pick, onCancel = onCancel, error = vm.error ?: addError, busy = vm.busy,
+        onDefault = { id ->
+            scope.launch {
+                addError = null
+                val current = settings.profiles.firstOrNull { it.isDefault }?.id
+                runCatching {
+                    if (id != null) app.api.setDefaultProfile(id, true) else current?.let { app.api.setDefaultProfile(it, false) }
+                }.onSuccess { res -> res?.let { app.store.refreshAccount(it) } }
+                    .onFailure { addError = it.message ?: "Couldn't save that." }
+            }
+        },
         onAdd = { name, rating ->
             scope.launch {
                 addError = null
@@ -210,7 +220,7 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null) {
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null) {
     val tv = LocalIsTv.current
     var adding by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
@@ -265,6 +275,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                         Avatar(p.name, if (tv) 72.dp else 80.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
                         Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         if (p.hasPin) Text("PIN", color = TColors.Dim, fontSize = 11.sp)
+                        if (p.isDefault) Text("Opens first", color = TColors.Ink2, fontSize = 11.sp)
                     }
                 }
                 if (onAdd != null) item {
@@ -276,6 +287,18 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                             Text("+", fontSize = 34.sp, fontWeight = FontWeight.Light, color = TColors.Text)
                         }
                         Text("Add profile", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TColors.Ink2)
+                    }
+                }
+            }
+            // "When Tachyon opens": ask, or always open as one profile (every app on the account)
+            if (onDefault != null && settings.profiles.size > 1) {
+                val def = settings.profiles.firstOrNull { it.isDefault }?.id
+                Text("When Tachyon opens", color = TColors.Ink2, fontSize = 13.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 32.dp)) {
+                    item { TButton("Ask who's watching", { onDefault(null) }, selected = def == null, enabled = !busy) }
+                    items(settings.profiles.size) { i ->
+                        val p = settings.profiles[i]
+                        TButton("Always ${p.name}", { onDefault(p.id) }, selected = def == p.id, enabled = !busy)
                     }
                 }
             }

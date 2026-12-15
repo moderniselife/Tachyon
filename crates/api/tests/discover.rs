@@ -278,14 +278,14 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["title"] == "Because you liked Arrival")
+        .find(|r| r["title"] == "Because you loved Arrival")
         .expect("a row for the pick");
     let pick = d["pick"]["id"].as_str().unwrap().to_string();
     assert!(
         similar.iter().any(|s| s.0.to_string() == pick),
         "the pick is one of Arrival's neighbours: {d}"
     );
-    assert_eq!(d["pick"]["reason"], "Because you liked Arrival");
+    assert_eq!(d["pick"]["reason"], "Because you loved Arrival");
     assert!(because["items"].as_array().unwrap().len() >= 4);
     assert_eq!(d["genres"][0]["id"], "scifi", "loved genres first");
     // Not for me sinks: never the pick, never in the first row (the ranking itself is unit-tested).
@@ -301,7 +301,7 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
     let (s, h) = t.call("GET", "/home", None).await;
     assert_eq!(s, StatusCode::OK, "{h}");
     assert_eq!(h["hero"]["id"], d["pick"]["id"], "{h}");
-    assert_eq!(h["hero"]["label"], "Because you liked Arrival");
+    assert_eq!(h["hero"]["label"], "Because you loved Arrival");
     let ids: Vec<&str> = h["rows"]
         .as_array()
         .unwrap()
@@ -376,7 +376,7 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["title"] == "Because you liked Arrival"),
+            .any(|r| r["title"] == "Because you loved Arrival"),
         "a 1/5 cancels the heart: {d}"
     );
 

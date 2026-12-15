@@ -20,6 +20,10 @@ interface Auth {
   /** Adds a profile to the account and switches to it. */
   addProfile: (name: string, maxRating?: string | null) => Promise<void>;
   setProfileRating: (id: string, maxRating: string | null) => Promise<void>;
+  /** The account's profiles have been fetched since the app opened (the default may have changed elsewhere). */
+  profilesFresh: boolean;
+  /** Opened in the default profile this app start. */
+  startDone: boolean;
   /** Make a profile the one the account's apps open in (`null`: ask again). */
   setDefaultProfile: (id: string | null) => Promise<void>;
 }
@@ -58,6 +62,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(() => readJson<User | null>(USER_KEY, null));
   const [profiles, setProfiles] = useState<Profile[]>(() => readJson<Profile[]>(PROFILES_KEY, []));
   const [profileId, setProfileId] = useState<string | null>(() => readStore(PROFILE_KEY));
+  const [profilesFresh, setProfilesFresh] = useState(false);
+  // bumped when the default profile has been opened, so the app re-renders past the wait
+  const [startDone, setStartDone] = useState(false);
 
   const logout = useCallback(() => {
     // End the session on the server too, so the token is dead even if a copy of it is around.
@@ -72,6 +79,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileId(null);
     qc.clear();
   }, [qc]);
+
+  // The profiles as they are now (a default chosen on another device), once per app start.
+  useEffect(() => {
+    if (!token || !user || profilesFresh) return;
+    let live = true;
+    const settle = () => { if (live) setProfilesFresh(true); };
+    const t = setTimeout(settle, 2500); // a slow server doesn't hold the app up
+    api.get<LoginResponse>('/auth/me').then((res) => {
+      if (!live) return;
+      writeJson(PROFILES_KEY, res.profiles);
+      setProfiles(res.profiles);
+      settle();
+    }, settle);
+    return () => { live = false; clearTimeout(t); };
+  }, [token, user, profilesFresh]);
 
   // A session handed over by a native app has a token but no account details yet.
   useEffect(() => {
@@ -159,18 +181,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Opening Tachyon: straight into the account's default profile, once per app start.
   const started = useRef(false);
   useEffect(() => {
-    if (started.current || !token || profilePickedThisSession()) return;
-    const def = startProfile(profiles);
-    if (!def) return;
+    if (started.current || !token || profiles.length === 0 || !profilesFresh) return;
+    // only when the app opens: choosing a default later (on the picker, in Settings) doesn't switch
     started.current = true;
-    if (def.id === (profileId ?? profiles[0]?.id)) markProfilePicked();
-    else selectProfile(def.id).then(markProfilePicked, () => { started.current = false; });
-  }, [token, profiles, profileId, selectProfile]);
+    const def = startProfile(profiles);
+    if (!def || profilePickedThisSession()) return;
+    const opened = () => { markProfilePicked(); setStartDone(true); };
+    if (def.id === (profileId ?? profiles[0]?.id)) opened();
+    // can't switch (offline, say): carry on as the current profile
+    else selectProfile(def.id).then(opened, () => { markProfilePicked(); setStartDone(true); });
+  }, [token, profiles, profileId, selectProfile, profilesFresh]);
 
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile],
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile, profilesFresh, startDone }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile, profilesFresh, startDone],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

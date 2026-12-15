@@ -37,7 +37,6 @@ struct SettingsView: View {
                     .padding(Metrics.pick(4, tv: 12))
                 }
 
-                group("Profiles") { OpensInRow() }
 
                 group("Playback") {
                     Toggle(isOn: Binding(get: { app.evenOutVolume }, set: { app.setEvenOutVolume($0) })) {
@@ -85,6 +84,7 @@ struct SettingsView: View {
                         Button("Switch profile") { app.switchProfile() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
+                    OpensInRow()
                 }
 
                 if !app.profiles.isEmpty {

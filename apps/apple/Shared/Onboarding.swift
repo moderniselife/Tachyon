@@ -475,11 +475,28 @@ struct ProfilePickerView: View {
                                     .bodyText(Metrics.pick(16, tv: 26), weight: 500, style: .headline)
                                     .foregroundStyle(Palette.text)
                                     .lineLimit(1)
+                                if p.isDefault == true {
+                                    Label("Opens first", systemImage: "star.fill")
+                                        .bodyText(Metrics.pick(12, tv: 20), weight: 500, style: .caption1)
+                                        .foregroundStyle(Palette.soft)
+                                }
                             }
                             .padding(Metrics.pick(6, tv: 14))
                         }
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(16, tv: 30)))
-                        .accessibilityLabel(p.needsPin ? "Profile \(p.name), PIN protected" : "Profile \(p.name)")
+                        .accessibilityLabel((p.needsPin ? "Profile \(p.name), PIN protected" : "Profile \(p.name)") + (p.isDefault == true ? ", opens first" : ""))
+                        // press and hold: make it the profile Tachyon opens in
+                        .contextMenu {
+                            if p.isDefault == true {
+                                Button { Task { addError = await app.setDefaultProfile(nil) } } label: {
+                                    Label("Ask who's watching instead", systemImage: "person.2")
+                                }
+                            } else {
+                                Button { Task { addError = await app.setDefaultProfile(p.id) } } label: {
+                                    Label("Always open as \(p.name)", systemImage: "star")
+                                }
+                            }
+                        }
                     }
                     Button { newName = ""; addError = nil; adding = true } label: {
                         VStack(spacing: 12) {
@@ -501,6 +518,18 @@ struct ProfilePickerView: View {
                 .frame(maxWidth: Metrics.isTV ? 1200 : 520)
                 if let addError {
                     Text(addError).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange).multilineTextAlignment(.center)
+                }
+                if app.profiles.count > 1 {
+                    Menu {
+                        Button("Ask who's watching") { Task { addError = await app.setDefaultProfile(nil) } }
+                        ForEach(app.profiles) { p in
+                            Button("Always open as \(p.name)") { Task { addError = await app.setDefaultProfile(p.id) } }
+                        }
+                    } label: {
+                        Label("When Tachyon opens: \(app.profiles.first { $0.isDefault == true }.map { "open as \($0.name)" } ?? "ask")",
+                              systemImage: "chevron.up.chevron.down")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
                 }
                 Button("Sign out") { app.signOut() }
                     .buttonStyle(SecondaryButtonStyle())

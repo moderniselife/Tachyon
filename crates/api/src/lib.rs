@@ -775,9 +775,32 @@ async fn home(
 ) -> Result<Json<Home>, ApiError> {
     let q = state.qa(&a).await?;
     let mut home = q.home(a.profile).await?;
-    // Recommendations, like the big services: the day's pick is the billboard, and "Top picks"
-    // and "Because you liked …" follow Continue watching. The full set stays on Search.
-    match discover::home_recs(&q, a.profile).await {
+    let charts = if charts::on_home(state.catalog.pool()).await {
+        charts::current(&state, &a, &headers)
+            .await
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    // What's trending here that the library has, the services' own Top 10s first:
+    // the billboard is the one that suits this profile best.
+    let mut trending: Vec<(i64, String)> = vec![];
+    for c in charts
+        .iter()
+        .filter(|c| c.kind != "popular")
+        .chain(charts.iter().filter(|c| c.kind == "popular"))
+    {
+        for it in &c.items {
+            if let Some(id) = it.title_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
+                if !trending.iter().any(|t| t.0 == id) {
+                    trending.push((id, charts::hero_label(c, it.rank)));
+                }
+            }
+        }
+    }
+    // Recommendations, like the big services: "Top picks" and "Because you watched …" follow
+    // Continue watching. The full set stays on Search.
+    match discover::home_recs(&q, a.profile, &trending).await {
         Ok(Some(recs)) => {
             if let Some((id, reason)) = recs.pick {
                 if let Ok(d) = q.detail(TitleId(id), a.profile).await {
@@ -800,15 +823,11 @@ async fn home(
         Ok(None) => {}
         Err(e) => tracing::warn!("home recommendations: {e:?}"),
     }
-    if charts::on_home(state.catalog.pool()).await {
-        home.charts = charts::current(&state, &a, &headers)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|c| !c.items.is_empty())
-            .filter_map(|c| serde_json::to_value(c).ok())
-            .collect();
-    }
+    home.charts = charts
+        .into_iter()
+        .filter(|c| !c.items.is_empty())
+        .filter_map(|c| serde_json::to_value(c).ok())
+        .collect();
     Ok(Json(home))
 }
 

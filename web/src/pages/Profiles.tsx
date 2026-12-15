@@ -10,7 +10,7 @@ import { ApiError } from '../api/client';
 import { AUDIENCES } from '../lib/audience';
 
 export default function Profiles() {
-  const { profiles, profile, selectProfile, addProfile, user } = useAuth();
+  const { profiles, profile, selectProfile, addProfile, setDefaultProfile, user } = useAuth();
   const location = useLocation();
   const next = (location.state as { next?: string } | null)?.next ?? '/';
   const [adding, setAdding] = useState(false);
@@ -146,6 +146,7 @@ export default function Profiles() {
                         </svg>
                       )}
                     </span>
+                    {p.isDefault && <span className="profile-default">Opens first</span>}
                   </button>
                 </li>
               ))}
@@ -159,6 +160,16 @@ export default function Profiles() {
             {error && <p className="auth-error" role="alert">{error}</p>}
             {profiles.length === 0 && <p className="auth-sub">{user ? `Signed in as ${user.name}.` : ''} No profiles on this account.</p>}
             {profile && <button type="button" className="btn focusable" onClick={done}>Continue as {profile.name}</button>}
+            {profiles.length > 1 && !profile?.maxRating && (
+              <label className="profile-opens" htmlFor="pp-opens">
+                <span>When Tachyon opens</span>
+                <select id="pp-opens" className="input focusable" value={profiles.find((p) => p.isDefault)?.id ?? ''} disabled={busy}
+                  onChange={(e) => setDefaultProfile(e.target.value || null).catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not save that.'))}>
+                  <option value="">Ask who's watching</option>
+                  {profiles.map((p) => <option key={p.id} value={p.id}>Always open as {p.name}</option>)}
+                </select>
+              </label>
+            )}
           </>
         )}
       </div>

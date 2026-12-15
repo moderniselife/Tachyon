@@ -58,12 +58,12 @@ fun TachyonRoot(app: AppContainer) {
                         LoginScreen(vm, s.serverUrl) { scope.launch { app.store.clearServer() } }
                     }
                     // the account's default profile (Settings › When Tachyon opens): straight in
-                    !app.pickedThisLaunch && ProfileStart.of(s.profiles) != null ->
+                    !app.pickedThisLaunch && !app.startChecked && ProfileStart.of(s.profiles) != null ->
                         DefaultProfileStart(app, s, ProfileStart.of(s.profiles)!!) { app.pickedThisLaunch = true }
                     // "Who's watching?" when the app starts (as Plex does), and whenever no profile is chosen
                     (s.askProfileOnLaunch && !app.pickedThisLaunch && s.profiles.isNotEmpty()) || (s.profileId == null && s.profiles.size > 1) ->
-                        ProfileGate(app, s, onDone = { app.pickedThisLaunch = true })
-                    else -> MainNav(app, s)
+                        { SideEffect { app.startChecked = true }; ProfileGate(app, s, onDone = { app.pickedThisLaunch = true }) }
+                    else -> { SideEffect { app.startChecked = true }; MainNav(app, s) }
                 }
             }
             }

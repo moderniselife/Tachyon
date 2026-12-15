@@ -41,12 +41,16 @@ const Invite = lazy(() => import('./admin/Invite'));
 const Setup = lazy(() => import('./admin/Setup'));
 
 function RequireAuth() {
-  const { token, profiles } = useAuth();
+  const { token, profiles, profilesFresh } = useAuth();
   const location = useLocation();
   if (!token) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   // "Who's watching?" first when Tachyon opens, as Plex does (players and the picker itself excepted)
   const exempt = location.pathname === '/profiles' || location.pathname.startsWith('/play/') || location.pathname.startsWith('/live/') || location.pathname.startsWith('/youtube/watch/') || location.pathname.startsWith('/admin');
   // (an account with a default profile opens in it instead: lib/auth switches)
+  if (!exempt && profiles.length > 0 && !profilePickedThisSession()) {
+    // wait for the account's profiles as they are now: it may open straight into its default
+    if (!profilesFresh || startProfile(profiles)) return null;
+  }
   if (!exempt && profiles.length > 0 && askProfileOnStart() && !profilePickedThisSession() && !startProfile(profiles)) {
     return <Navigate to="/profiles" replace state={{ next: location.pathname + location.search }} />;
   }

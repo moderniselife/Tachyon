@@ -26,6 +26,8 @@ class AppContainer(private val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** A profile was picked since the app started: "Who's watching?" shows once per start. */
     var pickedThisLaunch by mutableStateOf(false)
+    /** The app has got past starting up (the default profile only applies then). */
+    var startChecked by mutableStateOf(false)
     val store = SettingsStore(context)
 
     private val _settings = MutableStateFlow<Settings?>(null)

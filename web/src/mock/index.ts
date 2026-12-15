@@ -1,6 +1,6 @@
 import { mockCharts } from './charts';
 
-let mockDefault: string | null = null;
+let mockDefault: string | null = (() => { try { return sessionStorage.getItem('mock.defaultProfile'); } catch { return null; } })();
 const mockWanted: { mediaType: 'movie' | 'tv'; tmdbId: number; title: string; year: number | null; poster: string | null; createdAt: string }[] = [
   { mediaType: 'movie', tmdbId: 1107, title: 'Charge', year: 2024, poster: '/mock-art/charge-poster.webp', createdAt: '2026-12-14T09:00:00Z' },
 ];
@@ -135,6 +135,10 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
     const on = !!(body as { default?: boolean } | undefined)?.default;
     mockDefault = on ? m[1] : mockDefault === m[1] ? null : mockDefault;
     const profiles = [{ id: 'p1', name: 'Joe', color: '#7C9CFF', hasPin: true }, { id: 'p2', name: 'Family', color: '#F0B35A' }, { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' }].map((p) => ({ ...p, isDefault: p.id === mockDefault }));
+    return json({ token: 'mock-token', user: { id: 'u1', name: 'joe', admin: true }, profiles });
+  }
+  if (method === 'GET' && path === '/auth/me') {
+    const profiles = [{ id: 'p1', name: 'Joe', color: '#7C9CFF' }, { id: 'p2', name: 'Family', color: '#F0B35A' }, { id: 'p3', name: 'Kids', color: '#5EEAD4', maxRating: 'PG' }].map((p) => ({ ...p, isDefault: p.id === mockDefault }));
     return json({ token: 'mock-token', user: { id: 'u1', name: 'joe', admin: true }, profiles });
   }
   if (method === 'GET' && path === '/wanted') return json({ items: mockWanted });

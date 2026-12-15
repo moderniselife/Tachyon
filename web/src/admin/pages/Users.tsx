@@ -94,6 +94,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
   const confirm = useConfirm();
   const [name, setName] = useState(user.name);
   const [admin, setAdmin] = useState(user.admin);
+  const [diagnostics, setDiagnostics] = useState(!!user.diagnostics);
   const [access, setAccess] = useState<string[] | null>(user.libraries);
   const [rp, setRp] = useState<UserRequestPerms>({ ...defaultRequestPerms, ...(user.requests ?? {}) });
   const [password, setPassword] = useState('');
@@ -101,7 +102,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
   const [shown, setShown] = useState(false);
   const nameErr = validateUsername(name);
   const passErr = password ? validatePassword(password) : null;
-  const dirty = name.trim() !== user.name || admin !== user.admin || JSON.stringify(access) !== JSON.stringify(user.libraries) || JSON.stringify(rp) !== JSON.stringify({ ...defaultRequestPerms, ...(user.requests ?? {}) });
+  const dirty = name.trim() !== user.name || admin !== user.admin || diagnostics !== !!user.diagnostics || JSON.stringify(access) !== JSON.stringify(user.libraries) || JSON.stringify(rp) !== JSON.stringify({ ...defaultRequestPerms, ...(user.requests ?? {}) });
 
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -109,7 +110,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
     if (nameErr) return;
     const bad = (q: UserRequestPerms['movieQuota']) => q !== null && parseQuota(String(q.limit), String(q.days)) === undefined;
     if (bad(rp.movieQuota) || bad(rp.seriesQuota)) return;
-    update.mutate({ id: user.id, name: name.trim(), admin, libraries: access, requests: rp }, { onSuccess: onClose });
+    update.mutate({ id: user.id, name: name.trim(), admin, diagnostics: !admin && diagnostics, libraries: access, requests: rp }, { onSuccess: onClose });
   };
   const changePassword = () => {
     setShown(true);
@@ -138,6 +139,16 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
         <Field label="Username" error={shown ? nameErr : null}><input className="field ad-input" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} /></Field>
         <div className="ad-field"><Toggle checked={admin} onChange={setAdmin} label="Administrator" description={me ? 'You cannot remove your own admin access.' : 'Can open this admin panel.'} /></div>
       </div>
+      {!admin && (
+        <div className="ad-field">
+          <Toggle
+            checked={diagnostics}
+            onChange={setDiagnostics}
+            label="Diagnostics (look only)"
+            description="Can read the server's logs, sessions, history and tasks to help find problems, with keys and passwords taken out of the logs. Can't change anything, not even its own watch history. For a support bot."
+          />
+        </div>
+      )}
       {!admin && <AccessPicker libraries={libraries} value={access} onChange={setAccess} />}
       <RequestPerms value={rp} onChange={setRp} admin={admin} />
       <section className="ad-subsection" aria-labelledby="pw-h">
@@ -247,7 +258,7 @@ export default function Users() {
 
   const userCols: Column<AdminUser>[] = [
     { key: 'name', header: 'User', sortable: true, cell: (u) => <div className="ad-user"><span className="ad-avatar" aria-hidden="true">{initials(u.name)}</span><strong>{u.name}</strong></div> },
-    { key: 'role', header: 'Role', sortable: true, cell: (u) => <Pill tone={u.admin ? 'accent' : 'muted'}>{u.admin ? 'Admin' : 'Member'}</Pill> },
+    { key: 'role', header: 'Role', sortable: true, cell: (u) => <Pill tone={u.admin ? 'accent' : 'muted'}>{u.admin ? 'Admin' : u.diagnostics ? 'Diagnostics' : 'Member'}</Pill> },
     { key: 'access', header: 'Libraries', cell: (u) => <span title={names(u.libraries).join(', ')}>{u.admin ? 'All libraries' : fmtAccess(u.libraries, libraries.length)}</span> },
     { key: 'profiles', header: 'Profiles', sortable: true, cell: (u) => <span className="ad-clip" title={u.profiles.map((p) => p.name).join(', ')}>{u.profiles.map((p) => p.name).join(', ')}</span> },
     { key: 'last', header: 'Last played', sortable: true, cell: (u) => fmtRelative(u.lastPlayed) },

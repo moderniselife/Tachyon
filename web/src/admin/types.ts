@@ -214,6 +214,8 @@ export interface AdminUser {
   id: string;
   name: string;
   admin: boolean;
+  /** The look-only diagnostics account (for a support bot): reads logs and health, changes nothing. */
+  diagnostics?: boolean;
   /** null = every library */
   libraries: string[] | null;
   maxRating: string | null;

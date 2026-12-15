@@ -322,7 +322,7 @@ struct CanaryQuery {
 
 async fn canary(
     State(st): State<ApiState>,
-    _a: AdminAuthed,
+    _a: crate::admin::DiagAuthed,
     Query(q): Query<CanaryQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let days = q.days.unwrap_or(7).clamp(1, KEEP_DAYS);

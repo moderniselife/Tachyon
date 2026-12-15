@@ -1003,7 +1003,7 @@ async fn admin_update_network(
 
 async fn admin_live_runs(
     State(state): State<ApiState>,
-    _a: AdminAuthed,
+    _a: crate::admin::DiagAuthed,
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({ "items": tv(&state)?.live_runs() })))
 }

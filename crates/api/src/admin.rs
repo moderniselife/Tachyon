@@ -254,8 +254,46 @@ pub fn permissions_json(admin: bool, libraries: Option<&[i64]>, max_rating: Opti
     Value::Object(m)
 }
 
+/// The diagnostics account: may read the admin's health pages (logs, sessions, history, tasks,
+/// the dashboard), with keys taken out of the logs, and change nothing (see `is_read_only`).
+pub fn is_diagnostics(perms: &Value) -> bool {
+    perms.get("diagnostics").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// An account that can only look: every request other than GET is refused.
+pub fn is_read_only(perms: &Value) -> bool {
+    perms.get("readOnly").and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// A caller with a valid token whose account is an admin; everyone else gets 403.
 pub struct AdminAuthed(pub Authed);
+
+/// An admin, or the diagnostics account: for pages that only show how the server is doing.
+/// `admin` is false for the diagnostics account, which gets keys taken out of what it reads.
+pub struct DiagAuthed {
+    pub authed: Authed,
+    pub admin: bool,
+}
+
+#[axum::async_trait]
+impl<S> FromRequestParts<S> for DiagAuthed
+where
+    ApiState: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let a = Authed::from_request_parts(parts, state).await?;
+        let st = ApiState::from_ref(state);
+        match aq::permissions_of(st.catalog.pool(), a.user).await? {
+            Some(p) if is_admin(&p) => Ok(DiagAuthed { authed: a, admin: true }),
+            Some(p) if is_diagnostics(&p) => Ok(DiagAuthed { authed: a, admin: false }),
+            Some(_) => Err(ApiError::forbidden("admin access required")),
+            None => Err(ApiError::unauthorized("user no longer exists")),
+        }
+    }
+}
 
 #[axum::async_trait]
 impl<S> FromRequestParts<S> for AdminAuthed
@@ -996,7 +1034,7 @@ pub fn redact_url(u: &str) -> String {
     format!("{scheme}{rest}")
 }
 
-async fn dashboard(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn dashboard(State(st): State<ApiState>, _d: DiagAuthed) -> Result<Json<Value>, ApiError> {
     let pool = st.catalog.pool();
     let cache_dir = st.admin.hooks.cache_dir();
     let cd = cache_dir.clone();
@@ -1039,7 +1077,7 @@ async fn workers(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
     Json(json!({ "enabled": hub.is_some(), "workers": hub.map(|h| h.list()).unwrap_or_default() }))
 }
 
-async fn sessions(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+async fn sessions(State(st): State<ApiState>, _d: DiagAuthed) -> Json<Value> {
     Json(json!({ "sessions": st.live_sessions() }))
 }
 
@@ -1064,7 +1102,7 @@ struct HistoryQuery {
 
 async fn history(
     State(st): State<ApiState>,
-    _a: AdminAuthed,
+    _d: DiagAuthed,
     Query(q): Query<HistoryQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
@@ -1406,6 +1444,7 @@ fn user_json(u: &aq::UserRow) -> Value {
         "id": u.id.to_string(),
         "name": u.name,
         "admin": is_admin(&u.permissions),
+        "diagnostics": is_diagnostics(&u.permissions),
         "libraries": libs.map(|l| l.iter().map(i64::to_string).collect::<Vec<_>>()),
         "maxRating": u.permissions.get("maxRating"),
         "requests": crate::reqperm::editable(&u.permissions, &Default::default()),
@@ -1553,6 +1592,23 @@ async fn update_user(
     };
     let mut perms = permissions_json(admin, libs.as_deref(), max_rating.as_deref());
     crate::reqperm::carry(&mut perms, &current, &b)?;
+    // The diagnostics account (for a support bot): reads the health pages and logs (keys taken
+    // out), changes nothing. Never an admin as well.
+    let diagnostics = match b.get("diagnostics") {
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| ApiError::bad_request("diagnostics must be true or false"))?,
+        None => is_diagnostics(&current),
+    };
+    if diagnostics && admin {
+        return Err(ApiError::bad_request(
+            "an admin can't also be the look-only diagnostics account",
+        ));
+    }
+    if diagnostics {
+        perms["diagnostics"] = json!(true);
+        perms["readOnly"] = json!(true);
+    }
     aq::update_user(pool, id, name.as_deref(), Some(&perms)).await?;
     let u = aq::users(pool)
         .await?
@@ -2036,7 +2092,7 @@ async fn reset_setting(
 
 // ---- tasks, logs, about -------------------------------------------------------------------
 
-async fn tasks(State(st): State<ApiState>, _a: AdminAuthed) -> Json<Value> {
+async fn tasks(State(st): State<ApiState>, _d: DiagAuthed) -> Json<Value> {
     Json(json!({ "tasks": st.admin.hooks.tasks() }))
 }
 
@@ -2077,10 +2133,15 @@ fn log_filter(q: &LogQuery) -> Result<LogFilter, ApiError> {
     })
 }
 
-async fn logs(_a: AdminAuthed, Query(q): Query<LogQuery>) -> Result<Json<Value>, ApiError> {
+async fn logs(a: DiagAuthed, Query(q): Query<LogQuery>) -> Result<Json<Value>, ApiError> {
     let f = log_filter(&q)?;
     let buf = LogBuffer::global();
-    let lines = buf.query(&f, q.limit.unwrap_or(500).clamp(1, 5000));
+    let mut lines = buf.query(&f, q.limit.unwrap_or(500).clamp(1, 5000));
+    if !a.admin {
+        for l in &mut lines {
+            l.message = crate::logbuf::redact(&l.message);
+        }
+    }
     Ok(Json(
         json!({ "lines": lines, "latest": buf.latest(), "capacity": crate::logbuf::CAPACITY }),
     ))
@@ -2127,7 +2188,7 @@ async fn log_stream(
     Ok(Sse::new(head.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
 
-async fn about(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+async fn about(State(st): State<ApiState>, _d: DiagAuthed) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({
         "name": "Tachyon",
         "version": env!("CARGO_PKG_VERSION"),

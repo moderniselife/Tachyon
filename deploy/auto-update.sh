@@ -1,0 +1,52 @@
+#!/bin/bash
+# Installs the newest server-nightly build (see .github/workflows/server-nightly.yml) by itself:
+# run it every few minutes from cron, in the folder with the server, deploy.sh and
+# deploy-when-idle.sh:
+#   */5 * * * * cd /path/to/tachyon && ./auto-update.sh >> auto-update.log 2>&1
+# It downloads a build only when it's newer than the one running (GitHub's compare says so), checks
+# both files against server.json's checksums, stages them as tachyon.new and web.pending, and
+# starts deploy-when-idle.sh, which swaps them in once nobody is watching anything.
+set -euo pipefail
+cd "$(dirname "$0")"
+exec 9>.auto-update.lock
+flock -n 9 || exit 0
+
+REPO=${TACHYON_REPO:-moderniselife/Tachyon}
+BASE="https://github.com/$REPO/releases/download/server-nightly"
+log() { echo "$(date -u +%FT%TZ) $*"; }
+commit_of() { [ -x "$1" ] && "$1" --version 2>/dev/null | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p' || true; }
+
+meta=$(curl -fsSL -m 30 "$BASE/server.json") || exit 0
+want=$(printf '%s' "$meta" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')
+short=${want:0:12}
+running=$(commit_of ./tachyon)
+pending=$(commit_of ./tachyon.new)
+[ "$short" = "$running" ] && exit 0
+waiter_running() { ps -eo args | grep -q '^/bin/bash ./deploy-when-idle.sh'; }
+start_waiter() { waiter_running || { setsid nohup ./deploy-when-idle.sh > deploy-when-idle.log 2>&1 & }; }
+if [ "$short" = "$pending" ]; then start_waiter; exit 0; fi
+
+# never go backwards: only a build that's ahead of the running one
+if [ -n "$running" ]; then
+  status=$(curl -fsSL -m 30 "https://api.github.com/repos/$REPO/compare/$running...$want" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))') || exit 0
+  [ "$status" = "ahead" ] || { log "nightly $short is $status of running $running: skipped"; exit 0; }
+fi
+
+tmp=$(mktemp -d .auto-update.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+for f in tachyon-x86_64-linux.xz tachyon-web.tgz; do
+  curl -fsSL -m 600 -o "$tmp/$f" "$BASE/$f"
+  sum=$(printf '%s' "$meta" | python3 -c "import json,sys; print(json.load(sys.stdin)['sha256']['$f'])")
+  echo "$sum  $tmp/$f" | sha256sum -c --quiet - || { log "$f: checksum mismatch (still uploading?), next time"; exit 0; }
+done
+xz -dc "$tmp/tachyon-x86_64-linux.xz" > "$tmp/tachyon"
+chmod +x "$tmp/tachyon"
+[ "$(commit_of "$tmp/tachyon")" = "$short" ] || { log "the downloaded binary isn't $short"; exit 1; }
+mkdir "$tmp/web" && tar -xzf "$tmp/tachyon-web.tgz" -C "$tmp/web"
+[ -f "$tmp/web/index.html" ] || { log "the web bundle has no index.html"; exit 1; }
+mv "$tmp/tachyon" tachyon.new
+rm -rf web.pending && mv "$tmp/web" web.pending
+log "staged $short ($(printf '%s' "$meta" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("subject",""))'))"
+[ -x ./deploy-status.sh ] && ./deploy-status.sh waiting "until nobody has played anything for 3 minutes" || true
+start_waiter

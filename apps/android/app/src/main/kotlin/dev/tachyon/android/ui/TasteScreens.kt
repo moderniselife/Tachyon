@@ -341,7 +341,7 @@ fun DiscoverSection(vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) 
     LaunchedEffect(Unit) { vm.loadDiscover() }
     val page = (vm.discover as? Load.Ok)?.value
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 28.dp else 22.dp)) {
-        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = 4.dp)) {
+        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
             item { Chip("For you", vm.genre == null) { vm.chooseGenre(null) } }
             items(page?.genres.orEmpty(), key = { it.id }) { g -> Chip(g.name, vm.genre == g.id) { vm.chooseGenre(g.id) } }
             item { Chip("Surprise me", false) { vm.surprise() } }
@@ -363,7 +363,7 @@ fun DiscoverSection(vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) 
                         Text(row.title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 22.sp else 19.sp)
                         row.subtitle?.let { Text(it, color = TColors.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
-                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = 6.dp)) {
+                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
                         items(row.items, key = { it.id }) { c ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val open = { vm.recordOpen(c.id); onOpen(c) }

@@ -50,7 +50,7 @@ fun FindSubtitlesPanel(vm: PlayerVm, session: PlaySession, positionMs: Long, onC
             Text("Find subtitles", style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
             TButton("Close", onClose)
         }
-        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(FocusRoom)) {
             items(SubtitleLogic.options(lang), key = { it.first }) { (code, name) ->
                 Box(if (code == lang) Modifier.focusRequester2(first) else Modifier) { Chip(name, code == lang) { lang = code } }
             }

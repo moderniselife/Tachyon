@@ -37,7 +37,7 @@ fun ChartRow(app: AppContainer, chart: Chart, actions: ChartActions, onSeeAll: (
     val pad = if (tv) 48.dp else 20.dp
     var open by remember { mutableStateOf<ChartItem?>(null) }
     Section(chart.name, onTitle = onSeeAll) {
-        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(chart.items, key = { "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { item ->
                 ChartCard(item) { if (item.titleId != null) actions.openTitle(item.titleId) else open = item }
             }

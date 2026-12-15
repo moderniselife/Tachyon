@@ -141,7 +141,19 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }.build()
     }
     val player = remember {
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
+        // A TV sends Dolby audio as-is to the TV or soundbar (passthrough), and passthrough can't
+        // change speed: at any speed but normal, decode it here instead so faster / slower works.
+        val decodeAudio = tv && vm.speed != 1f
+        val renderers = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(ctx: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink? =
+                if (decodeAudio) {
+                    @Suppress("DEPRECATION")
+                    androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(ctx)
+                        .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                        .build()
+                } else super.buildAudioSink(ctx, enableFloatOutput, enableAudioTrackPlaybackParams)
+        }.setEnableDecoderFallback(true)
+        ExoPlayer.Builder(context, renderers).build().apply {
             val item = mediaItem(0)
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
             setPlaybackSpeed(vm.speed)
@@ -151,11 +163,51 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
     }
 
-    // Subtitles out of step with the picture: reload them moved (the picture carries on from here).
+    // Subtitles out of step with the picture. For our own WebVTT tracks the cues are read once and
+    // shown moved in the player's own subtitle view, so nudging never touches the stream (it used to
+    // reload it, and the picture buffered on every press). Any other track: reload it moved.
     var subOffset by remember { mutableIntStateOf(0) }
+    var shifted by remember { mutableStateOf<List<dev.tachyon.android.util.WebVtt.Cue>?>(null) }
+    var shiftedLang by remember { mutableStateOf<String?>(null) }
+    val playerView = remember { mutableStateOf<PlayerView?>(null) }
+    val subScope = androidx.compose.runtime.rememberCoroutineScope()
+    fun dropShift() {
+        if (shifted == null) return
+        shifted = null
+        subOffset = 0
+        playerView.value?.subtitleView?.setCues(emptyList())
+    }
     fun nudgeSubtitles(by: Int) {
         val next = SubtitleTiming.nudge(subOffset, by)
         if (next == subOffset) return
+        if (shifted != null) {
+            subOffset = next
+            if (next == 0) {
+                // back in sync: the player's own subtitles again
+                shifted = null
+                playerView.value?.subtitleView?.setCues(emptyList())
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(shiftedLang).build()
+            }
+            return
+        }
+        val on = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+        val track = on?.id?.let { id -> session.subtitles.firstOrNull { id.endsWith("sub-${it.index}") } }
+        val url = track?.let { Urls.media(media.base, it.url, media.token) }
+        if (url != null) {
+            subOffset = next
+            shiftedLang = on.language
+            subScope.launch {
+                val cues = runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.tachyon.android.util.WebVtt.parse(java.net.URL(url).readText()) }
+                }.getOrNull()
+                if (cues.isNullOrEmpty() || subOffset == 0) return@launch
+                shifted = cues
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            }
+            return
+        }
         subOffset = next
         val chosen = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
             ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -167,8 +219,50 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         player.prepare()
     }
 
+    // moved subtitles: the cue for (picture time − offset), into the player's own subtitle view
+    LaunchedEffect(shifted, subOffset) {
+        val cues = shifted ?: return@LaunchedEffect
+        var shown: List<dev.tachyon.android.util.WebVtt.Cue>? = null
+        while (true) {
+            val now = dev.tachyon.android.util.WebVtt.at(cues, player.currentPosition - subOffset)
+            if (now != shown) {
+                shown = now
+                playerView.value?.subtitleView?.setCues(now.map { androidx.media3.common.text.Cue.Builder().setText(it.text).build() })
+            }
+            delay(100)
+        }
+    }
+
     // swiping home while it plays shrinks it into Picture in Picture
     PipWhilePlaying(player, tv)
+    // On a TV, leaving for another app lets that app take the hardware video decoder; holding on to ours
+    // left a frozen picture on return. Let go when the app is left, and reopen at the same spot after.
+    if (tv) {
+        val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(player, lifecycle) {
+            var resumeAt = -1L
+            var wasPlaying = false
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                when (e) {
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> if (player.playbackState != Player.STATE_IDLE) {
+                        resumeAt = player.currentPosition
+                        wasPlaying = player.playWhenReady
+                        player.pause()
+                        player.stop()
+                    }
+                    androidx.lifecycle.Lifecycle.Event.ON_START -> if (resumeAt >= 0) {
+                        player.seekTo(resumeAt)
+                        player.prepare()
+                        player.playWhenReady = wasPlaying
+                        resumeAt = -1
+                    }
+                    else -> {}
+                }
+            }
+            lifecycle.addObserver(obs)
+            onDispose { lifecycle.removeObserver(obs) }
+        }
+    }
     val inPip = LocalInPip.current
 
     var position by remember { mutableLongStateOf(0L) }
@@ -393,6 +487,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     this.player = player
                     isFocusable = false
+                    playerView.value = this
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -480,13 +575,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
             }
         } else if (menu != Menu.None) {
-            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset) {
+            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset, shifted) {
                 when (menu) {
-                    Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm, subOffset, ::nudgeSubtitles) { menu = Menu.Find }
+                    Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm, subOffset, ::nudgeSubtitles, onFind = { menu = Menu.Find }, shiftedLang = if (shifted != null) shiftedLang ?: "" else null, onDropShift = ::dropShift)
                     Menu.Version -> versionOptions(session, vm, position)
                     Menu.Chapters -> chapterOptions(session.chapters, position) { seekTo(it) }
                     Menu.Cast -> castOptions(cast)
-                    else -> audioOptions(player, tracks, session, vm, position)
+                    else -> audioOptions(player, tracks, session, vm, position, tv)
                 }
             }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
@@ -684,7 +779,11 @@ private fun trackLabel(t: PlayTrack, fallback: String): String =
     TrackLabels.label(t.language, t.title, null, null, fallback).let { l -> if (t.codec.isNotBlank()) "$l · ${t.codec.uppercase()}" else l }
 
 /** Subtitles: Off, every text track ExoPlayer exposes (sideloaded WebVTT and embedded), then image tracks that need burn-in. */
-private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, offset: Int, onNudge: (Int) -> Unit, onFind: () -> Unit): List<MenuOption> {
+private fun subtitleOptions(
+    player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, offset: Int, onNudge: (Int) -> Unit, onFind: () -> Unit,
+    /** The subtitles showing are our own moved copy (the player's text track is off meanwhile). */
+    shiftedLang: String? = null, onDropShift: () -> Unit = {},
+): List<MenuOption> {
     val out = mutableListOf<MenuOption>()
     var anySelected = false
     val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -693,16 +792,19 @@ private fun subtitleOptions(player: ExoPlayer, tracks: Tracks, session: PlaySess
         for (i in 0 until g.length) {
             if (!g.isTrackSupported(i)) continue
             val f = g.getTrackFormat(i)
-            val sel = g.isTrackSelected(i) && vm.subtitleIndex == null
+            val sel = (g.isTrackSelected(i) || (shiftedLang != null && f.language == shiftedLang)) && vm.subtitleIndex == null
             anySelected = anySelected || sel
             textOpts += MenuOption(TrackLabels.label(f.language, f.label, null, null, "Subtitle ${textOpts.size + 1}"), sel) {
+                onDropShift()
                 if (vm.subtitleIndex != null) vm.reload(subtitleIndex = null, startMs = player.currentPosition)
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
             }
         }
     }
+    if (shiftedLang != null) anySelected = true
     out += MenuOption("Off", !anySelected && vm.subtitleIndex == null) {
+        onDropShift()
         if (vm.subtitleIndex != null) vm.reload(subtitleIndex = null, startMs = player.currentPosition)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
     }
@@ -749,11 +851,14 @@ private fun castSubtitleOptions(tracks: List<CastLogic.TextTrack>, active: Int?,
 
 /** Audio: the file's tracks from the server (switching needs a new play call with audioIndex), else ExoPlayer's own. */
 /** The audio tracks, then playback speeds. */
-private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> =
+private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long, tv: Boolean): List<MenuOption> =
     audioTrackOptions(player, tracks, session, vm, position) + SPEEDS.map { r ->
         MenuOption("Speed: " + if (r == 1f) "Normal" else "${if (r % 1f == 0f) r.toInt().toString() else r.toString()}\u00D7", vm.speed == r) {
+            val wasNormal = vm.speed == 1f
             vm.speed = r
-            player.setPlaybackSpeed(r)
+            // On a TV, going to or from normal speed swaps passthrough for decoding: restart the stream here.
+            if (tv && wasNormal != (r == 1f)) vm.reload(audioIndex = vm.audioIndex, subtitleIndex = vm.subtitleIndex, startMs = player.currentPosition)
+            else player.setPlaybackSpeed(r)
         }
     }
 

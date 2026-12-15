@@ -167,6 +167,10 @@ internal fun TitleBody(
         if (tv) {
             // On a TV the artwork fills the screen, lightly blurred all over, with no dark sheet.
             ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.fillMaxSize().blur(14.dp), corner = 0.dp, showTitleWhenEmpty = false) {}
+            // Auto contrast: as dark as this art needs for white text (episodes run the full width) to stay
+            // readable: a light touch on dark art, heavy on bright or white art.
+            val scrim = rememberArtScrim(d.art)
+            Box(Modifier.fillMaxSize().background(TColors.Ground.copy(alpha = scrim)))
         } else {
             ArtBox(d.art, d.title, ArtKind.Backdrop, Modifier.fillMaxWidth().offset(y = -inset).height(sheetTop + 48.dp + inset), corner = 0.dp, showTitleWhenEmpty = false) {
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to TColors.Ground.copy(alpha = 0.7f))))
@@ -270,7 +274,7 @@ internal fun TitleBody(
                         )
                     }
 
-                    if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
                         items(d.seasons, key = { it.id }) { s -> Chip(s.title, selectedSeasonId == s.id) { onSelectSeason(s) } }
                     }
                     when (val eps = episodes) {

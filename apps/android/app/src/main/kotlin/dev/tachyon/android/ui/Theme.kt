@@ -123,6 +123,13 @@ fun TachyonTheme(accent: Color, isTv: Boolean, content: @Composable () -> Unit) 
 }
 
 /**
+ * Room to leave around a row of focusable things: on a TV the focus lift and ring draw up to ~15dp
+ * outside an item, and a lazy row clips at its edges, so without this the focused pill is cut off.
+ */
+val FocusRoom: androidx.compose.ui.unit.Dp
+    @Composable get() = if (LocalIsTv.current) 16.dp else 6.dp
+
+/**
  * Focus = lift (scale 1.08 on TV, 1.04 elsewhere, spring) + a light edge. On touch devices it only
  * appears for keyboard / D-pad navigation.
  */

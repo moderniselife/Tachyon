@@ -122,16 +122,33 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
     });
 }
 
-fn busy(app: &App) -> bool {
+/// Files read in the last two minutes (about one per person watching).
+fn active_files(app: &App) -> usize {
     app.open
         .lock()
         .unwrap()
         .values()
-        .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+        .filter(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+        .count()
+}
+
+fn busy(app: &App) -> bool {
+    active_files(app) > 0
 }
 
 async fn wait_until_idle(app: &App) {
     while busy(app) {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+/// Intro detection reads only a few minutes of audio per episode, and Skip intro is wanted by
+/// whoever is watching now: it waits only while more than this many files are being played.
+/// (Waiting for no one at all meant it almost never ran on a server people use all day.)
+const MARKERS_MAX_ACTIVE: usize = 2;
+
+async fn wait_until_quiet(app: &App) {
+    while active_files(app) > MARKERS_MAX_ACTIVE {
         tokio::time::sleep(Duration::from_secs(30)).await;
     }
 }
@@ -347,7 +364,7 @@ async fn markers_loop(
     loop {
         failed.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
         let skip: Vec<i64> = failed.keys().copied().collect();
-        wait_until_idle(&app).await;
+        wait_until_quiet(&app).await;
         let season = match next_season(&catalog, &skip).await {
             Ok(Some(s)) => s,
             Ok(None) => {
@@ -370,7 +387,7 @@ async fn markers_loop(
         tasks.start("markers");
         let mut probed = Vec::new();
         for ep in eps {
-            wait_until_idle(&app).await;
+            wait_until_quiet(&app).await;
             match probe_episode(&s.ffmpeg, &ep, method).await {
                 Ok(p) => probed.push(p),
                 Err(e) => {

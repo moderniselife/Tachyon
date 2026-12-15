@@ -241,7 +241,7 @@ private fun RelatedRow(title: String, items: List<ChartItem>, onOpenTitle: (Stri
     val tv = LocalIsTv.current
     val w = if (tv) 220.dp else 200.dp
     Section(title) {
-        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = if (tv) 48.dp else 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = if (tv) 48.dp else 20.dp, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(items.filter { it.titleId != null }, key = { "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { it ->
                 Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvClickable(10f, tv) { onOpenTitle(it.titleId!!) }.clip(RoundedCornerShape(10.dp)).background(TColors.Fill1)) {

@@ -197,7 +197,7 @@ fun YouTubeScreen(vm: YouTubeVm, header: @Composable () -> Unit, onPlay: (String
                     if (d.`continue`.isNotEmpty()) {
                         full { Text("Continue watching", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp) }
                         full {
-                            LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(FocusRoom)) {
                                 items(d.`continue`, key = { it.id }) { YouTubeCard(it, { onPlay(it.id) }, Modifier.width(if (tv) 240.dp else 240.dp)) }
                             }
                         }

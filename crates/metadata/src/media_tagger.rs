@@ -541,13 +541,14 @@ impl MediaTagger {
             folder.to_string()
         };
         let g = guess_from_path(&task.path);
-        let title = nonempty(meta.album.as_deref()).unwrap_or_else(|| {
-            if folder.is_empty() {
-                name_title.clone()
-            } else {
-                file_name(folder).to_string()
-            }
-        });
+        // a release folder ("Author-Book_Title-Unabridged-MP3") names both the book and its author
+        let (folder_author, folder_title, _) = if folder.is_empty() {
+            (None, name_title.clone(), None)
+        } else {
+            tachyon_media::names::tidy_release(file_name(folder))
+        };
+        let author = author.or(folder_author);
+        let title = nonempty(meta.album.as_deref()).unwrap_or(folder_title);
         let book = NewBook {
             library_id: task.library_id.0,
             kind: "audiobook".into(),

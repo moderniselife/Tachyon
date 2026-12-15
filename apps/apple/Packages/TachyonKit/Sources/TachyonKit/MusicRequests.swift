@@ -223,20 +223,55 @@ public struct SuggestedArtist: Decodable, Hashable, Sendable, Identifiable {
     public var id: String { mbid }
 }
 
+/// Tonight's pick on a picks page: one item and why it's there.
+public struct PicksHero<Item: Decodable & Hashable & Sendable>: Decodable, Hashable, Sendable {
+    public let item: Item
+    public let reason: String
+}
+
+/// A genre chip on a picks page: pass `id` back as `genre`.
+public struct PicksGenre: Decodable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+}
+
+/// Shown instead of rows when there's nothing yet: what's missing and what to do.
+public struct PicksEmpty: Decodable, Hashable, Sendable {
+    public let title: String
+    public let message: String
+    public let canRequest: Bool
+}
+
 /// `/music/discover`: rows of album picks, and artists like yours that the library doesn't have.
+/// Everything after `suggestedArtists` is optional: older servers don't send it.
 public struct MusicPicks: Decodable, Hashable, Sendable {
     public let rows: [PickRow<AlbumCard>]
     public let suggestedArtists: [SuggestedArtist]
+    public let suggestedTitle: String?
+    public let genres: [PicksGenre]?
+    public let pick: PicksHero<AlbumCard>?
+    public let empty: PicksEmpty?
+    public let canRequest: Bool?
 }
 
 /// `/books/discover`: rows of book picks, and books by your authors that no library has.
 public struct BookPicks: Decodable, Hashable, Sendable {
     public let rows: [PickRow<BookCard>]
     public let suggestedBooks: [BookHit]
+    public let suggestedTitle: String?
+    public let genres: [PicksGenre]?
+    public let pick: PicksHero<BookCard>?
+    public let empty: PicksEmpty?
+    public let canRequest: Bool?
 }
 
 public extension TachyonClient {
-    func musicPicks() async throws -> MusicPicks { try await get("/music/discover") }
+    /// `genre` narrows to a chip, `pick` walks down "Something else".
+    func musicPicks(genre: String? = nil, pick: Int = 0) async throws -> MusicPicks {
+        try await get("/music/discover", query: ["genre": genre, "pick": pick > 0 ? String(pick) : nil])
+    }
     /// `kind` ("audiobook" or "ebook") narrows the picks to one form; nil is both.
-    func bookPicks(kind: String? = nil) async throws -> BookPicks { try await get("/books/discover", query: ["kind": kind]) }
+    func bookPicks(kind: String? = nil, genre: String? = nil, pick: Int = 0) async throws -> BookPicks {
+        try await get("/books/discover", query: ["kind": kind, "genre": genre, "pick": pick > 0 ? String(pick) : nil])
+    }
 }

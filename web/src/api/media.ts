@@ -64,20 +64,33 @@ export function useSaveProgress(id: string) {
 
 // ---- picks (music and books) ----
 
-export interface MusicPicks {
+/** What the picks pages add on top of their rows (older servers send none of it). */
+export interface PicksExtras<T> {
+  /** Tonight's pick: one item and why it's there. */
+  pick?: { item: T; reason: string } | null;
+  /** Genre chips: pass `id` back as `genre`. */
+  genres?: { id: string; name: string }[];
+  /** The heading over the suggestions to request. */
+  suggestedTitle?: string;
+  /** Set when there's nothing to show yet: what's missing and what to do. */
+  empty?: { title: string; message: string; canRequest: boolean } | null;
+  canRequest?: boolean;
+}
+
+export interface MusicPicks extends PicksExtras<AlbumCard> {
   rows: { id: string; title: string; items: AlbumCard[] }[];
   /** Artists like the ones this profile plays that the library doesn't have (when music can be requested). */
   suggestedArtists: { mbid: string; name: string }[];
 }
 
-export interface BookPicks {
+export interface BookPicks extends PicksExtras<BookCard> {
   rows: { id: string; title: string; items: BookCard[] }[];
   /** Other books by the authors this profile reads, not in any library (when books can be requested). */
   suggestedBooks: { work: string; title: string; author?: string | null; year?: number | null; cover?: string | null }[];
 }
 
-export const useMusicPicks = (library: string) =>
-  useQuery({ queryKey: ['music', 'picks', library], queryFn: ({ signal }) => api.get<MusicPicks>('/music/discover', { library }, signal), staleTime: 5 * 60_000 });
+export const useMusicPicks = (library: string, genre = '', pick = 0, enabled = true) =>
+  useQuery({ enabled, queryKey: ['music', 'picks', library, genre, pick], queryFn: ({ signal }) => api.get<MusicPicks>('/music/discover', { library, genre, pick: pick || undefined }, signal), staleTime: 5 * 60_000 });
 
-export const useBookPicks = (library: string, kind = '') =>
-  useQuery({ queryKey: ['books', 'picks', library, kind], queryFn: ({ signal }) => api.get<BookPicks>('/books/discover', { library, kind }, signal), staleTime: 5 * 60_000 });
+export const useBookPicks = (library: string, kind = '', genre = '', pick = 0, enabled = true) =>
+  useQuery({ enabled, queryKey: ['books', 'picks', library, kind, genre, pick], queryFn: ({ signal }) => api.get<BookPicks>('/books/discover', { library, kind, genre, pick: pick || undefined }, signal), staleTime: 5 * 60_000 });

@@ -39,3 +39,22 @@ class BookLogicTest {
         assertEquals(true, st.books)
     }
 }
+
+class PicksExtrasTest {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    @Test fun readsGenresEmptyStateAndOlderServers() {
+        val old = json.decodeFromString(dev.tachyon.android.data.MusicPicks.serializer(), """{"rows":[],"suggestedArtists":[]}""")
+        assertEquals(null, old.pick)
+        assertEquals(0, old.genres.size)
+        val p = json.decodeFromString(
+            dev.tachyon.android.data.BookPicks.serializer(),
+            """{"rows":[],"suggestedBooks":[],"suggestedTitle":"Trending to request","canRequest":true,
+               "genres":[{"id":"fantasy","name":"Fantasy"}],"pick":null,
+               "empty":{"title":"No audiobooks yet","message":"Request one below.","canRequest":true}}""",
+        )
+        assertEquals("Fantasy", p.genres[0].name)
+        assertEquals("No audiobooks yet", p.empty?.title)
+        assertEquals("Trending to request", p.suggestedTitle)
+    }
+}

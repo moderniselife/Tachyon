@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { ApiError } from '../../api/client';
-import { useBookPicks, useMusicPicks } from '../../api/media';
+import type { AlbumCard, BookCard } from '../../api/types';
+import { useBookPicks, useMusicPicks, type BookPicks, type MusicPicks } from '../../api/media';
 import { musicStatusLabel, useRequestBook, useRequestMusic } from '../../api/requests';
 import { Row } from '../../components/Cards';
 import { AlbumTile, BookTile } from './MediaCards';
@@ -85,5 +87,81 @@ export function BookPicks({ library, kind = '' }: { library: string; kind?: 'aud
         </section>
       )}
     </>
+  );
+}
+
+type DiscoverMedia = 'music' | 'audiobook' | 'ebook';
+
+/** Discover's page for music, audiobooks or e-books: genre chips, tonight's pick, rows, and things to request. */
+export function MediaDiscover({ media }: { media: DiscoverMedia }) {
+  const [genre, setGenre] = useState('');
+  const [pick, setPick] = useState(0);
+  const music = media === 'music';
+  const m = useMusicPicks('', music ? genre : '', pick, music);
+  const b = useBookPicks('', music ? '' : media, music ? '' : genre, pick, !music);
+  const q = music ? m : b;
+  const data = q.data as (MusicPicks & BookPicks) | undefined;
+  const choose = (g: string) => {
+    setGenre(g);
+    setPick(0);
+  };
+  if (q.isLoading) return <p className="search-note">Finding picks…</p>;
+  if (q.isError || !data) return <p className="empty" role="alert">Couldn’t load picks. Check the connection and try again.</p>;
+  const rows = data.rows ?? [];
+  const genres = data.genres ?? [];
+  const heroItem = data.pick?.item;
+  const tile = (it: AlbumCard | BookCard) => (music ? <AlbumTile key={it.id} album={it as AlbumCard} /> : <BookTile key={it.id} book={it as BookCard} />);
+  const suggestedArtists = data.suggestedArtists ?? [];
+  const suggestedBooks = data.suggestedBooks ?? [];
+  const surprise = () => {
+    if (genres.length) choose(genres[Math.floor(Math.random() * genres.length)].id);
+    setPick(Math.floor(Math.random() * 12));
+  };
+  return (
+    <div className="picks">
+      {(genres.length > 0) && (
+        <div className="disc-chips" role="group" aria-label="Narrow by genre">
+          <button type="button" className={`chip focusable ${genre === '' ? 'is-on' : ''}`} aria-pressed={genre === ''} onClick={() => choose('')}>For you</button>
+          {genres.map((g) => (
+            <button key={g.id} type="button" className={`chip focusable ${genre === g.id ? 'is-on' : ''}`} aria-pressed={genre === g.id} onClick={() => choose(g.id)}>{g.name}</button>
+          ))}
+          <button type="button" className="chip focusable" onClick={surprise}>Surprise me</button>
+        </div>
+      )}
+      {data.empty && (
+        <div className="pick-empty glass-thin" role="status">
+          <strong>{data.empty.title}</strong>
+          <p>{data.empty.message}</p>
+        </div>
+      )}
+      {heroItem && (
+        <article className="pick-hero glass-thin" aria-label="Tonight’s pick">
+          <div className="pick-hero-art">{tile(heroItem)}</div>
+          <div className="pick-hero-text">
+            <span className="disc-pick-label">Tonight’s pick</span>
+            <h2>{heroItem.title}</h2>
+            <span className="why"><i aria-hidden="true" />{data.pick?.reason}</span>
+            <button type="button" className="btn focusable" onClick={() => setPick((p) => p + 1)}>Something else</button>
+          </div>
+        </article>
+      )}
+      {rows.map((r) => (
+        <Row key={r.id} title={r.title} id={r.id} className="row-poster">
+          {(r.items as (AlbumCard | BookCard)[]).map(tile)}
+        </Row>
+      ))}
+      {suggestedArtists.length > 0 && (
+        <section className="pick-suggests" aria-labelledby="pick-artists">
+          <h2 className="section-title" id="pick-artists">{data.suggestedTitle ?? 'Artists you might like'}</h2>
+          <div className="pick-suggest-list">{suggestedArtists.map((s) => <SuggestedArtist key={s.mbid} {...s} />)}</div>
+        </section>
+      )}
+      {suggestedBooks.length > 0 && (
+        <section className="pick-suggests" aria-labelledby="pick-books">
+          <h2 className="section-title" id="pick-books">{data.suggestedTitle ?? 'More by authors you read'}</h2>
+          <div className="pick-suggest-list">{suggestedBooks.map((s) => <SuggestedBook key={s.work} {...s} kind={media === 'music' ? undefined : media} />)}</div>
+        </section>
+      )}
+    </div>
   );
 }

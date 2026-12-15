@@ -164,6 +164,12 @@ pub async fn search_in(ix: &Indexer, q: &str, cat: &str) -> Result<Vec<Release>,
 
 /// Hands a release to the download client.
 pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
+    send_as(cl, r, None).await
+}
+
+/// Like `send`, saying what the release is ("music", "audiobooks" or "books") so SchroDrive files
+/// it in the right place instead of guessing from the name. Older SchroDrive versions ignore it.
+pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result<(), String> {
     let c = http()?;
     let base = cl.url.trim_end_matches('/');
     match cl.kind.as_str() {
@@ -175,7 +181,13 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
             let res = c
                 .post(format!("{base}/api/add"))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(json!({ "magnet": magnet, "name": r.title }).to_string())
+                .body(
+                    match category {
+                        Some(cat) => json!({ "magnet": magnet, "name": r.title, "category": cat }),
+                        None => json!({ "magnet": magnet, "name": r.title }),
+                    }
+                    .to_string(),
+                )
                 .send()
                 .await
                 .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;

@@ -121,6 +121,145 @@ fn clean_title(s: &str) -> String {
         .to_string()
 }
 
+/// Folder names that only say what kind of thing is inside, never who made it.
+fn generic_root(seg: &str) -> bool {
+    matches!(
+        seg.trim().to_lowercase().as_str(),
+        "music"
+            | "audiobooks"
+            | "audiobook"
+            | "books"
+            | "ebooks"
+            | "downloads"
+            | "complete"
+            | "torrents"
+            | "__all__"
+            | "media"
+            | "unknown artist"
+    )
+}
+
+/// Words that trail a release folder ("-FLAC-WEB", "[320]", "ThePirateBay") and aren't part of the title.
+fn release_tag(w: &str) -> bool {
+    let l = w
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    matches!(
+        l.as_str(),
+        "flac"
+            | "mp3"
+            | "320"
+            | "v0"
+            | "v2"
+            | "web"
+            | "cd"
+            | "cdda"
+            | "vinyl"
+            | "m4b"
+            | "m4a"
+            | "epub"
+            | "pdf"
+            | "unabridged"
+            | "abridged"
+            | "retail"
+            | "remastered"
+            | "thepiratebay"
+            | "rarbg"
+            | "yify"
+            | "eac"
+            | "lossless"
+            | "24bit"
+            | "16bit"
+            | "aac"
+    )
+}
+
+/// An artist (when the name has one), a title and a year from a release or book folder name:
+/// "Rebstar-Bad_Karma-2012-ThePirateBay", "Artist - Album (2012) [FLAC]", "Author - Book [Unabridged]".
+pub fn tidy_release(name: &str) -> (Option<String>, String, Option<i32>) {
+    let mut s = name.trim().to_string();
+    // brackets hold formats and groups: "[FLAC]", "(Retail)", but "(2012)" is the year
+    let mut year = None;
+    let mut out = String::new();
+    let mut depth = 0;
+    let mut inner = String::new();
+    for c in s.chars() {
+        match c {
+            '[' | '(' => {
+                depth += 1;
+                inner.clear();
+            }
+            ']' | ')' if depth > 0 => {
+                depth -= 1;
+                let t = inner.trim();
+                if t.len() == 4
+                    && t.chars().all(|c| c.is_ascii_digit())
+                    && (t.starts_with("19") || t.starts_with("20"))
+                {
+                    year = year.or(t.parse().ok());
+                } else if !t.split_whitespace().all(release_tag)
+                    && !t.is_empty()
+                    && depth == 0
+                    && !t.chars().all(|c| c.is_ascii_digit())
+                {
+                    out.push_str(&format!("({t})"));
+                }
+            }
+            _ if depth > 0 => inner.push(c),
+            _ => out.push(c),
+        }
+    }
+    s = out;
+    // scene style: no spaces, words joined by '_' or '.', parts joined by '-'
+    let scene =
+        !s.contains(' ') && (s.contains('_') || s.contains('.') || s.matches('-').count() >= 2);
+    let mut parts: Vec<String> = if scene {
+        s.replace(['_', '.'], " ")
+            .split('-')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect()
+    } else {
+        s.split(" - ")
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect()
+    };
+    // drop trailing group/format words and a bare year part
+    while let Some(last) = parts.last() {
+        let l = last.trim();
+        let is_year = l.len() == 4
+            && l.chars().all(|c| c.is_ascii_digit())
+            && (l.starts_with("19") || l.starts_with("20"));
+        let words: Vec<&str> = l.split_whitespace().collect();
+        if is_year {
+            year = year.or(l.parse().ok());
+            parts.pop();
+        } else if parts.len() > 1 && !words.is_empty() && words.iter().all(|w| release_tag(w)) {
+            parts.pop();
+        } else {
+            break;
+        }
+    }
+    // a year inside the last part: "Album 2012"
+    let strip_tags = |p: &str| -> String {
+        p.split_whitespace()
+            .filter(|w| !release_tag(w))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|p| strip_tags(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    match parts.len() {
+        0 => (None, name.trim().to_string(), year),
+        1 => (None, parts[0].clone(), year),
+        _ => (Some(parts[0].clone()), parts[1..].join(" - "), year),
+    }
+}
+
 pub fn guess_from_path(path: &str) -> PathGuess {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     let file = parts.last().copied().unwrap_or("");
@@ -145,6 +284,20 @@ pub fn guess_from_path(path: &str) -> PathGuess {
             artist = (n >= 4).then(|| parts[n - 4].to_string());
         }
     }
+    // a top-level "music" folder is a category, not an artist
+    if artist.as_deref().is_some_and(generic_root) {
+        artist = None;
+    }
+    // release folders ("Artist-Album-2012-GROUP") say both the artist and the album
+    if let Some(a) = album.clone() {
+        let (rel_artist, rel_title, _) = tidy_release(&a);
+        if rel_title != a || rel_artist.is_some() {
+            album = Some(rel_title);
+            if artist.is_none() {
+                artist = rel_artist;
+            }
+        }
+    }
     // "Artist - Title" in the file name when no folders tell us the artist
     if artist.is_none() {
         if let Some((a, t)) = title.split_once(" - ") {
@@ -165,12 +318,8 @@ pub fn guess_from_path(path: &str) -> PathGuess {
 pub fn guess_book(path: &str) -> (String, Option<String>) {
     let file = path.rsplit('/').next().unwrap_or(path);
     let stem = strip_ext(file).replace('_', " ");
-    if let Some((a, t)) = stem.split_once(" - ") {
-        if !a.trim().is_empty() && !t.trim().is_empty() {
-            return (t.trim().to_string(), Some(a.trim().to_string()));
-        }
-    }
-    (stem.trim().to_string(), None)
+    let (author, title, _) = tidy_release(&stem);
+    (title, author)
 }
 
 #[cfg(test)]
@@ -185,6 +334,35 @@ mod tests {
         assert_eq!(match_key("!!!"), "");
         assert_eq!(sort_name("The Beatles"), "beatles");
         assert_eq!(sort_name("The"), "the");
+    }
+
+    #[test]
+    fn scene_release_folders_are_tidied() {
+        let g = guess_from_path("music/Rebstar-Bad_Karma-2012-ThePirateBay/01 Intro.mp3");
+        assert_eq!(g.artist.as_deref(), Some("Rebstar"));
+        assert_eq!(g.album.as_deref(), Some("Bad Karma"));
+        // a real artist folder wins, and the album loses its tags
+        let g = guess_from_path(
+            "Fatboy Slim/Better Living Through Chemistry [FLAC] (1996)/02 Song.flac",
+        );
+        assert_eq!(g.artist.as_deref(), Some("Fatboy Slim"));
+        assert_eq!(g.album.as_deref(), Some("Better Living Through Chemistry"));
+        let (a, t, y) = tidy_release("Artist - Album (2012) [FLAC]");
+        assert_eq!(
+            (a.as_deref(), t.as_str(), y),
+            (Some("Artist"), "Album", Some(2012))
+        );
+    }
+
+    #[test]
+    fn book_names_lose_tags() {
+        let (t, a) = guess_book("Andy Weir - Project Hail Mary [Unabridged] (2021).m4b");
+        assert_eq!(
+            (t.as_str(), a.as_deref()),
+            ("Project Hail Mary", Some("Andy Weir"))
+        );
+        let (t, a) = guess_book("Dune.epub");
+        assert_eq!((t.as_str(), a), ("Dune", None));
     }
 
     #[test]

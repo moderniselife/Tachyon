@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
-import { BookPicks, MusicPicks } from '../pages/media/Picks';
+import { MediaDiscover } from '../pages/media/Picks';
 import { recordOpen, useDiscover, useNotInterested, type DiscoverItem, type DiscoverPick, type DiscoverRow } from '../api/taste';
 import { mediaUrl } from '../api/client';
 import { Art } from './Art';
@@ -108,8 +108,7 @@ export function Discover() {
           ))}
         </div>
       )}
-      {shown === 'music' && <MusicPicks library="" />}
-      {(shown === 'audiobook' || shown === 'ebook') && <BookPicks library="" kind={shown} />}
+      {(shown === 'music' || shown === 'audiobook' || shown === 'ebook') && <MediaDiscover media={shown} />}
       {shown === 'video' && <>
       <div className="disc-chips" role="group" aria-label="Narrow by genre">
         <button type="button" className={`chip focusable ${genre === null ? 'is-on' : ''}`} aria-pressed={genre === null} onClick={() => choose(null)}>For you</button>

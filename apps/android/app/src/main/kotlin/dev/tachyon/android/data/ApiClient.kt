@@ -201,9 +201,11 @@ class ApiClient(
     suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
         post("/music/requests", MusicRequested.serializer(), json.encodeToString(NewMusicRequest.serializer(), NewMusicRequest(kind, mbid, watch)))
     // picks for music and books libraries
-    suspend fun musicPicks(library: String) = get("/music/discover", MusicPicks.serializer(), mapOf("library" to library.ifEmpty { null }))
+    suspend fun musicPicks(library: String, genre: String? = null, pick: Int = 0) =
+        get("/music/discover", MusicPicks.serializer(), mapOf("library" to library.ifEmpty { null }, "genre" to genre, "pick" to pick.takeIf { it > 0 }?.toString()))
     /** `library` empty is every books library; `kind` ("audiobook" or "ebook") narrows to one form. */
-    suspend fun bookPicks(library: String, kind: String? = null) = get("/books/discover", BookPicks.serializer(), mapOf("library" to library.ifEmpty { null }, "kind" to kind))
+    suspend fun bookPicks(library: String, kind: String? = null, genre: String? = null, pick: Int = 0) =
+        get("/books/discover", BookPicks.serializer(), mapOf("library" to library.ifEmpty { null }, "kind" to kind, "genre" to genre, "pick" to pick.takeIf { it > 0 }?.toString()))
 
     // book requests (audiobooks and e-books)
     suspend fun bookSearch(q: String, kind: String) = get("/books/catalog/search", BookSearch.serializer(), mapOf("q" to q, "kind" to kind))

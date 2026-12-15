@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -142,6 +142,8 @@ pub struct Item {
     pub watchers: u32,
     /// How many other titles in the library list it as similar or recommended: a popularity proxy.
     pub refs: u32,
+    /// Released (first aired, for a show).
+    pub year: Option<i32>,
 }
 
 #[derive(Debug, Default)]
@@ -235,6 +237,7 @@ type UniverseRow = (
     bool,
     DateTime<Utc>,
     Value,
+    Option<i32>,
 );
 
 async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
@@ -245,7 +248,8 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
                 CASE WHEN t.metadata->>'runtimeMs' ~ '^[0-9]+$' THEN (t.metadata->>'runtimeMs')::bigint END,
                 coalesce(t.metadata->>'backdrop', '') <> '',
                 t.added_at,
-                coalesce(t.metadata->'similar', '[]'::jsonb) || coalesce(t.metadata->'recommendations', '[]'::jsonb)
+                coalesce(t.metadata->'similar', '[]'::jsonb) || coalesce(t.metadata->'recommendations', '[]'::jsonb),
+                t.year
          FROM titles t
          WHERE t.kind IN ('movie', 'show') AND {PLAYABLE} AND coalesce(t.metadata->>'poster', '') <> ''"
     ))
@@ -267,7 +271,20 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
     let items = rows
         .into_iter()
         .map(
-            |(id, kind, tmdb, library, age, genres, rating, runtime, backdrop, added, related)| {
+            |(
+                id,
+                kind,
+                tmdb,
+                library,
+                age,
+                genres,
+                rating,
+                runtime,
+                backdrop,
+                added,
+                related,
+                year,
+            )| {
                 let names: Vec<String> = serde_json::from_value(genres).unwrap_or_default();
                 let show = kind == "show";
                 Item {
@@ -290,6 +307,7 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
                         .unwrap_or_default(),
                     watchers: watchers.get(&id).copied().unwrap_or(0) as u32,
                     refs: 0,
+                    year,
                 }
             },
         )
@@ -480,6 +498,158 @@ pub fn for_children(it: &Item) -> bool {
     }
 }
 
+/// Who a profile watches as: the weight of its children's seeds and of its grown-up ones.
+pub fn audience(u: &Universe, sig: &Signals) -> (f32, f32) {
+    let (mut young, mut grown) = (0f32, 0f32);
+    for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
+        match u.get(id) {
+            Some(it) if for_children(it) => young += w,
+            Some(it) if it.age.is_some_and(|a| a >= 13) => grown += w,
+            _ => {}
+        }
+    }
+    (young, grown)
+}
+
+/// Children's titles are for this profile's billboard, Top picks and genre rows only when its
+/// taste is mostly children's (or it loves family titles). A family sharing one profile gets them
+/// in a row of their own instead ("For the kids").
+pub fn kid_majority(u: &Universe, sig: &Signals) -> bool {
+    let (young, grown) = audience(u, sig);
+    let family_bit = genre_index("family").map_or(0, |g| 1u32 << g);
+    sig.love_genres & family_bit != 0 || young > 1.5 * grown
+}
+
+/// How old what a profile watches usually is (years, weighted by how much each counts), so
+/// someone who watches old sitcoms still gets them.
+pub fn usual_age(u: &Universe, sig: &Signals, this_year: i32) -> f32 {
+    let (mut sum, mut w_all) = (0f32, 0f32);
+    for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
+        if let Some(y) = u.get(id).and_then(|it| it.year) {
+            sum += w * (this_year - y).clamp(0, 60) as f32;
+            w_all += w;
+        }
+    }
+    if w_all > 0.0 {
+        sum / w_all
+    } else {
+        8.0
+    }
+}
+
+/// How much a title's age counts (YouTube found people prefer fresh videos; it's the same here):
+/// new things get a lift; something much older than what the profile usually watches needs a
+/// strong reason to show up (a few still do, from how similar they are).
+pub fn release_age(year: Option<i32>, this_year: i32, usual: f32) -> f32 {
+    let Some(age) = year.map(|y| (this_year - y).max(0) as f32) else {
+        return 0.0;
+    };
+    let fresh = if age <= 3.0 {
+        0.5
+    } else if age <= 8.0 {
+        0.2
+    } else {
+        0.0
+    };
+    let excess = age - (usual + 10.0);
+    fresh
+        - if excess > 0.0 {
+            (excess / 12.0).min(1.6)
+        } else {
+            0.0
+        }
+}
+
+/// How much Top picks lean toward the mix of what they watch, over raw score.
+pub const CALIBRATION: f32 = 0.8;
+
+/// Genre proportions of what the profile watches (each seed shares its weight over its genres).
+fn genre_mix(u: &Universe, sig: &Signals) -> Vec<f32> {
+    let mut p = vec![0f32; GENRES.len()];
+    for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
+        let Some(it) = u.get(id) else { continue };
+        let bits: Vec<usize> = (0..GENRES.len())
+            .filter(|g| it.genres & (1 << g) != 0)
+            .collect();
+        for &g in &bits {
+            p[g] += w / bits.len() as f32;
+        }
+    }
+    let total: f32 = p.iter().sum();
+    if total > 0.0 {
+        p.iter_mut().for_each(|x| *x /= total);
+    }
+    p
+}
+
+/// Calibrated recommendations (Steck, Netflix, RecSys 2018): someone who watches 70% comedy and
+/// 30% drama gets about that mix, not twenty cartoons because their biggest interest crowds the
+/// rest out. Greedy: each pick maximises (1-λ)·score − λ·KL(watched mix ‖ list mix).
+pub fn calibrate(
+    u: &Universe,
+    sig: &Signals,
+    ranked: &[Scored],
+    n: usize,
+    lambda: f32,
+) -> Vec<i64> {
+    let p = genre_mix(u, sig);
+    let pool: Vec<&Scored> = ranked.iter().take(n * 6).collect();
+    if pool.is_empty() || p.iter().all(|x| *x == 0.0) {
+        return ranked.iter().take(n).map(|s| s.id).collect();
+    }
+    let (lo, hi) = pool.iter().fold((f32::MAX, f32::MIN), |(a, b), s| {
+        (a.min(s.score), b.max(s.score))
+    });
+    let norm = |s: f32| if hi > lo { (s - lo) / (hi - lo) } else { 1.0 };
+    let genres_of = |id: i64| -> Vec<usize> {
+        u.get(id)
+            .map(|it| {
+                (0..GENRES.len())
+                    .filter(|g| it.genres & (1 << g) != 0)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let kl = |q: &[f32], count: f32| -> f32 {
+        // q̃ = (1-α)·q + α·p keeps it finite
+        p.iter()
+            .zip(q)
+            .filter(|(pg, _)| **pg > 0.0)
+            .map(|(pg, qg)| {
+                let qq = 0.99 * (qg / count.max(1.0)) + 0.01 * pg;
+                pg * (pg / qq).ln()
+            })
+            .sum()
+    };
+    let mut chosen: Vec<i64> = vec![];
+    let mut q = vec![0f32; GENRES.len()];
+    let mut score_sum = 0f32;
+    let mut left: Vec<&Scored> = pool;
+    while chosen.len() < n && !left.is_empty() {
+        let mut best: Option<(usize, f32, Vec<usize>)> = None;
+        for (i, s) in left.iter().enumerate() {
+            let gs = genres_of(s.id);
+            let mut q2 = q.clone();
+            for &g in &gs {
+                q2[g] += 1.0 / gs.len() as f32;
+            }
+            let v = (1.0 - lambda) * (score_sum + norm(s.score))
+                - lambda * kl(&q2, chosen.len() as f32 + 1.0);
+            if best.as_ref().is_none_or(|b| v > b.1) {
+                best = Some((i, v, gs));
+            }
+        }
+        let (i, _, gs) = best.unwrap();
+        let s = left.remove(i);
+        score_sum += norm(s.score);
+        for &g in &gs {
+            q[g] += 1.0 / gs.len() as f32;
+        }
+        chosen.push(s.id);
+    }
+    chosen
+}
+
 /// Every allowed, unwatched title, best first.
 pub fn rank(
     u: &Universe,
@@ -490,22 +660,17 @@ pub fn rank(
     // Who the profile watches as: a profile whose seeds are grown-up (South Park, ted) isn't
     // shown children's shows just because TMDB lists a cartoon as "similar", unless it loves
     // family titles or watches children's things too (a parent watching with a child).
-    let (mut grown, mut young) = (0f32, 0f32);
-    for &(id, w) in sig.seeds.iter().filter(|s| s.1 > 0.0) {
-        match u.get(id) {
-            Some(it) if for_children(it) => young += w,
-            Some(it) if it.age.is_some_and(|a| a >= 13) => grown += w,
-            _ => {}
-        }
-    }
+    let (young, grown) = audience(u, sig);
     let family_bit = genre_index("family").map_or(0, |g| 1u32 << g);
     let loves_family = sig.love_genres & family_bit != 0;
     // mostly grown-up: children's titles aren't suggested at all
     let grown_up = grown > 0.0 && grown >= 3.0 * young && !loves_family;
-    // grown-up more than not (a parent's profile with some cartoons for the kids): children's
-    // titles come only from children's seeds ("Because you watched Bluey"), never from South
-    // Park, and sit below everything else
-    let mostly_grown = grown > young && !loves_family;
+    // not mostly children's (a family sharing a profile): children's titles come only from
+    // children's seeds ("Because you watched Peppa Pig"), never from South Park, and grown-up
+    // animation doesn't make every cartoon look like a match
+    let mostly_grown = !kid_majority(u, sig);
+    let this_year = Utc::now().year();
+    let usual = usual_age(u, sig, this_year);
     // How much each seed pulls up each related title, and the strongest pull.
     let mut pull: HashMap<usize, (f32, Option<(f32, i64)>)> = HashMap::new();
     let mut affinity = [0f32; 32];
@@ -517,14 +682,22 @@ pub fn rank(
             affinity[i] -= 3.0;
         }
     }
+    // children's titles are matched on what the children watch (Peppa Pig), not on the
+    // grown-ups' animation (South Park)
+    let mut kid_affinity = affinity;
     for &(id, w) in &sig.seeds {
         let Some(seed_item) = u.get(id) else { continue };
-        for (i, a) in affinity.iter_mut().enumerate().take(GENRES.len()) {
+        let kid_seed = for_children(seed_item);
+        for i in 0..GENRES.len() {
             if seed_item.genres & (1 << i) != 0 {
-                *a += 0.4 * w;
+                if !mostly_grown || !kid_seed {
+                    affinity[i] += 0.4 * w;
+                }
+                if !mostly_grown || kid_seed {
+                    kid_affinity[i] += 0.4 * w;
+                }
             }
         }
-        let kid_seed = for_children(seed_item);
         for j in u.related_of(seed_item) {
             if mostly_grown && !kid_seed && for_children(&u.items[j]) {
                 continue;
@@ -552,10 +725,15 @@ pub fn rank(
                 .filter(|g| it.genres & (1 << g) != 0)
                 .collect();
             let kid = for_children(it);
-            let genre = if bits.is_empty() || (mostly_grown && kid) {
+            let aff = if mostly_grown && kid {
+                &kid_affinity
+            } else {
+                &affinity
+            };
+            let genre = if bits.is_empty() {
                 0.0
             } else {
-                bits.iter().map(|&g| affinity[g]).sum::<f32>() / (bits.len() as f32).sqrt()
+                bits.iter().map(|&g| aff[g]).sum::<f32>() / (bits.len() as f32).sqrt()
             };
             let off_audience = if mostly_grown && kid { 4.0 } else { 0.0 };
             let avoid = if it.genres & sig.avoid_genres != 0 {
@@ -571,6 +749,7 @@ pub fn rank(
             let known =
                 ((it.refs as f32).ln_1p() * 0.15).min(0.6) + (it.watchers as f32 * 0.2).min(0.6);
             let score = 2.2 * sim.min(6.0) + genre - avoid - off_audience
+                + release_age(it.year, this_year, usual)
                 + quality
                 + fresh
                 + known
@@ -1189,12 +1368,19 @@ pub(crate) struct HomeRecs {
 pub(crate) async fn home_recs(
     q: &Q<'_>,
     profile: ProfileId,
-    trending: &[(i64, String)],
+    trending: &[Trending],
 ) -> Result<Option<HomeRecs>, ApiError> {
     let u = universe(q.pool).await?;
     let sig = signals(q.pool, profile).await?;
     let ok = allowed_fn(q);
-    let ranked = rank(&u, &sig, &ok, day_seed(profile));
+    let all_ranked = rank(&u, &sig, &ok, day_seed(profile));
+    // a family sharing a profile: the children's titles get a row of their own, and stay out of
+    // the billboard, Top picks and the other rows
+    let kids_ok = kid_majority(&u, &sig);
+    let is_kid = |id: i64| u.get(id).is_some_and(for_children);
+    let (kid_ranked, ranked): (Vec<Scored>, Vec<Scored>) = all_ranked
+        .into_iter()
+        .partition(|s| !kids_ok && is_kid(s.id));
     let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
     let names: HashMap<i64, String> =
         sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM titles WHERE id = ANY($1)")
@@ -1213,12 +1399,12 @@ pub(crate) async fn home_recs(
     }
     let pick = hot.or(p.pick.clone());
     let pick_id = pick.as_ref().map(|x| x.0);
-    let top: Vec<i64> = ranked
+    let rest: Vec<Scored> = ranked
         .iter()
-        .map(|s| s.id)
-        .filter(|id| Some(*id) != pick_id)
-        .take(ROW)
+        .filter(|s| Some(s.id) != pick_id)
+        .cloned()
         .collect();
+    let top: Vec<i64> = calibrate(&u, &sig, &rest, ROW, CALIBRATION);
     let picked: Vec<&PlanRow> = p
         .rows
         .iter()
@@ -1226,8 +1412,14 @@ pub(crate) async fn home_recs(
         .take(2)
         .chain(p.rows.iter().filter(|r| r.id.starts_with("genre:")).take(1))
         .collect();
+    let kids: Vec<i64> = if audience(&u, &sig).0 > 0.0 {
+        kid_ranked.iter().map(|s| s.id).take(ROW).collect()
+    } else {
+        vec![]
+    };
     let mut all = top.clone();
     all.extend(picked.iter().flat_map(|r| r.items.iter().map(|i| i.0)));
+    all.extend(&kids);
     let cards: HashMap<String, TitleCard> = q
         .title_cards(&all, profile)
         .await?
@@ -1271,24 +1463,44 @@ pub(crate) async fn home_recs(
             });
         }
     }
+    let items = to_cards(&mut kids.iter().copied());
+    if items.len() >= 4 {
+        rows.push(crate::dto::Row {
+            id: "for-you:kids".into(),
+            title: "For the kids".into(),
+            style: "poster".into(),
+            items,
+        });
+    }
     Ok(Some(HomeRecs { pick, rows }))
 }
+
+/// A library title in today's charts: its id, the billboard's line for it, and whether the chart
+/// is only TMDB popularity (never the billboard).
+pub type Trending = (i64, String, bool);
 
 /// The trending title (in the library, with a backdrop, not seen, allowed) that ranks best for
 /// the profile; higher chart places count a little.
 pub fn trending_pick(
     u: &Universe,
     ranked: &[Scored],
-    trending: &[(i64, String)],
+    trending: &[Trending],
 ) -> Option<(i64, String)> {
     let scores: HashMap<i64, f32> = ranked.iter().map(|s| (s.id, s.score)).collect();
-    trending
-        .iter()
-        .enumerate()
-        .filter(|(_, (id, _))| u.get(*id).is_some_and(|it| it.backdrop) && scores.contains_key(id))
-        .map(|(i, (id, label))| (scores[id] - 0.05 * i as f32, *id, label))
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, id, label)| (id, label.clone()))
+    let best = |popular: bool| {
+        trending
+            .iter()
+            .filter(|t| t.2 == popular)
+            .enumerate()
+            .filter(|(_, (id, _, _))| {
+                u.get(*id).is_some_and(|it| it.backdrop) && scores.contains_key(id)
+            })
+            .map(|(i, (id, label, _))| (scores[id] - 0.05 * i as f32, *id, label))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id, label)| (id, label.clone()))
+    };
+    // only the services' own Top 10s count as trending (TMDB's "popular" is not what people watch)
+    best(false)
 }
 
 fn day_seed(profile: ProfileId) -> u64 {
@@ -1491,6 +1703,7 @@ mod tests {
             related: related.to_vec(),
             watchers: 0,
             refs: 0,
+            year: None,
         }
     }
 
@@ -1660,6 +1873,58 @@ mod tests {
     }
 
     #[test]
+    fn top_picks_keep_the_mix_of_what_they_watch() {
+        // they watch cartoons and dramas about equally; the ranking loves cartoons
+        let mut items = vec![
+            item(1, true, 101, &["Animation", "Comedy"], 8.0, &[]),
+            item(2, true, 102, &["Drama"], 8.0, &[]),
+        ];
+        for i in 0..8 {
+            items.push(item(
+                10 + i,
+                true,
+                200 + i,
+                &["Animation", "Comedy"],
+                7.0,
+                &[],
+            ));
+        }
+        for i in 0..4 {
+            items.push(item(30 + i, true, 300 + i, &["Drama"], 7.0, &[]));
+        }
+        let u = Universe::new(items);
+        let sig = Signals {
+            seeds: vec![(1, 2.0), (2, 2.0)],
+            ..Default::default()
+        };
+        let ranked: Vec<Scored> = (10..18)
+            .map(|id| Scored {
+                id,
+                score: 10.0 - (id - 10) as f32 * 0.1,
+                because: None,
+            })
+            .chain((30..34).map(|id| Scored {
+                id,
+                score: 6.0,
+                because: None,
+            }))
+            .collect();
+        let top = calibrate(&u, &sig, &ranked, 6, CALIBRATION);
+        let dramas = top.iter().filter(|id| **id >= 30).count();
+        assert!(dramas >= 2, "dramas get their share: {top:?}");
+        assert_eq!(top[0], 10, "the best one still leads");
+    }
+
+    #[test]
+    fn newer_wins_unless_they_watch_old_things() {
+        // usually watches recent things: a 1981 cartoon sinks, last year's show rises
+        assert!(release_age(Some(2025), 2026, 5.0) > 0.0);
+        assert!(release_age(Some(1981), 2026, 5.0) < -1.0);
+        // watches 90s sitcoms: a 1995 show is fine
+        assert!(release_age(Some(1995), 2026, 25.0) > -0.1);
+    }
+
+    #[test]
     fn old_watches_count_less() {
         assert!(recency(10) > recency(400));
         assert!(recency(900) <= 0.2);
@@ -1676,18 +1941,24 @@ mod tests {
         let r = rank(&u, &sig, &|_| true, 7);
         // Abbott is #1 on a chart, Silo #3: Silo is like Severance, so it wins
         let trending = vec![
-            (4, "#1 on Netflix".to_string()),
-            (2, "#3 on Netflix".to_string()),
-            (1, "#4 (seen)".to_string()),
+            (4, "#1 on Netflix".to_string(), false),
+            (2, "#3 on Netflix".to_string(), false),
+            (1, "#4 (seen)".to_string(), false),
+            (3, "Popular on Max".to_string(), true),
         ];
         assert_eq!(
             trending_pick(&u, &r, &trending),
             Some((2, "#3 on Netflix".to_string()))
         );
         assert_eq!(
-            trending_pick(&u, &r, &[(1, "seen".to_string())]),
+            trending_pick(&u, &r, &[(1, "seen".to_string(), false)]),
             None,
             "never what they've seen"
+        );
+        // TMDB "popular" isn't trending
+        assert_eq!(
+            trending_pick(&u, &r, &[(3, "Popular on Max".to_string(), true)]),
+            None
         );
     }
 

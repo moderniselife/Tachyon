@@ -784,7 +784,7 @@ async fn home(
     };
     // What's trending here that the library has, the services' own Top 10s first:
     // the billboard is the one that suits this profile best.
-    let mut trending: Vec<(i64, String)> = vec![];
+    let mut trending: Vec<discover::Trending> = vec![];
     for c in charts
         .iter()
         .filter(|c| c.kind != "popular")
@@ -793,7 +793,7 @@ async fn home(
         for it in &c.items {
             if let Some(id) = it.title_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
                 if !trending.iter().any(|t| t.0 == id) {
-                    trending.push((id, charts::hero_label(c, it.rank)));
+                    trending.push((id, charts::hero_label(c, it.rank), c.kind == "popular"));
                 }
             }
         }

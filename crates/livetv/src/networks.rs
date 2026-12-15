@@ -968,6 +968,7 @@ impl LiveTv {
         source: &str,
         colour: &str,
     ) -> Result<(), LiveTvError> {
+        let _forget = self.forget_channels_after();
         sqlx::query(
             "INSERT INTO tv_networks (key, logo_colour, logo_source) VALUES ($1,$2,$3) \
              ON CONFLICT (key) DO UPDATE SET logo_colour = EXCLUDED.logo_colour, logo_source = EXCLUDED.logo_source",
@@ -986,6 +987,7 @@ impl LiveTv {
         channel: i64,
         network: Option<&str>,
     ) -> Result<(), LiveTvError> {
+        let _forget = self.forget_channels_after();
         let pool = &self.core.store.pool;
         let Some(name) = network.map(str::trim).filter(|n| !n.is_empty()) else {
             sqlx::query("DELETE FROM tv_channel_networks WHERE channel_id = $1")
@@ -1028,6 +1030,7 @@ impl LiveTv {
         name: Option<Option<String>>,
         colour: Option<Option<String>>,
     ) -> Result<(), LiveTvError> {
+        let _forget = self.forget_channels_after();
         let name = name.map(|n| n.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()));
         if name
             .as_ref()

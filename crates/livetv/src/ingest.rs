@@ -433,6 +433,7 @@ impl LiveTv {
         radio: bool,
         name: Option<&str>,
     ) -> Result<Vec<AddResult>> {
+        let _forget = self.forget_channels_after();
         let url = url.trim();
         let mut out = vec![];
         if folders.is_empty() {
@@ -488,6 +489,7 @@ impl LiveTv {
     /// Looks the tuner's source folder up again and points it at the best playlist and guide now there.
     /// Returns whether anything changed.
     pub async fn recheck_directory(&self, id: i64) -> Result<bool> {
+        let _forget = self.forget_channels_after();
         let t = self
             .core
             .store
@@ -680,6 +682,7 @@ impl LiveTv {
     /// Adds an M3U tuner for each playlist link, after checking each is one. A link already a
     /// tuner is left alone; a name in use gets a number.
     pub async fn add_playlists(&self, items: &[PlaylistItem]) -> Result<Vec<AddResult>> {
+        let _forget = self.forget_channels_after();
         if items.len() > 100 {
             return Err(LiveTvError::Invalid(
                 "at most 100 playlists at a time".into(),

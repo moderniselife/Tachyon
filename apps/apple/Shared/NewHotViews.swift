@@ -438,6 +438,7 @@ struct MyStuffView: View {
     @State private var openWanted: ChartItem?
     @State private var requests = Loadable<[MediaRequest]>()
     @State private var showSettings = false
+    @State private var joining = false
 
     private var browse: [AppSection] {
         let visible = Set(app.visibleSections)
@@ -448,6 +449,9 @@ struct MyStuffView: View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(22, tv: 40)) {
                 header.padding(.horizontal, Metrics.gutter)
+                Button { joining = true } label: { Label("Join a watch party", systemImage: "person.2") }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .padding(.horizontal, Metrics.gutter)
                 // My List
                 VStack(alignment: .leading, spacing: 10) {
                     NavigationLink(value: Route.section(.watchlist)) { RowTitleLink(title: "My List") }
@@ -582,6 +586,7 @@ struct MyStuffView: View {
             await waiting.run(app: app) { try await $0.wanted() }
             if app.requestsStatus?.enabled == true { await requests.run(app: app) { try await $0.myRequests() } }
         }
+        .sheet(isPresented: $joining) { JoinPartySheet() }
         .sheet(item: $openWanted, onDismiss: { Task { await waiting.run(app: app) { try await $0.wanted() } } }) { ChartItemSheet(item: $0) }
         .sheet(isPresented: $showSettings) {
             NavigationStack {

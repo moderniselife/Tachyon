@@ -36,7 +36,10 @@ struct PlayerScreen: View {
                         onVersion: { id in Task { await controller.switchVersion(id) } },
                         onChapter: { ms in controller.seek(toSeconds: Double(ms) / 1000) },
                         onSubtitle: { controller.selectExternalSubtitle($0) },
-                        onFind: { controller.player.pause(); showFind = true }
+                        onFind: { controller.player.pause(); showFind = true },
+                        party: controller.party.party,
+                        onPartyStart: { Task { try? await controller.party.start() } },
+                        onPartyLeave: { controller.party.leave() }
                     ) {
                         controller.performSkip()
                     }
@@ -83,6 +86,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let onChapter: (Int) -> Void
     let onSubtitle: (Int?) -> Void
     let onFind: () -> Void
+    let party: Party?
+    let onPartyStart: () -> Void
+    let onPartyLeave: () -> Void
     let onSkip: () -> Void
 
     final class Coordinator {
@@ -161,6 +167,18 @@ private struct NativePlayer: UIViewControllerRepresentable {
         }
         let speeds: [UIMenuElement] = PlaybackController.speeds.map { r in
             UIAction(title: PlayerSpeed.label(r), state: r == speed ? .on : .off) { _ in onSpeed(r) }
+        }
+        // Watch together: friends type the code (Tachyon on their phone, TV or the web's /party page).
+        if let party {
+            var rows: [UIMenuElement] = party.members.map { m in
+                UIAction(title: m.name + (m.you ? " (you)" : "") + (m.host ? " \u{00B7} started it" : ""), attributes: .disabled) { _ in }
+            }
+            rows.append(UIAction(title: "Leave the party", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { _ in onPartyLeave() })
+            menus.append(UIMenu(title: "Party \(party.code)", image: UIImage(systemName: "person.2.fill"), children: rows))
+        } else {
+            menus.append(UIMenu(title: "Watch together", image: UIImage(systemName: "person.2"), children: [
+                UIAction(title: "Start a watch party", image: UIImage(systemName: "person.2")) { _ in onPartyStart() },
+            ]))
         }
         menus.append(UIMenu(title: "Speed", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), children: speeds))
         if !menus.isEmpty || !vc.transportBarCustomMenuItems.isEmpty {

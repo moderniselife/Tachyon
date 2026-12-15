@@ -21,6 +21,9 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
   const [ended, setEnded] = useState<string | null>(null);
   const lastVersion = useRef<number | null>(stored.current?.version ?? null);
   const first = useRef(true);
+  // The player's own start-up (resume seek, autoplay) isn't the viewer pressing anything: nothing
+  // goes to the party until a beat has put this player in step.
+  const settled = useRef(false);
   const busy = useRef(0);
   // events this hook caused, so they aren't sent back as if the viewer pressed something
   const quiet = useRef({ play: 0, pause: 0, seeked: 0 });
@@ -61,6 +64,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
     if (!v || !code || !ready) return;
     const ms = () => v.currentTime * 1000;
     const on = (kind: 'play' | 'pause' | 'seeked') => () => {
+      if (!settled.current) return;
       if (quiet.current[kind] > 0) { quiet.current[kind] -= 1; return; }
       if (kind === 'pause' && v.ended) return;
       void send(kind === 'seeked' ? !v.paused : kind === 'play', ms());
@@ -99,6 +103,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
       if (step.announce) {
         stored.current = { code: p.code, titleId, version: p.version };
         await send(!v.paused, v.currentTime * 1000, titleId);
+        settled.current = true;
         return;
       }
       if (step.seekMs != null) {
@@ -114,6 +119,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
       }
       stored.current = { code: p.code, titleId: p.titleId, version: p.version };
       keep(p);
+      settled.current = true;
     };
     void tick();
     const id = window.setInterval(() => void tick(), BEAT_MS);
@@ -139,6 +145,7 @@ export function useWatchParty(titleId: string, video: RefObject<HTMLVideoElement
     stored.current = { code: p.code, titleId: p.titleId, version: p.version };
     lastVersion.current = p.version;
     first.current = false;
+    settled.current = true;
     rememberParty(p.code, p.titleId, p.version);
     setEnded(null);
     setParty(p);

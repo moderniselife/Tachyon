@@ -59,6 +59,11 @@ final class PlaybackController {
     static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
     let player = AVPlayer()
+    /// Watch together.
+    let party = WatchParty()
+    /// The stream is open and its resume position applied (a party can steer it).
+    @ObservationIgnored private(set) var partyReady = false
+    var partyTitleId: String? { currentTitleId }
 
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var client: TachyonClient?
@@ -98,6 +103,8 @@ final class PlaybackController {
         currentTitleId = titleId
         guard let client = app.client else { return }
         self.client = client
+        partyReady = false
+        party.attach(self, client: client)
         loadSubtitleSupport(client: client)
         resetForNewItem()
         self.queue = queue
@@ -231,6 +238,21 @@ final class PlaybackController {
             }
             .store(in: &cancellables)
 
+        // watch together: the viewer's play / pause / seek, from any control
+        player.publisher(for: \.rate)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] rate in
+                Task { @MainActor in self?.party.localRate(rate) }
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: AVPlayerItem.timeJumpedNotification, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.party.localSeek() }
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -277,6 +299,13 @@ final class PlaybackController {
             _ = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         }
         player.play()
+        partyReady = true
+    }
+
+    /// The watch party moved on to another title (the next episode): open it here too.
+    func followParty(to titleId: String) {
+        guard let app else { return }
+        Task { await start(titleId: titleId, app: app) }
     }
 
     private func timeUpdated(_ seconds: Double) {
@@ -503,7 +532,9 @@ final class PlaybackController {
     }
 
     /// Reports the final position and releases the player. Safe to call more than once.
+    /// Leaving the player leaves the watch party.
     func stop() {
+        party.leave()
         if let client, let s = session {
             let pos = finished ? (s.durationMs ?? positionMs) : positionMs
             let id = s.id

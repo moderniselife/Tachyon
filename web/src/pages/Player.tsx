@@ -185,7 +185,8 @@ function PlayerInner({ id }: { id: string }) {
   }, [session, restartKey]);
 
   const videoRef = useRef<VideoEx>(null);
-  const party = useWatchParty(id, videoRef, !!session);
+  // in a party only once the stream has started (its resume seek and autoplay are done)
+  const party = useWatchParty(id, videoRef, !!session && startedIn !== null);
   const stageRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<PlaySession | null>(null);
   const hideTimer = useRef<number>();

@@ -223,6 +223,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
         player.addListener(l)
         vm.party.player = object : PartyPlayer {
+            override fun ready() = player.playbackState == Player.STATE_READY || (player.playbackState == Player.STATE_BUFFERING && player.duration > 0)
             override fun positionMs() = player.currentPosition
             override fun paused() = !player.playWhenReady
             override fun buffering() = player.playbackState == Player.STATE_BUFFERING

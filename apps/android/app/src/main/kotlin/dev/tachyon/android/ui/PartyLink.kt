@@ -24,6 +24,8 @@ object ActiveParty {
 
 /** What the party needs from the player on screen. */
 interface PartyPlayer {
+    /** The stream is open (and the resume position applied), so its position means something. */
+    fun ready(): Boolean
     fun positionMs(): Long
     fun paused(): Boolean
     fun buffering(): Boolean
@@ -39,7 +41,11 @@ interface PartyPlayer {
 class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, private val currentTitle: () -> String, private val openTitle: (String) -> Unit) {
     var party by mutableStateOf<Party?>(null); private set
     var note by mutableStateOf<String?>(null)
+    /** A new player (a new title, or the stream restarted): its own start-up play and seek aren't
+     *  the viewer's, so nothing goes to the party until a beat has put it in step. */
     var player: PartyPlayer? = null
+        set(value) { field = value; settled = false }
+    private var settled = false
     private var job: Job? = null
     private var first = true
     private var busy = 0
@@ -56,6 +62,7 @@ class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, p
         val p = api.createParty(currentTitle(), positionMs, playing)
         ActiveParty.set(p.code, p.titleId, p.version)
         first = false
+        settled = true
         party = p
         note = null
         loop()
@@ -71,7 +78,7 @@ class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, p
 
     /** The viewer pressed play / pause or seeked (any control, remote or gesture). */
     fun local(kind: String, playing: Boolean, positionMs: Long) {
-        if (ActiveParty.code == null) return
+        if (ActiveParty.code == null || !settled) return
         when (kind) {
             "play" -> if (quietPlay > 0) { quietPlay--; return }
             "pause" -> if (quietPause > 0) { quietPause--; return }
@@ -120,6 +127,7 @@ class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, p
     private suspend fun beat() {
         val c = ActiveParty.code ?: return
         val pl = player ?: return
+        if (!pl.ready()) return
         val t0 = System.currentTimeMillis()
         val p = try { api.partyBeat(c, pl.positionMs(), pl.buffering()) } catch (e: Exception) { lost(e); return }
         if (busy > 0) return
@@ -140,5 +148,6 @@ class PartyLink(private val api: ApiClient, private val scope: CoroutineScope, p
                 keep(p)
             }
         }
+        settled = true
     }
 }

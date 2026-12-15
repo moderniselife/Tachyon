@@ -149,6 +149,16 @@ struct LivePlayerScreen: View {
                         }
                         .padding(.top, 4)
                         Spacer()
+                        if let ch = controller.session?.channel, let url = app.client?.liveChannelLink(id: ch.id) {
+                            ShareLink(item: url, subject: Text(ch.name), message: Text("Watch \(ch.name) live on Tachyon")) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.black.opacity(0.45), in: Circle())
+                            }
+                            .accessibilityLabel("Share this channel")
+                        }
                     }
                     Spacer()
                 }
@@ -341,6 +351,15 @@ private struct ChannelsList: View {
                     ForEach(items) { c in
                         Button { app.playLive(c.id) } label: { ChannelRow(channel: c) }
                             .buttonStyle(FocusRingStyle(radius: 14))
+                            #if os(iOS)
+                            .contextMenu {
+                                if let url = app.client?.liveChannelLink(id: c.id) {
+                                    ShareLink(item: url, subject: Text(c.name), message: Text("Watch \(c.name) live on Tachyon")) {
+                                        Label("Share channel", systemImage: "square.and.arrow.up")
+                                    }
+                                }
+                            }
+                            #endif
                             .onAppear {
                                 // near the end of what came: the next page
                                 if more, c.id == items[max(0, items.count - 10)].id { Task { await loadMore() } }

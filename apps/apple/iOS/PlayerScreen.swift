@@ -206,6 +206,10 @@ struct PlayerScreen: View {
                     Text(controller.subtitle).bodyText(13, style: .footnote).foregroundStyle(Palette.soft).lineLimit(1)
                 }
                 Text(factsLine).bodyText(12, style: .caption1).foregroundStyle(Palette.muted).lineLimit(1)
+                if let p = controller.party.party {
+                    Label(p.members.count > 1 ? "\(p.members.count) watching together" : "Watch party \(p.code) \u{00B7} waiting for friends", systemImage: "person.2.fill")
+                        .bodyText(12, style: .caption1).foregroundStyle(.white).lineLimit(1)
+                }
             }
             .padding(.trailing, 16)
             }
@@ -324,6 +328,7 @@ struct PlayerScreen: View {
                 }
                 .accessibilityLabel("Subtitles")
             }
+            partyMenu
             if app.showCastButton {
                 AirPlayButton()
                     .frame(width: 44, height: 44)
@@ -341,6 +346,40 @@ struct PlayerScreen: View {
             .playerChrome(Capsule())
             .frame(width: hasTrackMenus ? nil : 0)
         }
+    }
+
+    /// Watch together: start a party, or see its code and who's here, invite, leave.
+    private var partyMenu: some View {
+        let p = controller.party.party
+        return Menu {
+            if let p {
+                Section("Watch party \(p.code)") {
+                    ForEach(p.members, id: \.self) { m in
+                        Text(m.name + (m.you ? " (you)" : "") + (m.host ? " \u{00B7} started it" : "") + (m.buffering ? " \u{00B7} loading" : ""))
+                    }
+                }
+                if let url = app.client?.partyLink(code: p.code) {
+                    ShareLink(item: url, subject: Text("Watch together"), message: Text("Watch \(p.displayTitle) with me on Tachyon (code \(p.code))")) {
+                        Label("Invite", systemImage: "square.and.arrow.up")
+                    }
+                }
+                Button(role: .destructive) { controller.party.leave() } label: {
+                    Label("Leave the party", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            } else {
+                Button {
+                    Task {
+                        do { try await controller.party.start() } catch { controller.party.note = error.localizedDescription }
+                    }
+                } label: {
+                    Label("Start a watch party", systemImage: "person.2")
+                }
+                if let note = controller.party.note { Text(note) }
+            }
+        } label: {
+            Image(systemName: p == nil ? "person.2" : "person.2.fill").frame(width: 44, height: 44).foregroundStyle(.white)
+        }
+        .accessibilityLabel(p.map { "Watch party, \($0.members.count) watching" } ?? "Watch together")
     }
 
     private var factsLine: String {

@@ -500,8 +500,10 @@ async fn library_rows(
     }
     // decades with enough albums, two a day
     let decades: Vec<i32> = sqlx::query_scalar(&format!(
-        "SELECT (a.year / 10 * 10)::int AS d FROM music_albums a WHERE a.year IS NOT NULL AND a.year >= 1900 AND {SCOPE_Q}
-          GROUP BY d HAVING count(*) >= 6 ORDER BY md5(d::text || current_date::text) LIMIT 2"
+        "SELECT d FROM (SELECT (a.year / 10 * 10)::int AS d FROM music_albums a
+                         WHERE a.year IS NOT NULL AND a.year >= 1900 AND {SCOPE_Q}
+                         GROUP BY 1 HAVING count(*) >= 6) x
+          ORDER BY md5(d::text || current_date::text) LIMIT 2"
     ))
     .bind(profile)
     .bind(allowed)

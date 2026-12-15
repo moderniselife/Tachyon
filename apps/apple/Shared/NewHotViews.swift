@@ -112,8 +112,13 @@ struct NewHotView: View {
                     if Metrics.isTV || Metrics.isPad {
                         ForEach(charts.filter { $0.id != chart.id }) { ChartRow(chart: $0) }
                     }
-                } else if page.error == nil {
+                } else if page.error == nil && page.value == nil {
                     Spinner()
+                } else if page.error == nil {
+                    // Loaded, and nothing to show: no charts yet, or none that suit this profile.
+                    Text("Nothing in the Top 10 to show right now.")
+                        .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+                        .padding(.horizontal, Metrics.gutter)
                 } else {
                     ErrorBanner(message: page.error ?? "Couldn't load the charts.") { Task { await reload() } }
                 }

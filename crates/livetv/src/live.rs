@@ -572,7 +572,7 @@ impl LiveManager {
             }
         }
         let cached = self.cached_probe(ch);
-        let mut decision = decide_live(profile, cached.as_ref().unwrap_or(&hinted));
+        let mut decision = decide(profile, cached.as_ref().unwrap_or(&hinted));
         self.spawn(run, ch, &decision)
             .await
             .map_err(StartErr::Failed)?;
@@ -604,7 +604,7 @@ impl LiveManager {
                         .lock()
                         .unwrap()
                         .insert(ch.id, (Instant::now(), src.clone()));
-                    Some(decide_live(profile, &src)).filter(|d| *d != decision)
+                    Some(decide(profile, &src)).filter(|d| *d != decision)
                 }
                 _ => None,
             };
@@ -887,8 +887,29 @@ fn restart_with(
     profile: Option<&ClientProfile>,
     src: &LiveSource,
 ) -> Option<LiveDecision> {
-    let better = decide_live(profile, src);
-    (&better != current).then_some(better)
+    let better = decide(profile, src);
+    let mut current = current.clone();
+    resync_audio(&mut current);
+    (better != current).then_some(better)
+}
+
+/// The decision for a live run that goes through ffmpeg: the audio is always re-timed.
+fn decide(profile: Option<&ClientProfile>, src: &LiveSource) -> LiveDecision {
+    let mut d = decide_live(profile, src);
+    resync_audio(&mut d);
+    d
+}
+
+/// Copied audio keeps the source's timestamps, and broadcast and internet streams jump (ad
+/// breaks, splices, a dropped packet): the sound drifts away from the picture and stays there.
+/// Re-encoding it to AAC with `aresample=async` stretches it back onto the clock; it costs
+/// little and every player takes AAC.
+fn resync_audio(d: &mut LiveDecision) {
+    if matches!(d.audio, LiveAudio::Copy { .. }) {
+        d.audio = LiveAudio::Aac;
+        d.reasons
+            .push("audio re-timed to stay in sync with the picture".into());
+    }
 }
 
 /// The first video and audio stream of a probe as a source description.
@@ -965,6 +986,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn live_audio_is_always_retimed() {
+        let p = ClientProfile {
+            video_codecs: vec!["h264".into()],
+            audio_codecs: vec!["aac".into()],
+            hls: true,
+            ..Default::default()
+        };
+        let s = LiveSource {
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            decide_live(Some(&p), &s).audio,
+            LiveAudio::Copy { .. }
+        ));
+        let d = decide(Some(&p), &s);
+        assert_eq!(d.audio, LiveAudio::Aac);
+        assert_eq!(d.method(), "remux", "the picture is still copied");
+    }
 
     #[test]
     fn file_names_are_checked() {

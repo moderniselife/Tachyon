@@ -3,7 +3,7 @@
 .chip.is-static { cursor: default; height: 30px; font-size: 13px; padding: 0 12px; }
 a.chip { display: inline-flex; align-items: center; }
 
-.tv-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
+.tv-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
 .tv-item { position: relative; display: flex; }
 .tv-chan { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px 52px 12px 14px; text-align: left; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .tv-chan:hover { background: var(--surface-2); border-color: var(--line-2); }
@@ -260,3 +260,4 @@ a.chip { display: inline-flex; align-items: center; }
 .pl-guide .gg-scroll { height: 100%; min-height: 0; }
 .player.has-guide .pl-top { opacity: 1; }
 @media (max-width: 700px) { .pl-guide { left: 6px; right: 6px; top: 70px; bottom: 110px; padding: 8px; } }
+.tv-name .health-dot, .gg-name .health-dot { margin-right: 0; }

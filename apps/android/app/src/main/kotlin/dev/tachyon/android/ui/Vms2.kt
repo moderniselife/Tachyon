@@ -264,7 +264,11 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     fun start(id: String) {
         channelId = id
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.livePlay(id, app.deviceProfile) } }
+        viewModelScope.launch {
+            // a start that never answers gives up after 75 s (the server allows 45 s and a retry)
+            val r = kotlinx.coroutines.withTimeoutOrNull(75_000) { loading { app.api.livePlay(id, app.deviceProfile) } }
+            if (channelId == id) session = r ?: Load.Err("This channel didn't start. It may be off air or not working right now: try another channel.")
+        }
         // the channels either side, for channel up and down (not all 20,000)
         viewModelScope.launch {
             runCatching { app.api.liveChannelPage(around = id, limit = 41, nowNext = false).items }.onSuccess { if (it.isNotEmpty()) channels = it }

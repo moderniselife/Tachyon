@@ -2230,6 +2230,7 @@ async fn main() -> anyhow::Result<()> {
                     api_enricher.clone().map(std::sync::Arc::new),
                 );
                 tachyon_api::languages::spawn_worker(catalog.pool().clone());
+                tachyon_api::chanhealth::spawn_worker(catalog.pool().clone());
                 tachyon_api::langhide::spawn_worker(catalog.pool().clone());
                 if let Some(e) = api_enricher.clone() {
                     ai_match::spawn(ai.clone(), e, catalog.pool().clone(), admin_tasks.clone());

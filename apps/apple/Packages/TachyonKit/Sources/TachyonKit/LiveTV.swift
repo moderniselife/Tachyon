@@ -98,9 +98,11 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
     public let next: Programme?
     /// Where this feed is for ("Brazil"), when its playlist says.
     public let region: String?
+    /// How reliably it starts, once it has been tried.
+    public let health: ChannelHealth?
 
     private enum Keys: String, CodingKey {
-        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next, region
+        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next, region, health
     }
 
     public init(from decoder: Decoder) throws {
@@ -118,7 +120,32 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
         now = try c.decodeIfPresent(Programme.self, forKey: .now)
         next = try c.decodeIfPresent(Programme.self, forKey: .next)
         region = try c.decodeIfPresent(String.self, forKey: .region)
+        health = try? c.decodeIfPresent(ChannelHealth.self, forKey: .health)
     }
+}
+
+/// How reliably a live channel starts: from people playing it and the server's own checks.
+public struct ChannelHealth: Decodable, Hashable, Sendable {
+    /// 0 (never starts) to 1 (always does).
+    public let score: Double
+    public let samples: Int
+    /// "Works", "Usually works", "Often fails", "Not working".
+    public let label: String
+
+    public init(score: Double, samples: Int, label: String) {
+        self.score = score
+        self.samples = samples
+        self.label = label
+    }
+
+    /// The hue for the dot: 0 red (10% or below), 1/6 amber, 1/3 green (above 90%).
+    public var hue: Double {
+        let t = min(max((score - 0.1) / 0.8, 0), 1)
+        return t / 3
+    }
+
+    /// "Usually works, 82% of starts".
+    public var text: String { "\(label), \(Int((score * 100).rounded()))% of starts" }
 }
 
 public struct ChannelList: Decodable, Sendable {

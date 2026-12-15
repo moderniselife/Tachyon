@@ -189,6 +189,7 @@ async fn channels(
         .iter()
         .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
         .collect();
+    crate::chanhealth::annotate(state.catalog.pool(), &mut items).await;
     if q.now_next == Some(true) {
         // only this page's channels (all of them when it isn't paged)
         let ids: Vec<i64> = if page.limit > 0 {
@@ -230,6 +231,7 @@ async fn channel(
         serde_json::to_value(nn.as_ref().and_then(|n| n.now.as_ref())).unwrap_or(Value::Null);
     v["next"] =
         serde_json::to_value(nn.as_ref().and_then(|n| n.next.as_ref())).unwrap_or(Value::Null);
+    crate::chanhealth::annotate(state.catalog.pool(), std::slice::from_mut(&mut v)).await;
     Ok(Json(v))
 }
 
@@ -590,13 +592,39 @@ async fn play(
                 .map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?,
         )
     };
-    let p = tv
+    let channel_id = id(&cid, "channel")?;
+    let started = tv
         .play(
             a.profile.0,
-            id(&cid, "channel")?,
+            channel_id,
             req.as_ref().and_then(|r| r.profile.as_ref()),
         )
-        .await?;
+        .await;
+    // how reliably it starts (a full tuner says nothing about the channel)
+    match &started {
+        Ok(_) => {
+            crate::chanhealth::record(
+                state.catalog.pool(),
+                channel_id,
+                true,
+                crate::chanhealth::Source::Play,
+                None,
+            )
+            .await
+        }
+        Err(LiveTvError::Failed(m)) | Err(LiveTvError::Unavailable(m)) => {
+            crate::chanhealth::record(
+                state.catalog.pool(),
+                channel_id,
+                false,
+                crate::chanhealth::Source::Play,
+                Some(m),
+            )
+            .await
+        }
+        Err(_) => {}
+    }
+    let p = started?;
     let url = format!("/api/v1/livetv/hls/{}/index.m3u8", p.session.id);
     Ok(Json(json!({
         "id": p.session.id,

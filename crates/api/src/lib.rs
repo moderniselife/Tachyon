@@ -13,6 +13,7 @@ pub mod auth;
 pub mod backdrop;
 pub mod badges;
 pub mod canary;
+pub mod chanhealth;
 mod channels;
 pub mod charts;
 pub mod collections;

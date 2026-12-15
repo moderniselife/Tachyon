@@ -113,7 +113,17 @@ data class Channel(
     val next: Programme? = null,
     /** Where this feed is for ("Brazil"), when its playlist says. */
     val region: String? = null,
+    /** How reliably it starts, once it has been tried. */
+    val health: ChannelHealth? = null,
 )
+
+/** How reliably a live channel starts: from people playing it and the server's own checks. */
+@kotlinx.serialization.Serializable
+data class ChannelHealth(val score: Double = 0.0, val samples: Int = 0, val label: String = "") {
+    /** 0 red (10% or below) → 60 amber → 120 green (above 90%). */
+    val hue: Float get() = (((score - 0.1) / 0.8).coerceIn(0.0, 1.0) * 120).toFloat()
+    val text: String get() = "$label, ${Math.round(score * 100)}% of starts"
+}
 
 @Serializable
 data class ChannelList(val items: List<Channel> = emptyList(), val total: Int? = null, val offset: Int? = null)

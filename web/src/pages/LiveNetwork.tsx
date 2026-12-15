@@ -5,6 +5,7 @@ import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { useAmbient } from '../components/Ambient';
 import { IconPlay } from '../components/Icons';
 import { Skel } from '../components/Skeleton';
+import { HealthDot } from '../livetv/HealthDot';
 import { ChannelLogo } from '../livetv/ChannelLogo';
 import { NetworkMark } from '../livetv/Networks';
 import { airing, tint } from '../lib/liveNetworks';
@@ -24,7 +25,7 @@ function OnNowRow({ channel, now, canRecord }: { channel: Channel; now: number; 
     <div className="nwp-row glass-thin" style={{ '--wash': tint(channel.network?.colour ?? null, 40) } as CSSProperties}>
       <Link to={`/live/${channel.id}`} className="nwp-chan focusable" aria-label={`Watch ${channel.name}`}>
         <span className="lt-logochip nwp-chip"><ChannelLogo channel={channel} fallback={<b>{channel.name}</b>} /></span>
-        <span className="lt-muted">{channel.number} · {channel.name}{channel.region ? ` · ${channel.region}` : ''}</span>
+        <span className="lt-muted"><HealthDot health={channel.health} />{channel.number} · {channel.name}{channel.region ? ` · ${channel.region}` : ''}</span>
         <span className="lt-source">{channelSource(channel)}</span>
       </Link>
       <div className="lt-art art nwp-art">

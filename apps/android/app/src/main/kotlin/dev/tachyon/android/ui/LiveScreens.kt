@@ -34,6 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -109,7 +112,10 @@ fun ChannelCard(c: Channel, onWatch: (String) -> Unit, modifier: Modifier = Modi
     ) {
         ChannelLogo(c, Modifier.size(if (tv) 52.dp else 56.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("${c.number}  ${c.name}" + (if (c.hd) "  HD" else "") + (c.region?.let { "  ·  $it" } ?: "") + (if (c.tunerName.isNotEmpty()) "  ·  ${c.tunerName}" else ""), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                HealthDot(c.health)
+                Text("${c.number}  ${c.name}" + (if (c.hd) "  HD" else "") + (c.region?.let { "  ·  $it" } ?: "") + (if (c.tunerName.isNotEmpty()) "  ·  ${c.tunerName}" else ""), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             c.now?.let { n ->
                 Text("Now: ${n.title}", fontSize = 13.sp, color = TColors.Muted2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ProgressBar(GuideLayout.progress(n, now), Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(2.dp)), 3.dp)
@@ -299,7 +305,16 @@ private fun RecordingsTab(vm: RecordingsVm, onPlay: (String) -> Unit) {
 @Composable
 fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Unit) {
     when (val s = vm.session) {
-        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { Spinner() }
+        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+            BackHandler { onExit() }
+            // always a way out while it tunes
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Spinner()
+                Text("Tuning in…", color = TColors.Muted2)
+                Text("Some channels take up to 45 seconds to start.", color = TColors.Dim, fontSize = 12.sp)
+                TButton("Cancel", onExit)
+            }
+        }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(s.message, color = TColors.Muted2)
@@ -334,11 +349,14 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
     val inPip = LocalInPip.current
     var error by remember { mutableStateOf<String?>(null) }
     var buffering by remember { mutableStateOf(true) }
+    var started by remember { mutableStateOf(false) }
+    // started on the server but no picture arrives: say so after 25 s instead of a spinner forever
+    LaunchedEffect(player) { delay(25_000); if (!started && error == null) error = "${session.channel.name} isn't sending a picture. Try another channel, or this one again in a minute." }
     var overlay by remember { mutableStateOf(true) }
     var last by remember { mutableLongStateOf(System.currentTimeMillis()) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
+            override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) started = true }
             override fun onPlayerError(e: PlaybackException) { error = e.localizedMessage ?: "Playback failed" }
         }
         player.addListener(l)
@@ -395,3 +413,14 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
 }
 
 private fun Modifier.androidTap(onTap: () -> Unit): Modifier = this.pointerInput(Unit) { detectTapGestures { onTap() } }
+
+/** A dot in the channel's health colour: green works, amber sometimes, red not lately. */
+@Composable
+fun HealthDot(h: ChannelHealth?) {
+    if (h == null || h.samples < 1) return
+    Box(
+        Modifier.size(if (LocalIsTv.current) 10.dp else 8.dp).clip(CircleShape)
+            .background(Color.hsv(h.hue, 0.72f, 0.85f))
+            .semantics { contentDescription = h.text },
+    )
+}

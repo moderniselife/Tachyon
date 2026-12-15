@@ -471,6 +471,36 @@ async fn tuner_refresh_channels_and_guide() {
         after["channels"][0]["programmes"]
     );
 
+    // how reliably it starts: none until tried, then a score the lists carry
+    assert!(t.ok("GET", &format!("/livetv/channels/{c1}"), None).await["health"].is_null());
+    let cid: i64 = c1.parse().unwrap();
+    use tachyon_api::chanhealth::{record, Source};
+    record(t.cat.pool(), cid, true, Source::Play, None).await;
+    record(
+        t.cat.pool(),
+        cid,
+        false,
+        Source::Check,
+        Some("answered 404"),
+    )
+    .await;
+    let h = t.ok("GET", &format!("/livetv/channels/{c1}"), None).await["health"].clone();
+    assert_eq!(h["samples"], 2, "{h}");
+    let score = h["score"].as_f64().unwrap();
+    assert!(score > 0.6 && score < 0.8, "{h}");
+    assert_eq!(h["label"], "Usually works");
+    let listed = t.ok("GET", "/livetv/channels", None).await;
+    assert!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == c1 && c["health"]["samples"] == 2),
+        "{listed}"
+    );
+    // a virtual or unknown channel isn't tracked
+    record(t.cat.pool(), 987_654, true, Source::Play, None).await;
+
     // disabling a channel hides it; admin API
     t.ok(
         "PATCH",

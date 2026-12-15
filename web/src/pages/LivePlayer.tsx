@@ -94,6 +94,13 @@ function LivePlayerInner({ id }: { id: string }) {
     return () => clearTimeout(t);
   }, [id, session]);
 
+  // A start that never answers: give up after 75 s (the server allows 45 s and one retry).
+  useEffect(() => {
+    if (session || error) return;
+    const t = setTimeout(() => setError(`${channel ? channel.name : 'This channel'} didn't start. It may be off air or not working right now: try another channel.`), 75_000);
+    return () => clearTimeout(t);
+  }, [id, session, error, channel]);
+
   // start (or join) the live stream
   useEffect(() => {
     let cancelled = false;
@@ -298,7 +305,7 @@ function LivePlayerInner({ id }: { id: string }) {
   const now = session?.now ?? channel?.now ?? null;
   const next = session?.next ?? channel?.next ?? null;
   return (
-    <div className={`player ${active || guideOpen ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''} ${guideOpen ? 'has-guide' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
+    <div className={`player ${active || guideOpen || !session || mediaError ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''} ${guideOpen ? 'has-guide' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
       {session && !noMedia && (
         <video
           ref={videoRef}
@@ -320,10 +327,24 @@ function LivePlayerInner({ id }: { id: string }) {
       {casting && <div className="pl-casting" role="status"><strong>Casting to {cast.device ?? 'your device'}</strong><span>{channel ? `${channel.number} ${channel.name}` : 'Live TV'}</span></div>}
       {castError && <div className="pl-nomedia" role="alert"><strong>Couldn't cast</strong><span>{castError}</span></div>}
       {noMedia && <div className="pl-nomedia" role="status"><strong>No media in mock mode</strong><span>The mock API has no live stream to play.</span></div>}
-      {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
+      {mediaError && (
+        <div className="pl-nomedia" role="alert">
+          <strong>Playback failed</strong>
+          <span>{mediaError}</span>
+          <span className="pl-msg-acts">
+            <button type="button" className="btn focusable" onClick={goBack} autoFocus>Back to Live TV</button>
+            <button type="button" className="btn focusable" onClick={() => window.location.reload()}>Try again</button>
+          </span>
+        </div>
+      )}
       {session && !noMedia && waiting && !casting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
       {!session && !error && <div className="pl-spinner" role="status" aria-label="Starting channel" />}
-      {!session && !error && <p className="pl-tuning" aria-live="polite">{slowStart ? `Still tuning${channel ? ` ${channel.name}` : ''}. Some channels take up to 45 seconds to start.` : `Tuning${channel ? ` ${channel.name}` : ''}…`}</p>}
+      {!session && !error && (
+        <div className="pl-tuning" aria-live="polite">
+          <p>{slowStart ? `Still tuning${channel ? ` ${channel.name}` : ''}. Some channels take up to 45 seconds to start.` : `Tuning${channel ? ` ${channel.name}` : ''}…`}</p>
+          {slowStart && <button type="button" className="btn focusable" onClick={goBack}>Cancel</button>}
+        </div>
+      )}
 
       <div className="pl-top pl-controls" aria-hidden={!active}>
         <Link to="/live" onClick={(e) => { e.preventDefault(); goBack(); }} className="pl-back focusable" aria-label="Back to guide"><IconBack size={24} /></Link>

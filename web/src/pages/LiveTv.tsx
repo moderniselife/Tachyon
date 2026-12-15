@@ -1,4 +1,5 @@
 import { ChannelLogo } from '../livetv/ChannelLogo';
+import { HealthDot } from '../livetv/HealthDot';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { channelSource, fmtDay, fmtTime, GEO_BLOCKED, useChannelPages, useGuide, useLiveStatus, useNetworks, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
@@ -23,7 +24,7 @@ function ChannelList({ channels, onWatch }: { channels: Channel[]; onWatch: (c: 
             <span className="tv-num">{c.number}</span>
             <span className="tv-logo"><ChannelLogo channel={c} fallback={c.name.slice(0, 2)} /></span>
             <span className="tv-text">
-              <span className="tv-name">{c.name}{c.hd && <i className="tv-hd">HD</i>}{c.region && <i className="tv-region">{c.region}</i>}<i className="tv-region tv-source">{channelSource(c)}</i></span>
+              <span className="tv-name"><HealthDot health={c.health} />{c.name}{c.hd && <i className="tv-hd">HD</i>}{c.region && <i className="tv-region">{c.region}</i>}<i className="tv-region tv-source">{channelSource(c)}</i></span>
               <span className="tv-now">{c.now ? c.now.title : 'No guide data'}</span>
               {c.now && <span className="tv-bar" aria-hidden="true"><i style={{ width: `${progressAt(c.now, now) * 100}%` }} /></span>}
               {c.next && <span className="tv-next">Next {fmtTime(c.next.start)} · {c.next.title}</span>}

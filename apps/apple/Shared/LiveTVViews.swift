@@ -21,15 +21,25 @@ final class LiveController {
 
     @ObservationIgnored private var client: TachyonClient?
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    /// Which start the watchdogs belong to (a retry or a new channel makes older ones moot).
+    @ObservationIgnored private var attempt = 0
 
     func start(channelId: String, app: AppModel) async {
         guard let client = app.client else { return }
         self.client = client
         phase = .loading
+        attempt += 1
+        let mine = attempt
         PlatformAudio.activate(movie: true)
+        // A start that never answers: give up after 75 s (the server allows 45 s and a retry).
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(75))
+            guard let self, self.attempt == mine, self.phase == .loading else { return }
+            self.phase = .failed("This channel didn't start. It may be off air or not working right now: try another channel.")
+        }
         do {
             let live = try await client.playChannel(id: channelId)
-            if Task.isCancelled {
+            if Task.isCancelled || attempt != mine || phase != .loading {
                 try? await client.stopLive(sessionId: live.id)
                 return
             }
@@ -51,7 +61,17 @@ final class LiveController {
                 .store(in: &cancellables)
             phase = .playing
             player.play()
+            // Started on the server but no picture arrives: say so after 25 s instead of a black screen.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(25))
+                guard let self, self.attempt == mine, self.phase == .playing else { return }
+                if self.player.currentTime().seconds <= 0.1 && self.player.timeControlStatus != .playing {
+                    self.phase = .failed("\(live.channel.name) isn't sending a picture. Try another channel, or this one again in a minute.")
+                    self.player.pause()
+                }
+            }
         } catch {
+            if attempt != mine { return }
             if Task.isCancelled { return }
             app.handle(error)
             if let e = error as? ApiError, e.code == "tuner_busy" || e.status == 409 {
@@ -138,6 +158,12 @@ struct LivePlayerScreen: View {
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                     Text("Tuning in").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
+                    Text("Some channels take up to 45 seconds to start.")
+                        .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)
+                    // always a way out while it tunes
+                    Button("Cancel") { app.livePlaying = nil }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .padding(.top, 8)
                 }
             case .failed(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
@@ -153,6 +179,10 @@ struct LivePlayerScreen: View {
                 .padding(32)
             }
         }
+        #if os(tvOS)
+        // the remote's Back/Menu button leaves while it tunes or after it fails
+        .onExitCommand { app.livePlaying = nil }
+        #endif
         .task {
             NowWatching.shared.begin(controller.player, title: "Live TV") { app.livePlaying = nil }
             await controller.start(channelId: channelId, app: app)
@@ -346,6 +376,7 @@ struct ChannelRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
+                    HealthDot(health: channel.health)
                     Text(channel.number).foregroundStyle(Palette.muted)
                     Text(channel.name).foregroundStyle(Palette.text).lineLimit(1)
                     if channel.hd { Text("HD").foregroundStyle(Palette.muted).bodyText(Metrics.pick(10, tv: 16), weight: 700, style: .caption2) }
@@ -374,7 +405,7 @@ struct ChannelRow: View {
         .padding(Metrics.pick(8, tv: 14))
         .glassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), weight: .thick)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.region.map { ", \($0)" } ?? ""), from \(channel.tunerName)\(channel.now.map { ", now \($0.title)" } ?? "")")
+        .accessibilityLabel("Channel \(channel.number), \(channel.name)\(channel.region.map { ", \($0)" } ?? ""), from \(channel.tunerName)\(channel.health.map { ", \($0.text)" } ?? "")\(channel.now.map { ", now \($0.title)" } ?? "")")
         .accessibilityHint("Watches live")
     }
 }
@@ -443,7 +474,10 @@ struct GuideView: View {
                     Color.clear.frame(height: Metrics.pick(30, tv: 50))
                     ForEach(rows) { row in
                         VStack(spacing: 0) {
-                            Text(row.channel.number).bodyText(Metrics.pick(12, tv: 20), weight: 700, style: .caption1).foregroundStyle(Palette.muted)
+                            HStack(spacing: 4) {
+                                HealthDot(health: row.channel.health)
+                                Text(row.channel.number).bodyText(Metrics.pick(12, tv: 20), weight: 700, style: .caption1).foregroundStyle(Palette.muted)
+                            }
                             Text(row.channel.name).bodyText(Metrics.pick(12, tv: 20), weight: 500, style: .caption1).foregroundStyle(Palette.text).lineLimit(1)
                         }
                         .frame(width: labelWidth - 6, height: rowHeight)
@@ -794,5 +828,19 @@ private struct RecordingRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(recording.title), \(recording.state.label), \(recording.channelName)")
+    }
+}
+
+/// A dot in the channel's health colour: green works, amber sometimes, red not lately.
+struct HealthDot: View {
+    let health: ChannelHealth?
+
+    var body: some View {
+        if let h = health, h.samples > 0 {
+            Circle()
+                .fill(Color(hue: h.hue, saturation: 0.72, brightness: 0.85))
+                .frame(width: Metrics.pick(8, tv: 14), height: Metrics.pick(8, tv: 14))
+                .accessibilityLabel(h.text)
+        }
     }
 }

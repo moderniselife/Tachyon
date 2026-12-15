@@ -36,6 +36,8 @@ export interface Channel {
   region?: string | null;
   now?: Programme | null;
   next?: Programme | null;
+  /** How reliably it starts, once it has been tried. */
+  health?: import('../lib/channelHealth').ChannelHealth | null;
 }
 
 export interface ChannelNetwork {

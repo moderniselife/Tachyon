@@ -96,6 +96,8 @@ export const CHANNELS: Channel[] = NAMES.map((name, i) => ({
   enabled: true,
   favourite: MARKETING ? i === 0 || i === 3 || i === 15 : i === 0 || i === 13,
   network: networkOf(name, i >= OWN_FROM),
+  // a few tried channels, from always working to never
+  ...(i % 4 === 1 ? { health: { score: [0.97, 0.74, 0.42, 0.06][(i >> 2) % 4], samples: 6, label: ['Works', 'Usually works', 'Often fails', 'Not working'][(i >> 2) % 4] } } : {}),
 }));
 
 const base = Math.floor(Date.now() / (30 * MIN)) * 30 * MIN - 6 * HOUR;

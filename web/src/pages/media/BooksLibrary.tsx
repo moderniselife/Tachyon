@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useBooks, useContinueReading } from '../../api/media';
 import type { Library } from '../../api/types';
 import { Row } from '../../components/Cards';
+import { BookPicks } from './Picks';
 import { IconChevronDown } from '../../components/Icons';
 import { Menu } from '../../components/Menu';
 import { usePageTitle } from '../../lib/usePageTitle';
@@ -82,6 +83,7 @@ export default function BooksLibrary({ lib }: { lib: Library }) {
           {cont.data!.map((b) => <BookTile key={b.id} book={b} />)}
         </Row>
       )}
+      {!kind && !filter && !q && <BookPicks library={lib.id} />}
 
       {books.isError ? (
         <div className="page-error" role="alert">

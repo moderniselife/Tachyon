@@ -9,6 +9,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { AlbumTile, ArtistTile, SquareSkeleton } from './MediaCards';
 import { MusicResults, musicHits } from './MusicResults';
 import { PlaylistsTab } from './MusicPlaylists';
+import { MusicPicks } from './Picks';
 import { useInfiniteSentinel } from './useInfiniteSentinel';
 
 const SORTS = [
@@ -21,7 +22,8 @@ const SORTS = [
 export default function MusicLibrary({ lib }: { lib: Library }) {
   usePageTitle(lib.name);
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'artists' ? 'artists' : params.get('tab') === 'playlists' ? 'playlists' : 'albums';
+  const tabParam = params.get('tab');
+  const tab = tabParam === 'artists' || tabParam === 'playlists' || tabParam === 'albums' ? tabParam : 'foryou';
   const sort = SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'title';
   const [q, setQ] = useState('');
   const searching = q.trim().length > 1;
@@ -30,7 +32,7 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
   const results = useMusicSearch(q.trim());
   const player = useMusicPlayer();
   const active = tab === 'albums' ? albums : artists;
-  const sentinel = useInfiniteSentinel(!!active.hasNextPage && !searching, active.isFetchingNextPage, () => void active.fetchNextPage(), active.data);
+  const sentinel = useInfiniteSentinel(!!active.hasNextPage && !searching && tab !== 'foryou', active.isFetchingNextPage, () => void active.fetchNextPage(), active.data);
 
   const setParam = (k: string, v: string, def: string) => {
     const next = new URLSearchParams(params);
@@ -50,9 +52,10 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
           <span>{lib.countLabel} albums</span>
         </div>
         <div className="chips" role="group" aria-label="Browse by">
-          <button type="button" className={`chip focusable ${tab === 'albums' ? 'is-on' : ''}`} aria-pressed={tab === 'albums'} onClick={() => setParam('tab', 'albums', 'albums')}>Albums</button>
-          <button type="button" className={`chip focusable ${tab === 'artists' ? 'is-on' : ''}`} aria-pressed={tab === 'artists'} onClick={() => setParam('tab', 'artists', 'albums')}>Artists</button>
-          <button type="button" className={`chip focusable ${tab === 'playlists' ? 'is-on' : ''}`} aria-pressed={tab === 'playlists'} onClick={() => setParam('tab', 'playlists', 'albums')}>Playlists</button>
+          <button type="button" className={`chip focusable ${tab === 'foryou' ? 'is-on' : ''}`} aria-pressed={tab === 'foryou'} onClick={() => setParam('tab', 'foryou', 'foryou')}>For you</button>
+          <button type="button" className={`chip focusable ${tab === 'albums' ? 'is-on' : ''}`} aria-pressed={tab === 'albums'} onClick={() => setParam('tab', 'albums', 'foryou')}>Albums</button>
+          <button type="button" className={`chip focusable ${tab === 'artists' ? 'is-on' : ''}`} aria-pressed={tab === 'artists'} onClick={() => setParam('tab', 'artists', 'foryou')}>Artists</button>
+          <button type="button" className={`chip focusable ${tab === 'playlists' ? 'is-on' : ''}`} aria-pressed={tab === 'playlists'} onClick={() => setParam('tab', 'playlists', 'foryou')}>Playlists</button>
           <button type="button" className="chip focusable" onClick={() => void player.play({ libraryId: lib.id, shuffle: true })}><IconPlay size={12} /> Shuffle all</button>
         </div>
         {/* Outside the chip row, which scrolls sideways on phones (hiding them and clipping the menu). */}
@@ -71,7 +74,9 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
         </div>
       </header>
 
-      {tab === 'playlists' && !searching ? (
+      {tab === 'foryou' && !searching ? (
+        <MusicPicks library={lib.id} />
+      ) : tab === 'playlists' && !searching ? (
         <PlaylistsTab />
       ) : searching ? (
         <div aria-busy={results.isFetching}>
@@ -90,7 +95,7 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
           {active.isFetchingNextPage && Array.from({ length: 6 }, (_, i) => <SquareSkeleton key={`n${i}`} />)}
         </div>
       )}
-      {!searching && active.isSuccess && (tab === 'albums' ? albumItems : artistItems).length === 0 && <p className="empty">No music here yet. Tags are read in the background, so new folders can take a moment to appear.</p>}
+      {!searching && tab !== 'foryou' && tab !== 'playlists' && active.isSuccess && (tab === 'albums' ? albumItems : artistItems).length === 0 && <p className="empty">No music here yet. Tags are read in the background, so new folders can take a moment to appear.</p>}
       <div ref={sentinel} className="sentinel" aria-hidden="true" />
     </div>
   );

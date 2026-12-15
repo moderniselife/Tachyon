@@ -61,3 +61,23 @@ export function useSaveProgress(id: string) {
     },
   });
 }
+
+// ---- picks (music and books) ----
+
+export interface MusicPicks {
+  rows: { id: string; title: string; items: AlbumCard[] }[];
+  /** Artists like the ones this profile plays that the library doesn't have (when music can be requested). */
+  suggestedArtists: { mbid: string; name: string }[];
+}
+
+export interface BookPicks {
+  rows: { id: string; title: string; items: BookCard[] }[];
+  /** Other books by the authors this profile reads, not in any library (when books can be requested). */
+  suggestedBooks: { work: string; title: string; author?: string | null; year?: number | null; cover?: string | null }[];
+}
+
+export const useMusicPicks = (library: string) =>
+  useQuery({ queryKey: ['music', 'picks', library], queryFn: ({ signal }) => api.get<MusicPicks>('/music/discover', { library }, signal), staleTime: 5 * 60_000 });
+
+export const useBookPicks = (library: string) =>
+  useQuery({ queryKey: ['books', 'picks', library], queryFn: ({ signal }) => api.get<BookPicks>('/books/discover', { library }, signal), staleTime: 5 * 60_000 });

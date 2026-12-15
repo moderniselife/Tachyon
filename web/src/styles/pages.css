@@ -497,3 +497,7 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .req-sublist { margin-top: 12px; }
 .req-sublist .req-hit { background: rgba(255, 255, 255, 0.02); }
 .req-check { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2, var(--muted)); font-size: 14px; }
+/* picks: things to request */
+.pick-suggests { margin: 8px 0 24px; }
+.pick-suggest-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.pick-suggest { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border-radius: 14px; }

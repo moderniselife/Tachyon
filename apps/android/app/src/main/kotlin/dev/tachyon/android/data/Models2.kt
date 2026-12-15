@@ -123,6 +123,8 @@ data class ChannelHealth(val score: Double = 0.0, val samples: Int = 0, val labe
     /** 0 red (10% or below) → 60 amber → 120 green (above 90%). */
     val hue: Float get() = (((score - 0.1) / 0.8).coerceIn(0.0, 1.0) * 120).toFloat()
     val text: String get() = "$label, ${Math.round(score * 100)}% of starts"
+    /** Where the dot sits on the red → green bar, 0 to 1. */
+    val position: Float get() = ((score - 0.1) / 0.8).coerceIn(0.0, 1.0).toFloat()
 }
 
 @Serializable

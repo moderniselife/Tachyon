@@ -260,4 +260,4 @@ a.chip { display: inline-flex; align-items: center; }
 .pl-guide .gg-scroll { height: 100%; min-height: 0; }
 .player.has-guide .pl-top { opacity: 1; }
 @media (max-width: 700px) { .pl-guide { left: 6px; right: 6px; top: 70px; bottom: 110px; padding: 8px; } }
-.tv-name .health-dot, .gg-name .health-dot { margin-right: 0; }
+.tv-name .health-bar, .gg-name .health-bar { margin-right: 2px; }

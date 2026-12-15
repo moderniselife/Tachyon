@@ -144,6 +144,9 @@ public struct ChannelHealth: Decodable, Hashable, Sendable {
         return t / 3
     }
 
+    /// Where the dot sits on the red → green bar, 0 to 1 (10% and below at red, 90% and above at green).
+    public var position: Double { min(max((score - 0.1) / 0.8, 0), 1) }
+
     /// "Usually works, 82% of starts".
     public var text: String { "\(label), \(Int((score * 100).rounded()))% of starts" }
 }

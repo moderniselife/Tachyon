@@ -1124,16 +1124,31 @@ private struct RecordingRow: View {
     }
 }
 
-/// A dot in the channel's health colour: green works, amber sometimes, red not lately.
+/// A channel's health: a tiny bar from red (never starts) to green (always does), with a dot
+/// where this channel sits. Easier to read than a colour alone, the same width on every row, and
+/// an empty grey bar for a channel not checked yet.
 struct HealthDot: View {
     let health: ChannelHealth?
 
     var body: some View {
-        if let h = health, h.samples > 0 {
-            Circle()
-                .fill(Color(hue: h.hue, saturation: 0.72, brightness: 0.85))
-                .frame(width: Metrics.pick(8, tv: 14), height: Metrics.pick(8, tv: 14))
-                .accessibilityLabel(h.text)
+        let w: CGFloat = Metrics.pick(24, tv: 38), h: CGFloat = Metrics.pick(4, tv: 6), dot: CGFloat = Metrics.pick(9, tv: 14)
+        let checked = (health?.samples ?? 0) > 0
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(checked
+                    ? AnyShapeStyle(LinearGradient(colors: [Color(red: 1, green: 0.353, blue: 0.306), Color(red: 0.914, green: 0.769, blue: 0.416), Color(red: 0.482, green: 0.847, blue: 0.643)], startPoint: .leading, endPoint: .trailing).opacity(0.6))
+                    : AnyShapeStyle(Color.white.opacity(0.16)))
+                .frame(width: w, height: h)
+            if checked, let hl = health {
+                Circle()
+                    .fill(Color(hue: hl.hue, saturation: 0.72, brightness: 0.85))
+                    .overlay(Circle().stroke(Color(red: 0.043, green: 0.047, blue: 0.063), lineWidth: 2))
+                    .frame(width: dot, height: dot)
+                    .offset(x: CGFloat(hl.position) * w - dot / 2)
+            }
         }
+        .frame(width: w, height: dot)
+        .accessibilityElement()
+        .accessibilityLabel(health.map { $0.samples > 0 ? $0.text : "Not checked yet" } ?? "Not checked yet")
     }
 }

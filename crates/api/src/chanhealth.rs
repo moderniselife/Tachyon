@@ -146,9 +146,9 @@ pub async fn annotate(pool: &PgPool, items: &mut [Value]) {
 // ---- the checks ----------------------------------------------------------------------------
 
 /// Channels checked an hour in the background, at most: enough to go round 20,000 channels a day.
-const PER_HOUR: i64 = 900;
+const PER_HOUR: i64 = 4000;
 /// Checks running at once.
-const AT_ONCE: usize = 6;
+const AT_ONCE: usize = 16;
 /// Channels shown in lists checked at once, at most, per list load.
 const SOON_MAX: usize = 60;
 

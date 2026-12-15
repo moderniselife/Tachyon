@@ -24,6 +24,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.*
@@ -434,15 +436,36 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
 
 private fun Modifier.androidTap(onTap: () -> Unit): Modifier = this.pointerInput(Unit) { detectTapGestures { onTap() } }
 
-/** A dot in the channel's health colour: green works, amber sometimes, red not lately. */
+/**
+ * A channel's health: a tiny bar from red (never starts) to green (always does), with a dot where
+ * this channel sits. Easier to read than a colour alone, the same width on every row, and an
+ * empty grey bar for a channel not checked yet.
+ */
 @Composable
 fun HealthDot(h: ChannelHealth?) {
-    if (h == null || h.samples < 1) return
+    val tv = LocalIsTv.current
+    val w = if (tv) 36.dp else 24.dp
+    val barH = if (tv) 6.dp else 4.dp
+    val dot = if (tv) 14.dp else 9.dp
+    val checked = h != null && h.samples > 0
     Box(
-        Modifier.size(if (LocalIsTv.current) 10.dp else 8.dp).clip(CircleShape)
-            .background(Color.hsv(h.hue, 0.72f, 0.85f))
-            .semantics { contentDescription = h.text },
-    )
+        Modifier.width(w).height(dot).semantics { contentDescription = if (checked) h!!.text else "Not checked yet" },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(barH).clip(RoundedCornerShape(50))
+                .background(
+                    if (checked) Brush.horizontalGradient(listOf(Color(0x99FF5A4E), Color(0x99E9C46A), Color(0x997BD8A4)))
+                    else SolidColor(Color.White.copy(alpha = 0.16f)),
+                ),
+        )
+        if (checked) {
+            Box(
+                Modifier.offset(x = w * h!!.position - dot / 2).size(dot).clip(CircleShape)
+                    .background(Color(0xFF0B0C10)).padding(2.dp).clip(CircleShape).background(Color.hsv(h!!.hue, 0.72f, 0.85f)),
+            )
+        }
+    }
 }
 
 /** Watch together on Live TV: start a party, invite friends, see who's here, leave. */

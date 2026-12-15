@@ -771,7 +771,33 @@ async fn home(
     a: Authed,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Home>, ApiError> {
-    let mut home = state.qa(&a).await?.home(a.profile).await?;
+    let q = state.qa(&a).await?;
+    let mut home = q.home(a.profile).await?;
+    // Recommendations, like the big services: the day's pick is the billboard, and "Top picks"
+    // and "Because you liked …" follow Continue watching. The full set stays on Search.
+    match discover::home_recs(&q, a.profile).await {
+        Ok(Some(recs)) => {
+            if let Some((id, reason)) = recs.pick {
+                if let Ok(d) = q.detail(TitleId(id), a.profile).await {
+                    home.hero = Some(dto::Hero {
+                        label: reason,
+                        overview: d.overview,
+                        next: d.next,
+                        logo: d.logo,
+                        card: d.card,
+                    });
+                }
+            }
+            let at = home
+                .rows
+                .iter()
+                .position(|r| r.id == "continue")
+                .map_or(0, |i| i + 1);
+            home.rows.splice(at..at, recs.rows);
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!("home recommendations: {e:?}"),
+    }
     if charts::on_home(state.catalog.pool()).await {
         home.charts = charts::current(&state, &a, &headers)
             .await

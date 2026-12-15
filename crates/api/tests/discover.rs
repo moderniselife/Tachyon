@@ -229,6 +229,16 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
     let (_, c) = t.call("GET", "/taste/titles?kind=show", None).await;
     assert!(c["items"].as_array().unwrap().is_empty());
 
+    // Before any picks, Home has no recommendation rows (nothing to go on).
+    let (_, h) = t.call("GET", "/home", None).await;
+    assert!(
+        !h["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "top-picks"),
+        "{h}"
+    );
     // Before any picks, Discover is a shuffle.
     let (s, d) = t.call("GET", "/discover", None).await;
     assert_eq!(s, StatusCode::OK, "{d}");
@@ -286,6 +296,38 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
         .unwrap()
         .iter()
         .any(|i| i["id"] == horror_id.as_str()));
+
+    // Home recommends too: the day's pick is the billboard, then Top picks and Because you liked.
+    let (s, h) = t.call("GET", "/home", None).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    assert_eq!(h["hero"]["id"], d["pick"]["id"], "{h}");
+    assert_eq!(h["hero"]["label"], "Because you liked Arrival");
+    let ids: Vec<&str> = h["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"top-picks"), "{ids:?}");
+    assert!(
+        ids.iter().any(|i| i.starts_with("for-you:because:")),
+        "{ids:?}"
+    );
+    let top = h["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "top-picks")
+        .unwrap();
+    assert!(
+        top["title"].as_str().unwrap().starts_with("Top picks for "),
+        "{top}"
+    );
+    assert!(!top["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["id"] == arrival.0.to_string().as_str()));
 
     // Something else.
     let (_, d2) = t.call("GET", "/discover?pick=1", None).await;

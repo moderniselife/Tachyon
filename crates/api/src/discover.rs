@@ -1106,6 +1106,93 @@ async fn candidates(
     ))
 }
 
+/// What Home shows of the profile's recommendations (the full set is on Search): the day's
+/// pick for the billboard, "Top picks for <name>", two "Because you liked …" rows and the
+/// genre they love. `None` while there is nothing to go on yet (a new profile).
+pub(crate) struct HomeRecs {
+    pub pick: Option<(i64, String)>,
+    pub rows: Vec<crate::dto::Row>,
+}
+
+pub(crate) async fn home_recs(q: &Q<'_>, profile: ProfileId) -> Result<Option<HomeRecs>, ApiError> {
+    let u = universe(q.pool).await?;
+    let sig = signals(q.pool, profile).await?;
+    let ok = allowed_fn(q);
+    let ranked = rank(&u, &sig, &ok, day_seed(profile));
+    let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
+    let names: HashMap<i64, String> =
+        sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM titles WHERE id = ANY($1)")
+            .bind(&seed_ids)
+            .fetch_all(q.pool)
+            .await?
+            .into_iter()
+            .collect();
+    let p = plan(&u, &sig, &ranked, &names, 0, None);
+    if !p.personalised {
+        return Ok(None);
+    }
+    let pick_id = p.pick.as_ref().map(|x| x.0);
+    let top: Vec<i64> = ranked
+        .iter()
+        .map(|s| s.id)
+        .filter(|id| Some(*id) != pick_id)
+        .take(ROW)
+        .collect();
+    let picked: Vec<&PlanRow> = p
+        .rows
+        .iter()
+        .filter(|r| r.id.starts_with("because:"))
+        .take(2)
+        .chain(p.rows.iter().filter(|r| r.id.starts_with("genre:")).take(1))
+        .collect();
+    let mut all = top.clone();
+    all.extend(picked.iter().flat_map(|r| r.items.iter().map(|i| i.0)));
+    let cards: HashMap<String, TitleCard> = q
+        .title_cards(&all, profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let to_cards = |ids: &mut dyn Iterator<Item = i64>| -> Vec<crate::dto::Card> {
+        ids.filter_map(|id| {
+            cards
+                .get(&id.to_string())
+                .cloned()
+                .map(crate::dto::Card::Title)
+        })
+        .collect()
+    };
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM profiles WHERE id = $1")
+        .bind(profile.0)
+        .fetch_optional(q.pool)
+        .await?;
+    let mut rows = vec![];
+    let items = to_cards(&mut top.iter().copied());
+    if items.len() >= 4 {
+        rows.push(crate::dto::Row {
+            id: "top-picks".into(),
+            title: match name {
+                Some(n) if !n.trim().is_empty() => format!("Top picks for {}", n.trim()),
+                _ => "Top picks for you".into(),
+            },
+            style: "poster".into(),
+            items,
+        });
+    }
+    for r in picked {
+        let items = to_cards(&mut r.items.iter().map(|i| i.0));
+        if items.len() >= 4 {
+            rows.push(crate::dto::Row {
+                id: format!("for-you:{}", r.id),
+                title: r.title.clone(),
+                style: if r.landscape { "landscape" } else { "poster" }.into(),
+                items,
+            });
+        }
+    }
+    Ok(Some(HomeRecs { pick: p.pick, rows }))
+}
+
 fn day_seed(profile: ProfileId) -> u64 {
     (Utc::now().timestamp() / 86_400) as u64
         ^ (profile.0 as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)

@@ -1198,9 +1198,10 @@ pub fn plan(
         None => ranked.iter().collect(),
     };
 
+    // the pick is something new: a title they hearted is in the rows, not the billboard
     let with_backdrop: Vec<&&Scored> = ranked
         .iter()
-        .filter(|s| item(s.id).is_some_and(|it| it.backdrop))
+        .filter(|s| item(s.id).is_some_and(|it| it.backdrop) && !sig.loved.contains(&s.id))
         .collect();
     let pick = (!with_backdrop.is_empty())
         .then(|| with_backdrop[pick % with_backdrop.len()])

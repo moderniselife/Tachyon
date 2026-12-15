@@ -323,11 +323,9 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
         top["title"].as_str().unwrap().starts_with("Top picks for "),
         "{top}"
     );
-    assert!(!top["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|i| i["id"] == arrival.0.to_string().as_str()));
+    // A hearted title stays where it can be found again until it's watched (it may be among the
+    // Top picks), but the billboard is something new.
+    assert_ne!(h["hero"]["id"], arrival.0.to_string().as_str(), "{h}");
 
     // Something else.
     let (_, d2) = t.call("GET", "/discover?pick=1", None).await;

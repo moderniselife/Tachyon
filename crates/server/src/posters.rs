@@ -135,13 +135,26 @@ async fn next(catalog: &Catalog, redo: bool) -> Result<Option<Candidate>, sqlx::
          SELECT w.id, w.name, w.year, w.kind, s.name, f.path, f.duration_ms, w.overview, w.tagline
          FROM wanted w
          JOIN LATERAL (
-             SELECT f.* FROM files f
-             LEFT JOIN titles e ON e.id = f.title_id AND e.kind = 'episode'
-             LEFT JOIN titles se ON se.id = e.parent_id
-             WHERE f.state = 'available' AND NOT f.suppressed AND f.duration_ms > 60000
-               AND (f.title_id = w.id OR (w.kind = 'show' AND se.parent_id = w.id))
-               AND EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
-             ORDER BY (se.season_number = 0), se.season_number, e.episode_number, f.size DESC
+             -- the title's own files, and a show's episodes' files, looked up separately: one
+             -- query with an OR between the two read every episode for each of 200 candidates
+             SELECT * FROM (
+               (SELECT f.source_id, f.path, f.duration_ms, NULL::bool AS special,
+                       NULL::int AS season, NULL::int AS episode, f.size
+                  FROM files f
+                 WHERE f.title_id = w.id
+                   AND f.state = 'available' AND NOT f.suppressed AND f.duration_ms > 60000
+                   AND EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index'))
+               UNION ALL
+               (SELECT f.source_id, f.path, f.duration_ms, se.season_number = 0, se.season_number,
+                       e.episode_number, f.size
+                  FROM titles se
+                  JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
+                  JOIN files f ON f.title_id = e.id
+                 WHERE w.kind = 'show' AND se.parent_id = w.id
+                   AND f.state = 'available' AND NOT f.suppressed AND f.duration_ms > 60000
+                   AND EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index'))
+             ) c
+             ORDER BY special, season, episode, size DESC
              LIMIT 1
          ) f ON true
          JOIN sources s ON s.id = f.source_id

@@ -843,7 +843,8 @@ async fn a_request_isnt_ready_while_its_only_copy_is_hidden_for_its_language() {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO media_requests (user_id, media_type, tmdb_id, title, backend, status) VALUES ($1, 'movie', 603, 'The Matrix', 'native', 'sent')",
+        "INSERT INTO media_requests (user_id, profile_id, media_type, tmdb_id, title, backend, status)
+         VALUES ($1, (SELECT id FROM profiles WHERE user_id = $1 ORDER BY id LIMIT 1), 'movie', 603, 'The Matrix', 'native', 'sent')",
     )
     .bind(user)
     .execute(&pool)

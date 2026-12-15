@@ -5,6 +5,11 @@ name: TestFlight - give builds to external testers
 # does this by itself for every new build; this is for ones it missed.
 
 on:
+  # after every TestFlight upload: waits (up to an hour) for Apple to finish setting the build up,
+  # then hands it to the testers. GitHub's schedule below is a backstop; it doesn't always fire.
+  workflow_run:
+    workflows: [TestFlight]
+    types: [completed]
   # every 20 minutes: a build only becomes addable some time after it finishes processing
   schedule:
     - cron: "7,27,47 * * * *"
@@ -17,10 +22,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: testflight-share
+  cancel-in-progress: false
+
 jobs:
   share:
     name: Share builds
     runs-on: ubuntu-latest
+    # after an upload: only when it worked (and only uploads from this repository's main)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    timeout-minutes: 80
     # the App Store Connect key lives in the "release" environment (main and v* tags only)
     environment: release
     env:
@@ -45,7 +57,16 @@ jobs:
           notes=$(printf "What's new in this build:\n%s\n\nSomething wrong? Use Report issue in the app." "$changes")
           status=0
           if [ -z "${BUILDS// /}" ]; then
-            "$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py --sweep com.mojolayers.tachyon || status=1
+            # after an upload, keep looking until Apple has set the new build up (up to an hour)
+            tries=1
+            [ "$GITHUB_EVENT_NAME" = workflow_run ] && tries=12
+            for i in $(seq 1 "$tries"); do
+              status=0
+              out=$("$RUNNER_TEMP/asc/bin/python" .github/scripts/testflight_groups.py --sweep com.mojolayers.tachyon 2>&1) || status=1
+              printf '%s\n' "$out"
+              case "$out" in (*"hasn't finished setting it up"*) ;; (*) break;; esac
+              [ "$i" -lt "$tries" ] && { echo "waiting 5 minutes for Apple"; sleep 300; }
+            done
           else
             for b in $BUILDS; do
               case "$b" in (*[!0-9]*|'') echo "::error::not a build number: $b"; status=1; continue;; esac

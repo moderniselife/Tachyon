@@ -7,6 +7,9 @@ struct SearchView: View {
     @State private var results: [TitleCard] = []
     @State private var channels: [Channel] = []
     @State private var channelTotal = 0
+    /// Matches the library doesn't have (TMDB, through Requests): open one to request it.
+    @State private var outside: [RequestHit] = []
+    @State private var open: ChartItem?
     @State private var searching = false
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
@@ -22,7 +25,7 @@ struct SearchView: View {
                     ErrorBanner(message: error)
                 } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     DiscoverView()
-                } else if results.isEmpty && channels.isEmpty && !searching {
+                } else if results.isEmpty && channels.isEmpty && outside.isEmpty && !searching {
                     VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 20)) {
                         Text("No results for \u{201C}\(query)\u{201D}.")
                             .bodyText(Metrics.pick(15, tv: 24))
@@ -47,6 +50,7 @@ struct SearchView: View {
                     }
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.vertical, 12)
+                    if !outside.isEmpty { outsideResults }
                     if !channels.isEmpty { liveResults }
                 }
             }
@@ -61,6 +65,33 @@ struct SearchView: View {
         #endif
         .ambientPage()
         .task(id: query) { await search() }
+        .sheet(item: $open) { ChartItemSheet(item: $0) }
+    }
+
+    /// Not in the library: what TMDB has by that name, each opening a sheet to request it or watch its trailer.
+    private var outsideResults: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
+            Text("Not in the library").bodyText(Metrics.pick(20, tv: 32), weight: 700, style: .title3).foregroundStyle(Palette.text)
+                .padding(.horizontal, Metrics.gutter)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
+                    ForEach(outside) { h in
+                        Button { open = Self.chartItem(h) } label: { OutsidePoster(hit: h) }
+                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                            .accessibilityLabel("\(h.title)\(h.year.map { ", \($0)" } ?? ""), not in the library")
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+            }
+            .scrollClipDisabled()
+        }
+        .padding(.bottom, 12)
+    }
+
+    static func chartItem(_ h: RequestHit) -> ChartItem {
+        let asked = ["pending", "processing", "partial"].contains(h.status)
+        return ChartItem(rank: 0, mediaType: h.mediaType, tmdbId: h.tmdbId, title: h.title, year: h.year, overview: h.overview,
+                         poster: h.poster, titleId: h.titleId, requested: asked ? "others" : nil)
     }
 
     /// Live TV channels matching the search, under the titles.
@@ -113,6 +144,7 @@ struct SearchView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let client = app.client else {
             results = []
+            outside = []
             channels = []
             channelTotal = 0
             searching = false
@@ -128,12 +160,16 @@ struct SearchView: View {
             async let live: (items: [Channel], total: Int)? = liveOn
                 ? (try? await client.channels(ChannelFilter(query: q), offset: 0, limit: 8))
                 : nil
+            let reqOn = app.requestsEnabled
+            async let tmdb: [RequestHit]? = reqOn ? (try? await client.requestSearch(q)) : nil
             let r = try await client.search(q)
             let l = await live
+            let o = await tmdb
             if Task.isCancelled { return }
             results = r
             channels = l?.items ?? []
             channelTotal = l?.total ?? 0
+            outside = (o ?? []).filter { $0.titleId == nil }
             error = nil
         } catch {
             if Task.isCancelled { return }
@@ -141,5 +177,37 @@ struct SearchView: View {
             app.handle(error)
         }
         searching = false
+    }
+}
+
+private struct OutsidePoster: View {
+    let hit: RequestHit
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Palette.fill
+                .frame(width: Metrics.posterWidth, height: Metrics.posterHeight)
+                .overlay { CachedImage(url: hit.poster.flatMap(URL.init(string:)), loaded: $loaded) }
+                .overlay {
+                    if hit.poster == nil {
+                        Text(hit.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.ink2)
+                            .multilineTextAlignment(.center).padding(10)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    Text(["pending", "processing", "partial"].contains(hit.status) ? "Requested" : "Request")
+                        .bodyText(Metrics.pick(10, tv: 16), weight: 600, style: .caption2)
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Palette.night.opacity(0.78), in: Capsule())
+                        .padding(6)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+            Text(hit.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+            if let y = hit.year { Text(String(y)).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted) }
+        }
+        .frame(width: Metrics.posterWidth, alignment: .leading)
     }
 }

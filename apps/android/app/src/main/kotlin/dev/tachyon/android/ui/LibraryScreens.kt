@@ -1,6 +1,10 @@
 package dev.tachyon.android.ui
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -72,9 +76,13 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
 }
 
 @Composable
-fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}) {
+fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onTrailer: (String) -> Unit = {}) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
+    // what the library doesn't have, only where requests are on
+    val outside = if (onRequestIt != null) vm.outside else emptyList()
+    var opened by remember { mutableStateOf<dev.tachyon.android.data.ChartItem?>(null) }
+    opened?.let { item -> ChartItemDialog(vm.app, item, onTrailer = { key -> opened = null; onTrailer(key) }) { opened = null } }
     Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TTextField(
             vm.query, vm::onQuery, "Search titles",
@@ -86,7 +94,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste)
             is Load.Loading -> Spinner()
             is Load.Err -> ErrorView(r.message, { vm.onQuery(vm.query) })
-            is Load.Ok -> if (r.value.isEmpty() && vm.channels.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            is Load.Ok -> if (r.value.isEmpty() && vm.channels.isEmpty() && outside.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("No results for \"${vm.query}\".", color = TColors.Muted)
                 if (onRequestIt != null) TButton("Request it", { onRequestIt(vm.query.trim()) }, primary = true)
             } else
@@ -96,6 +104,16 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(r.value, key = { it.id }) { c -> PosterCard(c, { onOpen(c) }, Modifier.fillMaxWidth()) }
+                    if (outside.isNotEmpty()) {
+                        item(key = "outside", span = { GridItemSpan(maxLineSpan) }) {
+                            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Not in the library", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                                LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(outside, key = { "${it.mediaType}-${it.tmdbId}" }) { h -> OutsideCard(h) { opened = h.asChartItem() } }
+                                }
+                            }
+                        }
+                    }
                     if (vm.channels.isNotEmpty()) {
                         item(key = "live-head", span = { GridItemSpan(maxLineSpan) }) {
                             Text(
@@ -109,5 +127,31 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                     }
                 }
         }
+    }
+}
+
+private fun dev.tachyon.android.data.RequestHit.asChartItem() = dev.tachyon.android.data.ChartItem(
+    rank = 0, mediaType = mediaType, tmdbId = tmdbId, title = title, year = year, overview = overview, poster = poster,
+    titleId = titleId, requested = if (status in setOf("pending", "processing", "partial")) "others" else null,
+)
+
+/** A search match the library doesn't have: its poster, marked Request (or Requested). */
+@Composable
+private fun OutsideCard(h: dev.tachyon.android.data.RequestHit, onClick: () -> Unit) {
+    val tv = LocalIsTv.current
+    val asked = h.status in setOf("pending", "processing", "partial")
+    Column(Modifier.width(if (tv) 110.dp else 108.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(TColors.Fill1)
+                .tvClickable(8f, tv) { onClick() }
+                .semantics { contentDescription = "${h.title}${h.year?.let { ", $it" } ?: ""}, not in the library" },
+        ) {
+            if (h.poster != null) coil3.compose.AsyncImage(model = h.poster, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+            else Text(h.title, color = TColors.Ink2, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(8.dp))
+            Text(if (asked) "Requested" else "Request", color = TColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(TColors.Ground.copy(alpha = 0.78f), androidx.compose.foundation.shape.CircleShape).padding(horizontal = 7.dp, vertical = 3.dp))
+        }
+        Text(h.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        h.year?.let { Text(it.toString(), color = TColors.Muted, fontSize = 12.sp) }
     }
 }

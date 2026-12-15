@@ -268,7 +268,10 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
     }
 }
 
-class SearchVm(private val app: AppContainer) : ViewModel() {
+class SearchVm(val app: AppContainer) : ViewModel() {
+    /** Matches the library doesn't have (TMDB, through Requests): open one to request it. */
+    var outside by mutableStateOf<List<dev.tachyon.android.data.RequestHit>>(emptyList())
+        private set
     var query by mutableStateOf("")
         private set
     var results by mutableStateOf<Load<List<TitleCard>>?>(null)
@@ -311,7 +314,7 @@ class SearchVm(private val app: AppContainer) : ViewModel() {
     fun onQuery(q: String) {
         query = q
         job?.cancel()
-        if (q.isBlank()) { results = null; channels = emptyList(); return }
+        if (q.isBlank()) { results = null; channels = emptyList(); outside = emptyList(); return }
         job = viewModelScope.launch {
             delay(250)
             results = Load.Loading
@@ -319,8 +322,10 @@ class SearchVm(private val app: AppContainer) : ViewModel() {
                 if (liveOn == null) liveOn = runCatching { app.api.liveStatus().let { it.enabled && it.canPlay } }.getOrDefault(false)
                 if (liveOn == true) runCatching { app.api.liveChannelPage(q.trim(), limit = 8) }.getOrNull() else null
             }
+            val tmdb = async { runCatching { app.api.requestSearch(q.trim()) }.getOrNull() }
             val r = loading { app.api.search(q.trim()) }
             val l = live.await()
+            outside = tmdb.await().orEmpty().filter { it.titleId == null }
             channels = l?.items.orEmpty()
             channelTotal = l?.total ?: channels.size
             results = r

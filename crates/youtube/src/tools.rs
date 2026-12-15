@@ -58,6 +58,18 @@ fn asset(python_ok: bool) -> Option<&'static str> {
     }
 }
 
+/// Deno's release file for this machine.
+fn deno_asset() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("deno-x86_64-unknown-linux-gnu.zip"),
+        ("linux", "aarch64") => Some("deno-aarch64-unknown-linux-gnu.zip"),
+        ("macos", "x86_64") => Some("deno-x86_64-apple-darwin.zip"),
+        ("macos", "aarch64") => Some("deno-aarch64-apple-darwin.zip"),
+        ("windows", "x86_64") => Some("deno-x86_64-pc-windows-msvc.zip"),
+        _ => None,
+    }
+}
+
 fn exe_name() -> &'static str {
     if cfg!(windows) {
         "yt-dlp.exe"
@@ -163,6 +175,50 @@ impl Tools {
         node_new_enough(&v).then(|| format!("node:{}", node.display()))
     }
 
+    /// Deno for yt-dlp's YouTube player code, into the tools folder, when the machine has no
+    /// JavaScript runtime. Without one yt-dlp can't solve YouTube's stream signatures, and many
+    /// videos give addresses YouTube then refuses.
+    async fn download_deno(&self) -> Result<PathBuf, String> {
+        let asset = deno_asset().ok_or("Deno has no build for this kind of machine")?;
+        let resp = self
+            .http
+            .get(format!(
+                "https://github.com/denoland/deno/releases/latest/download/{asset}"
+            ))
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("downloading Deno failed: {e}"))?;
+        let body = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("downloading Deno failed: {e}"))?;
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(body))
+                .map_err(|e| format!("Deno's download isn't a zip: {e}"))?;
+            let name = if cfg!(windows) { "deno.exe" } else { "deno" };
+            let mut f = zip
+                .by_name(name)
+                .map_err(|_| "Deno's download has no deno in it".to_string())?;
+            let dest = dir.join(name);
+            let tmp = dest.with_extension("download");
+            let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+            drop(out);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+            }
+            std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+            Ok(dest)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     async fn download(&self) -> Result<PathBuf, String> {
         let python_ok = match output("python3", &["--version"]).await {
             Some(v) => python_new_enough(&v),
@@ -224,7 +280,16 @@ impl Tools {
                 Err(e) => on_path(exe_name()).ok_or(e),
             }
         };
-        let js = self.probe_js().await;
+        let mut js = self.probe_js().await;
+        if js.is_none() {
+            match self.download_deno().await {
+                Ok(p) => {
+                    tracing::info!(file = %p.display(), "youtube: downloaded Deno for yt-dlp");
+                    js = self.probe_js().await;
+                }
+                Err(e) => tracing::warn!(error = %e, "youtube: no JavaScript runtime for yt-dlp"),
+            }
+        }
         let mut s = self.state.write().await;
         s.probed = true;
         s.js = js;

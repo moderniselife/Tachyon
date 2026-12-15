@@ -7,6 +7,7 @@ repository.workspace = true
 description = "YouTube through Tachyon: yt-dlp for listings and stream addresses, a chunked reader for YouTube's servers, and ffmpeg remuxing into HLS"
 
 [dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
 anyhow.workspace = true
 thiserror.workspace = true
 bytes.workspace = true

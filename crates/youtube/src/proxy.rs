@@ -108,6 +108,7 @@ async fn piece(http: reqwest::Client, s: Arc<Stream>, a: u64, b: u64) -> std::io
                 if r.status() == reqwest::StatusCode::FORBIDDEN
                     || r.status() == reqwest::StatusCode::GONE =>
             {
+                tracing::warn!(range = %format!("{a}-{b}"), status = %r.status(), "youtube: YouTube refused a piece");
                 return Err(std::io::Error::other(format!(
                     "YouTube refused the stream ({})",
                     r.status()
@@ -117,6 +118,7 @@ async fn piece(http: reqwest::Client, s: Arc<Stream>, a: u64, b: u64) -> std::io
             Err(e) => last = e.to_string(),
         }
     }
+    tracing::warn!(range = %format!("{a}-{b}"), error = %last, "youtube: a piece couldn't be read");
     Err(std::io::Error::other(format!(
         "reading from YouTube failed: {last}"
     )))

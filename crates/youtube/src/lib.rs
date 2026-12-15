@@ -566,7 +566,17 @@ impl YouTube {
                 self.mark_watched(id, c);
             }
         }
-        let mut played = self.play_video(fetched.value, opts).await?;
+        let mut played = match self.play_video(fetched.value, opts.clone()).await {
+            Ok(p) => p,
+            // YouTube's addresses go stale or get refused (they're tied to the address and time
+            // they were made for): once more with fresh ones before giving up
+            Err(YtError::Failed(_)) | Err(YtError::Timeout) => {
+                tracing::info!(video = %id, "youtube: first try failed, fetching fresh addresses");
+                let again = self.video(id, cookies, opts.max_height).await?;
+                self.play_video(again.value, opts).await?
+            }
+            Err(e) => return Err(e),
+        };
         played.cookies = fetched.cookies;
         Ok(played)
     }

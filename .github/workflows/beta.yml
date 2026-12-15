@@ -1,0 +1,30 @@
+name: Beta fixes
+
+# When a merged pull request from a beta/* branch changed the Apple apps, start a TestFlight build
+# (merging into main already starts the nightly sideload builds).
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+
+jobs:
+  testflight:
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'beta/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: TestFlight when the Apple apps changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.pull_request.number }}/files" --paginate -q '.[].filename' | grep -q '^apps/apple/'; then
+            gh workflow run testflight.yml --repo "$GITHUB_REPOSITORY" --ref main
+            echo "TestFlight started"
+          else
+            echo "no Apple changes: no TestFlight build"
+          fi

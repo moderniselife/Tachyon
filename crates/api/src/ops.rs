@@ -50,7 +50,28 @@ pub fn admin_router() -> Router<ApiState> {
 
 /// `GET /health`, public.
 pub fn public_router() -> Router<ApiState> {
-    Router::new().route("/health", get(health))
+    Router::new()
+        .route("/health", get(health))
+        .route("/server/notice", get(notice))
+}
+
+/// A restart that's about to happen (`restart-notice.json` beside the server, written by the
+/// deploy script just before it restarts the server for an update): players poll this while
+/// playing and tell the viewer, who then sees "Tachyon is restarting" and carries on afterwards.
+/// `{"restartAt": <unix seconds> | null}`.
+async fn notice() -> Json<serde_json::Value> {
+    Json(
+        serde_json::json!({ "restartAt": restart_at(std::path::Path::new("restart-notice.json"), chrono::Utc::now().timestamp()).await }),
+    )
+}
+
+/// The restart time in `file`, if it's still ahead (or only just passed) and the file is recent.
+async fn restart_at(file: &std::path::Path, now: i64) -> Option<i64> {
+    let raw = tokio::fs::read(file).await.ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let at = v.get("restartAt")?.as_i64()?;
+    // a notice left behind by a deploy that didn't happen doesn't count for long
+    (at > now - 30 && at < now + 600).then_some(at)
 }
 
 // ---- per-source tunables ------------------------------------------------------------------
@@ -986,5 +1007,27 @@ mod tests {
             Some("1.2.3.4:8790".into())
         );
         assert_eq!(public_host("nonsense"), None);
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::restart_at;
+
+    #[tokio::test]
+    async fn a_restart_notice_counts_only_around_its_time() {
+        let dir = std::env::temp_dir().join(format!("tachyon-notice-{}", std::process::id()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let f = dir.join("restart-notice.json");
+        assert_eq!(restart_at(&f, 1000).await, None);
+        tokio::fs::write(&f, br#"{"restartAt": 1030}"#)
+            .await
+            .unwrap();
+        assert_eq!(restart_at(&f, 1000).await, Some(1030));
+        assert_eq!(restart_at(&f, 1050).await, Some(1030));
+        assert_eq!(restart_at(&f, 2000).await, None);
+        tokio::fs::write(&f, b"nonsense").await.unwrap();
+        assert_eq!(restart_at(&f, 1000).await, None);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

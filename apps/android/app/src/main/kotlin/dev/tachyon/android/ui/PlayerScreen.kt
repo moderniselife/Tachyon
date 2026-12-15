@@ -624,6 +624,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 }
             }
         }
+        RestartNoticeBanner(vm::restartNotice)
     }
 }
 
@@ -981,5 +982,27 @@ internal fun ServerRestarting(atMs: Long, onLeave: () -> Unit, live: Boolean = f
             )
             TButton("Leave the player", onLeave, Modifier.focusRequester(focus))
         }
+    }
+}
+
+/** While something plays: asks the server every 15 s whether it's about to restart for an update,
+ *  and if so says how long until it does (after that, "Tachyon is restarting" and it carries on). */
+@Composable
+internal fun RestartNoticeBanner(ask: suspend () -> Long?) {
+    val tv = LocalIsTv.current
+    var at by remember { mutableStateOf<Long?>(null) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { at = ask()?.let { it * 1000 }; delay(15_000) } }
+    LaunchedEffect(at) { while (at != null) { now = System.currentTimeMillis(); delay(1000) } }
+    val a = at ?: return
+    val left = ((a - now) / 1000).coerceAtLeast(0)
+    Box(Modifier.fillMaxWidth().padding(top = if (tv) 28.dp else 16.dp), contentAlignment = Alignment.TopCenter) {
+        Text(
+            if (left > 0) "Tachyon restarts for an update in $left s. You'll carry on right where you are."
+            else "Tachyon is restarting for an update. You'll carry on right where you are.",
+            color = TColors.Text, fontSize = if (tv) 20.sp else 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.widthIn(max = if (tv) 900.dp else 560.dp).padding(horizontal = 16.dp)
+                .background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+        )
     }
 }

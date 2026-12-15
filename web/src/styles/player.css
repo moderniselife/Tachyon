@@ -169,3 +169,13 @@
 [data-mode='tv'] .pl-restarting-card h2 { font-size: 36px; }
 [data-mode='tv'] .pl-restarting-card p { font-size: 22px; }
 [data-mode='tv'] .pl-restarting-card { max-width: 720px; }
+
+/* "Tachyon restarts for an update in 30 s": over the top of any player, above the controls */
+.pl-restart-notice {
+  position: absolute; top: max(16px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  z-index: 30; max-width: min(92vw, 560px); padding: 10px 16px; border-radius: 14px;
+  background: rgba(14, 16, 24, 0.82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  color: var(--text); font-size: 14px; line-height: 1.4; text-align: center; pointer-events: none;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+[data-mode='tv'] .pl-restart-notice { font-size: 1.6rem; padding: 14px 22px; max-width: 900px; }

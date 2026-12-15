@@ -238,6 +238,7 @@ struct YouTubePlayerScreen: View {
                 .padding(32)
             }
         }
+        .overlay(alignment: .top) { RestartNoticeBanner() }
         .task {
             NowWatching.shared.begin(controller.player, title: "YouTube") { app.youtubePlaying = nil }
             await controller.start(videoId: videoId, app: app, restart: restart)

@@ -247,6 +247,7 @@ struct LivePlayerScreen: View {
                 .padding(32)
             }
         }
+        .overlay(alignment: .top) { RestartNoticeBanner() }
         #if os(tvOS)
         // the remote's Back/Menu button leaves while it tunes or after it fails
         .onExitCommand { app.livePlaying = nil }
@@ -261,6 +262,42 @@ struct LivePlayerScreen: View {
         .onDisappear {
             NowWatching.shared.end(controller.player)
             controller.stop()
+        }
+    }
+}
+
+/// While something plays: asks the server every 15 s whether it's about to restart for an update,
+/// and if so says how long until it does (after that, "Tachyon is restarting" and it carries on).
+struct RestartNoticeBanner: View {
+    @Environment(AppModel.self) private var app
+    @State private var at: Date?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            if let at {
+                let left = max(0, Int(at.timeIntervalSince(ctx.date).rounded()))
+                Text(left > 0
+                     ? "Tachyon restarts for an update in \(left) s. You'll carry on right where you are."
+                     : "Tachyon is restarting for an update. You'll carry on right where you are.")
+                    .bodyText(Metrics.pick(14, tv: 24))
+                    .foregroundStyle(Palette.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Metrics.pick(16, tv: 28))
+                    .padding(.vertical, Metrics.pick(10, tv: 16))
+                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(maxWidth: Metrics.isTV ? 900 : 560)
+                    .padding(.top, Metrics.pick(16, tv: 40))
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .allowsHitTesting(false)
+        .task {
+            while !Task.isCancelled {
+                if let client = app.client {
+                    at = await client.restartNotice().map { Date(timeIntervalSince1970: TimeInterval($0)) }
+                }
+                try? await Task.sleep(for: .seconds(15))
+            }
         }
     }
 }

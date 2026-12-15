@@ -9,6 +9,7 @@ import { GuideOverlay } from '../livetv/GuideOverlay';
 import { IconBack, IconFullscreen, IconMute, IconPause, IconPlay, IconShare, IconVolume } from '../components/Icons';
 import { shareLink } from '../lib/shareLink';
 import { useServerRestart } from '../lib/serverUp';
+import { RestartNotice, useRestartNotice } from '../player/RestartNotice';
 import { ServerRestarting } from '../player/ServerRestarting';
 import { appLink, canOpenInApp } from '../lib/appLink';
 import { castLoad, castPlayPause, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, isLocalOrigin } from '../lib/cast';
@@ -92,6 +93,7 @@ function LivePlayerInner({ id }: { id: string }) {
 
   // Tuners can take a while to hand over a first picture: say so rather than leave a bare spinner.
   const [slowStart, setSlowStart] = useState(false);
+  const restartIn = useRestartNotice(!!session);
   // a server restart: "Tachyon is restarting", then the channel starts again by itself
   const [attempt, setAttempt] = useState(0);
   const { restarting, check } = useServerRestart(() => {
@@ -331,6 +333,7 @@ function LivePlayerInner({ id }: { id: string }) {
   const next = session?.next ?? channel?.next ?? null;
   return (
     <div className={`player ${active || guideOpen || !session || mediaError ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''} ${guideOpen ? 'has-guide' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
+      <RestartNotice secondsLeft={restartIn} />
       {session && !noMedia && (
         <video
           ref={videoRef}

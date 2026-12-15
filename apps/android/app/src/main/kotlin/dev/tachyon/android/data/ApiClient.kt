@@ -279,6 +279,9 @@ class ApiClient(
         if (on) putUnit("/wanted/${it.mediaType}/${it.tmdbId}", json.encodeToString(WantedBody.serializer(), WantedBody(it.title, it.year, it.poster)))
         else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
     /** The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down). */
+    /** When the server restarts for an update, if it's about to (unix seconds). */
+    suspend fun restartNotice(): Long? = runCatching { get("/server/notice", ServerNotice.serializer()).restartAt }.getOrNull()
+
     suspend fun serverUp(): Boolean = runCatching {
         val c = conn()
         val req = Request.Builder().url("${c.baseUrl.trimEnd('/')}${Api.BASE}/health").get().build()

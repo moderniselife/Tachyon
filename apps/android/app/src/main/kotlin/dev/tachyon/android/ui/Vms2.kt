@@ -289,6 +289,7 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     }
 
     fun stayAway() { waitJob?.cancel(); restarting = false }
+    suspend fun restartNotice() = app.api.restartNotice()
 
     fun start(id: String) {
         channelId = id

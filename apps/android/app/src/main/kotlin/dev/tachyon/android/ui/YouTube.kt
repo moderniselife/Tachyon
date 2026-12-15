@@ -145,6 +145,7 @@ class YouTubePlayerVm(private val app: AppContainer, val videoId: String, privat
     /** Something failed: if the server is gone, wait for it; else [orElse] (show the failure). */
     fun checkServer(orElse: () -> Unit) { viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() } }
     fun stayAway() { waitJob?.cancel(); restarting = false }
+    suspend fun restartNotice() = app.api.restartNotice()
     fun report(positionS: Double, durationS: Double?) {
         if (positionS > 0) lastPosS = positionS
         app.scope.launch { runCatching { app.api.youtubeProgress(videoId, positionS, durationS) } }
@@ -445,5 +446,6 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Retry", vm::start, primary = true); TButton("Back", onExit) }
             }
         }
+        RestartNoticeBanner(vm::restartNotice)
     }
 }

@@ -5,6 +5,7 @@ import { preferNativeHls } from '../lib/nativeHls';
 import { useWatchParty } from '../player/useWatchParty';
 import { ServerRestarting } from '../player/ServerRestarting';
 import { serverUp, waitForServer } from '../lib/serverUp';
+import { RestartNotice, useRestartNotice } from '../player/RestartNotice';
 import { PartyStrip, WatchTogether } from '../player/WatchTogether';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, getToken, mediaUrl } from '../api/client';
@@ -179,6 +180,7 @@ function PlayerInner({ id }: { id: string }) {
   const [restartKey, setRestartKey] = useState(0);
   // The server went away (a restart or an update): where to carry on from when it's back.
   const [restarting, setRestarting] = useState<number | null>(null);
+  const restartIn = useRestartNotice(!!session);
   const posRef = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
   // Opening a file on a slow remote source (WebDAV) can take most of a minute before the first frame.
@@ -1000,6 +1002,7 @@ function PlayerInner({ id }: { id: string }) {
 
   const video = (
     <>
+      <RestartNotice secondsLeft={restartIn} />
       {session && !noMedia && (
         <video
           ref={videoRef}

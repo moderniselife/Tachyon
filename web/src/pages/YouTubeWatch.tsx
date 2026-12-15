@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useServerRestart } from '../lib/serverUp';
+import { RestartNotice, useRestartNotice } from '../player/RestartNotice';
 import { ServerRestarting } from '../player/ServerRestarting';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
@@ -46,6 +47,7 @@ function Watch({ id }: { id: string }) {
   usePageTitle(play ? `${play.video.title} · YouTube` : 'YouTube');
 
   const durationS = play?.durationMs ? play.durationMs / 1000 : 0;
+  const restartIn = useRestartNotice(!!play);
 
   // a server restart: "Tachyon is restarting", then the video starts again where it was
   const [attempt, setAttempt] = useState(0);
@@ -264,6 +266,7 @@ function Watch({ id }: { id: string }) {
   const total = durationS || pos;
   return (
     <div className={`player yt-player ${active || info ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
+      <RestartNotice secondsLeft={restartIn} />
       {play && !hasHostPlayer() && (
         <video
           ref={videoRef}

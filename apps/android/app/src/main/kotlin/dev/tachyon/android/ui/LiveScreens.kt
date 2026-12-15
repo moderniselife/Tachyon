@@ -423,6 +423,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
                 if (tv) Text("Up / Down changes channel", color = TColors.Dim, fontSize = 11.sp)
             }
         }
+        RestartNoticeBanner(vm::restartNotice)
     }
 }
 

@@ -422,6 +422,7 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
         private set
     private var waitJob: Job? = null
     suspend fun serverUp() = app.api.serverUp()
+    suspend fun restartNotice() = app.api.restartNotice()
     fun serverGone(positionMs: Long) {
         if (restartingAt != null) return
         restartingAt = positionMs

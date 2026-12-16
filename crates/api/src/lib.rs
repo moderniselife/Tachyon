@@ -811,6 +811,9 @@ pub(crate) fn parse_id(s: &str) -> Result<TitleId, ApiError> {
         .map_err(|_| ApiError::not_found("no such title"))
 }
 
+/// How many of Continue watching a Home prepares for playing.
+const WARM_FROM_HOME: usize = 3;
+
 async fn home(
     State(state): State<ApiState>,
     a: Authed,
@@ -818,6 +821,24 @@ async fn home(
 ) -> Result<Json<Home>, ApiError> {
     let q = state.qa(&a).await?;
     let mut home = q.home_at(a.profile, a.tz_offset).await?;
+    // The first few in Continue watching are what is most likely played next, usually straight
+    // from Home without opening a title page: prepare them the way a title page does, so Play
+    // doesn't wait for the file to be read from a slow source. Repeats within ten minutes are
+    // skipped by `warm_title`.
+    if let Some(cont) = home.rows.iter().find(|r| r.id == "continue") {
+        for card in cont.items.iter().take(WARM_FROM_HOME) {
+            let id = match card {
+                dto::Card::Episode(e) => parse_id(&e.card.id).ok(),
+                dto::Card::Title(t) => match parse_id(&t.id) {
+                    Ok(id) => q.playable_target(id, a.profile).await.ok().flatten(),
+                    Err(_) => None,
+                },
+            };
+            if let Some(id) = id {
+                state.hooks.warm_title(id.0);
+            }
+        }
+    }
     let charts = if charts::on_home(state.catalog.pool()).await {
         charts::current(&state, &a, &headers)
             .await

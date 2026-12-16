@@ -1260,7 +1260,7 @@ A profile can bring in what it watched elsewhere so recommendations know its tas
 | Route | What it does |
 |---|---|
 | `POST /history/imports` | `{source?: "netflix" \| "csv", text, profileName?}`, where `text` is the file's contents (16 MB at most). Returns `202 {started, rows, titles}`. A "Download all" file holding more than one profile gets `400` with code `choose_profile` and `data.profiles`; send it again with `profileName`. Returns `409` while an import runs for this profile, and `503` when TMDB isn't set up. |
-| `GET /history/imports` | `{running, source?, done?, total?, last?, error?, sources: [{source, titles, lastWatched}]}`. `last` is `{source, rows, titles, matched, notFound, inLibrary, markedWatched, at}`. |
+| `GET /history/imports` | `{running, source?, done?, total?, last?, error?, sources: [{source, titles, lastWatched}]}`. `last` is `{source, rows, titles, matched, notFound, notFoundSample, inLibrary, markedWatched, at}`; `notFoundSample` lists up to 100 of the titles that matched nothing. |
 | `DELETE /history/imports/{source}` | Forgets what that source added (titles marked watched stay watched). `204`. |
 
 ## Subtitle downloads (OpenSubtitles)

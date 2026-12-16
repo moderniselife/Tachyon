@@ -2116,6 +2116,12 @@ async fn discord_linking_by_code() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["user"], "viewer");
     assert!(v["recentPlays"].is_array() && v["issues"].is_array() && v["profiles"].is_array());
+    // each profile carries its watch-history imports, so a helper can answer "did my import work"
+    assert_eq!(v["profiles"][0]["historyImports"]["running"], false, "{v}");
+    assert!(
+        v["profiles"][0]["historyImports"]["sources"].is_array(),
+        "{v}"
+    );
     let (s, _) = t
         .send(
             "GET",

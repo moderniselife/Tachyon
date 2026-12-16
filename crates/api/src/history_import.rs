@@ -293,6 +293,16 @@ pub enum Lookup {
     Either { full: String, show: String },
 }
 
+impl Lookup {
+    /// The name as the file gave it.
+    pub fn name(&self) -> &str {
+        match self {
+            Lookup::Show(n) | Lookup::Film(n) => n,
+            Lookup::Either { full, .. } => full,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Group {
     pub plays: i32,
@@ -428,6 +438,10 @@ struct Job {
     error: Option<String>,
 }
 
+/// Titles from a file that matched nothing, kept with the import's summary so whoever looks
+/// into "why didn't all of it come through" can see which (at most this many).
+const MISSED_KEPT: usize = 100;
+
 fn jobs() -> &'static Mutex<HashMap<i64, Job>> {
     static JOBS: OnceLock<Mutex<HashMap<i64, Job>>> = OnceLock::new();
     JOBS.get_or_init(Default::default)
@@ -451,16 +465,20 @@ async fn run(state: ApiState, profile: i64, source: String, groups: Vec<(Lookup,
     let mut stream = futures::stream::iter(groups)
         .map(|(l, g)| {
             let state = state.clone();
-            async move { (find(&state, &l).await, g) }
+            async move { (find(&state, &l).await, g, l) }
         })
         .buffer_unordered(AT_ONCE);
     let (mut done, mut hits) = (0, 0);
-    while let Some((hit, g)) = stream.next().await {
+    let mut missed: Vec<String> = vec![];
+    while let Some((hit, g, l)) = stream.next().await {
         done += 1;
         if let Some(j) = jobs().lock().unwrap().get_mut(&profile) {
             j.done = done;
         }
         let Some((show, tmdb, title)) = hit else {
+            if missed.len() < MISSED_KEPT {
+                missed.push(l.name().to_string());
+            }
             continue;
         };
         hits += 1;
@@ -482,7 +500,7 @@ async fn run(state: ApiState, profile: i64, source: String, groups: Vec<(Lookup,
         Ok((in_library, marked)) => {
             j.last = Some(json!({
                 "source": source, "rows": rows, "titles": total, "matched": found.len(),
-                "notFound": total - hits, "inLibrary": in_library,
+                "notFound": total - hits, "notFoundSample": missed, "inLibrary": in_library,
                 "markedWatched": marked, "at": Utc::now(),
             }));
             j.error = None;
@@ -728,18 +746,26 @@ async fn start(
 }
 
 async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(imports_of(state.catalog.pool(), a.profile.0).await?))
+}
+
+/// A profile's watch-history imports: what each service added, the import running now (if
+/// any) and the last one's summary, with a sample of the titles that matched nothing. The
+/// profile's own `GET /history/imports`, and what the diagnostics account sees for a linked
+/// tester (`GET /discord/accounts/:id`).
+pub(crate) async fn imports_of(pool: &PgPool, profile: i64) -> Result<Value, sqlx::Error> {
     let job = jobs()
         .lock()
         .unwrap()
-        .get(&a.profile.0)
+        .get(&profile)
         .cloned()
         .unwrap_or_default();
     let sources: Vec<(String, i64, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT source, count(*), max(last_watched) FROM outside_watches
           WHERE profile_id = $1 GROUP BY source ORDER BY source",
     )
-    .bind(a.profile.0)
-    .fetch_all(state.catalog.pool())
+    .bind(profile)
+    .fetch_all(pool)
     .await?;
     let mut v = json!({
         "running": job.running,
@@ -758,7 +784,7 @@ async fn status(State(state): State<ApiState>, a: Authed) -> Result<Json<Value>,
     if let Some(e) = job.error {
         v["error"] = json!(e);
     }
-    Ok(Json(v))
+    Ok(v)
 }
 
 /// Forgets what one service's imports added (titles marked watched stay watched).

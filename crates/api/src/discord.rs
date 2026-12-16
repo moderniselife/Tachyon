@@ -194,6 +194,15 @@ async fn account(
     .fetch_all(pool)
     .await
     .unwrap_or_default();
+    // each profile's watch-history imports (what came through from Netflix and the like)
+    let mut with_imports = vec![];
+    for (id, n) in &profiles {
+        with_imports.push(json!({
+            "id": id.to_string(),
+            "name": n,
+            "historyImports": crate::history_import::imports_of(pool, *id).await?,
+        }));
+    }
     let now: Vec<Value> = st
         .live_sessions()
         .into_iter()
@@ -203,7 +212,7 @@ async fn account(
         "userId": user.to_string(),
         "user": name,
         "linkedAt": linked_at,
-        "profiles": profiles.iter().map(|(id, n)| json!({ "id": id.to_string(), "name": n })).collect::<Vec<_>>(),
+        "profiles": with_imports,
         "playingNow": now,
         "recentPlays": crate::admin::history_of(pool, &name, 15).await?,
         "issues": issues.iter().map(|(id, t, s, at)| json!({ "id": id.to_string(), "title": t, "status": s, "createdAt": at })).collect::<Vec<_>>(),

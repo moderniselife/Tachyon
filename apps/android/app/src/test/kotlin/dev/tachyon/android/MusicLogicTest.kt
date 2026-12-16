@@ -58,3 +58,20 @@ class PicksExtrasTest {
         assertEquals("Trending to request", p.suggestedTitle)
     }
 }
+
+class PickRequestRowsTest {
+    private val json = dev.tachyon.android.data.TachyonJson
+
+    @org.junit.Test fun requestRowsSitAfterTheirLibraryRow() {
+        val p = json.decodeFromString<dev.tachyon.android.data.BookPicks>(
+            """{"rows":[{"id":"a","title":"A","items":[]},{"id":"b","title":"B","items":[]}],
+               "requestRows":[{"id":"t","title":"Trending to request","after":1,"items":[{"kind":"book","id":"OL1W","title":"Dune","subtitle":"Frank Herbert · 1965","image":"https://c/1.jpg"}]},
+                              {"id":"late","title":"Later","after":9,"items":[]}]}""",
+        )
+        val rows = p.requestRows
+        org.junit.Assert.assertEquals(listOf("t"), dev.tachyon.android.data.PickRequestRow.after(rows, 1, 2).map { it.id })
+        org.junit.Assert.assertEquals(listOf("late"), dev.tachyon.android.data.PickRequestRow.after(rows, 2, 2).map { it.id })
+        org.junit.Assert.assertTrue(dev.tachyon.android.data.PickRequestRow.after(rows, 0, 2).isEmpty())
+        org.junit.Assert.assertNull("older servers send none", json.decodeFromString<dev.tachyon.android.data.BookPicks>("""{"rows":[]}""").requestRows)
+    }
+}

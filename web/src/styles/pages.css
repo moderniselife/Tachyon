@@ -508,3 +508,8 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .pick-hero-text { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .pick-hero-text h2 { margin: 0; font-size: clamp(20px, 3vw, 32px); }
 @media (max-width: 520px) { .pick-hero { flex-direction: column; align-items: flex-start; } .pick-hero-art { width: 140px; } }
+
+/* Music and Books Discover: something the server doesn't have, with its Request button below */
+.wanted-card { display: flex; flex-direction: column; }
+.wanted-card .wanted-ask, .wanted-card .wanted-state { margin-top: 8px; align-self: flex-start; }
+.wanted-card .card-artist .card-art, .wanted-card.card-artist .card-art { border-radius: 50%; }

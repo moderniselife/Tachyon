@@ -202,8 +202,16 @@ struct MediaDiscoverView: View {
     @State private var loaded = false
     @State private var failed: String?
     @State private var asked: [String: String] = [:]
+    /// Things to request, with pictures, placed among the rows (newer servers). When set, the
+    /// older text-card suggestions aren't shown.
+    @State private var wanted: [PickRequestRow]?
 
     private var tileWidth: CGFloat { media == .music ? Metrics.pick(140, pad: 170, tv: 260) : Metrics.posterWidth }
+
+    /// The rows to request that sit after library row `n` (and, after the last row, any placed past it).
+    private func wanted(after n: Int) -> [PickRequestRow] {
+        (wanted ?? []).filter { $0.after == n || (n == rows.count && n > 0 && $0.after > rows.count) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(18, tv: 36)) {
@@ -223,7 +231,8 @@ struct MediaDiscoverView: View {
                 .padding(.horizontal, Metrics.gutter)
             }
             if let hero { heroCard(hero) }
-            ForEach(rows) { row in
+            ForEach(wanted(after: 0)) { wantedRow($0) }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                 VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 16)) {
                     SectionTitle(row.title).padding(.horizontal, Metrics.gutter)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -242,8 +251,9 @@ struct MediaDiscoverView: View {
                     }
                     .scrollClipDisabled()
                 }
+                ForEach(wanted(after: i + 1)) { wantedRow($0) }
             }
-            if !artists.isEmpty {
+            if wanted == nil, !artists.isEmpty {
                 SectionTitle(suggestedTitle ?? "Artists you might like").padding(.horizontal, Metrics.gutter)
                 suggestions {
                     ForEach(artists) { s in
@@ -259,7 +269,7 @@ struct MediaDiscoverView: View {
                     }
                 }
             }
-            if !books.isEmpty {
+            if wanted == nil, !books.isEmpty {
                 SectionTitle(suggestedTitle ?? "More by authors you read").padding(.horizontal, Metrics.gutter)
                 suggestions {
                     ForEach(books) { b in
@@ -284,6 +294,48 @@ struct MediaDiscoverView: View {
     }
 
     private var requestKinds: [String] { media == .music ? [] : [media.rawValue] }
+
+    /// A row of artists or books the server doesn't have: pictures, each with a Request button
+    /// under it (tapping the picture never sends a request).
+    private func wantedRow(_ row: PickRequestRow) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 16)) {
+            SectionTitle(row.title).padding(.horizontal, Metrics.gutter)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
+                    ForEach(row.items) { wantedCard($0) }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.vertical, 12)
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    private func wantedCard(_ item: PickRequest) -> some View {
+        let artist = item.kind == "artist"
+        let width = tileWidth
+        let key = artist ? item.id : "\(item.id)-\(media.rawValue)"
+        return VStack(alignment: .leading, spacing: 6) {
+            WantedPicture(url: item.image.flatMap(URL.init(string:)), title: item.title, round: artist)
+                .frame(width: width, height: artist ? width : width * 1.5)
+            Text(item.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+            if let sub = item.subtitle {
+                Text(sub).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted).lineLimit(1)
+            }
+            if let st = asked[key] {
+                Text(MusicLogic.statusLabel(st)).bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .footnote).foregroundStyle(accent)
+            } else {
+                Button {
+                    Task { if artist { await requestArtist(item.id) } else { await requestBook(item.id, media.rawValue) } }
+                } label: {
+                    Text(artist ? "Request" : (media == .ebook ? "Request e-book" : "Request audiobook"))
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .accessibilityLabel("Request \(item.title)")
+            }
+        }
+        .frame(width: width, alignment: .leading)
+    }
 
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -372,6 +424,7 @@ struct MediaDiscoverView: View {
                 artists = p.suggestedArtists
                 books = []
                 suggestedTitle = p.suggestedTitle
+                wanted = p.requestRows
             } else {
                 let p = try await client.bookPicks(kind: media.rawValue, genre: genre, pick: pick)
                 rows = p.rows.map { Shelf(id: $0.id, title: $0.title, books: $0.items) }
@@ -381,6 +434,7 @@ struct MediaDiscoverView: View {
                 artists = []
                 books = p.suggestedBooks
                 suggestedTitle = p.suggestedTitle
+                wanted = p.requestRows
             }
             if Task.isCancelled { return }
             loaded = true
@@ -399,5 +453,27 @@ struct MediaDiscoverView: View {
     private func requestBook(_ work: String, _ kind: String) async {
         guard let client = app.client else { return }
         if let r = try? await client.requestBook(kind: kind, work: work) { asked["\(work)-\(kind)"] = r.status }
+    }
+}
+
+/// The picture of something to request: an artist's photo (round) or a book's cover, with its
+/// name on a plain tile when there is none.
+private struct WantedPicture: View {
+    let url: URL?
+    let title: String
+    let round: Bool
+    @State private var loaded = false
+
+    var body: some View {
+        Palette.fill
+            .overlay { if let url { CachedImage(url: url, loaded: $loaded) } }
+            .overlay {
+                if url == nil {
+                    Text(title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.ink2)
+                        .multilineTextAlignment(.center).padding(10)
+                }
+            }
+            .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous)))
+            .accessibilityHidden(true)
     }
 }

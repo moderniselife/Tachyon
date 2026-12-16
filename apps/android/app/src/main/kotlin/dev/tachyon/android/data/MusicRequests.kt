@@ -129,6 +129,8 @@ object BookLogic {
 @Serializable
 data class MusicPicks(
     val rows: List<PickRow<AlbumCard>> = emptyList(),
+    /** Artists to request, with pictures, among the rows (null from older servers). */
+    val requestRows: List<PickRequestRow>? = null,
     val suggestedArtists: List<SuggestedArtist> = emptyList(),
     val suggestedTitle: String? = null,
     val genres: List<PicksGenre> = emptyList(),
@@ -159,6 +161,8 @@ data class SuggestedArtist(val mbid: String, val name: String)
 @Serializable
 data class BookPicks(
     val rows: List<PickRow<BookCard>> = emptyList(),
+    /** Books to request, with covers, among the rows (null from older servers). */
+    val requestRows: List<PickRequestRow>? = null,
     val suggestedBooks: List<BookHit> = emptyList(),
     val suggestedTitle: String? = null,
     val genres: List<PicksGenre> = emptyList(),
@@ -166,3 +170,29 @@ data class BookPicks(
     val empty: PicksEmpty? = null,
     val canRequest: Boolean = false,
 )
+
+/** Something to request on Music or Books Discover: an artist ([id] its MusicBrainz id) or a
+ *  book ([id] its Open Library work), with a picture. */
+@Serializable
+data class PickRequest(
+    val kind: String = "artist",
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val image: String? = null,
+)
+
+/** A row of things to request, shown after the first [after] library rows. */
+@Serializable
+data class PickRequestRow(
+    val id: String,
+    val title: String,
+    val after: Int = 0,
+    val items: List<PickRequest> = emptyList(),
+) {
+    companion object {
+        /** The rows to show after library row [n] of [count] (those placed past the end come last). */
+        fun after(rows: List<PickRequestRow>?, n: Int, count: Int): List<PickRequestRow> =
+            rows.orEmpty().filter { it.after == n || (n == count && n > 0 && it.after > count) }
+    }
+}

@@ -2380,8 +2380,31 @@ async fn music_discover(
         };
         serde_json::json!({ "title": "No music yet", "message": how, "canRequest": requests })
     });
+    // artists to request, with pictures, among the rows (apps that know `requestRows` show these
+    // instead of `suggestedArtists`)
+    let request_rows = if requests {
+        let mut planned = vec![];
+        if !page.wanted.is_empty() {
+            planned.push((
+                "music-request-like".to_string(),
+                page.wanted_title.to_string(),
+                crate::media_wanted::artist_cards(&page.wanted).await,
+            ));
+        }
+        if !page.popular.is_empty() {
+            planned.push((
+                "music-request-popular".to_string(),
+                "Popular this week".to_string(),
+                crate::media_wanted::artist_cards(&page.popular).await,
+            ));
+        }
+        crate::media_wanted::place(planned, out.len())
+    } else {
+        vec![]
+    };
     Ok(Json(serde_json::json!({
         "rows": out,
+        "requestRows": request_rows,
         "suggestedArtists": if requests {
             page.wanted.into_iter().map(|(mbid, name)| serde_json::json!({ "mbid": mbid, "name": name })).collect::<Vec<_>>()
         } else {
@@ -2560,6 +2583,45 @@ async fn books_discover(
             suggested_title = "Trending to request".to_string();
         }
     }
+    // books to request, with covers, among the rows (apps that know `requestRows` show these
+    // instead of `suggestedBooks`): a genre chip's row, or for you what the page already found
+    // plus trending and two genres that change each day
+    let request_rows = if requests {
+        let mut planned: Vec<(String, String, Vec<crate::media_wanted::WantedItem>)> = vec![(
+            "books-request-first".into(),
+            suggested_title.clone(),
+            crate::media_wanted::book_cards(&suggested),
+        )];
+        if extra.genre.as_deref().is_none_or(str::is_empty) {
+            if suggested_title != "Trending to request" {
+                let t = crate::book_requests::trending(&c.pool).await;
+                planned.push((
+                    "books-request-trending".into(),
+                    "Trending to request".into(),
+                    crate::media_wanted::book_cards(&t),
+                ));
+            }
+            let subjects = crate::book_requests::SUBJECTS;
+            let day = chrono::Utc::now().ordinal() as usize;
+            for k in 0..2 {
+                let (id, name) = subjects[(day + k * 3) % subjects.len()];
+                let b = crate::book_requests::by_subject(&c.pool, id).await;
+                planned.push((
+                    format!("books-request-{id}"),
+                    format!("{name} to request"),
+                    crate::media_wanted::book_cards(&b),
+                ));
+            }
+        }
+        // a book shows once, in its first row
+        let mut seen = std::collections::HashSet::new();
+        for p in &mut planned {
+            p.2.retain(|i| seen.insert(i.id.clone()));
+        }
+        crate::media_wanted::place(planned, rows.len())
+    } else {
+        vec![]
+    };
     let what = match kind.as_deref() {
         Some("audiobook") => "audiobooks",
         Some("ebook") => "e-books",
@@ -2575,6 +2637,7 @@ async fn books_discover(
         json!({ "title": format!("No {what} yet"), "message": how, "canRequest": requests })
     });
     Ok(Json(json!({
+        "requestRows": request_rows,
         "rows": rows,
         "suggestedBooks": suggested,
         "suggestedTitle": suggested_title,

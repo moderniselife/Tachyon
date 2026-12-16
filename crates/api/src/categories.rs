@@ -1,0 +1,1952 @@
+//! Categories: ways into the library the way the big services do it (Netflix's own list runs to
+//! some 1,800). A category is a test on what Tachyon knows about a film or show: its genres,
+//! TMDB's keywords (which include tone words: "suspenseful", "hilarious"), where it was made,
+//! how long it is, when it came out, how it is rated and how much it is watched here.
+//!
+//! They show up as the Categories sheet (`GET /categories`), a page per category
+//! (`GET /categories/{id}`) with what the library has and, for profiles that may request, what it
+//! doesn't, and on Home: a row picked from the profile's taste, the mood tiles, the "Watch in one
+//! weekend" band and a few more category rows, each with a line saying why.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+
+use crate::discover::{self, genre_index, Item, Signals, Universe};
+use crate::discover_wanted::{self, RequestSuggestion};
+use crate::dto::{Card, TitleCard};
+use crate::queries::Q;
+use crate::{ApiError, ApiState, Authed};
+
+// ---- what we know about each title ----------------------------------------------------------
+
+/// The tone of a title, from TMDB's tone keywords and its genres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mood {
+    FeelGood,
+    MindBending,
+    EdgeOfSeat,
+    Witty,
+    Heartfelt,
+    Dark,
+    Gritty,
+    Quirky,
+}
+
+const MOODS: [Mood; 8] = [
+    Mood::FeelGood,
+    Mood::MindBending,
+    Mood::EdgeOfSeat,
+    Mood::Witty,
+    Mood::Heartfelt,
+    Mood::Dark,
+    Mood::Gritty,
+    Mood::Quirky,
+];
+
+fn mood_words(m: Mood) -> &'static [&'static str] {
+    match m {
+        Mood::FeelGood => &[
+            "amused",
+            "hilarious",
+            "joyful",
+            "lighthearted",
+            "cheerful",
+            "feel-good",
+            "heartwarming",
+            "whimsical",
+            "comforting",
+            "playful",
+        ],
+        Mood::MindBending => &[
+            "mind-bending",
+            "time travel",
+            "time loop",
+            "twist ending",
+            "philosophical",
+            "thought-provoking",
+            "surreal",
+            "dystopia",
+            "artificial intelligence",
+            "parallel world",
+            "alternate reality",
+            "multiverse",
+            "simulated reality",
+        ],
+        Mood::EdgeOfSeat => &[
+            "suspenseful",
+            "intense",
+            "tense",
+            "thrilling",
+            "survival",
+            "heist",
+            "hostage",
+            "manhunt",
+            "race against time",
+        ],
+        Mood::Witty => &[
+            "witty",
+            "satire",
+            "dark comedy",
+            "parody",
+            "sarcastic",
+            "mockumentary",
+            "clever",
+            "political satire",
+        ],
+        Mood::Heartfelt => &[
+            "heartwarming",
+            "emotional",
+            "touching",
+            "coming of age",
+            "grief",
+            "family relationships",
+            "inspirational",
+            "tearjerker",
+            "sentimental",
+        ],
+        Mood::Dark => &[
+            "dark",
+            "grim",
+            "serial killer",
+            "revenge",
+            "psychopath",
+            "disturbing",
+            "bleak",
+            "horrified",
+            "sinister",
+            "ominous",
+        ],
+        Mood::Gritty => &[
+            "gangster",
+            "drug cartel",
+            "organized crime",
+            "police corruption",
+            "gritty",
+            "drug trafficking",
+            "prison",
+            "mafia",
+            "mobster",
+            "drug dealer",
+        ],
+        Mood::Quirky => &[
+            "quirky",
+            "absurd",
+            "eccentric",
+            "offbeat",
+            "mockumentary",
+            "whimsical",
+            "surreal",
+        ],
+    }
+}
+
+/// Keyword groups: themes that a category or a "narrow it down" chip can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Book,
+    TrueStory,
+    TrueCrime,
+    Superhero,
+    StandUp,
+    Gangsters,
+    Detectives,
+    Heists,
+    TimeTravel,
+    SmallTown,
+    Christmas,
+    ComingOfAge,
+    Space,
+    Dystopia,
+    SerialKiller,
+    Miniseries,
+    Period,
+    Sports,
+}
+
+const THEMES: [Theme; 18] = [
+    Theme::Book,
+    Theme::TrueStory,
+    Theme::TrueCrime,
+    Theme::Superhero,
+    Theme::StandUp,
+    Theme::Gangsters,
+    Theme::Detectives,
+    Theme::Heists,
+    Theme::TimeTravel,
+    Theme::SmallTown,
+    Theme::Christmas,
+    Theme::ComingOfAge,
+    Theme::Space,
+    Theme::Dystopia,
+    Theme::SerialKiller,
+    Theme::Miniseries,
+    Theme::Period,
+    Theme::Sports,
+];
+
+fn theme_words(t: Theme) -> &'static [&'static str] {
+    match t {
+        Theme::Book => &["based on novel or book", "based on young adult novel"],
+        Theme::TrueStory => &[
+            "based on true story",
+            "biography",
+            "true crime",
+            "based on real events",
+        ],
+        Theme::TrueCrime => &["true crime"],
+        Theme::Superhero => &["superhero", "super power", "superhero team"],
+        Theme::StandUp => &["stand-up comedy", "stand up comedy", "stand-up comedian"],
+        Theme::Gangsters => &[
+            "gangster",
+            "mafia",
+            "organized crime",
+            "drug cartel",
+            "mobster",
+            "yakuza",
+        ],
+        Theme::Detectives => &[
+            "detective",
+            "police procedural",
+            "investigation",
+            "police detective",
+            "private investigator",
+        ],
+        Theme::Heists => &[
+            "heist",
+            "bank robbery",
+            "robbery",
+            "con artist",
+            "heist movie",
+        ],
+        Theme::TimeTravel => &["time travel", "time loop", "time machine"],
+        Theme::SmallTown => &["small town", "village"],
+        Theme::Christmas => &["christmas", "christmas party", "santa claus"],
+        Theme::ComingOfAge => &[
+            "coming of age",
+            "high school",
+            "teenager",
+            "teenage protagonist",
+        ],
+        Theme::Space => &[
+            "space",
+            "outer space",
+            "astronaut",
+            "spacecraft",
+            "space travel",
+            "space opera",
+        ],
+        Theme::Dystopia => &[
+            "dystopia",
+            "post-apocalyptic future",
+            "apocalypse",
+            "post-apocalyptic",
+        ],
+        Theme::SerialKiller => &["serial killer", "psychopath"],
+        Theme::Miniseries => &["miniseries"],
+        Theme::Period => &[
+            "period drama",
+            "19th century",
+            "18th century",
+            "victorian england",
+        ],
+        Theme::Sports => &[
+            "sports",
+            "football",
+            "boxing",
+            "basketball",
+            "baseball",
+            "soccer",
+        ],
+    }
+}
+
+/// What a category can test: one film or show.
+#[derive(Debug, Clone, Default)]
+pub struct Facet {
+    pub id: i64,
+    pub show: bool,
+    pub year: Option<i32>,
+    /// Discover's genre bits (`discover::GENRES`).
+    pub genres: u32,
+    pub moods: u16,
+    pub themes: u32,
+    /// Where it was made: a country code (GB, KR); for a film with none, from its language.
+    pub origin: Option<String>,
+    /// Films: running time. Shows: an episode's.
+    pub runtime_min: Option<i32>,
+    pub episodes: Option<i32>,
+    pub ended: bool,
+    pub rating: Option<f32>,
+    /// How many other titles here list it as similar: a popularity proxy.
+    pub refs: u32,
+    /// Profiles here that have watched any of it.
+    pub watchers: u32,
+    pub added_days: f32,
+    /// Days since its last episode aired (shows still going).
+    pub aired_days: Option<i64>,
+}
+
+impl Facet {
+    pub fn genre(&self, id: &str) -> bool {
+        genre_index(id).is_some_and(|g| self.genres & (1 << g) != 0)
+    }
+    pub fn mood(&self, m: Mood) -> bool {
+        self.moods & (1 << m as u16) != 0
+    }
+    pub fn theme(&self, t: Theme) -> bool {
+        self.themes & (1 << t as u32) != 0
+    }
+    fn origin_in(&self, codes: &[&str]) -> bool {
+        self.origin.as_deref().is_some_and(|o| codes.contains(&o))
+    }
+    fn rated(&self, at_least: f32) -> bool {
+        self.rating.is_some_and(|r| r >= at_least)
+    }
+    /// Hours to watch all of a show.
+    fn hours(&self) -> Option<f32> {
+        Some(self.episodes? as f32 * self.runtime_min? as f32 / 60.0)
+    }
+    fn in_years(&self, from: i32, to: i32) -> bool {
+        self.year.is_some_and(|y| (from..=to).contains(&y))
+    }
+}
+
+/// Moods and themes from genres and keywords (lower case).
+pub fn tone(genres: u32, keywords: &[String]) -> (u16, u32) {
+    let has = |words: &[&str]| keywords.iter().any(|k| words.contains(&k.as_str()));
+    let g = |id: &str| genre_index(id).is_some_and(|i| genres & (1 << i) != 0);
+    let mut moods = 0u16;
+    for m in MOODS {
+        let by_words = has(mood_words(m));
+        let by_genre = match m {
+            Mood::FeelGood => {
+                (g("comedy") || g("family") || g("romance"))
+                    && !(g("horror") || g("thriller") || g("crime") || g("history"))
+            }
+            Mood::MindBending => g("scifi") && g("mystery"),
+            Mood::EdgeOfSeat => g("thriller"),
+            Mood::Witty => g("comedy") && has(&["sitcom", "satire", "dark comedy", "parody"]),
+            Mood::Heartfelt => g("drama") && (g("romance") || g("family")),
+            Mood::Dark => g("horror"),
+            Mood::Gritty => {
+                g("crime")
+                    && (g("drama") || g("thriller"))
+                    && has(&["violence", "murder", "police", "drugs"])
+            }
+            Mood::Quirky => false,
+        };
+        if by_words || by_genre {
+            moods |= 1 << m as u16;
+        }
+    }
+    let mut themes = 0u32;
+    for t in THEMES {
+        if has(theme_words(t)) {
+            themes |= 1 << t as u32;
+        }
+    }
+    (moods, themes)
+}
+
+/// A film's country when TMDB gave none: from its language, where that says it.
+fn origin_from_language(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "ko" => "KR",
+        "ja" => "JP",
+        "fr" => "FR",
+        "hi" | "ta" | "te" | "ml" | "kn" => "IN",
+        "da" => "DK",
+        "sv" => "SE",
+        "no" | "nb" => "NO",
+        "fi" => "FI",
+        "de" => "DE",
+        "it" => "IT",
+        "zh" | "cn" => "CN",
+        "th" => "TH",
+        "tr" => "TR",
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+pub struct Index {
+    pub facets: Vec<Facet>,
+    by_id: HashMap<i64, usize>,
+}
+
+impl Index {
+    pub fn get(&self, id: i64) -> Option<&Facet> {
+        self.by_id.get(&id).map(|&i| &self.facets[i])
+    }
+}
+
+type Extra = (
+    i64,
+    Vec<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i32>,
+    Option<String>,
+    Option<String>,
+);
+
+async fn build(pool: &PgPool, u: &Universe) -> Result<Index, sqlx::Error> {
+    let ids: Vec<i64> = u.items.iter().map(|i| i.id).collect();
+    let mut extra: HashMap<i64, Extra> = HashMap::new();
+    for chunk in ids.chunks(10_000) {
+        let rows: Vec<Extra> = sqlx::query_as(
+            "SELECT id,
+                    ARRAY(SELECT lower(k) FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(metadata->'keywords') = 'array' THEN metadata->'keywords' ELSE '[]'::jsonb END) k),
+                    CASE WHEN jsonb_typeof(metadata->'originCountry') = 'array' THEN metadata->'originCountry'->>0 END,
+                    metadata->>'originalLanguage',
+                    CASE WHEN jsonb_typeof(metadata->'runtimeMs') = 'number' THEN (metadata->>'runtimeMs')::bigint END,
+                    CASE WHEN jsonb_typeof(metadata->'tmdbEpisodes') = 'number' THEN (metadata->>'tmdbEpisodes')::int END,
+                    metadata->>'status',
+                    metadata->>'lastAirDate'
+               FROM titles WHERE id = ANY($1)",
+        )
+        .bind(chunk)
+        .fetch_all(pool)
+        .await?;
+        extra.extend(rows.into_iter().map(|r| (r.0, r)));
+    }
+    let today = Utc::now().date_naive();
+    let mut idx = Index::default();
+    for it in &u.items {
+        let Some((_, kw, country, lang, runtime_ms, episodes, status, last_air)) =
+            extra.remove(&it.id)
+        else {
+            continue;
+        };
+        let (moods, themes) = tone(it.genres, &kw);
+        let origin = country.filter(|c| !c.is_empty()).or_else(|| {
+            lang.as_deref()
+                .and_then(origin_from_language)
+                .map(str::to_string)
+        });
+        let runtime_min = runtime_ms
+            .map(|ms| (ms / 60_000) as i32)
+            .filter(|m| *m > 0)
+            .or(it.runtime_min);
+        let ended = matches!(status.as_deref(), Some("Ended" | "Canceled"));
+        let aired_days = (!ended)
+            .then(|| {
+                last_air
+                    .as_deref()
+                    .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+            })
+            .flatten()
+            .map(|d| (today - d).num_days());
+        idx.by_id.insert(it.id, idx.facets.len());
+        idx.facets.push(Facet {
+            id: it.id,
+            show: it.show,
+            year: it.year,
+            genres: it.genres,
+            moods,
+            themes,
+            origin,
+            runtime_min,
+            episodes,
+            ended,
+            rating: it.rating,
+            refs: it.refs,
+            watchers: it.watchers,
+            added_days: it.added_days,
+            aired_days,
+        });
+    }
+    Ok(idx)
+}
+
+const INDEX_TTL: Duration = Duration::from_secs(600);
+
+/// The index for this database, built from Discover's library and kept ten minutes.
+pub async fn index(pool: &PgPool, u: &Universe) -> Result<Arc<Index>, ApiError> {
+    type Cache = Mutex<HashMap<String, (Instant, Arc<Index>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let key = pool
+        .connect_options()
+        .get_database()
+        .unwrap_or("")
+        .to_string();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((at, i)) = cache.lock().unwrap().get(&key) {
+        if at.elapsed() < INDEX_TTL && i.facets.len() == u.items.len() {
+            return Ok(i.clone());
+        }
+    }
+    let i = Arc::new(build(pool, u).await?);
+    cache
+        .lock()
+        .unwrap()
+        .insert(key, (Instant::now(), i.clone()));
+    Ok(i)
+}
+
+// ---- the categories ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Group {
+    Genres,
+    Moods,
+    MadeIn,
+    Length,
+    Collections,
+    /// Home rows and pages, not listed in the sheet.
+    More,
+}
+
+impl Group {
+    fn name(self) -> &'static str {
+        match self {
+            Group::Genres => "Genres",
+            Group::Moods => "Moods",
+            Group::MadeIn => "Made in",
+            Group::Length => "How long you have",
+            Group::Collections => "Collections",
+            Group::More => "More",
+        }
+    }
+}
+
+/// Films only, shows only, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+    Any,
+    Films,
+    Shows,
+}
+
+pub struct Category {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub group: Group,
+    pub only: Only,
+    /// The line under a row: why it's there.
+    pub why: &'static str,
+    /// The page's description.
+    pub about: &'static str,
+    pub test: fn(&Facet) -> bool,
+    /// TMDB's discover for what the library lacks: genre chip ids (`discover::GENRES`) and a
+    /// country, or nothing when TMDB can't say (moods, lengths).
+    pub tmdb: (&'static [&'static str], Option<&'static str>),
+}
+
+macro_rules! cat {
+    ($id:expr, $name:expr, $group:ident, $only:ident, $why:expr, $about:expr, $test:expr) => {
+        cat!($id, $name, $group, $only, $why, $about, $test, (&[], None))
+    };
+    ($id:expr, $name:expr, $group:ident, $only:ident, $why:expr, $about:expr, $test:expr, $tmdb:expr) => {
+        Category {
+            id: $id,
+            name: $name,
+            group: Group::$group,
+            only: Only::$only,
+            why: $why,
+            about: $about,
+            test: $test,
+            tmdb: $tmdb,
+        }
+    };
+}
+
+pub static CATEGORIES: &[Category] = &[
+    // genres
+    cat!(
+        "action",
+        "Action",
+        Genres,
+        Any,
+        "Big set pieces",
+        "Chases, fights and big set pieces.",
+        |f| f.genre("action"),
+        (&["action"], None)
+    ),
+    cat!(
+        "anime",
+        "Anime",
+        Genres,
+        Any,
+        "Made in Japan, drawn by hand",
+        "Japanese animation, series and films.",
+        |f| f.genre("animation") && f.origin_in(&["JP"]),
+        (&["animation"], Some("JP"))
+    ),
+    cat!(
+        "comedies",
+        "Comedies",
+        Genres,
+        Any,
+        "For a laugh",
+        "Sitcoms, romcoms and everything in between.",
+        |f| f.genre("comedy"),
+        (&["comedy"], None)
+    ),
+    cat!(
+        "crime",
+        "Crime",
+        Genres,
+        Any,
+        "Cops, crooks and cases",
+        "Detectives, gangsters and the people who cross them.",
+        |f| f.genre("crime"),
+        (&["crime"], None)
+    ),
+    cat!(
+        "documentaries",
+        "Documentaries",
+        Genres,
+        Any,
+        "True stories, told straight",
+        "Real people, real events.",
+        |f| f.genre("documentary"),
+        (&["documentary"], None)
+    ),
+    cat!(
+        "dramas",
+        "Dramas",
+        Genres,
+        Any,
+        "Stories with weight",
+        "Stories with weight.",
+        |f| f.genre("drama"),
+        (&["drama"], None)
+    ),
+    cat!(
+        "fantasy",
+        "Fantasy",
+        Genres,
+        Any,
+        "Other worlds",
+        "Magic, myths and other worlds.",
+        |f| f.genre("fantasy"),
+        (&["fantasy"], None)
+    ),
+    cat!(
+        "horror",
+        "Horror",
+        Genres,
+        Any,
+        "Lights off",
+        "Scares, slashers and things that go bump.",
+        |f| f.genre("horror"),
+        (&["horror"], None)
+    ),
+    cat!(
+        "kids",
+        "Kids & family",
+        Genres,
+        Any,
+        "Everyone on the couch",
+        "For the whole family.",
+        |f| f.genre("family"),
+        (&["family"], None)
+    ),
+    cat!(
+        "reality",
+        "Reality",
+        Genres,
+        Shows,
+        "Real people, real stakes",
+        "Competitions, dating shows and real lives.",
+        |f| f.genre("reality"),
+        (&["reality"], None)
+    ),
+    cat!(
+        "romance",
+        "Romance",
+        Genres,
+        Any,
+        "Love stories",
+        "Love stories, happy endings optional.",
+        |f| f.genre("romance"),
+        (&["romance"], None)
+    ),
+    cat!(
+        "scifi",
+        "Sci-fi",
+        Genres,
+        Any,
+        "The future, and further",
+        "Space, time and the future.",
+        |f| f.genre("scifi"),
+        (&["scifi"], None)
+    ),
+    cat!(
+        "thrillers",
+        "Thrillers",
+        Genres,
+        Any,
+        "Edge of your seat",
+        "Tension from the first scene.",
+        |f| f.genre("thriller"),
+        (&["thriller"], None)
+    ),
+    // moods
+    cat!(
+        "feel-good",
+        "Feel-good",
+        Moods,
+        Any,
+        "Guaranteed to cheer you up",
+        "Warm, funny and easy to love.",
+        |f| f.mood(Mood::FeelGood)
+    ),
+    cat!(
+        "gritty",
+        "Gritty",
+        Moods,
+        Any,
+        "Rough edges",
+        "Hard-edged stories of crime and survival.",
+        |f| f.mood(Mood::Gritty)
+    ),
+    cat!(
+        "mind-bending",
+        "Mind-bending",
+        Moods,
+        Any,
+        "Twisty and clever",
+        "Time loops, twists and big ideas.",
+        |f| f.mood(Mood::MindBending)
+    ),
+    cat!(
+        "witty",
+        "Witty",
+        Moods,
+        Any,
+        "Sharp and funny",
+        "Sharp writing and dry humour.",
+        |f| f.mood(Mood::Witty)
+    ),
+    cat!(
+        "edge-of-your-seat",
+        "Edge of your seat",
+        Moods,
+        Any,
+        "Tense from the start",
+        "Tense, fast and hard to stop.",
+        |f| f.mood(Mood::EdgeOfSeat)
+    ),
+    cat!(
+        "heartfelt",
+        "Heartfelt",
+        Moods,
+        Any,
+        "Bring tissues",
+        "Stories that stay with you.",
+        |f| f.mood(Mood::Heartfelt)
+    ),
+    cat!(
+        "dark",
+        "Dark",
+        Moods,
+        Any,
+        "Not for the faint-hearted",
+        "Bleak, sinister and gripping.",
+        |f| f.mood(Mood::Dark)
+    ),
+    cat!(
+        "quirky",
+        "Quirky",
+        Moods,
+        Any,
+        "A bit off-beat",
+        "Odd, eccentric and charming.",
+        |f| f.mood(Mood::Quirky)
+    ),
+    // made in
+    cat!(
+        "australia",
+        "Australia",
+        MadeIn,
+        Any,
+        "Made in Australia",
+        "Made in Australia.",
+        |f| f.origin_in(&["AU"]),
+        (&[], Some("AU"))
+    ),
+    cat!(
+        "britain",
+        "Britain",
+        MadeIn,
+        Any,
+        "Made in Britain",
+        "Made in Britain.",
+        |f| f.origin_in(&["GB"]),
+        (&[], Some("GB"))
+    ),
+    cat!(
+        "korea",
+        "Korea",
+        MadeIn,
+        Any,
+        "Made in Korea",
+        "Made in South Korea.",
+        |f| f.origin_in(&["KR"]),
+        (&[], Some("KR"))
+    ),
+    cat!(
+        "japan",
+        "Japan",
+        MadeIn,
+        Any,
+        "Made in Japan",
+        "Made in Japan.",
+        |f| f.origin_in(&["JP"]),
+        (&[], Some("JP"))
+    ),
+    cat!(
+        "spain",
+        "Spain",
+        MadeIn,
+        Any,
+        "Made in Spain",
+        "Made in Spain.",
+        |f| f.origin_in(&["ES"]),
+        (&[], Some("ES"))
+    ),
+    cat!(
+        "france",
+        "France",
+        MadeIn,
+        Any,
+        "Made in France",
+        "Made in France.",
+        |f| f.origin_in(&["FR"]),
+        (&[], Some("FR"))
+    ),
+    cat!(
+        "scandinavia",
+        "Scandinavia",
+        MadeIn,
+        Any,
+        "Nordic noir and more",
+        "Made in Denmark, Sweden, Norway, Finland and Iceland.",
+        |f| f.origin_in(&["DK", "SE", "NO", "FI", "IS"]),
+        (&[], Some("DK|SE|NO|FI|IS"))
+    ),
+    cat!(
+        "india",
+        "India",
+        MadeIn,
+        Any,
+        "Made in India",
+        "Made in India.",
+        |f| f.origin_in(&["IN"]),
+        (&[], Some("IN"))
+    ),
+    // how long you have
+    cat!(
+        "under-90",
+        "Movies under 90 minutes",
+        Length,
+        Films,
+        "Short enough for a weeknight",
+        "Films you can finish on a weeknight.",
+        |f| !f.show && f.runtime_min.is_some_and(|m| (40..90).contains(&m))
+    ),
+    cat!(
+        "over-2-hours",
+        "Over 2 hours",
+        Length,
+        Films,
+        "Settle in",
+        "Films to settle in for.",
+        |f| !f.show && f.runtime_min.is_some_and(|m| m >= 120)
+    ),
+    cat!(
+        "30-minute-laughs",
+        "30-minute laughs",
+        Length,
+        Shows,
+        "Half an hour at a time",
+        "Comedies in half-hour episodes.",
+        |f| f.show && f.genre("comedy") && f.runtime_min.is_some_and(|m| m <= 35)
+    ),
+    cat!(
+        "one-night",
+        "Watch in one night",
+        Length,
+        Shows,
+        "Start to finish tonight",
+        "Whole series under five hours.",
+        |f| f.show && f.ended && f.hours().is_some_and(|h| h <= 5.0)
+    ),
+    cat!(
+        "one-weekend",
+        "Watch in one weekend",
+        Length,
+        Shows,
+        "Short series you can finish by Sunday night",
+        "Short series you can finish by Sunday night.",
+        |f| f.show && f.ended && f.hours().is_some_and(|h| h > 5.0 && h <= 14.0)
+    ),
+    cat!(
+        "limited-series",
+        "Limited series",
+        Length,
+        Shows,
+        "One story, one season",
+        "One story, told in one season.",
+        |f| f.show
+            && (f.theme(Theme::Miniseries) || (f.ended && f.episodes.is_some_and(|e| e <= 10)))
+    ),
+    // collections
+    cat!(
+        "80s",
+        "Totally awesome '80s",
+        Collections,
+        Any,
+        "Released 1980 to 1989",
+        "Released 1980 to 1989.",
+        |f| f.in_years(1980, 1989)
+    ),
+    cat!(
+        "90s",
+        "Nostalgic '90s",
+        Collections,
+        Any,
+        "Released 1990 to 1999",
+        "Released 1990 to 1999.",
+        |f| f.in_years(1990, 1999)
+    ),
+    cat!(
+        "book-adaptations",
+        "Book adaptations",
+        Collections,
+        Any,
+        "Read the book? Watch it too",
+        "Films and shows based on books.",
+        |f| f.theme(Theme::Book)
+    ),
+    cat!(
+        "true-crime",
+        "True crime",
+        Collections,
+        Any,
+        "It really happened",
+        "Real cases, real people.",
+        |f| f.theme(Theme::TrueCrime) || (f.genre("documentary") && f.genre("crime")),
+        (&["documentary", "crime"], None)
+    ),
+    cat!(
+        "stand-up",
+        "Stand-up",
+        Collections,
+        Any,
+        "One mic, big laughs",
+        "Stand-up comedy specials.",
+        |f| f.theme(Theme::StandUp)
+    ),
+    cat!(
+        "acclaimed",
+        "Award winners",
+        Collections,
+        Any,
+        "The ones critics loved",
+        "Rated 8 or more, and loved by critics and viewers.",
+        |f| f.rated(8.0) && f.refs >= 3
+    ),
+    cat!(
+        "superheroes",
+        "Superheroes",
+        Collections,
+        Any,
+        "Capes optional",
+        "Heroes with powers, and the villains who test them.",
+        |f| f.theme(Theme::Superhero)
+    ),
+    cat!(
+        "hidden-gems",
+        "Hidden gems",
+        Collections,
+        Any,
+        "Rated highly, never played here",
+        "Rated highly, and nobody here has watched them yet.",
+        |f| f.rated(7.3) && f.watchers == 0 && f.refs <= 6
+    ),
+    // more: Home rows and their pages
+    cat!(
+        "gritty-crime-dramas",
+        "Gritty crime dramas",
+        More,
+        Any,
+        "From your Crime and Drama picks",
+        "Gangsters, detectives and the people who cross them.",
+        |f| f.genre("crime") && f.genre("drama") && (f.mood(Mood::Gritty) || f.mood(Mood::Dark)),
+        (&["crime"], None)
+    ),
+    cat!(
+        "british-tv",
+        "Binge-worthy British TV",
+        More,
+        Shows,
+        "Made in Britain, rated well",
+        "Made in Britain and rated well.",
+        |f| f.show && f.origin_in(&["GB"]) && f.rated(7.3),
+        (&[], Some("GB"))
+    ),
+    cat!(
+        "mind-bending-scifi",
+        "Mind-bending sci-fi",
+        More,
+        Any,
+        "Twists, time and big ideas",
+        "Sci-fi that bends your brain.",
+        |f| f.genre("scifi") && f.mood(Mood::MindBending),
+        (&["scifi"], None)
+    ),
+    cat!(
+        "feel-good-comedies",
+        "Feel-good comedies",
+        More,
+        Any,
+        "Guaranteed to cheer you up",
+        "Comedies that leave you smiling.",
+        |f| f.genre("comedy") && f.mood(Mood::FeelGood),
+        (&["comedy"], None)
+    ),
+    cat!(
+        "dark-thrillers",
+        "Dark thrillers",
+        More,
+        Any,
+        "Lights off, phone down",
+        "Thrillers with a dark streak.",
+        |f| f.genre("thriller") && f.mood(Mood::Dark),
+        (&["thriller"], None)
+    ),
+    cat!(
+        "korean-dramas",
+        "Korean dramas",
+        More,
+        Shows,
+        "K-dramas worth the hype",
+        "Drama series from South Korea.",
+        |f| f.show && f.genre("drama") && f.origin_in(&["KR"]),
+        (&["drama"], Some("KR"))
+    ),
+    cat!(
+        "heartfelt-dramas",
+        "Heartfelt dramas",
+        More,
+        Any,
+        "Bring tissues",
+        "Dramas that stay with you.",
+        |f| f.genre("drama") && f.mood(Mood::Heartfelt),
+        (&["drama"], None)
+    ),
+    cat!(
+        "action-thrillers",
+        "Edge-of-your-seat action",
+        More,
+        Any,
+        "Tense from the start",
+        "Action that doesn't let up.",
+        |f| f.genre("action") && f.mood(Mood::EdgeOfSeat),
+        (&["action"], None)
+    ),
+    cat!(
+        "witty-sitcoms",
+        "Witty sitcoms",
+        More,
+        Shows,
+        "Sharp and funny",
+        "Sitcoms with sharp writing.",
+        |f| f.show && f.genre("comedy") && f.mood(Mood::Witty),
+        (&["comedy"], None)
+    ),
+    cat!(
+        "2000s",
+        "Back to the 2000s",
+        More,
+        Any,
+        "Released 2000 to 2009",
+        "Released 2000 to 2009.",
+        |f| f.in_years(2000, 2009)
+    ),
+];
+
+pub fn by_id(id: &str) -> Option<&'static Category> {
+    CATEGORIES.iter().find(|c| c.id == id)
+}
+
+/// The chips that narrow a category down: where it's from, themes and moods.
+/// A chip: its id, its name and its test.
+type Narrow = (&'static str, &'static str, fn(&Facet) -> bool);
+
+static NARROW: &[Narrow] = &[
+    ("british", "British", |f| f.origin_in(&["GB"])),
+    ("american", "American", |f| f.origin_in(&["US"])),
+    ("korean", "Korean", |f| f.origin_in(&["KR"])),
+    ("australian", "Australian", |f| f.origin_in(&["AU"])),
+    ("japanese", "Japanese", |f| f.origin_in(&["JP"])),
+    ("gangsters", "Gangsters", |f| f.theme(Theme::Gangsters)),
+    ("detectives", "Detectives", |f| f.theme(Theme::Detectives)),
+    ("heists", "Heists", |f| f.theme(Theme::Heists)),
+    ("true-events", "Based on true events", |f| {
+        f.theme(Theme::TrueStory)
+    }),
+    ("books", "Based on books", |f| f.theme(Theme::Book)),
+    ("small-towns", "Small towns", |f| f.theme(Theme::SmallTown)),
+    ("time-travel", "Time travel", |f| f.theme(Theme::TimeTravel)),
+    ("space", "Space", |f| f.theme(Theme::Space)),
+    ("dystopia", "Dystopia", |f| f.theme(Theme::Dystopia)),
+    ("serial-killers", "Serial killers", |f| {
+        f.theme(Theme::SerialKiller)
+    }),
+    ("coming-of-age", "Coming of age", |f| {
+        f.theme(Theme::ComingOfAge)
+    }),
+    ("period", "Period pieces", |f| f.theme(Theme::Period)),
+    ("sports", "Sports", |f| f.theme(Theme::Sports)),
+    ("christmas", "Christmas", |f| f.theme(Theme::Christmas)),
+    ("dark", "Dark", |f| f.mood(Mood::Dark)),
+    ("witty", "Witty", |f| f.mood(Mood::Witty)),
+    ("feel-good", "Feel-good", |f| f.mood(Mood::FeelGood)),
+];
+
+/// "All", "Shows" or "Movies" in the apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    All,
+    Shows,
+    Movies,
+}
+
+impl Kind {
+    fn ok(self, f: &Facet) -> bool {
+        match self {
+            Kind::All => true,
+            Kind::Shows => f.show,
+            Kind::Movies => !f.show,
+        }
+    }
+}
+
+impl Category {
+    pub fn matches(&self, f: &Facet) -> bool {
+        match self.only {
+            Only::Films if f.show => false,
+            Only::Shows if !f.show => false,
+            _ => (self.test)(f),
+        }
+    }
+}
+
+/// Best first: well rated, known here, a little of what's new, and a daily shuffle so the same
+/// row doesn't open the same way every day.
+pub fn score(f: &Facet, seed: u64) -> f32 {
+    let rating = f.rating.unwrap_or(6.0);
+    let known = (1.0 + f.refs as f32).ln() / 3.0;
+    let fresh = if f.added_days < 30.0 { 0.4 } else { 0.0 };
+    rating + known + fresh + discover::noise(f.id, seed) * 0.8
+}
+
+// ---- the sheet --------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryRef {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryGroup {
+    pub id: Group,
+    pub name: String,
+    pub items: Vec<CategoryRef>,
+}
+
+/// Every listed category with how many titles this profile can see in it; empty ones left out.
+pub fn sheet(idx: &Index, ok: &dyn Fn(i64) -> bool, kind: Kind) -> Vec<CategoryGroup> {
+    let mut groups: Vec<CategoryGroup> = vec![];
+    for c in CATEGORIES.iter().filter(|c| c.group != Group::More) {
+        if (kind == Kind::Shows && c.only == Only::Films)
+            || (kind == Kind::Movies && c.only == Only::Shows)
+        {
+            continue;
+        }
+        let count = idx
+            .facets
+            .iter()
+            .filter(|f| kind.ok(f) && c.matches(f) && ok(f.id))
+            .count();
+        if count == 0 {
+            continue;
+        }
+        let r = CategoryRef {
+            id: c.id.into(),
+            name: c.name.into(),
+            count,
+        };
+        match groups.iter_mut().find(|g| g.id == c.group) {
+            Some(g) => g.items.push(r),
+            None => groups.push(CategoryGroup {
+                id: c.group,
+                name: c.group.name().into(),
+                items: vec![r],
+            }),
+        }
+    }
+    groups
+}
+
+// ---- a category's page ------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    /// Best rated (the shuffle aside), the default.
+    #[default]
+    Best,
+    Newest,
+    Added,
+    Name,
+}
+
+#[derive(Deserialize, Default)]
+struct PageQuery {
+    #[serde(default)]
+    kind: Kind,
+    /// A narrow-it-down chip's id.
+    with: Option<String>,
+    #[serde(default)]
+    sort: Sort,
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryPage {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The library's count with the filters, and what TMDB has that it doesn't (an estimate).
+    pub library_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_count: Option<i64>,
+    /// Shows or films only (no All/Shows/Movies switch then).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub only: Option<&'static str>,
+    pub narrow: Vec<CategoryRef>,
+    pub items: Vec<TitleCard>,
+    pub next_cursor: Option<String>,
+    /// First page only: popular titles in this category the library doesn't have.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to_request: Vec<RequestSuggestion>,
+}
+
+/// The ids in a category for this profile, best first (or by `sort`), with what may narrow it.
+#[allow(clippy::too_many_arguments)]
+fn members(
+    idx: &Index,
+    c: &Category,
+    ok: &dyn Fn(i64) -> bool,
+    kind: Kind,
+    with: Option<&str>,
+    sort: Sort,
+    seed: u64,
+    names: &HashMap<i64, String>,
+) -> (Vec<i64>, Vec<CategoryRef>) {
+    let all: Vec<&Facet> = idx
+        .facets
+        .iter()
+        .filter(|f| kind.ok(f) && c.matches(f) && ok(f.id))
+        .collect();
+    // chips that split it in a useful way: at least 4 titles, and not all of them
+    let mut narrow: Vec<CategoryRef> = NARROW
+        .iter()
+        .filter_map(|(id, name, test)| {
+            let n = all.iter().filter(|f| test(f)).count();
+            (n >= 4 && n < all.len()).then(|| CategoryRef {
+                id: (*id).into(),
+                name: (*name).into(),
+                count: n,
+            })
+        })
+        .collect();
+    narrow.sort_by(|a, b| b.count.cmp(&a.count).then(a.name.cmp(&b.name)));
+    narrow.truncate(8);
+    let test = with
+        .and_then(|w| NARROW.iter().find(|n| n.0 == w))
+        .map(|n| n.2);
+    let mut chosen: Vec<&Facet> = all
+        .into_iter()
+        .filter(|f| test.is_none_or(|t| t(f)))
+        .collect();
+    match sort {
+        Sort::Best => chosen.sort_by(|a, b| score(b, seed).total_cmp(&score(a, seed))),
+        Sort::Newest => chosen.sort_by(|a, b| b.year.cmp(&a.year).then(b.id.cmp(&a.id))),
+        Sort::Added => chosen.sort_by(|a, b| a.added_days.total_cmp(&b.added_days)),
+        Sort::Name => chosen.sort_by(|a, b| {
+            let n = |f: &Facet| {
+                names
+                    .get(&f.id)
+                    .map(|s| s.to_lowercase())
+                    .unwrap_or_default()
+            };
+            n(a).cmp(&n(b))
+        }),
+    }
+    (chosen.into_iter().map(|f| f.id).collect(), narrow)
+}
+
+/// Popular titles in a category that the library lacks (TMDB's discover), for profiles that may
+/// request; with how many TMDB knows of.
+async fn to_request(
+    state: &ApiState,
+    a: &Authed,
+    c: &Category,
+    kind: Kind,
+    u: &Universe,
+    seen: &HashSet<(bool, i64)>,
+) -> Result<(Vec<RequestSuggestion>, Option<i64>), ApiError> {
+    let (genres, country) = c.tmdb;
+    if genres.is_empty() && country.is_none() {
+        return Ok((vec![], None));
+    }
+    let (movies, series) = crate::requests::requestable_kinds(state, a).await?;
+    let films = movies && c.only != Only::Shows && kind != Kind::Shows;
+    let shows = series && c.only != Only::Films && kind != Kind::Movies;
+    let mut out = vec![];
+    let mut total = 0i64;
+    for tv in [false, true] {
+        if (tv && !shows) || (!tv && !films) {
+            continue;
+        }
+        let ids: Vec<&str> = genres
+            .iter()
+            .filter_map(|g| {
+                let (m, t) = discover_wanted::tmdb_genres(g);
+                if tv {
+                    t
+                } else {
+                    m
+                }
+            })
+            .collect();
+        if !genres.is_empty() && ids.is_empty() {
+            continue;
+        }
+        let with = ids.join(",");
+        let mut q: Vec<(&str, &str)> = vec![
+            ("sort_by", "popularity.desc"),
+            ("vote_count.gte", if tv { "100" } else { "200" }),
+        ];
+        if !with.is_empty() {
+            q.push(("with_genres", &with));
+        }
+        if let Some(cn) = country {
+            q.push(("with_origin_country", cn));
+        }
+        let path = if tv {
+            "/discover/tv"
+        } else {
+            "/discover/movie"
+        };
+        let Some(v) = discover_wanted::tmdb_get(state, path, &q).await else {
+            continue;
+        };
+        total += v
+            .get("total_results")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        out.push(discover_wanted::suggestions(state, &v, Some(tv)));
+    }
+    let mut picked: Vec<RequestSuggestion> = vec![];
+    let mut taken = HashSet::new();
+    let mut lists: Vec<std::vec::IntoIter<RequestSuggestion>> =
+        out.into_iter().map(Vec::into_iter).collect();
+    // take turns between films and shows
+    while picked.len() < 15 && !lists.is_empty() {
+        lists.retain_mut(|l| match l.next() {
+            Some(s) => {
+                let key = (s.media_type == "tv", s.tmdb_id);
+                if !u.has_tmdb(key.0, key.1) && !seen.contains(&key) && taken.insert(key) {
+                    picked.push(s);
+                }
+                true
+            }
+            None => false,
+        });
+    }
+    Ok((picked, (total > 0).then_some(total)))
+}
+
+async fn page(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Query(pq): Query<PageQuery>,
+) -> Result<Json<CategoryPage>, ApiError> {
+    let c = by_id(&id).ok_or_else(|| ApiError::not_found("no such category"))?;
+    let q = state.qa(&a).await?;
+    let u = discover::universe(q.pool).await?;
+    let idx = index(q.pool, &u).await?;
+    let allowed = discover::allowed_fn(&q);
+    let ok = |id: i64| u.get(id).is_some_and(&allowed);
+    let limit = pq.limit.unwrap_or(60).clamp(1, 200);
+    let offset: usize = match pq.cursor.as_deref() {
+        None | Some("") => 0,
+        Some(c) => c.parse().map_err(|_| ApiError::bad_request("bad cursor"))?,
+    };
+    let names: HashMap<i64, String> = if pq.sort == Sort::Name {
+        sqlx::query_as::<_, (i64, String)>(
+            "SELECT id, sort_name FROM titles WHERE kind IN ('movie', 'show')",
+        )
+        .fetch_all(q.pool)
+        .await?
+        .into_iter()
+        .collect()
+    } else {
+        HashMap::new()
+    };
+    let (ids, narrow) = members(
+        &idx,
+        c,
+        &ok,
+        pq.kind,
+        pq.with.as_deref(),
+        pq.sort,
+        discover::day_seed(a.profile),
+        &names,
+    );
+    let slice: Vec<i64> = ids.iter().skip(offset).take(limit).copied().collect();
+    let items = q.title_cards(&slice, a.profile).await?;
+    let more = ids.len() > offset + limit;
+    let (to_request, request_count) = if offset == 0 && state.enricher.is_some() {
+        let sig = discover::signals(q.pool, a.profile).await?;
+        to_request(&state, &a, c, pq.kind, &u, &sig.outside_seen).await?
+    } else {
+        (vec![], None)
+    };
+    Ok(Json(CategoryPage {
+        id: c.id.into(),
+        name: c.name.into(),
+        description: c.about.into(),
+        library_count: ids.len(),
+        request_count,
+        only: match c.only {
+            Only::Any => None,
+            Only::Films => Some("movies"),
+            Only::Shows => Some("shows"),
+        },
+        narrow,
+        items,
+        next_cursor: more.then(|| (offset + limit).to_string()),
+        to_request,
+    }))
+}
+
+#[derive(Deserialize, Default)]
+struct SheetQuery {
+    #[serde(default)]
+    kind: Kind,
+}
+
+async fn list(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(sq): Query<SheetQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let q = state.qa(&a).await?;
+    let u = discover::universe(q.pool).await?;
+    let idx = index(q.pool, &u).await?;
+    let allowed = discover::allowed_fn(&q);
+    let ok = |id: i64| u.get(id).is_some_and(&allowed);
+    Ok(Json(
+        serde_json::json!({ "groups": sheet(&idx, &ok, sq.kind) }),
+    ))
+}
+
+pub(crate) fn router() -> Router<ApiState> {
+    Router::new()
+        .route("/categories", get(list))
+        .route("/categories/:id", get(page))
+}
+
+// ---- Home -------------------------------------------------------------------------------------
+
+/// Extra things about a Home row the apps can show: the line under its title, the category its
+/// title opens, short labels on some cards (a running time, "New season"), and a title or two
+/// the library doesn't have, marked Request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RowAbout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Card id → its label.
+    #[serde(skip_serializing_if = "HashMap::is_empty", default)]
+    pub tags: HashMap<String, String>,
+    /// Shown among the row's cards, marked Request (after the third).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub requests: Vec<RequestSuggestion>,
+}
+
+/// One "In the mood for something…" tile.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodTile {
+    pub category: String,
+    pub name: String,
+    /// The tile's colour (#RRGGBB).
+    pub color: String,
+    pub art: Option<crate::dto::Art>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Moods {
+    /// The row it comes after.
+    pub after: String,
+    pub title: String,
+    pub tiles: Vec<MoodTile>,
+}
+
+/// A collection shown big ("Watch in one weekend"), with its own backdrop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Band {
+    pub after: String,
+    pub eyebrow: String,
+    pub title: String,
+    pub subtitle: String,
+    pub category: String,
+    pub backdrop: Option<String>,
+    pub items: Vec<Card>,
+    /// Card id → "8 episodes · 7 h".
+    pub details: HashMap<String, String>,
+}
+
+/// What Home adds after its recommendations.
+pub struct HomeExtras {
+    pub rows: Vec<crate::dto::Row>,
+    pub about: HashMap<String, RowAbout>,
+    pub moods: Option<Moods>,
+    pub band: Option<Band>,
+}
+
+const MOOD_TILES: [(&str, &str, &str); 6] = [
+    ("feel-good", "Feel-good", "#2B3B2E"),
+    ("mind-bending", "Mind-bending", "#2B2F4A"),
+    ("edge-of-your-seat", "Edge of your seat", "#47302A"),
+    ("witty", "Witty", "#3D3A24"),
+    ("heartfelt", "Heartfelt", "#46283A"),
+    ("dark", "Dark", "#25262C"),
+];
+
+/// The rows that can follow the taste row, in the order they're tried; four are shown.
+const HOME_ROWS: [&str; 10] = [
+    "under-90",
+    "british-tv",
+    "hidden-gems",
+    "80s",
+    "korean-dramas",
+    "mind-bending-scifi",
+    "feel-good-comedies",
+    "90s",
+    "book-adaptations",
+    "true-crime",
+];
+/// Rows Home tries for the profile's taste: the one most of what it watches falls into.
+const TASTE_ROWS: [&str; 8] = [
+    "gritty-crime-dramas",
+    "mind-bending-scifi",
+    "feel-good-comedies",
+    "dark-thrillers",
+    "heartfelt-dramas",
+    "action-thrillers",
+    "witty-sitcoms",
+    "korean-dramas",
+];
+const ROW_SIZE: usize = 15;
+const ROW_MIN: usize = 6;
+
+fn hours_label(f: &Facet) -> Option<String> {
+    let eps = f.episodes?;
+    let h = f.hours()?.round().max(1.0) as i64;
+    Some(format!("{eps} episodes \u{00B7} {h} h"))
+}
+
+/// The genre names most of a profile's liked titles in a category share: "Crime and Drama".
+fn taste_line(idx: &Index, c: &Category, seeds: &[(i64, f32)]) -> Option<String> {
+    let mut counts = [0f32; 32];
+    for (id, w) in seeds.iter().filter(|s| s.1 > 0.0) {
+        let Some(f) = idx.get(*id) else { continue };
+        if !c.matches(f) {
+            continue;
+        }
+        for (g, n) in counts.iter_mut().enumerate().take(discover::GENRES.len()) {
+            if f.genres & (1 << g) != 0 {
+                *n += w;
+            }
+        }
+    }
+    let mut best: Vec<(usize, f32)> = counts
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, n)| *n > 0.0)
+        .collect();
+    best.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let name = |g: usize| discover::GENRES[g].1;
+    match best.as_slice() {
+        [] => None,
+        [one] => Some(format!("From your {} picks", name(one.0))),
+        [a, b, ..] => Some(format!("From your {} and {} picks", name(a.0), name(b.0))),
+    }
+}
+
+/// Category rows, mood tiles and the weekend band for Home. `taken`: titles Home already shows.
+pub(crate) async fn home_extras(
+    state: &ApiState,
+    a: &Authed,
+    q: &Q<'_>,
+    sig: &Signals,
+    taken: &HashSet<i64>,
+    kid_profile: bool,
+) -> Result<HomeExtras, ApiError> {
+    let u = discover::universe(q.pool).await?;
+    let idx = index(q.pool, &u).await?;
+    let allowed = discover::allowed_fn(q);
+    let seed = discover::day_seed(a.profile);
+    let fresh = |f: &Facet| {
+        u.get(f.id)
+            .is_some_and(|it: &Item| allowed(it) && it.backdrop)
+            && !sig.exclude.contains(&f.id)
+            && !taken.contains(&f.id)
+            && !(sig.no_kids && f.genre("family") && f.genre("animation"))
+    };
+    let pick = |c: &Category, used: &HashSet<i64>| -> Vec<&Facet> {
+        let mut v: Vec<&Facet> = idx
+            .facets
+            .iter()
+            .filter(|f| c.matches(f) && fresh(f) && !used.contains(&f.id))
+            .collect();
+        v.sort_by(|x, y| score(y, seed).total_cmp(&score(x, seed)));
+        v.truncate(ROW_SIZE);
+        v
+    };
+    let mut used: HashSet<i64> = HashSet::new();
+    let mut planned: Vec<(&Category, Vec<i64>, Option<String>)> = vec![];
+
+    // the taste row: the category most of what it likes falls into
+    if !kid_profile {
+        let mut best: Option<(&Category, f32)> = None;
+        for id in TASTE_ROWS {
+            let Some(c) = by_id(id) else { continue };
+            let w: f32 = sig
+                .seeds
+                .iter()
+                .filter(|s| s.1 > 0.0)
+                .filter(|s| idx.get(s.0).is_some_and(|f| c.matches(f)))
+                .map(|s| s.1)
+                .sum();
+            if w > 0.0 && best.is_none_or(|b| w > b.1) {
+                best = Some((c, w));
+            }
+        }
+        if let Some((c, _)) = best {
+            let items = pick(c, &used);
+            if items.len() >= ROW_MIN {
+                used.extend(items.iter().map(|f| f.id));
+                planned.push((
+                    c,
+                    items.iter().map(|f| f.id).collect(),
+                    taste_line(&idx, c, &sig.seeds),
+                ));
+            }
+        }
+    }
+    // the band: short series to finish by Sunday
+    let band_cat = by_id("one-weekend").expect("one-weekend");
+    let band_items: Vec<&Facet> = if kid_profile {
+        vec![]
+    } else {
+        pick(band_cat, &used)
+    };
+    if band_items.len() >= 3 {
+        used.extend(band_items.iter().map(|f| f.id));
+    }
+    // four more rows, in their order, skipping any that's too small
+    let mut rows_b = 0;
+    for id in HOME_ROWS {
+        if rows_b == 4 || kid_profile {
+            break;
+        }
+        let Some(c) = by_id(id) else { continue };
+        if planned.iter().any(|p| p.0.id == c.id) {
+            continue;
+        }
+        let items = pick(c, &used);
+        if items.len() < ROW_MIN {
+            continue;
+        }
+        used.extend(items.iter().map(|f| f.id));
+        planned.push((c, items.iter().map(|f| f.id).collect(), None));
+        rows_b += 1;
+    }
+
+    // cards for all of it at once
+    let mut all: Vec<i64> = planned.iter().flat_map(|p| p.1.iter().copied()).collect();
+    if band_items.len() >= 3 {
+        all.extend(band_items.iter().map(|f| f.id));
+    }
+    let cards: HashMap<String, TitleCard> = q
+        .title_cards(&all, a.profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let to_cards = |ids: &[i64]| -> Vec<Card> {
+        ids.iter()
+            .filter_map(|id| cards.get(&id.to_string()).cloned().map(Card::Title))
+            .collect()
+    };
+
+    // one title to request in the taste row and in Hidden gems, for profiles that may request
+    let may_request = !kid_profile && state.enricher.is_some();
+    let mut rows = vec![];
+    let mut about = HashMap::new();
+    for (n, (c, ids, line)) in planned.iter().enumerate() {
+        let row_id = format!("category:{}", c.id);
+        let mut tags = HashMap::new();
+        for id in ids {
+            let Some(f) = idx.get(*id) else { continue };
+            if c.id == "under-90" {
+                if let Some(m) = f.runtime_min {
+                    tags.insert(id.to_string(), format!("{m} min"));
+                }
+            } else if f.show && f.aired_days.is_some_and(|d| (0..=21).contains(&d)) {
+                tags.insert(id.to_string(), "New episodes".into());
+            }
+        }
+        let requests = if may_request && (n == 0 || c.id == "hidden-gems") {
+            let (mut r, _) = to_request(state, a, c, Kind::All, &u, &sig.outside_seen).await?;
+            r.truncate(1);
+            r
+        } else {
+            vec![]
+        };
+        rows.push(crate::dto::Row {
+            id: row_id.clone(),
+            title: c.name.into(),
+            style: "poster".into(),
+            items: to_cards(ids),
+        });
+        about.insert(
+            row_id,
+            RowAbout {
+                subtitle: Some(line.clone().unwrap_or_else(|| c.why.into())),
+                category: Some(c.id.into()),
+                tags,
+                requests,
+            },
+        );
+    }
+
+    // mood tiles: each with the poster of its best title here
+    let mood_top: Vec<(&str, &str, &str, Option<i64>)> = if kid_profile {
+        vec![]
+    } else {
+        MOOD_TILES
+            .iter()
+            .filter_map(|(id, name, color)| {
+                let top = pick(by_id(id)?, &HashSet::new());
+                (top.len() >= 4).then(|| (*id, *name, *color, top.first().map(|f| f.id)))
+            })
+            .collect()
+    };
+    let mood_ids: Vec<i64> = mood_top.iter().filter_map(|m| m.3).collect();
+    let mood_cards: HashMap<String, TitleCard> = q
+        .title_cards(&mood_ids, a.profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let moods = (mood_top.len() >= 4).then(|| Moods {
+        after: rows.first().map(|r| r.id.clone()).unwrap_or_default(),
+        title: "In the mood for something\u{2026}".into(),
+        tiles: mood_top
+            .iter()
+            .map(|(id, name, color, top)| MoodTile {
+                category: (*id).into(),
+                name: (*name).into(),
+                color: (*color).into(),
+                art: top
+                    .and_then(|t| mood_cards.get(&t.to_string()))
+                    .map(|c| c.art.clone()),
+            })
+            .collect(),
+    });
+
+    let band = (band_items.len() >= 3).then(|| {
+        let ids: Vec<i64> = band_items.iter().map(|f| f.id).collect();
+        let items = to_cards(&ids);
+        let backdrop = items.iter().find_map(|c| match c {
+            Card::Title(t) => t.art.backdrop.clone(),
+            Card::Episode(_) => None,
+        });
+        Band {
+            after: rows.first().map(|r| r.id.clone()).unwrap_or_default(),
+            eyebrow: "Collection".into(),
+            title: band_cat.name.into(),
+            subtitle: band_cat.why.into(),
+            category: band_cat.id.into(),
+            backdrop,
+            items,
+            details: band_items
+                .iter()
+                .filter_map(|f| hours_label(f).map(|l| (f.id.to_string(), l)))
+                .collect(),
+        }
+    });
+    Ok(HomeExtras {
+        rows,
+        about,
+        moods,
+        band,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> Facet {
+        Facet {
+            id: 1,
+            rating: Some(7.5),
+            ..Facet::default()
+        }
+    }
+
+    #[test]
+    fn tone_comes_from_keywords_and_genres() {
+        let crime = 1 << genre_index("crime").unwrap();
+        let drama = 1 << genre_index("drama").unwrap();
+        let (moods, themes) = tone(
+            crime | drama,
+            &["gangster".into(), "based on novel or book".into()],
+        );
+        let f = Facet {
+            moods,
+            themes,
+            genres: crime | drama,
+            ..base()
+        };
+        assert!(f.mood(Mood::Gritty));
+        assert!(f.theme(Theme::Gangsters) && f.theme(Theme::Book));
+        assert!(by_id("gritty-crime-dramas").unwrap().matches(&f));
+        let comedy = 1 << genre_index("comedy").unwrap();
+        let (moods, _) = tone(comedy, &[]);
+        assert!(
+            Facet { moods, ..base() }.mood(Mood::FeelGood),
+            "a comedy without darker genres is feel-good"
+        );
+    }
+
+    #[test]
+    fn lengths_and_kinds() {
+        let film = Facet {
+            runtime_min: Some(84),
+            ..base()
+        };
+        assert!(by_id("under-90").unwrap().matches(&film));
+        let show = Facet {
+            show: true,
+            ended: true,
+            episodes: Some(8),
+            runtime_min: Some(55),
+            ..base()
+        };
+        assert!(
+            by_id("one-weekend").unwrap().matches(&show),
+            "8 x 55 min is about 7 hours"
+        );
+        assert!(!by_id("under-90").unwrap().matches(&show), "films only");
+        assert_eq!(
+            hours_label(&show).as_deref(),
+            Some("8 episodes \u{00B7} 7 h")
+        );
+        let going = Facet {
+            ended: false,
+            ..show
+        };
+        assert!(
+            !by_id("one-weekend").unwrap().matches(&going),
+            "still going: you can't finish it"
+        );
+    }
+
+    #[test]
+    fn every_category_id_is_unique_and_found() {
+        let ids: HashSet<&str> = CATEGORIES.iter().map(|c| c.id).collect();
+        assert_eq!(ids.len(), CATEGORIES.len());
+        for id in HOME_ROWS
+            .iter()
+            .chain(TASTE_ROWS.iter())
+            .chain(MOOD_TILES.iter().map(|m| &m.0))
+        {
+            assert!(by_id(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_sheet_counts_what_the_profile_may_see() {
+        let mut idx = Index::default();
+        let crime = 1 << genre_index("crime").unwrap();
+        for (id, show, genres, origin) in [
+            (1, true, crime, "GB"),
+            (2, false, crime, "US"),
+            (3, true, 0, "GB"),
+        ] {
+            idx.by_id.insert(id, idx.facets.len());
+            idx.facets.push(Facet {
+                id,
+                show,
+                genres,
+                origin: Some(origin.into()),
+                ..base()
+            });
+        }
+        let all = sheet(&idx, &|_| true, Kind::All);
+        let count = |g: &[CategoryGroup], id: &str| {
+            g.iter()
+                .flat_map(|g| &g.items)
+                .find(|c| c.id == id)
+                .map(|c| c.count)
+        };
+        assert_eq!(count(&all, "crime"), Some(2));
+        assert_eq!(count(&all, "britain"), Some(2));
+        let shows = sheet(&idx, &|id| id != 1, Kind::Shows);
+        assert_eq!(
+            count(&shows, "crime"),
+            None,
+            "the only crime show is hidden from this profile"
+        );
+        assert_eq!(count(&shows, "britain"), Some(1));
+        assert!(all.iter().all(|g| g.id != Group::More));
+    }
+}

@@ -1,0 +1,724 @@
+//! New & Hot's "For you": what's coming this week for this profile, the country's Top 10 for a
+//! category, what everyone on this server is watching and what just arrived. One request
+//! (`GET /new-hot`), with a category chip (All, Shows, Movies or a genre) that filters all of it.
+//! The Top 10 and Requested tabs keep their own routes (`/charts`, `/requests`).
+
+use std::collections::{HashMap, HashSet};
+
+use axum::extract::{Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{Datelike, Duration as Days, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::categories::{self, Facet, Mood};
+use crate::charts::{self, ChartItem};
+use crate::discover::{self, genre_bits, genre_index};
+use crate::discover_wanted;
+use crate::dto::TitleCard;
+use crate::{ApiError, ApiState, Authed};
+
+/// The genre chips New & Hot offers after All, Shows and Movies, in this order, when there is
+/// something for them.
+const CHIPS: [(&str, &str); 10] = [
+    ("crime", "Crime"),
+    ("comedy", "Comedy"),
+    ("anime", "Anime"),
+    ("reality", "Reality"),
+    ("documentary", "Documentaries"),
+    ("family", "Kids"),
+    ("drama", "Drama"),
+    ("scifi", "Sci-fi"),
+    ("action", "Action"),
+    ("thriller", "Thrillers"),
+];
+
+/// A chip as a test on (is a show, genre bits, made in Japan).
+fn chip_ok(chip: &str, show: bool, genres: u32, japanese: bool) -> bool {
+    match chip {
+        "" | "all" => true,
+        "shows" => show,
+        "movies" => !show,
+        "anime" => japanese && genre_index("animation").is_some_and(|g| genres & (1 << g) != 0),
+        g => genre_index(g).is_some_and(|g| genres & (1 << g) != 0),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chip {
+    pub id: String,
+    pub name: String,
+}
+
+/// Something coming this week (or month).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Coming {
+    /// YYYY-MM-DD.
+    pub date: String,
+    pub title: String,
+    /// Why it's here: "You watched season 1", "Arrives on its own: you asked for it".
+    pub reason: String,
+    /// "Gritty · Crime · British".
+    pub tags: String,
+    pub backdrop: Option<String>,
+    /// Library title, when it's here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_id: Option<String>,
+    pub media_type: String,
+    pub tmdb_id: Option<i64>,
+    /// `remind` (put it on My List), `listed` (it is), `request`, `requested` or `none`.
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopEntry {
+    pub rank: usize,
+    pub item: ChartItem,
+    /// `library`, `requested` or `none`.
+    pub status: String,
+    /// "Series · Season 2" or "Film · 2024".
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Top {
+    pub title: String,
+    pub subtitle: String,
+    pub items: Vec<TopEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watching {
+    pub card: TitleCard,
+    pub people: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Arrived {
+    pub card: TitleCard,
+    /// "New" or "New episodes".
+    pub tag: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewHot {
+    pub region: String,
+    pub region_name: String,
+    pub chips: Vec<Chip>,
+    pub chip: String,
+    pub coming: Vec<Coming>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<Top>,
+    pub watching: Vec<Watching>,
+    pub arrived: Vec<Arrived>,
+}
+
+#[derive(Deserialize, Default)]
+struct NewHotQuery {
+    region: Option<String>,
+    chip: Option<String>,
+    /// How far ahead "coming" looks: 7 (For you) or up to 60 (Coming soon).
+    days: Option<i64>,
+}
+
+/// "Gritty · Crime · British": a mood, up to two genres and where it's from.
+fn tags_of(f: &Facet) -> String {
+    let mut parts: Vec<String> = vec![];
+    for (m, name) in [
+        (Mood::Gritty, "Gritty"),
+        (Mood::MindBending, "Mind-bending"),
+        (Mood::EdgeOfSeat, "Edge of your seat"),
+        (Mood::Witty, "Witty"),
+        (Mood::FeelGood, "Feel-good"),
+        (Mood::Dark, "Dark"),
+        (Mood::Heartfelt, "Heartfelt"),
+    ] {
+        if f.mood(m) {
+            parts.push(name.into());
+            break;
+        }
+    }
+    for (i, (_, name, _)) in discover::GENRES.iter().enumerate() {
+        if parts.len() >= 3 {
+            break;
+        }
+        if f.genres & (1 << i) != 0 {
+            parts.push((*name).into());
+        }
+    }
+    let from = match f.origin.as_deref() {
+        Some("GB") => Some("British"),
+        Some("KR") => Some("Korean"),
+        Some("AU") => Some("Australian"),
+        Some("JP") => Some("Japanese"),
+        Some("ES") => Some("Spanish"),
+        Some("FR") => Some("French"),
+        _ => None,
+    };
+    if let Some(from) = from {
+        parts.push(from.into());
+    }
+    parts.join(" \u{00B7} ")
+}
+
+/// Genre bits and Japan for a chart item: from the library when it's here, else TMDB.
+async fn chart_genres(state: &ApiState, it: &ChartItem, idx: &categories::Index) -> (u32, bool) {
+    if let Some(f) = it
+        .title_id
+        .as_deref()
+        .and_then(|t| t.parse().ok())
+        .and_then(|id| idx.get(id))
+    {
+        return (f.genres, f.origin.as_deref() == Some("JP"));
+    }
+    let path = format!(
+        "/{}/{}",
+        if it.media_type == "tv" { "tv" } else { "movie" },
+        it.tmdb_id
+    );
+    let Some(v) = discover_wanted::tmdb_get(state, &path, &[]).await else {
+        return (0, false);
+    };
+    let names: Vec<String> = v
+        .get("genres")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let jp = v
+        .get("origin_country")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|c| c == "JP"))
+        || v.get("original_language").and_then(Value::as_str) == Some("ja");
+    (genre_bits(&names), jp)
+}
+
+/// The country's Top 10 across its charts (the services' own first), for a chip.
+async fn top_for(
+    state: &ApiState,
+    charts: &[charts::Chart],
+    region: &str,
+    chip: &str,
+    chip_name: &str,
+    idx: &categories::Index,
+) -> Option<Top> {
+    // every chart's entries, scored by rank; the services' own Top 10s count double
+    let mut score: HashMap<(String, i64), (f32, ChartItem)> = HashMap::new();
+    let mut services: Vec<String> = vec![];
+    for c in charts {
+        let w = if c.kind == "popular" { 0.5 } else { 1.0 };
+        if let Some(s) = &c.service {
+            if c.kind != "popular" && !services.contains(s) {
+                services.push(s.clone());
+            }
+        }
+        for it in &c.items {
+            let e = score
+                .entry((it.media_type.clone(), it.tmdb_id))
+                .or_insert((0.0, it.clone()));
+            e.0 += w * (11.0 - it.rank.min(10) as f32);
+        }
+    }
+    let mut ranked: Vec<(f32, ChartItem)> = score.into_values().collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.title.cmp(&b.1.title)));
+    ranked.truncate(40);
+    let owned: Vec<ChartItem> = ranked.iter().map(|r| r.1.clone()).collect();
+    let mut genres: Vec<(u32, bool)> = Vec::with_capacity(owned.len());
+    for chunk in owned.chunks(8) {
+        genres.extend(
+            futures::future::join_all(chunk.iter().map(|it| chart_genres(state, it, idx))).await,
+        );
+    }
+    let items: Vec<TopEntry> = ranked
+        .into_iter()
+        .zip(genres)
+        .filter(|((_, it), (g, jp))| chip_ok(chip, it.media_type == "tv", *g, *jp))
+        .take(10)
+        .enumerate()
+        .map(|(i, ((_, it), _))| {
+            let status = if it.title_id.is_some() {
+                "library"
+            } else if it.requested.is_some() || it.wanted {
+                "requested"
+            } else {
+                "none"
+            };
+            let detail = if it.media_type == "tv" {
+                match &it.season {
+                    Some(s) => format!("Series \u{00B7} {}", s.rsplit(": ").next().unwrap_or(s)),
+                    None => "Series".into(),
+                }
+            } else {
+                match it.year {
+                    Some(y) => format!("Film \u{00B7} {y}"),
+                    None => "Film".into(),
+                }
+            };
+            TopEntry {
+                rank: i + 1,
+                item: it,
+                status: status.into(),
+                detail,
+            }
+        })
+        .collect();
+    if items.len() < 3 {
+        return None;
+    }
+    let shows = items.iter().filter(|e| e.item.media_type == "tv").count();
+    let kind = match (shows, items.len() - shows) {
+        (_, 0) => "shows",
+        (0, _) => "films",
+        _ => "shows and films",
+    };
+    let country = charts::country_label(region);
+    let title = match chip {
+        "" | "all" => format!("Top 10 in {country}"),
+        "shows" => format!("Top 10 shows in {country}"),
+        "movies" => format!("Top 10 films in {country}"),
+        "anime" => format!("Top 10 anime in {country}"),
+        _ => format!("Top 10 {} {kind} in {country}", chip_name.to_lowercase()),
+    };
+    let subtitle = match services.as_slice() {
+        [] => "This week".into(),
+        [one] => format!("This week, on {one}"),
+        [rest @ .., last] => format!("This week, across {} and {last}", rest.join(", ")),
+    };
+    Some(Top {
+        title,
+        subtitle,
+        items,
+    })
+}
+
+async fn new_hot(
+    State(state): State<ApiState>,
+    a: Authed,
+    headers: axum::http::HeaderMap,
+    Query(nq): Query<NewHotQuery>,
+) -> Result<Json<NewHot>, ApiError> {
+    let q = state.qa(&a).await?;
+    let pool = q.pool;
+    let u = discover::universe(pool).await?;
+    let idx = categories::index(pool, &u).await?;
+    let allowed = discover::allowed_fn(&q);
+    let ok = |id: i64| u.get(id).is_some_and(&allowed);
+    let chip = nq.chip.unwrap_or_default().to_lowercase();
+    let days = nq.days.unwrap_or(7).clamp(1, 60);
+    let today = Utc::now().date_naive();
+    let until = today + Days::days(days);
+    let facet_ok = |id: i64| {
+        ok(id)
+            && idx.get(id).is_some_and(|f| {
+                chip_ok(&chip, f.show, f.genres, f.origin.as_deref() == Some("JP"))
+            })
+    };
+    let sig = discover::signals(pool, a.profile).await?;
+    let (movies_ok, series_ok) = crate::requests::requestable_kinds(&state, &a).await?;
+
+    // -- coming: new episodes of shows this profile watches
+    let mut coming: Vec<Coming> = vec![];
+    let shows: Vec<(i64, String, String, Option<i32>, bool)> = sqlx::query_as(
+        "SELECT s.id, s.name, s.metadata->>'nextAirDate',
+                (SELECT max(se.season_number) FROM watch_state w
+                   JOIN titles e ON e.id = w.title_id JOIN titles se ON se.id = e.parent_id
+                  WHERE w.profile_id = $1 AND se.parent_id = s.id AND (w.played OR w.position_ms > 0)),
+                EXISTS (SELECT 1 FROM user_watchlist l WHERE l.profile_id = $1 AND l.title_id = s.id)
+           FROM titles s
+          WHERE s.kind = 'show' AND s.metadata->>'nextAirDate' >= $2 AND s.metadata->>'nextAirDate' <= $3",
+    )
+    .bind(a.profile.0)
+    .bind(today.to_string())
+    .bind(until.to_string())
+    .fetch_all(pool)
+    .await?;
+    let show_ids: Vec<i64> = shows
+        .iter()
+        .filter(|s| s.3.is_some() && facet_ok(s.0))
+        .map(|s| s.0)
+        .collect();
+    let show_cards: HashMap<String, TitleCard> = q
+        .title_cards(&show_ids, a.profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    for (id, name, date, season, listed) in shows {
+        let (Some(season), Some(card)) = (season, show_cards.get(&id.to_string())) else {
+            continue;
+        };
+        coming.push(Coming {
+            date,
+            title: name,
+            reason: format!("You watched season {season}"),
+            tags: idx.get(id).map(tags_of).unwrap_or_default(),
+            backdrop: card.art.backdrop.clone().or_else(|| card.art.thumb.clone()),
+            title_id: Some(id.to_string()),
+            media_type: "tv".into(),
+            tmdb_id: None,
+            action: if listed { "listed" } else { "remind" }.into(),
+        });
+    }
+
+    // -- coming: what it asked for, arriving on its own
+    let asked: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT media_type, tmdb_id, title FROM media_requests
+          WHERE user_id = $1 AND status IN ('pending', 'approved', 'searching', 'sent')
+          ORDER BY created_at DESC LIMIT 12",
+    )
+    .bind(a.user)
+    .fetch_all(pool)
+    .await?;
+    let mut asked_keys: HashSet<(bool, i64)> = HashSet::new();
+    if state.enricher.is_some() {
+        for (mt, tmdb, title) in &asked {
+            let tv = mt == "tv";
+            asked_keys.insert((tv, *tmdb));
+            let path = format!("/{}/{tmdb}", if tv { "tv" } else { "movie" });
+            let Some(v) = discover_wanted::tmdb_get(&state, &path, &[]).await else {
+                continue;
+            };
+            let date = if tv {
+                v.pointer("/next_episode_to_air/air_date")
+                    .and_then(Value::as_str)
+            } else {
+                v.get("release_date").and_then(Value::as_str)
+            };
+            let Some(date) = date
+                .filter(|d| *d >= today.to_string().as_str() && *d <= until.to_string().as_str())
+            else {
+                continue;
+            };
+            let names: Vec<String> = v
+                .get("genres")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|g| g.get("name").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            if !chip_ok(&chip, tv, genre_bits(&names), false) {
+                continue;
+            }
+            let backdrop = v
+                .get("backdrop_path")
+                .and_then(Value::as_str)
+                .and_then(|p| {
+                    state
+                        .enricher
+                        .as_deref()
+                        .map(|e| e.tmdb().image_url("w780", p))
+                });
+            coming.push(Coming {
+                date: date.into(),
+                title: title.clone(),
+                reason: "Arrives on its own: you asked for it".into(),
+                tags: names
+                    .iter()
+                    .take(2)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" \u{00B7} "),
+                backdrop,
+                title_id: None,
+                media_type: mt.clone(),
+                tmdb_id: Some(*tmdb),
+                action: "requested".into(),
+            });
+        }
+    }
+
+    // -- coming: films out soon like ones it finished
+    if state.enricher.is_some() && movies_ok && chip != "shows" {
+        let finished: Vec<(i64, u32)> = sig
+            .seeds
+            .iter()
+            .filter(|s| s.1 > 0.0)
+            .filter_map(|s| u.get(s.0).filter(|it| !it.show).map(|it| (s.0, it.genres)))
+            .take(12)
+            .collect();
+        let names: HashMap<i64, String> =
+            sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM titles WHERE id = ANY($1)")
+                .bind(finished.iter().map(|f| f.0).collect::<Vec<_>>())
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .collect();
+        let (_, region) = charts::for_region(&state, &a, &headers, nq.region.clone()).await?;
+        if let Some(v) =
+            discover_wanted::tmdb_get(&state, "/movie/upcoming", &[("region", region.as_str())])
+                .await
+        {
+            for r in v
+                .get("results")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(id) = r.get("id").and_then(Value::as_i64) else {
+                    continue;
+                };
+                let Some(date) = r.get("release_date").and_then(Value::as_str) else {
+                    continue;
+                };
+                if date < today.to_string().as_str()
+                    || date > until.to_string().as_str()
+                    || u.has_tmdb(false, id)
+                {
+                    continue;
+                }
+                let ids: Vec<u32> = r
+                    .get("genre_ids")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|g| g.as_u64().map(|g| g as u32))
+                    .collect();
+                let bits = tmdb_movie_genre_bits(&ids);
+                if !chip_ok(&chip, false, bits, false) {
+                    continue;
+                }
+                // like something it finished: a shared genre
+                let Some(like) = finished
+                    .iter()
+                    .find(|f| f.1 & bits != 0)
+                    .and_then(|f| names.get(&f.0))
+                else {
+                    continue;
+                };
+                let title = r.get("title").and_then(Value::as_str).unwrap_or_default();
+                let backdrop = r
+                    .get("backdrop_path")
+                    .and_then(Value::as_str)
+                    .and_then(|p| {
+                        state
+                            .enricher
+                            .as_deref()
+                            .map(|e| e.tmdb().image_url("w780", p))
+                    });
+                let requested = asked_keys.contains(&(false, id));
+                coming.push(Coming {
+                    date: date.into(),
+                    title: title.into(),
+                    reason: format!("Like {like}, which you finished"),
+                    tags: genre_names(bits, 2).join(" \u{00B7} "),
+                    backdrop,
+                    title_id: None,
+                    media_type: "movie".into(),
+                    tmdb_id: Some(id),
+                    action: if requested { "requested" } else { "request" }.into(),
+                });
+            }
+        }
+    }
+    if !series_ok && !movies_ok {
+        for c in coming.iter_mut().filter(|c| c.action == "request") {
+            c.action = "none".into();
+        }
+    }
+    coming.sort_by(|a, b| a.date.cmp(&b.date).then(a.title.cmp(&b.title)));
+    coming.dedup_by(|a, b| a.title == b.title && a.date == b.date);
+    coming.truncate(if days > 7 { 30 } else { 8 });
+
+    // -- the country's Top 10 for this chip
+    let (charts, region) = charts::for_region(&state, &a, &headers, nq.region).await?;
+    let chips: Vec<Chip> = [("all", "All"), ("shows", "Shows"), ("movies", "Movies")]
+        .into_iter()
+        .chain(CHIPS)
+        .map(|(id, name)| Chip {
+            id: id.into(),
+            name: name.into(),
+        })
+        .collect();
+    let chip_name = chips
+        .iter()
+        .find(|c| c.id == chip)
+        .map(|c| c.name.clone())
+        .unwrap_or_default();
+    let top = if charts.iter().any(|c| !c.items.is_empty()) {
+        top_for(&state, &charts, &region, &chip, &chip_name, &idx).await
+    } else {
+        None
+    };
+
+    // -- what everyone here is watching this week
+    let watched: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT COALESCE(sh.id, t.id), count(DISTINCT w.profile_id)
+           FROM watch_state w JOIN titles t ON t.id = w.title_id
+           LEFT JOIN titles se ON se.id = t.parent_id AND t.kind = 'episode'
+           LEFT JOIN titles sh ON sh.id = se.parent_id
+          WHERE w.updated_at > now() - interval '7 days' AND (w.played OR w.position_ms > 60000)
+          GROUP BY 1 HAVING count(DISTINCT w.profile_id) >= 2
+          ORDER BY 2 DESC, 1 DESC LIMIT 40",
+    )
+    .fetch_all(pool)
+    .await?;
+    let watched: Vec<(i64, i64)> = watched
+        .into_iter()
+        .filter(|w| facet_ok(w.0))
+        .take(15)
+        .collect();
+    let cards: HashMap<String, TitleCard> = q
+        .title_cards(&watched.iter().map(|w| w.0).collect::<Vec<_>>(), a.profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let watching: Vec<Watching> = watched
+        .iter()
+        .filter_map(|(id, n)| {
+            cards.get(&id.to_string()).map(|c| Watching {
+                card: c.clone(),
+                people: *n,
+            })
+        })
+        .collect();
+
+    // -- just arrived: new titles, and shows with new episodes, this week
+    let mut fresh: Vec<(i64, f32, &str)> = idx
+        .facets
+        .iter()
+        .filter(|f| f.added_days < 7.0 && facet_ok(f.id))
+        .map(|f| (f.id, f.added_days, "New"))
+        .collect();
+    let new_eps: Vec<(i64, f64)> = sqlx::query_as(
+        "SELECT se.parent_id, EXTRACT(EPOCH FROM now() - max(e.added_at))::float8 / 86400
+           FROM titles e JOIN titles se ON se.id = e.parent_id AND se.kind = 'season'
+          WHERE e.kind = 'episode' AND e.added_at > now() - interval '7 days'
+          GROUP BY se.parent_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (show, ago) in new_eps {
+        if facet_ok(show) && idx.get(show).is_some_and(|f| f.added_days >= 7.0) {
+            fresh.push((show, ago as f32, "New episodes"));
+        }
+    }
+    fresh.sort_by(|a, b| a.1.total_cmp(&b.1));
+    fresh.truncate(20);
+    let cards: HashMap<String, TitleCard> = q
+        .title_cards(&fresh.iter().map(|f| f.0).collect::<Vec<_>>(), a.profile)
+        .await?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let arrived: Vec<Arrived> = fresh
+        .iter()
+        .filter_map(|(id, _, tag)| {
+            cards.get(&id.to_string()).map(|c| Arrived {
+                card: c.clone(),
+                tag: (*tag).into(),
+            })
+        })
+        .collect();
+
+    Ok(Json(NewHot {
+        region_name: charts::country_label(&region),
+        region,
+        chips,
+        chip: if chip.is_empty() { "all".into() } else { chip },
+        coming,
+        top,
+        watching,
+        arrived,
+    }))
+}
+
+/// TMDB's film genre ids as Discover's genre bits.
+fn tmdb_movie_genre_bits(ids: &[u32]) -> u32 {
+    let names: Vec<String> = ids
+        .iter()
+        .filter_map(|id| {
+            Some(match id {
+                28 => "Action",
+                12 => "Adventure",
+                16 => "Animation",
+                35 => "Comedy",
+                80 => "Crime",
+                99 => "Documentary",
+                18 => "Drama",
+                10751 => "Family",
+                14 => "Fantasy",
+                36 => "History",
+                27 => "Horror",
+                10402 => "Music",
+                9648 => "Mystery",
+                10749 => "Romance",
+                878 => "Science Fiction",
+                53 => "Thriller",
+                10752 => "War",
+                37 => "Western",
+                _ => return None,
+            })
+        })
+        .map(str::to_string)
+        .collect();
+    genre_bits(&names)
+}
+
+fn genre_names(bits: u32, n: usize) -> Vec<String> {
+    discover::GENRES
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| bits & (1 << i) != 0)
+        .take(n)
+        .map(|(_, g)| g.1.to_string())
+        .collect()
+}
+
+/// "THU" for a YYYY-MM-DD date (the apps show the weekday and day beside each entry).
+pub fn weekday(date: &str) -> Option<String> {
+    let d = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    Some(d.weekday().to_string().to_uppercase())
+}
+
+pub(crate) fn router() -> Router<ApiState> {
+    Router::new().route("/new-hot", get(new_hot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chips_test_kind_genre_and_anime() {
+        let crime = 1 << genre_index("crime").unwrap();
+        let anim = 1 << genre_index("animation").unwrap();
+        assert!(chip_ok("all", true, 0, false));
+        assert!(chip_ok("shows", true, 0, false) && !chip_ok("movies", true, 0, false));
+        assert!(chip_ok("crime", false, crime, false) && !chip_ok("comedy", false, crime, false));
+        assert!(
+            chip_ok("anime", true, anim, true) && !chip_ok("anime", true, anim, false),
+            "anime is Japanese animation"
+        );
+        assert_eq!(
+            tmdb_movie_genre_bits(&[80, 18]),
+            crime | (1 << genre_index("drama").unwrap())
+        );
+        assert_eq!(weekday("2026-12-17").as_deref(), Some("THU"));
+    }
+
+    #[test]
+    fn tags_say_mood_genres_and_where_from() {
+        let crime = 1 << genre_index("crime").unwrap();
+        let drama = 1 << genre_index("drama").unwrap();
+        let f = Facet {
+            genres: crime | drama,
+            moods: 1 << Mood::Gritty as u16,
+            origin: Some("GB".into()),
+            ..Facet::default()
+        };
+        assert_eq!(
+            tags_of(&f),
+            "Gritty \u{00B7} Drama \u{00B7} Crime \u{00B7} British"
+        );
+    }
+}

@@ -135,6 +135,16 @@ pub struct Home {
     /// under Continue watching.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub charts: Vec<serde_json::Value>,
+    /// Row id → the line under its title, the category it opens, card labels and titles to
+    /// request (`categories::RowAbout`). Older apps ignore it.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub about: std::collections::HashMap<String, crate::categories::RowAbout>,
+    /// "In the mood for something…": mood tiles, after the row named in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moods: Option<crate::categories::Moods>,
+    /// "Watch in one weekend", shown big, after the row named in it (after the mood tiles).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<crate::categories::Band>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

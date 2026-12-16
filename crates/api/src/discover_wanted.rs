@@ -50,7 +50,7 @@ const PER_ROW: usize = 15;
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 
 /// TMDB genre ids for each Discover genre chip: (movies, shows). Missing where TMDB has none.
-fn tmdb_genres(id: &str) -> (Option<&'static str>, Option<&'static str>) {
+pub(crate) fn tmdb_genres(id: &str) -> (Option<&'static str>, Option<&'static str>) {
     match id {
         "comedy" => (Some("35"), Some("35")),
         "drama" => (Some("18"), Some("18")),
@@ -73,7 +73,11 @@ fn tmdb_genres(id: &str) -> (Option<&'static str>, Option<&'static str>) {
 }
 
 /// One TMDB GET, kept a day (the same seeds come up for every Search a profile opens).
-async fn tmdb_get(state: &ApiState, path: &str, query: &[(&str, &str)]) -> Option<Value> {
+pub(crate) async fn tmdb_get(
+    state: &ApiState,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Option<Value> {
     type Cache = Mutex<HashMap<String, (Instant, Value)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -94,7 +98,7 @@ async fn tmdb_get(state: &ApiState, path: &str, query: &[(&str, &str)]) -> Optio
 }
 
 /// TMDB's results as suggestions (`tv`: what they are when TMDB doesn't say).
-fn suggestions(state: &ApiState, v: &Value, tv: Option<bool>) -> Vec<RequestSuggestion> {
+pub(crate) fn suggestions(state: &ApiState, v: &Value, tv: Option<bool>) -> Vec<RequestSuggestion> {
     let Some(tmdb) = state.enricher.as_deref().map(|e| e.tmdb()) else {
         return vec![];
     };

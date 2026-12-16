@@ -153,8 +153,8 @@ public struct DiscoverPage: Decodable, Hashable, Sendable {
 
         public var id: String {
             switch self {
-            case .library(let r): "library-\(r.id)"
-            case .request(let r): "request-\(r.id)"
+            case .library(let r): return "library-\(r.id)"
+            case .request(let r): return "request-\(r.id)"
             }
         }
     }

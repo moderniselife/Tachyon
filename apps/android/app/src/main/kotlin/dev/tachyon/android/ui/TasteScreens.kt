@@ -342,23 +342,15 @@ fun DiscoverSection(
     vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) -> Unit, onTellTaste: () -> Unit,
     hasMusic: Boolean = false, hasBooks: Boolean = false, onOpenAlbum: (String) -> Unit = {}, onOpenBook: (BookCard) -> Unit = {},
     onOpenTmdb: (String, Long) -> Unit = { _, _ -> },
+    /** Films & shows ("video"), or the music and book picks: chosen by Search's chips. */
+    kind: String = "video",
 ) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     LaunchedEffect(Unit) { vm.loadDiscover() }
     val page = (vm.discover as? Load.Ok)?.value
-    // Films & shows, or the music and book picks (only where the server has those libraries).
-    var kind by remember { mutableStateOf("video") }
-    val kinds = buildList {
-        add("video" to "Films & shows")
-        if (hasMusic) add("music" to "Music")
-        if (hasBooks) { add("audiobook" to "Audiobooks"); add("ebook" to "E-books") }
-    }
-    val shown = if (kinds.any { it.first == kind }) kind else "video"
+    val shown = kind
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 28.dp else 22.dp)) {
-        if (kinds.size > 1) LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
-            items(kinds, key = { it.first }) { (k, label) -> Chip(label, shown == k) { kind = k } }
-        }
         if (shown == "music") {
             val picks: PicksVm = viewModel(key = "discover-music", factory = VmFactory { PicksVm(vm.app, "", books = false) })
             Box(Modifier.padding(horizontal = pad)) { MusicPicksSection(picks, onOpenAlbum, discover = true) }

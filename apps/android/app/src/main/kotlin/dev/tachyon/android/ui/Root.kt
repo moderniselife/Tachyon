@@ -258,6 +258,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         hasMusic = features.music.isNotEmpty(), hasBooks = features.books.isNotEmpty(),
                         onOpenAlbum = { nav.navigate(Routes.album(it)) },
                         onOpenBook = { nav.navigate(Routes.BOOK.replace("{id}", it.id)) },
+                        onOpenArtist = { nav.navigate(Routes.artist(it)) },
                     )
                 }
             }

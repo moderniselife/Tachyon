@@ -277,6 +277,16 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     var results by mutableStateOf<Load<List<TitleCard>>?>(null)
         private set
     private var job: Job? = null
+    /** What it looks through: "video" (films and shows), "music", "audiobook" or "ebook". The
+     *  chips stay while typing and the search keeps to the chosen kind. */
+    var kind by mutableStateOf("video")
+        private set
+    /** Music chip: the library's artists and albums. */
+    var music by mutableStateOf<Load<dev.tachyon.android.data.LibraryMusicSearch>?>(null)
+        private set
+    /** Audiobooks or E-books chip: the library's books of that form. */
+    var books by mutableStateOf<Load<List<dev.tachyon.android.data.BookCard>>?>(null)
+        private set
     /** Live TV channels matching the search. */
     var channels by mutableStateOf<List<dev.tachyon.android.data.Channel>>(emptyList())
         private set
@@ -311,10 +321,24 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     fun notInterested(id: String) { viewModelScope.launch { runCatching { app.api.notInterested(id) }; nextPick() } }
     fun recordOpen(id: String) { viewModelScope.launch { app.api.recordDiscoverOpen(id) } }
 
+    fun chooseKind(k: String) {
+        if (k == kind) return
+        kind = k
+        onQuery(query)
+    }
+
     fun onQuery(q: String) {
         query = q
         job?.cancel()
-        if (q.isBlank()) { results = null; channels = emptyList(); outside = emptyList(); return }
+        if (q.isBlank()) { results = null; channels = emptyList(); outside = emptyList(); music = null; books = null; return }
+        if (kind == "music") {
+            job = viewModelScope.launch { delay(250); music = Load.Loading; music = loading { app.api.searchLibraryMusic(q.trim()) } }
+            return
+        }
+        if (kind == "audiobook" || kind == "ebook") {
+            job = viewModelScope.launch { delay(250); books = Load.Loading; books = loading { app.api.books(null, kind, null, q.trim()).items } }
+            return
+        }
         job = viewModelScope.launch {
             delay(250)
             results = Load.Loading

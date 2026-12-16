@@ -7,8 +7,12 @@ struct BookRequestsSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accent) private var accent
     let query: String
+    /// Search's Audiobooks or E-books chip: that form only, and just the books to request (no
+    /// form chips, no request lists).
+    var only: String? = nil
 
-    @State private var kind = "audiobook"
+    @State private var chosen = "audiobook"
+    private var kind: String { only ?? chosen }
     @State private var result: BookSearchResult?
     @State private var searching = false
     @State private var searchError: String?
@@ -22,31 +26,37 @@ struct BookRequestsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
-            HStack(spacing: 8) {
-                Button { kind = "audiobook" } label: { Chip(label: "Audiobooks", selected: kind == "audiobook") }
-                    .buttonStyle(FocusRingStyle(radius: 30))
-                Button { kind = "ebook" } label: { Chip(label: "E-books", selected: kind == "ebook") }
-                    .buttonStyle(FocusRingStyle(radius: 30))
+            if only == nil {
+                HStack(spacing: 8) {
+                    Button { chosen = "audiobook" } label: { Chip(label: "Audiobooks", selected: kind == "audiobook") }
+                        .buttonStyle(FocusRingStyle(radius: 30))
+                    Button { chosen = "ebook" } label: { Chip(label: "E-books", selected: kind == "ebook") }
+                        .buttonStyle(FocusRingStyle(radius: 30))
+                }
+            } else if let result, !result.books.isEmpty {
+                SectionTitle("Not on the server")
             }
             if let actionError { ErrorBanner(message: actionError) }
             if let searchError {
                 ErrorBanner(message: searchError)
             } else if let result {
-                if query.count > 1, result.books.isEmpty, !searching {
+                if only == nil, query.count > 1, result.books.isEmpty, !searching {
                     Text("No matches.").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
                 }
                 ForEach(result.books) { bookRow($0) }
             }
-            if !waiting.isEmpty {
-                SectionTitle("Books waiting for approval").padding(.top, 8)
-                ForEach(waiting) { requestRow($0, manage: true) }
+            if only == nil {
+                if !waiting.isEmpty {
+                    SectionTitle("Books waiting for approval").padding(.top, 8)
+                    ForEach(waiting) { requestRow($0, manage: true) }
+                }
+                SectionTitle("Your book requests").padding(.top, 8)
+                if loaded, mine.isEmpty {
+                    Text("No books requested yet. Audiobooks come as M4B when there is one, e-books as EPUB.")
+                        .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+                }
+                ForEach(mine) { requestRow($0, manage: canManage) }
             }
-            SectionTitle("Your book requests").padding(.top, 8)
-            if loaded, mine.isEmpty {
-                Text("No books requested yet. Audiobooks come as M4B when there is one, e-books as EPUB.")
-                    .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
-            }
-            ForEach(mine) { requestRow($0, manage: canManage) }
         }
         .task { await loadMine() }
         .task(id: kind + "|" + query) { await search() }

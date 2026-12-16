@@ -1,39 +1,15 @@
 import SwiftUI
 import TachyonKit
 
-/// Search before anything is typed: suggestions built from the profile's taste and what it watches.
-struct DiscoverView: View {
-    /// What Discover is about: films and shows, or the music and book picks.
-    private enum Kind: String { case video, music, audiobook, ebook }
-
-    @Environment(AppModel.self) private var app
-    @State private var kind: Kind = .video
-    @State private var page: DiscoverPage?
-    @State private var pick = 0
-    @State private var genre: String?
-    @State private var error: String?
-    @State private var loading = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.pick(22, tv: 44)) {
-            kindChips
-            switch shownKind {
-            case .music:
-                MediaDiscoverView(media: .music).id(shownKind)
-            case .audiobook:
-                MediaDiscoverView(media: .audiobook).id(shownKind)
-            case .ebook:
-                MediaDiscoverView(media: .ebook).id(shownKind)
-            case .video:
-                videoDiscover
-            }
-        }
-    }
+/// What Search looks through: films and shows, music, audiobooks or e-books. The chips stay
+/// while typing, and the search looks through the chosen kind only.
+enum SearchKind: String, Hashable {
+    case video, music, audiobook, ebook
 
     /// Music, Audiobooks and E-books show only when the server has those libraries.
     /// Apple TV has no reader, so no E-books there.
-    private var kinds: [(Kind, String)] {
-        var k: [(Kind, String)] = [(.video, "Films & shows")]
+    @MainActor static func available(_ app: AppModel) -> [(SearchKind, String)] {
+        var k: [(SearchKind, String)] = [(.video, "Films & shows")]
         if !app.libraries(of: .music).isEmpty { k.append((.music, "Music")) }
         if !app.libraries(of: .books).isEmpty {
             k.append((.audiobook, "Audiobooks"))
@@ -41,16 +17,21 @@ struct DiscoverView: View {
         }
         return k
     }
+}
 
-    private var shownKind: Kind { kinds.contains { $0.0 == kind } ? kind : .video }
+/// The chips that choose what Search looks through.
+struct SearchKindChips: View {
+    let kinds: [(SearchKind, String)]
+    @Binding var kind: SearchKind
 
-    @ViewBuilder private var kindChips: some View {
+    var body: some View {
         if kinds.count > 1 {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(kinds, id: \.0) { k in
-                        Button { kind = k.0 } label: { Chip(label: k.1, selected: shownKind == k.0) }
+                        Button { kind = k.0 } label: { Chip(label: k.1, selected: kind == k.0) }
                             .buttonStyle(FocusRingStyle(radius: 30))
+                            .accessibilityAddTraits(kind == k.0 ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, Metrics.gutter)
@@ -59,6 +40,34 @@ struct DiscoverView: View {
             .scrollClipDisabled()
         }
     }
+}
+
+/// Search before anything is typed: suggestions built from the profile's taste and what it watches.
+struct DiscoverView: View {
+    @Environment(AppModel.self) private var app
+    /// Chosen by Search's chips.
+    let kind: SearchKind
+    @State private var page: DiscoverPage?
+    @State private var pick = 0
+    @State private var genre: String?
+    @State private var error: String?
+    @State private var loading = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(22, tv: 44)) {
+            switch kind {
+            case .music:
+                MediaDiscoverView(media: .music).id(kind)
+            case .audiobook:
+                MediaDiscoverView(media: .audiobook).id(kind)
+            case .ebook:
+                MediaDiscoverView(media: .ebook).id(kind)
+            case .video:
+                videoDiscover
+            }
+        }
+    }
+
 
     private var videoDiscover: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(22, tv: 44)) {

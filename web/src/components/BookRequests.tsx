@@ -67,6 +67,20 @@ function RequestLine({ r, manage }: { r: BookRequest; manage: boolean }) {
 }
 
 /** Books on the Requests page: search Open Library, request an audiobook or e-book, see requests. */
+/** Search with the Audiobooks or E-books chip on: books the server doesn't have, to request. */
+export function BooksToRequest({ q, kind }: { q: string; kind: BookKind }) {
+  const results = useBookSearch(q, kind);
+  const books = results.data?.books ?? [];
+  if (results.isError) return <p className="search-note" role="alert">{errorText(results.error, 'Couldn’t search for books to request.')}</p>;
+  if (books.length === 0) return results.isFetching ? <p className="search-note" role="status">Looking for books to request…</p> : null;
+  return (
+    <section className="search-missing" aria-labelledby="books-to-request" aria-busy={results.isFetching}>
+      <h2 id="books-to-request" className="search-missing-title">Not on the server</h2>
+      <ul className="req-list">{books.map((b) => <BookRow key={b.work} b={b} kind={kind} />)}</ul>
+    </section>
+  );
+}
+
 export function BookRequests({ q }: { q: string }) {
   const [kind, setKind] = useState<BookKind>('audiobook');
   const results = useBookSearch(q, kind);

@@ -196,6 +196,8 @@ class ApiClient(
     suspend fun requestsStatus() = get("/requests/status", RequestsStatus.serializer())
     // music requests
     suspend fun musicSearch(q: String) = get("/music/catalog/search", MusicSearch.serializer(), mapOf("q" to q))
+    /** The library's music matching [q] (Search's Music chip). */
+    suspend fun searchLibraryMusic(q: String) = get("/music/search", LibraryMusicSearch.serializer(), mapOf("q" to q))
     suspend fun artistAlbums(mbid: String) = get("/music/catalog/artists/$mbid/albums", ArtistAlbums.serializer())
     suspend fun musicRequests(all: Boolean = false) = get("/music/requests", MusicRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
     suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
@@ -407,8 +409,9 @@ class ApiClient(
         get("/photos", Page.serializer(PhotoCard.serializer()), mapOf("library" to library, "cursor" to cursor, "limit" to "120"))
 
     // ---- books ----
-    suspend fun books(library: String?, kind: String?, cursor: String?) =
-        get("/books", Page.serializer(BookCard.serializer()), mapOf("library" to library, "kind" to kind, "cursor" to cursor, "limit" to "100"))
+    /** [q]: titles, authors or series matching it (Search with a books chip on). */
+    suspend fun books(library: String?, kind: String?, cursor: String?, q: String? = null) =
+        get("/books", Page.serializer(BookCard.serializer()), mapOf("library" to library, "kind" to kind, "cursor" to cursor, "limit" to "100", "q" to q))
     suspend fun booksContinue(library: String?) = get("/books/continue", Page.serializer(BookCard.serializer()), mapOf("library" to library)).items
     suspend fun book(id: String) = get("/books/$id", BookDetail.serializer())
     suspend fun saveBookProgress(id: String, positionMs: Long, percent: Double, finished: Boolean? = null) =

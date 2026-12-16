@@ -113,6 +113,22 @@ function RequestLine({ r, manage }: { r: MusicRequest; manage: boolean }) {
 }
 
 /** Music on the Requests page: search MusicBrainz, request albums or artists, see requests. */
+/** Search with the Music chip on: artists and albums the server doesn't have, to request. */
+export function MusicToRequest({ q }: { q: string }) {
+  const results = useMusicSearch(q, q.trim().length > 1);
+  const artists = results.data?.artists ?? [];
+  const albums = results.data?.albums ?? [];
+  if (results.isError) return <p className="search-note" role="alert">{errorText(results.error, 'Couldn’t search for music to request.')}</p>;
+  if (artists.length + albums.length === 0) return results.isFetching ? <p className="search-note" role="status">Looking for music to request…</p> : null;
+  return (
+    <section className="search-missing" aria-labelledby="music-to-request" aria-busy={results.isFetching}>
+      <h2 id="music-to-request" className="search-missing-title">Not on the server</h2>
+      {artists.length > 0 && <ul className="req-list">{artists.map((a) => <ArtistRow key={a.mbid} a={a} />)}</ul>}
+      {albums.length > 0 && <ul className="req-list">{albums.map((a) => <AlbumRow key={a.mbid} a={a} />)}</ul>}
+    </section>
+  );
+}
+
 export function MusicRequests({ q }: { q: string }) {
   const results = useMusicSearch(q, true);
   const mine = useMusicRequests('mine');

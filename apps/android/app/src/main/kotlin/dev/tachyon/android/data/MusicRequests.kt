@@ -29,6 +29,13 @@ data class MusicArtist(
 @Serializable
 data class MusicSearch(val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList())
 
+/** `GET /music/search`: the library's artists and albums matching a search (Search's Music chip). */
+@Serializable
+data class LibraryMusicSearch(
+    val artists: List<ArtistCard> = emptyList(),
+    val albums: List<AlbumCard> = emptyList(),
+)
+
 @Serializable
 data class ArtistAlbums(val albums: List<MusicAlbum> = emptyList(), val requested: String? = null)
 

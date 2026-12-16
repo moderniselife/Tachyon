@@ -123,8 +123,8 @@ private fun BookRequestRow(vm: BookRequestsVm, r: BookRequest, manage: Boolean) 
 }
 
 /** The books part of the Requests screen, as list items. */
-fun LazyListScope.bookRequestItems(vm: BookRequestsVm) {
-    item {
+fun LazyListScope.bookRequestItems(vm: BookRequestsVm, resultsOnly: Boolean = false) {
+    if (!resultsOnly) item {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("Audiobooks", vm.kind == "audiobook") { vm.chooseKind("audiobook") }
             Chip("E-books", vm.kind == "ebook") { vm.chooseKind("ebook") }
@@ -133,11 +133,15 @@ fun LazyListScope.bookRequestItems(vm: BookRequestsVm) {
     vm.error?.let { e -> item { Text(e, color = Color(0xFFFF8A80), fontSize = 13.sp) } }
     when (val r = vm.results) {
         null -> {}
-        is Load.Loading -> item { Text("Searching…", color = TColors.Muted, fontSize = 13.sp) }
+        is Load.Loading -> item { Text(if (resultsOnly) "Looking for books to request…" else "Searching…", color = TColors.Muted, fontSize = 13.sp) }
         is Load.Err -> item { Text(r.message, color = Color(0xFFFF8A80), fontSize = 13.sp) }
-        is Load.Ok -> if (r.value.books.isEmpty()) item { Text("No matches.", color = TColors.Muted) }
-            else items(r.value.books, key = { "b-" + it.work }) { BookRow(vm, it) }
+        is Load.Ok -> if (r.value.books.isEmpty()) { if (!resultsOnly) item { Text("No matches.", color = TColors.Muted) } }
+            else {
+                if (resultsOnly) item { Text("Not on the server", style = androidx.compose.material3.MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp)) }
+                items(r.value.books, key = { "b-" + it.work }) { BookRow(vm, it) }
+            }
     }
+    if (resultsOnly) return
     if (vm.waiting.isNotEmpty()) {
         item { Text("Books waiting for approval", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) }
         items(vm.waiting, key = { "bw-" + it.id }) { BookRequestRow(vm, it, manage = true) }

@@ -155,14 +155,16 @@ private fun RequestRow(vm: MusicRequestsVm, r: MusicRequest, manage: Boolean) {
 }
 
 /** The music half of the Requests screen, as list items. */
-fun LazyListScope.musicRequestItems(vm: MusicRequestsVm) {
+fun LazyListScope.musicRequestItems(vm: MusicRequestsVm, resultsOnly: Boolean = false) {
     vm.error?.let { e -> item { Text(e, color = Color(0xFFFF8A80), fontSize = 13.sp) } }
     when (val r = vm.results) {
         null -> {}
-        is Load.Loading -> item { Text("Searching…", color = TColors.Muted, fontSize = 13.sp) }
+        is Load.Loading -> item { Text(if (resultsOnly) "Looking for music to request…" else "Searching…", color = TColors.Muted, fontSize = 13.sp) }
         is Load.Err -> item { Text(r.message, color = Color(0xFFFF8A80), fontSize = 13.sp) }
         is Load.Ok -> {
-            if (r.value.artists.isEmpty() && r.value.albums.isEmpty()) item { Text("No matches.", color = TColors.Muted) }
+            val none = r.value.artists.isEmpty() && r.value.albums.isEmpty()
+            if (none && !resultsOnly) item { Text("No matches.", color = TColors.Muted) }
+            if (!none && resultsOnly) item { Text("Not on the server", style = androidx.compose.material3.MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp)) }
             if (r.value.artists.isNotEmpty()) {
                 item { Text("Artists", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) }
                 items(r.value.artists, key = { "ar-" + it.mbid }) { ArtistRow(vm, it) }
@@ -173,6 +175,7 @@ fun LazyListScope.musicRequestItems(vm: MusicRequestsVm) {
             }
         }
     }
+    if (resultsOnly) return
     val m = (vm.mine as? Load.Ok)?.value
     if (vm.waiting.isNotEmpty()) {
         item { Text("Music waiting for approval", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) }

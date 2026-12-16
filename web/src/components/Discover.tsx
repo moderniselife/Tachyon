@@ -106,19 +106,34 @@ function Pick({ pick, onNext, busy }: { pick: DiscoverPick; onNext: () => void; 
   );
 }
 
-/** Search before anything is typed: a page of suggestions built from the profile's taste. */
-type DiscoverKind = 'video' | 'music' | 'audiobook' | 'ebook';
+/** What Search looks through: films and shows, music, audiobooks or e-books. */
+export type DiscoverKind = 'video' | 'music' | 'audiobook' | 'ebook';
 
-export function Discover() {
-  const [kind, setKind] = useState<DiscoverKind>('video');
+/** The kinds this server has libraries for, with their chip labels (films and shows always). */
+export function useSearchKinds(): [DiscoverKind, string][] {
   const { data: libraries } = useLibraries();
   const hasMusic = !!libraries?.some((l) => l.kind === 'music');
   const hasBooks = !!libraries?.some((l) => l.kind === 'books');
+  return [['video', 'Films & shows'], ...(hasMusic ? [['music', 'Music'] as [DiscoverKind, string]] : []), ...(hasBooks ? [['audiobook', 'Audiobooks'] as [DiscoverKind, string], ['ebook', 'E-books'] as [DiscoverKind, string]] : [])];
+}
+
+/** The chips that choose what Search looks through. They stay while typing. */
+export function SearchKinds({ kinds, kind, onKind }: { kinds: [DiscoverKind, string][]; kind: DiscoverKind; onKind: (k: DiscoverKind) => void }) {
+  if (kinds.length < 2) return null;
+  return (
+    <div className="disc-chips" role="group" aria-label="What to search">
+      {kinds.map(([k, label]) => (
+        <button key={k} type="button" className={`chip focusable ${kind === k ? 'is-on' : ''}`} aria-pressed={kind === k} onClick={() => onKind(k)}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Search before anything is typed: a page of suggestions built from the profile's taste. */
+export function Discover({ kind: shown }: { kind: DiscoverKind }) {
   const [pick, setPick] = useState(0);
   const [genre, setGenre] = useState<string | null>(null);
   const d = useDiscover(pick, genre);
-  const kinds: [DiscoverKind, string][] = [['video', 'Films & shows'], ...(hasMusic ? [['music', 'Music'] as [DiscoverKind, string]] : []), ...(hasBooks ? [['audiobook', 'Audiobooks'] as [DiscoverKind, string], ['ebook', 'E-books'] as [DiscoverKind, string]] : [])];
-  const shown: DiscoverKind = kinds.some((k) => k[0] === kind) ? kind : 'video';
   const page = d.data;
   const choose = (g: string | null) => {
     setGenre(g);
@@ -131,13 +146,6 @@ export function Discover() {
   };
   return (
     <div className="discover">
-      {kinds.length > 1 && (
-        <div className="disc-chips" role="group" aria-label="What to discover">
-          {kinds.map(([k, label]) => (
-            <button key={k} type="button" className={`chip focusable ${shown === k ? 'is-on' : ''}`} aria-pressed={shown === k} onClick={() => setKind(k)}>{label}</button>
-          ))}
-        </div>
-      )}
       {(shown === 'music' || shown === 'audiobook' || shown === 'ebook') && <MediaDiscover media={shown} />}
       {shown === 'video' && <>
       <div className="disc-chips" role="group" aria-label="Narrow by genre">

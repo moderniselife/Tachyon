@@ -12,6 +12,15 @@ struct SearchView: View {
     @State private var searching = false
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
+    /// What it looks through (the chips above Discover and the results).
+    @State private var kind: SearchKind = .video
+    /// Music chip: the library's artists and albums. Book chips: the library's books of that form.
+    @State private var music: LibraryMusicSearch?
+    @State private var books: [BookCard] = []
+
+    private var kinds: [(SearchKind, String)] { SearchKind.available(app) }
+    private var shownKind: SearchKind { kinds.contains { $0.0 == kind } ? kind : .video }
+    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Metrics.posterWidth), spacing: Metrics.rowSpacing, alignment: .top)]
@@ -20,10 +29,15 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
+                SearchKindChips(kinds: kinds, kind: $kind)
                 if let error {
                     ErrorBanner(message: error)
                 } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    DiscoverView()
+                    DiscoverView(kind: shownKind)
+                } else if shownKind == .music {
+                    musicResults
+                } else if shownKind == .audiobook || shownKind == .ebook {
+                    bookResults
                 } else if results.isEmpty && channels.isEmpty && outside.isEmpty && !searching {
                     VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 20)) {
                         Text("No results for \u{201C}\(query)\u{201D}.")
@@ -63,7 +77,71 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.interactively)
         #endif
         .ambientPage()
-        .task(id: query) { await search() }
+        .task(id: "\(shownKind.rawValue)|\(query)") { await search() }
+    }
+
+    private var tileWidth: CGFloat { Metrics.posterWidth }
+
+    /// Music chip: what the library has, then what can be requested.
+    private var musicResults: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
+            if let m = music {
+                if m.artists.isEmpty && m.albums.isEmpty && !searching {
+                    Text("No music on the server matches \u{201C}\(trimmed)\u{201D}.")
+                        .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+                }
+                ForEach(m.artists) { a in
+                    NavigationLink(value: Route.artist(a.id)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "music.mic").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.name).bodyText(Metrics.pick(15, tv: 24), weight: 600).foregroundStyle(Palette.text)
+                                Text(a.meta).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(FocusRingStyle(radius: 12))
+                }
+                if !m.albums.isEmpty {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
+                        ForEach(m.albums) { album in
+                            NavigationLink(value: Route.album(album.id)) { AlbumTile(album: album, width: tileWidth) }
+                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                        }
+                    }
+                }
+            }
+            if app.requestsStatus?.music == true {
+                MusicRequestsSection(query: trimmed, resultsOnly: true)
+            }
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.vertical, 12)
+    }
+
+    /// Audiobooks or E-books chip: the library's books of that form, then what can be requested.
+    private var bookResults: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
+            if books.isEmpty && !searching {
+                Text("No \(shownKind == .audiobook ? "audiobooks" : "e-books") on the server match \u{201C}\(trimmed)\u{201D}.")
+                    .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+            }
+            if !books.isEmpty {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
+                    ForEach(books) { b in
+                        NavigationLink(value: Route.book(b.id)) { BookTile(book: b, width: tileWidth) }
+                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                    }
+                }
+            }
+            if app.requestsStatus?.books == true {
+                BookRequestsSection(query: trimmed, only: shownKind.rawValue).id(shownKind)
+            }
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.vertical, 12)
     }
 
     /// Not in the library: what TMDB has by that name, each opening its own page to request it or watch its trailer.
@@ -105,12 +183,21 @@ struct SearchView: View {
         .padding(.bottom, 12)
     }
 
+    private var placeholder: String {
+        switch shownKind {
+        case .video: return "Search titles"
+        case .music: return "Search artists and albums"
+        case .audiobook: return "Search audiobooks and authors"
+        case .ebook: return "Search e-books and authors"
+        }
+    }
+
     private var searchField: some View {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Palette.muted)
                     .accessibilityHidden(true)
-                TextField("Search titles", text: $query)
+                TextField(placeholder, text: $query)
                     .bodyText(Metrics.pick(17, tv: 28))
                     .foregroundStyle(Palette.text)
                     .focused($fieldFocused)
@@ -139,6 +226,8 @@ struct SearchView: View {
             outside = []
             channels = []
             channelTotal = 0
+            music = nil
+            books = []
             searching = false
             error = nil
             return
@@ -147,6 +236,36 @@ struct SearchView: View {
         try? await Task.sleep(nanoseconds: 300_000_000)
         if Task.isCancelled { return }
         searching = true
+        // Music, audiobooks and e-books search their own libraries (requests come from the
+        // sections below the results).
+        switch shownKind {
+        case .music:
+            do {
+                let m = try await client.searchLibraryMusic(q)
+                if Task.isCancelled { return }
+                music = m
+                error = nil
+            } catch {
+                if Task.isCancelled { return }
+                self.error = error.localizedDescription
+            }
+            searching = false
+            return
+        case .audiobook, .ebook:
+            do {
+                let page = try await client.books(kind: shownKind == .audiobook ? .audiobook : .ebook, query: q)
+                if Task.isCancelled { return }
+                books = page.items
+                error = nil
+            } catch {
+                if Task.isCancelled { return }
+                self.error = error.localizedDescription
+            }
+            searching = false
+            return
+        case .video:
+            break
+        }
         do {
             let liveOn = app.liveTVEnabled
             async let live: (items: [Channel], total: Int)? = liveOn

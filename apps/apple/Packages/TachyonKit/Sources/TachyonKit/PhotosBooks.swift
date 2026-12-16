@@ -214,8 +214,9 @@ public extension TachyonClient {
 
     func photoMonths() async throws -> [PhotoBucket] { try await get("/photos/months") }
 
-    func books(kind: BookCard.BookKind? = nil, sort: String = "title", cursor: String? = nil, limit: Int = 60) async throws -> Page<BookCard> {
-        try await get("/books", query: ["kind": kind?.rawValue, "sort": sort, "limit": String(limit), "cursor": cursor])
+    /// `query`: titles, authors or series matching it (Search with a books chip on).
+    func books(kind: BookCard.BookKind? = nil, sort: String = "title", cursor: String? = nil, limit: Int = 60, query: String? = nil) async throws -> Page<BookCard> {
+        try await get("/books", query: ["kind": kind?.rawValue, "sort": sort, "limit": String(limit), "cursor": cursor, "q": query])
     }
 
     func continueBooks() async throws -> [BookCard] {

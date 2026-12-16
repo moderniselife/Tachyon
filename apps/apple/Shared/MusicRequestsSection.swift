@@ -7,6 +7,8 @@ struct MusicRequestsSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accent) private var accent
     let query: String
+    /// Search's Music chip: just the artists and albums to request (no request lists).
+    var resultsOnly = false
 
     @State private var result: MusicSearchResult?
     @State private var searching = false
@@ -27,8 +29,11 @@ struct MusicRequestsSection: View {
             if let searchError {
                 ErrorBanner(message: searchError)
             } else if let result {
-                if query.count > 1, result.artists.isEmpty, result.albums.isEmpty, !searching {
+                if !resultsOnly, query.count > 1, result.artists.isEmpty, result.albums.isEmpty, !searching {
                     Text("No matches.").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+                }
+                if resultsOnly, !(result.artists.isEmpty && result.albums.isEmpty) {
+                    Text("Not on the server").bodyText(Metrics.pick(20, tv: 32), weight: 700, style: .title3).foregroundStyle(Palette.text)
                 }
                 if !result.artists.isEmpty {
                     SectionTitle("Artists")
@@ -39,17 +44,19 @@ struct MusicRequestsSection: View {
                     ForEach(result.albums) { albumRow($0) }
                 }
             }
-            if !waiting.isEmpty {
-                SectionTitle("Music waiting for approval").padding(.top, 8)
-                ForEach(waiting) { requestRow($0, manage: true) }
+            if !resultsOnly {
+                if !waiting.isEmpty {
+                    SectionTitle("Music waiting for approval").padding(.top, 8)
+                    ForEach(waiting) { requestRow($0, manage: true) }
+                }
+                SectionTitle("Your music requests").padding(.top, 8)
+                let own = MusicLogic.own(mine)
+                if loaded, own.isEmpty {
+                    Text("No music requested yet. FLAC is fetched when there is one, otherwise MP3 at 320 kbps.")
+                        .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+                }
+                ForEach(own) { requestRow($0, manage: canManage) }
             }
-            SectionTitle("Your music requests").padding(.top, 8)
-            let own = MusicLogic.own(mine)
-            if loaded, own.isEmpty {
-                Text("No music requested yet. FLAC is fetched when there is one, otherwise MP3 at 320 kbps.")
-                    .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
-            }
-            ForEach(own) { requestRow($0, manage: canManage) }
         }
         .task { await loadMine() }
         .task(id: query) { await search() }

@@ -241,3 +241,25 @@ public extension TachyonClient {
         try await post("/music/queue", body: request)
     }
 }
+
+/// `GET /music/search`: the library's artists and albums matching a search (tracks are left out
+/// of Search's Music results).
+public struct LibraryMusicSearch: Decodable, Hashable, Sendable {
+    public let artists: [ArtistCard]
+    public let albums: [AlbumCard]
+
+    private enum Keys: String, CodingKey { case artists, albums }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        artists = try c.decodeIfPresent([ArtistCard].self, forKey: .artists) ?? []
+        albums = try c.decodeIfPresent([AlbumCard].self, forKey: .albums) ?? []
+    }
+}
+
+public extension TachyonClient {
+    /// The library's music matching `q` (Search with the Music chip on).
+    func searchLibraryMusic(_ q: String) async throws -> LibraryMusicSearch {
+        try await get("/music/search", query: ["q": q])
+    }
+}

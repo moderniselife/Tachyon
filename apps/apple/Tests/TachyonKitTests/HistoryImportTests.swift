@@ -21,3 +21,13 @@ final class HistoryImportTests: XCTestCase {
         XCTAssertEqual(HistoryImportText.sourceName("trakt"), "Trakt")
     }
 }
+
+final class ArtContrastTests: XCTestCase {
+    func testBrightArtGetsADarkerLayer() {
+        XCTAssertEqual(ArtContrast.scrim(forLuminance: 0.05), ArtContrast.min)
+        XCTAssertEqual(ArtContrast.scrim(forLuminance: 1.0), 0.84, accuracy: 0.001)
+        XCTAssertGreaterThan(ArtContrast.scrim(forLuminance: 0.8), ArtContrast.scrim(forLuminance: 0.3))
+        XCTAssertEqual(ArtContrast.luminance(r: 255, g: 255, b: 255), 1, accuracy: 0.001)
+        XCTAssertEqual(ArtContrast.of([0, 0, 0, 1]), 1, "a bright patch counts")
+    }
+}

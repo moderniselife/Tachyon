@@ -740,13 +740,15 @@ struct TitleView: View {
         .padding(.leading, Metrics.gutter)
         .padding(.top, 40)
         .background {
-            // The artwork fills the screen, lightly blurred all over, with no dark shading.
+            // The artwork fills the screen, lightly blurred all over, under a layer as dark as this
+            // art needs for the white text and episode rows to read (bright posters washed it out).
             GeometryReader { geo in
                 ArtView(art: d.art, title: "", shape: .backdrop, pixelWidth: 1600)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
                     .scaleEffect(1.06)
                     .blur(radius: 14)
+                    .overlay { ArtScrim(art: d.art) }
             }
             .ignoresSafeArea()
         }
@@ -974,7 +976,8 @@ struct EpisodeRow: View {
                 #endif
             }
             .padding(Metrics.pick(6, tv: 14))
-            .background(isNext ? Color.white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))
+            // Every episode sits in the same box (as on Android); the one up next a little brighter.
+            .background(Color.white.opacity(isNext ? 0.12 : 0.07), in: RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))
         }
         .buttonStyle(FocusRingStyle(radius: Radius.landscape))
         .disabled(!episode.playable)

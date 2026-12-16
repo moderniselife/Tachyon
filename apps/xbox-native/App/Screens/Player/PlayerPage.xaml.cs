@@ -560,7 +560,7 @@ namespace Tachyon.XboxNative.Player
 
             switch (k)
             {
-                case VirtualKey.Play:
+                case (VirtualKey)250: // a remote's play key (VK_PLAY: UWP's VirtualKey has no name for it)
                 case VirtualKey.Pause:
                     engine.TogglePlayPause(); Poke(); e.Handled = true; return;
                 case (VirtualKey)179: // the keyboard's play / pause key (VK_MEDIA_PLAY_PAUSE)

@@ -193,6 +193,8 @@ extension View {
             case .requests(let q): RequestsView(initialQuery: q)
             case .youtubeChannel(let id): YouTubeChannelView(id: id)
             case .category(let id): CategoryView(id: id)
+            case .musicArtist(let id): MusicArtistRequestView(mbid: id)
+            case .musicAlbum(let id): MusicAlbumRequestView(mbid: id)
             case .section(let section):
                 #if os(iOS)
                 SectionContent(section: section)

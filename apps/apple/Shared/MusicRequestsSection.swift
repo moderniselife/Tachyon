@@ -79,7 +79,11 @@ struct MusicRequestsSection: View {
         return HStack(alignment: .top, spacing: Metrics.pick(12, tv: 24)) {
             cover(a.cover, size: Metrics.pick(64, tv: 120))
             VStack(alignment: .leading, spacing: 4) {
-                Text(a.title).bodyText(Metrics.pick(16, tv: 26), weight: 600, style: .headline).foregroundStyle(Palette.text).lineLimit(2)
+                NavigationLink(value: Route.musicAlbum(a.mbid)) {
+                    Text(a.title).bodyText(Metrics.pick(16, tv: 26), weight: 600, style: .headline).foregroundStyle(Palette.text).lineLimit(2)
+                }
+                .buttonStyle(FocusRingStyle(radius: 6))
+                .accessibilityHint("Opens the album's songs")
                 Text(a.meta).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.soft)
                 if a.inLibrary {
                     Text("In your library").bodyText(Metrics.pick(13, tv: 20), weight: 600, style: .footnote).foregroundStyle(accent)
@@ -103,7 +107,11 @@ struct MusicRequestsSection: View {
     private func artistRow(_ a: MusicArtist) -> some View {
         let state = asked["artist-\(a.mbid)"] ?? a.requested
         return VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
-            Text(a.name).bodyText(Metrics.pick(16, tv: 26), weight: 600, style: .headline).foregroundStyle(Palette.text)
+            NavigationLink(value: Route.musicArtist(a.mbid)) {
+                Text(a.name).bodyText(Metrics.pick(16, tv: 26), weight: 600, style: .headline).foregroundStyle(Palette.text)
+            }
+            .buttonStyle(FocusRingStyle(radius: 6))
+            .accessibilityHint("Opens their songs and albums")
             Text((["Artist"] + [a.disambiguation, a.country].compactMap { $0 }).joined(separator: " \u{00B7} "))
                 .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.soft)
             HStack(spacing: 8) {
@@ -239,7 +247,7 @@ struct MusicRequestsSection: View {
 }
 
 /// Album art from the Cover Art Archive, through the shared image cache.
-private struct MusicCover: View {
+struct MusicCover: View {
     let url: URL
     @State private var loaded = false
 

@@ -123,10 +123,14 @@ private object Routes {
     const val TITLE = "title/{id}"
     const val TMDB = "tmdb/{media}/{id}"
     const val CATEGORY = "category/{id}"
+    const val MUSIC_ARTIST_REQ = "music-request/artist/{id}"
+    const val MUSIC_ALBUM_REQ = "music-request/album/{id}"
     const val PLAYER = "player/{id}?queue={queue}&file={file}"
     fun library(id: String) = "library/$id"
     fun title(id: String) = "title/$id"
     fun category(id: String) = "category/" + android.net.Uri.encode(id)
+    fun musicArtistReq(mbid: String) = "music-request/artist/$mbid"
+    fun musicAlbumReq(mbid: String) = "music-request/album/$mbid"
     /** The full page for a title the library doesn't have; [media] is `movie` or `tv`. */
     fun tmdb(media: String, id: Long) = "tmdb/$media/$id"
     fun player(id: String, queue: String? = null, file: String? = null): String {
@@ -238,7 +242,18 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         }
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
+        CompositionLocalProvider(LocalMusicToRequest provides MusicToRequestNav({ nav.navigate(Routes.musicArtistReq(it)) }, { nav.navigate(Routes.musicAlbumReq(it)) })) {
         NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
+            composable(Routes.MUSIC_ARTIST_REQ, idArg) { e ->
+                val id = e.arg("id")
+                val vm: MusicToRequestVm = viewModel(key = "mr-artist-$id-${settings.profileId}", factory = VmFactory { MusicToRequestVm(app, id, album = false) })
+                shell(Routes.musicArtistReq(id)) { _ -> MusicArtistToRequestScreen(vm) }
+            }
+            composable(Routes.MUSIC_ALBUM_REQ, idArg) { e ->
+                val id = e.arg("id")
+                val vm: MusicToRequestVm = viewModel(key = "mr-album-$id-${settings.profileId}", factory = VmFactory { MusicToRequestVm(app, id, album = true) })
+                shell(Routes.musicAlbumReq(id)) { _ -> MusicAlbumToRequestScreen(vm) }
+            }
             composable(Routes.HOME) {
                 val vm: HomeVm = viewModel(factory = VmFactory { HomeVm(app) })
                 var first by remember { mutableStateOf(true) }
@@ -494,6 +509,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file) })
                 PlayerScreen(vm, onExit = { nav.popBackStack() })
             }
+        }
         }
     }
 }

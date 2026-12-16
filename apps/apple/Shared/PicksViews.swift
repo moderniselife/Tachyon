@@ -316,9 +316,22 @@ struct MediaDiscoverView: View {
         let width = tileWidth
         let key = artist ? item.id : "\(item.id)-\(media.rawValue)"
         return VStack(alignment: .leading, spacing: 6) {
-            WantedPicture(url: item.image.flatMap(URL.init(string:)), title: item.title, round: artist)
-                .frame(width: width, height: artist ? width : width * 1.5)
-            Text(item.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+            if artist {
+                // an artist's picture and name open their page: songs, albums and singles to request
+                NavigationLink(value: Route.musicArtist(item.id)) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        WantedPicture(url: item.image.flatMap(URL.init(string:)), title: item.title, round: true)
+                            .frame(width: width, height: width)
+                        Text(item.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+                    }
+                }
+                .buttonStyle(FocusRingStyle(radius: width / 2))
+                .accessibilityLabel("\(item.title): songs and albums")
+            } else {
+                WantedPicture(url: item.image.flatMap(URL.init(string:)), title: item.title, round: false)
+                    .frame(width: width, height: width * 1.5)
+                Text(item.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+            }
             if let sub = item.subtitle {
                 Text(sub).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted).lineLimit(1)
             }

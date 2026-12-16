@@ -113,7 +113,84 @@ public enum MusicLogic {
     }
 }
 
+/// A song on an artist's or album's page: `id` is a MusicBrainz recording id or `dz:<id>`.
+public struct MusicSong: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let artist: String
+    public let album: String?
+    public let seconds: Int?
+    public let cover: String?
+    public let position: Int?
+    public let inLibrary: Bool
+    public let requested: String?
+
+    private enum Keys: String, CodingKey { case id, title, artist, album, seconds, cover, position, inLibrary, requested }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        album = try c.decodeIfPresent(String.self, forKey: .album)
+        seconds = try c.decodeIfPresent(Int.self, forKey: .seconds)
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+        position = try c.decodeIfPresent(Int.self, forKey: .position)
+        inLibrary = try c.decodeIfPresent(Bool.self, forKey: .inLibrary) ?? false
+        requested = try c.decodeIfPresent(String.self, forKey: .requested)
+    }
+
+    /// "Discovery · 5:20" (the album only where asked for).
+    public func meta(withAlbum: Bool) -> String {
+        let time = seconds.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        return [withAlbum ? album : nil, time].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+}
+
+/// An artist's page for music to request.
+public struct MusicArtistPage: Decodable, Hashable, Sendable {
+    public struct Artist: Decodable, Hashable, Sendable {
+        public let mbid: String
+        public let name: String
+        public let image: String?
+        public let disambiguation: String?
+        public let country: String?
+    }
+    public let artist: Artist
+    public let requested: String?
+    public let songs: [MusicSong]
+    public let albums: [MusicAlbum]
+    public let otherAlbums: [MusicAlbum]
+    public let singles: [MusicAlbum]
+
+    private enum Keys: String, CodingKey { case artist, requested, songs, albums, otherAlbums, singles }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        artist = try c.decode(Artist.self, forKey: .artist)
+        requested = try c.decodeIfPresent(String.self, forKey: .requested)
+        songs = try c.decodeIfPresent([MusicSong].self, forKey: .songs) ?? []
+        albums = try c.decodeIfPresent([MusicAlbum].self, forKey: .albums) ?? []
+        otherAlbums = try c.decodeIfPresent([MusicAlbum].self, forKey: .otherAlbums) ?? []
+        singles = try c.decodeIfPresent([MusicAlbum].self, forKey: .singles) ?? []
+    }
+}
+
+/// An album's page for music to request.
+public struct MusicAlbumPage: Decodable, Hashable, Sendable {
+    public let album: MusicAlbum
+    public let songs: [MusicSong]
+}
+
 public extension TachyonClient {
+    func musicArtistPage(_ mbid: String) async throws -> MusicArtistPage {
+        try await get("/music/catalog/artists/\(Self.segment(mbid))")
+    }
+
+    func musicAlbumPage(_ mbid: String) async throws -> MusicAlbumPage {
+        try await get("/music/catalog/albums/\(Self.segment(mbid))")
+    }
+
     func musicSearch(_ q: String) async throws -> MusicSearchResult {
         try await get("/music/catalog/search", query: ["q": q])
     }

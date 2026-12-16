@@ -205,6 +205,8 @@ class ApiClient(
     /** The library's music matching [q] (Search's Music chip). */
     suspend fun searchLibraryMusic(q: String) = get("/music/search", LibraryMusicSearch.serializer(), mapOf("q" to q))
     suspend fun artistAlbums(mbid: String) = get("/music/catalog/artists/$mbid/albums", ArtistAlbums.serializer())
+    suspend fun musicArtistPage(mbid: String) = get("/music/catalog/artists/$mbid", MusicArtistPage.serializer())
+    suspend fun musicAlbumPage(mbid: String) = get("/music/catalog/albums/$mbid", MusicAlbumPage.serializer())
     suspend fun musicRequests(all: Boolean = false) = get("/music/requests", MusicRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
     suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
         post("/music/requests", MusicRequested.serializer(), json.encodeToString(NewMusicRequest.serializer(), NewMusicRequest(kind, mbid, watch)))

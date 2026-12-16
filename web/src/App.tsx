@@ -31,6 +31,7 @@ import Issues from './pages/Issues';
 import AlbumPage from './pages/media/AlbumPage';
 import MusicPlaylistPage from './pages/media/MusicPlaylists';
 import ArtistPage from './pages/media/ArtistPage';
+import { MusicAlbumToRequest, MusicArtistToRequest } from './pages/media/MusicToRequest';
 import AudiobookPage from './pages/media/AudiobookPage';
 import BookPage from './pages/media/BookPage';
 import Reader from './pages/media/Reader';
@@ -79,6 +80,8 @@ export default function App() {
           <Route path="album/:id" element={<AlbumPage />} />
           <Route path="music/playlist/:id" element={<MusicPlaylistPage />} />
           <Route path="artist/:id" element={<ArtistPage />} />
+          <Route path="music/request/artist/:mbid" element={<MusicArtistToRequest />} />
+          <Route path="music/request/album/:mbid" element={<MusicAlbumToRequest />} />
           <Route path="book/:id" element={<BookPage />} />
           <Route path="listen/:id" element={<AudiobookPage />} />
           <Route path="read/:id" element={<Reader />} />

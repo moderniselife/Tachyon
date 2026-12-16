@@ -98,8 +98,9 @@ private fun AlbumRow(vm: MusicRequestsVm, a: MusicAlbum) {
     val asked = vm.asked["album-${a.mbid}"] ?: a.requested
     Row(Modifier.fillMaxWidth().widthIn(max = 720.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Cover(a.cover, 64.dp)
+        val musicNav = LocalMusicToRequest.current
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(a.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(a.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.tvClickable(6f, LocalIsTv.current) { musicNav.openAlbum(a.mbid) })
             Text(MusicLogic.albumMeta(a), color = TColors.Muted2, fontSize = 13.sp)
             when {
                 a.inLibrary -> Text("In your library", color = LocalAccent.current, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -114,7 +115,8 @@ private fun AlbumRow(vm: MusicRequestsVm, a: MusicAlbum) {
 private fun ArtistRow(vm: MusicRequestsVm, a: MusicArtist) {
     val asked = vm.asked["artist-${a.mbid}"] ?: a.requested
     Column(Modifier.fillMaxWidth().widthIn(max = 720.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(a.name, fontWeight = FontWeight.SemiBold)
+        val musicNav = LocalMusicToRequest.current
+        Text(a.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.tvClickable(6f, LocalIsTv.current) { musicNav.openArtist(a.mbid) })
         Text(listOfNotNull("Artist", a.disambiguation, a.country).joinToString(" · "), color = TColors.Muted2, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (asked != null) {

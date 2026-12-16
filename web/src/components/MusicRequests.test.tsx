@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 
 const calls: { method: string; path: string; body?: unknown }[] = [];
 vi.mock('../api/client', () => {
@@ -48,7 +49,7 @@ async function mount() {
   await act(async () => {
     root!.render(
       <QueryClientProvider client={qc}>
-        <MusicRequests q="radiohead" />
+        <MemoryRouter><MusicRequests q="radiohead" /></MemoryRouter>
       </QueryClientProvider>,
     );
   });

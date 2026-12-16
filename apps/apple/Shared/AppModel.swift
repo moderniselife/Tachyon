@@ -23,6 +23,9 @@ enum Route: Hashable {
     case youtubeChannel(String)
     /// A category's page (`GET /categories/{id}`).
     case category(String)
+    /// An artist or album the server doesn't have: songs and albums to request (MusicBrainz ids).
+    case musicArtist(String)
+    case musicAlbum(String)
 }
 
 struct PlayTarget: Identifiable, Hashable {

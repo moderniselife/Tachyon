@@ -1,6 +1,10 @@
+import '../styles/musicrequest.css';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import {
+  musicAlbumHref,
+  musicArtistHref,
   musicStatusLabel,
   useArtistAlbums,
   useMusicRequestAction,
@@ -25,7 +29,7 @@ function AlbumRow({ a }: { a: MusicAlbum }) {
         <img src={a.cover} alt="" loading="lazy" onError={(e) => { (e.target as HTMLImageElement).style.visibility = 'hidden'; }} />
       </span>
       <div className="req-text">
-        <strong>{a.title}</strong>
+        <Link to={musicAlbumHref(a.mbid)} className="req-open focusable"><strong>{a.title}</strong></Link>
         <span className="req-meta">{[a.artist, a.year, a.type === 'EP' ? 'EP' : a.studio ? 'Album' : a.type].filter(Boolean).join(' · ')}</span>
         <div className="req-actions">
           {a.inLibrary ? (
@@ -53,7 +57,7 @@ function ArtistRow({ a }: { a: MusicArtist }) {
   return (
     <li className="req-hit req-artist">
       <div className="req-text">
-        <strong>{a.name}</strong>
+        <Link to={musicArtistHref(a.mbid)} className="req-open focusable"><strong>{a.name}</strong></Link>
         <span className="req-meta">{['Artist', a.disambiguation, a.country].filter(Boolean).join(' · ')}</span>
         <div className="req-actions">
           {asked ? (

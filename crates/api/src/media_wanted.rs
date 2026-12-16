@@ -89,7 +89,7 @@ pub fn place(rows: Vec<(String, String, Vec<WantedItem>)>, library_rows: usize) 
 }
 
 /// An artist's picture by name, from Deezer, kept a week (misses too, for a day).
-async fn artist_image(name: &str) -> Option<String> {
+pub(crate) async fn artist_image(name: &str) -> Option<String> {
     type Cache = Mutex<HashMap<String, (Instant, Option<String>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);

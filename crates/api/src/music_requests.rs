@@ -37,6 +37,8 @@ pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/music/catalog/search", get(search))
         .route("/music/catalog/artists/:mbid/albums", get(artist_albums))
+        .route("/music/catalog/artists/:mbid", get(artist_page))
+        .route("/music/catalog/albums/:mbid", get(album_page))
         .route("/music/requests", get(list).post(create))
         .route("/music/requests/:id/approve", post(approve))
         .route("/music/requests/:id/decline", post(decline))
@@ -231,7 +233,7 @@ async fn my_requests(
 ) -> Result<HashMap<(String, String), String>, ApiError> {
     let rows: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT kind, ext_id, status FROM extra_requests
-          WHERE user_id = $1 AND (profile_id IS NULL OR profile_id = $2) AND kind IN ('album', 'artist')",
+          WHERE user_id = $1 AND (profile_id IS NULL OR profile_id = $2) AND kind IN ('album', 'artist', 'track')",
     )
     .bind(a.user)
     .bind(a.profile.0)
@@ -340,7 +342,8 @@ async fn artist_albums(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewMusic {
-    /// `album` or `artist`.
+    /// `album`, `artist` or `track` (a song: its MusicBrainz recording id, or `dz:<id>` for one of
+    /// Deezer's top songs).
     kind: String,
     mbid: String,
     /// An artist: also request albums it puts out from now on.
@@ -385,7 +388,11 @@ async fn create(
     let p = may_request_music(&state, &a).await?;
     let pool = state.catalog.pool();
     let mbid = b.mbid.trim();
-    if mbid.len() != 36 || !mbid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+    let deezer_song = b.kind == "track"
+        && mbid.strip_prefix("dz:").is_some_and(|d| {
+            !d.is_empty() && d.len() < 20 && d.chars().all(|c| c.is_ascii_digit())
+        });
+    if !deezer_song && !is_mbid(mbid) {
         return Err(ApiError::bad_request("mbid must be a MusicBrainz id"));
     }
     let auto = crate::requests::fulfiller(pool)
@@ -445,8 +452,351 @@ async fn create(
                 json!({ "id": parent.to_string(), "status": status, "title": name, "albums": added }),
             ))
         }
-        _ => Err(ApiError::bad_request("kind must be album or artist")),
+        "track" => {
+            let song = if deezer_song {
+                deezer_song_of(&mbid[3..]).await
+            } else {
+                recording_song(mbid).await?
+            }
+            .ok_or_else(|| ApiError::not_found("no such song"))?;
+            let id: Option<i64> = sqlx::query_scalar(
+                "INSERT INTO extra_requests (kind, ext_id, title, creator, album, cover, user_id, profile_id, status)
+                 VALUES ('track', $1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (kind, ext_id, user_id, (coalesce(profile_id, 0))) DO UPDATE
+                    SET status = CASE WHEN extra_requests.status IN ('declined', 'failed') THEN EXCLUDED.status ELSE extra_requests.status END,
+                        attempts = CASE WHEN extra_requests.status IN ('declined', 'failed') THEN 0 ELSE extra_requests.attempts END,
+                        updated_at = now()
+                 RETURNING id",
+            )
+            .bind(mbid)
+            .bind(&song.title)
+            .bind(&song.artist)
+            .bind(&song.album)
+            .bind(&song.cover)
+            .bind(a.user)
+            .bind(a.profile.0)
+            .bind(status)
+            .fetch_optional(pool)
+            .await?;
+            notify_pending(pool, status, &song.title, &song.artist, a.user).await;
+            Ok(Json(
+                json!({ "id": id.map(|i| i.to_string()), "status": status, "title": song.title }),
+            ))
+        }
+        _ => Err(ApiError::bad_request("kind must be album, artist or track")),
     }
+}
+
+fn is_mbid(s: &str) -> bool {
+    s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+// ---------- an artist's page and an album's page ----------
+
+/// A song to show or request: `id` is its MusicBrainz recording id or `dz:<Deezer id>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Song {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub seconds: Option<i64>,
+    pub cover: Option<String>,
+    pub position: Option<i64>,
+}
+
+/// Deezer's public API (no key), for an artist's most played songs; a day's cache.
+async fn deezer(path: &str, query: &[(&str, &str)]) -> Option<Value> {
+    type Cache = std::sync::Mutex<HashMap<String, (Instant, Value)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let key = format!("{path}?{query:?}");
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((at, v)) = cache.lock().unwrap().get(&key) {
+        if at.elapsed() < Duration::from_secs(86_400) {
+            return Some(v.clone());
+        }
+    }
+    let res = reqwest::Client::builder()
+        .user_agent(UA)
+        .timeout(Duration::from_secs(6))
+        .build()
+        .ok()?
+        .get(format!("https://api.deezer.com{path}"))
+        .query(query)
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&res.bytes().await.ok()?).ok()?;
+    if v.get("error").is_some() {
+        return None;
+    }
+    let mut c = cache.lock().unwrap();
+    if c.len() > 500 {
+        c.clear();
+    }
+    c.insert(key, (Instant::now(), v.clone()));
+    Some(v)
+}
+
+/// A song from Deezer's answer for a track.
+pub fn song_from_deezer(v: &Value) -> Option<Song> {
+    Some(Song {
+        id: format!("dz:{}", v.get("id")?.as_i64()?),
+        title: v.get("title")?.as_str()?.to_string(),
+        artist: v.pointer("/artist/name")?.as_str()?.to_string(),
+        album: v
+            .pointer("/album/title")
+            .and_then(Value::as_str)
+            .map(String::from),
+        seconds: v.get("duration").and_then(Value::as_i64),
+        cover: v
+            .pointer("/album/cover_xl")
+            .or_else(|| v.pointer("/album/cover_big"))
+            .and_then(Value::as_str)
+            .map(String::from),
+        position: None,
+    })
+}
+
+async fn deezer_song_of(id: &str) -> Option<Song> {
+    song_from_deezer(&deezer(&format!("/track/{id}"), &[]).await?)
+}
+
+/// An artist's ten most played songs, from Deezer (when it knows an artist of that name).
+async fn top_songs(name: &str) -> Vec<Song> {
+    let Some(found) = deezer("/search/artist", &[("q", name), ("limit", "1")]).await else {
+        return vec![];
+    };
+    let Some(first) = found.pointer("/data/0") else {
+        return vec![];
+    };
+    let same = first
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|n| match_key(n) == match_key(name));
+    let Some(id) = first.get("id").and_then(Value::as_i64).filter(|_| same) else {
+        return vec![];
+    };
+    deezer(&format!("/artist/{id}/top"), &[("limit", "10")])
+        .await
+        .and_then(|v| v.get("data").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(song_from_deezer)
+        .collect()
+}
+
+/// A song by MusicBrainz recording id: its title, artist and the first album it's on.
+async fn recording_song(mbid: &str) -> Result<Option<Song>, ApiError> {
+    let v = mb(
+        &format!("/recording/{mbid}"),
+        &[("inc", "artist-credits+releases")],
+    )
+    .await?;
+    let artist =
+        album_from(&json!({ "id": "", "title": "", "artist-credit": v.get("artist-credit") }))
+            .map(|a| a.artist)
+            .unwrap_or_default();
+    let release = v.pointer("/releases/0");
+    Ok(v.get("title").and_then(Value::as_str).map(|t| Song {
+        id: mbid.to_string(),
+        title: t.to_string(),
+        artist,
+        album: release
+            .and_then(|r| r.get("title"))
+            .and_then(Value::as_str)
+            .map(String::from),
+        seconds: v.get("length").and_then(Value::as_i64).map(|ms| ms / 1000),
+        cover: release
+            .and_then(|r| r.get("id"))
+            .and_then(Value::as_str)
+            .map(|id| format!("https://coverartarchive.org/release/{id}/front-500")),
+        position: None,
+    }))
+}
+
+/// Which songs the music library has, by artist and title.
+async fn have_songs(pool: &PgPool, songs: &[Song]) -> Result<Vec<bool>, ApiError> {
+    let artists: Vec<String> = songs.iter().map(|s| match_key(&s.artist)).collect();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT ar.match_key, t.title FROM music_tracks t JOIN music_artists ar ON ar.id = t.artist_id
+          WHERE ar.match_key = ANY($1)",
+    )
+    .bind(&artists)
+    .fetch_all(pool)
+    .await?;
+    let have: std::collections::HashSet<(String, String)> =
+        rows.into_iter().map(|(a, t)| (a, song_key(&t))).collect();
+    Ok(songs
+        .iter()
+        .map(|s| have.contains(&(match_key(&s.artist), song_key(&s.title))))
+        .collect())
+}
+
+/// A song title to match on: without "(Remastered 2011)", "- Radio Edit" and the like.
+pub fn song_key(title: &str) -> String {
+    let cut = title
+        .find(" (")
+        .or_else(|| title.find(" ["))
+        .or_else(|| title.find(" - "))
+        .unwrap_or(title.len());
+    let base = if cut == 0 { title } else { &title[..cut] };
+    match_key(base)
+}
+
+fn song_json(s: &Song, have: bool, requested: Option<&String>) -> Value {
+    json!({
+        "id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "seconds": s.seconds,
+        "cover": s.cover, "position": s.position, "inLibrary": have, "requested": requested,
+    })
+}
+
+/// An artist's page: who they are, their most played songs, studio albums, and singles and EPs,
+/// each marked as in the library or already requested.
+async fn artist_page(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(mbid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    may_request_music(&state, &a).await?;
+    if !is_mbid(&mbid) {
+        return Err(ApiError::bad_request("not a MusicBrainz id"));
+    }
+    let pool = state.catalog.pool();
+    let who = mb(&format!("/artist/{mbid}"), &[]).await?;
+    let name = who
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::not_found("MusicBrainz has no such artist"))?
+        .to_string();
+    let groups = mb(
+        "/release-group",
+        &[
+            ("artist", mbid.as_str()),
+            ("type", "album|ep|single"),
+            ("limit", "100"),
+        ],
+    )
+    .await?;
+    let mut all: Vec<Album> = groups
+        .get("release-groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(album_from)
+        .collect();
+    // newest first on the page
+    all.sort_by_key(|a| (std::cmp::Reverse(a.year.unwrap_or(0)), a.title.clone()));
+    let (image, songs) = tokio::join!(crate::media_wanted::artist_image(&name), top_songs(&name));
+    let have = have_albums(pool, &all).await?;
+    let have_s = have_songs(pool, &songs).await?;
+    let mine = my_requests(pool, &a).await?;
+    let pick = |studio: bool, small: bool| -> Vec<Value> {
+        all.iter()
+            .zip(&have)
+            .filter(|(al, _)| {
+                if small {
+                    matches!(al.kind.as_str(), "Single" | "EP")
+                } else {
+                    al.studio == studio && al.kind == "Album"
+                }
+            })
+            .map(|(al, h)| album_json(al, *h, mine.get(&("album".to_string(), al.mbid.clone()))))
+            .collect()
+    };
+    Ok(Json(json!({
+        "artist": {
+            "mbid": mbid, "name": name, "image": image,
+            "disambiguation": who.get("disambiguation").and_then(Value::as_str).filter(|d| !d.is_empty()),
+            "country": who.get("country").and_then(Value::as_str),
+        },
+        "requested": mine.get(&("artist".to_string(), mbid.clone())),
+        "songs": songs.iter().zip(have_s).map(|(s, h)| song_json(s, h, mine.get(&("track".to_string(), s.id.clone())))).collect::<Vec<_>>(),
+        "albums": pick(true, false),
+        "otherAlbums": pick(false, false),
+        "singles": pick(false, true),
+    })))
+}
+
+/// An album's page: the album and its songs (from its first official release), each requestable.
+async fn album_page(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(mbid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    may_request_music(&state, &a).await?;
+    if !is_mbid(&mbid) {
+        return Err(ApiError::bad_request("not a MusicBrainz id"));
+    }
+    let pool = state.catalog.pool();
+    let g = mb(
+        &format!("/release-group/{mbid}"),
+        &[("inc", "artist-credits+releases")],
+    )
+    .await?;
+    let album =
+        album_from(&g).ok_or_else(|| ApiError::not_found("MusicBrainz has no such album"))?;
+    let releases = g
+        .get("releases")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let release = releases
+        .iter()
+        .filter(|r| r.get("status").and_then(Value::as_str) == Some("Official"))
+        .min_by_key(|r| {
+            r.get("date")
+                .and_then(Value::as_str)
+                .unwrap_or("9999")
+                .to_string()
+        })
+        .or(releases.first());
+    let mut songs: Vec<Song> = vec![];
+    if let Some(rid) = release.and_then(|r| r.get("id")).and_then(Value::as_str) {
+        let r = mb(&format!("/release/{rid}"), &[("inc", "recordings")]).await?;
+        let mut n = 0;
+        for medium in r
+            .get("media")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for t in medium
+                .get("tracks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                n += 1;
+                let Some(rec) = t.pointer("/recording/id").and_then(Value::as_str) else {
+                    continue;
+                };
+                songs.push(Song {
+                    id: rec.to_string(),
+                    title: t
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    artist: album.artist.clone(),
+                    album: Some(album.title.clone()),
+                    seconds: t.get("length").and_then(Value::as_i64).map(|ms| ms / 1000),
+                    cover: None,
+                    position: Some(n),
+                });
+            }
+        }
+    }
+    let have = have_albums(pool, std::slice::from_ref(&album)).await?;
+    let have_s = have_songs(pool, &songs).await?;
+    let mine = my_requests(pool, &a).await?;
+    Ok(Json(json!({
+        "album": album_json(&album, have.first().copied().unwrap_or(false), mine.get(&("album".to_string(), album.mbid.clone()))),
+        "songs": songs.iter().zip(have_s).map(|(s, h)| song_json(s, h, mine.get(&("track".to_string(), s.id.clone())))).collect::<Vec<_>>(),
+    })))
 }
 
 /// People who manage requests hear about one that waits for them.
@@ -507,7 +857,7 @@ async fn list(
         sqlx::query_as(
             "SELECT r.id, r.kind, r.ext_id, r.title, r.creator, r.year, r.cover, r.watch, r.parent_id, r.status, r.detail, u.name AS username, r.created_at
                FROM extra_requests r JOIN users u ON u.id = r.user_id
-              WHERE r.kind IN ('album', 'artist') AND ($1 OR (r.user_id = $2 AND (r.profile_id IS NULL OR r.profile_id = $3)))
+              WHERE r.kind IN ('album', 'artist', 'track') AND ($1 OR (r.user_id = $2 AND (r.profile_id IS NULL OR r.profile_id = $3)))
               ORDER BY r.created_at DESC, r.id DESC LIMIT 500",
         )
         .bind(all)
@@ -672,8 +1022,10 @@ pub fn pick<'a>(
 #[derive(sqlx::FromRow)]
 struct Job {
     id: i64,
+    kind: String,
     title: String,
     creator: Option<String>,
+    album: Option<String>,
     status: String,
     tried: Value,
     attempts: i32,
@@ -718,6 +1070,41 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
             .await?;
         }
     }
+    // songs: done when the library has a song of that title by that artist
+    let songs: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, ext_id, title, creator FROM extra_requests WHERE kind = 'track' AND status NOT IN ('available', 'declined')",
+    )
+    .fetch_all(pool)
+    .await?;
+    if !songs.is_empty() {
+        let list: Vec<Song> = songs
+            .iter()
+            .map(|(_, id, title, creator)| Song {
+                id: id.clone(),
+                title: title.clone(),
+                artist: creator.clone().unwrap_or_default(),
+                album: None,
+                seconds: None,
+                cover: None,
+                position: None,
+            })
+            .collect();
+        let have = have_songs(pool, &list).await?;
+        let done: Vec<i64> = songs
+            .iter()
+            .zip(have)
+            .filter(|(_, h)| *h)
+            .map(|(s, _)| s.0)
+            .collect();
+        if !done.is_empty() {
+            sqlx::query(
+                "UPDATE extra_requests SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now() WHERE id = ANY($1)",
+            )
+            .bind(&done)
+            .execute(pool)
+            .await?;
+        }
+    }
     // an artist request is done when all its albums are
     sqlx::query(
         "UPDATE extra_requests p SET status = 'available', updated_at = now()
@@ -732,8 +1119,8 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
     };
     watch_artists(pool, f.auto_approve).await;
     let jobs: Vec<Job> = sqlx::query_as(
-        "SELECT id, title, creator, status, tried, attempts FROM extra_requests
-          WHERE kind = 'album' AND (status IN ('approved', 'searching', 'sent', 'failed')) AND (next_try_at IS NULL OR next_try_at <= now())
+        "SELECT id, kind, title, creator, album, status, tried, attempts FROM extra_requests
+          WHERE kind IN ('album', 'track') AND (status IN ('approved', 'searching', 'sent', 'failed')) AND (next_try_at IS NULL OR next_try_at <= now())
             AND NOT (status = 'failed' AND attempts >= $1)
           ORDER BY updated_at LIMIT 2",
     )
@@ -744,18 +1131,31 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
         let artist = job.creator.clone().unwrap_or_default();
         let tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
         let mut found = None;
-        for (cat, extra) in [(CAT_LOSSLESS, "flac"), (CAT_MP3, "320"), (CAT_LOSSLESS, "")] {
-            let q = format!("{artist} {} {extra}", job.title);
-            match crate::fulfil::search_in(&f.indexer, q.trim(), cat).await {
-                Ok(rs) => {
-                    if let Some((r, fmt)) = pick(&rs, &artist, &job.title, &tried) {
-                        found = Some((r.clone(), fmt));
-                        break;
+        // a song: its own release (a single) first, then the album it's on
+        let mut wanted: Vec<String> = vec![job.title.clone()];
+        if job.kind == "track" {
+            if let Some(al) = job
+                .album
+                .as_ref()
+                .filter(|a| match_key(a) != match_key(&job.title))
+            {
+                wanted.push(al.clone());
+            }
+        }
+        'search: for name in &wanted {
+            for (cat, extra) in [(CAT_LOSSLESS, "flac"), (CAT_MP3, "320"), (CAT_LOSSLESS, "")] {
+                let q = format!("{artist} {name} {extra}");
+                match crate::fulfil::search_in(&f.indexer, q.trim(), cat).await {
+                    Ok(rs) => {
+                        if let Some((r, fmt)) = pick(&rs, &artist, name, &tried) {
+                            found = Some((r.clone(), fmt));
+                            break 'search;
+                        }
                     }
-                }
-                Err(e) => {
-                    tracing::warn!(album = %job.title, "music search: {e}");
-                    break;
+                    Err(e) => {
+                        tracing::warn!(album = %name, "music search: {e}");
+                        break 'search;
+                    }
                 }
             }
         }
@@ -945,6 +1345,31 @@ mod tests {
             )
             .is_some(),
             "'the' is optional"
+        );
+    }
+
+    #[test]
+    fn songs_match_without_their_version_notes() {
+        assert_eq!(
+            song_key("Around the World (Radio Edit)"),
+            song_key("Around the World")
+        );
+        assert_eq!(
+            song_key("One More Time - Remastered 2021"),
+            song_key("one more time")
+        );
+        assert_ne!(song_key("Get Lucky"), song_key("Lose Yourself to Dance"));
+    }
+
+    #[test]
+    fn deezer_songs_read_right() {
+        let v = json!({"id": 3135556, "title": "Harder, Better, Faster, Stronger", "duration": 224,
+            "artist": {"name": "Daft Punk"}, "album": {"title": "Discovery", "cover_xl": "https://e/x.jpg"}});
+        let s = song_from_deezer(&v).unwrap();
+        assert_eq!(s.id, "dz:3135556");
+        assert_eq!(
+            (s.artist.as_str(), s.album.as_deref(), s.seconds),
+            ("Daft Punk", Some("Discovery"), Some(224))
         );
     }
 

@@ -1,0 +1,869 @@
+// The player screen: the video, the controls (PlayerChrome), the skip button, the Up next card, the menus,
+// the watch-together panel and the "server is restarting" screen, over the PlaybackEngine.
+//
+// Gamepad: A plays / pauses (or presses the button it is on), Left / Right seek 10 s while the controls are hidden,
+// Up / Down show them, LB / RB seek -10 s / +30 s, Menu or View show them, B leaves (or closes a menu).
+// Keyboard and mouse: Space, Enter, arrows, media keys, F for full screen, click shows or hides the controls,
+// double-click a half to skip 10 s, drag on the scrub bar.
+//
+// Ported from apps/android .../ui/PlayerScreen.kt and Vms.kt (PlayerVm), apps/apple Shared/NextUpView.swift.
+// UNVERIFIED locally: UWP builds only in CI.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Tachyon.Core;
+using Tachyon.Core.Parties;
+using Tachyon.Core.Playback;
+using Tachyon.Core.PlayerUi;
+using Tachyon.XboxNative.Design;
+using Tachyon.XboxNative.Player.Controls;
+using Tachyon.XboxNative.Player.Engine;
+using Tachyon.XboxNative.Services;
+using Tachyon.XboxNative.Shell;
+using Windows.System;
+using Windows.UI.ViewManagement;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Input;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Navigation;
+
+namespace Tachyon.XboxNative.Player
+{
+    public sealed partial class PlayerPage : Page
+    {
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        readonly ControlsState controls = new ControlsState();
+        readonly DispatcherTimer tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        readonly CancellationTokenSource life = new CancellationTokenSource();
+
+        PlaybackEngine engine;
+        ApiClient api;
+        PlayerArgs args;
+        bool gone;
+
+        // the layers over the video
+        readonly Grid surface = new Grid { Background = new SolidColorBrush(Windows.UI.Colors.Transparent) };
+        readonly SubtitleOverlay subtitles = new SubtitleOverlay();
+        readonly Spinner spinner = new Spinner { Visibility = Visibility.Collapsed };
+        readonly PlayerChrome chrome = new PlayerChrome();
+        readonly Button skipButton = Kit.Primary("Skip intro");
+        readonly NextUpCard nextCard = new NextUpCard();
+        readonly PlayerBanner toast = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 380) };
+        readonly PlayerBanner noteBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 96) };
+        readonly PlayerBanner restartBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 28, 0, 0) };
+        readonly RestartingView restarting = new RestartingView();
+        readonly PlayerStatusView status = new PlayerStatusView();
+
+        // what the screen knows about what is playing
+        string lastTitleId;
+        PlayItem lastItem;
+        PlayItem sessionNext;
+        PlayItem advancedFrom;
+        long lastPos;
+        bool ended, nextDismissed, advancing;
+        int countdown = -1;
+        long endedAtMs;
+        bool subtitleSearchOn;
+        string preferredSubtitleLanguage;
+
+        // watch together
+        PartySession party;
+        CancellationTokenSource partyCts;
+        PartyPanel partyPanel;
+
+        // restarts and stalls
+        bool restartLoop;
+        long? restartAtUnix;
+        long lastNoticePollMs, bufferingSinceMs;
+        bool noticePolling, stallChecking;
+        int stallReopens;
+
+        Button lastChip;
+        PlayerSheet findSheet;
+
+        public PlayerPage()
+        {
+            InitializeComponent();
+            NavigationCacheMode = NavigationCacheMode.Disabled;
+            BuildLayers();
+        }
+
+        // =========================================================================================
+        // layout
+        // =========================================================================================
+
+        void BuildLayers()
+        {
+            Root.Children.Add(surface);
+            Root.Children.Add(subtitles);
+            Root.Children.Add(spinner);
+            Root.Children.Add(chrome);
+            skipButton.HorizontalAlignment = HorizontalAlignment.Right;
+            skipButton.VerticalAlignment = VerticalAlignment.Bottom;
+            skipButton.Visibility = Visibility.Collapsed;
+            Root.Children.Add(skipButton);
+            nextCard.HorizontalAlignment = HorizontalAlignment.Right;
+            Root.Children.Add(nextCard);
+            Root.Children.Add(toast);
+            Root.Children.Add(noteBanner);
+            Root.Children.Add(restartBanner);
+            Root.Children.Add(restarting);
+            Root.Children.Add(status);
+            LayoutFloaters();
+
+            surface.Tapped += OnSurfaceTapped;
+            surface.DoubleTapped += OnSurfaceDoubleTapped;
+            Root.PointerMoved += OnPointerMoved;
+            KeyDown += OnKeyDown;
+            PreviewKeyDown += (s, e) => Poke();
+
+            chrome.BackClicked += Leave;
+            chrome.PlayPauseClicked += () => { if (engine != null) engine.TogglePlayPause(); Poke(); };
+            chrome.SeekByClicked += d => { if (engine != null) engine.SeekBy(d); Poke(); };
+            chrome.PreviousClicked += async () => { if (engine != null) await engine.PreviousAsync(); };
+            chrome.NextClicked += async () => await AdvanceAsync();
+            chrome.Scrubber.SeekRequested += ms => { if (engine != null) engine.SeekTo(ms); Poke(); };
+
+            skipButton.Click += async (s, e) => { if (engine != null) await engine.PerformSkipAsync(); Poke(); };
+            nextCard.PlayClicked += async () => await AdvanceAsync();
+            nextCard.DismissClicked += () => { nextDismissed = true; countdown = -1; UpdateNextCard(); ApplyControls(); };
+            restarting.LeaveClicked += Leave;
+            status.BackClicked += Leave;
+            status.RetryClicked += async () => { status.Hide(); await ReopenAsync(lastPos > 0 ? lastPos : args.StartMs); };
+
+            tick.Tick += OnTick;
+        }
+
+        /// <summary>The skip button and the Up next card sit above the controls while those show.</summary>
+        void LayoutFloaters()
+        {
+            var bottom = controls.Visible && !PlayerSheet.IsOpen ? 330.0 : 96.0;
+            skipButton.Margin = new Thickness(0, 0, 96, bottom);
+            nextCard.Margin = new Thickness(0, 0, 96, bottom);
+            subtitles.SetLifted(controls.Visible && !PlayerSheet.IsOpen);
+        }
+
+        // =========================================================================================
+        // coming and going
+        // =========================================================================================
+
+        protected override void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+            var a = e.Parameter as PlayerArgs;
+            args = a ?? new PlayerArgs { TitleId = e.Parameter as string };
+            api = AppSession.Api;
+            var settings = AppSession.Store.Current;
+            api.PlaybackToken = settings.Token;
+            api.PlaybackProfileId = settings.ProfileId ?? (settings.Profile == null ? null : settings.Profile.Id);
+
+            engine = new PlaybackEngine(api);
+            engine.PlayerChanged += () => Video.SetMediaPlayer(engine == null ? null : engine.MediaPlayer);
+            engine.SessionOpened += OnSessionOpened;
+            engine.StateChanged += OnStateChanged;
+            engine.PositionChanged += OnPositionChanged;
+            engine.SkipChanged += OnSkipChanged;
+            engine.SubtitleTextChanged += t => subtitles.SetText(t);
+            engine.Ended += OnEnded;
+            engine.UserCommanded += OnUserCommanded;
+
+            controls.Poke(clock.ElapsedMilliseconds);
+            ApplyControls();
+            spinner.Visibility = Visibility.Visible;
+            tick.Start();
+            var _ = StartAsync();
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            base.OnNavigatedFrom(e);
+            gone = true;
+            tick.Stop();
+            life.Cancel();
+            LeavePartyQuietly();
+            var eng = engine;
+            engine = null;
+            Video.SetMediaPlayer(null);
+            if (eng != null) { var _ = TearDownAsync(eng); }
+        }
+
+        static async Task TearDownAsync(PlaybackEngine eng)
+        {
+            try { await eng.StopAsync(); } catch (Exception) { }
+            eng.Dispose();
+        }
+
+        async Task StartAsync()
+        {
+            try
+            {
+                var opts = new OpenOptions { StartMs = args.StartMs, FileId = args.FileId, AudioIndex = args.AudioIndex, SubtitleIndex = args.SubtitleIndex };
+                Party joined = null;
+                if (!string.IsNullOrEmpty(args.PartyCode))
+                {
+                    joined = await api.GetPartyAsync(args.PartyCode);
+                    if (joined != null)
+                    {
+                        if (string.IsNullOrEmpty(args.TitleId)) args.TitleId = joined.TitleId;
+                        if (!opts.StartMs.HasValue) opts.StartMs = joined.PositionNowMs;
+                    }
+                }
+                lastTitleId = args.TitleId;
+                if (args.Queue != null) await engine.OpenQueueAsync(args.Queue, opts);
+                else await engine.OpenAsync(args.TitleId, opts);
+                if (gone) return;
+                if (joined != null && engine.State != PlayerState.Failed) AttachParty(joined);
+            }
+            catch (Exception e)
+            {
+                if (!gone) status.Show(Say(e));
+            }
+            try
+            {
+                subtitleSearchOn = await api.SubtitleSearchEnabledAsync(life.Token);
+                var prefs = await api.PreferencesAsync();
+                if (prefs != null) preferredSubtitleLanguage = prefs.SubtitleLanguage;
+            }
+            catch (Exception) { /* Find subtitles just stays hidden */ }
+        }
+
+        void Leave()
+        {
+            if (gone) return;
+            if (!ShellPage.Current.GoBack()) ShellPage.Current.GoTop(RouteTable.Home);
+        }
+
+        static string Say(Exception e)
+        {
+            if (e is PlaybackApiException || e is ApiException) return e.Message;
+            return Friendly.Message(e);
+        }
+
+        // =========================================================================================
+        // what the engine tells us
+        // =========================================================================================
+
+        void OnSessionOpened(PlaySession s)
+        {
+            if (gone) return;
+            lastTitleId = s.Title.Id;
+            sessionNext = s.Next;
+            nextDismissed = false;
+            countdown = -1;
+            ended = false;
+            advancing = false;
+            status.Hide();
+            if (advancedFrom != null)
+            {
+                var note = EpisodeNotes.Between(advancedFrom, s.Title);
+                advancedFrom = null;
+                if (note != null) noteBanner.Show(note, 5000);
+            }
+            lastItem = s.Title;
+
+            chrome.Heading = PlayerHeading.Heading(s.Title);
+            chrome.Subheading = PlayerHeading.Subheading(s.Title);
+            chrome.ShowPrevious = args.Queue != null;
+            chrome.ShowNext = HasNextPage;
+            chrome.Scrubber.Chapters = s.Chapters;
+            SetTrickplay(s.Trickplay);
+            if (s.Trickplay == null) { var _ = LoadTrickplayAsync(s.Title.Id); }
+            RefreshChips();
+            UpdateNextCard();
+            Poke();
+        }
+
+        void SetTrickplay(TrickplayManifest m)
+        {
+            chrome.Scrubber.Trickplay = m;
+            chrome.Scrubber.SheetUrl = m == null ? (Func<int, string>)null :
+                (i => MediaUrls.Absolute(TrickplayLogic.SheetUrl(m, i), api.BaseUrl, api.PlaybackToken));
+        }
+
+        async Task LoadTrickplayAsync(string titleId)
+        {
+            try
+            {
+                var m = await api.TrickplayAsync(titleId, life.Token);
+                if (!gone && m != null && lastTitleId == titleId) SetTrickplay(m);
+            }
+            catch (Exception) { /* no thumbnails is fine */ }
+        }
+
+        void OnStateChanged(PlayerState st)
+        {
+            if (gone) return;
+            chrome.SetPlaying(st == PlayerState.Playing);
+            spinner.Visibility = st == PlayerState.Opening || st == PlayerState.Buffering ? Visibility.Visible : Visibility.Collapsed;
+            if (st == PlayerState.Failed) { var _ = HandleFailureAsync(); }
+            ApplyControls();
+        }
+
+        void OnPositionChanged(long pos, long dur)
+        {
+            if (gone) return;
+            lastPos = pos;
+            if (controls.Visible) chrome.SetClock(pos, dur);
+        }
+
+        void OnSkipChanged(SkipAction a)
+        {
+            if (gone) return;
+            var show = a.Kind == SkipKind.SkipIntro || a.Kind == SkipKind.SkipCredits;
+            skipButton.Content = a.Kind == SkipKind.SkipCredits ? "Skip credits" : "Skip intro";
+            skipButton.Visibility = show && !PlayerSheet.IsOpen ? Visibility.Visible : Visibility.Collapsed;
+            ApplyControls();
+        }
+
+        void OnEnded()
+        {
+            if (gone) return;
+            ended = true;
+            endedAtMs = clock.ElapsedMilliseconds;
+            if (!HasNextPage || nextDismissed) { Leave(); return; }
+            countdown = PlaybackLogic.CountdownSeconds;
+            UpdateNextCard();
+        }
+
+        void OnUserCommanded(UserCommand c)
+        {
+            var p = party;
+            if (p == null || gone) return;
+            var playing = c.Kind == UserCommandKind.Play ? true : c.Kind == UserCommandKind.Pause ? false : (engine != null && !engine.IsPaused);
+            var _ = p.LocalControlAsync(playing, c.PositionMs, c.Kind == UserCommandKind.OpenedTitle ? c.TitleId : null, CancellationToken.None);
+        }
+
+        // =========================================================================================
+        // next episode
+        // =========================================================================================
+
+        bool HasNextPage { get { return args != null && ((args.Queue != null) || sessionNext != null); } }
+
+        void UpdateNextCard()
+        {
+            var show = HasNextPage && !nextDismissed && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible
+                && restarting.Visibility != Visibility.Visible && (ended || (engine != null && engine.ShouldPromptNext));
+            if (show)
+            {
+                nextCard.Set(args.Queue != null ? null : sessionNext, countdown, args.Queue != null);
+                if (nextCard.Visibility != Visibility.Visible)
+                {
+                    nextCard.Visibility = Visibility.Visible;
+                    if (!controls.Visible) nextCard.PlayButton.Focus(FocusState.Programmatic);
+                }
+            }
+            else nextCard.Visibility = Visibility.Collapsed;
+        }
+
+        async Task AdvanceAsync()
+        {
+            if (advancing || engine == null) return;
+            advancing = true;
+            advancedFrom = lastItem;
+            var ok = false;
+            try
+            {
+                if (args.Queue != null) ok = await engine.NextAsync();
+                else if (sessionNext != null) { await engine.OpenAsync(sessionNext.Id, new OpenOptions { StartMs = 0 }); ok = true; }
+            }
+            catch (Exception) { ok = false; }
+            if (!ok) { advancedFrom = null; advancing = false; if (ended) Leave(); }
+        }
+
+        // =========================================================================================
+        // the clock: hiding controls, countdown, stalls, restart notice
+        // =========================================================================================
+
+        void OnTick(object sender, object e)
+        {
+            if (gone || engine == null) return;
+            var now = clock.ElapsedMilliseconds;
+            if (controls.Tick(now, engine.State == PlayerState.Playing, PlayerSheet.IsOpen)) ApplyControls();
+
+            if (ended && HasNextPage && !nextDismissed && countdown >= 0)
+            {
+                var left = PlaybackLogic.CountdownSeconds - (int)((now - endedAtMs) / 1000);
+                if (left != countdown)
+                {
+                    countdown = Math.Max(0, left);
+                    UpdateNextCard();
+                    if (left <= 0) { var _ = AdvanceAsync(); }
+                }
+            }
+            else UpdateNextCard();
+
+            // stuck loading in the middle of a film: if the server has gone, that is why; else open it again from here
+            if (engine.State == PlayerState.Buffering && lastPos > 0)
+            {
+                if (bufferingSinceMs == 0) bufferingSinceMs = now;
+                else if (!stallChecking && now - bufferingSinceMs > 10_000) { stallChecking = true; var _ = CheckStallAsync(); }
+            }
+            else bufferingSinceMs = 0;
+
+            if (now - lastNoticePollMs > 15_000 && !noticePolling) { lastNoticePollMs = now; noticePolling = true; var _ = PollNoticeAsync(); }
+            if (restartAtUnix.HasValue)
+                restartBanner.Show(RestartText.Banner(RestartText.SecondsLeft(restartAtUnix.Value, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
+            else restartBanner.Hide();
+        }
+
+        async Task PollNoticeAsync()
+        {
+            try { restartAtUnix = await api.PlayerRestartNoticeAsync(life.Token); }
+            catch (Exception) { restartAtUnix = null; }
+            noticePolling = false;
+        }
+
+        async Task CheckStallAsync()
+        {
+            try
+            {
+                var at = lastPos;
+                if (!await api.PlayerServerUpAsync(life.Token)) { if (!gone) BeginRestart(at); return; }
+                await Task.Delay(15_000, life.Token);
+                if (!gone && engine != null && engine.State == PlayerState.Buffering && stallReopens < 2)
+                {
+                    stallReopens++;
+                    await ReopenAsync(engine.PositionMs > 0 ? engine.PositionMs : at);
+                }
+            }
+            catch (Exception) { }
+            bufferingSinceMs = 0;
+            stallChecking = false;
+        }
+
+        async Task HandleFailureAsync()
+        {
+            var at = lastPos;
+            bool up;
+            try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
+            if (gone) return;
+            if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
+            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.");
+            ApplyControls();
+        }
+
+        async Task ReopenAsync(long? startMs)
+        {
+            if (engine == null) return;
+            var id = lastTitleId ?? args.TitleId;
+            if (string.IsNullOrEmpty(id)) return;
+            await engine.OpenAsync(id, new OpenOptions { StartMs = startMs });
+        }
+
+        /// <summary>The server went away (a restart or an update): say so calmly and carry on from here when it answers.</summary>
+        void BeginRestart(long atMs)
+        {
+            if (restartLoop || gone) return;
+            restartLoop = true;
+            var title = lastItem == null ? null : PlayerHeading.Heading(lastItem);
+            restarting.Show(atMs, title);
+            ApplyControls();
+            var _ = WaitForServerAsync(atMs);
+        }
+
+        async Task WaitForServerAsync(long atMs)
+        {
+            try
+            {
+                while (!gone)
+                {
+                    await Task.Delay(3000, life.Token);
+                    if (await api.PlayerServerUpAsync(life.Token))
+                    {
+                        restarting.Hide();
+                        restartLoop = false;
+                        stallReopens = 0;
+                        ApplyControls();
+                        await ReopenAsync(atMs);
+                        return;
+                    }
+                }
+            }
+            catch (Exception) { }
+            restartLoop = false;
+        }
+
+        // =========================================================================================
+        // controls: showing, hiding, focus
+        // =========================================================================================
+
+        void Poke()
+        {
+            if (gone) return;
+            var was = controls.Visible;
+            controls.Poke(clock.ElapsedMilliseconds);
+            if (!was) ApplyControls();
+        }
+
+        void ApplyControls()
+        {
+            if (gone) return;
+            var blocked = status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible;
+            var show = controls.Visible && !PlayerSheet.IsOpen && !blocked;
+            var was = chrome.Visibility == Visibility.Visible;
+            chrome.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show && engine != null) chrome.SetClock(engine.PositionMs, engine.DurationMs);
+            if (PlayerSheet.IsOpen || blocked) skipButton.Visibility = Visibility.Collapsed;
+            else if (engine != null) skipButton.Visibility = engine.CurrentSkip.Kind == SkipKind.SkipIntro || engine.CurrentSkip.Kind == SkipKind.SkipCredits ? Visibility.Visible : Visibility.Collapsed;
+            LayoutFloaters();
+            UpdateNextCard();
+            if (blocked || PlayerSheet.IsOpen) return;
+            if (show)
+            {
+                if (!was || !InsideChrome(FocusManager.GetFocusedElement() as DependencyObject)) chrome.FocusPlay();
+            }
+            else if (was)
+            {
+                if (skipButton.Visibility == Visibility.Visible) skipButton.Focus(FocusState.Programmatic);
+                else if (nextCard.Visibility == Visibility.Visible) nextCard.PlayButton.Focus(FocusState.Programmatic);
+                else Focus(FocusState.Programmatic);
+            }
+        }
+
+        bool InsideChrome(DependencyObject d)
+        {
+            while (d != null)
+            {
+                if (ReferenceEquals(d, chrome)) return true;
+                d = VisualTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        // =========================================================================================
+        // keys, mouse
+        // =========================================================================================
+
+        static int Horizontal(VirtualKey k)
+        {
+            if (k == VirtualKey.Left || k == VirtualKey.GamepadDPadLeft || k == VirtualKey.GamepadLeftThumbstickLeft) return -1;
+            if (k == VirtualKey.Right || k == VirtualKey.GamepadDPadRight || k == VirtualKey.GamepadLeftThumbstickRight) return 1;
+            return 0;
+        }
+
+        static bool Vertical(VirtualKey k)
+        {
+            return k == VirtualKey.Up || k == VirtualKey.Down || k == VirtualKey.GamepadDPadUp || k == VirtualKey.GamepadDPadDown
+                || k == VirtualKey.GamepadLeftThumbstickUp || k == VirtualKey.GamepadLeftThumbstickDown;
+        }
+
+        void OnKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (engine == null || PlayerSheet.IsOpen) return;
+            if (status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible) return;
+            var k = e.Key;
+            var onPage = ReferenceEquals(FocusManager.GetFocusedElement(), this);
+
+            switch (k)
+            {
+                case VirtualKey.Play:
+                case VirtualKey.Pause:
+                    engine.TogglePlayPause(); Poke(); e.Handled = true; return;
+                case (VirtualKey)179: // the keyboard's play / pause key (VK_MEDIA_PLAY_PAUSE)
+                    engine.TogglePlayPause(); Poke(); e.Handled = true; return;
+                case VirtualKey.GamepadRightShoulder:
+                    Seek(30_000); e.Handled = true; return;
+                case VirtualKey.GamepadLeftShoulder:
+                    Seek(-10_000); e.Handled = true; return;
+                case VirtualKey.GamepadMenu:
+                case VirtualKey.GamepadView:
+                    Poke(); e.Handled = true; return;
+                case VirtualKey.F:
+                case VirtualKey.F11:
+                    ToggleFullScreen(); e.Handled = true; return;
+            }
+
+            if (onPage || !controls.Visible)
+            {
+                if (k == VirtualKey.Enter || k == VirtualKey.GamepadA || k == VirtualKey.Space)
+                {
+                    if (onPage) { engine.TogglePlayPause(); Poke(); e.Handled = true; }
+                    return;
+                }
+                var dir = Horizontal(k);
+                if (dir != 0) { Seek(dir * 10_000); e.Handled = true; return; }
+                if (Vertical(k)) { Poke(); e.Handled = true; return; }
+            }
+        }
+
+        /// <summary>A seek from the keys while the controls are hidden: a small note says how far and where.</summary>
+        void Seek(long deltaMs)
+        {
+            if (engine == null) return;
+            var target = PlaybackLogic.Seek(engine.PositionMs, deltaMs, engine.DurationMs);
+            engine.SeekBy(deltaMs);
+            toast.Show((deltaMs > 0 ? "+" : "−") + (Math.Abs(deltaMs) / 1000).ToString(CultureInfo.InvariantCulture) + " s · " + PlayerClock.Format(target), 900);
+            if (controls.Visible) controls.Poke(clock.ElapsedMilliseconds);
+        }
+
+        static void ToggleFullScreen()
+        {
+            try
+            {
+                var v = ApplicationView.GetForCurrentView();
+                if (v.IsFullScreenMode) v.ExitFullScreenMode(); else v.TryEnterFullScreenMode();
+            }
+            catch (Exception) { }
+        }
+
+        double lastPointerX = -1, lastPointerY = -1;
+
+        void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+        {
+            if (e.Pointer.PointerDeviceType != Windows.Devices.Input.PointerDeviceType.Mouse) return;
+            var p = e.GetCurrentPoint(Root).Position;
+            if (Math.Abs(p.X - lastPointerX) + Math.Abs(p.Y - lastPointerY) < 6) return;
+            lastPointerX = p.X; lastPointerY = p.Y;
+            Poke();
+        }
+
+        void OnSurfaceTapped(object sender, TappedRoutedEventArgs e)
+        {
+            if (engine == null || PlayerSheet.IsOpen) return;
+            if (controls.Visible && engine.State == PlayerState.Playing) { controls.Hide(); ApplyControls(); }
+            else Poke();
+        }
+
+        void OnSurfaceDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+        {
+            if (engine == null || PlayerSheet.IsOpen) return;
+            var x = e.GetPosition(surface).X;
+            Seek(x < surface.ActualWidth / 2 ? -10_000 : 10_000);
+        }
+
+        // =========================================================================================
+        // chips and menus
+        // =========================================================================================
+
+        void RefreshChips()
+        {
+            chrome.TopChips.Children.Clear();
+            var s = engine == null ? null : engine.Session;
+            if (s == null) return;
+            AddChip("Audio", OpenAudioMenu);
+            AddChip("Subtitles", OpenSubtitleMenu);
+            if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);
+            if (s.Versions.Count > 1) AddChip("Version", OpenVersionMenu);
+            AddChip(PartyText.ChipLabel(party == null ? null : party.Party), OpenParty, party != null);
+        }
+
+        void AddChip(string label, Action open, bool selected = false)
+        {
+            var chip = PlayerChrome.Chip(label, selected);
+            chip.Click += (s, e) => { lastChip = chip; open(); };
+            chrome.TopChips.Children.Add(chip);
+        }
+
+        void SheetClosed()
+        {
+            if (gone) return;
+            Poke();
+            ApplyControls();
+            if (!(lastChip != null && lastChip.Focus(FocusState.Programmatic))) chrome.FocusPlay();
+        }
+
+        void ShowMenu(string title, Func<List<MenuRow>> rows, Action<MenuRow> chosen, double width = 620)
+        {
+            PlayerMenuSheet.Show(title, rows, chosen, SheetClosed, width);
+            ApplyControls();
+        }
+
+        void OpenAudioMenu()
+        {
+            ShowMenu("Audio", () =>
+            {
+                var list = new List<MenuRow>();
+                var audio = engine == null ? new List<TrackChoice>() : engine.AudioChoices();
+                for (var i = 0; i < audio.Count; i++)
+                    list.Add(new MenuRow { Id = "a:" + audio[i].Index.ToString(CultureInfo.InvariantCulture), Label = audio[i].Label, Selected = audio[i].Selected, Section = i == 0 ? "Audio" : null });
+                var speeds = MenuRows.Speeds(PlaybackEngine.Speeds, engine == null ? 1.0 : engine.Speed);
+                for (var i = 0; i < speeds.Count; i++)
+                {
+                    speeds[i].Id = "s:" + speeds[i].Id;
+                    speeds[i].Section = i == 0 ? "Speed" : null;
+                }
+                list.AddRange(speeds);
+                return list;
+            }, async row =>
+            {
+                if (engine == null) return;
+                try
+                {
+                    if (row.Id.StartsWith("a:", StringComparison.Ordinal)) await engine.SelectAudioAsync(int.Parse(row.Id.Substring(2), CultureInfo.InvariantCulture));
+                    else if (row.Id.StartsWith("s:", StringComparison.Ordinal)) engine.SetSpeed(double.Parse(row.Id.Substring(2), CultureInfo.InvariantCulture));
+                }
+                catch (Exception) { }
+            });
+        }
+
+        void OpenSubtitleMenu()
+        {
+            ShowMenu("Subtitles", () =>
+            {
+                var list = new List<MenuRow>();
+                if (engine == null) return list;
+                var choices = engine.SubtitleChoices();
+                for (var i = 0; i < choices.Count; i++)
+                    list.Add(new MenuRow { Id = "c:" + i.ToString(CultureInfo.InvariantCulture), Label = choices[i].Label, Selected = choices[i].Selected });
+                if (choices.Any(c => c.Selected && c.Text != null)) list.AddRange(MenuRows.TimingRows(engine.SubtitleOffsetMs));
+                if (subtitleSearchOn) list.Add(new MenuRow { Id = MenuRows.SubtitleFind, Label = "Find subtitles…", Section = "More" });
+                return list;
+            }, async row =>
+            {
+                if (engine == null) return;
+                try
+                {
+                    switch (row.Id)
+                    {
+                        case MenuRows.SubtitleEarlier: engine.NudgeSubtitles(-SubtitleTiming.Step); return;
+                        case MenuRows.SubtitleLater: engine.NudgeSubtitles(SubtitleTiming.Step); return;
+                        case MenuRows.SubtitleReset: engine.NudgeSubtitles(0); return;
+                        case MenuRows.SubtitleFind: OpenFindSubtitles(); return;
+                    }
+                    if (row.Id.StartsWith("c:", StringComparison.Ordinal))
+                    {
+                        var choices = engine.SubtitleChoices();
+                        var i = int.Parse(row.Id.Substring(2), CultureInfo.InvariantCulture);
+                        if (i >= 0 && i < choices.Count) await engine.SelectSubtitleAsync(choices[i]);
+                    }
+                }
+                catch (Exception) { }
+            });
+        }
+
+        void OpenChaptersMenu()
+        {
+            ShowMenu("Chapters", () => engine == null || engine.Session == null ? new List<MenuRow>() : MenuRows.Chapters(engine.Session.Chapters, engine.PositionMs), row =>
+            {
+                if (engine == null || engine.Session == null) return;
+                int i;
+                if (int.TryParse(row.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out i) && i >= 0 && i < engine.Session.Chapters.Count)
+                    engine.SeekToChapter(engine.Session.Chapters[i]);
+            });
+        }
+
+        void OpenVersionMenu()
+        {
+            ShowMenu("Version", () => engine == null || engine.Session == null ? new List<MenuRow>() : MenuRows.Versions(engine.Session.Versions, engine.Session.FileId), async row =>
+            {
+                if (engine == null) return;
+                try { await engine.SelectVersionAsync(row.Id); } catch (Exception) { }
+            }, 900);
+        }
+
+        // ---- find subtitles ----
+
+        void OpenFindSubtitles()
+        {
+            var id = lastTitleId ?? args.TitleId;
+            var lang = SubtitleFinderLogic.DefaultLanguage(preferredSubtitleLanguage, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+            findSheet = FindSubtitlesPanel.Show(api, id, lang, DownloadSubtitleAsync, SheetClosed);
+            ApplyControls();
+        }
+
+        async Task<string> DownloadSubtitleAsync(SubtitleHit hit)
+        {
+            try
+            {
+                var s = engine.Session;
+                if (s == null) return "Nothing is playing.";
+                var titleId = s.Title.Id;
+                var before = s.Subtitles.Select(t => t.Index).ToList();
+                var pos = engine.PositionMs;
+                var audio = engine.AudioChoices().FirstOrDefault(c => c.Selected);
+                await api.DownloadSubtitleAsync(titleId, hit.OsFileId, hit.Language, s.FileId);
+                // a new session shows the new track; it starts where this one is
+                await engine.OpenAsync(titleId, new OpenOptions { StartMs = pos, FileId = s.FileId, AudioIndex = audio == null ? (int?)null : audio.Index, AutoSubtitles = false });
+                if (engine.State == PlayerState.Failed) return engine.FailureMessage ?? "Could not restart the video.";
+                var added = SubtitleFinderLogic.PickDownloaded(before, engine.Session.Subtitles);
+                if (added != null)
+                {
+                    var choice = engine.SubtitleChoices().FirstOrDefault(c => c.Text != null && c.Index == added.Index);
+                    if (choice != null) await engine.SelectSubtitleAsync(choice);
+                }
+                if (findSheet != null) findSheet.Close();
+                return null;
+            }
+            catch (Exception e) { return SubtitleFinderLogic.ErrorMessage(e); }
+        }
+
+        // ---- watch together ----
+
+        void OpenParty()
+        {
+            partyPanel = PartyPanel.Show(party == null ? null : party.Party, StartPartyAsync, LeaveParty, p => api.PartyLink(p.Code), SheetClosed);
+            ApplyControls();
+        }
+
+        async Task<string> StartPartyAsync()
+        {
+            try
+            {
+                var p = await api.CreatePartyAsync(lastTitleId ?? args.TitleId, engine.PositionMs, !engine.IsPaused);
+                AttachParty(p);
+                if (partyPanel != null) partyPanel.Update(p);
+                return null;
+            }
+            catch (Exception e) { return Say(e); }
+        }
+
+        void AttachParty(Party joined)
+        {
+            DetachParty();
+            party = new PartySession(api, new EnginePartyPlayer(engine), joined);
+            partyCts = new CancellationTokenSource();
+            party.Updated += p =>
+            {
+                if (gone) return;
+                RefreshChips();
+                if (partyPanel != null) partyPanel.Update(p);
+            };
+            party.Disconnected += e =>
+            {
+                if (gone) return;
+                party = null;
+                RefreshChips();
+                toast.Show("The watch party ended.", 3000);
+            };
+            var run = party;
+            var _ = RunPartyAsync(run, partyCts.Token);
+            RefreshChips();
+        }
+
+        static async Task RunPartyAsync(PartySession p, CancellationToken ct)
+        {
+            try { await p.RunAsync(ct); } catch (Exception) { }
+        }
+
+        void DetachParty()
+        {
+            if (partyCts != null) partyCts.Cancel();
+            partyCts = null;
+            party = null;
+        }
+
+        void LeaveParty()
+        {
+            var p = party;
+            DetachParty();
+            if (p != null) { var _ = LeaveQuietly(p); }
+            RefreshChips();
+        }
+
+        void LeavePartyQuietly()
+        {
+            var p = party;
+            DetachParty();
+            if (p != null) { var _ = LeaveQuietly(p); }
+        }
+
+        static async Task LeaveQuietly(PartySession p)
+        {
+            try { await p.LeaveAsync(); } catch (Exception) { }
+        }
+    }
+}

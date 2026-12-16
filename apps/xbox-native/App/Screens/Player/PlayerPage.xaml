@@ -1,0 +1,14 @@
+<Page
+    x:Class="Tachyon.XboxNative.Player.PlayerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Black"
+    Foreground="{StaticResource InkBrush}"
+    FontFamily="{StaticResource GeistFont}"
+    IsTabStop="True"
+    XYFocusKeyboardNavigation="Enabled">
+    <!-- The video sits at the back; everything else (controls, menus, banners) is added in PlayerPage.xaml.cs. -->
+    <Grid x:Name="Root" Background="Black">
+        <MediaPlayerElement x:Name="Video" AreTransportControlsEnabled="False" Stretch="Uniform" IsTabStop="False" />
+    </Grid>
+</Page>

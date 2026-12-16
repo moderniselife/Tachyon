@@ -67,6 +67,7 @@ namespace Tachyon.XboxNative.Player.Engine
         MediaPlayer _mp;
         MediaPlaybackItem _item;
         PlaySession _session;
+        readonly NextUp _nextUp = new NextUp();   // survives the session being dropped at the end of an item
         string _titleId;
         string _queueId;
         int _openGeneration;                 // bumps on every open so a slow, old open cannot replace a newer one
@@ -138,7 +139,10 @@ namespace Tachyon.XboxNative.Player.Engine
         public event Action Ended;
 
         /// <summary>The next entry (queue, else the episode the server suggested) is known.</summary>
-        public bool HasNext { get { return _queueId != null || (_session != null && _session.Next != null); } }
+        public bool HasNext { get { return _nextUp.Has(_queueId); } }
+
+        /// <summary>The server's suggested next episode (still known after the item ended); null with a queue or when there is none.</summary>
+        public PlayItem NextItem { get { return _nextUp.Item; } }
 
         /// <summary>Whether a "next" card should show (credits started or the last 20 s).</summary>
         public bool ShouldPromptNext { get { return _session != null && MarkerLogic.PromptNext(_session.Markers, PositionMs, DurationMs, HasNext); } }
@@ -201,6 +205,7 @@ namespace Tachyon.XboxNative.Player.Engine
             }
 
             _session = session;
+            _nextUp.Capture(session);
             _startAtOpen = options.StartMs.HasValue ? options.StartMs.Value : PlaybackLogic.ResumeAt(session.StartMs, session.DurationMs);
             _item = new MediaPlaybackItem(source);
             var meta = _item.GetDisplayProperties();
@@ -285,6 +290,7 @@ namespace Tachyon.XboxNative.Player.Engine
             if (s != null) Quietly(_api.PlaybackStopAsync(s.Id, PositionMs));
             TearDownPlayer();
             _session = null;
+            _nextUp.Clear();
             SetState(PlayerState.Failed);
         }
 
@@ -383,7 +389,7 @@ namespace Tachyon.XboxNative.Player.Engine
                     await OpenAsync(step.Item.Id);
                     return true;
                 }
-                var next = _session == null ? null : _session.Next;
+                var next = _nextUp.Item;
                 if (next == null) return false;
                 await OpenAsync(next.Id, new OpenOptions { StartMs = 0 });
                 return true;
@@ -594,6 +600,7 @@ namespace Tachyon.XboxNative.Player.Engine
             var s = _session;
             var pos = PositionMs;
             _session = null;
+            _nextUp.Clear();
             TearDownPlayer();
             _lastSkip = SkipAction.None;
             if (final) { _titleId = null; _queueId = null; _audioIndex = null; _burnedSubtitleIndex = null; _activeSubtitle = null; _cues = new List<Cue>(); SetSubtitleText(""); SubtitleOffsetMs = 0; }
@@ -622,6 +629,7 @@ namespace Tachyon.XboxNative.Player.Engine
             var s = _session;
             var pos = PositionMs;
             _session = null;
+            _nextUp.Clear();
             TearDownPlayer();
             if (s != null) Quietly(_api.PlaybackStopAsync(s.Id, pos));
         }

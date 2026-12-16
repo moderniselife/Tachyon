@@ -49,10 +49,35 @@ namespace Tachyon.XboxNative.SignIn
             if (shell == null)
             {
                 Router.Default.Navigate(frame, RouteTable.Home);
+                var __ = OfferTasteAsync(frame, null);
                 return;
             }
             shell.SetProfile(AppSession.Store.Current.Profile?.Name);
             shell.GoTop(RouteTable.Home);
+            var _ = OfferTasteAsync(frame, shell);
+        }
+
+        /// <summary>
+        /// A profile that has neither finished nor skipped the taste set-up gets it once, right after sign-in (Android: TasteGate in
+        /// TachyonRoot). It is the first-run set-up (no parameter, so it has Skip), opened on top of Home so Back returns there.
+        /// A server that can't say, or a person who has already moved on, leaves everything as it is.
+        /// </summary>
+        static async System.Threading.Tasks.Task OfferTasteAsync(Frame frame, ShellPage shell)
+        {
+            try
+            {
+                var profile = AppSession.Store.Current.Profile?.Id;
+                if (!await TasteGate.NeedsOnboardingAsync(AppSession.Api)) return;
+                if (AppSession.Store.Current.Profile?.Id != profile) return;   // switched profile while asking
+                if (shell != null)
+                {
+                    var place = shell.Place;
+                    if (place != null && place.Route != RouteTable.Home) return;   // already somewhere else
+                    shell.Go(SearchRoutes.Taste);
+                }
+                else Router.Default.Navigate(frame, SearchRoutes.Taste);
+            }
+            catch (System.Exception) { /* the taste set-up can wait for the next sign-in */ }
         }
 
         public static Color ParseColor(string hex, Color fallback)

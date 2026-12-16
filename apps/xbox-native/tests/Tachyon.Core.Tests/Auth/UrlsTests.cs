@@ -29,13 +29,31 @@ namespace Tachyon.Core.Tests
             Assert.Null(Urls.NormalizeServer(input));
         }
 
+        [Theory]
+        [InlineData("http://h:8790", "https://image.tmdb.org/t/p/w500/a.jpg")]
+        [InlineData("http://h:8790", "http://other:8790/api/v1/art/a")]
+        [InlineData("http://h:8790", "http://h:9999/api/v1/art/a")]
+        [InlineData("http://h:8790", "http://h.evil.example:8790/api/v1/art/a")]
+        public void The_token_never_goes_to_another_host(string server, string url)
+        {
+            var result = Urls.Media(server, url, "secret", 400);
+            Assert.DoesNotContain("secret", result);
+            Assert.DoesNotContain("token=", result);
+        }
+
+        [Fact]
+        public void The_token_goes_to_the_servers_own_absolute_addresses()
+        {
+            Assert.Equal("http://H:8790/api/v1/art/a?token=t", Urls.Media("http://h:8790", "http://H:8790/api/v1/art/a", "t"));
+        }
+
         [Fact]
         public void Media_urls_get_width_and_token()
         {
             Assert.Equal("http://h:8790/api/v1/art/abc?w=400&token=tok", Urls.Media("http://h:8790", "/api/v1/art/abc", "tok", 400));
             Assert.Equal("http://h:8790/api/v1/art/abc?w=7&token=tok", Urls.Media("http://h:8790/", "/api/v1/art/abc?w=7", "tok", 400));
             Assert.Equal("http://h:8790/stream/s/a.mkv?token=xyz", Urls.Media("http://h:8790", "/stream/s/a.mkv?token=xyz", "tok"));
-            Assert.Equal("https://cdn.example/x.jpg?token=t", Urls.Media("http://h", "https://cdn.example/x.jpg", "t", 300));
+            Assert.Equal("https://cdn.example/x.jpg", Urls.Media("http://h", "https://cdn.example/x.jpg", "t", 300));
             Assert.Equal("http://h/api/v1/art/a", Urls.Media("http://h", "/api/v1/art/a", null));
             Assert.Null(Urls.Media("http://h", null, "t"));
         }

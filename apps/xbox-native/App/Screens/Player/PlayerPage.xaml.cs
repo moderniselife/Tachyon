@@ -61,7 +61,6 @@ namespace Tachyon.XboxNative.Player
         // what the screen knows about what is playing
         string lastTitleId;
         PlayItem lastItem;
-        PlayItem sessionNext;
         PlayItem advancedFrom;
         long lastPos;
         bool ended, nextDismissed, advancing;
@@ -154,8 +153,7 @@ namespace Tachyon.XboxNative.Player
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            var a = e.Parameter as PlayerArgs;
-            args = a ?? new PlayerArgs { TitleId = e.Parameter as string };
+            args = PlayerArgs.FromRouteParameter(e.Parameter);
             api = AppSession.Api;
             var settings = AppSession.Store.Current;
             api.PlaybackToken = settings.Token;
@@ -251,7 +249,6 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone) return;
             lastTitleId = s.Title.Id;
-            sessionNext = s.Next;
             nextDismissed = false;
             countdown = -1;
             ended = false;
@@ -341,7 +338,7 @@ namespace Tachyon.XboxNative.Player
         // next episode
         // =========================================================================================
 
-        bool HasNextPage { get { return args != null && ((args.Queue != null) || sessionNext != null); } }
+        bool HasNextPage { get { return args != null && (args.Queue != null || (engine != null && engine.HasNext)); } }
 
         void UpdateNextCard()
         {
@@ -349,7 +346,7 @@ namespace Tachyon.XboxNative.Player
                 && restarting.Visibility != Visibility.Visible && (ended || (engine != null && engine.ShouldPromptNext));
             if (show)
             {
-                nextCard.Set(args.Queue != null ? null : sessionNext, countdown, args.Queue != null);
+                nextCard.Set(args.Queue != null || engine == null ? null : engine.NextItem, countdown, args.Queue != null);
                 if (nextCard.Visibility != Visibility.Visible)
                 {
                     nextCard.Visibility = Visibility.Visible;
@@ -367,8 +364,7 @@ namespace Tachyon.XboxNative.Player
             var ok = false;
             try
             {
-                if (args.Queue != null) ok = await engine.NextAsync();
-                else if (sessionNext != null) { await engine.OpenAsync(sessionNext.Id, new OpenOptions { StartMs = 0 }); ok = true; }
+                ok = await engine.NextAsync();
             }
             catch (Exception) { ok = false; }
             if (!ok) { advancedFrom = null; advancing = false; if (ended) Leave(); }

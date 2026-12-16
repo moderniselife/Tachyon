@@ -40,15 +40,24 @@ namespace Tachyon.Core
                 : (baseUrl ?? "").TrimEnd('/') + (url.StartsWith("/") ? url : "/" + url);
             if (!Uri.TryCreate(abs, UriKind.Absolute, out var parsed)) return abs;
             var extra = "";
+            // The sign-in token belongs to the person's own server: never send it to another host (an image CDN, a trailer thumbnail...).
+            var ownHost = SameServer(baseUrl, parsed);
             if (width != null && parsed.AbsolutePath.Contains("/art/") && !HasWidth.IsMatch(parsed.Query))
                 extra += "w=" + width.Value;
-            if (!string.IsNullOrEmpty(token) && !HasToken.IsMatch(parsed.Query))
+            if (ownHost && !string.IsNullOrEmpty(token) && !HasToken.IsMatch(parsed.Query))
                 extra += (extra.Length > 0 ? "&" : "") + "token=" + Uri.EscapeDataString(token);
             if (extra.Length == 0) return abs;
             var hash = abs.IndexOf('#');
             var tail = "";
             if (hash >= 0) { tail = abs.Substring(hash); abs = abs.Substring(0, hash); }
             return abs + (abs.Contains("?") ? "&" : "?") + extra + tail;
+        }
+
+        /// <summary>True when the address is on the same host and port as the server (so the token may go with it).</summary>
+        static bool SameServer(string baseUrl, Uri url)
+        {
+            if (!Uri.TryCreate((baseUrl ?? "").Trim(), UriKind.Absolute, out var server)) return false;
+            return string.Equals(server.Host, url.Host, StringComparison.OrdinalIgnoreCase) && server.Port == url.Port;
         }
     }
 }

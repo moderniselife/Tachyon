@@ -1,0 +1,4 @@
+{"groups":[
+ {"id":"moods","name":"Moods","items":[{"id":"cozy","name":"Cozy","count":12}]},
+ {"id":"genres","name":"Genres","items":[{"id":"heist","name":"Heist","count":42},{"id":"sci-fi","name":"Sci-Fi","count":1234},{"id":"drama","name":"Drama","count":15600}],"future":true}
+]}

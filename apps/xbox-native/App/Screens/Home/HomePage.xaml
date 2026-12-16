@@ -1,0 +1,15 @@
+<Page
+    x:Class="Tachyon.XboxNative.Home.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    NavigationCacheMode="Required">
+    <!-- Home (HomeScreen.kt, TV branch): the billboard, then the rows, 44 px apart, from a 96 px gutter. Built in code. -->
+    <Grid>
+        <ScrollViewer x:Name="Scroller" Style="{StaticResource PageScrollerStyle}">
+            <StackPanel x:Name="Blocks" Spacing="44" Padding="0,0,0,64" />
+        </ScrollViewer>
+        <design:Spinner x:Name="Busy" />
+        <design:ErrorView x:Name="Failure" Visibility="Collapsed" />
+    </Grid>
+</Page>

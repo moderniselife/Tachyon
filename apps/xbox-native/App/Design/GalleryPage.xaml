@@ -105,6 +105,13 @@
                 </StackPanel>
             </local:SectionRow>
 
+            <local:SectionRow Title="Player (try the engine)">
+                <StackPanel Style="{StaticResource RowStackStyle}">
+                    <TextBox x:Name="PlayId" PlaceholderText="Title id" Width="420" FontSize="24" VerticalAlignment="Center" />
+                    <Button Style="{StaticResource PrimaryButtonStyle}" Content="Play it" Click="OnPlayById" />
+                </StackPanel>
+            </local:SectionRow>
+
             <Border x:Name="ErrorHost" Height="320" Visibility="Collapsed" Margin="96,0,96,0">
                 <local:ErrorView x:Name="Error" Message="Tachyon couldn't reach the server. Check that it is on and try again." />
             </Border>

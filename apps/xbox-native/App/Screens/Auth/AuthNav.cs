@@ -1,9 +1,12 @@
 using Tachyon.Core;
 using Tachyon.XboxNative.Services;
 using Tachyon.XboxNative.Shell;
+using System.Numerics;
+using Tachyon.XboxNative.Design;
 using Windows.UI;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Hosting;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
 
@@ -32,11 +35,24 @@ namespace Tachyon.XboxNative.SignIn
                     break;
                 default:
                     AppSession.StartChecked = true;
-                    Router.Default.Navigate(frame, RouteTable.Home);
+                    EnterApp(frame);
                     break;
             }
             // the sign-in screens are a flow of their own: B never walks back through them
             frame.BackStack.Clear();
+        }
+
+        /// <summary>Signed in and a profile chosen: Home opens through the shell (so its top bar and Back follow), with the profile's picture.</summary>
+        static void EnterApp(Frame frame)
+        {
+            var shell = ShellPage.Current;
+            if (shell == null)
+            {
+                Router.Default.Navigate(frame, RouteTable.Home);
+                return;
+            }
+            shell.SetProfile(AppSession.Store.Current.Profile?.Name);
+            shell.GoTop(RouteTable.Home);
         }
 
         public static Color ParseColor(string hex, Color fallback)
@@ -54,14 +70,17 @@ namespace Tachyon.XboxNative.SignIn
             return fallback;
         }
 
-        /// <summary>Fills a grid with staggered columns of posters (the sign-in backdrop).</summary>
-        // TODO(design system, WP2): swap for the shared PosterWall with its blur.
+        /// <summary>
+        /// Fills a grid with staggered columns of posters (the sign-in backdrop, PosterWall in AuthScreens.kt:
+        /// nine columns, blurred 26, at 60 %). The blur is a frosted layer put over the wall (the wall's parent
+        /// is a Grid), so the posters stay sharp underneath and the glass card still sits above both.
+        /// </summary>
         public static void FillPosterWall(Grid wall, System.Collections.Generic.IList<string> posters)
         {
             wall.Children.Clear();
             wall.ColumnDefinitions.Clear();
             if (posters == null || posters.Count == 0) return;
-            const int columns = 10, rows = 4;
+            const int columns = 9, rows = 4;
             for (var c = 0; c < columns; c++)
             {
                 wall.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -69,7 +88,7 @@ namespace Tachyon.XboxNative.SignIn
                 for (var r = 0; r < rows; r++)
                 {
                     var url = posters[(c * rows + r) * 7 % posters.Count];
-                    var box = new Border { Height = 330, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromArgb(13, 255, 255, 255)) };
+                    var box = new Border { Height = 330, CornerRadius = new CornerRadius(14), Background = Ui.Brush(0x0DFFFFFF) };
                     box.Child = new Image
                     {
                         Stretch = Stretch.UniformToFill,
@@ -80,6 +99,25 @@ namespace Tachyon.XboxNative.SignIn
                 Grid.SetColumn(col, c);
                 wall.Children.Add(col);
             }
+            AddWallBlur(wall);
+        }
+
+        static void AddWallBlur(Grid wall)
+        {
+            var parent = wall.Parent as Grid;
+            if (parent == null) return;
+            var tag = "PosterWallBlur";
+            foreach (var child in parent.Children)
+                if (child is Border existing && (string)existing.Tag == tag) return;
+            var host = new Border { Tag = tag, IsHitTestVisible = false };
+            var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+            var brush = Blur.Backdrop(compositor, 26f);
+            if (brush == null) return; // no blur on this device: the posters stay sharp, under the scrim
+            var sprite = compositor.CreateSpriteVisual();
+            sprite.Brush = brush;
+            host.SizeChanged += (s, e) => sprite.Size = new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height);
+            ElementCompositionPreview.SetElementChildVisual(host, sprite);
+            parent.Children.Insert(parent.Children.IndexOf(wall) + 1, host);
         }
     }
 }

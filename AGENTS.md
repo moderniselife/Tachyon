@@ -78,6 +78,9 @@ Android (`apps/android/`):
 Apple (`apps/apple/`, macOS with Xcode only): run `xcodegen`, then build and test in Xcode or
 with `xcodebuild`. The `TachyonKit` tests live in `apps/apple/Tests/TachyonKitTests` (target
 `TachyonKitTests`). Without a Mac, CI compiles and tests the Apple apps on every push.
+`apps/apple/tools/sim.sh` drives the iPhone and Apple TV simulators from a terminal (install, tap,
+type, press the Apple TV remote, read what's on screen, screenshots, logs, crash reports): run it
+with no arguments for the commands.
 
 Native Xbox (`apps/xbox-native/`): the UWP app only builds on Windows, but its C# can be compiled
 against the real UWP references anywhere. Run it before every push that touches `App/`:

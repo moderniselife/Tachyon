@@ -29,6 +29,49 @@ pub struct WantedItem {
     pub title: String,
     pub subtitle: Option<String>,
     pub image: Option<String>,
+    /// This profile's request for it, when there is one: its status (`pending`, `approved`,
+    /// `searching`, `sent`, `available`, `failed`), so the app says "Requested" instead of
+    /// offering Request again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested: Option<String>,
+}
+
+/// Fills in `requested` on every card from this profile's requests. `kinds` are the request
+/// kinds a card can stand for: `["artist"]` for artists, `["ebook"]`, `["audiobook"]` or both for
+/// books.
+pub async fn mark_requested(
+    pool: &sqlx::PgPool,
+    user: i64,
+    profile: i64,
+    kinds: &[&str],
+    rows: &mut [WantedRow],
+) {
+    let ids: Vec<String> = rows
+        .iter()
+        .flat_map(|r| r.items.iter().map(|i| i.id.clone()))
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+    let mine: Vec<(String, String)> = sqlx::query_as(
+        "SELECT ext_id, status FROM extra_requests
+          WHERE user_id = $1 AND (profile_id IS NULL OR profile_id = $2)
+            AND kind = ANY($3) AND ext_id = ANY($4) AND status <> 'declined'",
+    )
+    .bind(user)
+    .bind(profile)
+    .bind(&kinds)
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mine: HashMap<String, String> = mine.into_iter().collect();
+    for r in rows.iter_mut() {
+        for i in &mut r.items {
+            i.requested = mine.get(&i.id).cloned();
+        }
+    }
 }
 
 /// Rows placed among `library_rows` library rows: after the first, then every second one.
@@ -112,6 +155,7 @@ pub async fn artist_cards(artists: &[(String, String)]) -> Vec<WantedItem> {
             title: name.clone(),
             subtitle: None,
             image,
+            requested: None,
         })
         .collect()
 }
@@ -139,6 +183,7 @@ pub fn book_cards(books: &[Value]) -> Vec<WantedItem> {
                 title: s("title")?,
                 subtitle: Some(subtitle).filter(|x| !x.is_empty()),
                 image: s("cover"),
+                requested: None,
             })
         })
         .collect()
@@ -157,6 +202,7 @@ mod tests {
             title: "A".into(),
             subtitle: None,
             image: None,
+            requested: None,
         };
         let rows = place(
             vec![

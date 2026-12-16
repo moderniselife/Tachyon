@@ -9,23 +9,26 @@ import { AlbumTile, BookTile } from './MediaCards';
 
 /** An artist or book the server doesn't have: its picture, then a Request button (a tap on the
  *  picture itself never sends a request). */
-function WantedCard({ item, media }: { item: WantedItem; media: DiscoverMedia }) {
+export function WantedCard({ item, media }: { item: WantedItem; media: DiscoverMedia }) {
   const music = useRequestMusic();
   const book = useRequestBook();
   const artist = item.kind === 'artist';
   const req = artist ? music : book;
   const bookKind = media === 'ebook' ? 'ebook' : 'audiobook';
   const ask = () => (artist ? music.mutate({ kind: 'artist', mbid: item.id, watch: true }) : book.mutate({ kind: bookKind, work: item.id }));
-  const label = artist ? 'Request' : bookKind === 'ebook' ? 'Request e-book' : 'Request audiobook';
+  // the page already says which (Music, Audiobooks or E-books), so the button just says Request
+  const label = 'Request';
+  const what = artist ? 'their albums' : bookKind === 'ebook' ? 'the e-book' : 'the audiobook';
+  const status = req.data?.status ?? item.requested ?? null;
   return (
     <div className={`card card-poster has-caption wanted-card${artist ? ' card-square card-artist' : ''}`}>
       <Art art={{ poster: item.image ?? null, backdrop: null, thumb: null, bg: '#1c1f27', ink: '#f2f3f5' }} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360} />
       <span className="card-name">{item.title}</span>
       {item.subtitle && <span className="card-sub">{item.subtitle}</span>}
-      {req.data ? (
-        <span className="chip is-static wanted-state">{musicStatusLabel[req.data.status] ?? 'Requested'}</span>
+      {status ? (
+        <span className="chip is-static wanted-state">{musicStatusLabel[status] ?? 'Requested'}</span>
       ) : (
-        <button type="button" className="btn btn-sm focusable wanted-ask" disabled={req.isPending} onClick={ask} aria-label={`${label}: ${item.title}`}>
+        <button type="button" className="btn btn-sm focusable wanted-ask" disabled={req.isPending} onClick={ask} aria-label={`Request ${what}: ${item.title}`}>
           {req.isPending ? 'Requesting…' : label}
         </button>
       )}

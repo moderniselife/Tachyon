@@ -322,16 +322,17 @@ struct MediaDiscoverView: View {
             if let sub = item.subtitle {
                 Text(sub).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted).lineLimit(1)
             }
-            if let st = asked[key] {
+            if let st = asked[key] ?? item.requested {
                 Text(MusicLogic.statusLabel(st)).bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .footnote).foregroundStyle(accent)
             } else {
                 Button {
                     Task { if artist { await requestArtist(item.id) } else { await requestBook(item.id, media.rawValue) } }
                 } label: {
-                    Text(artist ? "Request" : (media == .ebook ? "Request e-book" : "Request audiobook"))
+                    // the page already says which (Music, Audiobooks or E-books)
+                    Text("Request").lineLimit(1)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .accessibilityLabel("Request \(item.title)")
+                .accessibilityLabel(artist ? "Request their albums: \(item.title)" : "Request the \(media == .ebook ? "e-book" : "audiobook"): \(item.title)")
             }
         }
         .frame(width: width, alignment: .leading)

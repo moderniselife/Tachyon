@@ -180,6 +180,9 @@ data class PickRequest(
     val title: String,
     val subtitle: String? = null,
     val image: String? = null,
+    /** This profile already asked for it: the request's status (pending, approved, searching,
+     *  sent, available, failed). Older servers leave it out. */
+    val requested: String? = null,
 )
 
 /** A row of things to request, shown after the first [after] library rows. */

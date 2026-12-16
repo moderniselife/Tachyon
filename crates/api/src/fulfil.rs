@@ -104,30 +104,66 @@ pub async fn search(ix: &Indexer, q: &str, movie: bool) -> Result<Vec<Release>, 
 }
 
 /// Searches the indexer in Newznab categories (`"3040,3000"`: lossless audio, then any audio).
+///
+/// Several categories go as one parameter each: Prowlarr and Jackett read a repeated parameter,
+/// and refuse "3040,3000" in one (Prowlarr answers 400). SchroDrive passes its one `categories`
+/// parameter straight to Prowlarr, so it is searched once per category and the answers merged.
+/// That was why no music, audiobook or e-book request ever found a release.
 pub async fn search_in(ix: &Indexer, q: &str, cat: &str) -> Result<Vec<Release>, String> {
+    let cats: Vec<&str> = cat
+        .split(',')
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .collect();
+    if ix.kind == "schrodrive" && cats.len() > 1 {
+        let mut all: Vec<Release> = vec![];
+        let mut last_err = None;
+        for c in &cats {
+            match search_one(ix, q, &[c]).await {
+                Ok(rs) => {
+                    for r in rs {
+                        if !all
+                            .iter()
+                            .any(|a| a.title == r.title && a.magnet == r.magnet)
+                        {
+                            all.push(r);
+                        }
+                    }
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        return match (all.is_empty(), last_err) {
+            (true, Some(e)) => Err(e),
+            _ => Ok(all),
+        };
+    }
+    search_one(ix, q, &cats).await
+}
+
+async fn search_one(ix: &Indexer, q: &str, cats: &[&str]) -> Result<Vec<Release>, String> {
     let c = http()?;
     let base = ix.url.trim_end_matches('/');
-    let cat = cat.to_string();
+    let mut params: Vec<(&str, &str)> = vec![];
     let req = match ix.kind.as_str() {
-        "schrodrive" => c
-            .get(format!("{base}/api/search"))
-            .query(&[("q", q), ("categories", cat.as_str())]),
-        "prowlarr" => c
-            .get(format!("{base}/api/v1/search"))
-            .header("X-Api-Key", &ix.api_key)
-            .query(&[
-                ("query", q),
-                ("type", "search"),
-                ("categories", cat.as_str()),
-                ("limit", "100"),
-            ]),
-        "jackett" => c
-            .get(format!("{base}/api/v2.0/indexers/all/results"))
-            .query(&[
-                ("apikey", ix.api_key.as_str()),
-                ("Query", q),
-                ("Category[]", cat.as_str()),
-            ]),
+        "schrodrive" => {
+            params.push(("q", q));
+            params.extend(cats.iter().map(|c| ("categories", *c)));
+            c.get(format!("{base}/api/search")).query(&params)
+        }
+        "prowlarr" => {
+            params.extend([("query", q), ("type", "search"), ("limit", "100")]);
+            params.extend(cats.iter().map(|c| ("categories", *c)));
+            c.get(format!("{base}/api/v1/search"))
+                .header("X-Api-Key", &ix.api_key)
+                .query(&params)
+        }
+        "jackett" => {
+            params.extend([("apikey", ix.api_key.as_str()), ("Query", q)]);
+            params.extend(cats.iter().map(|c| ("Category[]", *c)));
+            c.get(format!("{base}/api/v2.0/indexers/all/results"))
+                .query(&params)
+        }
         other => return Err(format!("unknown indexer kind {other:?}")),
     };
     let res = req
@@ -329,6 +365,45 @@ pub async fn test_client(cl: &Client) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SchroDrive hands its one `categories` parameter to Prowlarr, which refuses "7020,7000":
+    /// a search in several categories must ask once per category (here a stand-in answers 500 to
+    /// a comma list, as SchroDrive did, and one release per single category).
+    #[tokio::test]
+    async fn several_categories_are_asked_one_at_a_time_from_schrodrive() {
+        use axum::extract::Query;
+        use std::collections::HashMap;
+        async fn search(
+            Query(q): Query<HashMap<String, String>>,
+        ) -> (axum::http::StatusCode, String) {
+            let cat = q.get("categories").cloned().unwrap_or_default();
+            if cat.contains(',') {
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"ok":false,"results":[]}"#.into(),
+                );
+            }
+            let r = json!({"results": [{"title": format!("Atomic Habits {cat}"), "size": 1, "seeders": 5,
+                "magnetUrl": format!("magnet:?xt=urn:btih:{cat}")}]});
+            (axum::http::StatusCode::OK, r.to_string())
+        }
+        let app = axum::Router::new().route("/api/search", axum::routing::get(search));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let ix = Indexer {
+            kind: "schrodrive".into(),
+            url: format!("http://{addr}"),
+            api_key: String::new(),
+        };
+        let got = search_in(&ix, "James Clear Atomic Habits", "7020,7000")
+            .await
+            .unwrap();
+        let titles: Vec<&str> = got.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["Atomic Habits 7020", "Atomic Habits 7000"]);
+        let one = search_in(&ix, "Atomic Habits", "3030").await.unwrap();
+        assert_eq!(one.len(), 1);
+    }
 
     #[test]
     fn reads_every_indexer_shape() {

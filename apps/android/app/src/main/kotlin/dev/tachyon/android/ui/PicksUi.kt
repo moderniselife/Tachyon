@@ -192,12 +192,10 @@ private fun WantedRowView(row: PickRequestRow, vm: PicksVm, form: String) {
                     }
                     Text(item.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     item.subtitle?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    val st = vm.asked[key]
+                    val st = vm.asked[key] ?: item.requested
                     if (st != null) Text(MusicLogic.statusLabel(st), color = LocalAccent.current, fontSize = 12.sp)
-                    else TButton(
-                        if (artist) "Request" else if (form == "ebook") "Request e-book" else "Request audiobook",
-                        { if (artist) vm.requestArtist(item.id) else vm.requestBook(item.id, form) },
-                    )
+                    // the page already says which (Music, Audiobooks or E-books)
+                    else TButton("Request", { if (artist) vm.requestArtist(item.id) else vm.requestBook(item.id, form) })
                 }
             }
         }

@@ -253,6 +253,9 @@ public struct PickRequest: Decodable, Hashable, Identifiable, Sendable {
     public let title: String
     public let subtitle: String?
     public let image: String?
+    /// This profile already asked for it: the request's status (pending, approved, searching,
+    /// sent, available, failed). Older servers leave it out.
+    public let requested: String?
 }
 
 /// A row of things to request, shown after the first `after` library rows.

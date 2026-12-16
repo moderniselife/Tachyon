@@ -1,0 +1,10 @@
+<Page
+    x:Class="Tachyon.XboxNative.Shell.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="#07080C">
+    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+        <TextBlock Text="TACHYON" FontSize="96" FontWeight="Bold" CharacterSpacing="200" Foreground="White" HorizontalAlignment="Center" />
+        <TextBlock Text="Native preview" FontSize="32" Foreground="#9AA0AE" HorizontalAlignment="Center" />
+    </StackPanel>
+</Page>

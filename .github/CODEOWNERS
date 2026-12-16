@@ -7,3 +7,6 @@
 /apps/apple/project.yml      @moderniselife
 /apps/android/app/build.gradle.kts @moderniselife
 /apps/xbox/*.csproj          @moderniselife
+/apps/xbox-native/*.csproj @moderniselife
+/apps/xbox-native/Core/*.csproj @moderniselife
+/apps/xbox-native/tests/*/*.csproj @moderniselife

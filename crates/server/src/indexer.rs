@@ -52,12 +52,35 @@ struct Queue {
     heap: BinaryHeap<Job>,
     queued: HashMap<i64, Priority>,
     running: HashSet<i64>,
+    /// Files with a `run_now` build going. Kept apart from `running`: a background job holds its
+    /// file there while it only waits for the source to be free, and a play or title page must
+    /// not wait behind that (the build itself is shared through `begin_build` anyway).
+    now_running: HashSet<i64>,
     /// Files that failed recently: not retried for a day.
     failed: HashMap<i64, Instant>,
     /// Sources that are down (503s, the circuit open): their jobs wait here, not failed, until
     /// the time given, then go back in the queue.
     resting: HashMap<String, Instant>,
     parked: Vec<Job>,
+}
+
+impl Queue {
+    /// Takes `file` for a `run_now` build: false when one is already going or the file failed
+    /// in the last day. A background job holding the file (often only waiting for the source to
+    /// be free) doesn't stop it.
+    fn claim_now(&mut self, file: i64) -> bool {
+        if self.now_running.contains(&file)
+            || self
+                .failed
+                .get(&file)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(86_400))
+        {
+            return false;
+        }
+        // a queued copy at a lower priority is now stale (`pop` skips it)
+        self.queued.remove(&file);
+        self.now_running.insert(file)
+    }
 }
 
 pub struct Indexer {
@@ -654,18 +677,8 @@ impl Indexer {
     /// It draws on the viewer's share of the source's budget, not the background share: these
     /// are the first requests of a play, made a little early.
     fn run_now(self: &Arc<Self>, file: i64, source: String, path: String) {
-        {
-            let mut q = self.q.lock().unwrap();
-            if q.running.contains(&file)
-                || q.failed
-                    .get(&file)
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(86_400))
-            {
-                return;
-            }
-            // a queued copy at a lower priority is now stale (`pop` skips it)
-            q.queued.remove(&file);
-            q.running.insert(file);
+        if !self.q.lock().unwrap().claim_now(file) {
+            return;
         }
         let me = self.clone();
         tokio::spawn(async move {
@@ -678,7 +691,7 @@ impl Indexer {
                 path,
             };
             let retry = me.run(&job).await;
-            me.q.lock().unwrap().running.remove(&job.file);
+            me.q.lock().unwrap().now_running.remove(&job.file);
             if retry {
                 me.push(job.prio, job.file, &job.source, &job.path);
             }
@@ -745,5 +758,25 @@ mod tests {
         h.push(j(Priority::Now, 3, 4));
         let order: Vec<i64> = std::iter::from_fn(|| h.pop().map(|j| j.file)).collect();
         assert_eq!(order, [4, 3, 2, 1], "priority first, then first in");
+    }
+
+    #[test]
+    fn a_play_does_not_wait_behind_a_background_job_for_the_same_file() {
+        let mut q = Queue::default();
+        // a background worker has file 7, waiting for the source to be free
+        q.running.insert(7);
+        q.queued.insert(8, Priority::Background);
+        assert!(q.claim_now(7), "the warm-up goes ahead");
+        assert!(!q.claim_now(7), "but only once at a time");
+        assert!(q.claim_now(8));
+        assert!(
+            !q.queued.contains_key(&8),
+            "the stale queued copy is dropped"
+        );
+        q.failed.insert(9, Instant::now());
+        assert!(
+            !q.claim_now(9),
+            "a file that failed today isn't tried again"
+        );
     }
 }

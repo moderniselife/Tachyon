@@ -216,9 +216,10 @@ async fn top_for(
     let mut services: Vec<String> = vec![];
     for c in charts {
         let w = if c.kind == "popular" { 0.5 } else { 1.0 };
-        if let Some(s) = &c.service {
-            if c.kind != "popular" && !services.contains(s) {
-                services.push(s.clone());
+        if c.service.is_some() && c.kind != "popular" {
+            let s = service_name(&c.name, c.service.as_deref().unwrap_or_default());
+            if !services.contains(&s) {
+                services.push(s);
             }
         }
         for it in &c.items {
@@ -720,5 +721,38 @@ mod tests {
             tags_of(&f),
             "Gritty \u{00B7} Drama \u{00B7} Crime \u{00B7} British"
         );
+    }
+}
+
+/// "Netflix" from a chart's name ("Top 10 shows on Netflix in Australia"); the service's id with a
+/// capital when the name doesn't say.
+fn service_name(chart: &str, id: &str) -> String {
+    if let Some((_, after)) = chart.split_once(" on ") {
+        let name = after.split(" in ").next().unwrap_or(after).trim();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    let mut c = id.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod service_names {
+    use super::service_name;
+
+    #[test]
+    fn services_are_named_as_people_know_them() {
+        assert_eq!(
+            service_name("Top 10 shows on Netflix in Australia", "netflix"),
+            "Netflix"
+        );
+        assert_eq!(
+            service_name("Top 10 films on Disney+ in Britain", "disney"),
+            "Disney+"
+        );
+        assert_eq!(service_name("Weekly chart", "stan"), "Stan");
     }
 }

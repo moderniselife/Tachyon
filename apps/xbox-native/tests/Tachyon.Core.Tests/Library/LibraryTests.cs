@@ -1,0 +1,169 @@
+using System.Linq;
+using System.Threading.Tasks;
+using Tachyon.Core;
+using Xunit;
+
+namespace Tachyon.Core.Tests
+{
+    public class LibraryTests
+    {
+        static string Cards(string prefix, int n, string next)
+        {
+            var items = string.Join(",", Enumerable.Range(1, n).Select(i => "{\"id\":\"" + prefix + i + "\",\"title\":\"" + prefix + i + "\",\"kind\":\"show\"}"));
+            return "{\"items\":[" + items + "],\"nextCursor\":" + (next == null ? "null" : "\"" + next + "\"") + "}";
+        }
+
+        const string Libs = "[{\"id\":\"l1\",\"name\":\"Shows\",\"kind\":\"shows\",\"count\":9,\"countLabel\":\"9 shows\"},{\"id\":\"l2\",\"name\":\"Films\",\"kind\":\"movies\",\"count\":3,\"countLabel\":\"3 films\"},{\"id\":\"l3\",\"name\":\"Songs\",\"kind\":\"music\"}]";
+
+        [Fact]
+        public async Task The_library_list_decodes_and_titles_ask_with_filter_sort_limit_and_cursor()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 2, "c2"));
+            var api = Make.Api(h);
+            var libs = await api.LibraryListAsync();
+            Assert.Equal(3, libs.Count);
+            Assert.Equal("9 shows", libs[0].CountLabel);
+            var page = await api.LibraryTitlesAsync("l1", "unwatched", "year", "c1", 60);
+            Assert.Equal("c2", page.NextCursor);
+            Assert.Equal("/api/v1/libraries", h.Requests[0].Uri.AbsolutePath);
+            Assert.Equal("/api/v1/libraries/l1/titles", h.Requests[1].Uri.AbsolutePath);
+            Assert.Equal("?filter=unwatched&sort=year&limit=60&cursor=c1", h.Requests[1].Uri.Query);
+        }
+
+        [Fact]
+        public async Task The_first_page_leaves_out_the_cursor()
+        {
+            var h = new StubHandler().Json(Cards("a", 1, null));
+            await Make.Api(h).LibraryTitlesAsync("l1", "all", "title", null);
+            Assert.Equal("?filter=all&sort=title&limit=60", h.Requests[0].Uri.Query);
+        }
+
+        [Fact]
+        public async Task It_pages_to_the_end_and_then_stops_asking()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 60, "c1")).Json(Cards("b", 60, "c2")).Json(Cards("c", 5, null));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            Assert.Equal("Shows", vm.Name);
+            Assert.Equal(60, vm.Items.Count);
+            Assert.False(vm.Done);
+            await vm.LoadMoreAsync();
+            await vm.LoadMoreAsync();
+            Assert.Equal(125, vm.Items.Count);
+            Assert.True(vm.Done);
+            Assert.Null(vm.Error);
+            var asked = h.Requests.Count;
+            await vm.LoadMoreAsync(); // nothing left: no request
+            Assert.Equal(asked, h.Requests.Count);
+            Assert.Equal("cursor=c2", h.Requests.Last().Uri.Query.Split('&').Last());
+            Assert.Equal(125, vm.Items.Select(c => c.Id).Distinct().Count());
+        }
+
+        [Fact]
+        public async Task The_next_page_is_wanted_when_the_last_cards_come_into_view()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 60, "c1"));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            Assert.False(vm.NeedsMore(10));
+            Assert.True(vm.NeedsMore(48));
+            Assert.True(vm.NeedsMore(59));
+        }
+
+        [Fact]
+        public async Task A_filter_starts_over_from_the_first_page()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 60, "c1")).Json(Cards("u", 2, null));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            await vm.ApplyFilter("unwatched");
+            Assert.Equal(2, vm.Items.Count);
+            Assert.Equal("u1", vm.Items[0].Id);
+            Assert.True(vm.Done);
+            Assert.Equal("?filter=unwatched&sort=title&limit=60", h.Requests.Last().Uri.Query);
+            await vm.ApplySort("year");
+            // the same sort again changes nothing
+            var n = h.Requests.Count;
+            await vm.ApplyFilter("unwatched");
+            Assert.Equal(n, h.Requests.Count);
+        }
+
+        [Fact]
+        public async Task A_failed_page_says_so_and_loads_on_trying_again()
+        {
+            var h = new StubHandler().Json(Libs).Throw(new System.Net.Http.HttpRequestException("x")).Json(Cards("a", 3, null));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            Assert.Equal("Can't reach the server.", vm.Error);
+            Assert.Empty(vm.Items);
+            Assert.False(vm.Loading);
+            Assert.False(vm.IsEmpty);
+            await vm.LoadMoreAsync();
+            Assert.Null(vm.Error);
+            Assert.Equal(3, vm.Items.Count);
+        }
+
+        [Fact]
+        public async Task A_library_with_nothing_in_it_is_empty_not_loading()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 0, null));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            Assert.True(vm.IsEmpty);
+        }
+
+        [Fact]
+        public async Task Films_have_no_binge_ready_or_returning_chips_and_shows_have_them_all()
+        {
+            var movies = new LibraryVm(Make.Api(new StubHandler().Json(Libs).Json(Cards("a", 1, null))), "l2");
+            await movies.StartAsync();
+            Assert.Equal(new[] { "all", "unwatched", "in-progress" }, movies.Filters.Select(f => f.Key));
+            var shows = new LibraryVm(Make.Api(new StubHandler().Json(Libs).Json(Cards("a", 1, null))), "l1");
+            await shows.StartAsync();
+            Assert.Equal(5, shows.Filters.Count());
+            Assert.Equal(new[] { "added", "title", "year", "released" }, shows.Sorts.Select(f => f.Key));
+        }
+
+        [Fact]
+        public async Task The_switcher_lists_only_video_libraries()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 1, null));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            Assert.Equal(new[] { "l1", "l2" }, vm.Switcher.Select(l => l.Id));
+        }
+
+        [Fact]
+        public async Task If_the_library_list_fails_the_titles_still_load()
+        {
+            var h = new StubHandler().Throw(new System.Net.Http.HttpRequestException("x")).Json(Cards("a", 2, null));
+            var vm = new LibraryVm(Make.Api(h), "l1");
+            await vm.StartAsync();
+            Assert.Null(vm.Name);
+            Assert.Equal(2, vm.Items.Count);
+            Assert.Null(vm.Error);
+        }
+
+        [Fact]
+        public async Task A_page_that_was_overtaken_by_a_new_filter_is_dropped()
+        {
+            var late = new TaskCompletionSource<Page<TitleCard>>();
+            var calls = 0;
+            var pager = new CursorPager<TitleCard>(cursor =>
+            {
+                calls++;
+                if (calls == 1) return late.Task;
+                return Task.FromResult(new Page<TitleCard> { Items = { new TitleCard { Id = "new" } } });
+            });
+            var first = pager.LoadMoreAsync();
+            Assert.True(pager.Loading);
+            pager.Reset();
+            var second = await pager.LoadMoreAsync();
+            Assert.Single(second);
+            late.SetResult(new Page<TitleCard> { Items = { new TitleCard { Id = "old" } }, NextCursor = "x" });
+            Assert.Null(await first);
+            Assert.Equal(new[] { "new" }, pager.Items.Select(i => i.Id));
+            Assert.True(pager.Done);
+        }
+    }
+}

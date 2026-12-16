@@ -1,0 +1,79 @@
+<Page
+    x:Class="Tachyon.XboxNative.SearchScreens.SearchPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    xmlns:lib="using:Tachyon.XboxNative.LibraryScreens">
+    <Page.Resources>
+        <Style x:Key="BareGridItemStyle" TargetType="GridViewItem">
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridViewItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="CardTemplate" x:DataType="lib:CardItem">
+            <design:PosterCard Title="{x:Bind Title}" Meta="{x:Bind Meta}" ImageUrl="{x:Bind ImageUrl}" Bg="{x:Bind Bg}"
+                               Progress="{x:Bind Progress}" Badge="{x:Bind Badge}" Margin="0,0,24,28" Click="OnCardClick" />
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- The search box: type with a keyboard, or press A on it for the on-screen keyboard. -->
+        <Grid Grid.Row="0" Margin="96,24,96,16" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="Box" Grid.Column="0" PlaceholderText="Search titles" FontSize="30" MinHeight="72" MaxWidth="1100" HorizontalAlignment="Left" Width="1100"
+                     InputScope="Search" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" VerticalContentAlignment="Center"
+                     TextChanged="OnTextChanged" KeyDown="OnBoxKeyDown" AutomationProperties.Name="Search titles" />
+            <Button x:Name="GoButton" Grid.Column="1" Style="{StaticResource TButtonStyle}" Content="Search" Click="OnSearchClick" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <!-- before anything is typed: Discover -->
+            <ScrollViewer x:Name="DiscoverScroll" Style="{StaticResource PageScrollerStyle}">
+                <StackPanel Spacing="36" Padding="0,0,0,120">
+                    <ContentControl x:Name="GenreChips" HorizontalContentAlignment="Stretch" />
+                    <StackPanel x:Name="DiscoverBody" Spacing="44" />
+                    <Grid x:Name="DiscoverBusy" Height="200" Visibility="Collapsed"><design:Spinner /></Grid>
+                    <design:ErrorView x:Name="DiscoverProblem" Visibility="Collapsed" Height="300" Margin="96,0,96,0" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- once something is typed: what the library has, then what it doesn't -->
+            <GridView x:Name="Cards" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
+                      ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource CardTemplate}" Padding="96,8,0,120">
+                <GridView.Footer>
+                    <StackPanel Spacing="24" Margin="0,0,0,0">
+                        <StackPanel x:Name="OutsideSection" Visibility="Collapsed" Spacing="10">
+                            <TextBlock Text="Not in the library" Style="{StaticResource RowTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                            <ScrollViewer Style="{StaticResource RowScrollerStyle}" Margin="-96,0,0,0">
+                                <StackPanel x:Name="OutsideRow" Style="{StaticResource RowStackStyle}" />
+                            </ScrollViewer>
+                        </StackPanel>
+                    </StackPanel>
+                </GridView.Footer>
+            </GridView>
+
+            <Grid x:Name="Busy" Visibility="Collapsed"><design:Spinner /></Grid>
+            <design:ErrorView x:Name="Problem" Visibility="Collapsed" Margin="96,0,96,0" />
+            <StackPanel x:Name="NoResults" Visibility="Collapsed" Margin="96,24,96,0" Spacing="24" VerticalAlignment="Top">
+                <TextBlock x:Name="NoResultsText" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" />
+                <Button x:Name="RequestIt" Style="{StaticResource PrimaryButtonStyle}" Content="Request it" Click="OnRequestIt" HorizontalAlignment="Left" Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

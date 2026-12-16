@@ -1,0 +1,57 @@
+<Page
+    x:Class="Tachyon.XboxNative.MusicScreens.MusicPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    xmlns:ms="using:Tachyon.XboxNative.MusicScreens">
+    <Page.Resources>
+        <!-- the tiles are the focus targets, so the grids' own item boxes stay out of the way -->
+        <Style x:Key="BareGridItemStyle" TargetType="GridViewItem">
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridViewItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="TileTemplate">
+            <ms:MusicTile />
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="32" Margin="96,24,96,16">
+            <TextBlock Text="Music" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+            <ContentControl x:Name="TabChips" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Spacing="16" Margin="96,0,96,0">
+            <Grid x:Name="Busy" Height="120" Visibility="Collapsed"><design:Spinner /></Grid>
+            <design:ErrorView x:Name="Problem" Visibility="Collapsed" Height="260" />
+            <TextBlock x:Name="Empty" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
+        </StackPanel>
+
+        <ScrollViewer x:Name="PicksScroller" Grid.Row="2" Style="{StaticResource PageScrollerStyle}">
+            <StackPanel x:Name="PicksBody" Spacing="28" Padding="0,0,0,120" />
+        </ScrollViewer>
+
+        <GridView x:Name="AlbumsGrid" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
+                  ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource TileTemplate}"
+                  ContainerContentChanging="OnAlbumContainer" Padding="96,8,0,120" />
+
+        <GridView x:Name="ArtistsGrid" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
+                  ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource TileTemplate}"
+                  ContainerContentChanging="OnArtistContainer" Padding="96,8,0,120" />
+    </Grid>
+</Page>

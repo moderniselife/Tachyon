@@ -133,9 +133,7 @@ pub async fn by_author(pool: &PgPool, author: &str) -> Vec<Value> {
         &[
             ("author", author),
             ("limit", "20"),
-            // what readers want to read: sorting by editions put Alice in Wonderland and
-            // A Christmas Carol first under Fantasy
-            ("sort", "want_to_read"),
+            ("sort", "editions"),
             ("fields", "key,title,author_name,first_publish_year,cover_i"),
         ],
         "docs",
@@ -157,7 +155,7 @@ pub const SUBJECTS: &[(&str, &str)] = &[
     ("horror", "Horror"),
 ];
 
-/// Well-known books in a subject that no books library has, from Open Library.
+/// Books readers want in a subject that no books library has, from Open Library.
 pub async fn by_subject(pool: &PgPool, subject: &str) -> Vec<Value> {
     if !SUBJECTS.iter().any(|s| s.0 == subject) {
         return vec![];
@@ -168,7 +166,9 @@ pub async fn by_subject(pool: &PgPool, subject: &str) -> Vec<Value> {
         &[
             ("subject", subject),
             ("limit", "30"),
-            ("sort", "editions"),
+            // what readers want to read: sorting by editions put Alice in Wonderland and
+            // A Christmas Carol first under Fantasy
+            ("sort", "want_to_read"),
             ("fields", "key,title,author_name,first_publish_year,cover_i"),
         ],
         "docs",

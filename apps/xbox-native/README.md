@@ -7,6 +7,9 @@ router, and one place per area (`App/Shell/RouteTable.cs`) where each screen reg
 - `App/` the screens (UWP); `Core/` the API client and models (netstandard2.0, no UI);
   `tests/Tachyon.Core.Tests` unit tests for Core (`dotnet test tests/Tachyon.Core.Tests`).
 - The UWP app builds only on Windows (CI: `xbox-native`); Core tests run anywhere (`xbox-native-core`).
+  `tools/uwpcheck.sh` compiles the app's C# against the real UWP references on Linux or macOS in a
+  few seconds (UWP has sealed `Border`, no `VirtualKey.Play`, controls split across namespaces), so
+  run it before every push. It doesn't check XAML markup; CI does.
 - Same package publisher (`CN=Tachyon`) as the wrapper, so the same signing certificate works.
 - Nightly asset: `Tachyon-Xbox-Native-x64.zip` (Developer Mode, run `Install.ps1`).
 

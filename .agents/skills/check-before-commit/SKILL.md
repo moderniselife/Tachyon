@@ -14,6 +14,7 @@ Run the checks for every part the change touched.
 | `web/` | `npx tsc --noEmit -p .`, `npx eslint src`, `npx vitest run` |
 | `apps/android/` | `./gradlew :app:compilePlayDebugKotlin :app:compilePlayDebugUnitTestKotlin` (full tests: `testPlayDebugUnitTest`) |
 | `apps/apple/` | macOS only: build in Xcode. Otherwise read the Swift twice for type mismatches and missing imports, and check CI's Apple job after pushing |
+| `apps/xbox-native/` | `apps/xbox-native/tools/uwpcheck.sh` (the app's C# against the real UWP references, on Linux too), `dotnet test apps/xbox-native/tests/Tachyon.Core.Tests`. Pull requests from a fork get no CI until they're approved, so this is the only compile before review |
 | `docs/site` | `python3 docs/site/build.py --check` |
 
 Then:

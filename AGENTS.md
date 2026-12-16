@@ -79,6 +79,16 @@ Apple (`apps/apple/`, macOS with Xcode only): run `xcodegen`, then build and tes
 with `xcodebuild`. The `TachyonKit` tests live in `apps/apple/Tests/TachyonKitTests` (target
 `TachyonKitTests`). Without a Mac, CI compiles and tests the Apple apps on every push.
 
+Native Xbox (`apps/xbox-native/`): the UWP app only builds on Windows, but its C# can be compiled
+against the real UWP references anywhere. Run it before every push that touches `App/`:
+
+```bash
+apps/xbox-native/tools/uwpcheck.sh                 # UWP C# errors in seconds (first run sets up ~70 MB)
+dotnet test apps/xbox-native/tests/Tachyon.Core.Tests
+```
+
+It doesn't check XAML markup or packaging; CI's "Xbox native (UWP build)" job does.
+
 Docs site (`docs/site`): `python3 docs/site/build.py --check`.
 
 ## How the server is put together

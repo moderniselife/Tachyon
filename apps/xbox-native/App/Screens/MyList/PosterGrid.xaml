@@ -1,0 +1,43 @@
+<UserControl
+    x:Class="Tachyon.XboxNative.ListScreens.PosterGrid"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    xmlns:lib="using:Tachyon.XboxNative.LibraryScreens"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <!-- the cards are the focus targets, so the grid's own item boxes stay out of the way -->
+        <Style x:Key="BareGridItemStyle" TargetType="GridViewItem">
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridViewItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="CardTemplate" x:DataType="lib:CardItem">
+            <design:PosterCard Title="{x:Bind Title}" Meta="{x:Bind Meta}" ImageUrl="{x:Bind ImageUrl}" Bg="{x:Bind Bg}"
+                               Progress="{x:Bind Progress}" Badge="{x:Bind Badge}" Margin="0,0,24,28" Click="OnCardClick" />
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <GridView x:Name="Cards" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False"
+              ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource CardTemplate}"
+              ContainerContentChanging="OnContainerContentChanging" Padding="96,0,0,120">
+        <GridView.Header>
+            <ContentControl x:Name="HeaderHost" HorizontalContentAlignment="Stretch" Margin="0,24,96,24" IsTabStop="False" />
+        </GridView.Header>
+        <GridView.Footer>
+            <StackPanel Margin="0,0,96,0" MinHeight="160" Spacing="16">
+                <Grid x:Name="Busy" Height="120" Visibility="Collapsed"><design:Spinner /></Grid>
+                <design:ErrorView x:Name="Problem" Visibility="Collapsed" Height="260" />
+                <TextBlock x:Name="Empty" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" Margin="0,24,0,0" />
+            </StackPanel>
+        </GridView.Footer>
+    </GridView>
+</UserControl>

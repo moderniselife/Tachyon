@@ -184,6 +184,22 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
         }
     }
 
+    var requestingEpisode by mutableStateOf<dev.tachyon.android.data.EpisodeRef?>(null)
+    val requestedEpisodes = mutableStateListOf<dev.tachyon.android.data.EpisodeRef>()
+
+    fun requestEpisode(season: Int, episode: Int) {
+        val tmdb = missing?.tmdbId ?: return
+        val ref = dev.tachyon.android.data.EpisodeRef(season, episode)
+        requestingEpisode = ref
+        requestError = null
+        viewModelScope.launch {
+            runCatching { app.api.createRequest("tv", tmdb, null, listOf(ref)) }
+                .onSuccess { requestedEpisodes.add(ref) }
+                .onFailure { requestError = it.message }
+            requestingEpisode = null
+        }
+    }
+
     fun requestSeason(n: Int) {
         val tmdb = missing?.tmdbId ?: return
         requesting = n

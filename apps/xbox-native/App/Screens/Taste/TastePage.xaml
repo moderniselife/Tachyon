@@ -1,0 +1,120 @@
+<Page
+    x:Class="Tachyon.XboxNative.TasteScreens.TastePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design">
+    <Page.Resources>
+        <Style x:Key="BareGridItemStyle" TargetType="GridViewItem">
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridViewItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Welcome -->
+        <StackPanel x:Name="WelcomePanel" Grid.Row="0" Margin="96,0,96,0" MaxWidth="1100" HorizontalAlignment="Left" VerticalAlignment="Center" Spacing="28">
+            <TextBlock x:Name="WelcomeFor" Style="{StaticResource MetaStyle}" />
+            <TextBlock x:Name="WelcomeHead" Style="{StaticResource HeroTitleStyle}" FontSize="72" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" />
+            <TextBlock Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}"
+                       Text="Pick a few genres, shows and movies. Search turns into a Discover page built around them, on every device this profile signs in to." />
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <Button x:Name="StartButton" Style="{StaticResource PrimaryButtonStyle}" Content="Start" Click="OnStart" />
+                <Button Style="{StaticResource TButtonStyle}" Content="Skip for now" Click="OnSkip" />
+            </StackPanel>
+            <TextBlock Style="{StaticResource MetaStyle}" TextWrapping="Wrap"
+                       Text="Change your picks any time in Settings, Your taste. Other profiles on this account get their own." />
+        </StackPanel>
+
+        <!-- Genres -->
+        <GridView x:Name="GenreGrid" Grid.Row="0" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
+                  ItemContainerStyle="{StaticResource BareGridItemStyle}" Padding="96,0,0,140">
+            <GridView.Header>
+                <StackPanel Spacing="16" Margin="0,24,96,24">
+                    <StackPanel Orientation="Horizontal" Spacing="24">
+                        <Button x:Name="GenreBack" Style="{StaticResource TButtonStyle}" Content="Back" Click="OnGenreBack" />
+                        <TextBlock Text="Step 1 of 2" Style="{StaticResource MetaStyle}" VerticalAlignment="Center" />
+                        <Button x:Name="GenreSkip" Style="{StaticResource TButtonStyle}" Content="Skip for now" Click="OnSkip" />
+                    </StackPanel>
+                    <TextBlock Text="What are you in the mood for?" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock Text="Select once if you love it. Select again if it's not for you, and we'll keep it out of the way. A third time clears it."
+                               Style="{StaticResource MetaStyle}" TextWrapping="Wrap" />
+                </StackPanel>
+            </GridView.Header>
+            <GridView.Footer>
+                <Grid x:Name="GenreBusy" Height="160" Visibility="Collapsed"><design:Spinner /></Grid>
+            </GridView.Footer>
+        </GridView>
+
+        <!-- Shows and movies -->
+        <GridView x:Name="TitleGrid" Grid.Row="0" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
+                  ItemContainerStyle="{StaticResource BareGridItemStyle}" Padding="96,0,0,140">
+            <GridView.Header>
+                <StackPanel Spacing="16" Margin="0,24,96,24">
+                    <StackPanel Orientation="Horizontal" Spacing="24">
+                        <Button Style="{StaticResource TButtonStyle}" Content="Back" Click="OnTitlesBack" />
+                        <TextBlock Text="Step 2 of 2" Style="{StaticResource MetaStyle}" VerticalAlignment="Center" />
+                        <Button x:Name="TitlesSkip" Style="{StaticResource TButtonStyle}" Content="Skip for now" Click="OnSkip" />
+                    </StackPanel>
+                    <TextBlock x:Name="TitlesHead" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <ToggleButton x:Name="ShowsChip" Style="{StaticResource ChipStyle}" Content="Shows" Click="OnShowsChip" />
+                        <ToggleButton x:Name="MoviesChip" Style="{StaticResource ChipStyle}" Content="Movies" Click="OnMoviesChip" />
+                    </StackPanel>
+                    <TextBox x:Name="QueryBox" FontSize="30" MinHeight="72" Width="900" HorizontalAlignment="Left" InputScope="Search"
+                             IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" VerticalContentAlignment="Center" TextChanged="OnQueryChanged" />
+                </StackPanel>
+            </GridView.Header>
+            <GridView.Footer>
+                <StackPanel Margin="0,0,96,0" MinHeight="160">
+                    <Grid x:Name="TitlesBusy" Height="160" Visibility="Collapsed"><design:Spinner /></Grid>
+                    <TextBlock x:Name="TitlesMessage" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" Margin="0,24,0,0" />
+                </StackPanel>
+            </GridView.Footer>
+        </GridView>
+
+        <!-- Done -->
+        <StackPanel x:Name="DonePanel" Grid.Row="0" Margin="96,0,96,0" MaxWidth="1100" HorizontalAlignment="Left" VerticalAlignment="Center" Spacing="28" Visibility="Collapsed">
+            <Border Width="72" Height="72" CornerRadius="36" Background="{StaticResource InkBrush}" HorizontalAlignment="Left">
+                <design:TIcon Glyph="Check" Size="40" Foreground="{StaticResource GroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock x:Name="DoneHead" Style="{StaticResource HeroTitleStyle}" FontSize="72" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" />
+            <TextBlock Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}"
+                       Text="Discover is built from these now. It keeps learning as you watch: finishing a show counts for more than trying an episode." />
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <Button x:Name="OpenDiscover" Style="{StaticResource PrimaryButtonStyle}" Content="Open Discover" Click="OnOpenDiscover" />
+                <Button Style="{StaticResource TButtonStyle}" Content="Change picks" Click="OnChangePicks" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- the bar at the bottom of the two picking steps -->
+        <Border x:Name="Bar" Grid.Row="1" Visibility="Collapsed" Margin="96,0,96,32" Padding="32,16,16,16" CornerRadius="32" Background="{StaticResource FrostBrush}">
+            <Grid ColumnSpacing="24">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="BarPosters" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="BarTitle" Style="{StaticResource BodyStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock x:Name="BarSub" Style="{StaticResource MetaStyle}" />
+                </StackPanel>
+                <Button x:Name="BarAction" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Click="OnBarAction" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

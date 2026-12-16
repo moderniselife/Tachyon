@@ -1,0 +1,198 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Tachyon.Core;
+using Xunit;
+
+namespace Tachyon.Core.Tests
+{
+    public class SearchTests
+    {
+        static readonly Func<int, CancellationToken, Task> NoWait = (ms, ct) => Task.CompletedTask;
+
+        const string Found = "{\"items\":[{\"id\":\"t1\",\"title\":\"Severance\",\"kind\":\"show\"},{\"id\":\"t2\",\"title\":\"Sev\",\"kind\":\"movie\"}]}";
+        const string Tmdb = "{\"items\":[{\"mediaType\":\"tv\",\"tmdbId\":42,\"title\":\"Severance\",\"year\":2022,\"status\":\"none\",\"titleId\":\"t1\"},{\"mediaType\":\"movie\",\"tmdbId\":7,\"title\":\"Sevens\",\"year\":2001,\"poster\":\"/p.jpg\",\"status\":\"pending\"}]}";
+
+        [Fact]
+        public async Task Typing_searches_the_library_and_shows_what_it_found()
+        {
+            var h = new StubHandler().Json(Found);
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.SearchAsync("  sev ");
+            Assert.Equal(SearchState.Done, vm.State);
+            Assert.Equal(2, vm.Results.Count);
+            Assert.Equal("/api/v1/search", h.Requests[0].Uri.AbsolutePath);
+            Assert.Equal("?q=sev", h.Requests[0].Uri.Query);
+            Assert.Single(h.Requests); // requests are off: no look outside
+            Assert.Empty(vm.Outside);
+        }
+
+        [Fact]
+        public async Task With_requests_on_it_also_lists_titles_the_library_does_not_have()
+        {
+            var h = new StubHandler().Json(Found).Json(Tmdb);
+            var vm = new SearchVm(Make.Api(h), NoWait) { OutsideEnabled = true };
+            await vm.SearchAsync("sev");
+            Assert.Equal("/api/v1/requests/search", h.Requests[1].Uri.AbsolutePath);
+            // the first TMDB match is already in the library (it has a TitleId)
+            Assert.Single(vm.Outside);
+            Assert.Equal("Sevens", vm.Outside[0].Title);
+            Assert.False(vm.HasNothing);
+        }
+
+        [Fact]
+        public async Task Looking_outside_failing_does_not_fail_the_search()
+        {
+            var h = new StubHandler().Json(Found).Throw(new System.Net.Http.HttpRequestException("x"));
+            var vm = new SearchVm(Make.Api(h), NoWait) { OutsideEnabled = true };
+            await vm.SearchAsync("sev");
+            Assert.Equal(SearchState.Done, vm.State);
+            Assert.Null(vm.Error);
+            Assert.Empty(vm.Outside);
+        }
+
+        [Fact]
+        public async Task Nothing_found_anywhere_is_nothing()
+        {
+            var h = new StubHandler().Json("{\"items\":[]}");
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.SearchAsync("zzz");
+            Assert.True(vm.HasNothing);
+        }
+
+        [Fact]
+        public async Task A_failed_search_says_what_happened()
+        {
+            var h = new StubHandler().Throw(new System.Net.Http.HttpRequestException("x"));
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.SearchAsync("a");
+            Assert.Equal(SearchState.Failed, vm.State);
+            Assert.Equal("Can't reach the server.", vm.Error);
+        }
+
+        [Fact]
+        public async Task Clearing_the_box_goes_back_to_discover_without_asking_the_server()
+        {
+            var h = new StubHandler().Json(Found);
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.SearchAsync("sev");
+            await vm.SearchAsync("   ");
+            Assert.Equal(SearchState.Idle, vm.State);
+            Assert.Empty(vm.Results);
+            Assert.Single(h.Requests);
+        }
+
+        [Fact]
+        public async Task A_newer_search_overtakes_an_older_one_that_is_still_waiting()
+        {
+            var release = new TaskCompletionSource<bool>();
+            var first = true;
+            Func<int, CancellationToken, Task> wait = async (ms, ct) =>
+            {
+                if (first) { first = false; await Task.Delay(Timeout.Infinite, ct); }
+                await release.Task;
+            };
+            var h = new StubHandler().Json(Found);
+            var vm = new SearchVm(Make.Api(h), wait);
+            var older = vm.SearchAsync("s");
+            var newer = vm.SearchAsync("se");
+            release.SetResult(true);
+            await Task.WhenAll(older, newer);
+            Assert.Single(h.Requests);
+            Assert.Equal("?q=se", h.Requests[0].Uri.Query);
+            Assert.Equal("se", vm.Query);
+        }
+
+        [Fact]
+        public async Task The_search_key_skips_the_wait()
+        {
+            var waited = false;
+            var h = new StubHandler().Json(Found);
+            var vm = new SearchVm(Make.Api(h), (ms, ct) => { waited = true; return Task.CompletedTask; });
+            await vm.SearchAsync("sev", immediate: true);
+            Assert.False(waited);
+        }
+
+        // ---- Discover ----
+
+        const string Page0 = "{\"pick\":{\"id\":\"p1\",\"title\":\"Tonight\",\"reason\":\"Because you liked X\"},\"genres\":[{\"id\":\"g1\",\"name\":\"Drama\"},{\"id\":\"g2\",\"name\":\"Comedy\"}],\"personalised\":true," +
+            "\"rows\":[{\"id\":\"r1\",\"title\":\"Row one\",\"items\":[{\"id\":\"a\",\"title\":\"A\",\"reason\":\"Because you liked Severance\"}]},{\"id\":\"r2\",\"title\":\"Row two\",\"style\":\"landscape\",\"items\":[]}]," +
+            "\"requestRows\":[{\"id\":\"q0\",\"title\":\"Start\",\"after\":0},{\"id\":\"q1\",\"title\":\"After one\",\"after\":1,\"items\":[{\"mediaType\":\"movie\",\"tmdbId\":5,\"title\":\"M\"}]},{\"id\":\"q9\",\"title\":\"End\",\"after\":9}]}";
+
+        [Fact]
+        public async Task Discover_decodes_and_puts_the_request_rows_among_the_library_rows()
+        {
+            var h = new StubHandler().Json(Page0);
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.LoadDiscoverAsync();
+            Assert.Equal("/api/v1/discover", h.Requests[0].Uri.AbsolutePath);
+            Assert.Equal("", h.Requests[0].Uri.Query);
+            var p = vm.Discover;
+            Assert.True(p.Personalised);
+            Assert.Equal("Because you liked X", p.Pick.Reason);
+            Assert.Equal("Because you liked Severance", p.Rows[0].Items[0].Reason);
+            Assert.True(p.Rows[1].Landscape);
+            Assert.Equal(new[] { "request-q0", "library-r1", "request-q1", "library-r2", "request-q9" }, p.Sections().Select(s => s.Key));
+            Assert.Equal(5, p.RequestRows[1].Items[0].TmdbId);
+        }
+
+        [Fact]
+        public async Task Genre_something_else_and_surprise_ask_for_the_right_page()
+        {
+            var h = new StubHandler().Json(Page0).Json(Page0).Json(Page0).Json(Page0);
+            var vm = new SearchVm(Make.Api(h), NoWait, n => n - 1);
+            await vm.LoadDiscoverAsync();
+            await vm.ChooseGenreAsync("g1");
+            Assert.Equal("?genre=g1", h.Requests[1].Uri.Query);
+            await vm.NextPickAsync();
+            Assert.Equal("?pick=1&genre=g1", h.Requests[2].Uri.Query);
+            await vm.SurpriseAsync();
+            Assert.Equal("?pick=11&genre=g2", h.Requests[3].Uri.Query);
+            Assert.Equal("g2", vm.Genre);
+        }
+
+        [Fact]
+        public async Task A_failure_after_a_page_is_shown_keeps_the_page_and_a_first_failure_shows()
+        {
+            var h = new StubHandler().Throw(new System.Net.Http.HttpRequestException("x")).Json(Page0).Throw(new System.Net.Http.HttpRequestException("x"));
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.LoadDiscoverAsync();
+            Assert.Equal("Can't reach the server.", vm.DiscoverError);
+            Assert.False(vm.DiscoverLoading);
+            await vm.LoadDiscoverAsync();
+            Assert.Null(vm.DiscoverError);
+            await vm.NextPickAsync();
+            Assert.Null(vm.DiscoverError);
+            Assert.NotNull(vm.Discover);
+        }
+
+        [Fact]
+        public async Task Not_interested_tells_the_server_then_shows_another_pick()
+        {
+            var h = new StubHandler().Empty().Json(Page0);
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.NotInterestedAsync("p1");
+            Assert.Equal("/api/v1/titles/p1/not-interested", h.Requests[0].Uri.AbsolutePath);
+            Assert.Equal("POST", h.Requests[0].Method.Method);
+            Assert.Equal("?pick=1", h.Requests[1].Uri.Query);
+        }
+
+        [Fact]
+        public async Task An_opened_discover_card_is_reported_and_a_failure_is_ignored()
+        {
+            var h = new StubHandler().Empty().Throw(new System.Net.Http.HttpRequestException("x"));
+            var api = Make.Api(h);
+            await api.RecordDiscoverOpenAsync("a");
+            Assert.Contains("\"titleId\":\"a\"", h.Requests[0].Body);
+            Assert.Contains("\"source\":\"discover\"", h.Requests[0].Body);
+            await api.RecordDiscoverOpenAsync("b");
+        }
+
+        [Fact]
+        public void The_tmdb_route_argument_names_the_kind_and_the_id()
+        {
+            Assert.Equal("tv:1399", SearchRoutes.TmdbArg("tv", 1399));
+        }
+    }
+}

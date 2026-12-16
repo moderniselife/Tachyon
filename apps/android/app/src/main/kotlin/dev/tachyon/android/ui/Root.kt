@@ -556,11 +556,11 @@ private fun Shell(
                         val sel = it2.match(current)
                         val hl by androidx.compose.animation.animateColorAsState(if (sel) TColors.Text else Color.Transparent, androidx.compose.animation.core.tween(240, easing = TEase), label = "navHl")
                         if (it2.route == Routes.SEARCH) {
-                            Box(Modifier.tvClickable(999f, true) { go(it2.route) }.background(if (sel) TColors.Fill else Color.Transparent, CircleShape).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Box(Modifier.background(if (sel) TColors.Fill else Color.Transparent, CircleShape).tvInsetClickable { go(it2.route) }.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 androidx.compose.material3.Icon(TIcons.Search, contentDescription = "Search", tint = if (sel) TColors.Text else TColors.Ink2, modifier = Modifier.size(18.dp))
                             }
                         } else {
-                            Row(Modifier.tvClickable(999f, true) { go(it2.route) }.background(hl, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.background(hl, CircleShape).tvInsetClickable(onLight = sel) { go(it2.route) }.padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(it2.label, color = if (sel) TColors.Ground else TColors.Ink2, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp, maxLines = 1)
                                 if (it2.route == Routes.MORE) androidx.compose.material3.Icon(TIcons.Down, contentDescription = null, tint = if (sel) TColors.Ground else TColors.Ink2, modifier = Modifier.padding(start = 4.dp).size(14.dp))
                             }

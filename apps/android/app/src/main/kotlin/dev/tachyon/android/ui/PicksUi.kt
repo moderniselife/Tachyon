@@ -83,7 +83,7 @@ fun MusicPicksSection(vm: PicksVm, openAlbum: (String) -> Unit, discover: Boolea
             p.value.rows.forEachIndexed { i, r ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PickTitle(r.title)
-                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(r.items, key = { it.id }) { a -> AlbumTile(a) { openAlbum(a.id) } }
                     }
                 }
@@ -92,7 +92,7 @@ fun MusicPicksSection(vm: PicksVm, openAlbum: (String) -> Unit, discover: Boolea
             if (wanted == null && p.value.suggestedArtists.isNotEmpty()) {
                 PickTitle(p.value.suggestedTitle ?: "Artists you might like")
                 vm.error?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
-                LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(p.value.suggestedArtists, key = { it.mbid }) { s ->
                         Column(Modifier.width(200.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(s.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -131,7 +131,7 @@ fun BookPicksSection(vm: PicksVm, onOpen: (BookCard) -> Unit, discover: Boolean 
         shelves.forEachIndexed { i, r ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PickTitle(r.title)
-                LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(r.items, key = { it.id }) { b ->
                         Column(Modifier.width(110.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             ArtBox(b.art, b.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvClickable(10f, tv) { onOpen(b) }, corner = 10.dp, titleSize = 14)
@@ -145,7 +145,7 @@ fun BookPicksSection(vm: PicksVm, onOpen: (BookCard) -> Unit, discover: Boolean 
         if (wanted == null && p.suggestedBooks.isNotEmpty()) {
             PickTitle(p.suggestedTitle ?: "More by authors you read")
             vm.error?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
-            LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(p.suggestedBooks, key = { it.work }) { b ->
                     Column(Modifier.width(220.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(b.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -176,7 +176,7 @@ private fun WantedRowView(row: PickRequestRow, vm: PicksVm, form: String) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PickTitle(row.title)
         vm.error?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
-        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(row.items, key = { "${it.kind}-${it.id}" }) { item ->
                 val artist = item.kind == "artist"
                 val w = if (artist) (if (tv) 130.dp else 150.dp) else 110.dp

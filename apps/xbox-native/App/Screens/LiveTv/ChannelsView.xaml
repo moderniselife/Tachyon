@@ -1,0 +1,85 @@
+<UserControl
+    x:Class="Tachyon.XboxNative.LiveScreens.ChannelsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    xmlns:live="using:Tachyon.XboxNative.LiveScreens"
+    IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <UserControl.Resources>
+        <!-- the card and its favourite button are the focus targets, so the list's own item boxes stay out of the way -->
+        <Style x:Key="BareListItemStyle" TargetType="ListViewItem">
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <ContentPresenter HorizontalContentAlignment="Stretch" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="RowTemplate" x:DataType="live:ChannelRow">
+            <Grid Margin="0,0,96,16" ColumnSpacing="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0" Style="{StaticResource CardButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        Click="OnCardClick" AutomationProperties.Name="{x:Bind Title}">
+                    <Border Background="{StaticResource SurfaceBrush}" CornerRadius="22" Padding="20">
+                        <Grid ColumnSpacing="24">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <live:ChannelLogo Grid.Column="0" Width="120" Height="120" LogoUrl="{x:Bind LogoUrl}" Number="{x:Bind Number}" />
+                            <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Title}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}"
+                                           TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}" Style="{StaticResource MetaStyle}"
+                                           TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBlock Text="{x:Bind NowLine, Mode=OneWay}" FontSize="24" Foreground="{StaticResource Ink2Brush}"
+                                           TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <design:TProgressBar Value="{x:Bind Progress, Mode=OneWay}" Visibility="{x:Bind NowBar, Mode=OneWay}" Margin="0,2,0,2" />
+                                <TextBlock Text="{x:Bind NextLine, Mode=OneWay}" Visibility="{x:Bind NextVisibility, Mode=OneWay}" Style="{StaticResource MetaStyle}"
+                                           Foreground="{StaticResource Ink3Brush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Button>
+                <Button Grid.Column="1" Style="{StaticResource TButtonStyle}" Padding="28,0" VerticalAlignment="Center" FontSize="22"
+                        Content="{x:Bind FavLabel, Mode=OneWay}" AutomationProperties.Name="{x:Bind FavName, Mode=OneWay}" Click="OnFavClick" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Spacing="16" Margin="0,0,0,16">
+            <TextBox x:Name="Box" PlaceholderText="Find a channel by name or number" FontSize="28" MinHeight="68" Width="900" HorizontalAlignment="Left"
+                     Margin="96,0,96,0" InputScope="Search" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" VerticalContentAlignment="Center"
+                     TextChanged="OnTextChanged" AutomationProperties.Name="Find a channel" />
+            <ContentControl x:Name="NetworkChips" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
+            <TextBlock x:Name="NoticeText" Margin="96,0,96,0" Style="{StaticResource MetaStyle}" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" />
+        </StackPanel>
+
+        <ListView x:Name="RowList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False"
+                  ItemContainerStyle="{StaticResource BareListItemStyle}" ItemTemplate="{StaticResource RowTemplate}"
+                  ContainerContentChanging="OnContainerContentChanging" Padding="96,0,0,120">
+            <ListView.Footer>
+                <StackPanel Margin="0,0,96,0" MinHeight="120" Spacing="16">
+                    <Grid x:Name="Busy" Height="120" Visibility="Collapsed"><design:Spinner /></Grid>
+                    <design:ErrorView x:Name="Problem" Visibility="Collapsed" Height="260" />
+                    <TextBlock x:Name="Empty" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" Margin="0,24,0,0" />
+                </StackPanel>
+            </ListView.Footer>
+        </ListView>
+    </Grid>
+</UserControl>

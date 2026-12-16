@@ -44,6 +44,8 @@ namespace Tachyon.XboxNative.Player
         ApiClient api;
         PlayerArgs args;
         bool gone;
+        /// <summary>A live channel (Live TV): nothing to scrub, seek, resume or queue.</summary>
+        bool IsLive { get { return args != null && !string.IsNullOrEmpty(args.ChannelId); } }
 
         // the layers over the video
         readonly Grid surface = new Grid { Background = new SolidColorBrush(Windows.UI.Colors.Transparent) };
@@ -201,6 +203,12 @@ namespace Tachyon.XboxNative.Player
         {
             try
             {
+                if (IsLive)
+                {
+                    lastTitleId = args.ChannelId;
+                    await engine.OpenChannelAsync(args.ChannelId);
+                    return;
+                }
                 var opts = new OpenOptions { StartMs = args.StartMs, FileId = args.FileId, AudioIndex = args.AudioIndex, SubtitleIndex = args.SubtitleIndex };
                 Party joined = null;
                 if (!string.IsNullOrEmpty(args.PartyCode))
@@ -266,12 +274,14 @@ namespace Tachyon.XboxNative.Player
             lastItem = s.Title;
 
             chrome.Heading = PlayerHeading.Heading(s.Title);
-            chrome.Subheading = PlayerHeading.Subheading(s.Title);
+            chrome.Subheading = IsLive ? "Live" : PlayerHeading.Subheading(s.Title);
+            chrome.ShowScrubber = !IsLive;
+            chrome.ShowSeekButtons = !IsLive;
             chrome.ShowPrevious = args.Queue != null;
             chrome.ShowNext = HasNextPage;
             chrome.Scrubber.Chapters = s.Chapters;
             SetTrickplay(s.Trickplay);
-            if (s.Trickplay == null) { var _ = LoadTrickplayAsync(s.Title.Id); }
+            if (s.Trickplay == null && !IsLive) { var _ = LoadTrickplayAsync(s.Title.Id); }
             RefreshChips();
             UpdateNextCard();
             Poke();
@@ -449,6 +459,7 @@ namespace Tachyon.XboxNative.Player
         async Task ReopenAsync(long? startMs)
         {
             if (engine == null) return;
+            if (IsLive) { await engine.OpenChannelAsync(args.ChannelId); return; }
             var id = lastTitleId ?? args.TitleId;
             if (string.IsNullOrEmpty(id)) return;
             await engine.OpenAsync(id, new OpenOptions { StartMs = startMs });
@@ -593,7 +604,7 @@ namespace Tachyon.XboxNative.Player
         /// <summary>A seek from the keys while the controls are hidden: a small note says how far and where.</summary>
         void Seek(long deltaMs)
         {
-            if (engine == null) return;
+            if (engine == null || IsLive) return;
             var target = PlaybackLogic.Seek(engine.PositionMs, deltaMs, engine.DurationMs);
             engine.SeekBy(deltaMs);
             toast.Show((deltaMs > 0 ? "+" : "−") + (Math.Abs(deltaMs) / 1000).ToString(CultureInfo.InvariantCulture) + " s · " + PlayerClock.Format(target), 900);
@@ -643,7 +654,7 @@ namespace Tachyon.XboxNative.Player
         {
             chrome.TopChips.Children.Clear();
             var s = engine == null ? null : engine.Session;
-            if (s == null) return;
+            if (s == null || IsLive) return; // a channel has no tracks to choose, chapters or versions (Live TV has its own party later)
             AddChip("Audio", OpenAudioMenu);
             AddChip("Subtitles", OpenSubtitleMenu);
             if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);

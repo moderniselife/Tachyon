@@ -1,0 +1,64 @@
+<UserControl
+    x:Class="Tachyon.XboxNative.LiveScreens.GuideView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    xmlns:live="using:Tachyon.XboxNative.LiveScreens"
+    IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <UserControl.Resources>
+        <Style x:Key="BareRowItemStyle" TargetType="ListViewItem">
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <ContentPresenter HorizontalContentAlignment="Stretch" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="GuideRowTemplate">
+            <live:GuideRowView Margin="0,0,96,0" />
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- move the window in time (also for a mouse, which has no D-pad to carry the focus along) -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="16" Margin="96,0,96,12">
+            <Button x:Name="EarlierButton" Style="{StaticResource TButtonStyle}" Padding="28,0" MinHeight="56" FontSize="22" Content="Earlier" Click="OnEarlier" />
+            <Button x:Name="NowButton" Style="{StaticResource TButtonStyle}" Padding="28,0" MinHeight="56" FontSize="22" Content="Now" Click="OnNow" />
+            <Button x:Name="LaterButton" Style="{StaticResource TButtonStyle}" Padding="28,0" MinHeight="56" FontSize="22" Content="Later" Click="OnLater" />
+        </StackPanel>
+
+        <!-- the times -->
+        <Grid Grid.Row="1" Margin="96,0,96,6" Height="36">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="TickHost" Grid.Column="1" />
+        </Grid>
+
+        <ListView x:Name="RowList" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False"
+                  ItemContainerStyle="{StaticResource BareRowItemStyle}" ItemTemplate="{StaticResource GuideRowTemplate}"
+                  ContainerContentChanging="OnContainerContentChanging" Padding="96,0,0,120">
+            <ListView.Footer>
+                <StackPanel Margin="0,0,96,0" MinHeight="120" Spacing="16">
+                    <Grid x:Name="Busy" Height="120" Visibility="Collapsed"><design:Spinner /></Grid>
+                    <design:ErrorView x:Name="Problem" Visibility="Collapsed" Height="260" />
+                    <TextBlock x:Name="Empty" Text="No channels yet. Add a tuner on your server." Style="{StaticResource BodyStyle}"
+                               Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" Margin="0,24,0,0" />
+                </StackPanel>
+            </ListView.Footer>
+        </ListView>
+    </Grid>
+</UserControl>

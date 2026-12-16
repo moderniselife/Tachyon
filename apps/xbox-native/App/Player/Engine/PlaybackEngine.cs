@@ -152,9 +152,15 @@ namespace Tachyon.XboxNative.Player.Engine
         // ---------- opening ----------
 
         /// <summary>Opens a movie or episode. Replaces whatever plays (its session is stopped and saved first). Never throws: failures become State Failed.</summary>
-        public async Task OpenAsync(string titleId, OpenOptions options = null)
+        public Task OpenAsync(string titleId, OpenOptions options = null) { return OpenCoreAsync(titleId, null, options); }
+
+        /// <summary>Tunes in to a live channel (POST /livetv/channels/{id}/play). Same rules as OpenAsync; leaving gives the tuner back.</summary>
+        public Task OpenChannelAsync(string channelId) { return OpenCoreAsync(null, channelId, new OpenOptions { AutoSubtitles = false }); }
+
+        async Task OpenCoreAsync(string titleId, string channelId, OpenOptions options)
         {
             options = options ?? new OpenOptions();
+            if (channelId != null) titleId = channelId;
             var gen = ++_openGeneration;
             await CloseCurrentAsync(false);
             if (_titleId != titleId) SubtitleOffsetMs = 0;   // a new title starts in sync; a reload (audio, version...) keeps the nudge
@@ -164,7 +170,9 @@ namespace Tachyon.XboxNative.Player.Engine
             try
             {
                 if (_profile == null) _profile = await DeviceProfileProvider.GetAsync();
-                var session = await _api.PlayAsync(titleId, _profile, options.AudioIndex, options.SubtitleIndex, options.StartMs, options.FileId);
+                var session = channelId != null
+                    ? await _api.LivePlayAsync(channelId, _profile)
+                    : await _api.PlayAsync(titleId, _profile, options.AudioIndex, options.SubtitleIndex, options.StartMs, options.FileId);
                 if (gen != _openGeneration) { Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
                 _burnedSubtitleIndex = options.SubtitleIndex;
                 _audioIndex = options.AudioIndex;

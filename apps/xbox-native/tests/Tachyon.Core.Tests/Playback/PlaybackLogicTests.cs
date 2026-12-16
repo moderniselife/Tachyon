@@ -111,6 +111,34 @@ namespace Tachyon.Core.Tests.Playback
         }
 
         [Fact]
+        public async System.Threading.Tasks.Task SubtitleDownloadsSendTheSignInOnlyToTheOwnServer()
+        {
+            var h = new StubHandler().Json("\"a\"").Json("\"b\"");
+            var api = Make.Api(h);
+            await api.PlaybackGetTextAsync("http://srv:8790/api/v1/sub/1.vtt");
+            await api.PlaybackGetTextAsync("https://other.example/sub.vtt");
+            Assert.Equal("Bearer tok", h.Requests[0].Header("Authorization"));
+            Assert.Null(h.Requests[1].Header("Authorization"));
+            Assert.Null(h.Requests[1].Header("X-Tachyon-Profile"));
+        }
+
+        [Fact]
+        public void TheTokenGoesOnlyToTheOwnServer()
+        {
+            const string o = "http://tachyon.lan:8790";
+            Assert.Equal("http://tachyon.lan:8790/a.vtt?token=t", MediaUrls.Absolute("http://tachyon.lan:8790/a.vtt", o, "t"));
+            Assert.Equal("http://TACHYON.lan:8790/a.vtt?token=t", MediaUrls.Absolute("http://TACHYON.lan:8790/a.vtt", o, "t").Replace("tachyon.lan", "TACHYON.lan"));
+            Assert.DoesNotContain("token", MediaUrls.Absolute("https://other.example/a.vtt", o, "t"));
+            Assert.DoesNotContain("token", MediaUrls.Absolute("http://tachyon.lan:9999/a.vtt", o, "t"));
+            Assert.DoesNotContain("token", MediaUrls.Absolute("http://tachyon.lan/a.vtt", o, "t"));
+            Assert.DoesNotContain("token", MediaUrls.Absolute("https://tachyon.lan:8790/a.vtt", "http://tachyon.lan:8790", null));
+            Assert.True(MediaUrls.IsOwnServer("http://tachyon.lan:8790/x", o));
+            Assert.False(MediaUrls.IsOwnServer("http://evil.example/x", o));
+            Assert.False(MediaUrls.IsOwnServer("http://tachyon.lan:1/x", o));
+            Assert.False(MediaUrls.IsOwnServer("/relative", o));
+        }
+
+        [Fact]
         public void HlsIsCredentialedByItsSessionDirectNeedsTheToken()
         {
             var hls = new PlaySession { Method = "transcode", HlsUrl = "/api/v1/hls/s2/master.m3u8", Url = "/api/v1/hls/s2/master.m3u8" };

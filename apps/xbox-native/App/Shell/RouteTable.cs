@@ -60,6 +60,7 @@ namespace Tachyon.XboxNative.Shell
             RegisterBooks(r);
             RegisterYouTube(r);
             RegisterSettings(r);
+            RegisterRecordings(r);
         }
 
         static partial void RegisterAuth(Router r);
@@ -76,5 +77,6 @@ namespace Tachyon.XboxNative.Shell
         static partial void RegisterBooks(Router r);
         static partial void RegisterYouTube(Router r);
         static partial void RegisterSettings(Router r);
+        static partial void RegisterRecordings(Router r);
     }
 }

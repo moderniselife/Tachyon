@@ -53,24 +53,17 @@ namespace Tachyon.XboxNative.SignIn
             foreach (var p in settings.Profiles)
             {
                 var profile = p;
-                var avatar = new Border
+                var avatar = new Design.Avatar
                 {
-                    Width = 112, Height = 112, CornerRadius = new CornerRadius(56), HorizontalAlignment = HorizontalAlignment.Center,
-                    Background = new SolidColorBrush(AuthNav.ParseColor(p.Color, Color.FromArgb(40, 255, 255, 255))),
-                    Child = new TextBlock
-                    {
-                        Text = string.IsNullOrEmpty(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant(),
-                        FontSize = 46, FontWeight = Windows.UI.Text.FontWeights.SemiBold,
-                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                        Foreground = new SolidColorBrush(Colors.White),
-                    },
+                    Diameter = 112, Profile = p.Name, ColorHex = p.Color, HorizontalAlignment = HorizontalAlignment.Center,
                 };
                 var stack = new StackPanel { Spacing = 8 };
                 stack.Children.Add(avatar);
                 stack.Children.Add(new TextBlock { Text = p.Name, FontSize = 22, FontWeight = Windows.UI.Text.FontWeights.Medium, HorizontalAlignment = HorizontalAlignment.Center });
                 if (p.HasPin) stack.Children.Add(Small("PIN"));
                 if (p.IsDefault) stack.Children.Add(Small("Opens first"));
-                var button = new Button { Content = stack, Padding = new Thickness(16), Background = new SolidColorBrush(Colors.Transparent) };
+                // the focus lift (1.08 and the white outline) comes with the card style
+                var button = new Button { Content = stack, Padding = new Thickness(16), Style = (Style)Application.Current.Resources["CardButtonStyle"] };
                 button.Click += (s, e) => OnPick(profile);
                 ProfileRow.Children.Add(button);
             }
@@ -83,7 +76,7 @@ namespace Tachyon.XboxNative.SignIn
                 Child = new TextBlock { Text = "+", FontSize = 54, FontWeight = Windows.UI.Text.FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             });
             add.Children.Add(new TextBlock { Text = "Add profile", FontSize = 22, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center });
-            var addButton = new Button { Content = add, Padding = new Thickness(16), Background = new SolidColorBrush(Colors.Transparent) };
+            var addButton = new Button { Content = add, Padding = new Thickness(16), Style = (Style)Application.Current.Resources["CardButtonStyle"] };
             addButton.Click += OnAddProfile;
             ProfileRow.Children.Add(addButton);
 
@@ -103,7 +96,11 @@ namespace Tachyon.XboxNative.SignIn
 
         Button DefaultButton(string label, bool selected, string id)
         {
-            var b = new Button { Content = (selected ? "✓ " : "") + label, FontSize = 18, Padding = new Thickness(18, 8, 18, 8) };
+            var b = new Button
+            {
+                Content = (selected ? "✓ " : "") + label, FontSize = 20, MinHeight = 48, Padding = new Thickness(24, 0, 24, 0),
+                Style = (Style)Application.Current.Resources[selected ? "PrimaryButtonStyle" : "TButtonStyle"],
+            };
             b.Click += async (s, e) =>
             {
                 await profiles.SetDefaultAsync(id);
@@ -169,15 +166,9 @@ namespace Tachyon.XboxNative.SignIn
                 var k = keys[i];
                 var b = new Button
                 {
-                    Content = k, Width = 96, Height = 64, FontSize = 24, FontWeight = Windows.UI.Text.FontWeights.SemiBold,
-                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    Content = k, Width = 96, Height = 64, Padding = new Thickness(0),
+                    Style = (Style)Application.Current.Resources[k == "OK" ? "PrimaryButtonStyle" : "TButtonStyle"],
                 };
-                if (k == "OK")
-                {
-                    // TODO(design system, WP2): swap for the shared primary button
-                    b.Background = new SolidColorBrush(Color.FromArgb(255, 242, 243, 245));
-                    b.Foreground = new SolidColorBrush(Color.FromArgb(255, 11, 12, 16));
-                }
                 b.Click += async (s, e) =>
                 {
                     if (k == "<") pin.Backspace();
@@ -214,8 +205,8 @@ namespace Tachyon.XboxNative.SignIn
             var firstTime = PinPanel.Visibility != Visibility.Visible;
             PickerPanel.Visibility = Visibility.Collapsed;
             PinPanel.Visibility = Visibility.Visible;
-            PinAvatar.Background = new SolidColorBrush(AuthNav.ParseColor(p.Color, Color.FromArgb(40, 255, 255, 255)));
-            PinInitial.Text = string.IsNullOrEmpty(p.Name) ? "?" : p.Name.Substring(0, 1).ToUpperInvariant();
+            PinAvatar.Profile = p.Name;
+            PinAvatar.ColorHex = p.Color;
             PinTitle.Text = "Enter PIN for " + p.Name;
             PinError.Text = pin.Error ?? " ";
             PinDots.Children.Clear();

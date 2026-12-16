@@ -1,7 +1,12 @@
+using System;
+using Tachyon.Core;
+using Tachyon.XboxNative.Services;
 using Tachyon.XboxNative.Shell;
+using Tachyon.XboxNative.SignIn;
 using Windows.ApplicationModel.Activation;
 using Windows.ApplicationModel.Core;
 using Windows.UI;
+using Windows.UI.Core;
 using Windows.UI.ViewManagement;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -39,8 +44,53 @@ namespace Tachyon.XboxNative
             }
 
             // The shell (top bar, page frame, back handling) is the window's content; screens open inside it.
-            if (!(Window.Current.Content is ShellPage)) Window.Current.Content = new ShellPage();
+            if (!(Window.Current.Content is ShellPage))
+            {
+                var shell = new ShellPage();
+                Window.Current.Content = shell;
+                // Sign-in comes first: the "auth" route asks for the server, the account and the profile
+                // as needed, then carries on to Home.
+                shell.GoTop(RouteTable.Auth);
+                WireSignIn(shell);
+            }
             Window.Current.Activate();
+        }
+
+        /// <summary>
+        /// Keeps the app and the sign-in in step: a session the server ended (401) goes back to the sign-in
+        /// route, and nothing but the sign-in screens can be shown while there is no server or account
+        /// (Back from the first sign-in screen would otherwise land on Home).
+        /// </summary>
+        static void WireSignIn(ShellPage shell)
+        {
+            AppSession.Start();
+            AppSession.Current.SignedOut += () =>
+            {
+                // may arrive on any thread; AppSession has already reset "profile chosen this launch"
+                var _ = shell.Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => BackToSignIn(shell));
+            };
+            shell.ContentHost.Navigated += (s, e) =>
+            {
+                if (IsSignInPage(e.SourcePageType) || !NeedsSignIn()) return;
+                // navigating from inside a navigation is refused: step out of it first
+                var _ = shell.Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => BackToSignIn(shell));
+            };
+        }
+
+        static bool IsSignInPage(Type page) =>
+            page == typeof(AuthGatePage) || page == typeof(ConnectPage) || page == typeof(LoginPage) || page == typeof(ProfilesPage);
+
+        /// <summary>No server address or no token: only the sign-in screens may show.</summary>
+        static bool NeedsSignIn()
+        {
+            var step = AuthFlow.Next(AppSession.Store.Current, AppSession.PickedThisLaunch, AppSession.StartChecked);
+            return step == AuthStep.Connect || step == AuthStep.SignIn;
+        }
+
+        static void BackToSignIn(ShellPage shell)
+        {
+            if (shell.Place?.Route == RouteTable.Auth) AuthNav.Continue(shell.ContentHost); // already in the flow: re-evaluate it
+            else shell.GoTop(RouteTable.Auth);
         }
     }
 }

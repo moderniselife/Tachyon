@@ -2,12 +2,12 @@
     x:Class="Tachyon.XboxNative.SignIn.ProfilesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Background="#0B0C10">
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    Background="{StaticResource GroundBrush}">
     <Grid Padding="48,27">
         <!-- Who's watching? -->
         <StackPanel x:Name="PickerPanel" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="28">
-            <!-- TODO(design system, WP2): swap for the shared Logo and focus-lift profile tiles -->
-            <TextBlock Text="Tachyon" FontSize="30" FontWeight="SemiBold" Foreground="#F2F3F5" HorizontalAlignment="Center" />
+            <TextBlock Text="Tachyon" FontSize="36" FontWeight="SemiBold" CharacterSpacing="-20" Foreground="{StaticResource InkBrush}" HorizontalAlignment="Center" />
             <TextBlock Text="Who's watching?" FontSize="40" FontWeight="SemiBold" Foreground="#F2F3F5" HorizontalAlignment="Center" />
             <StackPanel x:Name="ProfileRow" Orientation="Horizontal" Spacing="28" HorizontalAlignment="Center" />
             <StackPanel x:Name="DefaultSection" Spacing="10" HorizontalAlignment="Center" Visibility="Collapsed">
@@ -15,14 +15,12 @@
                 <StackPanel x:Name="DefaultRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" />
             </StackPanel>
             <TextBlock x:Name="PickerError" Visibility="Collapsed" FontSize="18" Foreground="#FFFF8A80" HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="700" />
-            <Button x:Name="CancelButton" Content="Cancel" FontSize="22" Padding="28,12" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnCancelSwitch" />
+            <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnCancelSwitch" />
         </StackPanel>
 
         <!-- PIN pad for a protected profile -->
         <StackPanel x:Name="PinPanel" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" Visibility="Collapsed">
-            <Border x:Name="PinAvatar" Width="96" Height="96" CornerRadius="48" HorizontalAlignment="Center">
-                <TextBlock x:Name="PinInitial" FontSize="40" FontWeight="SemiBold" Foreground="#F2F3F5" HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
+            <design:Avatar x:Name="PinAvatar" Diameter="96" HorizontalAlignment="Center" />
             <TextBlock x:Name="PinTitle" FontSize="34" FontWeight="SemiBold" Foreground="#F2F3F5" HorizontalAlignment="Center" />
             <StackPanel x:Name="PinDots" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" Height="22" />
             <TextBlock x:Name="PinError" Text=" " FontSize="18" Foreground="#FFFF8A80" HorizontalAlignment="Center" MinHeight="26" TextWrapping="Wrap" MaxWidth="420" />
@@ -34,7 +32,7 @@
                     <ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
             </Grid>
-            <Button Content="Back" FontSize="22" Padding="28,12" HorizontalAlignment="Center" Click="OnPinBack" />
+            <Button Content="Back" HorizontalAlignment="Center" Click="OnPinBack" />
         </StackPanel>
     </Grid>
 </Page>

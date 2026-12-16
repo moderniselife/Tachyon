@@ -62,5 +62,13 @@ namespace Tachyon.XboxNative.Design
         void OnSeeAll(object sender, EventArgs e) => Answer.Text = "See all pressed.";
 
         void OnPlay(object sender, RoutedEventArgs e) => Answer.Text = "Play pressed.";
+
+        /// <summary>Opens the player screen on a title id, to try the engine on a console.</summary>
+        void OnPlayById(object sender, RoutedEventArgs e)
+        {
+            var id = PlayId.Text?.Trim();
+            if (string.IsNullOrEmpty(id)) { Answer.Text = "Type a title id first."; return; }
+            Shell.ShellPage.Current?.Go(Shell.RouteTable.Player, id);
+        }
     }
 }

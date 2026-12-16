@@ -39,6 +39,7 @@ pub mod logbuf;
 pub mod lyrics;
 pub mod media;
 pub mod media_dto;
+pub mod media_wanted;
 mod missing;
 pub mod music_discover;
 pub mod music_requests;

@@ -26,6 +26,23 @@ final class TasteTests: XCTestCase {
         XCTAssertEqual(p.rows[1].items[0].reason, "Because you love sci-fi")
         XCTAssertEqual(p.genres.first?.id, "scifi")
         XCTAssertTrue(p.personalised)
+        XCTAssertTrue(p.requestRows.isEmpty, "an older server sends none")
+    }
+
+    func testDiscoverRequestRowsSitAmongTheLibraryRows() throws {
+        let json = """
+        {"pick":null,"genres":[],"personalised":true,
+         "rows":[{"id":"a","title":"A","style":"poster","items":[]},{"id":"b","title":"B","style":"poster","items":[]}],
+         "requestRows":[{"id":"r","title":"More like Arrival","subtitle":"Not on the server yet: ask for one","after":1,
+           "items":[{"mediaType":"movie","tmdbId":329865,"title":"Dune","year":2021,"poster":"https://image.tmdb.org/t/p/w342/d.jpg","requested":true},
+                    {"mediaType":"tv","tmdbId":95396,"title":"Severance","year":null,"poster":null}]}]}
+        """
+        let p = try decode(DiscoverPage.self, json)
+        XCTAssertEqual(p.sections.map(\.id), ["library-a", "request-r", "library-b"])
+        let items = p.requestRows[0].items
+        XCTAssertTrue(items[0].requested)
+        XCTAssertFalse(items[1].requested, "missing means not requested")
+        XCTAssertEqual(items[1].id, "tv-95396")
     }
 
     func testTaste() throws {

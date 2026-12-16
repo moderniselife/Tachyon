@@ -341,6 +341,7 @@ fun TasteScreen(vm: TasteVm, plex: PlexVm, profileName: String, editing: Boolean
 fun DiscoverSection(
     vm: SearchVm, onOpen: (TitleCard) -> Unit, onPlay: (String) -> Unit, onTellTaste: () -> Unit,
     hasMusic: Boolean = false, hasBooks: Boolean = false, onOpenAlbum: (String) -> Unit = {}, onOpenBook: (BookCard) -> Unit = {},
+    onOpenTmdb: (String, Long) -> Unit = { _, _ -> },
 ) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
@@ -383,7 +384,23 @@ fun DiscoverSection(
             Text("A shuffle of your library for now.", color = TColors.Muted, fontSize = 13.sp)
             SmallPill("Tell us your taste", false, onTellTaste)
         }
-        page?.rows?.forEach { row ->
+        page?.sections()?.forEach { section ->
+            if (section is DiscoverPage.Request) key(section.key) {
+                val row = section.row
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(row.title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 22.sp else 19.sp)
+                        row.subtitle?.let { Text(it, color = TColors.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    // films and shows the server doesn't have: each opens its details-and-request page
+                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+                        items(row.items, key = { "${it.mediaType}-${it.tmdbId}" }) { s ->
+                            OutsideCard(s.title, s.year, s.poster, s.requested) { onOpenTmdb(s.mediaType, s.tmdbId) }
+                        }
+                    }
+                }
+            }
+            val row = (section as? DiscoverPage.Library)?.row ?: return@forEach
             key(row.id) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

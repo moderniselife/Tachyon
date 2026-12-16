@@ -91,12 +91,84 @@ public struct DiscoverRow: Decodable, Hashable, Identifiable, Sendable {
     public var landscape: Bool { style == "landscape" }
 }
 
+/// A film or show the server doesn't have, suggested to request (opens its TMDB page).
+public struct RequestSuggestion: Decodable, Hashable, Identifiable, Sendable {
+    /// "movie" or "tv".
+    public let mediaType: String
+    public let tmdbId: Int
+    public let title: String
+    public let year: Int?
+    public let poster: String?
+    /// Someone here has already asked for it.
+    public let requested: Bool
+
+    public var id: String { "\(mediaType)-\(tmdbId)" }
+
+    private enum Keys: String, CodingKey { case mediaType, tmdbId, title, year, poster, requested }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        mediaType = try c.decode(String.self, forKey: .mediaType)
+        tmdbId = try c.decode(Int.self, forKey: .tmdbId)
+        title = try c.decode(String.self, forKey: .title)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        poster = try c.decodeIfPresent(String.self, forKey: .poster)
+        requested = try c.decodeIfPresent(Bool.self, forKey: .requested) ?? false
+    }
+}
+
+/// A row of titles to request, shown after the first `after` library rows.
+public struct RequestRow: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let after: Int
+    public let items: [RequestSuggestion]
+}
+
 public struct DiscoverPage: Decodable, Hashable, Sendable {
     public let pick: DiscoverPick?
     public let genres: [GenreOption]
     public let rows: [DiscoverRow]
     /// False while there is nothing to go on yet and the page is a shuffle.
     public let personalised: Bool
+    /// Search only: films and shows not on the server, to request (none from older servers).
+    public let requestRows: [RequestRow]
+
+    private enum Keys: String, CodingKey { case pick, genres, rows, personalised, requestRows }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        pick = try c.decodeIfPresent(DiscoverPick.self, forKey: .pick)
+        genres = try c.decodeIfPresent([GenreOption].self, forKey: .genres) ?? []
+        rows = try c.decodeIfPresent([DiscoverRow].self, forKey: .rows) ?? []
+        personalised = try c.decodeIfPresent(Bool.self, forKey: .personalised) ?? false
+        requestRows = try c.decodeIfPresent([RequestRow].self, forKey: .requestRows) ?? []
+    }
+
+    /// One entry of the page in order: a library row, or a row to request placed after it.
+    public enum Section: Hashable, Identifiable, Sendable {
+        case library(DiscoverRow)
+        case request(RequestRow)
+
+        public var id: String {
+            switch self {
+            case .library(let r): "library-\(r.id)"
+            case .request(let r): "request-\(r.id)"
+            }
+        }
+    }
+
+    /// The library rows with the rows to request placed among them.
+    public var sections: [Section] {
+        var out: [Section] = requestRows.filter { $0.after == 0 }.map { .request($0) }
+        for (i, row) in rows.enumerated() {
+            out.append(.library(row))
+            out += requestRows.filter { $0.after == i + 1 }.map { .request($0) }
+        }
+        out += requestRows.filter { $0.after > rows.count }.map { .request($0) }
+        return out
+    }
 }
 
 /// TMDB, IMDb, Rotten Tomatoes and Metacritic, as far as the server has them.

@@ -2387,7 +2387,7 @@ async fn music_discover(
         } else {
             vec![]
         },
-        "suggestedTitle": if page.history { "Artists you might like" } else { "Popular this week" },
+        "suggestedTitle": page.wanted_title,
         "genres": page.genres.into_iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect::<Vec<_>>(),
         "pick": hero,
         "empty": empty,

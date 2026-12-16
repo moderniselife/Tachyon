@@ -250,6 +250,11 @@ impl Universe {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Whether the library has this film (`show` false) or show by TMDB id.
+    pub fn has_tmdb(&self, show: bool, tmdb: i64) -> bool {
+        self.by_tmdb.contains_key(&(show, tmdb))
+    }
+
     pub fn get(&self, id: i64) -> Option<&Item> {
         self.by_id.get(&id).map(|&i| &self.items[i])
     }
@@ -1180,6 +1185,10 @@ pub struct Discover {
     pub rows: Vec<DiscoverRow>,
     /// False while there is nothing to go on yet and the page is a shuffle.
     pub personalised: bool,
+    /// Films and shows the library doesn't have, to request, each row placed after a library
+    /// row (`discover_wanted`). Search only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub request_rows: Vec<crate::discover_wanted::RequestRow>,
 }
 
 /// Row plan: ids, the reason each carries, and the row's words.
@@ -1982,27 +1991,33 @@ async fn discover(
     Query(dq): Query<DiscoverQuery>,
 ) -> Result<Json<Discover>, ApiError> {
     let q = state.qa(&a).await?;
-    Ok(Json(
-        discover_page(
-            &q,
-            a.profile,
-            dq.pick.unwrap_or(0),
-            dq.genre.as_deref().and_then(genre_index),
-            day_seed(a.profile),
-            a.tz_offset,
-        )
-        .await?,
-    ))
+    let genre = dq.genre.as_deref().and_then(genre_index);
+    let (mut page, sig, names) = discover_page(
+        &q,
+        a.profile,
+        dq.pick.unwrap_or(0),
+        genre,
+        day_seed(a.profile),
+        a.tz_offset,
+    )
+    .await?;
+    let u = universe(q.pool).await?;
+    match crate::discover_wanted::rows(&state, &a, &u, &sig, genre, &names, page.rows.len()).await {
+        Ok(rows) => page.request_rows = rows,
+        Err(e) => tracing::warn!("discover: titles to request: {}", e.message),
+    }
+    Ok(Json(page))
 }
 
-pub(crate) async fn discover_page(
+/// The page, with the signals and seed names it was built from.
+async fn discover_page(
     q: &Q<'_>,
     profile: ProfileId,
     pick: usize,
     genre: Option<usize>,
     seed: u64,
     tz_offset: Option<i32>,
-) -> Result<Discover, ApiError> {
+) -> Result<(Discover, Signals, HashMap<i64, String>), ApiError> {
     let u = universe(q.pool).await?;
     let mut sig = signals(q.pool, profile).await?;
     with_daypart(q.pool, &u, &mut sig, profile, tz_offset).await?;
@@ -2076,12 +2091,14 @@ pub(crate) async fn discover_page(
         })
         .filter(|r| !r.items.is_empty())
         .collect();
-    Ok(Discover {
+    let page = Discover {
         pick,
         genres: genre_options(q, &sig).await?,
         rows,
         personalised: p.personalised,
-    })
+        request_rows: vec![],
+    };
+    Ok((page, sig, names))
 }
 
 /// Record a signal. Views are kept at most one an hour per title.

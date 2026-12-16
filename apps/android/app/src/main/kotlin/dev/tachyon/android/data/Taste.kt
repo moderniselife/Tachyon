@@ -66,6 +66,45 @@ data class DiscoverPage(
     val rows: List<DiscoverRow> = emptyList(),
     /** False while there is nothing to go on yet and the page is a shuffle. */
     val personalised: Boolean = false,
+    /** Search only: films and shows not on the server, to request (none from older servers). */
+    val requestRows: List<RequestRow> = emptyList(),
+) {
+    /** One entry of the page in order: a library row, or a row to request placed after it. */
+    sealed interface Section { val key: String }
+    data class Library(val row: DiscoverRow) : Section { override val key get() = "library-${row.id}" }
+    data class Request(val row: RequestRow) : Section { override val key get() = "request-${row.id}" }
+
+    /** The library rows with the rows to request placed among them. */
+    fun sections(): List<Section> = buildList {
+        requestRows.filter { it.after == 0 }.forEach { add(Request(it)) }
+        rows.forEachIndexed { i, row ->
+            add(Library(row))
+            requestRows.filter { it.after == i + 1 }.forEach { add(Request(it)) }
+        }
+        requestRows.filter { it.after > rows.size }.forEach { add(Request(it)) }
+    }
+}
+
+/** A film or show the server doesn't have, suggested to request (opens its TMDB page). */
+@Serializable
+data class RequestSuggestion(
+    val mediaType: String = "movie",
+    val tmdbId: Long = 0,
+    val title: String = "",
+    val year: Int? = null,
+    val poster: String? = null,
+    /** Someone here has already asked for it. */
+    val requested: Boolean = false,
+)
+
+/** A row of titles to request, shown after the first [after] library rows. */
+@Serializable
+data class RequestRow(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val after: Int = 0,
+    val items: List<RequestSuggestion> = emptyList(),
 )
 
 /** TMDB, IMDb, Rotten Tomatoes and Metacritic, as far as the server has them. */

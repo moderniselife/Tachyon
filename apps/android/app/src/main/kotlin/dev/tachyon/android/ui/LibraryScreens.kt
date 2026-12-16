@@ -90,7 +90,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             keyboardActions = KeyboardActions(onSearch = { vm.onQuery(vm.query) }),
         )
         when (val r = vm.results) {
-            null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste, hasMusic, hasBooks, onOpenAlbum, onOpenBook)
+            null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste, hasMusic, hasBooks, onOpenAlbum, onOpenBook, onOpenTmdb)
             is Load.Loading -> Spinner()
             is Load.Err -> ErrorView(r.message, { vm.onQuery(vm.query) })
             is Load.Ok -> if (r.value.isEmpty() && vm.channels.isEmpty() && outside.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -131,21 +131,25 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
 
 /** A search match the library doesn't have: its poster, marked Request (or Requested). */
 @Composable
-private fun OutsideCard(h: dev.tachyon.android.data.RequestHit, onClick: () -> Unit) {
+private fun OutsideCard(h: dev.tachyon.android.data.RequestHit, onClick: () -> Unit) =
+    OutsideCard(h.title, h.year, h.poster, h.status in setOf("pending", "processing", "partial"), onClick)
+
+/** A title the library doesn't have (a search match, or one Discover suggests to request). */
+@Composable
+fun OutsideCard(title: String, year: Int?, poster: String?, asked: Boolean, onClick: () -> Unit) {
     val tv = LocalIsTv.current
-    val asked = h.status in setOf("pending", "processing", "partial")
     Column(Modifier.width(if (tv) 110.dp else 108.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(TColors.Fill1)
                 .tvClickable(8f, tv) { onClick() }
-                .semantics { contentDescription = "${h.title}${h.year?.let { ", $it" } ?: ""}, not in the library" },
+                .semantics { contentDescription = "${title}${year?.let { ", $it" } ?: ""}, not in the library" },
         ) {
-            if (h.poster != null) coil3.compose.AsyncImage(model = h.poster, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
-            else Text(h.title, color = TColors.Ink2, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(8.dp))
+            if (poster != null) coil3.compose.AsyncImage(model = poster, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+            else Text(title, color = TColors.Ink2, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(8.dp))
             Text(if (asked) "Requested" else "Request", color = TColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(TColors.Ground.copy(alpha = 0.78f), androidx.compose.foundation.shape.CircleShape).padding(horizontal = 7.dp, vertical = 3.dp))
         }
-        Text(h.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        h.year?.let { Text(it.toString(), color = TColors.Muted, fontSize = 12.sp) }
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        year?.let { Text(it.toString(), color = TColors.Muted, fontSize = 12.sp) }
     }
 }

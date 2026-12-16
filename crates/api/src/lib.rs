@@ -22,6 +22,7 @@ pub mod copy;
 pub mod datamove;
 mod discord;
 pub mod discover;
+pub mod discover_wanted;
 pub mod downloads;
 pub mod dto;
 mod edit;

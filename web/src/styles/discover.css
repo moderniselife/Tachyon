@@ -29,6 +29,12 @@
 .disc-row-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .disc-row-head h2 { margin: 0; font-family: var(--font-head); font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
 .disc-row-sub { font-size: 14px; color: var(--dim); }
+/* a title the server doesn't have: a small label on the poster says it can be asked for */
+.disc-request-badge {
+  padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.4;
+  background: rgba(10, 11, 15, 0.78); color: #fff; border: 1px solid rgba(255, 255, 255, 0.22);
+}
+[data-mode='tv'] .disc-request-badge { font-size: 1.4rem; padding: 4px 12px; }
 .disc-scroll { display: flex; gap: var(--row-gap); overflow-x: auto; scrollbar-width: none; padding: 4px 4px 8px; margin: -4px -4px 0; scroll-snap-type: x proximity; }
 .disc-scroll::-webkit-scrollbar { display: none; }
 .disc-scroll > * { flex: none; scroll-snap-align: start; }

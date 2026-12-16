@@ -86,8 +86,11 @@ struct DiscoverView: View {
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, Metrics.gutter)
             }
-            ForEach(page?.rows ?? []) { row in
-                DiscoverRowView(row: row)
+            ForEach(page?.sections ?? []) { section in
+                switch section {
+                case .library(let row): DiscoverRowView(row: row)
+                case .request(let row): RequestRowView(row: row)
+                }
             }
         }
         .task(id: "\(pick)|\(genre ?? "")|\(app.tasteToken)|\(app.refreshToken)") { await load() }
@@ -208,6 +211,37 @@ private struct PickCard: View {
         .frame(height: Metrics.pick(260, pad: 380, tv: 420))
         .clipShape(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Films and shows the server doesn't have, to request: each opens its details-and-request page.
+private struct RequestRowView: View {
+    let row: RequestRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                SectionTitle(row.title)
+                if let s = row.subtitle {
+                    Text(s).bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, Metrics.gutter)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
+                    ForEach(row.items) { item in
+                        NavigationLink(value: Route.tmdbTitle(mediaType: item.mediaType, tmdbId: item.tmdbId)) {
+                            OutsidePoster(title: item.title, year: item.year, poster: item.poster, requested: item.requested)
+                        }
+                        .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                        .accessibilityLabel("\(item.title), not on the server, \(item.requested ? "requested" : "can be requested")")
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.vertical, 14)
+            }
+            .scrollClipDisabled()
+        }
     }
 }
 

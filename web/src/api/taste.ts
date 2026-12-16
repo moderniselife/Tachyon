@@ -52,12 +52,48 @@ export interface DiscoverRow {
   items: DiscoverItem[];
 }
 
+/** A film or show the server doesn't have, suggested to request (opens its TMDB page). */
+export interface RequestSuggestion {
+  mediaType: 'movie' | 'tv';
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  poster: string | null;
+  /** Someone here has already asked for it. */
+  requested: boolean;
+}
+
+/** A row of titles to request, placed after the first `after` library rows. */
+export interface RequestRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  after: number;
+  items: RequestSuggestion[];
+}
+
 export interface DiscoverPage {
   pick: DiscoverPick | null;
   genres: GenreOption[];
   rows: DiscoverRow[];
   /** False while there is nothing to go on yet and the page is a shuffle. */
   personalised: boolean;
+  /** Search only: films and shows not on the server, to request (absent from older servers). */
+  requestRows?: RequestRow[];
+}
+
+/** Library rows with the request rows placed among them. */
+export function withRequestRows(page: Pick<DiscoverPage, 'rows' | 'requestRows'>): ({ kind: 'library'; row: DiscoverRow } | { kind: 'request'; row: RequestRow })[] {
+  const req = page.requestRows ?? [];
+  const out: ({ kind: 'library'; row: DiscoverRow } | { kind: 'request'; row: RequestRow })[] = [];
+  const place = (n: number) => req.filter((r) => r.after === n).forEach((row) => out.push({ kind: 'request', row }));
+  place(0);
+  page.rows.forEach((row, i) => {
+    out.push({ kind: 'library', row });
+    place(i + 1);
+  });
+  req.filter((r) => r.after > page.rows.length).forEach((row) => out.push({ kind: 'request', row }));
+  return out;
 }
 
 export const tasteKey = ['taste'] as const;

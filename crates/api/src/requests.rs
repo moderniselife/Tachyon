@@ -279,6 +279,20 @@ pub(crate) fn admin_router() -> Router<ApiState> {
         .route("/requests/:id/:action", post(admin_decide))
 }
 
+/// Which kinds this caller may request (movies, series): what Discover may suggest to request.
+/// Neither on a kids profile, or while requests aren't set up.
+pub(crate) async fn requestable_kinds(
+    state: &ApiState,
+    a: &Authed,
+) -> Result<(bool, bool), ApiError> {
+    let s = settings(state.catalog.pool()).await?;
+    if !ready(&s, state.enricher.is_some()) || state.qa(a).await?.max_age.is_some() {
+        return Ok((false, false));
+    }
+    let p = crate::reqperm::perms_of(state.catalog.pool(), a.user).await?;
+    Ok((p.request_movies, p.request_series))
+}
+
 async fn may_request(state: &ApiState, a: &Authed) -> Result<Settings, ApiError> {
     let s = settings(state.catalog.pool()).await?;
     if !ready(&s, state.enricher.is_some()) {

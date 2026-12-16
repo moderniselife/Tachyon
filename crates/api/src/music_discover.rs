@@ -164,6 +164,7 @@ pub async fn picks(
         return Ok(MusicPage {
             rows,
             wanted: vec![],
+            wanted_title: "",
             genres,
             pick: hero,
             total,
@@ -327,8 +328,31 @@ pub async fn picks(
     // with or without a listening history, a library has more to offer than what's newest
     let mut extra = library_rows(pool, profile, &allowed, library, &genres, history, &top).await?;
     rows.append(&mut extra);
-    // nothing played yet: what people are listening to this week (to request)
+    let mut wanted_title = "Artists you might like";
+    // nothing played yet: artists like the ones the library has (the ones with most here first)
     if wanted.is_empty() {
+        fill_artist_ids(pool.clone());
+        let owned: Vec<String> = sqlx::query_scalar(
+            "SELECT ar.mbid FROM music_artists ar JOIN music_tracks t ON t.artist_id = ar.id
+              WHERE ar.mbid IS NOT NULL AND ar.match_key NOT IN ('various artists', 'music')
+              GROUP BY ar.id, ar.mbid ORDER BY count(*) DESC, md5(ar.id::text || current_date::text) LIMIT 3",
+        )
+        .fetch_all(pool)
+        .await?;
+        for mbid in &owned {
+            for (sm, sn) in similar_artists(mbid).await.into_iter().take(25) {
+                let here = by_mbid.contains_key(sm.as_str())
+                    || by_key.contains_key(match_key(&sn).as_str());
+                if !here && wanted.len() < 12 && !wanted.iter().any(|w| w.0 == sm) {
+                    wanted.push((sm, sn));
+                }
+            }
+        }
+        wanted_title = "Like the artists you have";
+    }
+    // nothing to go on at all: what people are listening to this week (to request)
+    if wanted.is_empty() {
+        wanted_title = "Popular this week";
         let mut popular = popular_artists().await;
         popular.retain(|(m, n)| {
             !by_mbid.contains_key(m.as_str()) && !by_key.contains_key(match_key(n).as_str())
@@ -339,6 +363,7 @@ pub async fn picks(
     Ok(MusicPage {
         rows,
         wanted,
+        wanted_title,
         genres,
         pick: hero,
         total,
@@ -346,11 +371,72 @@ pub async fn picks(
     })
 }
 
+/// Looks up the MusicBrainz id of the library's artists that have none (their files carried
+/// no tag), by name, so "artists like yours" has something to go on. In the background, one
+/// lookup at a time at MusicBrainz's pace, each artist tried once per run of the server.
+fn fill_artist_ids(pool: sqlx::PgPool) {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TRIED: OnceLock<std::sync::Mutex<HashSet<i64>>> = OnceLock::new();
+    if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async move {
+        let tried = TRIED.get_or_init(Default::default);
+        let todo: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT id, name FROM music_artists
+              WHERE mbid IS NULL AND match_key NOT IN ('various artists', 'music', 'unknown artist')
+              ORDER BY id LIMIT 200",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+        for (id, name) in todo {
+            if !tried.lock().unwrap().insert(id) {
+                continue;
+            }
+            let q = format!("artist:\"{}\"", name.replace('"', ""));
+            let Ok(v) =
+                crate::music_requests::mb("/artist", &[("query", q.as_str()), ("limit", "3")])
+                    .await
+            else {
+                continue;
+            };
+            if let Some(mbid) = artist_id_from(&v, &name) {
+                let _ = sqlx::query(
+                    "UPDATE music_artists SET mbid = $2 WHERE id = $1 AND mbid IS NULL",
+                )
+                .bind(id)
+                .bind(mbid)
+                .execute(&pool)
+                .await;
+            }
+        }
+        RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+/// The MusicBrainz artist a search found for `name`: a confident match with the same name
+/// (ignoring case, accents and punctuation), never a guess.
+pub fn artist_id_from(v: &Value, name: &str) -> Option<String> {
+    let want = match_key(name);
+    v.get("artists")?
+        .as_array()?
+        .iter()
+        .filter(|a| a.get("score").and_then(Value::as_i64).unwrap_or(0) >= 90)
+        .find(|a| {
+            a.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| match_key(n) == want)
+        })
+        .and_then(|a| a.get("id")?.as_str().map(str::to_string))
+}
+
 /// What `picks` found.
 pub struct MusicPage {
     pub rows: Vec<PickRow>,
-    /// Artists to request.
+    /// Artists to request, and what the row is called.
     pub wanted: Vec<Similar>,
+    pub wanted_title: &'static str,
     /// Genre chips: (key, name).
     pub genres: Vec<(String, String)>,
     /// The hero album and why it's there.
@@ -612,11 +698,17 @@ pub async fn popular_artists() -> Vec<Similar> {
     }
     .await
     .unwrap_or_default();
-    *cache.lock().unwrap() = Some((Instant::now(), got.clone()));
+    // a failure (or an answer that reads as nothing) is tried again in ten minutes, not a day
+    let at = if got.is_empty() {
+        Instant::now() - Duration::from_secs(86_400 - 600)
+    } else {
+        Instant::now()
+    };
+    *cache.lock().unwrap() = Some((at, got.clone()));
     got
 }
 
-/// ListenBrainz's sitewide artist stats: `payload.artists[].{artist_name, artist_mbids}`.
+/// ListenBrainz's sitewide artist stats: `payload.artists[].{artist_name, artist_mbid}`.
 pub fn popular_from(v: &Value) -> Vec<Similar> {
     let Some(list) = v.pointer("/payload/artists").and_then(Value::as_array) else {
         return vec![];
@@ -624,13 +716,12 @@ pub fn popular_from(v: &Value) -> Vec<Similar> {
     list.iter()
         .filter_map(|a| {
             let name = a.get("artist_name")?.as_str()?.to_string();
+            // `artist_mbid` now; `artist_mbids` (a list) before
             let mbid = a
-                .get("artist_mbids")?
-                .as_array()?
-                .first()?
-                .as_str()?
-                .to_string();
-            Some((mbid, name))
+                .get("artist_mbid")
+                .and_then(Value::as_str)
+                .or_else(|| a.get("artist_mbids")?.as_array()?.first()?.as_str())?;
+            Some((mbid.to_string(), name))
         })
         .collect()
 }
@@ -660,6 +751,18 @@ mod tests {
     }
 
     #[test]
+    fn artist_ids_come_only_from_confident_same_name_matches() {
+        let v = json!({"artists": [
+            {"id": "x", "name": "Fatboy Slim Tribute", "score": 100},
+            {"id": "y", "name": "Fatboy Slim", "score": 98},
+        ]});
+        assert_eq!(artist_id_from(&v, "fatboy slim"), Some("y".into()));
+        let weak = json!({"artists": [{"id": "z", "name": "Rebstar", "score": 70}]});
+        assert_eq!(artist_id_from(&weak, "Rebstar"), None);
+        assert_eq!(artist_id_from(&json!({}), "Rebstar"), None);
+    }
+
+    #[test]
     fn popular_artists_read_from_sitewide_stats() {
         let v = json!({"payload": {"artists": [
             {"artist_name": "Radiohead", "artist_mbids": ["a"], "listen_count": 9},
@@ -668,6 +771,15 @@ mod tests {
         assert_eq!(
             popular_from(&v),
             vec![("a".to_string(), "Radiohead".to_string())]
+        );
+        // today's shape: one `artist_mbid`, sometimes null
+        let now = json!({"payload": {"artists": [
+            {"artist_mbid": "b", "artist_name": "BTS", "listen_count": 9},
+            {"artist_mbid": null, "artist_name": "Two, Artists"}
+        ]}});
+        assert_eq!(
+            popular_from(&now),
+            vec![("b".to_string(), "BTS".to_string())]
         );
         assert!(popular_from(&json!({})).is_empty());
     }

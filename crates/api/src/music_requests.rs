@@ -46,7 +46,7 @@ pub(crate) fn router() -> Router<ApiState> {
 // ---------- MusicBrainz ----------
 
 /// MusicBrainz asks for at most one request a second from each client.
-async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
+pub(crate) async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
     static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
     static CACHE: OnceLock<std::sync::Mutex<HashMap<String, (Instant, Value)>>> = OnceLock::new();
     let key = format!("{path}?{query:?}");

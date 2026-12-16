@@ -21,6 +21,20 @@ class TasteTest {
         assertTrue(p.personalised)
     }
 
+    @Test fun requestRowsSitAmongTheLibraryRows() {
+        val p = json.decodeFromString<DiscoverPage>(
+            """{"pick":null,"genres":[],"personalised":true,
+              "rows":[{"id":"a","title":"A","style":"poster","items":[]},{"id":"b","title":"B","style":"poster","items":[]}],
+              "requestRows":[{"id":"r","title":"More like Arrival","subtitle":"Not on the server yet: ask for one","after":1,
+                "items":[{"mediaType":"movie","tmdbId":329865,"title":"Dune","year":2021,"poster":"https://image.tmdb.org/t/p/w342/d.jpg","requested":true},
+                         {"mediaType":"tv","tmdbId":95396,"title":"Severance"}]}]}""",
+        )
+        assertEquals(listOf("library-a", "request-r", "library-b"), p.sections().map { it.key })
+        assertTrue(p.requestRows[0].items[0].requested)
+        assertFalse("missing means not requested", p.requestRows[0].items[1].requested)
+        assertTrue("an older server sends none", json.decodeFromString<DiscoverPage>("""{"rows":[]}""").requestRows.isEmpty())
+    }
+
     @Test fun tasteUpdateLeavesOutWhatDidNotChange() {
         val s = json.encodeToString(TasteUpdate.serializer(), TasteUpdate(skip = true))
         assertTrue(s.contains("\"skip\":true"))

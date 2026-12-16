@@ -172,23 +172,40 @@ struct SearchView: View {
     }
 }
 
-private struct OutsidePoster: View {
-    let hit: RequestHit
+/// A title the server doesn't have: its poster with a "Request" (or "Requested") label. Search
+/// results and Discover's rows to request.
+struct OutsidePoster: View {
+    let title: String
+    let year: Int?
+    let poster: String?
+    let requested: Bool
     @State private var loaded = false
+
+    init(title: String, year: Int?, poster: String?, requested: Bool) {
+        self.title = title
+        self.year = year
+        self.poster = poster
+        self.requested = requested
+    }
+
+    init(hit: RequestHit) {
+        self.init(title: hit.title, year: hit.year, poster: hit.poster,
+                  requested: ["pending", "processing", "partial"].contains(hit.status))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Palette.fill
                 .frame(width: Metrics.posterWidth, height: Metrics.posterHeight)
-                .overlay { CachedImage(url: hit.poster.flatMap(URL.init(string:)), loaded: $loaded) }
+                .overlay { CachedImage(url: poster.flatMap(URL.init(string:)), loaded: $loaded) }
                 .overlay {
-                    if hit.poster == nil {
-                        Text(hit.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.ink2)
+                    if poster == nil {
+                        Text(title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.ink2)
                             .multilineTextAlignment(.center).padding(10)
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    Text(["pending", "processing", "partial"].contains(hit.status) ? "Requested" : "Request")
+                    Text(requested ? "Requested" : "Request")
                         .bodyText(Metrics.pick(10, tv: 16), weight: 600, style: .caption2)
                         .foregroundStyle(Palette.ink)
                         .padding(.horizontal, 7)
@@ -197,8 +214,8 @@ private struct OutsidePoster: View {
                         .padding(6)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
-            Text(hit.title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
-            if let y = hit.year { Text(String(y)).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted) }
+            Text(title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
+            if let y = year { Text(String(y)).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted) }
         }
         .frame(width: Metrics.posterWidth, alignment: .leading)
     }

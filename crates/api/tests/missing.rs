@@ -73,6 +73,33 @@ async fn mock_season(
         .into_response()
 }
 
+/// This week's trending: one the library has (900, a show), one already requested (901), one
+/// without a poster, and three to suggest.
+async fn mock_trending() -> Json<Value> {
+    Json(json!({"results": [
+        {"id": 900, "media_type": "tv", "name": "Lost Show", "poster_path": "/l.jpg", "first_air_date": "2000-01-01"},
+        {"id": 901, "media_type": "movie", "title": "Asked For", "poster_path": "/a.jpg", "release_date": "2024-05-01"},
+        {"id": 902, "media_type": "movie", "title": "No Poster", "release_date": "2024-05-01"},
+        {"id": 903, "media_type": "movie", "title": "Fresh Film", "poster_path": "/f.jpg", "release_date": "2025-02-01"},
+        {"id": 904, "media_type": "tv", "name": "Fresh Show", "poster_path": "/s.jpg", "first_air_date": "2023-09-09"},
+        {"id": 905, "media_type": "person", "name": "Someone"},
+        {"id": 906, "media_type": "movie", "title": "Another Film", "poster_path": "/g.jpg", "release_date": "2021-01-01"}
+    ]}))
+}
+
+async fn mock_discover_movie() -> Json<Value> {
+    Json(json!({"results": [
+        {"id": 910, "title": "Funny One", "poster_path": "/1.jpg", "release_date": "2019-01-01"},
+        {"id": 911, "title": "Funny Two", "poster_path": "/2.jpg", "release_date": "2020-01-01"}
+    ]}))
+}
+
+async fn mock_discover_tv() -> Json<Value> {
+    Json(json!({"results": [
+        {"id": 920, "name": "Sitcom", "poster_path": "/3.jpg", "first_air_date": "2010-01-01"}
+    ]}))
+}
+
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -135,6 +162,9 @@ impl T {
             Router::new()
                 .route("/3/tv/:id", get(mock_tv))
                 .route("/3/tv/:id/season/:n", get(mock_season))
+                .route("/3/trending/all/week", get(mock_trending))
+                .route("/3/discover/movie", get(mock_discover_movie))
+                .route("/3/discover/tv", get(mock_discover_tv))
                 .with_state(tv_hits.clone()),
         )
         .await;
@@ -521,5 +551,56 @@ async fn limited_profiles_cant_request_seasons() {
         .0,
         StatusCode::FORBIDDEN
     );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn search_discover_suggests_titles_to_request_that_the_library_lacks() {
+    let t = t!();
+    t.show().await;
+    // requests off: nothing to request
+    let page = t.get("/discover").await;
+    assert!(page.get("requestRows").is_none(), "{page}");
+    native_config(&t).await;
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users LIMIT 1")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO media_requests (user_id, media_type, tmdb_id, title) VALUES ($1, 'movie', 901, 'Asked For')")
+        .bind(user)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    // nothing watched yet: this week's trending, without what the library has
+    let page = t.get("/discover").await;
+    let rows = page["requestRows"].as_array().expect("request rows");
+    assert_eq!(rows.len(), 1, "{page}");
+    assert_eq!(rows[0]["title"], "Popular this week");
+    let items = rows[0]["items"].as_array().unwrap();
+    let ids: Vec<i64> = items
+        .iter()
+        .map(|i| i["tmdbId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![901, 903, 904, 906],
+        "no library title, no person, no posterless one"
+    );
+    assert_eq!(items[0]["requested"], true);
+    assert_eq!(items[1]["requested"], false);
+    assert_eq!(items[2]["mediaType"], "tv");
+    assert_eq!(items[1]["year"], 2025);
+    assert!(items[1]["poster"].as_str().unwrap().ends_with("/f.jpg"));
+    // a genre chip: that genre's popular films and shows, taking turns
+    let page = t.get("/discover?genre=comedy").await;
+    let rows = page["requestRows"].as_array().expect("request rows");
+    assert_eq!(rows[0]["title"], "Comedy you don't have yet");
+    let ids: Vec<i64> = rows[0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["tmdbId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![910, 920, 911]);
     t.finish().await;
 }

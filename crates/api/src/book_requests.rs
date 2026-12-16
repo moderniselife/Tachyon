@@ -133,7 +133,9 @@ pub async fn by_author(pool: &PgPool, author: &str) -> Vec<Value> {
         &[
             ("author", author),
             ("limit", "20"),
-            ("sort", "editions"),
+            // what readers want to read: sorting by editions put Alice in Wonderland and
+            // A Christmas Carol first under Fantasy
+            ("sort", "want_to_read"),
             ("fields", "key,title,author_name,first_publish_year,cover_i"),
         ],
         "docs",

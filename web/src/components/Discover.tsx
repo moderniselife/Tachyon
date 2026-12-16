@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
 import { MediaDiscover } from '../pages/media/Picks';
-import { recordOpen, useDiscover, useNotInterested, type DiscoverItem, type DiscoverPick, type DiscoverRow } from '../api/taste';
+import { recordOpen, useDiscover, useNotInterested, withRequestRows, type DiscoverItem, type DiscoverPick, type DiscoverRow, type RequestRow, type RequestSuggestion } from '../api/taste';
+import { tmdbHref } from '../api/tmdb';
 import { mediaUrl } from '../api/client';
 import { Art } from './Art';
 import { Badge } from './Badge';
@@ -47,6 +48,35 @@ function DiscoverRowView({ row }: { row: DiscoverRow }) {
       </div>
       <div className={`disc-scroll ${row.style === 'landscape' ? 'is-land' : ''}`}>
         {row.items.map((it) => (row.style === 'landscape' ? <Landscape key={it.id} item={it} /> : <Poster key={it.id} item={it} />))}
+      </div>
+    </section>
+  );
+}
+
+/** A title the server doesn't have: opens its page, where it can be requested. */
+function RequestPoster({ item }: { item: RequestSuggestion }) {
+  const kind = item.mediaType === 'tv' ? 'Series' : 'Film';
+  const sub = item.requested ? 'Requested' : [item.year, kind].filter(Boolean).join(' · ');
+  return (
+    <Link to={tmdbHref(item.mediaType, item.tmdbId)} className="card card-poster has-caption disc-card disc-request focusable" aria-label={`${item.title}, not on the server${item.requested ? ', requested' : ', can be requested'}`}>
+      <Art art={{ poster: item.poster, backdrop: null, thumb: null, bg: '#1c1f27', ink: '#f2f3f5' }} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
+        <span className="card-badge disc-request-badge">{item.requested ? 'Requested' : 'Request'}</span>
+      </Art>
+      <span className="card-name">{item.title}</span>
+      <span className="card-sub">{sub}</span>
+    </Link>
+  );
+}
+
+function RequestRowView({ row }: { row: RequestRow }) {
+  return (
+    <section className="disc-row" aria-labelledby={`disc-${row.id}`}>
+      <div className="disc-row-head">
+        <h2 id={`disc-${row.id}`}>{row.title}</h2>
+        <span className="disc-row-sub">{row.subtitle}</span>
+      </div>
+      <div className="disc-scroll">
+        {row.items.map((it) => <RequestPoster key={`${it.mediaType}-${it.tmdbId}`} item={it} />)}
       </div>
     </section>
   );
@@ -128,7 +158,7 @@ export function Discover() {
       {page && !page.personalised && (
         <p className="search-note">A shuffle of your library for now. Heart what you love, or <Link to="/taste" className="focusable">tell us your taste</Link>, and this gets better.</p>
       )}
-      {page?.rows.map((r) => <DiscoverRowView key={r.id} row={r} />)}
+      {page && withRequestRows(page).map((r) => (r.kind === 'library' ? <DiscoverRowView key={r.row.id} row={r.row} /> : <RequestRowView key={r.row.id} row={r.row} />))}
       </>}
     </div>
   );

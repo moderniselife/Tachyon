@@ -1,0 +1,136 @@
+using Tachyon.Core.Playback;
+using Xunit;
+
+namespace Tachyon.Core.Tests.Playback
+{
+    // Ported from apps/android LogicTest / LogicV2Test (markers, trickplay, chapters, resume) and apps/apple PlaybackExtras tests.
+    public class PlaybackLogicTests
+    {
+        static readonly Markers M = new Markers { IntroStartMs = 30_000, IntroEndMs = 95_000, CreditsStartMs = 1_420_000 };
+
+        [Fact]
+        public void ResumeIgnoresTinyLeftoversAndTheLastSeconds()
+        {
+            Assert.Equal(0, PlaybackLogic.ResumeAt(4_000, 100_000));
+            Assert.Equal(0, PlaybackLogic.ResumeAt(90_000, 100_000));
+            Assert.Equal(50_000, PlaybackLogic.ResumeAt(50_000, 100_000));
+            Assert.Equal(50_000, PlaybackLogic.ResumeAt(50_000, null));
+        }
+
+        [Fact]
+        public void SeekStaysInsideTheItem()
+        {
+            Assert.Equal(0, PlaybackLogic.Seek(5_000, -10_000, 100_000));
+            Assert.Equal(100_000, PlaybackLogic.Seek(95_000, 30_000, 100_000));
+            Assert.Equal(40_000, PlaybackLogic.Seek(10_000, 30_000, 0));
+        }
+
+        [Fact]
+        public void IntroWindowEndsASecondEarly()
+        {
+            Assert.False(MarkerLogic.IntroActive(M, 29_999));
+            Assert.True(MarkerLogic.IntroActive(M, 30_000));
+            Assert.True(MarkerLogic.IntroActive(M, 93_999));
+            Assert.False(MarkerLogic.IntroActive(M, 94_000));
+            Assert.False(MarkerLogic.IntroActive(null, 40_000));
+            Assert.False(MarkerLogic.IntroActive(new Markers { IntroStartMs = 5 }, 10));
+        }
+
+        [Fact]
+        public void CreditsAndTheNextCard()
+        {
+            Assert.True(MarkerLogic.CreditsActive(M, 1_420_000, 1_500_000));
+            Assert.False(MarkerLogic.CreditsActive(M, 1_499_600, 1_500_000));
+            Assert.Equal(1_499_900, MarkerLogic.CreditsSkipTarget(1_500_000));
+            Assert.Null(MarkerLogic.CreditsSkipTarget(0));
+            Assert.True(MarkerLogic.PromptNext(M, 1_430_000, 1_500_000, true));
+            Assert.False(MarkerLogic.PromptNext(M, 1_430_000, 1_500_000, false));
+            Assert.True(MarkerLogic.PromptNext(null, 1_485_000, 1_500_000, true));
+            Assert.False(MarkerLogic.PromptNext(null, 1_000_000, 1_500_000, true));
+        }
+
+        [Fact]
+        public void TheSkipButtonFollowsThePosition()
+        {
+            Assert.Equal(SkipKind.None, MarkerLogic.ActionAt(M, 10_000, 1_500_000, true).Kind);
+            var intro = MarkerLogic.ActionAt(M, 40_000, 1_500_000, true);
+            Assert.Equal(SkipKind.SkipIntro, intro.Kind);
+            Assert.Equal(95_000, intro.ToMs);
+            Assert.Equal("Skip Intro", intro.Label);
+            Assert.Equal(SkipKind.NextEpisode, MarkerLogic.ActionAt(M, 1_430_000, 1_500_000, true).Kind);
+            var credits = MarkerLogic.ActionAt(M, 1_430_000, 1_500_000, false);
+            Assert.Equal(SkipKind.SkipCredits, credits.Kind);
+            Assert.Equal(1_499_900, credits.ToMs);
+            Assert.Equal(SkipKind.NextEpisode, MarkerLogic.ActionAt(null, 1_490_000, 1_500_000, true).Kind);
+            Assert.True(MarkerLogic.ActionAt(null, 1_490_000, 1_500_000, false).IsNone);
+        }
+
+        static readonly TrickplayManifest T = new TrickplayManifest { IntervalMs = 10_000, TileWidth = 160, TileHeight = 90, Columns = 10, Rows = 10, ThumbCount = 150, SheetCount = 2, SheetUrl = "/api/v1/titles/e2/trickplay/{n}.jpg" };
+
+        [Fact]
+        public void TrickplayFindsTheTile()
+        {
+            Assert.Equal(new TrickTile(0, 0, 0, 160, 90), TrickplayLogic.Tile(T, 0).Value);
+            Assert.Equal(new TrickTile(0, 160, 0, 160, 90), TrickplayLogic.Tile(T, 10_000).Value);
+            Assert.Equal(new TrickTile(0, 0, 90, 160, 90), TrickplayLogic.Tile(T, 100_000).Value);
+            Assert.Equal(new TrickTile(1, 0, 0, 160, 90), TrickplayLogic.Tile(T, 1_000_000).Value);
+            Assert.Equal(new TrickTile(1, 160 * 9, 90 * 4, 160, 90), TrickplayLogic.Tile(T, 99_999_999).Value);   // clamps to the last thumbnail (149)
+            Assert.Equal(new TrickTile(0, 0, 0, 160, 90), TrickplayLogic.Tile(T, -5).Value);
+            Assert.Null(TrickplayLogic.Tile(new TrickplayManifest(), 1000));
+            Assert.Null(TrickplayLogic.Tile(null, 1000));
+            Assert.Equal("/api/v1/titles/e2/trickplay/1.jpg", TrickplayLogic.SheetUrl(T, 1));
+        }
+
+        [Fact]
+        public void ChaptersAreFoundNamedAndTicked()
+        {
+            var ch = new[] { new Chapter { StartMs = 0, Title = "Opening" }, new Chapter { StartMs = 312_000, Title = "" }, new Chapter { StartMs = 845_000, Title = " Credits " } };
+            Assert.Equal(-1, ChapterLogic.At(new Chapter[0], 10));
+            Assert.Equal(0, ChapterLogic.At(ch, 311_999));
+            Assert.Equal(1, ChapterLogic.At(ch, 312_000));
+            Assert.Equal("Chapter 2", ChapterLogic.Name(ch[1], 1));
+            Assert.Equal("Credits", ChapterLogic.Name(ch[2], 2));
+            Assert.Equal("Chapter 2", ChapterLogic.LabelAt(ch, 400_000));
+            Assert.Null(ChapterLogic.LabelAt(new Chapter[0], 400_000));
+            var ticks = ChapterLogic.Ticks(ch, 1_500_000);
+            Assert.Equal(2, ticks.Count);
+            Assert.Equal(312_000.0 / 1_500_000, ticks[0], 6);
+            Assert.Empty(ChapterLogic.Ticks(ch, 0));
+        }
+    }
+
+    public class MediaUrlTests
+    {
+        [Fact]
+        public void RelativeAddressesGetTheServerAndTheToken()
+        {
+            Assert.Equal("http://tachyon.lan:8790/api/v1/stream/s1?token=abc%2B1", MediaUrls.Absolute("/api/v1/stream/s1", "http://tachyon.lan:8790/", "abc+1"));
+            Assert.Equal("http://tachyon.lan:8790/api/v1/x?a=1&token=t", MediaUrls.Absolute("/api/v1/x?a=1", "http://tachyon.lan:8790", "t"));
+            Assert.Equal("http://tachyon.lan:8790/api/v1/x?token=own", MediaUrls.Absolute("/api/v1/x?token=own", "http://tachyon.lan:8790", "t"));
+            Assert.Equal("https://other.example/a.vtt", MediaUrls.Absolute("https://other.example/a.vtt", "http://tachyon.lan:8790"));
+        }
+
+        [Fact]
+        public void HlsIsCredentialedByItsSessionDirectNeedsTheToken()
+        {
+            var hls = new PlaySession { Method = "transcode", HlsUrl = "/api/v1/hls/s2/master.m3u8", Url = "/api/v1/hls/s2/master.m3u8" };
+            Assert.Equal("http://h/api/v1/hls/s2/master.m3u8", MediaUrls.Source(hls, "http://h", "tok"));
+            var direct = new PlaySession { Url = "/api/v1/stream/s1", Container = "mp4" };
+            Assert.Equal("http://h/api/v1/stream/s1?token=tok", MediaUrls.Source(direct, "http://h", "tok"));
+        }
+
+        [Fact]
+        public void ThePlannerRefusesContainersTheConsoleCannotOpen()
+        {
+            var ok = PlaybackPlanner.Plan(new PlaySession { Url = "/api/v1/stream/s1", Container = "mkv" }, "http://h", "t");
+            Assert.True(ok.Ok);
+            Assert.False(ok.IsHls);
+            var bad = PlaybackPlanner.Plan(new PlaySession { Url = "/api/v1/stream/s1", Container = "avi" }, "http://h", "t");
+            Assert.False(bad.Ok);
+            Assert.Contains("AVI", bad.Unsupported);
+            var hls = PlaybackPlanner.Plan(new PlaySession { Container = "avi", Method = "remux", HlsUrl = "/api/v1/hls/a/master.m3u8" }, "http://h", "t");
+            Assert.True(hls.Ok);
+            Assert.True(hls.IsHls);
+        }
+    }
+}

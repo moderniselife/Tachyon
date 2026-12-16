@@ -20,6 +20,7 @@ import { handleRequests } from './requests';
 import { handleTmdb } from './tmdb';
 import { handleSubtitles } from './subtitles';
 import { handleTrakt } from './trakt';
+import { handleHistoryImport } from './historyImport';
 import { handleTaste } from './taste';
 
 function json(body: unknown, status = 200): Response {
@@ -70,6 +71,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (tmdb) return json(tmdb.body, tmdb.status);
   const trakt = handleTrakt(method, path, q, body);
   if (trakt) return trakt;
+  const history = handleHistoryImport(method, path, body);
+  if (history) return history;
   const subs = handleSubtitles(method, path, q, body);
   if (subs) return subs;
   const taste = handleTaste(method, path, q, body);

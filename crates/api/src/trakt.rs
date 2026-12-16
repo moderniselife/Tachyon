@@ -763,7 +763,7 @@ pub(crate) fn find(m: &HashMap<IdKey, i64>, ids: &Ids) -> Option<i64> {
     ids.keys().iter().find_map(|k| m.get(k).copied())
 }
 
-async fn import_played(
+pub(crate) async fn import_played(
     pool: &PgPool,
     profile: i64,
     items: &[(i64, Option<DateTime<Utc>>)],
@@ -795,6 +795,58 @@ async fn import_played(
     Ok(n)
 }
 
+/// Trakt's watched films and shows, by TMDB id, as this profile's "trakt" outside watches
+/// (replacing the last sync's).
+async fn keep_outside(
+    pool: &PgPool,
+    profile: i64,
+    movies: &Value,
+    shows: &Value,
+) -> Result<(), sqlx::Error> {
+    let mut kinds: Vec<&str> = vec![];
+    let mut ids: Vec<i64> = vec![];
+    let mut names: Vec<String> = vec![];
+    let mut plays: Vec<i32> = vec![];
+    let mut last: Vec<Option<DateTime<Utc>>> = vec![];
+    let mut seen = HashSet::new();
+    for (list, key, kind) in [(movies, "movie", "movie"), (shows, "show", "tv")] {
+        for i in list.as_array().into_iter().flatten() {
+            let it = &i[key];
+            let (Some(tmdb), Some(name)) = (it["ids"]["tmdb"].as_i64(), it["title"].as_str())
+            else {
+                continue;
+            };
+            if !seen.insert((kind, tmdb)) {
+                continue;
+            }
+            kinds.push(kind);
+            ids.push(tmdb);
+            names.push(name.to_string());
+            plays.push(i["plays"].as_i64().unwrap_or(1).clamp(1, 100_000) as i32);
+            last.push(when(i));
+        }
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM outside_watches WHERE profile_id = $1 AND source = 'trakt'")
+        .bind(profile)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO outside_watches (profile_id, source, media_type, tmdb_id, title, plays, last_watched)
+         SELECT $1, 'trakt', x.k, x.t, x.n, x.p, x.l
+           FROM unnest($2::text[], $3::bigint[], $4::text[], $5::int[], $6::timestamptz[]) AS x(k, t, n, p, l)",
+    )
+    .bind(profile)
+    .bind(&kinds)
+    .bind(&ids)
+    .bind(&names)
+    .bind(&plays)
+    .bind(&last)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
 fn err_text(e: TErr) -> String {
     e.msg()
 }
@@ -820,16 +872,20 @@ pub async fn sync_profile(pool: &PgPool, profile: i64) -> Result<SyncResult, Str
     let dberr = |e: sqlx::Error| format!("database: {e}");
     let mut out = SyncResult::default();
 
-    let t_movies = parse_movies(
-        &tk.get("/sync/watched/movies", &token)
-            .await
-            .map_err(err_text)?,
-    );
-    let t_shows = parse_shows(
-        &tk.get("/sync/watched/shows", &token)
-            .await
-            .map_err(err_text)?,
-    );
+    let raw_movies = tk
+        .get("/sync/watched/movies", &token)
+        .await
+        .map_err(err_text)?;
+    let raw_shows = tk
+        .get("/sync/watched/shows", &token)
+        .await
+        .map_err(err_text)?;
+    let t_movies = parse_movies(&raw_movies);
+    let t_shows = parse_shows(&raw_shows);
+    // everything it has watched, the library's or not, says what it likes (`history_import`)
+    keep_outside(pool, profile, &raw_movies, &raw_shows)
+        .await
+        .map_err(dberr)?;
 
     // -- import: what Trakt has watched, for titles in this library
     let movie_ids: Vec<&Ids> = t_movies.iter().map(|m| &m.0).collect();

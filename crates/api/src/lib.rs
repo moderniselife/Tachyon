@@ -28,6 +28,7 @@ pub mod dto;
 mod edit;
 mod error;
 pub mod fulfil;
+mod history_import;
 mod impressions;
 mod issues;
 pub mod langhide;
@@ -361,6 +362,7 @@ where
         .merge(notify::router())
         .merge(issues::router())
         .merge(trakt::router())
+        .merge(history_import::router())
         .merge(plexsync::router())
         .merge(youtube::router())
         .merge(charts::router())

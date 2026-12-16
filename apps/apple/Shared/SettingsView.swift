@@ -74,6 +74,8 @@ struct SettingsView: View {
 
                 group("Plex watch history") { PlexSettingsRows() }
 
+                group("Watch history from other services") { HistoryImportRows() }
+
                 if app.youtubeStatus?.visible == true {
                     group("YouTube") { YouTubeSignInRows() }
                 }

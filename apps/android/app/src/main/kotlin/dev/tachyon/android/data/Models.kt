@@ -269,7 +269,11 @@ data class ProgressBody(val positionMs: Long, val paused: Boolean = false)
 data class StopBody(val positionMs: Long)
 
 @Serializable
-data class ApiErrorBody(val code: String = "", val message: String = "")
+data class ApiErrorBody(val code: String = "", val message: String = "", val data: ApiErrorData? = null)
+
+/** Machine-readable details with an error: the profiles to pick from (`choose_profile`). */
+@Serializable
+data class ApiErrorData(val profiles: List<String> = emptyList())
 
 @Serializable
 data class ApiErrorEnvelope(val error: ApiErrorBody? = null)

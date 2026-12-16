@@ -132,6 +132,8 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .set-note { color: var(--muted); font-size: 14px; }
 .set-code { font: 600 clamp(28px, 4vw, 40px)/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.18em; margin: 4px 0 6px; color: var(--text); }
 .set-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.set-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.set-list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 /* ---- auth / profiles ---------------------------------------------------------------------- */
 /* Sign-in screens: the library's posters, blurred, behind one thick glass card (docs/design.md). */

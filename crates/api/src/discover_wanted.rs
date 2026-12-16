@@ -3,7 +3,7 @@
 //! people what they have already found. Home stays ready to play: these are for Search only.
 //!
 //! Where they come from: TMDB's recommendations for the profile's strongest seeds (what it
-//! loved or watched); with a genre chip, TMDB's most popular titles in that genre; with nothing
+//! loved or watched, and what it watched on other services: `history_import`); with a genre chip, TMDB's most popular titles in that genre; with nothing
 //! to go on yet, what is trending this week. Only for profiles that may request (never a kids
 //! profile), and each TMDB answer is kept a day.
 
@@ -200,8 +200,14 @@ pub async fn rows(
                 .partial_cmp(&(sig.loved.contains(&x.0), x.1))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        // one row is kept for what it watched on other services, when it imported any
+        let from_library = if sig.outside.is_empty() {
+            ROWS
+        } else {
+            ROWS - 1
+        };
         for (id, _) in seeds {
-            if planned.len() >= ROWS {
+            if planned.len() >= from_library {
                 break;
             }
             let Some(it) = u.get(id) else { continue };
@@ -226,6 +232,30 @@ pub async fn rows(
                 format!("More like {name}"),
                 "Not on the server yet: ask for one".into(),
                 items,
+            ));
+        }
+        for (show, tmdb, name, _) in &sig.outside {
+            if planned.len() >= ROWS {
+                break;
+            }
+            if (*show && !series) || (!*show && !movies) {
+                continue;
+            }
+            let path = format!(
+                "/{}/{tmdb}/recommendations",
+                if *show { "tv" } else { "movie" }
+            );
+            let Some(v) = tmdb_get(state, &path, &[]).await else {
+                continue;
+            };
+            planned.push((
+                format!(
+                    "request-outside-{}-{tmdb}",
+                    if *show { "tv" } else { "movie" }
+                ),
+                format!("Because you watched {name}"),
+                "Not on the server yet: ask for one".into(),
+                suggestions(state, &v, Some(*show)),
             ));
         }
         if planned.is_empty() {
@@ -282,7 +312,12 @@ pub async fn rows(
             .filter(|s| if s.media_type == "tv" { series } else { movies })
             .filter_map(|mut s| {
                 let key = (s.media_type == "tv", s.tmdb_id);
-                if u.has_tmdb(key.0, key.1) || here.contains(&key) || !seen.insert(key) {
+                // not what the library has, nor what it watched elsewhere, nor twice
+                if u.has_tmdb(key.0, key.1)
+                    || here.contains(&key)
+                    || sig.outside_seen.contains(&key)
+                    || !seen.insert(key)
+                {
                     return None;
                 }
                 s.requested = asked.contains(&key);

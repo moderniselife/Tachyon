@@ -1219,6 +1219,16 @@ Scrobbling: the progress and stop reports of both the Tachyon API (`/sessions/{i
 
 Sync (on demand, and every 12 hours for each linked profile): Trakt's watched movies and episodes are marked watched here for titles in the library, matched by tmdb, imdb or tvdb id; what is watched here and missing on Trakt is sent with `/sync/history`; and, when `syncWatchlist` is on, the Trakt watchlist is added to the Tachyon watchlist. It is idempotent. `lastSync` is `{importedMovies, importedEpisodes, exportedMovies, exportedEpisodes, watchlistAdded, notInLibrary, skipped}` or `{error}`.
 
+## Watch history from other services
+
+A profile can bring in what it watched elsewhere so recommendations know its taste: Netflix's viewing activity download (`NetflixViewingHistory.csv` from Account, Profile, Viewing activity, or the "Download all" `ViewingActivity.csv` from Account, Download your personal information), or any CSV with a title column and, ideally, a date. Rows are matched to TMDB in the background. Films in the library are marked watched, and so are episodes the file names. Everything matched is kept as the profile's outside watches. They seed recommendations, add "Because you watched …" rows of titles to request in Search, and keep titles it has already seen out of those rows. Importing the same source again replaces that source's last import. A Trakt sync also keeps everything Trakt says was watched, as source `trakt`.
+
+| Route | What it does |
+|---|---|
+| `POST /history/imports` | `{source?: "netflix" \| "csv", text, profileName?}`, where `text` is the file's contents (16 MB at most). Returns `202 {started, rows, titles}`. A "Download all" file holding more than one profile gets `400` with code `choose_profile` and `data.profiles`; send it again with `profileName`. Returns `409` while an import runs for this profile, and `503` when TMDB isn't set up. |
+| `GET /history/imports` | `{running, source?, done?, total?, last?, error?, sources: [{source, titles, lastWatched}]}`. `last` is `{source, rows, titles, matched, notFound, inLibrary, markedWatched, at}`. |
+| `DELETE /history/imports/{source}` | Forgets what that source added (titles marked watched stay watched). `204`. |
+
 ## Subtitle downloads (OpenSubtitles)
 
 An admin saves an OpenSubtitles.com API key (and, for more than 5 downloads a day, an account).

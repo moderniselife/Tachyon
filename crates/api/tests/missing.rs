@@ -100,6 +100,38 @@ async fn mock_discover_tv() -> Json<Value> {
     ]}))
 }
 
+/// TMDB search: the titles a Netflix file names (anything else finds nothing).
+async fn mock_search(
+    Path(kind): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let query = q.get("query").cloned().unwrap_or_default();
+    let r = match (kind.as_str(), query.as_str()) {
+        ("movie", "Home Film") => json!([{"id": 930, "title": "Home Film"}]),
+        ("tv", "Lost Show") => json!([{"id": 900, "name": "Lost Show"}]),
+        ("tv", "Elsewhere Show") => {
+            json!([{"id": 999, "name": "Elsewhere Show Returns"}, {"id": 940, "name": "Elsewhere Show"}])
+        }
+        _ => json!([]),
+    };
+    Json(json!({ "results": r }))
+}
+
+/// Shows like Elsewhere Show (940): one the library has, and four to suggest.
+async fn mock_tv_recs(Path(id): Path<i64>) -> Response {
+    if id != 940 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(json!({"results": [
+        {"id": 900, "name": "Lost Show", "poster_path": "/l.jpg"},
+        {"id": 941, "name": "Like One", "poster_path": "/41.jpg"},
+        {"id": 942, "name": "Like Two", "poster_path": "/42.jpg"},
+        {"id": 943, "name": "Like Three", "poster_path": "/43.jpg"},
+        {"id": 940, "name": "Elsewhere Show", "poster_path": "/40.jpg"}
+    ]}))
+    .into_response()
+}
+
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -165,6 +197,8 @@ impl T {
                 .route("/3/trending/all/week", get(mock_trending))
                 .route("/3/discover/movie", get(mock_discover_movie))
                 .route("/3/discover/tv", get(mock_discover_tv))
+                .route("/3/search/:kind", get(mock_search))
+                .route("/3/tv/:id/recommendations", get(mock_tv_recs))
                 .with_state(tv_hits.clone()),
         )
         .await;
@@ -602,5 +636,97 @@ async fn search_discover_suggests_titles_to_request_that_the_library_lacks() {
         .map(|i| i["tmdbId"].as_i64().unwrap())
         .collect();
     assert_eq!(ids, vec![910, 920, 911]);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_netflix_history_marks_the_library_and_seeds_suggestions_to_request() {
+    let t = t!();
+    t.show().await;
+    native_config(&t).await;
+    let film = t
+        .cat
+        .upsert_movie(&NewTitle {
+            tmdb_id: Some(930),
+            ..NewTitle::new("Home Film")
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE titles SET name = 'The Long Pilot'
+          WHERE id = (SELECT e.id FROM titles e JOIN titles s ON s.id = e.parent_id
+                       WHERE e.kind = 'episode' AND s.season_number = 1 AND e.episode_number = 1)",
+    )
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+
+    // "Download all" has every profile: the server asks whose rows these are
+    let all = "Profile Name,Start Time,Title,Supplemental Video Type\nJoe,2024-01-02 20:00:00,Home Film,\nKid,2024-01-01 08:00:00,Bluey: Season 1: Magic Xylophone,\n";
+    let (s, v) = t
+        .call(
+            "POST",
+            "/history/imports",
+            Some(json!({"source": "netflix", "text": all})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(v["error"]["code"], "choose_profile");
+    assert_eq!(v["error"]["data"]["profiles"], json!(["Joe", "Kid"]));
+
+    let file = "Title,Date\n\"Lost Show: Season 1: The Long Pilot\",3/1/24\n\"Home Film\",2/1/24\n\"Elsewhere Show: Season 2: Pilot\",1/1/24\n\"Elsewhere Show: Season 2: Two\",1/1/24\n\"Nobody Knows This\",1/1/24\n";
+    let v = t
+        .post_ok(
+            "/history/imports",
+            json!({"source": "netflix", "text": file}),
+        )
+        .await;
+    assert_eq!(v["rows"], 5);
+    assert_eq!(v["titles"], 4);
+    let mut status = Value::Null;
+    for _ in 0..100 {
+        status = t.get("/history/imports").await;
+        if status["running"] == false {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let last = &status["last"];
+    assert_eq!(last["matched"], 3, "{status}");
+    assert_eq!(last["notFound"], 1, "{status}");
+    assert_eq!(last["inLibrary"], 2, "{status}");
+    assert_eq!(
+        last["markedWatched"], 2,
+        "the film and the episode it names: {status}"
+    );
+    assert_eq!(status["sources"][0]["source"], "netflix");
+    assert_eq!(status["sources"][0]["titles"], 3);
+    let played: bool = sqlx::query_scalar("SELECT played FROM watch_state WHERE title_id = $1")
+        .bind(film.0)
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert!(played);
+
+    // what it watched elsewhere brings shows like it, without what the library has or it saw
+    let page = t.get("/discover").await;
+    let rows = page["requestRows"].as_array().expect("request rows");
+    let row = rows
+        .iter()
+        .find(|r| r["title"] == "Because you watched Elsewhere Show")
+        .unwrap_or_else(|| panic!("{page}"));
+    let ids: Vec<i64> = row["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["tmdbId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![941, 942, 943]);
+
+    // forgetting the import takes the history away (what was marked watched stays)
+    let (s, _) = t.call("DELETE", "/history/imports/netflix", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let status = t.get("/history/imports").await;
+    assert_eq!(status["sources"], json!([]));
     t.finish().await;
 }

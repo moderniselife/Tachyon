@@ -97,11 +97,13 @@ public final class TachyonClient: @unchecked Sendable {
         guard (200..<300).contains(http.statusCode) else {
             var code = "http_\(http.statusCode)"
             var message = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            var choices: [String] = []
             if let env = try? JSONDecoder().decode(ErrorEnvelope.self, from: data), let e = env.error {
                 code = e.code ?? code
                 message = e.message ?? message
+                choices = e.data?.profiles ?? []
             }
-            throw ApiError(status: http.statusCode, code: code, message: message)
+            throw ApiError(status: http.statusCode, code: code, message: message, choices: choices)
         }
         return data
     }

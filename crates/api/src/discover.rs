@@ -488,6 +488,11 @@ pub struct Signals {
     /// Per genre: how much more (or less) this profile watches it at this time of day than
     /// usual (`daypart_lift`). Empty: no time of day known, or too little to go on.
     pub daypart: Vec<f32>,
+    /// Watched on other services and not in the library (`history_import`): (show, TMDB id,
+    /// title, weight), strongest first. They seed the "to request" rows.
+    pub outside: Vec<(bool, i64, String, f32)>,
+    /// Everything watched on other services, by (show, TMDB id): never suggested to request.
+    pub outside_seen: HashSet<(bool, i64)>,
 }
 
 /// Morning (5-12), afternoon (12-17), evening (17-22) and late night (22-5).
@@ -722,6 +727,7 @@ pub async fn signals(pool: &PgPool, profile: ProfileId) -> Result<Signals, ApiEr
         .fetch_optional(pool)
         .await?
         .unwrap_or(false);
+    crate::history_import::apply(pool, profile.0, &mut s).await?;
     Ok(s)
 }
 

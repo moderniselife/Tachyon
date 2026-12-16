@@ -24,7 +24,13 @@ val TachyonJson = Json {
     encodeDefaults = true
 }
 
-class ApiException(val status: Int, val code: String, override val message: String) : IOException(message) {
+class ApiException(
+    val status: Int,
+    val code: String,
+    override val message: String,
+    /** Names the server offers to pick from (`error.data.profiles`), e.g. for `choose_profile`. */
+    val choices: List<String> = emptyList(),
+) : IOException(message) {
     val isUnauthorized get() = status == 401
     /** The account has two-step sign-in: ask for the code from the authenticator app. */
     val needsTwoFactorCode get() = code == "two_factor_required"
@@ -76,7 +82,7 @@ class ApiClient(
             if (!r.isSuccessful) {
                 val err = runCatching { json.decodeFromString(ApiErrorEnvelope.serializer(), text).error }.getOrNull()
                 if (r.code == 401 && !path.startsWith("/auth/")) onUnauthorized()
-                throw ApiException(r.code, err?.code ?: "http_${r.code}", err?.message?.ifBlank { null } ?: r.message.ifBlank { "Request failed" })
+                throw ApiException(r.code, err?.code ?: "http_${r.code}", err?.message?.ifBlank { null } ?: r.message.ifBlank { "Request failed" }, err?.data?.profiles.orEmpty())
             }
             return decode(text)
         }
@@ -262,6 +268,13 @@ class ApiClient(
     suspend fun youtubeMarkWatched(on: Boolean) = call("PUT", "/youtube/link", emptyMap(), "{\"markWatched\":$on}") { json.decodeFromString(YouTubeStatus.serializer(), it) }
 
     // Plex watch history
+    // ---- watch history from other services (Netflix's download, any CSV) ----
+    suspend fun historyImports() = get("/history/imports", HistoryImports.serializer())
+    /** The server matches it in the background; a "Download all" file with several profiles throws `choose_profile`. */
+    suspend fun importHistory(source: String, text: String, profileName: String? = null) =
+        postUnit("/history/imports", json.encodeToString(HistoryUpload.serializer(), HistoryUpload(source, text, profileName)))
+    suspend fun forgetHistoryImport(source: String) = call("DELETE", "/history/imports/${java.net.URLEncoder.encode(source, "UTF-8")}", emptyMap(), null) { }
+
     suspend fun plexWatchStatus() = get("/plex-watch/status", PlexWatchStatus.serializer())
     suspend fun plexLinkStart(short: Boolean) = call("POST", "/plex-watch/link/start", if (short) mapOf("short" to "1") else emptyMap(), null) { json.decodeFromString(PlexLinkStart.serializer(), it) }
     suspend fun plexLinkPoll() = post("/plex-watch/link/poll", PlexLinkPoll.serializer())

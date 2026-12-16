@@ -4,11 +4,15 @@ public struct ApiError: Error, LocalizedError, Equatable, Sendable {
     public let status: Int
     public let code: String
     public let message: String
+    /// Names the server offers to pick from (`error.data.profiles`), e.g. the Netflix profiles in
+    /// a watch-history file (code `choose_profile`).
+    public let choices: [String]
 
-    public init(status: Int, code: String, message: String) {
+    public init(status: Int, code: String, message: String, choices: [String] = []) {
         self.status = status
         self.code = code
         self.message = message
+        self.choices = choices
     }
 
     public var errorDescription: String? { message }
@@ -31,6 +35,10 @@ struct ErrorEnvelope: Decodable {
     struct Body: Decodable {
         let code: String?
         let message: String?
+        let data: Details?
+    }
+    struct Details: Decodable {
+        let profiles: [String]?
     }
     let error: Body?
 }

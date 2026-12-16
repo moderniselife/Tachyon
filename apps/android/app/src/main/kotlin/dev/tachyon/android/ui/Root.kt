@@ -321,7 +321,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 })
                 val plex: PlexVm = viewModel(key = "plex-${settings.profileId}", factory = VmFactory { PlexVm(app) })
                 val youtube: YouTubeVm? = if (features.youtubeEnabled) viewModel(key = "youtube-${settings.profileId}", factory = VmFactory { YouTubeVm(app) }) else null
-                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, plex, youtube = youtube, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
+                val history: HistoryImportVm = viewModel(key = "history-${settings.profileId}", factory = VmFactory { HistoryImportVm(app) })
+                shell(Routes.SETTINGS) { _ -> SettingsScreen(vm, profiles, settings, plex, youtube = youtube, history = history, onEditTaste = { nav.navigate(Routes.taste(edit = true)) }) { nav.navigate(Routes.PROFILES) } }
             }
             composable(Routes.PROFILES) {
                 ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })

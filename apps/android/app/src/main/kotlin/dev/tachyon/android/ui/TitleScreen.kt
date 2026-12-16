@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -47,6 +48,21 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             problems = actions.problems, onLoadProblems = actions::loadProblems, onReport = actions::report,
             episodeMarks = EpisodeMarks(vm.loved, vm.ratings, vm::toggleLove, vm::rate),
             notInLibrary = { NotInLibrary(d, vm) },
+            gapsFor = { n -> vm.missing?.seasons?.firstOrNull { it.number == n && !it.wholeSeasonMissing }?.missing.orEmpty() },
+            missingEpisodeRow = { season, ep ->
+                val ref = dev.tachyon.android.data.EpisodeRef(season, ep.episode)
+                val m = vm.missing
+                SeasonRequestRow(
+                    "S%02d E%02d · %s".format(season, ep.episode, ep.name ?: "Episode ${ep.episode}"), "Not in your library",
+                    requested = (m?.isEpisodeRequested(season, ep.episode) == true) || ref in vm.requestedEpisodes,
+                    busy = vm.requestingEpisode == ref, compact = true,
+                    leading = {
+                        Box(Modifier.width(96.dp).aspectRatio(16f / 9f).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(TColors.Fill1)) {
+                            ep.still?.let { coil3.compose.AsyncImage(model = it, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize().then(Modifier.graphicsLayer { alpha = 0.45f })) }
+                        }
+                    },
+                ) { vm.requestEpisode(season, ep.episode) }
+            },
             disliked = actions.disliked, onToggleDislike = actions::toggleDislike,
             onTrailer = { actions.trailer(onTrailer) },
         )
@@ -139,6 +155,9 @@ internal fun TitleBody(
     onTrailer: (() -> Unit)? = null,
     episodeMarks: EpisodeMarks = EpisodeMarks(),
     notInLibrary: (@Composable () -> Unit)? = null,
+    /** The selected season's aired episodes the library doesn't have, and the row drawn for one. */
+    gapsFor: (seasonNumber: Int?) -> List<dev.tachyon.android.data.MissingEpisode> = { emptyList() },
+    missingEpisodeRow: @Composable (season: Int, ep: dev.tachyon.android.data.MissingEpisode) -> Unit = { _, _ -> },
     disliked: Boolean? = null,
     onToggleDislike: () -> Unit = {},
 ) {
@@ -300,13 +319,18 @@ internal fun TitleBody(
                     when (val eps = episodes) {
                         is Load.Loading -> if (d.seasons.isNotEmpty() || d.kind == "season") Box(Modifier.fillMaxWidth().height(120.dp)) { Spinner() }
                         is Load.Err -> Text(eps.message, color = TColors.Ink2)
-                        is Load.Ok -> eps.value.forEach { ep ->
-                            key(ep.id) {
-                                EpisodeRow(
-                                    ep, onPlay = { onPlay(ep.id, null) }, onToggle = { onToggleWatched(ep.id, !ep.watched) }, onDownload = { download(ep.id, ep.durationMs, ep.positionMs, null, null, true) },
-                                    loved = ep.id in episodeMarks.loved, stars = dev.tachyon.android.data.Stars.of(episodeMarks.ratings[ep.id]),
-                                    onLove = { episodeMarks.onLove(ep.id) }, onRate = { rating = ep },
-                                )
+                        is Load.Ok -> {
+                            // the library's episodes, with the aired ones it doesn't have in their places
+                            val seasonNumber = d.seasons.firstOrNull { it.id == selectedSeasonId }?.number
+                            val gaps = gapsFor(seasonNumber)
+                            TitleLogic.slots(eps.value, gaps).forEach { (ep, gap) ->
+                                if (ep != null) key(ep.id) {
+                                    EpisodeRow(
+                                        ep, onPlay = { onPlay(ep.id, null) }, onToggle = { onToggleWatched(ep.id, !ep.watched) }, onDownload = { download(ep.id, ep.durationMs, ep.positionMs, null, null, true) },
+                                        loved = ep.id in episodeMarks.loved, stars = dev.tachyon.android.data.Stars.of(episodeMarks.ratings[ep.id]),
+                                        onLove = { episodeMarks.onLove(ep.id) }, onRate = { rating = ep },
+                                    )
+                                } else if (gap != null && seasonNumber != null) key("missing-${gap.episode}") { missingEpisodeRow(seasonNumber, gap) }
                             }
                         }
                     }

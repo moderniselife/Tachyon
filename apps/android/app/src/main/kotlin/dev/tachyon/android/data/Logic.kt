@@ -81,6 +81,22 @@ object PlaybackLogic {
 
 /** Groups a flat children list into display sections (season picker uses seasons, episodes list uses episodes). */
 object TitleLogic {
+    /** A season's list: the library's episodes in their order, each aired one it's missing placed
+     *  before the first episode numbered after it (as on the web and Apple). Each slot is either an
+     *  episode the library has or a missing one. */
+    fun slots(have: List<TitleCard>, gaps: List<MissingEpisode>): List<Pair<TitleCard?, MissingEpisode?>> {
+        val numbers = have.mapNotNull { it.episodeNumber }.toSet()
+        val pending = ArrayDeque(gaps.filter { it.episode !in numbers }.sortedBy { it.episode })
+        val out = mutableListOf<Pair<TitleCard?, MissingEpisode?>>()
+        for (e in have) {
+            val n = e.episodeNumber
+            if (n != null) while (pending.isNotEmpty() && pending.first().episode < n) out += null to pending.removeFirst()
+            out += e to null
+        }
+        pending.forEach { out += null to it }
+        return out
+    }
+
     fun heroLabel(next: TitleCard?, fallback: String): String = when {
         next == null -> fallback
         (next.positionMs ?: 0) > 0 -> "Resume ${next.code ?: ""}".trim()

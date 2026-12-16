@@ -553,7 +553,7 @@ struct MyStuffView: View {
                     }
                     .buttonStyle(.plain)
                     if app.requestsStatus?.enabled == true {
-                        ForEach((requests.value ?? []).prefix(2)) { r in
+                        ForEach((requests.value ?? []).prefix(5)) { r in
                             RequestLine(request: r)
                                 .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 0.5) }
                         }

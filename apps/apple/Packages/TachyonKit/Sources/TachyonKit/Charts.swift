@@ -73,7 +73,8 @@ public struct ChartRequestState: Equatable, Sendable {
 
     /// `created`: what Request just answered (`watching`: someone else had asked, so it went on
     /// the list); `listed`: what the list button just did, if anything.
-    public init(_ item: ChartItem, created: String? = nil, listed: Bool? = nil) {
+    public init(_ item: ChartItem, created: String? = nil, listed: Bool? = nil, requestStatus: String? = nil) {
+        let where_ = (requestStatus ?? (created == "watching" ? nil : created)).map { TmdbRequests.statusLabel($0) }
         let r: Requested
         if item.requested == "mine" || (created != nil && created != "watching") { r = .mine }
         else if item.requested == "others" || created == "watching" { r = .others }
@@ -83,9 +84,9 @@ public struct ChartRequestState: Equatable, Sendable {
         onList = on
         switch r {
         case .mine:
-            primary = "Requested"; primaryDone = true; status = "Requested: you'll be told when it's ready"
+            primary = "Requested"; primaryDone = true; status = where_ ?? "Requested: you'll be told when it's ready"
         case .others where on:
-            primary = "Requested · You'll be told"; primaryDone = true; status = "Requested by someone else: you'll be told when it's ready"
+            primary = "Requested · You'll be told"; primaryDone = true; status = where_.map { "Requested by someone else: \($0)" } ?? "Requested by someone else: you'll be told when it's ready"
         case .others:
             primary = "Requested · Notify me"; primaryDone = false; status = "Requested by someone else"
         case .none:

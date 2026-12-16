@@ -4,6 +4,8 @@ import dev.tachyon.android.data.ChartItem
 import dev.tachyon.android.data.ChartRequestState
 import dev.tachyon.android.data.Profile
 import dev.tachyon.android.data.ProfileStart
+import dev.tachyon.android.data.TitleRequest
+import dev.tachyon.android.data.TmdbLogic
 import dev.tachyon.android.data.WantedItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +40,15 @@ class ListsAndDefaultsTest {
         assertTrue(raced.onList)
         assertEquals("Requested", ChartRequestState.badge(base.copy(requested = "others")))
         assertEquals("On your list", ChartRequestState.badge(base.copy(wanted = true)))
+    }
+
+    @Test fun requestedPageSaysWhereTheRequestIs() {
+        val base = ChartItem(rank = 0, mediaType = "tv", tmdbId = 1, title = "Show", requested = "mine")
+        assertEquals("Waiting for approval", ChartRequestState.of(base, requestStatus = "pending").status)
+        assertEquals("Downloading", ChartRequestState.of(base, requestStatus = "sent").status)
+        assertEquals("Waiting for approval", ChartRequestState.of(base.copy(requested = null), created = "pending").status)
+        assertEquals("sent", TmdbLogic.requestStatus(listOf(TitleRequest(status = "sent", mine = true)), true))
+        assertNull(TmdbLogic.requestStatus(listOf(TitleRequest(status = "declined", mine = true)), true))
     }
 
     @Test fun wantedBecomesAChartItem() {

@@ -93,13 +93,14 @@ object RequestLogic {
     /** Labels for Seerr's status (search hits) and the request status (your requests). */
     fun statusLabel(status: String): String = when (status) {
         "none" -> "Not requested"
-        "pending" -> "Requested"
-        "processing" -> "Downloading"
+        "pending" -> "Waiting for approval"
+        "processing", "sent" -> "Downloading"
+        "searching" -> "Searching"
         "partial" -> "Partly available"
         "available" -> "Available"
         "approved" -> "Approved"
         "declined" -> "Declined"
-        "failed" -> "Failed"
+        "failed" -> "Not found yet"
         else -> status.replaceFirstChar { it.uppercase() }
     }
 

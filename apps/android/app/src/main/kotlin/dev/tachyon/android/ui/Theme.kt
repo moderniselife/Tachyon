@@ -133,10 +133,10 @@ val FocusRoom: androidx.compose.ui.unit.Dp
  * Focus = lift (scale 1.08 on TV, 1.04 elsewhere, spring) + a light edge. On touch devices it only
  * appears for keyboard / D-pad navigation.
  */
-fun Modifier.focusRing(cornerDp: Float = 12f, tv: Boolean): Modifier = composed {
+fun Modifier.focusRing(cornerDp: Float = 12f, tv: Boolean, grow: Float? = null): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val scale by androidx.compose.animation.core.animateFloatAsState(
-        if (focused) (if (tv) 1.08f else 1.04f) else 1f,
+        if (focused) (grow ?: if (tv) 1.08f else 1.04f) else 1f,
         androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f), label = "focusScale",
     )
     val edge by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, androidx.compose.animation.core.tween(160, easing = TEase), label = "focusEdge")
@@ -162,9 +162,39 @@ fun Modifier.focusRing(cornerDp: Float = 12f, tv: Boolean): Modifier = composed 
         }
 }
 
+/**
+ * Clickable + D-pad focusable for pills inside a bar (the TV navigation): the focus is drawn inside
+ * the pill (a soft fill and an inner edge) and nothing grows, so it never spills over the bar's edge
+ * or gets cut off by it. [onLight]: the pill is the white chosen one, so the edge is dark.
+ */
+fun Modifier.tvInsetClickable(onLight: Boolean = false, onClick: () -> Unit): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val edge by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, androidx.compose.animation.core.tween(160, easing = TEase), label = "navFocus")
+    this
+        .onFocusChanged { focused = it.isFocused }
+        .drawWithContent {
+            if (edge > 0f && !onLight) {
+                drawRoundRect(TColors.Text.copy(alpha = 0.16f * edge), cornerRadius = CornerRadius(size.height / 2))
+            }
+            drawContent()
+            if (edge > 0f) {
+                val w = 2.dp.toPx()
+                drawRoundRect(
+                    (if (onLight) TColors.Ground else TColors.Text).copy(alpha = 0.9f * edge),
+                    Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
+                    CornerRadius((size.height - w) / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                )
+            }
+        }
+        .clickable(interactionSource = null, indication = null, onClick = onClick)
+}
+
 /** Clickable + D-pad focusable with the design's focus treatment. */
-fun Modifier.tvClickable(cornerDp: Float = 12f, tv: Boolean, onClick: () -> Unit): Modifier =
-    focusRing(cornerDp = cornerDp, tv = tv).clickable(
+fun Modifier.tvClickable(cornerDp: Float = 12f, tv: Boolean, onClick: () -> Unit): Modifier = tvClickable(cornerDp, tv, null, onClick)
+
+/** The same, with how much it grows when focused ([grow]; null: the usual 1.08 on TV). */
+fun Modifier.tvClickable(cornerDp: Float, tv: Boolean, grow: Float?, onClick: () -> Unit): Modifier =
+    focusRing(cornerDp = cornerDp, tv = tv, grow = grow).clickable(
         interactionSource = null,
         indication = null,
         onClick = onClick,

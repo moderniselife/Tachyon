@@ -328,22 +328,24 @@ fun EpisodeRow(
     loved: Boolean = false, stars: Int = 0, onLove: (() -> Unit)? = null, onRate: (() -> Unit)? = null,
 ) {
     val tv = LocalIsTv.current
-    // One glass card: the still, the words, and the episode's own actions under them.
+    // One glass card: the still, the words, and the episode's own actions under them. On a TV it is
+    // more compact (one line of story, no credits, no download: a TV doesn't take things offline),
+    // and it barely grows when focused, so a full-width row never spills off the screen.
     Row(
-        modifier.fillMaxWidth().tvClickable(16f, tv, onPlay).glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier.fillMaxWidth().tvClickable(16f, tv, grow = if (tv) 1.015f else null, onClick = onPlay).glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(if (tv) 6.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 10.dp else 12.dp),
     ) {
-        ArtBox(ep.art, ep.code ?: ep.title, ArtKind.Thumb, Modifier.width(if (tv) 150.dp else 124.dp).aspectRatio(16f / 9f), corner = 10.dp, titleSize = 14) {
+        ArtBox(ep.art, ep.code ?: ep.title, ArtKind.Thumb, Modifier.width(if (tv) 112.dp else 124.dp).aspectRatio(16f / 9f), corner = 10.dp, titleSize = 14) {
             ep.progress?.takeIf { it > 0 && !ep.watched }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter), 3.dp) }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (tv) 2.dp else 3.dp)) {
+            Text(listOfNotNull(ep.code, ep.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 13.sp else 15.sp, lineHeight = if (tv) 17.sp else 19.sp, maxLines = if (tv) 1 else 2, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull(Format.runtime(ep.durationMs), ep.rating?.let { "★ %.1f".format(it) }, if (ep.ready) "Ready" else null, if (ep.watched) null else Format.left(ep.durationMs, ep.positionMs)).joinToString(" · ")
-            if (sub.isNotBlank()) Text(sub, color = TColors.Muted, fontSize = 12.sp, lineHeight = 16.sp)
-            ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            ep.credits?.line?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (onDownload != null) onDownload()
+            if (sub.isNotBlank()) Text(sub, color = TColors.Muted, fontSize = if (tv) 11.sp else 12.sp, lineHeight = 16.sp)
+            ep.overview?.let { Text(it, color = TColors.Muted2, fontSize = if (tv) 11.sp else 12.sp, lineHeight = if (tv) 15.sp else 17.sp, maxLines = if (tv) 1 else 2, overflow = TextOverflow.Ellipsis) }
+            if (!tv) ep.credits?.line?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Row(Modifier.padding(top = if (tv) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onDownload != null && !tv) onDownload()
                 SmallPill(if (ep.watched) "Watched" else "Mark watched", ep.watched, onToggle)
                 if (onLove != null) SmallPill(if (loved) "♥ Loved" else "♡ Love", loved, onLove)
                 if (onRate != null) SmallPill(if (stars > 0) "★".repeat(stars) else "☆ Rate", stars > 0, onRate)

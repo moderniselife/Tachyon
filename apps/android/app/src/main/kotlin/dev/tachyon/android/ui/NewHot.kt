@@ -130,7 +130,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
         }
         if (tab == 0) {
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
+                LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
                     items(services, key = { it.first }) { (key, label) ->
                         val on = key == current
                         Text(
@@ -337,7 +337,7 @@ fun MyStuffScreen(
                 if (vm.list.isEmpty()) {
                     Text("Nothing saved yet. Press + on anything to keep it here.", color = TColors.Ink2, fontSize = 14.sp, modifier = Modifier.padding(horizontal = pad))
                 } else {
-                    LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(vm.list.take(20), key = { it.id }) { t -> PosterCard(t, { onOpenTitle(t.id) }) }
                     }
                 }
@@ -345,7 +345,7 @@ fun MyStuffScreen(
         }
         if (vm.waiting.isNotEmpty()) item {
             Section("Coming to My List") {
-                LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(vm.waiting, key = { "${it.mediaType}-${it.tmdbId}" }) { w ->
                         Box(Modifier.width(120.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1).tvClickable(8f, LocalIsTv.current) { onOpenTmdb(w.mediaType, w.tmdbId) }) {
                             w.poster?.let { p -> AsyncImage(model = p, contentDescription = "${w.title}, not here yet", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
@@ -362,7 +362,7 @@ fun MyStuffScreen(
                 if (l != null && l.isEmpty()) {
                     Text("Press the heart on anything you love: it lands here, and your recommendations learn from it.", color = TColors.Ink2, fontSize = 14.sp, modifier = Modifier.padding(horizontal = pad))
                 } else if (l != null) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(l.take(40), key = { it.id }) { t -> PosterCard(t, { onOpenTitle(t.id) }) }
                     }
                 }

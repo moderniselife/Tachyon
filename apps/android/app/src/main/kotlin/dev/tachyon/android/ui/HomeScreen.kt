@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -50,10 +52,21 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
         LaunchedEffect(data.hero?.id) { if (tv && data.hero != null) runCatching { heroFocus.requestFocus() } }
         AmbientArt(data.hero?.art)
         val inset = LocalTopInset.current
-        LazyColumn(Modifier.fillMaxSize().extendUp(inset), contentPadding = PaddingValues(top = if (data.hero == null) inset else 0.dp, bottom = if (tv) 32.dp else 120.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 22.dp)) {
+        val list = androidx.compose.foundation.lazy.rememberLazyListState()
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        LazyColumn(Modifier.fillMaxSize().extendUp(inset), state = list, contentPadding = PaddingValues(top = if (data.hero == null) inset else 0.dp, bottom = if (tv) 32.dp else 120.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 4.dp else 22.dp)) {
             if (data.hero == null) item { header() }
             data.hero?.let { hero ->
-                item { Box(Modifier.overlapBottom(48.dp)) { Billboard(hero, actions, if (tv) heroFocus else null, header) } }
+                item {
+                    // Coming back up to the billboard's buttons, show all of it: bringing just the
+                    // focused button into view left its top cut off on TVs.
+                    val whole = Modifier.onFocusChanged { f ->
+                        if (tv && f.hasFocus && (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0)) {
+                            scope.launch { list.animateScrollToItem(0) }
+                        }
+                    }
+                    Box(Modifier.overlapBottom(48.dp).then(whole)) { Billboard(hero, actions, if (tv) heroFocus else null, header) }
+                }
             }
             if (data.hero == null && data.rows.isEmpty()) {
                 item { Text("Nothing here yet. Add a library on your server.", color = TColors.Muted, modifier = Modifier.padding(pad)) }
@@ -73,7 +86,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<d
                     Section(row.title) {
                         LazyRow(
                             Modifier.focusGroup(),
-                            contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 12.dp),
                         ) {
                             itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->

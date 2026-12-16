@@ -25,6 +25,7 @@ import { Skel } from '../components/Skeleton';
 import { useAuth } from '../lib/auth';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
 import { usePageTitle } from '../lib/usePageTitle';
+import { SCRIM_MAX, scrimForImage } from '../lib/artContrast';
 import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
 
 const PAGE = 100;
@@ -508,11 +509,24 @@ export default function Title() {
 /** The title's backdrop, full bleed behind the sheet, and the ambient tint for the whole page. */
 function TitleBackdrop({ art }: { art: ArtT }) {
   const [ok, setOk] = useState(false);
+  // TV: a layer as dark as this art needs for the white text and episodes on it to read
+  const [scrim, setScrim] = useState(SCRIM_MAX);
   const src = mediaUrl(art.backdrop ?? art.poster, 1920);
   useAmbient(art.backdrop ?? art.poster, art.bg);
   return (
     <div className="tp-backdrop" aria-hidden="true">
-      {src && <img src={src} alt="" className={ok ? 'is-loaded' : ''} onLoad={() => setOk(true)} />}
+      {src && (
+        <img
+          src={src}
+          alt=""
+          className={ok ? 'is-loaded' : ''}
+          onLoad={(e) => {
+            setOk(true);
+            setScrim(scrimForImage(e.currentTarget));
+          }}
+        />
+      )}
+      <div className="tp-scrim" style={{ opacity: scrim }} />
     </div>
   );
 }

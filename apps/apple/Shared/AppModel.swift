@@ -21,6 +21,8 @@ enum Route: Hashable {
     case section(AppSection)
     /// A YouTube channel's videos (`UC…` id or `@handle`).
     case youtubeChannel(String)
+    /// A category's page (`GET /categories/{id}`).
+    case category(String)
 }
 
 struct PlayTarget: Identifiable, Hashable {
@@ -98,6 +100,9 @@ final class AppModel {
     var tasteEditing = false
     /// A section to switch to (Open Discover after the onboarding).
     var requestedSection: AppSection?
+    /// A page to open on top of the current section, from somewhere without a navigation stack of
+    /// its own (the Categories sheet). The shell pushes it and clears this.
+    var pushRoute: Route?
     /// Bumped when taste changes, so Discover reloads.
     var tasteToken = 0
     /// A `tachyon://` link (top shelf, watch party, live channel) waiting for the main screen:

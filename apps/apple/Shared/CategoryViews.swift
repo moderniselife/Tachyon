@@ -1,0 +1,576 @@
+import SwiftUI
+import TachyonKit
+
+// Categories (the approved Home / Categories / New & Hot design): Home's chips, the Categories
+// sheet, mood tiles, the weekend band, a category's page, and what Home rows show from `about`.
+
+/// Chips that wrap onto more lines (the Categories sheet, "Narrow it down").
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width {
+                y += line + spacing
+                x = 0
+                line = 0
+            }
+            x += s.width + spacing
+            line = max(line, s.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + line)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX {
+                y += line + spacing
+                x = bounds.minX
+                line = 0
+            }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            line = max(line, s.height)
+        }
+    }
+}
+
+/// A frosted pill (Home's All / Shows / Movies / Categories).
+struct GlassPill: View {
+    let label: String
+    var selected = false
+    var chevron = false
+
+    var body: some View {
+        HStack(spacing: Metrics.pick(4, tv: 8)) {
+            Text(label)
+            if chevron { Image(systemName: "chevron.down").font(.system(size: Metrics.pick(12, tv: 18), weight: .semibold)) }
+        }
+        .bodyText(Metrics.pick(14, tv: 21), weight: 600)
+        .foregroundStyle(selected ? Palette.night : Palette.ink)
+        .padding(.horizontal, Metrics.pick(14, tv: 22))
+        .frame(minHeight: Metrics.pick(34, tv: 56))
+        .background {
+            if selected {
+                Capsule().fill(Palette.ink)
+            } else {
+                Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Color(hex: "#121319").opacity(0.55))).overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+            }
+        }
+    }
+}
+
+/// All / Shows / Movies / Categories on top of Home (TV: Shows / Movies / Categories, top right).
+struct HomeChips: View {
+    @Environment(AppModel.self) private var app
+    @State private var sheet = false
+
+    var body: some View {
+        HStack(spacing: Metrics.pick(8, tv: 12)) {
+            if !Metrics.isTV { GlassPill(label: "All", selected: true) }
+            if app.visibleSections.contains(.shows) {
+                NavigationLink(value: Route.section(.shows)) { GlassPill(label: "Shows") }
+                    .buttonStyle(FocusRingStyle(radius: 28))
+            }
+            if app.visibleSections.contains(.movies) {
+                NavigationLink(value: Route.section(.movies)) { GlassPill(label: "Movies") }
+                    .buttonStyle(FocusRingStyle(radius: 28))
+            }
+            Button { sheet = true } label: { GlassPill(label: "Categories", chevron: true) }
+                .buttonStyle(FocusRingStyle(radius: 28))
+                .accessibilityHint("Opens every category")
+        }
+        .sheet(isPresented: $sheet) {
+            CategorySheet { sheet = false }
+                .environment(app)
+                .preferredColorScheme(.dark)
+                #if os(iOS)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                #endif
+        }
+    }
+}
+
+/// Every way into the library, grouped, with a box to find one.
+struct CategorySheet: View {
+    @Environment(AppModel.self) private var app
+    let onClose: () -> Void
+    @State private var kind = "all"
+    @State private var find = ""
+    @State private var groups = Loadable<[CategoryGroup]>()
+
+    private var shown: [CategoryGroup] {
+        let q = find.trimmingCharacters(in: .whitespaces).lowercased()
+        return (groups.value ?? []).compactMap { g in
+            let items = q.isEmpty ? g.items : g.items.filter { $0.name.lowercased().contains(q) }
+            return items.isEmpty ? nil : CategoryGroup(id: g.id, name: g.name, items: items)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 24)) {
+            HStack {
+                Text("Categories")
+                    .display(Metrics.pick(24, tv: 48), weight: 700)
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                #if !os(tvOS)
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                }
+                .foregroundStyle(Palette.ink2)
+                .accessibilityLabel("Close")
+                #endif
+            }
+            TextField("Find a category: heist, '90s, Korean\u{2026}", text: $find)
+                .bodyText(Metrics.pick(15, tv: 26))
+                #if os(iOS)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                #endif
+            Picker("Show categories for", selection: $kind) {
+                Text("Everything").tag("all")
+                Text("Shows").tag("shows")
+                Text("Movies").tag("movies")
+            }
+            .pickerStyle(.segmented)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.pick(20, tv: 32)) {
+                    if let e = groups.error {
+                        ErrorBanner(message: e) { Task { await load() } }
+                    } else if groups.value == nil {
+                        Spinner()
+                    } else if shown.isEmpty {
+                        Text(find.isEmpty ? "Nothing here yet." : "No category matches \u{201C}\(find)\u{201D}.")
+                            .bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
+                    }
+                    ForEach(shown) { g in
+                        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 16)) {
+                            Text(g.name)
+                                .bodyText(Metrics.pick(13, tv: 22), weight: 600)
+                                .foregroundStyle(Palette.ink.opacity(0.62))
+                                .accessibilityAddTraits(.isHeader)
+                            WrapLayout(spacing: Metrics.pick(8, tv: 12)) {
+                                ForEach(g.items) { c in
+                                    Button {
+                                        onClose()
+                                        app.pushRoute = .category(c.id)
+                                    } label: {
+                                        HStack(spacing: Metrics.pick(6, tv: 10)) {
+                                            Text(c.name).bodyText(Metrics.pick(14, tv: 22), weight: 550).foregroundStyle(Palette.ink)
+                                            if g.id != "moods" {
+                                                Text(CategoryText.shortCount(c.count))
+                                                    .bodyText(Metrics.pick(12, tv: 18), weight: 500)
+                                                    .foregroundStyle(Palette.ink.opacity(0.55))
+                                            }
+                                        }
+                                        .padding(.horizontal, Metrics.pick(13, tv: 22))
+                                        .frame(minHeight: Metrics.pick(36, tv: 60))
+                                        .background(Color.white.opacity(0.08), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+                                    }
+                                    .buttonStyle(FocusRingStyle(radius: Metrics.pick(18, tv: 30)))
+                                    .accessibilityLabel(g.id == "moods" ? c.name : "\(c.name), \(c.count) titles")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, Metrics.pick(6, tv: 16))
+            }
+            .scrollClipDisabled(Metrics.isTV)
+        }
+        .padding(.horizontal, Metrics.pick(20, tv: 80))
+        .padding(.top, Metrics.pick(18, tv: 60))
+        .background(Color(hex: "#15161C").ignoresSafeArea())
+        .task(id: kind) { await load() }
+    }
+
+    private func load() async {
+        let k = kind
+        await groups.run(app: app) { try await $0.categories(kind: k) }
+    }
+}
+
+/// "In the mood for something…": a tile per mood. Two columns on a phone, one row elsewhere.
+struct MoodTilesView: View {
+    @Environment(AppModel.self) private var app
+    let moods: Moods
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 18)) {
+            SectionTitle(moods.title).padding(.horizontal, Metrics.gutter)
+            if Metrics.isPhone {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(moods.tiles) { tile($0) }
+                }
+                .padding(.horizontal, Metrics.gutter)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Metrics.pick(12, pad: 12, tv: 16)) {
+                        ForEach(moods.tiles) { tile($0).frame(width: Metrics.pick(160, pad: 200, tv: 280)) }
+                    }
+                    .padding(.horizontal, Metrics.gutter)
+                    .padding(.vertical, Metrics.pick(4, tv: 14))
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    private func tile(_ t: MoodTile) -> some View {
+        NavigationLink(value: Route.category(t.category)) {
+            ZStack(alignment: .bottomLeading) {
+                RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14), style: .continuous).fill(Color(hex: t.color))
+                if let art = t.art {
+                    ArtView(art: art, title: "", shape: .poster, pixelWidth: 200)
+                        .frame(width: Metrics.pick(66, tv: 100), height: Metrics.pick(99, tv: 150))
+                        .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(6, tv: 8), style: .continuous))
+                        .rotationEffect(.degrees(12))
+                        .opacity(0.85)
+                        .shadow(color: .black.opacity(0.4), radius: 9, y: 6)
+                        .offset(x: Metrics.pick(10, tv: 14), y: Metrics.pick(-14, tv: -20))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .accessibilityHidden(true)
+                }
+                Text(t.name)
+                    .bodyText(Metrics.pick(15, tv: 26), weight: 650)
+                    .foregroundStyle(Palette.ink)
+                    .shadow(color: .black.opacity(0.45), radius: 4)
+                    .padding(.horizontal, Metrics.pick(12, tv: 20))
+                    .padding(.bottom, Metrics.pick(10, tv: 16))
+            }
+            .frame(height: Metrics.pick(64, pad: 88, tv: 120))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14), style: .continuous))
+        }
+        .buttonStyle(FocusRingStyle(radius: Metrics.pick(12, tv: 14)))
+        .accessibilityLabel(t.name)
+    }
+}
+
+/// A collection shown big: its own backdrop, a few titles, and the way into all of it.
+struct BandView: View {
+    @Environment(AppModel.self) private var app
+    let band: Band
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 20)) {
+            VStack(alignment: .leading, spacing: Metrics.pick(4, tv: 8)) {
+                Text(band.eyebrow).bodyText(Metrics.pick(12, tv: 18), weight: 600).foregroundStyle(app.accentColor)
+                Text(band.title)
+                    .display(Metrics.pick(26, pad: 34, tv: 52), weight: 700)
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(band.subtitle).bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.ink.opacity(0.72))
+            }
+            .padding(.horizontal, Metrics.gutter)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: Metrics.pick(8, tv: 16)) {
+                    ForEach(band.items) { it in
+                        NavigationLink(value: Route.title(it.id)) {
+                            VStack(alignment: .leading, spacing: Metrics.pick(6, tv: 10)) {
+                                ArtView(art: it.art, title: it.title, shape: .landscape, titleSize: Metrics.pick(13, tv: 20), pixelWidth: 480)
+                                    .frame(width: Metrics.pick(150, pad: 240, tv: 300), height: Metrics.pick(84, pad: 135, tv: 169))
+                                    .clipShape(RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))
+                                Text(it.title).bodyText(Metrics.pick(13, tv: 21), weight: 600).foregroundStyle(Palette.ink).lineLimit(1)
+                                if let d = band.details[it.id] {
+                                    Text(d).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.ink.opacity(0.65))
+                                }
+                            }
+                            .frame(width: Metrics.pick(150, pad: 240, tv: 300), alignment: .leading)
+                        }
+                        .buttonStyle(FocusRingStyle(radius: Radius.landscape))
+                        .accessibilityLabel([it.title, band.details[it.id]].compactMap { $0 }.joined(separator: ", "))
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.vertical, Metrics.pick(4, tv: 14))
+            }
+            .scrollClipDisabled()
+            NavigationLink(value: Route.category(band.category)) {
+                Text("See the collection")
+                    .bodyText(Metrics.pick(13.5, tv: 21), weight: 600)
+                    .foregroundStyle(Palette.night)
+                    .padding(.horizontal, Metrics.pick(16, tv: 26))
+                    .frame(minHeight: Metrics.pick(36, tv: 56))
+                    .background(Palette.ink, in: Capsule())
+            }
+            .buttonStyle(FocusRingStyle(radius: 28))
+            .padding(.horizontal, Metrics.gutter)
+        }
+        .padding(.vertical, Metrics.pick(22, tv: 48))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                if let b = band.backdrop {
+                    ArtView(art: Art(poster: nil, backdrop: b, thumb: nil, bg: "#0B0C10", ink: "#F2F3F5"), title: "", shape: .backdrop, pixelWidth: 1600)
+                        .opacity(0.45)
+                }
+                LinearGradient(stops: [
+                    .init(color: Palette.night, location: 0),
+                    .init(color: Palette.night.opacity(0.5), location: 0.3),
+                    .init(color: Palette.night.opacity(0.75), location: 0.75),
+                    .init(color: Palette.night, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A short label on a card ("84 min", "New episodes", "Request").
+struct CardTag: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .bodyText(Metrics.pick(10.5, tv: 16), weight: 600)
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, Metrics.pick(7, tv: 10))
+            .padding(.vertical, Metrics.pick(2, tv: 4))
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(Palette.night.opacity(0.6), in: Capsule())
+            .padding(Metrics.pick(6, tv: 10))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A title the server doesn't have, among a row's cards: its page, where it can be requested.
+struct RequestPosterCard: View {
+    let item: RequestSuggestion
+
+    var body: some View {
+        NavigationLink(value: Route.tmdbTitle(mediaType: item.mediaType, tmdbId: item.tmdbId)) {
+            ArtView(art: Art(poster: item.poster, backdrop: nil, thumb: nil, bg: "#1C1F27", ink: "#F2F3F5"), title: item.title, shape: .poster, titleSize: Metrics.pick(14, tv: 22), pixelWidth: 340)
+                .frame(width: Metrics.posterWidth, height: Metrics.posterHeight)
+                .overlay(alignment: .bottomLeading) { CardTag(text: item.requested ? "Requested" : "Request") }
+                .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+        }
+        .buttonStyle(FocusRingStyle(radius: Radius.poster))
+        .accessibilityLabel("\(item.title), not on the server, \(item.requested ? "requested" : "can be requested")")
+    }
+}
+
+/// One category: what the library has, narrowed and sorted, and what it could ask for.
+struct CategoryView: View {
+    @Environment(AppModel.self) private var app
+    let id: String
+    @State private var kind = "all"
+    @State private var chip: String?
+    @State private var sort = "best"
+    @State private var page = Loadable<CategoryPage>()
+    @State private var more: [TitleCard] = []
+    @State private var cursor: String?
+    @State private var loadingMore = false
+    @State private var asked: Set<String> = []
+
+    private static let sorts = [("best", "Best rated"), ("newest", "Newest"), ("added", "Recently added"), ("name", "A to Z")]
+    private var items: [TitleCard] { (page.value?.items ?? []) + more }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: Metrics.pick(8, pad: 14, tv: 24)), count: Metrics.isTV ? 7 : Metrics.isPad ? 5 : 3) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.pick(16, tv: 28)) {
+                if let p = page.value {
+                    header(p)
+                    filters(p)
+                    if !p.narrow.isEmpty { narrow(p) }
+                    library(p)
+                    if !p.toRequest.isEmpty { requests(p) }
+                } else if let e = page.error {
+                    ErrorBanner(message: e) { Task { await load() } }.padding(.top, 140)
+                } else {
+                    Spinner().frame(maxWidth: .infinity).padding(.top, 200)
+                }
+            }
+            .padding(.horizontal, Metrics.gutter)
+            .padding(.bottom, 60)
+        }
+        .background(alignment: .top) {
+            if let art = items.first(where: { $0.art.backdrop != nil })?.art {
+                ZStack {
+                    ArtView(art: art, title: "", shape: .backdrop, pixelWidth: 1600)
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.4), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    LinearGradient(stops: [
+                        .init(color: Palette.night.opacity(0.7), location: 0),
+                        .init(color: Palette.night.opacity(0.2), location: 0.35),
+                        .init(color: Palette.night.opacity(0.85), location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+                .frame(height: Metrics.pick(330, pad: 440, tv: 600))
+                .clipped()
+                .ignoresSafeArea(edges: .top)
+                .accessibilityHidden(true)
+            }
+        }
+        .ambientPage()
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        #endif
+        .task(id: "\(id)|\(kind)|\(chip ?? "")|\(sort)") { await load() }
+    }
+
+    private func header(_ p: CategoryPage) -> some View {
+        let asks = p.requestCount ?? 0
+        let more = asks > 0 && !p.toRequest.isEmpty ? ", \(asks) more you can ask for" : ""
+        return VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
+            Text(p.name)
+                .display(Metrics.pick(34, pad: 46, tv: 80), weight: 700, scaled: true)
+                .foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text("\(p.description) \(p.libraryCount) \(p.libraryCount == 1 ? "title" : "titles") in your library\(more).")
+                .bodyText(Metrics.pick(14, tv: 24))
+                .foregroundStyle(Palette.ink.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, Metrics.pick(150, pad: 190, tv: 240))
+    }
+
+    private func filters(_ p: CategoryPage) -> some View {
+        HStack(spacing: Metrics.pick(8, tv: 12)) {
+            if p.only == nil {
+                ForEach([("all", "All"), ("shows", "Shows"), ("movies", "Movies")], id: \.0) { k in
+                    Button { kind = k.0 } label: { Chip(label: k.1, selected: kind == k.0) }
+                        .buttonStyle(FocusRingStyle(radius: 20))
+                        .accessibilityAddTraits(kind == k.0 ? [.isButton, .isSelected] : [.isButton])
+                }
+            }
+            Spacer()
+            Menu {
+                ForEach(Self.sorts, id: \.0) { s in
+                    Button { sort = s.0 } label: {
+                        if sort == s.0 { Label(s.1, systemImage: "checkmark") } else { Text(s.1) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(Self.sorts.first { $0.0 == sort }?.1 ?? "Best rated")
+                    Image(systemName: "chevron.down").font(.system(size: Metrics.pick(12, tv: 18), weight: .semibold))
+                }
+                .bodyText(Metrics.pick(14, tv: 22), weight: 500)
+                .foregroundStyle(Palette.ink.opacity(0.75))
+                .frame(minHeight: Metrics.pick(32, tv: 56))
+            }
+            .accessibilityLabel("Sort")
+        }
+    }
+
+    private func narrow(_ p: CategoryPage) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
+            Text("Narrow it down").bodyText(Metrics.pick(13, tv: 22), weight: 600).foregroundStyle(Palette.ink.opacity(0.62))
+            WrapLayout(spacing: Metrics.pick(8, tv: 12)) {
+                ForEach(p.narrow) { n in
+                    let on = chip == n.id
+                    Button { chip = on ? nil : n.id } label: {
+                        Text(n.name)
+                            .bodyText(Metrics.pick(13.5, tv: 21), weight: 550)
+                            .foregroundStyle(on ? Palette.night : Palette.ink)
+                            .padding(.horizontal, Metrics.pick(12, tv: 22))
+                            .frame(minHeight: Metrics.pick(34, tv: 56))
+                            .background(on ? Palette.ink : .clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.22), lineWidth: 0.5))
+                    }
+                    .buttonStyle(FocusRingStyle(radius: 28))
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
+                }
+            }
+        }
+    }
+
+    private func library(_ p: CategoryPage) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
+            SectionTitle("In your library")
+            if items.isEmpty {
+                Text("Nothing in your library fits\(chip == nil ? "" : " with that filter") yet.")
+                    .bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(12, tv: 30)) {
+                    ForEach(items) { t in
+                        NavigationLink(value: Route.title(t.id)) {
+                            PosterCard(card: .title(t)).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                    }
+                }
+            }
+            if cursor != nil {
+                Button { Task { await loadMore() } } label: {
+                    Text(loadingMore ? "Loading\u{2026}" : p.libraryCount - items.count <= 200 ? "Show all \(p.libraryCount)" : "Show more")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(loadingMore)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func requests(_ p: CategoryPage) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
+            VStack(alignment: .leading, spacing: 3) {
+                SectionTitle("Not on the server yet")
+                Text("Popular in this category: ask and it arrives on its own")
+                    .bodyText(Metrics.pick(12.5, tv: 20)).foregroundStyle(Palette.ink.opacity(0.65))
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: Metrics.pick(10, tv: 24)) {
+                    ForEach(p.toRequest) { r in
+                        VStack(alignment: .leading, spacing: Metrics.pick(6, tv: 10)) {
+                            NavigationLink(value: Route.tmdbTitle(mediaType: r.mediaType, tmdbId: r.tmdbId)) {
+                                ArtView(art: Art(poster: r.poster, backdrop: nil, thumb: nil, bg: "#1C1F27", ink: "#F2F3F5"), title: r.title, shape: .poster, pixelWidth: 340)
+                                    .frame(width: Metrics.pick(112, tv: 200), height: Metrics.pick(168, tv: 300))
+                                    .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+                                    .opacity(0.88)
+                            }
+                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                            .accessibilityLabel("\(r.title), not on the server")
+                            Text(r.title).bodyText(Metrics.pick(12.5, tv: 20), weight: 600).foregroundStyle(Palette.ink).lineLimit(1)
+                            let done = r.requested || asked.contains(r.id)
+                            Button(done ? "Requested" : "Request") { Task { await request(r) } }
+                                .buttonStyle(SecondaryButtonStyle())
+                                .disabled(done)
+                        }
+                        .frame(width: Metrics.pick(112, tv: 200))
+                    }
+                }
+                .padding(.vertical, Metrics.pick(4, tv: 16))
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    private func load() async {
+        let (k, c, s) = (kind, chip, sort)
+        more = []
+        await page.run(app: app) { try await $0.category(id, kind: k, with: c, sort: s) }
+        cursor = page.value?.nextCursor
+    }
+
+    private func loadMore() async {
+        guard let client = app.client, let c = cursor else { return }
+        loadingMore = true
+        if let p = try? await client.category(id, kind: kind, with: chip, sort: sort, limit: 200, cursor: c) {
+            more += p.items
+            cursor = p.nextCursor
+        }
+        loadingMore = false
+    }
+
+    private func request(_ r: RequestSuggestion) async {
+        guard let client = app.client else { return }
+        if (try? await client.createRequest(mediaType: r.mediaType, tmdbId: r.tmdbId)) != nil {
+            asked.insert(r.id)
+        }
+    }
+}

@@ -70,6 +70,12 @@ export interface HomeData {
   rows: Row[];
   /** Top 10 and Popular on the streaming services (api/charts.ts Chart). */
   charts?: import('./charts').Chart[];
+  /** Row id → its line, category, card labels and a title to request (api/categories.ts). */
+  about?: Record<string, import('./categories').RowAbout>;
+  /** "In the mood for something…" tiles, after the row they name. */
+  moods?: import('./categories').Moods;
+  /** "Watch in one weekend", shown big after the mood tiles. */
+  band?: import('./categories').Band;
 }
 
 export type LibraryKind = 'movies' | 'shows' | 'anime' | 'music' | 'photos' | 'books' | 'live';

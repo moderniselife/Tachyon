@@ -238,6 +238,12 @@ public struct HomeData: Decodable, Hashable, Sendable {
     public let rows: [Row]
     /// Top 10 and Popular on the streaming services (shown under Continue watching).
     public let charts: [Chart]?
+    /// Row id → its line, category, card labels and a title to request (Categories.swift).
+    public let about: [String: RowAbout]?
+    /// "In the mood for something…" tiles, after the row they name.
+    public let moods: Moods?
+    /// "Watch in one weekend", shown big after the mood tiles.
+    public let band: Band?
 }
 
 public struct Library: Decodable, Hashable, Identifiable, Sendable {

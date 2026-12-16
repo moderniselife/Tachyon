@@ -39,7 +39,7 @@ struct TextTabs<T: Hashable>: View {
     @Binding var selection: T
 
     var body: some View {
-        HStack(spacing: Metrics.pick(22, tv: 40)) {
+        HStack(spacing: Metrics.pick(options.count > 3 ? 17 : 22, tv: 40)) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, o in
                 let on = o.0 == selection
                 Button { withAnimation(Motion.quick) { selection = o.0 } } label: {
@@ -60,8 +60,10 @@ struct TextTabs<T: Hashable>: View {
 
 struct NewHotView: View {
     @Environment(AppModel.self) private var app
-    enum Tab: Hashable { case top, requested }
-    @State private var tab: Tab = .top
+    enum Tab: Hashable { case forYou, top, soon, requested }
+    @State private var tab: Tab = .forYou
+    @State private var chip = "all"
+    @State private var forYou = Loadable<NewHotForYou>()
     @State private var region: String?
     @State private var service: String?
     @State private var films = false
@@ -93,12 +95,27 @@ struct NewHotView: View {
                         .display(Metrics.pick(28, tv: 56), weight: 600, scaled: true)
                         .foregroundStyle(Palette.ink)
                         .accessibilityAddTraits(.isHeader)
-                    TextTabs(options: app.requestsStatus?.enabled == true ? [(Tab.top, "Top 10"), (.requested, "Requested")] : [(Tab.top, "Top 10")], selection: $tab)
+                    TextTabs(options: tabs, selection: $tab)
                     if tab == .top { filters }
                 }
                 .padding(.horizontal, Metrics.gutter)
                 .padding(.top, Metrics.isTV ? 0 : Metrics.pick(8, tv: 0))
-                if tab == .requested {
+                if tab == .forYou || tab == .soon {
+                    if let data = forYou.value {
+                        NewHotChips(chips: data.chips, chip: $chip)
+                        if tab == .forYou {
+                            ForYouView(data: data)
+                        } else {
+                            ComingListView(items: data.coming, title: "Coming soon",
+                                           subtitle: "The next two months: new seasons of shows you watch, what you asked for, and films like the ones you finish",
+                                           empty: "Nothing dated in the next two months yet.")
+                        }
+                    } else if let e = forYou.error {
+                        ErrorBanner(message: e) { Task { await loadForYou() } }
+                    } else {
+                        Spinner().frame(maxWidth: .infinity).padding(.top, 60)
+                    }
+                } else if tab == .requested {
                     RequestedList().padding(.horizontal, Metrics.gutter)
                 } else if let chart {
                     if Metrics.isTV || Metrics.isPad {
@@ -127,6 +144,9 @@ struct NewHotView: View {
         }
         .ambientPage()
         .task(id: "\(app.refreshToken)|\(region ?? "")") { await reload() }
+        .task(id: "\(app.refreshToken)|\(region ?? "")|\(chip)|\(tab == .soon)") {
+            if tab == .forYou || tab == .soon { await loadForYou() }
+        }
         #if os(iOS)
         .refreshable { await reload() }
         #endif
@@ -178,9 +198,20 @@ struct NewHotView: View {
         }
     }
 
+    private var tabs: [(Tab, String)] {
+        var t: [(Tab, String)] = [(.forYou, "For you"), (.top, "Top 10"), (.soon, "Coming soon")]
+        if app.requestsStatus?.enabled == true { t.append((.requested, "Requested")) }
+        return t
+    }
+
     private func reload() async {
         let r = region
         await page.run(app: app) { try await $0.chartsPage(region: r) }
+    }
+
+    private func loadForYou() async {
+        let (c, r, days) = (chip, region, tab == .soon ? 60 : 7)
+        await forYou.run(app: app) { try await $0.newHot(chip: c, region: r, days: days) }
     }
 }
 

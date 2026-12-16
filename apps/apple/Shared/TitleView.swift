@@ -23,6 +23,9 @@ final class TitleModel {
     var missing: MissingReport?
     var requesting: Int?
     var justRequested: Set<Int> = []
+    /// Single missing episodes asked for on this page (season, episode).
+    var requestingEpisode: EpisodeRef?
+    var justRequestedEpisodes: Set<EpisodeRef> = []
     /// This profile's hearts and 1-10 ratings, for the episode rows.
     var loved: Set<String> = []
     var ratings: [String: Int] = [:]
@@ -84,6 +87,20 @@ final class TitleModel {
         do {
             try await client.createRequest(mediaType: "tv", tmdbId: tmdb, seasons: [number])
             justRequested.insert(number)
+        } catch {
+            app.handle(error)
+            notice = error.localizedDescription
+        }
+    }
+
+    func requestEpisode(season: Int, episode: Int, app: AppModel) async {
+        guard let client = app.client, let tmdb = missing?.tmdbId else { return }
+        let ref = EpisodeRef(season: season, episode: episode)
+        requestingEpisode = ref
+        defer { requestingEpisode = nil }
+        do {
+            try await client.createRequest(mediaType: "tv", tmdbId: tmdb, episodes: [ref])
+            justRequestedEpisodes.insert(ref)
         } catch {
             app.handle(error)
             notice = error.localizedDescription
@@ -655,16 +672,32 @@ struct TitleView: View {
                 if model.episodes.isEmpty && model.loadingEpisodes {
                     Spinner()
                 } else {
+                    // The library's episodes, with the aired ones it doesn't have in their places
+                    // (dimmed, each with Request), as on the web and Android.
+                    let season = d.seasons.first { $0.id == model.seasonId }?.number
+                    let gaps = model.missing?.seasons.first { $0.number == season && !$0.wholeSeasonMissing }?.missing ?? []
                     LazyVStack(spacing: Metrics.pick(6, tv: 12)) {
-                        ForEach(model.episodes) { ep in
-                            EpisodeRow(
-                                episode: ep,
-                                isNext: ep.id == d.next?.id,
-                                loved: model.loved.contains(ep.id),
-                                stars: ((model.ratings[ep.id] ?? 0) + 1) / 2,
-                                onLove: { Task { await model.toggleLove(ep.id, app: app) } },
-                                onRate: { stars in Task { await model.rate(ep.id, stars: stars, app: app) } }
-                            )
+                        ForEach(EpisodeSlot.merge(model.episodes, gaps: gaps)) { slot in
+                            switch slot {
+                            case .have(let ep):
+                                EpisodeRow(
+                                    episode: ep,
+                                    isNext: ep.id == d.next?.id,
+                                    loved: model.loved.contains(ep.id),
+                                    stars: ((model.ratings[ep.id] ?? 0) + 1) / 2,
+                                    onLove: { Task { await model.toggleLove(ep.id, app: app) } },
+                                    onRate: { stars in Task { await model.rate(ep.id, stars: stars, app: app) } }
+                                )
+                            case .missing(let gap):
+                                if let season, let m = model.missing {
+                                    let ref = EpisodeRef(season: season, episode: gap.episode)
+                                    MissingEpisodeRow(
+                                        season: season, episode: gap,
+                                        requested: m.isRequested(season: season, episode: gap.episode) || model.justRequestedEpisodes.contains(ref),
+                                        busy: model.requestingEpisode == ref
+                                    ) { Task { await model.requestEpisode(season: season, episode: gap.episode, app: app) } }
+                                }
+                            }
                         }
                     }
                 }
@@ -871,6 +904,83 @@ struct TitleView: View {
         }
     }
     #endif
+}
+
+/// An episode in a season's list: one the library has, or an aired one it's missing.
+enum EpisodeSlot: Identifiable {
+    case have(EpisodeCard)
+    case missing(MissingReport.MissingEpisode)
+
+    var id: String {
+        switch self {
+        case .have(let e): return e.id
+        case .missing(let m): return "missing-\(m.episode)"
+        }
+    }
+
+    /// The library's episodes in their order, each missing one placed before the first episode
+    /// numbered after it (episodes without a number keep their place).
+    static func merge(_ have: [EpisodeCard], gaps: [MissingReport.MissingEpisode]) -> [EpisodeSlot] {
+        let numbers = Set(have.compactMap(\.episodeNumber))
+        var pending = gaps.filter { !numbers.contains($0.episode) }.sorted { $0.episode < $1.episode }
+        var out: [EpisodeSlot] = []
+        for e in have {
+            if let n = e.episodeNumber {
+                while let g = pending.first, g.episode < n {
+                    out.append(.missing(g))
+                    pending.removeFirst()
+                }
+            }
+            out.append(.have(e))
+        }
+        out.append(contentsOf: pending.map { .missing($0) })
+        return out
+    }
+}
+
+/// An aired episode the library doesn't have, dimmed, with Request.
+struct MissingEpisodeRow: View {
+    let season: Int
+    let episode: MissingReport.MissingEpisode
+    let requested: Bool
+    let busy: Bool
+    let onRequest: () -> Void
+
+    private var code: String { String(format: "S%02d E%02d", season, episode.episode) }
+
+    var body: some View {
+        HStack(spacing: Metrics.pick(12, tv: 24)) {
+            AsyncImage(url: episode.still.flatMap(URL.init(string:))) { img in
+                img.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                Color.white.opacity(0.06)
+            }
+            .frame(width: Metrics.pick(120, pad: 160, tv: 172), height: Metrics.pick(68, pad: 90, tv: 96))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.poster - 4, style: .continuous))
+            .opacity(0.45)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(code).bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
+                Text(episode.name ?? "Episode \(episode.episode)")
+                    .bodyText(Metrics.pick(16, tv: 24), weight: 600, style: .headline)
+                    .foregroundStyle(Palette.text.opacity(0.7))
+                    .lineLimit(2)
+                Text("Not in your library").bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 4)
+            if requested {
+                Text("Requested").bodyText(Metrics.pick(12, tv: 16), weight: 600, style: .caption1).foregroundStyle(Palette.muted)
+            } else {
+                Button(busy ? "Requesting…" : "Request", action: onRequest)
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(busy)
+                    .accessibilityLabel("Request \(code), \(episode.name ?? "")")
+            }
+        }
+        .padding(Metrics.pick(6, tv: 14))
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
 }
 
 struct EpisodeRow: View {

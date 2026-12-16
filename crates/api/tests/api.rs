@@ -18,8 +18,15 @@ use tower::ServiceExt;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
+/// Titles the API asked to prepare for playing (`warm_title`), from every test in this file.
+static WARMED: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+
 struct Hooks(Option<Arc<tachyon_playback::PlaybackService>>);
 impl MediaHooks for Hooks {
+    fn warm_title(&self, title: i64) {
+        WARMED.lock().unwrap().push(title);
+    }
+
     fn is_ready(&self, _source: &str, path: &str) -> bool {
         path.contains("E01") || path.contains("E02")
     }
@@ -427,6 +434,15 @@ async fn browse_play_and_resume() {
     assert_eq!(home["hero"]["next"]["positionMs"], 610000);
     assert_eq!(home["hero"]["overview"], "Paper company.");
     assert_eq!(home["rows"][0]["id"], "continue");
+    let next: i64 = home["rows"][0]["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        WARMED.lock().unwrap().contains(&next),
+        "Home prepares the first of Continue watching for playing"
+    );
     let prog = home["rows"][0]["items"][0]["progress"].as_f64().unwrap();
     assert!((prog - 610.0 / 1320.0).abs() < 1e-6);
     assert_eq!(

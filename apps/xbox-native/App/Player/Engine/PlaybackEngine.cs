@@ -80,6 +80,8 @@ namespace Tachyon.XboxNative.Player.Engine
         string _lastCueText = "";
         SkipAction _lastSkip = SkipAction.None;
         bool _disposed;
+        string _offlinePath;                 // set while a download from this device plays (no server session then)
+        readonly Dictionary<int, string> _localSubs = new Dictionary<int, string>();
 
         public PlaybackEngine(ApiClient api)
         {
@@ -212,6 +214,12 @@ namespace Tachyon.XboxNative.Player.Engine
                 source = MediaSource.CreateFromUri(uri);
             }
 
+            await BeginAsync(session, source, options, gen);
+        }
+
+        /// <summary>Everything after the media source exists: the player, the events, the default subtitles. Shared by streams and downloads.</summary>
+        async Task BeginAsync(PlaySession session, MediaSource source, OpenOptions options, int gen)
+        {
             _session = session;
             _nextUp.Capture(session);
             _startAtOpen = options.StartMs.HasValue ? options.StartMs.Value : PlaybackLogic.ResumeAt(session.StartMs, session.DurationMs);
@@ -250,6 +258,55 @@ namespace Tachyon.XboxNative.Player.Engine
             }
         }
 
+        /// <summary>
+        /// Plays a finished download from this device: no play session, no server calls (the app reports what was watched afterwards).
+        /// Never throws: failures become State Failed.
+        /// </summary>
+        public async Task OpenOfflineAsync(OfflineItem item, OfflineStore store, long? startMs = null)
+        {
+            var gen = ++_openGeneration;
+            await CloseCurrentAsync(false);
+            _queueId = null;
+            if (_titleId != item.TitleId) SubtitleOffsetMs = 0;
+            _titleId = item.TitleId;
+            SetState(PlayerState.Opening);
+            FailureMessage = null;
+            try
+            {
+                var path = store.FileOf(item);
+                if (path == null) { Fail("This download is no longer on the device."); return; }
+                var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+                if (gen != _openGeneration) return;
+                var session = new PlaySession
+                {
+                    Id = "",   // no server session: Remote() is false for it
+                    Title = new PlayItem
+                    {
+                        Id = item.TitleId, Kind = item.Kind, Title = item.Title, Code = item.Subtitle,
+                        ShowTitle = item.Kind == "episode" ? item.Title : null, DurationMs = item.DurationMs,
+                    },
+                    Method = "direct", DurationMs = item.DurationMs, Ready = true,
+                };
+                _localSubs.Clear();
+                var n = 0;
+                foreach (var s in item.SubtitleFiles)
+                {
+                    var sp = store.PathOf(s.File);
+                    if (!System.IO.File.Exists(sp)) continue;
+                    session.Subtitles.Add(new SubtitleTrack { Index = n, Language = s.Language, Title = s.Title });
+                    _localSubs[n++] = sp;
+                }
+                _offlinePath = path;
+                _burnedSubtitleIndex = null;
+                _audioIndex = null;
+                await BeginAsync(session, MediaSource.CreateFromStorageFile(file), new OpenOptions { StartMs = startMs, AutoSubtitles = false }, gen);
+            }
+            catch (Exception e) { if (gen == _openGeneration) Fail("Could not play this download: " + e.Message); }
+        }
+
+        /// <summary>A play session on the server (a download from this device has none).</summary>
+        static bool Remote(PlaySession s) { return s != null && !string.IsNullOrEmpty(s.Id); }
+
         void OnOpened(MediaPlayer mp)
         {
             if (mp != _mp) return;
@@ -285,7 +342,7 @@ namespace Tachyon.XboxNative.Player.Engine
             SetState(PlayerState.Ended);
             var s = _session;
             var dur = DurationMs;
-            if (s != null) Quietly(_api.PlaybackStopAsync(s.Id, dur));
+            if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, dur));
             _session = null;
             Ended?.Invoke();
         }
@@ -295,7 +352,7 @@ namespace Tachyon.XboxNative.Player.Engine
             FailureMessage = message;
             _tick.Stop();
             var s = _session;
-            if (s != null) Quietly(_api.PlaybackStopAsync(s.Id, PositionMs));
+            if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, PositionMs));
             TearDownPlayer();
             _session = null;
             _nextUp.Clear();
@@ -498,8 +555,10 @@ namespace Tachyon.XboxNative.Player.Engine
         {
             try
             {
-                var url = MediaUrls.Absolute(track.Url, _api.BaseUrl, _api.PlaybackToken);
-                var text = await _api.PlaybackGetTextAsync(url);
+                string text;
+                string local;
+                if (_offlinePath != null && _localSubs.TryGetValue(track.Index, out local)) text = System.IO.File.ReadAllText(local);
+                else text = await _api.PlaybackGetTextAsync(MediaUrls.Absolute(track.Url, _api.BaseUrl, _api.PlaybackToken));
                 if (gen != _openGeneration) return;
                 _cues = WebVtt.Parse(text);
                 _activeSubtitle = track;
@@ -536,6 +595,7 @@ namespace Tachyon.XboxNative.Player.Engine
         /// <summary>Starts a new session for the same title at the current place (audio / picture subtitle / version changes).</summary>
         async Task ReloadAsync(SubtitleTrack textSubtitle = null, string fileId = null)
         {
+            if (_offlinePath != null) return;   // a download is one file: nothing to start again
             var titleId = _titleId;
             var pos = PositionMs;
             var opts = new OpenOptions
@@ -588,7 +648,7 @@ namespace Tachyon.XboxNative.Player.Engine
         void SendProgress(bool paused)
         {
             var s = _session;
-            if (s == null || _mp == null) return;
+            if (!Remote(s) || _mp == null) return;
             Quietly(_api.PlaybackProgressAsync(s.Id, PositionMs, paused));
         }
 
@@ -608,11 +668,12 @@ namespace Tachyon.XboxNative.Player.Engine
             var s = _session;
             var pos = PositionMs;
             _session = null;
+            _offlinePath = null;
             _nextUp.Clear();
             TearDownPlayer();
             _lastSkip = SkipAction.None;
             if (final) { _titleId = null; _queueId = null; _audioIndex = null; _burnedSubtitleIndex = null; _activeSubtitle = null; _cues = new List<Cue>(); SetSubtitleText(""); SubtitleOffsetMs = 0; }
-            if (s != null)
+            if (Remote(s))
             {
                 try { await _api.PlaybackStopAsync(s.Id, pos); } catch (Exception) { /* the server times idle sessions out */ }
             }
@@ -639,7 +700,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _session = null;
             _nextUp.Clear();
             TearDownPlayer();
-            if (s != null) Quietly(_api.PlaybackStopAsync(s.Id, pos));
+            if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, pos));
         }
 
         // ---------- helpers ----------

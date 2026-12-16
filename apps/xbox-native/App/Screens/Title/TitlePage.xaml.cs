@@ -213,7 +213,12 @@ namespace Tachyon.XboxNative.Titles
                 var no = actions.Disliked == true;
                 row.Children.Add(focus.Track(Parts.IconToggle(no ? "ThumbDownFilled" : "ThumbDown", no ? "Not for you. Tachyon won't suggest it. Undo" : "Not for me", no, (s, e) => { var _ = actions.ToggleDislikeAsync(); }, "dislike")));
             }
-            // no download button: the Xbox app does not keep things offline (Android hides it on a TV for the same reason)
+            // keep it on this device (a film; each episode has its own pill): the Download area owns the button
+            if (movieLike)
+            {
+                var copy = TitleLogic.ResolveVersion(d.Versions, pickedFile);
+                row.Children.Add(focus.Track(DownloadScreens.DownloadAction.Icon(d.Id, "download", d.RuntimeMs, copy?.Size, TitleLogic.FileToSend(d.Versions, pickedFile))));
+            }
             row.Children.Add(focus.Track(Parts.IconButton("More", "More", (s, e) => OnMore(), "more")));
             return row;
         }
@@ -289,6 +294,7 @@ namespace Tachyon.XboxNative.Titles
             pills.Children.Add(focus.Track(Parts.Pill(stars > 0 ? new string('★', stars) : "☆ Rate", stars > 0, (s, e) => OnRate(ep, stars), "ep:" + ep.Id + ":rate")));
 
             var card = new StackPanel();
+            pills.Children.Add(focus.Track(DownloadScreens.DownloadAction.Pill(ep.Id, "ep:" + ep.Id + ":download", ep.DurationMs, null, null)));
             card.Children.Add(focus.Track(Parts.CardButton(hit, 1.015, (s, e) => Play(ep.Id, null), "ep:" + ep.Id, TitleLogic.EpisodeHeading(ep))));
             card.Children.Add(pills);
             return Parts.Glass(card, 12);

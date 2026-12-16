@@ -1,0 +1,3 @@
+[{"id":"e1","kind":"episode","title":"Hello, Ms. Cobel","seasonNumber":1,"episodeNumber":1,"code":"S01 E01","durationMs":3000000,"watched":true,"art":{"bg":"#000000","ink":"#ffffff"}},
+ {"id":"e3","kind":"episode","title":"The You You Are","seasonNumber":1,"episodeNumber":3,"code":"S01 E03","durationMs":3000000,"positionMs":600000,"ready":true,"rating":8.5,"art":{"bg":"#000000","ink":"#ffffff"}},
+ {"id":"e6","kind":"episode","title":"Hide and Seek","seasonNumber":1,"episodeNumber":6,"code":"S01 E06","art":{"bg":"#000000","ink":"#ffffff"}}]

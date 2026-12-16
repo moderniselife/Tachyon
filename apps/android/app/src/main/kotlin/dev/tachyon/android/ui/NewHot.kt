@@ -60,7 +60,7 @@ fun StatusDot(color: Color, label: String) {
 @Composable
 fun <T> TextTabs(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val tv = LocalIsTv.current
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (tv) 28.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (tv) 28.dp else if (options.size > 3) 17.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
         options.forEach { (value, label) ->
             val on = value == selected
             Text(
@@ -77,20 +77,44 @@ class NewHotVm(private val app: AppContainer) : androidx.lifecycle.ViewModel() {
     var page by mutableStateOf<Load<ChartsResponse>>(Load.Loading); private set
     var requests by mutableStateOf<Load<List<MediaRequest>>>(Load.Loading); private set
     var region by mutableStateOf<String?>(null); private set
+    /** For you (7 days) or Coming soon (60 days), for [chip]. */
+    var forYou by mutableStateOf<Load<dev.tachyon.android.data.NewHotForYou>>(Load.Loading); private set
+    var chip by mutableStateOf("all"); private set
+    var days by mutableStateOf(7); private set
     init { refresh() }
     fun refresh() {
         val r = region
         viewModelScope.launch { page = loading { app.api.chartsPage(r) } }
         viewModelScope.launch { requests = loading { app.api.myRequests() } }
+        loadForYou()
+    }
+    private fun loadForYou() {
+        val (c, r, d) = Triple(chip, region, days)
+        viewModelScope.launch { forYou = loading { app.api.newHot(c, r, d) } }
     }
     fun pickRegion(code: String) { region = code; refresh() }
+    fun pickChip(c: String) { if (c != chip) { chip = c; loadForYou() } }
+    fun pickDays(d: Int) { if (d != days) { days = d; loadForYou() } }
+
+    /** Remind me (My List) or Request, from Coming this week. */
+    suspend fun act(item: dev.tachyon.android.data.ComingItem): Boolean = runCatching {
+        when {
+            item.action == "remind" && item.titleId != null -> app.api.setWatchlist(item.titleId, true)
+            item.action == "request" && item.tmdbId != null -> { app.api.createRequest(item.mediaType, item.tmdbId); Unit }
+            else -> error("nothing to do")
+        }
+    }.isSuccess
 }
 
 @Composable
 fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
-    var tab by remember { mutableStateOf(0) }
+    // 2 For you, 0 Top 10, 3 Coming soon, 1 Requested
+    var tab by remember { mutableStateOf(2) }
+    var allTop by remember { mutableStateOf(false) }
+    LaunchedEffect(tab) { if (tab == 2) vm.pickDays(7) else if (tab == 3) vm.pickDays(60) }
+    val forYouActions = ForYouActions(onOpenTitle, actions.openTmdb, vm::act)
     var service by remember { mutableStateOf<String?>(null) }
     var films by remember { mutableStateOf(false) }
     var regionMenu by remember { mutableStateOf(false) }
@@ -106,7 +130,7 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
         item {
             Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("New & Hot", style = androidx.compose.material3.MaterialTheme.typography.displayLarge)
-                TextTabs(if (requestsOn) listOf(0 to "Top 10", 1 to "Requested") else listOf(0 to "Top 10"), tab, { tab = it })
+                TextTabs(listOf(2 to "For you", 0 to "Top 10", 3 to "Coming soon") + if (requestsOn) listOf(1 to "Requested") else emptyList(), tab, { tab = it })
                 if (tab == 0) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         if (data != null && data.regions.size > 1) {
@@ -128,7 +152,20 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                 }
             }
         }
-        if (tab == 0) {
+        if (tab == 2 || tab == 3) {
+            when (val f = vm.forYou) {
+                is Load.Ok -> {
+                    item(key = "chips") { NewHotChipBar(f.value, vm.chip, vm::pickChip) }
+                    if (tab == 2) forYou(f.value, allTop, { allTop = !allTop }, forYouActions, pad, tv)
+                    else comingList(
+                        f.value.coming, "Coming soon", "The next two months: new seasons of shows you watch, what you asked for, and films like the ones you finish",
+                        "Nothing dated in the next two months yet.", forYouActions, pad, tv,
+                    )
+                }
+                is Load.Err -> item { ErrorView(f.message, vm::refresh) }
+                Load.Loading -> item { Box(Modifier.height(200.dp)) { Spinner() } }
+            }
+        } else if (tab == 0) {
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
                     items(services, key = { it.first }) { (key, label) ->

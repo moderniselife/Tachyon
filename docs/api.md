@@ -1200,6 +1200,24 @@ Requests for titles the library doesn't have. `mode` picks who does the work:
 | `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, mode, url, hasKey, autoApprove, indexer: {kind, url, hasKey}, client: {kind, url, username, hasPassword, category}, quality: {resolution, maxMovieGb, maxEpisodeGb, exclude}}`. `PUT` takes any part, with secrets as `apiKey`, `indexer.apiKey`, `client.password` (write-only; empty clears, missing keeps). |
 | `POST /admin/requests/test` | `{target?: "indexer"\|"client", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
 
+### Music requests
+
+Music requests need native requests (an indexer and a download client). Artists, albums and songs come from MusicBrainz;
+an artist's most played songs from Deezer.
+
+| Route | |
+|---|---|
+| `GET /music/catalog/search?q=` | `{artists: [{mbid, name, disambiguation, country, requested}], albums: [album]}`. |
+| `GET /music/catalog/artists/{mbid}` | An artist's page: `{artist: {mbid, name, image, disambiguation, country}, requested, songs: [song], albums: [album], otherAlbums: [album], singles: [album]}`. `songs` are their ten most played (when Deezer knows them); `albums` the studio albums, `otherAlbums` live albums, compilations and soundtracks, `singles` singles and EPs, newest first. |
+| `GET /music/catalog/albums/{mbid}` | An album's page: `{album, songs: [song]}`, the songs of its first official release in order. |
+| `GET /music/catalog/artists/{mbid}/albums` | The studio albums alone: `{albums: [album], requested}`. |
+| `POST /music/requests` | `{kind: "album"\|"artist"\|"track", mbid, watch?}`. A `track` is a single song: its MusicBrainz recording id, or `dz:<id>` for one of the `songs` above. It's searched for as a release of its own, then as the album it's on. `watch` (artists): also request albums released from now on. Returns `{id, status, title}`. |
+| `GET /music/requests?scope=all` | `{requests: [{id, kind, mbid, title, artist, year, cover, watch, parentId, status, detail, userName, createdAt}], canManage}`. |
+
+`album` is `{mbid, title, artist, artistMbid, year, type, studio, cover, inLibrary, requested}` and `song` is `{id, title,
+artist, album, seconds, cover, position, inLibrary, requested}`; `requested` is the caller's request's status, when there is
+one. On Music and Books Discover, `requestRows[].items[].requested` says the same for the cards to request.
+
 ## Trakt
 
 Per-profile Trakt.tv linking, scrobbling and sync. An admin creates a free API app at trakt.tv/oauth/applications and saves its client ID and secret; until then every route below answers `404` (except `GET /trakt/status`, which says `configured: false`). Linking uses Trakt's device flow, so no redirect address is needed. Tokens are kept per profile and never returned by any route.

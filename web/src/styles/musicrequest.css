@@ -1,0 +1,33 @@
+/* An artist's or album's page for music to request (pages/media/MusicToRequest.tsx). */
+.mr-page { padding: calc(var(--top-inset, 0px) + 16px) var(--gutter, 20px) 120px; display: flex; flex-direction: column; gap: 24px; }
+.mr-head { display: flex; gap: 20px; align-items: flex-end; flex-wrap: wrap; }
+.mr-head-image { width: 160px; height: 160px; border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, 0.06); flex: none; }
+.mr-head-image.round { border-radius: 50%; }
+.mr-head-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mr-head-text { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 260px; }
+.mr-head-text h1 { margin: 0; font-size: clamp(28px, 5vw, 48px); line-height: 1.05; letter-spacing: -0.02em; }
+.mr-head-meta { color: var(--ink-2, rgba(242, 243, 245, 0.68)); font-size: 14px; }
+.mr-head-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.mr-head-note { color: var(--ink-2, rgba(242, 243, 245, 0.68)); font-size: 13px; }
+.mr-state.is-here { color: var(--ready, #7bd8a4); }
+.mr-section { display: flex; flex-direction: column; gap: 8px; }
+.mr-songs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.mr-song { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 0.5px solid rgba(255, 255, 255, 0.08); min-height: 56px; }
+.mr-song-n { width: 24px; text-align: right; color: var(--ink-3, rgba(242, 243, 245, 0.5)); font-variant-numeric: tabular-nums; flex: none; }
+.mr-song-cover { width: 44px; height: 44px; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.06); flex: none; }
+.mr-song-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mr-song-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.mr-song-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mr-song-meta { color: var(--ink-2, rgba(242, 243, 245, 0.68)); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mr-album-art { position: relative; display: block; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+.mr-album-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+[data-mode='tv'] .mr-page { padding: 40px 64px 64px; }
+[data-mode='tv'] .mr-head-image { width: 220px; height: 220px; }
+[data-mode='tv'] .mr-song { min-height: 72px; font-size: 20px; }
+@media (max-width: 600px) {
+  .mr-head-image { width: 120px; height: 120px; }
+}
+/* Discover's artist cards and Search's results open these pages */
+.wanted-open { display: contents; color: inherit; text-decoration: none; }
+.req-open { color: inherit; text-decoration: none; border-radius: 6px; }
+.req-open:hover strong { text-decoration: underline; }

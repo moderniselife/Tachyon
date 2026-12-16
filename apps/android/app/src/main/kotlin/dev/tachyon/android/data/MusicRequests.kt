@@ -36,6 +36,41 @@ data class LibraryMusicSearch(
     val albums: List<AlbumCard> = emptyList(),
 )
 
+/** A song on an artist's or album's page: [id] is a MusicBrainz recording id or `dz:<id>`. */
+@Serializable
+data class MusicSong(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val album: String? = null,
+    val seconds: Int? = null,
+    val cover: String? = null,
+    val position: Int? = null,
+    val inLibrary: Boolean = false,
+    val requested: String? = null,
+) {
+    /** "Discovery · 5:20" (the album only where asked for). */
+    fun meta(withAlbum: Boolean) = listOfNotNull(album.takeIf { withAlbum }, seconds?.let { "%d:%02d".format(it / 60, it % 60) }).joinToString(" · ")
+}
+
+@Serializable
+data class MusicArtistInfo(val mbid: String, val name: String, val image: String? = null, val disambiguation: String? = null, val country: String? = null)
+
+/** An artist's page for music to request. */
+@Serializable
+data class MusicArtistPage(
+    val artist: MusicArtistInfo,
+    val requested: String? = null,
+    val songs: List<MusicSong> = emptyList(),
+    val albums: List<MusicAlbum> = emptyList(),
+    val otherAlbums: List<MusicAlbum> = emptyList(),
+    val singles: List<MusicAlbum> = emptyList(),
+)
+
+/** An album's page for music to request. */
+@Serializable
+data class MusicAlbumPage(val album: MusicAlbum, val songs: List<MusicSong> = emptyList())
+
 @Serializable
 data class ArtistAlbums(val albums: List<MusicAlbum> = emptyList(), val requested: String? = null)
 

@@ -181,9 +181,12 @@ private fun WantedRowView(row: PickRequestRow, vm: PicksVm, form: String) {
                 val artist = item.kind == "artist"
                 val w = if (artist) (if (tv) 130.dp else 150.dp) else 110.dp
                 val key = if (artist) item.id else "${item.id}-$form"
+                val musicNav = LocalMusicToRequest.current
                 Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // an artist's picture opens their page: songs, albums and singles to request
                     Box(
                         Modifier.fillMaxWidth().aspectRatio(if (artist) 1f else 2f / 3f)
+                            .then(if (artist) Modifier.tvClickable(999f, tv) { musicNav.openArtist(item.id) } else Modifier)
                             .clip(if (artist) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(10.dp))
                             .background(TColors.Fill1),
                     ) {

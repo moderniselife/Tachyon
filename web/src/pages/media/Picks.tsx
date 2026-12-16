@@ -1,8 +1,10 @@
+import '../../styles/musicrequest.css';
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { AlbumCard, BookCard } from '../../api/types';
 import { useBookPicks, useMusicPicks, type BookPicks, type MusicPicks, type WantedItem, type WantedRow } from '../../api/media';
-import { musicStatusLabel, useRequestBook, useRequestMusic } from '../../api/requests';
+import { Link } from 'react-router-dom';
+import { musicArtistHref, musicStatusLabel, useRequestBook, useRequestMusic } from '../../api/requests';
 import { Row } from '../../components/Cards';
 import { Art } from '../../components/Art';
 import { AlbumTile, BookTile } from './MediaCards';
@@ -22,8 +24,18 @@ export function WantedCard({ item, media }: { item: WantedItem; media: DiscoverM
   const status = req.data?.status ?? item.requested ?? null;
   return (
     <div className={`card card-poster has-caption wanted-card${artist ? ' card-square card-artist' : ''}`}>
-      <Art art={{ poster: item.image ?? null, backdrop: null, thumb: null, bg: '#1c1f27', ink: '#f2f3f5' }} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360} />
-      <span className="card-name">{item.title}</span>
+      {artist ? (
+        // an artist's picture and name open their page: songs, albums and singles to request
+        <Link to={musicArtistHref(item.id)} className="wanted-open focusable" aria-label={`${item.title}: songs and albums`}>
+          <Art art={{ poster: item.image ?? null, backdrop: null, thumb: null, bg: '#1c1f27', ink: '#f2f3f5' }} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360} />
+          <span className="card-name">{item.title}</span>
+        </Link>
+      ) : (
+        <>
+          <Art art={{ poster: item.image ?? null, backdrop: null, thumb: null, bg: '#1c1f27', ink: '#f2f3f5' }} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360} />
+          <span className="card-name">{item.title}</span>
+        </>
+      )}
       {item.subtitle && <span className="card-sub">{item.subtitle}</span>}
       {status ? (
         <span className="chip is-static wanted-state">{musicStatusLabel[status] ?? 'Requested'}</span>

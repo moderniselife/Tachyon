@@ -318,9 +318,53 @@ export interface MusicArtist {
   requested?: string | null;
 }
 
+/** A song on an artist's or album's page: `id` is a MusicBrainz recording id or `dz:<id>`. */
+export interface MusicSong {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string | null;
+  seconds?: number | null;
+  cover?: string | null;
+  position?: number | null;
+  inLibrary: boolean;
+  requested?: string | null;
+}
+
+export interface MusicArtistPage {
+  artist: { mbid: string; name: string; image?: string | null; disambiguation?: string | null; country?: string | null };
+  requested?: string | null;
+  songs: MusicSong[];
+  albums: MusicAlbum[];
+  otherAlbums: MusicAlbum[];
+  singles: MusicAlbum[];
+}
+
+export interface MusicAlbumPage {
+  album: MusicAlbum;
+  songs: MusicSong[];
+}
+
+export const musicArtistHref = (mbid: string) => `/music/request/artist/${mbid}`;
+export const musicAlbumHref = (mbid: string) => `/music/request/album/${mbid}`;
+
+export const useMusicArtistPage = (mbid: string) =>
+  useQuery({
+    queryKey: ['requests', 'music', 'artist-page', mbid],
+    queryFn: ({ signal }) => api.get<MusicArtistPage>(`/music/catalog/artists/${mbid}`, undefined, signal),
+    staleTime: 60_000,
+  });
+
+export const useMusicAlbumPage = (mbid: string) =>
+  useQuery({
+    queryKey: ['requests', 'music', 'album-page', mbid],
+    queryFn: ({ signal }) => api.get<MusicAlbumPage>(`/music/catalog/albums/${mbid}`, undefined, signal),
+    staleTime: 60_000,
+  });
+
 export interface MusicRequest {
   id: string;
-  kind: 'album' | 'artist';
+  kind: 'album' | 'artist' | 'track';
   mbid: string;
   title: string;
   artist?: string | null;
@@ -370,7 +414,7 @@ export const useMusicRequests = (scope: 'mine' | 'all' = 'mine') =>
 export function useRequestMusic() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (b: { kind: 'album' | 'artist'; mbid: string; watch?: boolean }) => api.post<{ id: string; status: string; title: string; albums?: number }>('/music/requests', b),
+    mutationFn: (b: { kind: 'album' | 'artist' | 'track'; mbid: string; watch?: boolean }) => api.post<{ id: string; status: string; title: string; albums?: number }>('/music/requests', b),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['requests', 'music'] }),
   });
 }

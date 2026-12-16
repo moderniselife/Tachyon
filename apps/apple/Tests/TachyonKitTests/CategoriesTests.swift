@@ -53,3 +53,17 @@ final class PickRequestTests: XCTestCase {
         XCTAssertEqual(row.items.map(\.requested), ["searching", nil])
     }
 }
+
+final class MusicPageTests: XCTestCase {
+    func testReadsAnArtistsPage() throws {
+        let p = try JSONDecoder().decode(MusicArtistPage.self, from: Data("""
+        {"artist":{"mbid":"a","name":"Daft Punk","image":null,"country":"FR"},"requested":null,
+         "songs":[{"id":"dz:1","title":"Get Lucky","artist":"Daft Punk","album":"Random Access Memories","seconds":369,"inLibrary":false}],
+         "albums":[{"mbid":"b","title":"Discovery","artist":"Daft Punk","year":2001,"type":"Album","studio":true,"cover":"","inLibrary":true}]}
+        """.utf8))
+        XCTAssertEqual(p.songs.first?.meta(withAlbum: true), "Random Access Memories \u{00B7} 6:09")
+        XCTAssertEqual(p.songs.first?.meta(withAlbum: false), "6:09")
+        XCTAssertEqual(p.albums.first?.inLibrary, true)
+        XCTAssertEqual(p.singles, [])
+    }
+}

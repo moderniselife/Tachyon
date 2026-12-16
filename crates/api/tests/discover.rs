@@ -601,6 +601,8 @@ async fn new_hot_for_you_coming_and_arrived() {
     assert_eq!(coming[0]["title"], "Mob Show");
     assert_eq!(coming[0]["date"], tomorrow.as_str());
     assert_eq!(coming[0]["reason"], "You watched season 1");
+    // one thing this week: For you says so and looks a month ahead
+    assert_eq!(v["comingTitle"], "Coming up for you", "{v}");
     assert_eq!(coming[0]["action"], "remind");
     assert_eq!(
         coming[0]["tags"],

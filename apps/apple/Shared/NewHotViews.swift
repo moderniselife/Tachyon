@@ -91,10 +91,15 @@ struct NewHotView: View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(18, tv: 36)) {
                 VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 24)) {
-                    Text("New & Hot")
-                        .display(Metrics.pick(28, tv: 56), weight: 600, scaled: true)
-                        .foregroundStyle(Palette.ink)
-                        .accessibilityAddTraits(.isHeader)
+                    // the country sits on the title line (the design): it sets the Top 10 in every tab
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("New & Hot")
+                            .display(Metrics.pick(28, tv: 56), weight: 600, scaled: true)
+                            .foregroundStyle(Palette.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        regionMenu
+                    }
                     TextTabs(options: tabs, selection: $tab)
                     if tab == .top { filters }
                 }
@@ -153,27 +158,31 @@ struct NewHotView: View {
     }
 
     @ViewBuilder
+    private var regionMenu: some View {
+                if let regions = page.value?.regions, regions.count > 1 {
+            Menu {
+                ForEach(regions) { r in
+                    Button { region = r.code } label: {
+                        if r.code == page.value?.region { Label(r.name, systemImage: "checkmark") } else { Text(r.name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(regions.first { $0.code == page.value?.region }?.name ?? "Country")
+                    Image(systemName: "chevron.down").font(.system(size: Metrics.pick(12, tv: 20), weight: .semibold))
+                }
+                .bodyText(Metrics.pick(14, tv: 22), weight: 500)
+                .foregroundStyle(Palette.ink2)
+                .frame(minHeight: Metrics.pick(32, tv: 56))
+            }
+            .accessibilityLabel("Country")
+        }
+    }
+
+    @ViewBuilder
     private var filters: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 20)) {
             HStack {
-                if let regions = page.value?.regions, regions.count > 1 {
-                    Menu {
-                        ForEach(regions) { r in
-                            Button { region = r.code } label: {
-                                if r.code == page.value?.region { Label(r.name, systemImage: "checkmark") } else { Text(r.name) }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(regions.first { $0.code == page.value?.region }?.name ?? "Country")
-                            Image(systemName: "chevron.down").font(.system(size: Metrics.pick(12, tv: 20), weight: .semibold))
-                        }
-                        .bodyText(Metrics.pick(14, tv: 22), weight: 500)
-                        .foregroundStyle(Palette.ink2)
-                        .frame(minHeight: Metrics.pick(32, tv: 56))
-                    }
-                    .accessibilityLabel("Country")
-                }
                 Spacer()
                 if ofService.count > 1 {
                     TextTabs(options: [(false, "Shows"), (true, "Films")], selection: $films)

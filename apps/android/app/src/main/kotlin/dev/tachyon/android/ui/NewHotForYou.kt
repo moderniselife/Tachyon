@@ -172,8 +172,8 @@ private fun TopRow(e: TopEntry, actions: ForYouActions, modifier: Modifier) {
 /** For you: coming this week, the Top 10 for the chip, what everyone here watches, what just arrived. */
 fun LazyListScope.forYou(data: NewHotForYou, allTop: Boolean, onAllTop: () -> Unit, actions: ForYouActions, pad: Dp, tv: Boolean) {
     comingList(
-        data.coming, "Coming this week", "New seasons of shows you watch, and films like the ones you finish",
-        "Nothing new this week for what you watch. Coming soon looks further ahead.", actions, pad, tv,
+        data.coming, data.comingTitle ?: "Coming this week", data.comingSubtitle ?: "New seasons of shows you watch, and films like the ones you finish",
+        "Nothing dated yet for what you watch. Coming soon looks further ahead.", actions, pad, tv,
     )
     data.top?.let { topList(it, allTop, onAllTop, actions, pad, tv) }
     if (data.watching.isNotEmpty()) {

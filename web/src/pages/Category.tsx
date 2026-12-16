@@ -5,7 +5,7 @@ import { useCreateRequest } from '../api/requests';
 import { tmdbHref } from '../api/tmdb';
 import type { RequestSuggestion } from '../api/taste';
 import { Art } from '../components/Art';
-import { PosterCard, PosterSkeleton } from '../components/Cards';
+import { kindYear, PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconBack, IconChevronDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -125,7 +125,7 @@ export default function Category() {
           ) : items.length === 0 ? (
             <p className="empty">Nothing in your library fits{withChip ? ' with that filter' : ''} yet.</p>
           ) : (
-            <div className="catp-grid">{items.map((t) => <PosterCard key={t.id} item={t} caption />)}</div>
+            <div className="catp-grid">{items.map((t) => <PosterCard key={t.id} item={t} badge={false} line={kindYear(t)} />)}</div>
           )}
           {q.hasNextPage && (
             <button type="button" className="catp-more focusable" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>

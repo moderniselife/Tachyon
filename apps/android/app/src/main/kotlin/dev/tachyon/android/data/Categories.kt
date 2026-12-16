@@ -101,12 +101,20 @@ data class NewHotForYou(
     val chips: List<NewHotChip> = emptyList(),
     val chip: String = "all",
     val coming: List<ComingItem> = emptyList(),
+    /** "Coming this week", "Coming up for you" (a month ahead when this week has little) or "Coming soon". */
+    val comingTitle: String? = null,
+    val comingSubtitle: String? = null,
     val top: TopList? = null,
     val watching: List<WatchingHere> = emptyList(),
     val arrived: List<ArrivedItem> = emptyList(),
 )
 
 object CategoryText {
+    /** A category page's line under a poster: "Series · 2024", "Film · 2023". */
+    fun kindYear(t: TitleCard) = listOfNotNull(
+        when (t.kind) { "show" -> "Series"; "movie" -> "Film"; else -> null }, t.year?.toString(),
+    ).joinToString(" · ")
+
     /** "1.2K" for 1,234. */
     fun shortCount(n: Int): String {
         if (n < 1000) return n.toString()

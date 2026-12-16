@@ -503,10 +503,18 @@ struct CategoryView: View {
             } else {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(12, tv: 30)) {
                     ForEach(items) { t in
+                        // the poster carries the name; under it just "Series · 2024" (the design)
                         NavigationLink(value: Route.title(t.id)) {
-                            PosterCard(card: .title(t)).frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 6) {
+                                ArtView(art: t.art, title: t.title, shape: .poster, titleSize: Metrics.pick(13, tv: 20), pixelWidth: 360)
+                                    .aspectRatio(2 / 3, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(7, tv: 10), style: .continuous))
+                                Text(CategoryText.kindYear(t)).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.ink.opacity(0.68)).lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                        .buttonStyle(FocusRingStyle(radius: Metrics.pick(7, tv: 10)))
+                        .accessibilityLabel("\(t.title), \(CategoryText.kindYear(t))")
                     }
                 }
             }

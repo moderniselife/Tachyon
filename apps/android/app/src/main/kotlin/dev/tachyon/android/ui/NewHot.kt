@@ -129,23 +129,26 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
     LazyColumn(Modifier.fillMaxSize().focusGroup(), contentPadding = PaddingValues(top = if (tv) 8.dp else 4.dp, bottom = if (tv) 32.dp else 120.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 16.dp)) {
         item {
             Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("New & Hot", style = androidx.compose.material3.MaterialTheme.typography.displayLarge)
-                TextTabs(listOf(2 to "For you", 0 to "Top 10", 3 to "Coming soon") + if (requestsOn) listOf(1 to "Requested") else emptyList(), tab, { tab = it })
-                if (tab == 0) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (data != null && data.regions.size > 1) {
-                            Box {
-                                Row(Modifier.tvClickable(8f, tv) { regionMenu = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(data.regions.firstOrNull { it.code == data.region }?.name ?: "Country", color = TColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    Icon(TIcons.Down, contentDescription = null, tint = TColors.Ink2, modifier = Modifier.size(14.dp))
-                                }
-                                androidx.compose.material3.DropdownMenu(regionMenu, { regionMenu = false }) {
-                                    data.regions.forEach { r ->
-                                        androidx.compose.material3.DropdownMenuItem(text = { Text(r.name) }, onClick = { regionMenu = false; vm.pickRegion(r.code) })
-                                    }
+                // the country sits on the title line (the design): it sets the Top 10 in every tab
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("New & Hot", style = androidx.compose.material3.MaterialTheme.typography.displayLarge, modifier = Modifier.weight(1f))
+                    if (data != null && data.regions.size > 1) {
+                        Box {
+                            Row(Modifier.tvClickable(8f, tv) { regionMenu = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(data.regions.firstOrNull { it.code == data.region }?.name ?: "Country", color = TColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Icon(TIcons.Down, contentDescription = null, tint = TColors.Ink2, modifier = Modifier.size(14.dp))
+                            }
+                            androidx.compose.material3.DropdownMenu(regionMenu, { regionMenu = false }) {
+                                data.regions.forEach { r ->
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text(r.name) }, onClick = { regionMenu = false; vm.pickRegion(r.code) })
                                 }
                             }
                         }
+                    }
+                }
+                TextTabs(listOf(2 to "For you", 0 to "Top 10", 3 to "Coming soon") + if (requestsOn) listOf(1 to "Requested") else emptyList(), tab, { tab = it })
+                if (tab == 0) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Spacer(Modifier.weight(1f))
                         if (ofService.size > 1) TextTabs(listOf(false to "Shows", true to "Films"), films, { films = it })
                     }

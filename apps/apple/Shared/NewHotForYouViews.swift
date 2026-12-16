@@ -225,9 +225,9 @@ struct ForYouView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(28, tv: 48)) {
-            ComingListView(items: data.coming, title: "Coming this week",
-                           subtitle: "New seasons of shows you watch, and films like the ones you finish",
-                           empty: "Nothing new this week for what you watch. Coming soon looks further ahead.")
+            ComingListView(items: data.coming, title: data.comingTitle ?? "Coming this week",
+                           subtitle: data.comingSubtitle ?? "New seasons of shows you watch, and films like the ones you finish",
+                           empty: "Nothing dated yet for what you watch. Coming soon looks further ahead.")
             if let top = data.top { TopListView(top: top) }
             if !data.watching.isEmpty {
                 VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {

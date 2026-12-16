@@ -120,6 +120,9 @@ export interface NewHotForYou {
   chips: { id: string; name: string }[];
   chip: string;
   coming: Coming[];
+  /** "Coming this week", "Coming up for you" (a month ahead when this week has little) or "Coming soon". */
+  comingTitle?: string;
+  comingSubtitle?: string;
   top?: { title: string; subtitle: string; items: TopEntry[] };
   watching: { card: TitleCard; people: number }[];
   arrived: { card: TitleCard; tag: string }[];

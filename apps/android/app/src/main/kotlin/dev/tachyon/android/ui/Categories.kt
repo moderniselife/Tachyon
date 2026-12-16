@@ -355,7 +355,13 @@ fun CategoryScreen(vm: CategoryVm, open: (TitleCard) -> Unit, openTmdb: (String,
                         if (items.isEmpty()) Text("Nothing in your library fits${if (vm.chip == null) "" else " with that filter"} yet.", color = TColors.Ink2)
                     }
                 }
-                items(items, key = { it.id }) { c -> PosterCard(c, { open(c) }, Modifier.fillMaxWidth()) }
+                // the poster carries the name; under it just "Series · 2024" (the design)
+                items(items, key = { it.id }) { c ->
+                    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "${c.title}, ${CategoryText.kindYear(c)}" }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ArtBox(c.art, c.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvClickable(8f, tv) { open(c) }, corner = 7.dp, titleSize = if (tv) 14 else 13)
+                        Text(CategoryText.kindYear(c), color = TColors.Text.copy(alpha = 0.68f), fontSize = 12.sp, maxLines = 1)
+                    }
+                }
                 if (vm.cursor != null) item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TButton(if (vm.loadingMore) "Loading…" else if (p.libraryCount - items.size <= 200) "Show all ${p.libraryCount}" else "Show more", vm::loadMore)

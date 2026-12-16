@@ -156,9 +156,9 @@ export function ForYou({ chip, region }: { chip: string; region?: string }) {
     <div className="nhf">
       <ComingList
         items={data.coming}
-        title="Coming this week"
-        subtitle="New seasons of shows you watch, and films like the ones you finish"
-        empty="Nothing new this week for what you watch. Coming soon looks further ahead."
+        title={data.comingTitle ?? 'Coming this week'}
+        subtitle={data.comingSubtitle ?? 'New seasons of shows you watch, and films like the ones you finish'}
+        empty="Nothing dated yet for what you watch. Coming soon looks further ahead."
       />
       {data.top && <TopList top={data.top} />}
       {data.watching.length > 0 && (

@@ -1435,5 +1435,32 @@ async fn notify_me_and_lists_for_what_isnt_here_yet() {
     // once it's here, "My List" puts it straight on the watchlist
     let v = t.ok_as(&ann, "PUT", "/wanted/movie/700", None).await;
     assert_eq!(v["titleId"], movie.0.to_string(), "{v}");
+    // a copy this profile can't open (its language filter hides it) is, to them, not here yet:
+    // "Notify me" waits on the list instead of failing with "no such title"
+    sqlx::query("UPDATE titles SET lang_hidden = true WHERE id = $1")
+        .bind(movie.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (s, _) = t.call_as(&ben, "DELETE", "/wanted/movie/700", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let v = t
+        .ok_as(
+            &ben,
+            "PUT",
+            "/wanted/movie/700",
+            Some(json!({"title": "Movie 700"})),
+        )
+        .await;
+    assert_eq!(v["wanted"], true, "hidden copy waits on the list: {v}");
+    let w = t.ok_as(&ben, "GET", "/wanted", None).await;
+    assert!(
+        w["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["tmdbId"] == 700),
+        "{w}"
+    );
     t.finish().await;
 }

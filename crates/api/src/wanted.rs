@@ -90,17 +90,26 @@ async fn add(
     let m = media(&m)?;
     let pool = state.catalog.pool();
     if let Some(id) = in_library(pool, m, tmdb_id).await? {
-        state
+        // A title this profile can't open (its language filter, library limits or age rating
+        // hide it) is, to this profile, not in the library: the title page says so and offers
+        // "Notify me", so it waits on the list like any other title that isn't here.
+        match state
             .qa(&a)
             .await?
             .check_title(tachyon_catalog::TitleId(id))
-            .await?;
-        sqlx::query("INSERT INTO user_watchlist (profile_id, title_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-            .bind(a.profile.0)
-            .bind(id)
-            .execute(pool)
-            .await?;
-        return Ok(Json(json!({ "titleId": id.to_string() })));
+            .await
+        {
+            Ok(()) => {
+                sqlx::query("INSERT INTO user_watchlist (profile_id, title_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                    .bind(a.profile.0)
+                    .bind(id)
+                    .execute(pool)
+                    .await?;
+                return Ok(Json(json!({ "titleId": id.to_string() })));
+            }
+            Err(e) if e.status == StatusCode::NOT_FOUND => {}
+            Err(e) => return Err(e),
+        }
     }
     let b = body.map(|b| b.0).unwrap_or_default();
     let (title, year, poster) = match b.title.filter(|t| !t.trim().is_empty()) {

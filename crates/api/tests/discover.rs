@@ -579,7 +579,11 @@ async fn new_hot_for_you_coming_and_arrived() {
         .await
         .unwrap();
     let (s, v) = t
-        .call("POST", &format!("/titles/{}/watched", ep.0), Some(json!({})))
+        .call(
+            "POST",
+            &format!("/titles/{}/watched", ep.0),
+            Some(json!({})),
+        )
         .await;
     assert!(s.is_success(), "{v}");
 

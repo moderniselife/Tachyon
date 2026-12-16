@@ -75,6 +75,8 @@ export function useSetWanted() {
       void qc.invalidateQueries({ queryKey: ['wanted'] });
       void qc.invalidateQueries({ queryKey: ['charts'] });
       void qc.invalidateQueries({ queryKey: ['watchlist'] });
+      // a title already here goes on My List, which is a Home row
+      void qc.invalidateQueries({ queryKey: ['home'] });
     },
   });
 }

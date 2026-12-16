@@ -891,6 +891,17 @@ async fn home(
         Ok(None) => {}
         Err(e) => tracing::warn!("home recommendations: {e:?}"),
     }
+    // The watchlist sits right under Top picks: what you saved to watch is the next thing to look at.
+    if let Some(w) = home.rows.iter().position(|r| r.id == "watchlist") {
+        let row = home.rows.remove(w);
+        let at = home
+            .rows
+            .iter()
+            .position(|r| r.id == "top-picks")
+            .or_else(|| home.rows.iter().position(|r| r.id == "continue"))
+            .map_or(0, |i| i + 1);
+        home.rows.insert(at, row);
+    }
     home.charts = charts
         .into_iter()
         .filter(|c| !c.items.is_empty())

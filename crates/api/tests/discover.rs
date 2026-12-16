@@ -298,6 +298,14 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
         .any(|i| i["id"] == horror_id.as_str()));
 
     // Home recommends too: the day's pick is the billboard, then Top picks and Because you liked.
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/titles/{}/watchlist", horror.0),
+            Some(json!({})),
+        )
+        .await;
+    assert!(s.is_success());
     let (s, h) = t.call("GET", "/home", None).await;
     assert_eq!(s, StatusCode::OK, "{h}");
     assert_eq!(h["hero"]["id"], d["pick"]["id"], "{h}");
@@ -309,6 +317,9 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
         .map(|r| r["id"].as_str().unwrap())
         .collect();
     assert!(ids.contains(&"top-picks"), "{ids:?}");
+    // the watchlist comes right after Top picks
+    let at = |id: &str| ids.iter().position(|i| *i == id).unwrap();
+    assert_eq!(at("watchlist"), at("top-picks") + 1, "{ids:?}");
     assert!(
         ids.iter().any(|i| i.starts_with("for-you:because:")),
         "{ids:?}"

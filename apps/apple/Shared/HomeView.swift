@@ -320,7 +320,11 @@ struct HeroView: View {
                     guard !added, let client = app.client else { return }
                     added = true
                     Task {
-                        do { try await client.setWatchlist(id: hero.card.id, on: true) } catch { added = false }
+                        do {
+                            try await client.setWatchlist(id: hero.card.id, on: true)
+                            // Home's watchlist row (and My List) show it straight away
+                            app.refreshToken += 1
+                        } catch { added = false }
                     }
                 } label: {
                     Image(systemName: added ? "checkmark" : "plus")

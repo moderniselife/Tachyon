@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use tachyon_catalog::{Catalog, FileId, IndexKind};
 use tachyon_index_cache::IndexCache;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::App;
 
@@ -76,7 +76,12 @@ pub struct Indexer {
     /// folder to an HTTP source). Background builds there would read the remote through the
     /// mount (an rclone FUSE cache, say) with no rate limit, so only playback builds run.
     remote_mounts: Mutex<Vec<(String, String)>>,
+    /// Builds for someone about to press Play, run at once beside the workers (see `run_now`).
+    now_slots: Arc<Semaphore>,
 }
+
+/// Builds for someone about to press Play that may run at the same time.
+const NOW_AT_ONCE: usize = 4;
 
 #[derive(serde::Serialize)]
 pub struct IndexerStats {
@@ -105,6 +110,7 @@ impl Indexer {
             throttled: AtomicU64::new(0),
             started: Instant::now(),
             remote_mounts: Mutex::new(Vec::new()),
+            now_slots: Arc::new(Semaphore::new(NOW_AT_ONCE)),
         })
     }
 
@@ -613,7 +619,7 @@ impl Indexer {
         }
     }
 
-    pub async fn want_titles(&self, titles: &[i64], prio: Priority) {
+    pub async fn want_titles(self: &Arc<Self>, titles: &[i64], prio: Priority) {
         // Urgent work also wants the start chunk, so a file indexed in the background still qualifies.
         let kind = if prio >= Priority::NextUp {
             "start_chunk"
@@ -632,9 +638,51 @@ impl Indexer {
         .await;
         if let Ok(rows) = rows {
             for (id, s, p) in rows {
-                self.push(prio, id, &s, &p);
+                if prio == Priority::Now {
+                    self.run_now(id, s, p);
+                } else {
+                    self.push(prio, id, &s, &p);
+                }
             }
         }
+    }
+
+    /// Builds one file's index straight away, for someone about to press Play (a title page
+    /// opened, or the next episode of what is playing). Queued, it waited for one of the few
+    /// workers, which on a slow source can each be several seconds into a background build, so
+    /// Play often arrived first and the viewer waited for the build (14 s on a WebDAV source).
+    /// It draws on the viewer's share of the source's budget, not the background share: these
+    /// are the first requests of a play, made a little early.
+    fn run_now(self: &Arc<Self>, file: i64, source: String, path: String) {
+        {
+            let mut q = self.q.lock().unwrap();
+            if q.running.contains(&file)
+                || q.failed
+                    .get(&file)
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(86_400))
+            {
+                return;
+            }
+            // a queued copy at a lower priority is now stale (`pop` skips it)
+            q.queued.remove(&file);
+            q.running.insert(file);
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _slot = me.now_slots.clone().acquire_owned().await;
+            let job = Job {
+                prio: Priority::Now,
+                seq: std::cmp::Reverse(me.seq.fetch_add(1, Relaxed)),
+                file,
+                source,
+                path,
+            };
+            let retry = me.run(&job).await;
+            me.q.lock().unwrap().running.remove(&job.file);
+            if retry {
+                me.push(job.prio, job.file, &job.source, &job.path);
+            }
+        });
     }
 }
 

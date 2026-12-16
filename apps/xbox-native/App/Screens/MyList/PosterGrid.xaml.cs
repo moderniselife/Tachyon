@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using Tachyon.Core;
+using Tachyon.XboxNative.Design;
 using Tachyon.XboxNative.LibraryScreens;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;

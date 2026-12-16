@@ -77,13 +77,35 @@ export interface PicksExtras<T> {
   canRequest?: boolean;
 }
 
+/** Something to request on Music or Books Discover: an artist (`id` its MusicBrainz id) or a
+ *  book (`id` its Open Library work), with a picture. */
+export interface WantedItem {
+  kind: 'artist' | 'book';
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  image?: string | null;
+}
+
+/** A row of things to request, placed after the first `after` library rows. */
+export interface WantedRow {
+  id: string;
+  title: string;
+  after: number;
+  items: WantedItem[];
+}
+
 export interface MusicPicks extends PicksExtras<AlbumCard> {
+  /** Artists to request, with pictures, among the rows (older servers: absent; use suggestedArtists). */
+  requestRows?: WantedRow[];
   rows: { id: string; title: string; items: AlbumCard[] }[];
   /** Artists like the ones this profile plays that the library doesn't have (when music can be requested). */
   suggestedArtists: { mbid: string; name: string }[];
 }
 
 export interface BookPicks extends PicksExtras<BookCard> {
+  /** Books to request, with covers, among the rows (older servers: absent; use suggestedBooks). */
+  requestRows?: WantedRow[];
   rows: { id: string; title: string; items: BookCard[] }[];
   /** Other books by the authors this profile reads, not in any library (when books can be requested). */
   suggestedBooks: { work: string; title: string; author?: string | null; year?: number | null; cover?: string | null }[];

@@ -77,16 +77,19 @@ fun MusicPicksSection(vm: PicksVm, openAlbum: (String) -> Unit, discover: Boolea
                     PickHeroCard(h.reason, vm::nextPick) { AlbumTile(h.item) { openAlbum(h.item.id) } }
                 }
             }
-            if (p.value.rows.isEmpty() && p.value.empty == null) Text("Play some music and picks for you will show up here.", color = TColors.Muted)
-            p.value.rows.forEach { r ->
+            if (p.value.rows.isEmpty() && p.value.empty == null && p.value.requestRows.isNullOrEmpty()) Text("Play some music and picks for you will show up here.", color = TColors.Muted)
+            val wanted = p.value.requestRows
+            PickRequestRow.after(wanted, 0, p.value.rows.size).forEach { WantedRowView(it, vm, "music") }
+            p.value.rows.forEachIndexed { i, r ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PickTitle(r.title)
                     LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(r.items, key = { it.id }) { a -> AlbumTile(a) { openAlbum(a.id) } }
                     }
                 }
+                PickRequestRow.after(wanted, i + 1, p.value.rows.size).forEach { WantedRowView(it, vm, "music") }
             }
-            if (p.value.suggestedArtists.isNotEmpty()) {
+            if (wanted == null && p.value.suggestedArtists.isNotEmpty()) {
                 PickTitle(p.value.suggestedTitle ?: "Artists you might like")
                 vm.error?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
                 LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -122,7 +125,10 @@ fun BookPicksSection(vm: PicksVm, onOpen: (BookCard) -> Unit, discover: Boolean 
                 }
             }
         }
-        p.rows.filter { discover || it.id != "books-added" }.forEach { r ->
+        val shelves = p.rows.filter { discover || it.id != "books-added" }
+        val wanted = p.requestRows
+        PickRequestRow.after(wanted, 0, shelves.size).forEach { WantedRowView(it, vm, vm.kind ?: "audiobook") }
+        shelves.forEachIndexed { i, r ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PickTitle(r.title)
                 LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -134,8 +140,9 @@ fun BookPicksSection(vm: PicksVm, onOpen: (BookCard) -> Unit, discover: Boolean 
                     }
                 }
             }
+            PickRequestRow.after(wanted, i + 1, shelves.size).forEach { WantedRowView(it, vm, vm.kind ?: "audiobook") }
         }
-        if (p.suggestedBooks.isNotEmpty()) {
+        if (wanted == null && p.suggestedBooks.isNotEmpty()) {
             PickTitle(p.suggestedTitle ?: "More by authors you read")
             vm.error?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
             LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -155,6 +162,42 @@ fun BookPicksSection(vm: PicksVm, onOpen: (BookCard) -> Unit, discover: Boolean 
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** A row of artists or books the server doesn't have: pictures, each with a Request button
+ *  under it (tapping the picture never sends a request). [form]: "music", "audiobook" or "ebook". */
+@Composable
+private fun WantedRowView(row: PickRequestRow, vm: PicksVm, form: String) {
+    val tv = LocalIsTv.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PickTitle(row.title)
+        vm.error?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
+        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(row.items, key = { "${it.kind}-${it.id}" }) { item ->
+                val artist = item.kind == "artist"
+                val w = if (artist) (if (tv) 130.dp else 150.dp) else 110.dp
+                val key = if (artist) item.id else "${item.id}-$form"
+                Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(if (artist) 1f else 2f / 3f)
+                            .clip(if (artist) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(10.dp))
+                            .background(TColors.Fill1),
+                    ) {
+                        if (item.image != null) coil3.compose.AsyncImage(model = item.image, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+                        else Text(item.title, color = TColors.Ink2, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(8.dp))
+                    }
+                    Text(item.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    item.subtitle?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    val st = vm.asked[key]
+                    if (st != null) Text(MusicLogic.statusLabel(st), color = LocalAccent.current, fontSize = 12.sp)
+                    else TButton(
+                        if (artist) "Request" else if (form == "ebook") "Request e-book" else "Request audiobook",
+                        { if (artist) vm.requestArtist(item.id) else vm.requestBook(item.id, form) },
+                    )
                 }
             }
         }

@@ -43,7 +43,7 @@ async fn ol(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
     let key = format!("{path}?{query:?}");
     let cache = CACHE.get_or_init(Default::default);
     if let Some((at, v)) = cache.lock().unwrap().get(&key) {
-        if at.elapsed() < Duration::from_secs(600) {
+        if at.elapsed() < Duration::from_secs(3600) {
             return Ok(v.clone());
         }
     }

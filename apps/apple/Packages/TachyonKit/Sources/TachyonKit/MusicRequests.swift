@@ -244,8 +244,29 @@ public struct PicksEmpty: Decodable, Hashable, Sendable {
 
 /// `/music/discover`: rows of album picks, and artists like yours that the library doesn't have.
 /// Everything after `suggestedArtists` is optional: older servers don't send it.
+/// Something to request on Music or Books Discover: an artist (`id` its MusicBrainz id) or a
+/// book (`id` its Open Library work), with a picture.
+public struct WantedItem: Decodable, Hashable, Identifiable, Sendable {
+    /// "artist" or "book".
+    public let kind: String
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let image: String?
+}
+
+/// A row of things to request, shown after the first `after` library rows.
+public struct WantedRow: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let after: Int
+    public let items: [WantedItem]
+}
+
 public struct MusicPicks: Decodable, Hashable, Sendable {
     public let rows: [PickRow<AlbumCard>]
+    /// Artists to request, with pictures, among the rows (nil from older servers).
+    public let requestRows: [WantedRow]?
     public let suggestedArtists: [SuggestedArtist]
     public let suggestedTitle: String?
     public let genres: [PicksGenre]?
@@ -257,6 +278,8 @@ public struct MusicPicks: Decodable, Hashable, Sendable {
 /// `/books/discover`: rows of book picks, and books by your authors that no library has.
 public struct BookPicks: Decodable, Hashable, Sendable {
     public let rows: [PickRow<BookCard>]
+    /// Books to request, with covers, among the rows (nil from older servers).
+    public let requestRows: [WantedRow]?
     public let suggestedBooks: [BookHit]
     public let suggestedTitle: String?
     public let genres: [PicksGenre]?

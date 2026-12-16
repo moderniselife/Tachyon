@@ -165,6 +165,7 @@ pub async fn picks(
             rows,
             wanted: vec![],
             wanted_title: "",
+            popular: vec![],
             genres,
             pick: hero,
             total,
@@ -350,6 +351,15 @@ pub async fn picks(
         }
         wanted_title = "Like the artists you have";
     }
+    // what people are listening to this week, besides (a row of its own when there is a
+    // personal one; otherwise it is the one row)
+    let mut popular = popular_artists().await;
+    popular.retain(|(m, n)| {
+        !by_mbid.contains_key(m.as_str())
+            && !by_key.contains_key(match_key(n).as_str())
+            && !wanted.iter().any(|w| &w.0 == m)
+    });
+    popular.truncate(15);
     // nothing to go on at all: what people are listening to this week (to request)
     if wanted.is_empty() {
         wanted_title = "Popular this week";
@@ -360,10 +370,14 @@ pub async fn picks(
         popular.truncate(12);
         wanted = popular;
     }
+    if wanted_title == "Popular this week" {
+        popular.clear();
+    }
     Ok(MusicPage {
         rows,
         wanted,
         wanted_title,
+        popular,
         genres,
         pick: hero,
         total,
@@ -437,6 +451,8 @@ pub struct MusicPage {
     /// Artists to request, and what the row is called.
     pub wanted: Vec<Similar>,
     pub wanted_title: &'static str,
+    /// Popular artists to request besides the personal ones (empty when `wanted` is already that).
+    pub popular: Vec<Similar>,
     /// Genre chips: (key, name).
     pub genres: Vec<(String, String)>,
     /// The hero album and why it's there.

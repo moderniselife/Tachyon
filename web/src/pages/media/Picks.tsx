@@ -1,10 +1,46 @@
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { AlbumCard, BookCard } from '../../api/types';
-import { useBookPicks, useMusicPicks, type BookPicks, type MusicPicks } from '../../api/media';
+import { useBookPicks, useMusicPicks, type BookPicks, type MusicPicks, type WantedItem, type WantedRow } from '../../api/media';
 import { musicStatusLabel, useRequestBook, useRequestMusic } from '../../api/requests';
 import { Row } from '../../components/Cards';
+import { Art } from '../../components/Art';
 import { AlbumTile, BookTile } from './MediaCards';
+
+/** An artist or book the server doesn't have: its picture, then a Request button (a tap on the
+ *  picture itself never sends a request). */
+function WantedCard({ item, media }: { item: WantedItem; media: DiscoverMedia }) {
+  const music = useRequestMusic();
+  const book = useRequestBook();
+  const artist = item.kind === 'artist';
+  const req = artist ? music : book;
+  const bookKind = media === 'ebook' ? 'ebook' : 'audiobook';
+  const ask = () => (artist ? music.mutate({ kind: 'artist', mbid: item.id, watch: true }) : book.mutate({ kind: bookKind, work: item.id }));
+  const label = artist ? 'Request' : bookKind === 'ebook' ? 'Request e-book' : 'Request audiobook';
+  return (
+    <div className={`card card-poster has-caption wanted-card${artist ? ' card-square card-artist' : ''}`}>
+      <Art art={{ poster: item.image ?? null, backdrop: null, thumb: null, bg: '#1c1f27', ink: '#f2f3f5' }} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360} />
+      <span className="card-name">{item.title}</span>
+      {item.subtitle && <span className="card-sub">{item.subtitle}</span>}
+      {req.data ? (
+        <span className="chip is-static wanted-state">{musicStatusLabel[req.data.status] ?? 'Requested'}</span>
+      ) : (
+        <button type="button" className="btn btn-sm focusable wanted-ask" disabled={req.isPending} onClick={ask} aria-label={`${label}: ${item.title}`}>
+          {req.isPending ? 'Requesting…' : label}
+        </button>
+      )}
+      {req.isError && <span className="req-error" role="alert">{req.error instanceof ApiError ? req.error.message : 'Request failed.'}</span>}
+    </div>
+  );
+}
+
+function WantedRowView({ row, media }: { row: WantedRow; media: DiscoverMedia }) {
+  return (
+    <Row title={row.title} id={row.id} className={`row-poster row-wanted${media === 'music' ? ' row-square' : ''}`}>
+      {row.items.map((it) => <WantedCard key={`${it.kind}-${it.id}`} item={it} media={media} />)}
+    </Row>
+  );
+}
 
 function SuggestedArtist({ mbid, name }: { mbid: string; name: string }) {
   const req = useRequestMusic();
@@ -111,6 +147,8 @@ export function MediaDiscover({ media }: { media: DiscoverMedia }) {
   const genres = data.genres ?? [];
   const heroItem = data.pick?.item;
   const tile = (it: AlbumCard | BookCard) => (music ? <AlbumTile key={it.id} album={it as AlbumCard} /> : <BookTile key={it.id} book={it as BookCard} />);
+  // newer servers send rows of things to request, with pictures, to place among the rows
+  const wanted = data.requestRows;
   const suggestedArtists = data.suggestedArtists ?? [];
   const suggestedBooks = data.suggestedBooks ?? [];
   const surprise = () => {
@@ -145,18 +183,22 @@ export function MediaDiscover({ media }: { media: DiscoverMedia }) {
           </div>
         </article>
       )}
-      {rows.map((r) => (
-        <Row key={r.id} title={r.title} id={r.id} className="row-poster">
-          {(r.items as (AlbumCard | BookCard)[]).map(tile)}
-        </Row>
+      {wanted && wanted.filter((w) => w.after === 0).map((w) => <WantedRowView key={w.id} row={w} media={media} />)}
+      {rows.map((r, i) => (
+        <div key={r.id} className="picks-group">
+          <Row title={r.title} id={r.id} className="row-poster">
+            {(r.items as (AlbumCard | BookCard)[]).map(tile)}
+          </Row>
+          {wanted && wanted.filter((w) => w.after === i + 1 || (i === rows.length - 1 && w.after > rows.length)).map((w) => <WantedRowView key={w.id} row={w} media={media} />)}
+        </div>
       ))}
-      {suggestedArtists.length > 0 && (
+      {!wanted && suggestedArtists.length > 0 && (
         <section className="pick-suggests" aria-labelledby="pick-artists">
           <h2 className="section-title" id="pick-artists">{data.suggestedTitle ?? 'Artists you might like'}</h2>
           <div className="pick-suggest-list">{suggestedArtists.map((s) => <SuggestedArtist key={s.mbid} {...s} />)}</div>
         </section>
       )}
-      {suggestedBooks.length > 0 && (
+      {!wanted && suggestedBooks.length > 0 && (
         <section className="pick-suggests" aria-labelledby="pick-books">
           <h2 className="section-title" id="pick-books">{data.suggestedTitle ?? 'More by authors you read'}</h2>
           <div className="pick-suggest-list">{suggestedBooks.map((s) => <SuggestedBook key={s.work} {...s} kind={media === 'music' ? undefined : media} />)}</div>

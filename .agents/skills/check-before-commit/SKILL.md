@@ -22,3 +22,25 @@ Then:
   stray files (`target/`, `node_modules/`, `.env`).
 - Does every app that should have the change have it? (`ship-a-feature`)
 - Commit message: first line in plain words, then problem, cause, fix, apps, and what you ran.
+
+## Mistakes that have already reached `main`
+
+Each of these passed CI and still broke something. Check for them before every push.
+
+- **A query no test reached.** #12 added a Music Discover query that ordered by
+  `md5(d::text …)`, where `d` was the query's own column name. Postgres accepts such a name in
+  `ORDER BY` only on its own, never inside an expression, so Music Discover answered every app
+  with a server error. Its test skipped that part because no albums existed. For every new or
+  changed SQL statement, make sure a test runs it with rows to find, or run it once by hand
+  against a database with data. When an integration test skips something ("no ffmpeg",
+  "unset"), install what it needs and run it again.
+- **Existing data left behind.** #12 fixed how new music folders are named but left already
+  indexed albums with the old names "until re-read", and re-reading them then left empty albums
+  and artists in every library. When a change alters how data is filed or named, handle what is
+  already there in the same pull request: a migration, or code that moves it and removes what
+  ends up empty. Never leave a manual step for the person running the server.
+- **A migration that clashed.** #9 used a number already taken on `main`, without a
+  `migrations.lock` line, and an existing test broke because a column became required. Pick the
+  number from `main` just before pushing (`git fetch && git ls-tree --name-only origin/main
+  crates/catalog/migrations/ | tail -3`), add the lock line (`db-migration`), and run the
+  integration tests of every area whose tables you touched, not only your own.

@@ -69,7 +69,10 @@ function WatchlistButton({ id }: { id: string }) {
 }
 
 /** 2:3 poster. `caption` adds name and meta underneath (library grid). */
-export function PosterCard({ item, caption = false, badge = true, tag }: { item: TitleCard; caption?: boolean; badge?: boolean; tag?: string }) {
+/** A category page's line under a poster: "Series · 2024", "Film · 2023" (the poster carries the name). */
+export const kindYear = (t: TitleCard) => [t.kind === 'show' ? 'Series' : t.kind === 'movie' ? 'Film' : null, t.year].filter(Boolean).join(' · ');
+
+export function PosterCard({ item, caption = false, badge = true, tag, line }: { item: TitleCard; caption?: boolean; badge?: boolean; tag?: string; line?: string }) {
   return (
     <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}${tag ? `, ${tag}` : ''}`} data-title={item.kind === 'movie' || item.kind === 'show' ? item.id : undefined}>
       <Art art={item.art} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
@@ -82,7 +85,9 @@ export function PosterCard({ item, caption = false, badge = true, tag }: { item:
           </div>
         )}
       </Art>
-      {caption && (
+      {line !== undefined ? (
+        <span className="card-sub">{line}</span>
+      ) : caption && (
         <>
           <span className="card-name">{item.title}</span>
           <span className="card-sub">{item.meta}</span>

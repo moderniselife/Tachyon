@@ -115,6 +115,10 @@ pub struct NewHot {
     pub chips: Vec<Chip>,
     pub chip: String,
     pub coming: Vec<Coming>,
+    /// What the coming list is: "Coming this week", or "Coming up for you" when this week has
+    /// little (it then looks a month ahead), or "Coming soon" (60 days).
+    pub coming_title: String,
+    pub coming_subtitle: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top: Option<Top>,
     pub watching: Vec<Watching>,
@@ -360,7 +364,8 @@ async fn new_hot(
     let chip = nq.chip.unwrap_or_default().to_lowercase();
     let days = nq.days.unwrap_or(7).clamp(1, 60);
     let today = Utc::now().date_naive();
-    let until = today + Days::days(days);
+    // For you looks a month ahead, and keeps to this week when this week has enough to show
+    let until = today + Days::days(if days <= 7 { 30 } else { days });
     let facet_ok = |id: i64| {
         ok(id)
             && idx.get(id).is_some_and(|f| {
@@ -571,7 +576,29 @@ async fn new_hot(
     }
     coming.sort_by(|a, b| a.date.cmp(&b.date).then(a.title.cmp(&b.title)));
     coming.dedup_by(|a, b| a.title == b.title && a.date == b.date);
-    coming.truncate(if days > 7 { 30 } else { 8 });
+    let (coming_title, coming_subtitle) = if days > 7 {
+        coming.truncate(30);
+        (
+            "Coming soon",
+            "The next two months: new seasons of shows you watch, what you asked for, and films like the ones you finish",
+        )
+    } else {
+        let week = (today + Days::days(7)).to_string();
+        if coming.iter().filter(|c| c.date <= week).count() >= 3 {
+            coming.retain(|c| c.date <= week);
+            coming.truncate(8);
+            (
+                "Coming this week",
+                "New seasons of shows you watch, and films like the ones you finish",
+            )
+        } else {
+            coming.truncate(6);
+            (
+                "Coming up for you",
+                "The next new seasons of shows you watch, and films like the ones you finish",
+            )
+        }
+    };
 
     // -- the country's Top 10 for this chip
     let (charts, region) = charts::for_region(&state, &a, &headers, nq.region).await?;
@@ -671,6 +698,8 @@ async fn new_hot(
         chips,
         chip: if chip.is_empty() { "all".into() } else { chip },
         coming,
+        coming_title: coming_title.into(),
+        coming_subtitle: coming_subtitle.into(),
         top,
         watching,
         arrived,

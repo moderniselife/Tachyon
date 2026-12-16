@@ -159,12 +159,22 @@ public struct NewHotForYou: Decodable, Hashable, Sendable {
     public let chips: [NewHotChip]
     public let chip: String
     public let coming: [ComingItem]
+    /// "Coming this week", "Coming up for you" (a month ahead when this week has little) or
+    /// "Coming soon". Older servers leave them out.
+    public let comingTitle: String?
+    public let comingSubtitle: String?
     public let top: TopList?
     public let watching: [WatchingHere]
     public let arrived: [ArrivedItem]
 }
 
 public enum CategoryText {
+    /// A category page's line under a poster: "Series · 2024", "Film · 2023".
+    public static func kindYear(_ t: TitleCard) -> String {
+        let kind: String? = t.kind == .show ? "Series" : (t.kind == .movie ? "Film" : nil)
+        return [kind, t.year.map(String.init)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+
     /// "1.2K" for 1,234.
     public static func shortCount(_ n: Int) -> String {
         if n < 1000 { return String(n) }

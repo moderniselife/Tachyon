@@ -175,8 +175,18 @@ pub(crate) fn hero_label(c: &Chart, rank: usize) -> String {
         .find(" on ")
         .map(|i| &c.name[i + 1..])
         .unwrap_or(&c.name);
+    // "#1 film on Netflix …": the services keep shows and films in separate Top 10s, so the
+    // number means nothing without saying which; Netflix's own lists are weekly.
+    let what = if c.name.contains(" shows ") {
+        " show"
+    } else if c.name.contains(" films ") {
+        " film"
+    } else {
+        ""
+    };
     match c.kind.as_str() {
-        "official" | "top10" => format!("#{rank} {rest} today"),
+        "official" => format!("#{rank}{what} {rest} this week"),
+        "top10" => format!("#{rank}{what} {rest} today"),
         "popular" => format!("Popular {rest}"),
         _ => format!("#{rank} in {}", c.name),
     }
@@ -1896,7 +1906,11 @@ mod tests {
         };
         assert_eq!(
             hero_label(&c("Top 10 shows on Netflix in Australia", "official"), 2),
-            "#2 on Netflix in Australia today"
+            "#2 show on Netflix in Australia this week"
+        );
+        assert_eq!(
+            hero_label(&c("Top 10 films on Netflix in Australia", "top10"), 1),
+            "#1 film on Netflix in Australia today"
         );
         assert_eq!(
             hero_label(&c("Popular films on Disney+ in the US", "popular"), 4),

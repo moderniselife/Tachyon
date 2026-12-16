@@ -202,7 +202,11 @@ async fn chart_genres(state: &ApiState, it: &ChartItem, idx: &categories::Index)
     (genre_bits(&names), jp)
 }
 
-/// The country's Top 10 across its charts (the services' own first), for a chip.
+/// The country's Top 10 for a chip, from a service's own Top 10 (Netflix's weekly lists, or a
+/// daily Top 10), never from TMDB's "popular" lists: those aren't rankings, and mixing them in
+/// made a title "#1" that was #1 nowhere. Ranks are the chart's own, so #1 here is the same #1
+/// as on Home and in the Top 10 tab. All and Shows take the service's shows list, Movies its
+/// films list, and a genre takes the titles of that genre from both, in their own rank order.
 async fn top_for(
     state: &ApiState,
     charts: &[charts::Chart],
@@ -211,41 +215,64 @@ async fn top_for(
     chip_name: &str,
     idx: &categories::Index,
 ) -> Option<Top> {
-    // every chart's entries, scored by rank; the services' own Top 10s count double
-    let mut score: HashMap<(String, i64), (f32, ChartItem)> = HashMap::new();
-    let mut services: Vec<String> = vec![];
-    for c in charts {
-        let w = if c.kind == "popular" { 0.5 } else { 1.0 };
-        if c.service.is_some() && c.kind != "popular" {
-            let s = service_name(&c.name, c.service.as_deref().unwrap_or_default());
-            if !services.contains(&s) {
-                services.push(s);
+    let real = |kind: &str| -> Vec<&charts::Chart> {
+        let first = charts
+            .iter()
+            .find(|c| c.kind == kind && !c.items.is_empty())
+            .map(|c| c.service.clone());
+        charts
+            .iter()
+            .filter(|c| c.kind == kind && !c.items.is_empty() && Some(c.service.clone()) == first)
+            .collect()
+    };
+    let mut lists = real("official");
+    if lists.is_empty() {
+        lists = real("top10");
+    }
+    let shows_list = lists.iter().find(|c| c.id.ends_with("-shows")).copied();
+    let films_list = lists.iter().find(|c| c.id.ends_with("-films")).copied();
+    let any = *lists.first()?;
+    let service = service_name(&any.name, any.service.as_deref().unwrap_or_default());
+    let country = charts::country_label(region);
+    let picked: Vec<(ChartItem, bool)> = match chip {
+        "" | "all" | "shows" => shows_list
+            .or(films_list)?
+            .items
+            .iter()
+            .map(|i| (i.clone(), false))
+            .collect(),
+        "movies" => films_list?
+            .items
+            .iter()
+            .map(|i| (i.clone(), false))
+            .collect(),
+        _ => {
+            // both lists, in rank order (a show before a film of the same rank)
+            let mut both: Vec<ChartItem> =
+                lists.iter().flat_map(|c| c.items.iter().cloned()).collect();
+            both.sort_by(|a, b| {
+                a.rank
+                    .cmp(&b.rank)
+                    .then((b.media_type == "tv").cmp(&(a.media_type == "tv")))
+            });
+            let mut genres: Vec<(u32, bool)> = Vec::with_capacity(both.len());
+            for chunk in both.chunks(8) {
+                genres.extend(
+                    futures::future::join_all(chunk.iter().map(|it| chart_genres(state, it, idx)))
+                        .await,
+                );
             }
+            both.into_iter()
+                .zip(genres)
+                .filter(|(it, (g, jp))| chip_ok(chip, it.media_type == "tv", *g, *jp))
+                .map(|(it, _)| (it, true))
+                .collect()
         }
-        for it in &c.items {
-            let e = score
-                .entry((it.media_type.clone(), it.tmdb_id))
-                .or_insert((0.0, it.clone()));
-            e.0 += w * (11.0 - it.rank.min(10) as f32);
-        }
-    }
-    let mut ranked: Vec<(f32, ChartItem)> = score.into_values().collect();
-    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.title.cmp(&b.1.title)));
-    ranked.truncate(40);
-    let owned: Vec<ChartItem> = ranked.iter().map(|r| r.1.clone()).collect();
-    let mut genres: Vec<(u32, bool)> = Vec::with_capacity(owned.len());
-    for chunk in owned.chunks(8) {
-        genres.extend(
-            futures::future::join_all(chunk.iter().map(|it| chart_genres(state, it, idx))).await,
-        );
-    }
-    let items: Vec<TopEntry> = ranked
+    };
+    let items: Vec<TopEntry> = picked
         .into_iter()
-        .zip(genres)
-        .filter(|((_, it), (g, jp))| chip_ok(chip, it.media_type == "tv", *g, *jp))
         .take(10)
-        .enumerate()
-        .map(|(i, ((_, it), _))| {
+        .map(|(it, mixed)| {
             let status = if it.title_id.is_some() {
                 "library"
             } else if it.requested.is_some() || it.wanted {
@@ -253,7 +280,7 @@ async fn top_for(
             } else {
                 "none"
             };
-            let detail = if it.media_type == "tv" {
+            let kind = if it.media_type == "tv" {
                 match &it.season {
                     Some(s) => format!("Series \u{00B7} {}", s.rsplit(": ").next().unwrap_or(s)),
                     None => "Series".into(),
@@ -264,41 +291,58 @@ async fn top_for(
                     None => "Film".into(),
                 }
             };
+            // in a genre's list, say which Top 10 the number comes from
+            let detail = if mixed {
+                let list = if it.media_type == "tv" {
+                    "shows"
+                } else {
+                    "films"
+                };
+                format!("#{} in {list} \u{00B7} {kind}", it.rank)
+            } else {
+                kind
+            };
             TopEntry {
-                rank: i + 1,
+                rank: it.rank,
                 item: it,
                 status: status.into(),
                 detail,
             }
         })
         .collect();
-    if items.len() < 3 {
+    let enough = if matches!(chip, "" | "all" | "shows" | "movies") {
+        3
+    } else {
+        2
+    };
+    if items.len() < enough {
         return None;
     }
-    let shows = items.iter().filter(|e| e.item.media_type == "tv").count();
-    let kind = match (shows, items.len() - shows) {
-        (_, 0) => "shows",
-        (0, _) => "films",
-        _ => "shows and films",
-    };
-    let country = charts::country_label(region);
     let title = match chip {
-        "" | "all" => format!("Top 10 in {country}"),
-        "shows" => format!("Top 10 shows in {country}"),
-        "movies" => format!("Top 10 films in {country}"),
-        "anime" => format!("Top 10 anime in {country}"),
-        _ => format!("Top 10 {} {kind} in {country}", chip_name.to_lowercase()),
+        "" | "all" | "shows" if shows_list.is_some() => {
+            format!("Top 10 shows on {service} in {country}")
+        }
+        "" | "all" | "shows" | "movies" => format!("Top 10 films on {service} in {country}"),
+        "anime" => format!("Anime in {service}'s Top 10 in {country}"),
+        _ => format!("{} in {service}'s Top 10 in {country}", chip_name),
     };
-    let subtitle = match services.as_slice() {
-        [] => "This week".into(),
-        [one] => format!("This week, on {one}"),
-        [rest @ .., last] => format!("This week, across {} and {last}", rest.join(", ")),
+    let subtitle = match (any.kind.as_str(), &any.week) {
+        ("official", Some(w)) => format!("{service}'s own Top 10, week of {}", short_day(w)),
+        ("official", None) => format!("{service}'s own Top 10 this week"),
+        _ => format!("{service}'s Top 10 today"),
     };
     Some(Top {
         title,
         subtitle,
         items,
     })
+}
+
+/// "13 Dec" for 2026-12-13.
+fn short_day(date: &str) -> String {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(|d| d.format("%-d %b").to_string())
+        .unwrap_or_else(|_| date.to_string())
 }
 
 async fn new_hot(

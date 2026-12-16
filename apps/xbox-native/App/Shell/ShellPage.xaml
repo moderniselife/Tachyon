@@ -1,0 +1,51 @@
+<Page
+    x:Class="Tachyon.XboxNative.Shell.ShellPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:design="using:Tachyon.XboxNative.Design"
+    Background="{StaticResource GroundBrush}"
+    Foreground="{StaticResource InkBrush}"
+    FontFamily="{StaticResource GeistFont}"
+    XYFocusKeyboardNavigation="Enabled"
+    IsTabStop="False">
+    <Grid>
+        <design:AmbientBackdrop x:Name="Ambient" />
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Top bar: wordmark, one frosted capsule of places, the profile picture -->
+            <Grid x:Name="Bar" Padding="96,32,96,16" XYFocusKeyboardNavigation="Enabled">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <Canvas Width="52" Height="52" VerticalAlignment="Center">
+                        <Ellipse Canvas.Left="26" Canvas.Top="15" Width="21.5" Height="21.5" Fill="{StaticResource AccentBrush}" />
+                        <Rectangle Canvas.Left="3" Canvas.Top="24.5" Width="21.5" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource AccentBrush}" />
+                        <Rectangle Canvas.Left="9" Canvas.Top="15.5" Width="15.5" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource AccentBrush}" />
+                        <Rectangle Canvas.Left="9" Canvas.Top="33.5" Width="15.5" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource AccentBrush}" />
+                    </Canvas>
+                    <TextBlock Text="Tachyon" FontSize="36" FontWeight="SemiBold" CharacterSpacing="-20" VerticalAlignment="Center" />
+                </StackPanel>
+                <design:GlassPanel x:Name="Capsule" Grid.Column="1" CornerRadius="40" Padding="8">
+                    <StackPanel x:Name="Items" Orientation="Horizontal" Spacing="4" />
+                </design:GlassPanel>
+                <Button x:Name="ProfileButton" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Style="{StaticResource RoundButtonStyle}" Click="OnProfile" AutomationProperties.Name="Profile">
+                    <design:Avatar x:Name="ProfileAvatar" Diameter="64" />
+                </Button>
+            </Grid>
+
+            <Frame x:Name="ContentFrame" Grid.Row="1" IsTabStop="False" />
+
+            <!-- Room for the mini player (music keeps its controls on screen under a page) -->
+            <Border x:Name="MiniPlayerHost" Grid.Row="2" Visibility="Collapsed" />
+        </Grid>
+    </Grid>
+</Page>

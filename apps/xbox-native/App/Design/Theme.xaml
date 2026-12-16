@@ -1,0 +1,552 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Tachyon.XboxNative.Design">
+
+    <!-- "Quiet glass" tokens (docs/design.md), ported from Theme.kt. One unit is one pixel at 1080p
+         (the Xbox draws 1:1, layout scaling is off). Android TV's dp are two of these. -->
+
+    <!-- Colour -->
+    <Color x:Key="GroundColor">#FF0B0C10</Color>
+    <Color x:Key="InkColor">#FFF2F3F5</Color>
+    <Color x:Key="Ink2Color">#ADF2F3F5</Color>
+    <Color x:Key="Ink3Color">#80F2F3F5</Color>
+    <Color x:Key="FillColor">#1AFFFFFF</Color>
+    <Color x:Key="Fill1Color">#0DFFFFFF</Color>
+    <Color x:Key="SurfaceColor">#14FFFFFF</Color>
+    <Color x:Key="LineColor">#14FFFFFF</Color>
+    <Color x:Key="FrostColor">#9E121319</Color>
+
+    <SolidColorBrush x:Key="GroundBrush" Color="{StaticResource GroundColor}" />
+    <SolidColorBrush x:Key="InkBrush" Color="{StaticResource InkColor}" />
+    <SolidColorBrush x:Key="Ink2Brush" Color="{StaticResource Ink2Color}" />
+    <SolidColorBrush x:Key="Ink3Brush" Color="{StaticResource Ink3Color}" />
+    <!-- fill-2: secondary buttons, tracks -->
+    <SolidColorBrush x:Key="FillBrush" Color="{StaticResource FillColor}" />
+    <!-- fill: the rare tinted group (Browse tiles), unselected chips -->
+    <SolidColorBrush x:Key="Fill1Brush" Color="{StaticResource Fill1Color}" />
+    <!-- the flat surface of a secondary button -->
+    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
+    <SolidColorBrush x:Key="LineBrush" Color="{StaticResource LineColor}" />
+    <SolidColorBrush x:Key="FrostBrush" Color="{StaticResource FrostColor}" />
+    <SolidColorBrush x:Key="TrackBrush" Color="#40FFFFFF" />
+    <SolidColorBrush x:Key="LiveBrush" Color="#FFFF5A4E" />
+    <SolidColorBrush x:Key="ReadyBrush" Color="#FF7BD8A4" />
+    <SolidColorBrush x:Key="WaitBrush" Color="#FFE9C46A" />
+    <!-- The accent is one of four and changes at run time (Theme.SetAccent), so these three brushes are shared and recoloured. -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#FFA8B8FF" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#47A8B8FF" />
+    <SolidColorBrush x:Key="AccentFaintBrush" Color="#38A8B8FF" />
+
+    <!-- Type: Geist, then the system font -->
+    <FontFamily x:Key="GeistFont">ms-appx:///Assets/Fonts/Geist.ttf#Geist, Segoe UI</FontFamily>
+
+    <!-- Space and size (TV / 10 foot) -->
+    <x:Double x:Key="GutterSize">96</x:Double>
+    <Thickness x:Key="GutterPadding">96,0,96,0</Thickness>
+    <x:Double x:Key="RowGap">44</x:Double>
+    <x:Double x:Key="FocusMin">64</x:Double>
+    <!-- room to leave around a row of focusable things: the lift and the ring draw up to ~24 outside an item -->
+    <x:Double x:Key="FocusRoomSize">24</x:Double>
+    <x:Double x:Key="PosterWidth">224</x:Double>
+    <x:Double x:Key="PosterHeight">336</x:Double>
+    <x:Double x:Key="LandscapeWidth">360</x:Double>
+    <x:Double x:Key="LandscapeHeight">202.5</x:Double>
+    <CornerRadius x:Key="PosterCorner">14</CornerRadius>
+
+    <Style TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+    </Style>
+
+    <!-- Text roles (docs/design.md, TV column) -->
+    <Style x:Key="PageTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="56" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CharacterSpacing" Value="-30" />
+    </Style>
+    <Style x:Key="HeroTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="104" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CharacterSpacing" Value="-40" />
+    </Style>
+    <Style x:Key="RowTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="30" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CharacterSpacing" Value="-15" />
+    </Style>
+    <Style x:Key="BodyStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="24" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="CharacterSpacing" Value="-10" />
+        <Setter Property="LineHeight" Value="32" />
+        <Setter Property="TextWrapping" Value="WrapWholeWords" />
+    </Style>
+    <Style x:Key="MetaStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Foreground" Value="{StaticResource Ink2Brush}" />
+    </Style>
+
+    <!-- Rows and pages -->
+    <Style x:Key="RowStackStyle" TargetType="StackPanel">
+        <Setter Property="Orientation" Value="Horizontal" />
+        <Setter Property="Spacing" Value="24" />
+        <!-- the first card lines up with the page gutter; the vertical room is for the focus lift and ring -->
+        <Setter Property="Padding" Value="96,24,96,24" />
+    </Style>
+    <Style x:Key="RowScrollerStyle" TargetType="ScrollViewer">
+        <Setter Property="HorizontalScrollMode" Value="Enabled" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="VerticalScrollMode" Value="Disabled" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="IsTabStop" Value="False" />
+    </Style>
+    <Style x:Key="PageScrollerStyle" TargetType="ScrollViewer">
+        <Setter Property="VerticalScrollMode" Value="Enabled" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="HorizontalScrollMode" Value="Disabled" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="local:CalmScrollView.Enabled" Value="True" />
+    </Style>
+
+    <!-- Every focusable control draws its own focus: the system rectangle is off. -->
+    <Style x:Key="TButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+        <Setter Property="Padding" Value="48,0,48,0" />
+        <Setter Property="MinHeight" Value="64" />
+        <Setter Property="MinWidth" Value="64" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="0" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+        <Setter Property="local:FocusLift.Enabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver" />
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Surface.Opacity" Value="0.8" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Content.Opacity" Value="0.5" />
+                                        <Setter Target="Surface.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="32" />
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <!-- FocusLift fades this in: 3 px white, 5 px outside the button -->
+                        <Border x:Name="FocusOutline" Margin="-8" CornerRadius="40" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The one white button: each screen's main action. -->
+    <Style x:Key="PrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource TButtonStyle}">
+        <Setter Property="Foreground" Value="{StaticResource GroundBrush}" />
+        <Setter Property="Background" Value="{StaticResource InkBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- A round button holding one icon (watchlist, favourite, download, more). -->
+    <Style x:Key="IconButtonStyle" TargetType="Button" BasedOn="{StaticResource TButtonStyle}">
+        <Setter Property="Width" Value="64" />
+        <Setter Property="Height" Value="64" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <!-- Tertiary: text and an icon, no surface. -->
+    <Style x:Key="TextButtonStyle" TargetType="Button" BasedOn="{StaticResource TButtonStyle}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource Ink2Brush}" />
+        <Setter Property="Padding" Value="24,0,24,0" />
+    </Style>
+
+    <!-- A button that stays lit when chosen (the title page's round toggles, a selected service). -->
+    <Style x:Key="TToggleStyle" TargetType="ToggleButton">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        <Setter Property="Background" Value="{StaticResource Fill1Brush}" />
+        <Setter Property="Padding" Value="48,0,48,0" />
+        <Setter Property="MinHeight" Value="64" />
+        <Setter Property="MinWidth" Value="64" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="0" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+        <Setter Property="local:FocusLift.Enabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid x:Name="Root">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver" />
+                                <VisualState x:Name="Pressed" />
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Content.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Selected.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Selected.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Selected.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedDisabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Selected.Opacity" Value="1" />
+                                        <Setter Target="Content.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="32" />
+                        <Border x:Name="Selected" Background="{StaticResource AccentFaintBrush}" CornerRadius="32" Opacity="0" />
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Border x:Name="FocusOutline" Margin="-8" CornerRadius="40" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Chip: a small pill; selected is lit with the accent. -->
+    <Style x:Key="ChipStyle" TargetType="ToggleButton" BasedOn="{StaticResource TToggleStyle}">
+        <Setter Property="FontSize" Value="28" />
+        <Setter Property="Foreground" Value="{StaticResource Ink2Brush}" />
+        <Setter Property="Padding" Value="32,0,32,0" />
+        <Setter Property="MinHeight" Value="64" />
+    </Style>
+
+    <!-- A poster or landscape card's hit area: no surface, the art is the button. -->
+    <Style x:Key="CardButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="0" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+        <Setter Property="local:FocusLift.Enabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Border x:Name="FocusOutline" Margin="-8" CornerRadius="22" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The profile picture in the top bar. -->
+    <Style x:Key="RoundButtonStyle" TargetType="Button" BasedOn="{StaticResource CardButtonStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Border x:Name="FocusOutline" Margin="-8" CornerRadius="40" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A Browse row: the one tinted group you act on as a whole. -->
+    <Style x:Key="BrowseTileStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="28" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+        <Setter Property="Padding" Value="32,22,32,22" />
+        <Setter Property="MinHeight" Value="80" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="0" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+        <Setter Property="local:FocusLift.Enabled" Value="True" />
+        <Setter Property="local:FocusLift.Grow" Value="1.03" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="40" />
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Border x:Name="FocusOutline" Margin="-8" CornerRadius="48" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Top-bar places. Nothing grows: the focus is drawn inside the pill (a soft fill and an inner edge)
+         so it never spills over the capsule's edge (tvInsetClickable in Theme.kt). The chosen one is white. -->
+    <Style x:Key="NavPillStyle" TargetType="ToggleButton">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{StaticResource Ink2Brush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="32,0,32,0" />
+        <Setter Property="MinHeight" Value="56" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="0" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid x:Name="Root">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Opacity" Value="0.6" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chosen.Opacity" Value="1" />
+                                        <Setter Target="Content.Foreground" Value="{StaticResource GroundBrush}" />
+                                        <Setter Target="FocusOutline.BorderBrush" Value="{StaticResource GroundBrush}" />
+                                        <Setter Target="Content.FontWeight" Value="SemiBold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chosen.Opacity" Value="1" />
+                                        <Setter Target="Content.Foreground" Value="{StaticResource GroundBrush}" />
+                                        <Setter Target="FocusOutline.BorderBrush" Value="{StaticResource GroundBrush}" />
+                                        <Setter Target="Content.FontWeight" Value="SemiBold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chosen.Opacity" Value="1" />
+                                        <Setter Target="Content.Foreground" Value="{StaticResource GroundBrush}" />
+                                        <Setter Target="FocusOutline.BorderBrush" Value="{StaticResource GroundBrush}" />
+                                        <Setter Target="Content.FontWeight" Value="SemiBold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="FocusStates">
+                                <VisualState x:Name="Unfocused" />
+                                <VisualState x:Name="PointerFocused" />
+                                <VisualState x:Name="Focused">
+                                    <VisualState.Setters>
+                                        <Setter Target="FocusOutline.Opacity" Value="0.9" />
+                                        <Setter Target="Hover.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Hover" Background="#29F2F3F5" CornerRadius="32" Opacity="0" />
+                        <Border x:Name="Chosen" Background="{StaticResource InkBrush}" CornerRadius="32" Opacity="0" />
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Border x:Name="FocusOutline" CornerRadius="32" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- The Search icon in the bar: a soft fill when chosen, not white. -->
+    <Style x:Key="NavIconStyle" TargetType="ToggleButton" BasedOn="{StaticResource NavPillStyle}">
+        <Setter Property="Padding" Value="20,0,20,0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid x:Name="Root">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Opacity" Value="0.6" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chosen.Opacity" Value="1" />
+                                        <Setter Target="Content.Foreground" Value="{StaticResource InkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chosen.Opacity" Value="1" />
+                                        <Setter Target="Content.Foreground" Value="{StaticResource InkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chosen.Opacity" Value="1" />
+                                        <Setter Target="Content.Foreground" Value="{StaticResource InkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="FocusStates">
+                                <VisualState x:Name="Unfocused" />
+                                <VisualState x:Name="PointerFocused" />
+                                <VisualState x:Name="Focused">
+                                    <VisualState.Setters>
+                                        <Setter Target="FocusOutline.Opacity" Value="0.9" />
+                                        <Setter Target="Hover.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Hover" Background="#29F2F3F5" CornerRadius="32" Opacity="0" />
+                        <Border x:Name="Chosen" Background="{StaticResource FillBrush}" CornerRadius="32" Opacity="0" />
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                        <Border x:Name="FocusOutline" CornerRadius="32" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Frost: the one material, for what floats (the top bar, menus, sheets). The template is filled in by GlassPanel. -->
+    <Style x:Key="GlassPanelStyle" TargetType="local:GlassPanel">
+        <Setter Property="CornerRadius" Value="40" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="local:GlassPanel">
+                    <Grid>
+                        <Border x:Name="BlurHost" CornerRadius="{TemplateBinding CornerRadius}" />
+                        <!-- 62 % night over the blur; where blur isn't available GlassPanel raises this to 94 % -->
+                        <Border x:Name="Tint" Background="#9E121319" CornerRadius="{TemplateBinding CornerRadius}"
+                                BorderBrush="#1FFFFFFF" BorderThickness="1" />
+                        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A row of a page: its title is its "See all" (docs/design.md). -->
+    <Style x:Key="SectionTitleButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="8,4,8,4" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="0" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+        <Setter Property="local:FocusLift.Enabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}" />
+                        <Border x:Name="FocusOutline" Margin="-8" CornerRadius="20" BorderThickness="3" BorderBrush="{StaticResource InkBrush}"
+                                Opacity="0" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="SectionRowStyle" TargetType="local:SectionRow">
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="local:SectionRow">
+                    <StackPanel Spacing="10">
+                        <Grid Margin="96,0,96,0" HorizontalAlignment="Left">
+                            <TextBlock x:Name="TitleText" Style="{StaticResource RowTitleStyle}" Text="{TemplateBinding Title}" Foreground="{StaticResource InkBrush}" />
+                            <Button x:Name="TitleButton" Style="{StaticResource SectionTitleButtonStyle}" Visibility="Collapsed"
+                                    AutomationProperties.Name="See all">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="TitleLink" Style="{StaticResource RowTitleStyle}" Text="{TemplateBinding Title}" Foreground="{StaticResource InkBrush}" />
+                                    <local:TIcon Glyph="Chevron" Size="30" VerticalAlignment="Center" Foreground="{StaticResource Ink3Brush}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </StackPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="SpinnerStyle" TargetType="ProgressRing">
+        <Setter Property="Width" Value="64" />
+        <Setter Property="Height" Value="64" />
+        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+        <Setter Property="IsActive" Value="True" />
+    </Style>
+</ResourceDictionary>

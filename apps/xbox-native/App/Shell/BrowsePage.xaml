@@ -1,0 +1,12 @@
+<Page
+    x:Class="Tachyon.XboxNative.Shell.BrowsePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    NavigationCacheMode="Disabled">
+    <ScrollViewer Style="{StaticResource PageScrollerStyle}">
+        <StackPanel Padding="96,24,96,64" Spacing="44">
+            <TextBlock Text="Browse" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+            <StackPanel x:Name="Rows" Spacing="16" Padding="0,0,0,0" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

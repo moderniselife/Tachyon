@@ -1,0 +1,16 @@
+<UserControl
+    x:Class="Tachyon.XboxNative.Design.Avatar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False" IsHitTestVisible="False">
+    <Grid x:Name="Disc" Width="64" Height="64" CornerRadius="32">
+        <Grid.Background>
+            <LinearGradientBrush x:Name="Gradient" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop x:Name="From" Color="#FF8FA2FF" Offset="0" />
+                <GradientStop x:Name="To" Color="#FF4E62D8" Offset="1" />
+            </LinearGradientBrush>
+        </Grid.Background>
+        <TextBlock x:Name="Letter" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"
+                   Foreground="{StaticResource InkBrush}" FontSize="26" />
+    </Grid>
+</UserControl>

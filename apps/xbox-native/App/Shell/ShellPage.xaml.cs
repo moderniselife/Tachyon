@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using Tachyon.Core.Design;
+using Tachyon.XboxNative.Design;
+using Windows.System;
+using Windows.UI.Core;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
+using Windows.UI.Xaml.Input;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Animation;
+using Windows.UI.Xaml.Navigation;
+
+namespace Tachyon.XboxNative.Shell
+{
+    /// <summary>
+    /// The app's frame (Shell in Root.kt, TV branch): the top bar (wordmark, one frosted capsule of
+    /// places, the profile picture), the page under it, and a slot for the mini player. Every screen
+    /// opens inside it through <see cref="Go"/> and <see cref="GoTop"/>; Back (B on a gamepad, Esc, the
+    /// mouse's back button, Alt+Left) goes back one page, and from the first page of a stack to Home.
+    /// Sign-in, a title's page and the player draw the whole screen and hide the bar.
+    /// </summary>
+    public sealed partial class ShellPage : Page
+    {
+        sealed class Entry
+        {
+            public string Route;
+            public object Parameter;
+            public NavTarget Target => new NavTarget(Route, Parameter as string);
+        }
+
+        public static ShellPage Current { get; private set; }
+
+        readonly Router router = Router.Default;
+        // what the frame's own back stack holds, entry for entry, so we know where each page was
+        readonly List<Entry> back = new List<Entry>();
+        Entry current;
+        ShellFeatures features = new ShellFeatures();
+        DateTime lastBack = DateTime.MinValue;
+        bool chromeForced = true;
+
+        public ShellPage()
+        {
+            InitializeComponent();
+            Current = this;
+            ContentFrame.ContentTransitions = new TransitionCollection
+            {
+                new NavigationThemeTransition { DefaultNavigationTransitionInfo = new EntranceNavigationTransitionInfo() },
+            };
+            BuildBar();
+
+            SystemNavigationManager.GetForCurrentView().BackRequested += (s, e) => { if (TryBack()) e.Handled = true; };
+            var window = Window.Current;
+            window.Dispatcher.AcceleratorKeyActivated += OnAcceleratorKey;
+            window.CoreWindow.PointerPressed += OnPointerPressed;
+
+            GoTop(RouteTable.Home);
+        }
+
+        /// <summary>What the server offers; the bar and Browse follow it. Safe to call again when it changes.</summary>
+        public ShellFeatures Features
+        {
+            get => features;
+            set { features = value ?? new ShellFeatures(); BuildBar(); }
+        }
+
+        /// <summary>The place being shown.</summary>
+        public NavTarget Place => current?.Target;
+
+        public Frame ContentHost => ContentFrame;
+
+        // ---- navigation -------------------------------------------------------------------
+
+        /// <summary>Opens a page on top of the current one; Back returns to it.</summary>
+        public void Go(string route, object parameter = null)
+        {
+            if (route == null) return;
+            if (current != null && current.Route == route && Equals(current.Parameter, parameter)) return;
+            if (current != null) back.Add(current);
+            Show(route, parameter);
+        }
+
+        public void Go(NavTarget target) => Go(target.Route, target.Arg);
+
+        /// <summary>
+        /// Opens one of the bar's places: the stack starts over, with Home under it (so Back from
+        /// anywhere ends at Home, as on Android: popUpTo Home).
+        /// </summary>
+        public void GoTop(string route, object parameter = null)
+        {
+            if (current != null && current.Route == route && Equals(current.Parameter, parameter)) { UpdateBar(); return; }
+            back.Clear();
+            if (route != RouteTable.Home && router.PageFor(RouteTable.Home) != null) back.Add(new Entry { Route = RouteTable.Home });
+            Show(route, parameter);
+            // Frame.Navigate has just pushed the page we left; the stack should be Home alone.
+            ContentFrame.BackStack.Clear();
+            if (route != RouteTable.Home && back.Count > 0)
+                ContentFrame.BackStack.Add(new PageStackEntry(router.PageFor(RouteTable.Home), null, null));
+        }
+
+        public void GoTop(NavTarget target) => GoTop(target.Route, target.Arg);
+
+        /// <summary>Back one page; from the first page of a stack, to Home. False when there is nowhere to go (Home itself).</summary>
+        public bool GoBack()
+        {
+            if (ContentFrame.CanGoBack && back.Count > 0)
+            {
+                var previous = back[back.Count - 1];
+                back.RemoveAt(back.Count - 1);
+                SetCurrent(previous);
+                ContentFrame.GoBack();
+                return true;
+            }
+            if (current != null && current.Route != RouteTable.Home && router.PageFor(RouteTable.Home) != null)
+            {
+                GoTop(RouteTable.Home);
+                return true;
+            }
+            return false;
+        }
+
+        void Show(string route, object parameter)
+        {
+            SetCurrent(new Entry { Route = route, Parameter = parameter });
+            // A route nobody registered yet opens the "not ready yet" page (Router.Navigate does the same).
+            router.Navigate(ContentFrame, route, parameter);
+        }
+
+        void SetCurrent(Entry entry)
+        {
+            current = entry;
+            Bar.Visibility = chromeForced && ShellNav.HasChrome(entry.Route) ? Visibility.Visible : Visibility.Collapsed;
+            Ambient.SetArt(null); // the page that is coming sets its own
+            UpdateBar();
+            SystemNavigationManager.GetForCurrentView().AppViewBackButtonVisibility =
+                ContentFrame.CanGoBack || (current != null && current.Route != RouteTable.Home)
+                    ? AppViewBackButtonVisibility.Visible : AppViewBackButtonVisibility.Collapsed;
+            // keep the gamepad cursor somewhere sensible once the page is in
+            var dispatcher = Dispatcher;
+            var _ = dispatcher.RunIdleAsync(a =>
+            {
+                if (Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() == null) FocusSelected();
+            });
+        }
+
+        // ---- slots the pages and areas use -------------------------------------------------------
+
+        /// <summary>The profile's name shows as the first letter in the avatar.</summary>
+        public void SetProfile(string name) => ProfileAvatar.Profile = name;
+
+        /// <summary>The mini player under the page (null removes it).</summary>
+        public void SetMiniPlayer(UIElement player)
+        {
+            MiniPlayerHost.Child = player;
+            MiniPlayerHost.Visibility = player == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        /// <summary>The art the ambient backdrop shows while a page is up (an image address; null for none). It resets on every navigation.</summary>
+        public void SetAmbient(string imageUrl) => Ambient.SetArt(imageUrl);
+
+        /// <summary>Hides or shows the top bar for the current page (a page that needs the whole screen, a viewer).</summary>
+        public void SetBarVisible(bool visible)
+        {
+            chromeForced = visible;
+            Bar.Visibility = visible && current != null && ShellNav.HasChrome(current.Route) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ---- the bar ---------------------------------------------------------------------------
+
+        void BuildBar()
+        {
+            Items.Children.Clear();
+            foreach (var item in ShellNav.TopBar(features))
+            {
+                var button = new ToggleButton { Tag = item, Style = Ui_Resource(item.IsSearch ? "NavIconStyle" : "NavPillStyle") };
+                if (item.IsSearch)
+                {
+                    button.Content = new TIcon { Glyph = "Search", Size = 28 };
+                    Windows.UI.Xaml.Automation.AutomationProperties.SetName(button, "Search");
+                }
+                else if (item.IsBrowse)
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    row.Children.Add(new TextBlock { Text = item.Label, VerticalAlignment = VerticalAlignment.Center });
+                    row.Children.Add(new TIcon { Glyph = "Down", Size = 26 });
+                    button.Content = row;
+                    Windows.UI.Xaml.Automation.AutomationProperties.SetName(button, item.Label);
+                }
+                else button.Content = new TextBlock { Text = item.Label, VerticalAlignment = VerticalAlignment.Center };
+                button.Click += OnItemClick;
+                Items.Children.Add(button);
+            }
+            UpdateBar();
+        }
+
+        static Style Ui_Resource(string key) => (Style)Application.Current.Resources[key];
+
+        void UpdateBar()
+        {
+            foreach (ToggleButton b in Items.Children)
+                b.IsChecked = ((NavItem)b.Tag).IsSelected(current?.Target);
+        }
+
+        void OnItemClick(object sender, RoutedEventArgs e)
+        {
+            var item = (NavItem)((ToggleButton)sender).Tag;
+            GoTop(item.Target);
+            UpdateBar(); // a click toggles the button; it stays as the page says
+        }
+
+        void OnProfile(object sender, RoutedEventArgs e) => Go(RouteTable.Profiles);
+
+        void FocusSelected()
+        {
+            foreach (ToggleButton b in Items.Children)
+                if (b.IsChecked == true && Bar.Visibility == Visibility.Visible) { b.Focus(FocusState.Programmatic); return; }
+        }
+
+        // ---- Back: B, Esc, the mouse's back button, Alt+Left ---------------------------------------------
+
+        /// <summary>One press can arrive as several events (the system's BackRequested and a key); only the first counts.</summary>
+        bool TryBack()
+        {
+            if (VisualTreeHelper.GetOpenPopups(Window.Current).Count > 0) return false; // a dialog or menu is open: it takes Back itself
+            var now = DateTime.UtcNow;
+            if ((now - lastBack).TotalMilliseconds < 250) return true;
+            if (!GoBack()) return false;
+            lastBack = now;
+            return true;
+        }
+
+        void OnAcceleratorKey(CoreDispatcher sender, AcceleratorKeyEventArgs e)
+        {
+            if (e.EventType != CoreAcceleratorKeyEventType.KeyDown && e.EventType != CoreAcceleratorKeyEventType.SystemKeyDown) return;
+            var key = e.VirtualKey;
+            bool wantsBack = key == VirtualKey.GamepadB || key == VirtualKey.GoBack;
+            if (key == VirtualKey.Escape && !(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() is TextBox)
+                && !(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() is PasswordBox)) wantsBack = true;
+            if (key == VirtualKey.Left && e.EventType == CoreAcceleratorKeyEventType.SystemKeyDown) wantsBack = true; // Alt+Left
+            if (wantsBack && TryBack()) e.Handled = true;
+        }
+
+        void OnPointerPressed(CoreWindow sender, PointerEventArgs e)
+        {
+            if (e.CurrentPoint.Properties.IsXButton1Pressed && TryBack()) e.Handled = true;
+        }
+    }
+}

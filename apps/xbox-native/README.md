@@ -9,3 +9,13 @@ router, and one place per area (`App/Shell/RouteTable.cs`) where each screen reg
 - The UWP app builds only on Windows (CI: `xbox-native`); Core tests run anywhere (`xbox-native-core`).
 - Same package publisher (`CN=Tachyon`) as the wrapper, so the same signing certificate works.
 - Nightly asset: `Tachyon-Xbox-Native-x64.zip` (Developer Mode, run `Install.ps1`).
+
+## Design system and shell
+
+- `App/Design/` Theme.xaml (tokens and styles, from `apps/android/.../ui/Theme.kt` and `docs/design.md`), focus lift,
+  frost (Win2D blur, plain translucent fill where it can't run), cards, buttons, chips, progress, avatar, dialogs,
+  spinner, error view and icons. One unit is one pixel at 1080p. Geist is in `Assets/Fonts` with its licence.
+- `App/Shell/` the window's frame: top bar, page frame, mini-player slot, Browse, back handling (B, Esc, mouse back, Alt+Left).
+  Open screens with `ShellPage.Current.Go(route, parameter)`; the bar's places use `GoTop`.
+- The logic that can be tested (contrast, calm scrolling, colours, which places the bar shows) is in `Core/Design`.
+- Debug builds have a design gallery (Browse, last row) with every control, to compare with Android TV.

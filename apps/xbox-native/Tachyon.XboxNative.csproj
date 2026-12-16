@@ -87,6 +87,8 @@
     <Content Include="Assets\Square71x71Logo.scale-200.png" />
     <Content Include="Assets\StoreLogo.scale-200.png" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
+    <Content Include="Assets\Fonts\Geist.ttf" />
+    <Content Include="Assets\Fonts\OFL-Geist.txt" />
     <Content Include="Properties\Default.rd.xml" />
   </ItemGroup>
   <ItemGroup>
@@ -96,6 +98,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform" Version="6.2.14" />
     <PackageReference Include="Microsoft.UI.Xaml" Version="2.8.7" />
+    <PackageReference Include="Win2D.uwp" Version="1.26.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Core\Tachyon.Core.csproj" />

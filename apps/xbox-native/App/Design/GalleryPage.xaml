@@ -1,0 +1,128 @@
+<Page
+    x:Class="Tachyon.XboxNative.Design.GalleryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Tachyon.XboxNative.Design">
+    <!-- Every control once, to walk with the D-pad and hold next to the Android TV app. Debug builds only (RouteTable). -->
+    <ScrollViewer Style="{StaticResource PageScrollerStyle}">
+        <StackPanel Spacing="44" Padding="0,24,0,120">
+
+            <StackPanel Margin="96,0,96,0" Spacing="8">
+                <TextBlock Text="Design gallery" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                <TextBlock Text="Every control, to compare with the Android TV app. Back leaves." Style="{StaticResource MetaStyle}" />
+            </StackPanel>
+
+            <local:SectionRow Title="Accent">
+                <StackPanel Style="{StaticResource RowStackStyle}" x:Name="AccentRow" />
+            </local:SectionRow>
+
+            <local:SectionRow Title="Buttons">
+                <StackPanel Style="{StaticResource RowStackStyle}">
+                    <Button Style="{StaticResource PrimaryButtonStyle}" Click="OnPlay">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <local:TIcon Glyph="Play" Size="28" VerticalAlignment="Center" />
+                            <TextBlock Text="Play" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource TButtonStyle}" Content="My List" />
+                    <ToggleButton Style="{StaticResource TToggleStyle}" Content="Selected" IsChecked="True" />
+                    <Button Style="{StaticResource TButtonStyle}" Content="Disabled" IsEnabled="False" />
+                    <Button Style="{StaticResource TextButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <local:TIcon Glyph="Play" Size="28" VerticalAlignment="Center" />
+                            <TextBlock Text="Trailer" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource IconButtonStyle}" AutomationProperties.Name="Add to list"><local:TIcon Glyph="Plus" Size="30" /></Button>
+                    <ToggleButton Style="{StaticResource TToggleStyle}" Width="64" Padding="0" IsChecked="True" AutomationProperties.Name="In your list"><local:TIcon Glyph="Check" Size="30" /></ToggleButton>
+                    <Button Style="{StaticResource IconButtonStyle}" AutomationProperties.Name="Favourite"><local:TIcon Glyph="Heart" Size="30" /></Button>
+                    <Button Style="{StaticResource IconButtonStyle}" AutomationProperties.Name="Not for me"><local:TIcon Glyph="ThumbDown" Size="30" /></Button>
+                    <Button Style="{StaticResource IconButtonStyle}" AutomationProperties.Name="Download"><local:TIcon Glyph="Download" Size="30" /></Button>
+                    <Button Style="{StaticResource IconButtonStyle}" AutomationProperties.Name="More"><local:TIcon Glyph="More" Size="30" /></Button>
+                </StackPanel>
+            </local:SectionRow>
+
+            <local:SectionRow Title="Chips">
+                <StackPanel Style="{StaticResource RowStackStyle}">
+                    <ToggleButton Style="{StaticResource ChipStyle}" Content="All" IsChecked="True" />
+                    <ToggleButton Style="{StaticResource ChipStyle}" Content="Shows" />
+                    <ToggleButton Style="{StaticResource ChipStyle}" Content="Movies" />
+                    <ToggleButton Style="{StaticResource ChipStyle}" Content="Anime" />
+                </StackPanel>
+            </local:SectionRow>
+
+            <local:SectionRow Title="Posters" TitleClicked="OnSeeAll">
+                <ScrollViewer Style="{StaticResource RowScrollerStyle}">
+                    <StackPanel Style="{StaticResource RowStackStyle}">
+                        <local:PosterCard Title="Night Shift" Meta="2024 · Drama" Bg="#3B5BDB" Badge="new-episode" Progress="0.35" />
+                        <local:PosterCard Title="The Long Way Round" Meta="Season 2" Bg="#C2255C" Badge="binge-ready" />
+                        <local:PosterCard Title="Harbour" Meta="1 h 48 min" Bg="#0CA678" />
+                        <local:PosterCard Title="A name long enough that it has to be cut short" Meta="2019" Bg="#F59F00" Badge="returning" />
+                        <local:PosterCard Title="With a picture" Meta="Uses an app image" ImageUrl="ms-appx:///Assets/Square310x310Logo.scale-200.png" Bg="#1B1D26" />
+                        <local:PosterCard Title="No colour yet" />
+                        <local:PosterCard Title="Last one" Meta="Ended" Badge="ended" Bg="#7048E8" />
+                    </StackPanel>
+                </ScrollViewer>
+            </local:SectionRow>
+
+            <local:SectionRow Title="Continue watching">
+                <ScrollViewer Style="{StaticResource RowScrollerStyle}">
+                    <StackPanel Style="{StaticResource RowStackStyle}">
+                        <local:LandscapeCard Title="Night Shift" Meta="S2 E5 · 21 min left" Bg="#3B5BDB" Progress="0.7" />
+                        <local:LandscapeCard Title="Harbour" Meta="1 h 12 min left" Bg="#0CA678" Progress="0.2" />
+                        <local:LandscapeCard Title="The Long Way Round" Meta="S1 E1" Bg="#C2255C" />
+                        <local:LandscapeCard Title="Last one" Meta="New episode" Bg="#7048E8" Badge="new-episode" />
+                    </StackPanel>
+                </ScrollViewer>
+            </local:SectionRow>
+
+            <local:SectionRow Title="Progress, avatars and frost">
+                <StackPanel Style="{StaticResource RowStackStyle}" Spacing="48">
+                    <StackPanel Width="360" Spacing="20" VerticalAlignment="Center">
+                        <local:TProgressBar Value="0.25" />
+                        <local:TProgressBar Value="0.6" />
+                        <local:TProgressBar Value="1" />
+                    </StackPanel>
+                    <local:Avatar Profile="Joe" Diameter="64" />
+                    <local:Avatar Profile="Sam" Diameter="96" />
+                    <local:Avatar Profile="Kim" Diameter="96" ColorHex="#0CA678" />
+                    <Grid Width="520" Height="120">
+                        <Rectangle Fill="{StaticResource AccentBrush}" Margin="0,40,0,40" />
+                        <local:GlassPanel CornerRadius="40" Padding="32,0,32,0" VerticalContentAlignment="Center">
+                            <TextBlock Text="Frost, over the page" Style="{StaticResource BodyStyle}" Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                        </local:GlassPanel>
+                    </Grid>
+                </StackPanel>
+            </local:SectionRow>
+
+            <local:SectionRow Title="Dialogs, spinner and errors">
+                <StackPanel Style="{StaticResource RowStackStyle}">
+                    <Button Style="{StaticResource TButtonStyle}" Content="Ask a question" Click="OnConfirm" />
+                    <Button Style="{StaticResource TButtonStyle}" Content="Ask for a code" Click="OnPrompt" />
+                    <Button Style="{StaticResource TButtonStyle}" Content="Show the error" Click="OnShowError" />
+                    <Grid Width="120" Height="96"><local:Spinner /></Grid>
+                    <TextBlock x:Name="Answer" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" VerticalAlignment="Center" />
+                </StackPanel>
+            </local:SectionRow>
+
+            <Border x:Name="ErrorHost" Height="320" Visibility="Collapsed" Margin="96,0,96,0">
+                <local:ErrorView x:Name="Error" Message="Tachyon couldn't reach the server. Check that it is on and try again." />
+            </Border>
+
+            <local:SectionRow Title="Icons">
+                <StackPanel Style="{StaticResource RowStackStyle}" x:Name="IconRow" Spacing="36" />
+            </local:SectionRow>
+
+            <local:SectionRow Title="Type">
+                <StackPanel Margin="96,0,96,0" Spacing="12">
+                    <TextBlock Text="Hero title 104" Style="{StaticResource HeroTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock Text="Page title 56" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock Text="Row title 30" Style="{StaticResource RowTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock Text="Body and list title 24, medium weight, 0123456789" Style="{StaticResource BodyStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock Text="Meta 20, ink-2 · S2 E5 · 21 min left" Style="{StaticResource MetaStyle}" />
+                    <TextBlock Text="Ink-3 is the dimmest any text may be" FontSize="20" Foreground="{StaticResource Ink3Brush}" />
+                </StackPanel>
+            </local:SectionRow>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

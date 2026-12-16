@@ -49,6 +49,7 @@ export default function MyStuff() {
         </div>
         <Link to="/settings" className="icon-btn focusable" aria-label="Settings"><IconSettings size={22} /></Link>
       </header>
+      <div className="mine-acts"><Link to="/party" className="btn focusable">Join a watch party</Link></div>
 
       {(list.data?.items.length ?? 0) > 0 ? (
         <Row id="mine-list" title="My List" href="/watchlist">

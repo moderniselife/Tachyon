@@ -492,7 +492,7 @@ private fun LivePartyPanel(vm: LivePlayerVm, serverBase: String, onClose: () -> 
             Text("Watch party", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
             Text(p.code, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = 6.sp,
                 modifier = Modifier.semantics { contentDescription = "Code " + p.code.toList().joinToString(" ") })
-            Text("Friends open the link, or tap Join a watch party in My Stuff and type the code. Changing channel moves everyone.", color = TColors.Ink2, fontSize = 14.sp)
+            Text("Friends open the link, or choose Join a watch party (in My Stuff, or Browse on a TV) and type the code. Changing channel moves everyone.", color = TColors.Ink2, fontSize = 14.sp)
             p.members.forEach { m ->
                 Text(m.name + (if (m.you) " (you)" else "") + (if (m.host) " · started it" else ""),
                     fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 6.dp))

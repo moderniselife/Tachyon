@@ -13,3 +13,29 @@ export function canOpenInApp(
   if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
   return /Macintosh/i.test(ua) && touchPoints > 1;
 }
+
+/**
+ * A watch party invite (/party/CODE) opened on a phone or tablet goes straight to the app, so the
+ * friend doesn't have to find Join a watch party and type the code. Android gets an intent link
+ * that falls back to this page when the app isn't installed; iPhone and iPad get the app's own
+ * link. Null where there is no app to open, or the link isn't an invite.
+ */
+export function inviteAppLink(
+  url: string,
+  ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  touchPoints: number = typeof navigator === 'undefined' ? 0 : navigator.maxTouchPoints ?? 0,
+): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const m = /^\/party\/([A-Za-z0-9]{6})\/?$/.exec(u.pathname);
+  if (!m || !canOpenInApp(ua, touchPoints)) return null;
+  const code = m[1].toUpperCase();
+  if (/Android/i.test(ua)) {
+    return `intent://party/${code}#Intent;scheme=tachyon;package=dev.tachyon.android;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  }
+  return appLink('party', code);
+}

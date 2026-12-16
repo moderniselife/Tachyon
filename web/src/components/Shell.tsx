@@ -90,6 +90,8 @@ function usePlaces(libraries: Library[] | undefined) {
   browse.push({ key: 'downloads', label: 'Downloads', href: '/downloads' });
   if (requests?.enabled) browse.push({ key: 'requests', label: 'Requests', href: '/requests' });
   if (liveOn) browse.push({ key: 'recordings', label: 'Recordings', href: '/recordings' });
+  // Type the code a friend sent: TVs and the Xbox can't open an invite link.
+  browse.push({ key: 'party', label: 'Join a watch party', href: '/party' });
   return { main, browse, liveOn };
 }
 

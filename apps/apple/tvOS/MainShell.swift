@@ -135,6 +135,10 @@ private struct TopBar: View {
                                 Label(section.title, systemImage: section.symbol)
                             }
                         }
+                        // Apple TV has no My Stuff: type the code a friend sent to join their party.
+                        Button { app.partyInvite = PartyInvite(code: "") } label: {
+                            Label("Join a watch party", systemImage: "person.2")
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             // The current section's name when it is one of these, so the bar says where you are.

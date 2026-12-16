@@ -14,6 +14,9 @@ struct PlayerScreen: View {
     @State private var controller = PlaybackController()
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
+    /// A menu (or the share sheet from one) was opened from the controls: they stay up until the
+    /// video is tapped. Hiding them took the menu away mid-choice (the watch party's Invite).
+    @State private var holdControls = false
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
     @State private var showFind = false
@@ -232,6 +235,7 @@ struct PlayerScreen: View {
                     Image(systemName: "film.stack").frame(width: 44, height: 44).foregroundStyle(.white)
                 }
                 .accessibilityLabel("Version")
+                .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             }
             Menu {
                 if controller.audioOptions.count > 1 {
@@ -259,6 +263,7 @@ struct PlayerScreen: View {
                     .frame(width: 44, height: 44).foregroundStyle(.white)
             }
             .accessibilityLabel("Audio and speed")
+                .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             .accessibilityValue(PlayerSpeed.label(controller.speed))
             if controller.chapters.count > 1 {
                 Menu {
@@ -275,6 +280,7 @@ struct PlayerScreen: View {
                     Image(systemName: "list.bullet.rectangle").frame(width: 44, height: 44).foregroundStyle(.white)
                 }
                 .accessibilityLabel("Chapters")
+                .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             }
             if !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty || controller.subtitlesEnabled {
                 Menu {
@@ -329,6 +335,7 @@ struct PlayerScreen: View {
                     Image(systemName: "captions.bubble").frame(width: 44, height: 44).foregroundStyle(.white)
                 }
                 .accessibilityLabel("Subtitles")
+                .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             }
             partyMenu
             if app.showCastButton {
@@ -382,6 +389,7 @@ struct PlayerScreen: View {
             Image(systemName: p == nil ? "person.2" : "person.2.fill").frame(width: 44, height: 44).foregroundStyle(.white)
         }
         .accessibilityLabel(p.map { "Watch party, \($0.members.count) watching" } ?? "Watch together")
+        .simultaneousGesture(TapGesture().onEnded { holdOpen() })
     }
 
     private var factsLine: String {
@@ -535,7 +543,13 @@ struct PlayerScreen: View {
     }
 
     private func toggleControls() {
+        holdControls = false
         if controlsVisible { withAnimation { controlsVisible = false } } else { showControls() }
+    }
+
+    private func holdOpen() {
+        holdControls = true
+        hideTask?.cancel()
     }
 
     private func showControls() {
@@ -545,7 +559,7 @@ struct PlayerScreen: View {
 
     private func scheduleHide() {
         hideTask?.cancel()
-        guard controller.isPlaying else { return }
+        guard controller.isPlaying, !holdControls else { return }
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             if !Task.isCancelled { withAnimation { controlsVisible = false } }

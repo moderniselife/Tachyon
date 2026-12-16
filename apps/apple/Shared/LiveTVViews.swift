@@ -412,7 +412,7 @@ struct LivePartySheet: View {
                     .font(.system(size: Metrics.pick(34, tv: 56), weight: .bold, design: .monospaced))
                     .tracking(6)
                     .accessibilityLabel("Code \(p.code.map(String.init).joined(separator: " "))")
-                Text("Friends open the link, or choose Join a watch party in My Stuff and type the code. Changing channel moves everyone.")
+                Text("Friends open the link, or choose Join a watch party (in My Stuff, or Browse on a TV) and type the code. Changing channel moves everyone.")
                     .foregroundStyle(Palette.ink2)
                 ForEach(Array(p.members.enumerated()), id: \.offset) { _, m in
                     Text(m.name + (m.you ? " (you)" : "") + (m.host ? " \u{00B7} started it" : ""))

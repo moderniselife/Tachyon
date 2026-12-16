@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { consumeHandoff } from './lib/handoff';
+import { inviteAppLink } from './lib/appLink';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource-variable/inter/wght.css';
@@ -38,6 +39,19 @@ const queryClient = new QueryClient({
 
 async function boot() {
   consumeHandoff();
+  // A watch party invite opened on a phone: try the app first, once (back here if it isn't there).
+  const invite = inviteAppLink(window.location.href);
+  if (invite) {
+    const tried = `tachyon.invite.${window.location.pathname}`;
+    try {
+      if (!sessionStorage.getItem(tried)) {
+        sessionStorage.setItem(tried, '1');
+        window.location.href = invite;
+      }
+    } catch {
+      // private browsing without storage: stay on the page, which has Open in app
+    }
+  }
   if (import.meta.env.VITE_MOCK === '1') {
     const { installMockApi } = await import('./mock');
     installMockApi();

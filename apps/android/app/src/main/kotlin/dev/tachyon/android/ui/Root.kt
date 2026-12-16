@@ -280,7 +280,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             }
             composable(Routes.MORE) {
                 if (app.isTv) {
-                    shell(Routes.MORE) { header -> MoreScreen(features, header, true) { nav.navigate(it) } }
+                    // a TV has no My Stuff: joining a watch party with a code is here
+                    shell(Routes.MORE) { header -> MoreScreen(features, header, true) { r -> if (r == JOIN_PARTY) joinCode = "" else nav.navigate(r) } }
                 } else {
                     val vm: MyStuffVm = viewModel(key = "mine-${settings.profileId}", factory = VmFactory { MyStuffVm(app) })
                     // back from a title's page: My List may have changed there
@@ -506,6 +507,9 @@ data class Features(val libraries: List<Library>, val liveEnabled: Boolean, val 
 
 private data class NavItem(val label: String, val route: String, val match: (String) -> Boolean)
 
+/** Browse's "Join a watch party" on a TV: opens the code dialog, not a page. */
+private const val JOIN_PARTY = "join-party"
+
 /** How many video libraries the TV bar shows by name; the rest are under Libraries. */
 private const val TV_PINNED_LIBRARIES = 2
 
@@ -633,6 +637,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean,
     val pad = screenPad()
     val rows = buildList {
         if (tv) {
+            add("Join a watch party" to JOIN_PARTY)
             f.video.drop(TV_PINNED_LIBRARIES).forEach { add(it.name to Routes.library(it.id)) }
             f.music.forEach { add(it.name to Routes.music(it.id)) }
             add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)

@@ -230,27 +230,32 @@ struct MoodTilesView: View {
 
     private func tile(_ t: MoodTile) -> some View {
         NavigationLink(value: Route.category(t.category)) {
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14), style: .continuous).fill(Color(hex: t.color))
-                if let art = t.art {
-                    ArtView(art: art, title: "", shape: .poster, pixelWidth: 200)
-                        .frame(width: Metrics.pick(66, tv: 100), height: Metrics.pick(99, tv: 150))
-                        .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(6, tv: 8), style: .continuous))
-                        .rotationEffect(.degrees(12))
-                        .opacity(0.85)
-                        .shadow(color: .black.opacity(0.4), radius: 9, y: 6)
-                        .offset(x: Metrics.pick(10, tv: 14), y: Metrics.pick(-14, tv: -20))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .accessibilityHidden(true)
+            // The tile's height is fixed first and the name sits in it; the tilted poster is laid
+            // over the top right corner afterwards, so its height can't push the name out of view.
+            Text(t.name)
+                .bodyText(Metrics.pick(15, tv: 26), weight: 650)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .shadow(color: .black.opacity(0.45), radius: 4)
+                .padding(.leading, Metrics.pick(12, tv: 20))
+                .padding(.trailing, Metrics.pick(64, tv: 96))
+                .padding(.bottom, Metrics.pick(10, tv: 16))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .frame(height: Metrics.pick(64, pad: 88, tv: 120))
+                .background(Color(hex: t.color))
+                .overlay(alignment: .topTrailing) {
+                    if let art = t.art {
+                        ArtView(art: art, title: "", shape: .poster, pixelWidth: 200)
+                            .frame(width: Metrics.pick(66, tv: 100), height: Metrics.pick(99, tv: 150))
+                            .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(6, tv: 8), style: .continuous))
+                            .rotationEffect(.degrees(12))
+                            .opacity(0.85)
+                            .shadow(color: .black.opacity(0.4), radius: 9, y: 6)
+                            .offset(x: Metrics.pick(10, tv: 14), y: Metrics.pick(-14, tv: -20))
+                            .accessibilityHidden(true)
+                    }
                 }
-                Text(t.name)
-                    .bodyText(Metrics.pick(15, tv: 26), weight: 650)
-                    .foregroundStyle(Palette.ink)
-                    .shadow(color: .black.opacity(0.45), radius: 4)
-                    .padding(.horizontal, Metrics.pick(12, tv: 20))
-                    .padding(.bottom, Metrics.pick(10, tv: 16))
-            }
-            .frame(height: Metrics.pick(64, pad: 88, tv: 120))
             .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 14), style: .continuous))
         }
         .buttonStyle(FocusRingStyle(radius: Metrics.pick(12, tv: 14)))

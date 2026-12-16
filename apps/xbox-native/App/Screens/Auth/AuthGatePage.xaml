@@ -1,0 +1,10 @@
+<Page
+    x:Class="Tachyon.XboxNative.SignIn.AuthGatePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="#0B0C10">
+    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16">
+        <TextBlock Text="Tachyon" FontSize="56" FontWeight="SemiBold" Foreground="#F2F3F5" HorizontalAlignment="Center" />
+        <ProgressRing IsActive="True" Width="48" Height="48" Foreground="#F2F3F5" />
+    </StackPanel>
+</Page>

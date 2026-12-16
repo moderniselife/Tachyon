@@ -1,0 +1,6 @@
+{"rows":[{"id":"mix","title":"Mix","items":[{"id":"x1","title":"No art at all","art":null,"badge":null,"brandNewField":{"a":1}},{"id":"x2","kind":"episode","title":"Ep","credits":{"directors":["A"],"writers":[],"guestStars":[{"name":"G1"},{"name":"G2","character":"C"}]},"rating":8.5,"reason":"Because you liked it","extra":[1,2]}]}],
+ "charts":[{"id":"c1","name":"Top 10","items":[{"rank":1,"mediaType":"tv","tmdbId":123,"title":"T","requested":"mine"}]}],
+ "about":{"mix":{"subtitle":"Picked","tags":{"x1":"84 min"},"requests":[{"tmdbId":5,"title":"R"}]}},
+ "moods":{"after":"mix","title":"Mood","tiles":[{"category":"cosy"}]},
+ "band":{"after":"mix","title":"Weekend","items":[{"id":"b1","title":"B"}],"details":{"b1":"8 episodes"}},
+ "unknownTopLevel":true}

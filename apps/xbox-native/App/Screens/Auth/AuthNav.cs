@@ -1,0 +1,85 @@
+using Tachyon.Core;
+using Tachyon.XboxNative.Services;
+using Tachyon.XboxNative.Shell;
+using Windows.UI;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Imaging;
+
+namespace Tachyon.XboxNative.SignIn
+{
+    /// <summary>Where the sign-in screens go next (the logic is AuthFlow in Core, ported from Android's TachyonRoot).</summary>
+    static class AuthNav
+    {
+        /// <summary>Opens whichever screen the sign-in still needs, or Home when it needs none.</summary>
+        public static void Continue(Frame frame)
+        {
+            switch (AuthFlow.Next(AppSession.Store.Current, AppSession.PickedThisLaunch, AppSession.StartChecked))
+            {
+                case AuthStep.Connect:
+                    frame.Navigate(typeof(ConnectPage));
+                    break;
+                case AuthStep.SignIn:
+                    frame.Navigate(typeof(LoginPage));
+                    break;
+                case AuthStep.DefaultProfile:
+                    frame.Navigate(typeof(AuthGatePage), AuthGatePage.OpenDefault);
+                    break;
+                case AuthStep.ChooseProfile:
+                    AppSession.StartChecked = true;
+                    frame.Navigate(typeof(ProfilesPage));
+                    break;
+                default:
+                    AppSession.StartChecked = true;
+                    Router.Default.Navigate(frame, RouteTable.Home);
+                    break;
+            }
+            // the sign-in screens are a flow of their own: B never walks back through them
+            frame.BackStack.Clear();
+        }
+
+        public static Color ParseColor(string hex, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return fallback;
+            var h = hex.Trim().TrimStart('#');
+            try
+            {
+                if (h.Length == 6)
+                    return Color.FromArgb(255, System.Convert.ToByte(h.Substring(0, 2), 16), System.Convert.ToByte(h.Substring(2, 2), 16), System.Convert.ToByte(h.Substring(4, 2), 16));
+                if (h.Length == 8)
+                    return Color.FromArgb(System.Convert.ToByte(h.Substring(0, 2), 16), System.Convert.ToByte(h.Substring(2, 2), 16), System.Convert.ToByte(h.Substring(4, 2), 16), System.Convert.ToByte(h.Substring(6, 2), 16));
+            }
+            catch (System.FormatException) { }
+            return fallback;
+        }
+
+        /// <summary>Fills a grid with staggered columns of posters (the sign-in backdrop).</summary>
+        // TODO(design system, WP2): swap for the shared PosterWall with its blur.
+        public static void FillPosterWall(Grid wall, System.Collections.Generic.IList<string> posters)
+        {
+            wall.Children.Clear();
+            wall.ColumnDefinitions.Clear();
+            if (posters == null || posters.Count == 0) return;
+            const int columns = 10, rows = 4;
+            for (var c = 0; c < columns; c++)
+            {
+                wall.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var col = new StackPanel { Margin = new Thickness(9, c % 2 == 0 ? -90 : 30, 9, 0), Spacing = 18 };
+                for (var r = 0; r < rows; r++)
+                {
+                    var url = posters[(c * rows + r) * 7 % posters.Count];
+                    var box = new Border { Height = 330, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromArgb(13, 255, 255, 255)) };
+                    box.Child = new Image
+                    {
+                        Stretch = Stretch.UniformToFill,
+                        Source = new BitmapImage(new System.Uri(url)) { DecodePixelWidth = 260 },
+                    };
+                    col.Children.Add(box);
+                }
+                Grid.SetColumn(col, c);
+                wall.Children.Add(col);
+            }
+        }
+    }
+}

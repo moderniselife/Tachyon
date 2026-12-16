@@ -1,0 +1,38 @@
+<Page
+    x:Class="Tachyon.XboxNative.SignIn.LoginPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="#0B0C10">
+    <Grid>
+        <Grid x:Name="Wall" Opacity="0.45" IsHitTestVisible="False" />
+        <Rectangle Fill="#9905060A" IsHitTestVisible="False" />
+        <Grid Padding="48,27">
+            <Border Width="640" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="40"
+                    CornerRadius="32" Background="#D905060A" BorderBrush="#1FFFFFFF" BorderThickness="1">
+                <StackPanel Spacing="14">
+                    <!-- TODO(design system, WP2): swap for the shared Logo and the glass card -->
+                    <TextBlock Text="Tachyon" FontSize="30" FontWeight="SemiBold" Foreground="#F2F3F5" />
+                    <TextBlock x:Name="Heading" Text="Sign in" FontSize="38" FontWeight="SemiBold" Foreground="#F2F3F5" Margin="0,8,0,0" />
+                    <TextBlock x:Name="Subtitle" FontSize="20" Foreground="#ADF2F3F5" TextWrapping="Wrap" />
+                    <TextBox x:Name="Username" PlaceholderText="Username" FontSize="24" IsSpellCheckEnabled="False"
+                             TextChanged="OnUsernameChanged" KeyDown="OnFieldKeyDown" />
+                    <PasswordBox x:Name="Password" PlaceholderText="Password" FontSize="24" KeyDown="OnFieldKeyDown" />
+                    <TextBlock x:Name="CodeHint" Visibility="Collapsed" FontSize="18" Foreground="#ADF2F3F5" TextWrapping="Wrap"
+                               Text="Enter the code from your authenticator app, or one of your recovery codes." />
+                    <TextBox x:Name="Code" Visibility="Collapsed" PlaceholderText="Code" FontSize="24" IsSpellCheckEnabled="False"
+                             KeyDown="OnFieldKeyDown" />
+                    <Border x:Name="ErrorBox" Visibility="Collapsed" CornerRadius="16" Padding="14,12"
+                            Background="#1FFF453A" BorderBrush="#59FF453A" BorderThickness="1">
+                        <TextBlock x:Name="ErrorText" FontSize="18" Foreground="#FFFFD2CE" TextWrapping="Wrap" />
+                    </Border>
+                    <TextBlock x:Name="Forgot" FontSize="16" Foreground="#ADF2F3F5" TextWrapping="Wrap"
+                               Text="Forgot your password? The person who runs this server can reset it from Settings." />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <Button x:Name="SubmitButton" Content="Sign in" FontSize="22" Padding="28,12" Click="OnSubmit" />
+                        <Button Content="Change server" FontSize="22" Padding="28,12" Click="OnChangeServer" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>

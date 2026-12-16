@@ -14,8 +14,9 @@ using Windows.UI.Xaml.Media.Animation;
 
 namespace Tachyon.XboxNative.Player.Controls
 {
-    /// <summary>The subtitle line (the app draws it so it can be moved in time): white on a dark box, bottom centre.</summary>
-    public sealed class SubtitleOverlay : Border
+    /// <summary>The subtitle line (the app draws it so it can be moved in time): white on a dark box, bottom centre.
+    /// These overlays are Grids, not Borders: Border is sealed in UWP, and Grid draws the same box.</summary>
+    public sealed class SubtitleOverlay : Grid
     {
         readonly TextBlock text = Kit.Text("", 44, "InkBrush");
 
@@ -32,7 +33,7 @@ namespace Tachyon.XboxNative.Player.Controls
             text.TextAlignment = TextAlignment.Center;
             text.TextTrimming = TextTrimming.None;
             text.MaxWidth = 1500;
-            Child = text;
+            Children.Add(text);
             Visibility = Visibility.Collapsed;
         }
 
@@ -50,7 +51,7 @@ namespace Tachyon.XboxNative.Player.Controls
     }
 
     /// <summary>A short message in a dark box (episode skipped, the server restarts soon, "+10 s"). Never takes focus.</summary>
-    public sealed class PlayerBanner : Border
+    public sealed class PlayerBanner : Grid
     {
         readonly TextBlock text = Kit.Text("", 24, "InkBrush");
         readonly DispatcherTimer timer = new DispatcherTimer();
@@ -66,7 +67,7 @@ namespace Tachyon.XboxNative.Player.Controls
             text.TextAlignment = TextAlignment.Center;
             text.TextTrimming = TextTrimming.None;
             text.MaxWidth = 900;
-            Child = text;
+            Children.Add(text);
             Visibility = Visibility.Collapsed;
             timer.Tick += (s, e) => { timer.Stop(); Visibility = Visibility.Collapsed; };
         }
@@ -84,7 +85,7 @@ namespace Tachyon.XboxNative.Player.Controls
     }
 
     /// <summary>The Up next card at the bottom right: what comes next, a countdown once the item is over, Play next and Dismiss.</summary>
-    public sealed class NextUpCard : Border
+    public sealed class NextUpCard : Grid
     {
         public event Action PlayClicked;
         public event Action DismissClicked;
@@ -123,7 +124,7 @@ namespace Tachyon.XboxNative.Player.Controls
             stack.Children.Add(name);
             stack.Children.Add(note);
             stack.Children.Add(buttons);
-            Child = stack;
+            Children.Add(stack);
         }
 
         /// <summary>Fills the card. <paramref name="next"/> may be null (a queue: only "Up next in queue" is known).</summary>

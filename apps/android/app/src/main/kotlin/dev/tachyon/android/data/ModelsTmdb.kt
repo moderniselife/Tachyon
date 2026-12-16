@@ -129,6 +129,12 @@ object TmdbLogic {
         }
     }
 
+    /** The real status (`pending`, `searching`, `sent`...) of the open request for the whole title: yours first, else anyone's. */
+    fun requestStatus(requests: List<TitleRequest>, isShow: Boolean): String? {
+        val whole = requests.filter { it.status != "declined" && (!isShow || it.wholeTitle) }
+        return (whole.firstOrNull { it.mine } ?: whole.firstOrNull())?.status
+    }
+
     /** The certification to show: this country's, else US, GB, else any. */
     fun certification(certs: Map<String, String>, country: String = Locale.getDefault().country): String? {
         val order = listOf(country.uppercase(), "US", "GB")

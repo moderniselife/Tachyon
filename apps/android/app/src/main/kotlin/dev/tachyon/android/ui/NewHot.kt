@@ -26,6 +26,7 @@ import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.Chart
 import dev.tachyon.android.data.ChartItem
 import dev.tachyon.android.data.ChartRequestState
+import dev.tachyon.android.data.RequestLogic
 import dev.tachyon.android.data.WantedItem
 import dev.tachyon.android.data.ChartsResponse
 import dev.tachyon.android.data.MediaRequest
@@ -41,11 +42,9 @@ import androidx.compose.ui.draw.drawBehind
 /** A request's state as a dot colour and a few words. */
 fun requestState(status: String): Pair<Color, String> = when (status) {
     "available" -> TColors.Ready to "Ready to watch"
-    "pending" -> TColors.Wait to "Waiting for approval"
-    "declined" -> TColors.Ink3 to "Declined"
-    "failed" -> TColors.Ink3 to "Not found yet"
-    "sent" -> Color(0xFFA8B8FF) to "Downloading"
-    "searching" -> Color(0xFFA8B8FF) to "Searching"
+    "pending" -> TColors.Wait to RequestLogic.statusLabel(status)
+    "declined", "failed" -> TColors.Ink3 to RequestLogic.statusLabel(status)
+    "sent", "searching" -> Color(0xFFA8B8FF) to RequestLogic.statusLabel(status)
     else -> Color(0xFFA8B8FF) to "Approved"
 }
 
@@ -382,7 +381,7 @@ fun MyStuffScreen(
                         }
                         Icon(TIcons.Chevron, contentDescription = null, tint = TColors.Ink3, modifier = Modifier.size(16.dp))
                     }
-                    if (f.requestsEnabled) vm.requests.take(2).forEach { r ->
+                    if (f.requestsEnabled) vm.requests.take(5).forEach { r ->
                         Box(Modifier.fillMaxWidth().height(0.5.dp).background(TColors.Line))
                         RequestLine(r, onPlay, onOpenTitle) { onOpenTmdb(it.mediaType, it.tmdbId) }
                     }

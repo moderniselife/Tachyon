@@ -13,6 +13,8 @@ final class TmdbTitleModel {
     var report: MissingReport?
     /// `mine` or `others` once known (films; a show's requests come with `report`).
     var requestedBy: String?
+    /// The real status of the open request for the whole title (`pending`, `searching`, `sent`...).
+    var requestStatus: String?
     /// On this profile's list (nil until known).
     var onList: Bool?
     /// What Request just answered (`watching`: someone else had asked, so it went on the list).
@@ -42,6 +44,7 @@ final class TmdbTitleModel {
             onList = items.contains { $0.mediaType == mediaType && $0.tmdbId == tmdbId }
         }
         guard app.requestsStatus?.enabled == true else { return }
+        requestStatus = try? await client.requestStatus(mediaType: mediaType, tmdbId: tmdbId)
         if mediaType == "tv" {
             if app.requestsStatus?.canRequest == true { await refreshReport(tmdbId: tmdbId, app: app) }
         } else if let by = try? await client.requestedBy(mediaType: mediaType, tmdbId: tmdbId) {
@@ -162,7 +165,7 @@ struct TmdbTitleView: View {
     // MARK: Request state
 
     private func state(_ p: TmdbTitle) -> ChartRequestState {
-        ChartRequestState(p.chartItem(requested: p.isShow ? nil : model.requestedBy), created: model.created, listed: model.onList)
+        ChartRequestState(p.chartItem(requested: p.isShow ? nil : model.requestedBy), created: model.created, listed: model.onList, requestStatus: model.requestStatus)
     }
 
     private func primary(_ p: TmdbTitle) -> (label: String, icon: String, done: Bool) {

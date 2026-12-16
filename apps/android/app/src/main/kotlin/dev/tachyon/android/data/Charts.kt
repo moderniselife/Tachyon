@@ -52,7 +52,9 @@ data class ChartRequestState(val requested: Requested, val onList: Boolean, val 
     enum class Requested { MINE, OTHERS, NONE }
 
     companion object {
-        fun of(item: ChartItem, created: String? = null, listed: Boolean? = null): ChartRequestState {
+        /** [requestStatus]: the open request's real status, so the page says where it is, not just "Requested". */
+        fun of(item: ChartItem, created: String? = null, listed: Boolean? = null, requestStatus: String? = null): ChartRequestState {
+            val where = (requestStatus ?: created?.takeIf { it != "watching" })?.let { RequestLogic.statusLabel(it) }
             val r = when {
                 item.requested == "mine" || (created != null && created != "watching") -> Requested.MINE
                 item.requested == "others" || created == "watching" -> Requested.OTHERS
@@ -60,8 +62,8 @@ data class ChartRequestState(val requested: Requested, val onList: Boolean, val 
             }
             val on = listed ?: (item.wanted || created == "watching")
             return when {
-                r == Requested.MINE -> ChartRequestState(r, on, "Requested", true, "Requested: you'll be told when it's ready")
-                r == Requested.OTHERS && on -> ChartRequestState(r, on, "Requested · You'll be told", true, "Requested by someone else: you'll be told when it's ready")
+                r == Requested.MINE -> ChartRequestState(r, on, "Requested", true, where ?: "Requested: you'll be told when it's ready")
+                r == Requested.OTHERS && on -> ChartRequestState(r, on, "Requested · You'll be told", true, where?.let { "Requested by someone else: $it" } ?: "Requested by someone else: you'll be told when it's ready")
                 r == Requested.OTHERS -> ChartRequestState(r, on, "Requested · Notify me", false, "Requested by someone else")
                 else -> ChartRequestState(r, on, if (item.mediaType == "tv") "Request all seasons" else "Request", false,
                     if (on) "On your list: you'll be told when it's here" else "Not in your library yet")

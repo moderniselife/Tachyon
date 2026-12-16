@@ -18,6 +18,7 @@ import { TrailerModal } from '../components/TrailerModal';
 import { fmtDuration, plural } from '../lib/format';
 import { browserRegion, pickCertification } from '../lib/titleFacts';
 import { seasonLabel, seasonState } from '../lib/tmdbSeasons';
+import { lifecycleLabel } from '../lib/requestFlow';
 import { usePageTitle } from '../lib/usePageTitle';
 
 const errorText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -207,7 +208,9 @@ export default function TmdbTitle() {
   const meta = [t.genres.slice(0, 3).join(', '), t.year ? String(t.year) : '', certification, show ? [t.seasonCount ? plural(t.seasonCount, 'season') : '', t.episodeCount ? plural(t.episodeCount, 'episode') : ''].filter(Boolean).join(', ') : fmtDuration(t.runtimeMs)].filter(Boolean).join(' · ');
   const poster = mediaUrl(t.poster, 600);
   const logo = mediaUrl(t.logo ?? null);
-  const status = requestedAll ? 'Requested: you’ll be told when it’s ready' : partlyRequested ? 'Some seasons requested' : onList ? 'On your list: you’ll be told when it’s here' : 'Not in your library yet';
+  const wholeOpen = (open.data?.items ?? []).filter((r) => r.status !== 'declined' && !r.seasons?.length && !r.episodes?.length);
+  const openNow = wholeOpen.find((r) => r.mine) ?? wholeOpen[0];
+  const status = requestedAll ? (openNow ? lifecycleLabel[openNow.lifecycle] : 'Requested: you’ll be told when it’s ready') : partlyRequested ? 'Some seasons requested' : onList ? 'On your list: you’ll be told when it’s here' : 'Not in your library yet';
 
   return (
     <div className="title-view">

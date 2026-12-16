@@ -17,6 +17,8 @@ class TmdbTitleVm(private val app: AppContainer, val media: String, val tmdbId: 
     var status by mutableStateOf<RequestsStatus?>(null); private set
     /** What the open requests say about the whole title: `mine`, `others` or null. */
     var requestedBy by mutableStateOf<String?>(null); private set
+    /** The real status of that request (`pending`, `searching`, `sent`...), for the words on the page. */
+    var requestStatus by mutableStateOf<String?>(null); private set
     /** A show's seasons with their episodes, and which are asked for already. */
     var report by mutableStateOf<MissingReport?>(null); private set
     var onList by mutableStateOf(false); private set
@@ -41,7 +43,7 @@ class TmdbTitleVm(private val app: AppContainer, val media: String, val tmdbId: 
     private suspend fun loadRequests(t: TmdbTitle) {
         val s = runCatching { app.api.requestsStatus() }.getOrNull()
         status = s
-        runCatching { app.api.requestsFor(media, tmdbId) }.onSuccess { requestedBy = TmdbLogic.requestedBy(it.items, t.isShow) }
+        runCatching { app.api.requestsFor(media, tmdbId) }.onSuccess { requestedBy = TmdbLogic.requestedBy(it.items, t.isShow); requestStatus = TmdbLogic.requestStatus(it.items, t.isShow) }
         runCatching { app.api.wanted() }.onSuccess { list -> onList = list.any { it.mediaType == media && it.tmdbId == tmdbId } }
         if (t.isShow && s?.enabled == true && s.canRequest) report = runCatching { app.api.showSeasons(tmdbId) }.getOrNull()
     }
@@ -50,7 +52,7 @@ class TmdbTitleVm(private val app: AppContainer, val media: String, val tmdbId: 
     private fun item(): ChartItem? = (detail as? Load.Ok)?.value?.asChartItem()
 
     val state: ChartRequestState
-        get() = item()?.let { ChartRequestState.of(it.copy(requested = requestedBy, wanted = onList), created, onList) }
+        get() = item()?.let { ChartRequestState.of(it.copy(requested = requestedBy, wanted = onList), created, onList, requestStatus) }
             ?: ChartRequestState(ChartRequestState.Requested.NONE, false, "Request", false, "Not in your library yet")
 
     val canRequest get() = status?.enabled == true && status?.canRequest == true

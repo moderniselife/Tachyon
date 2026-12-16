@@ -29,7 +29,7 @@ export default function MyStuff() {
   const { data: libs } = useLibraries();
   const dl = downloads.data ?? [];
   const dlBytes = dl.reduce((n, d) => n + (d.sizeBytes ?? 0), 0);
-  const recent = (requests.data?.items ?? []).slice(0, 2);
+  const recent = (requests.data?.items ?? []).slice(0, 5);
   const kindIcon = (k: string) => (k === 'music' ? <IconMusic size={18} /> : k === 'books' ? <IconHeadphones size={18} /> : k === 'movies' ? <IconFilm size={18} /> : <IconTv size={18} />);
   const shows = libs?.find((l) => l.kind === 'shows');
   const movies = libs?.find((l) => l.kind === 'movies');

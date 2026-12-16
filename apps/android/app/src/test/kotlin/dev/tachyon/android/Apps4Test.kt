@@ -124,15 +124,17 @@ class RequestLogicTest {
 
     @Test fun statusMapping() {
         assertEquals("Not requested", RequestLogic.statusLabel("none"))
-        assertEquals("Requested", RequestLogic.statusLabel("pending"))
+        assertEquals("Waiting for approval", RequestLogic.statusLabel("pending"))
+        assertEquals("Searching", RequestLogic.statusLabel("searching"))
+        assertEquals("Downloading", RequestLogic.statusLabel("sent"))
         assertEquals("Downloading", RequestLogic.statusLabel("processing"))
         assertEquals("Partly available", RequestLogic.statusLabel("partial"))
         assertEquals("Available", RequestLogic.statusLabel("available"))
         assertEquals("Approved", RequestLogic.statusLabel("approved"))
         assertEquals("Declined", RequestLogic.statusLabel("declined"))
-        assertEquals("Failed", RequestLogic.statusLabel("failed"))
+        assertEquals("Not found yet", RequestLogic.statusLabel("failed"))
         assertEquals("Mystery", RequestLogic.statusLabel("mystery"))
-        assertEquals("Requested", RequestLogic.statusLabel(mine[0].status))
+        assertEquals("Waiting for approval", RequestLogic.statusLabel(mine[0].status))
         assertEquals("Approved", RequestLogic.statusLabel(mine[1].status))
     }
 

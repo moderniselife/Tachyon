@@ -122,7 +122,7 @@ private fun TmdbBody(
                             (t.rating ?: t.ratings?.tmdb)?.let { Text("★ %.1f TMDB".format(it), color = TColors.Muted2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                         }
                     }
-                    StatusDot(if (st.requested != ChartRequestState.Requested.NONE || st.onList) TColors.Ready else TColors.Wait, st.status)
+                    StatusDot(if ((st.requested != ChartRequestState.Requested.NONE || st.onList) && vm.requestStatus != "pending") TColors.Ready else TColors.Wait, st.status)
                     FlowRow(Modifier.focusGroup().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (canAsk) TButton(
                             if (vm.busy == "all") "One moment…" else st.primary, { vm.requestAll() },

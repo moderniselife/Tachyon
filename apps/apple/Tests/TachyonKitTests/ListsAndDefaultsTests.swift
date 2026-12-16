@@ -26,6 +26,14 @@ final class ListsAndDefaultsTests: XCTestCase {
         XCTAssertEqual(ChartRequestState(try item(), created: "pending").requested, .mine)
     }
 
+    func testRequestedPageSaysWhereTheRequestIs() throws {
+        let mine = try item(#", "requested": "mine""#)
+        XCTAssertEqual(ChartRequestState(mine, requestStatus: "pending").status, "Waiting for approval")
+        XCTAssertEqual(ChartRequestState(mine, requestStatus: "sent").status, "Downloading")
+        XCTAssertEqual(ChartRequestState(try item(), created: "pending").status, "Waiting for approval")
+        XCTAssertEqual(TmdbRequests.statusLabel("failed"), "Not found yet")
+    }
+
     func testNotifyMeWhenSomeoneElseAsked() throws {
         let s = ChartRequestState(try item(#", "requested": "others""#))
         XCTAssertEqual(s.primary, "Requested · Notify me")

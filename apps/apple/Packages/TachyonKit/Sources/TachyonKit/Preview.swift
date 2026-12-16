@@ -266,6 +266,9 @@ public struct EpisodeRef: Codable, Hashable, Sendable {
 struct TitleRequestsResponse: Decodable {
     struct Item: Decodable {
         let mine: Bool
+        let status: String?
+        let seasons: [Int]?
+        let episodes: [EpisodeRef]?
     }
     let items: [Item]
 }
@@ -275,6 +278,23 @@ public enum TmdbRequests {
     public static func requested(mine: [Bool]) -> String? {
         if mine.isEmpty { return nil }
         return mine.contains(true) ? "mine" : "others"
+    }
+}
+
+public extension TmdbRequests {
+    /// A request's status in words: the same on every screen that shows one.
+    static func statusLabel(_ status: String) -> String {
+        switch status {
+        case "pending": return "Waiting for approval"
+        case "approved": return "Approved"
+        case "searching": return "Searching"
+        case "sent", "processing": return "Downloading"
+        case "partial": return "Partly available"
+        case "available": return "Ready to watch"
+        case "declined": return "Declined"
+        case "failed": return "Not found yet"
+        default: return status.prefix(1).uppercased() + status.dropFirst()
+        }
     }
 }
 
@@ -294,5 +314,12 @@ public extension TachyonClient {
     func requestedBy(mediaType: String, tmdbId: Int) async throws -> String? {
         let r: TitleRequestsResponse = try await get("/requests/for/\(Self.segment(mediaType))/\(tmdbId)")
         return TmdbRequests.requested(mine: r.items.map(\.mine))
+    }
+
+    /// The real status of the open request for the whole film or show (yours first), or nil.
+    func requestStatus(mediaType: String, tmdbId: Int) async throws -> String? {
+        let r: TitleRequestsResponse = try await get("/requests/for/\(Self.segment(mediaType))/\(tmdbId)")
+        let whole = r.items.filter { $0.status != "declined" && $0.seasons == nil && ($0.episodes ?? []).isEmpty }
+        return (whole.first(where: \.mine) ?? whole.first)?.status
     }
 }

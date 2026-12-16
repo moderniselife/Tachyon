@@ -1,0 +1,9 @@
+{"mediaType":"tv","tmdbId":1399,"title":"Game of Thrones","originalTitle":"Game of Thrones","year":2011,"overview":"Nine noble families.","genres":["Drama","Fantasy","Action","War"],
+ "runtimeMs":3600000,"firstAired":"2011-04-17","lastAired":"2019-05-19","seasonCount":8,"episodeCount":73,"rating":8.4,"ratings":{"tmdb":8.4},
+ "certifications":{"DE":"16","US":"TV-MA"},"keywords":["kingdom","dragon"],"poster":"https://image.tmdb.org/t/p/w500/p.jpg","backdrop":"https://image.tmdb.org/t/p/w1280/b.jpg",
+ "cast":[{"personId":"1","name":"Emilia Clarke","character":"Daenerys Targaryen","photo":"https://image.tmdb.org/t/p/w185/e.jpg"}],
+ "crew":[{"name":"David Benioff","job":"Creator"}],
+ "trailers":[{"key":"abc123","type":"Teaser"},{"key":"zzz999","type":"Trailer"}],
+ "facts":{"tagline":"Winter is coming","status":"Ended","networks":["HBO"],"originalLanguage":"en","countries":["US"],"imdbId":"tt0944947"},
+ "seasons":[{"number":1,"name":"Season 1","episodeCount":10,"airDate":"2011-04-17","poster":"https://image.tmdb.org/t/p/w185/s1.jpg"},{"number":2,"episodeCount":10}],
+ "moreLikeThis":[{"mediaType":"tv","tmdbId":2,"title":"Rome","year":2005,"titleId":"t9"},{"mediaType":"tv","tmdbId":3,"title":"Vikings"}]}

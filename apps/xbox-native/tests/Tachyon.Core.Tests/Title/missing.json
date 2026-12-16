@@ -1,0 +1,5 @@
+{"tmdbId":95396,"seasons":[
+ {"number":1,"name":"Season 1","episodeCount":9,"haveCount":3,"wholeSeasonMissing":false,"missing":[{"episode":2,"name":"Half Loop"},{"episode":4,"name":"The You You Are"},{"episode":7,"name":"Defiant Jazz","airDate":"2022-03-18","still":"https://image.tmdb.org/t/p/w300/x.jpg"}]},
+ {"number":3,"name":"Season 3","episodeCount":10,"haveCount":0,"wholeSeasonMissing":true,"missing":[]}],
+ "upcomingSeasons":[{"number":4,"airDate":"2027-01-10","announced":true}],
+ "requested":{"all":false,"seasons":[3],"episodes":[{"season":1,"episode":2}]}}

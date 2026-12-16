@@ -1,0 +1,8 @@
+{"id":"sh1","kind":"show","title":"Severance","year":2022,"badge":"new-episode","art":{"poster":"/api/v1/art/p","backdrop":"/api/v1/art/b","bg":"#223344","ink":"#ffffff"},
+ "meta":"","progress":0.3,"playable":true,"overview":"Work and life.","genres":["Drama","Mystery","Sci-Fi","Thriller"],"runtimeMs":null,
+ "seasonCount":2,"episodeCount":19,"readyCount":10,"tags":["4K"],"inWatchlist":true,"favorite":false,"userRating":2,
+ "next":{"id":"e3","kind":"episode","title":"In Perpetuity","seasonNumber":2,"episodeNumber":1,"code":"S02 E01","positionMs":120000,"durationMs":3000000,"art":{"bg":"#000000","ink":"#ffffff"}},
+ "seasons":[{"id":"s1","kind":"season","title":"Season 1","number":1,"art":{"bg":"#111111","ink":"#ffffff"}},{"id":"s2","kind":"season","title":"Season 2","number":2,"art":{"bg":"#111111","ink":"#ffffff"}}],
+ "ratings":{"tmdb":8.4,"rottenTomatoes":96},
+ "facts":{"tagline":"Split your work and life.","status":"Returning Series","networks":["Apple TV+"],"originalLanguage":"en","spokenLanguages":["en","fr"],"countries":["US"],"imdbId":"tt11280740","tmdbId":95396},
+ "futureField":{"x":1}}

@@ -118,7 +118,9 @@ case "$cmd" in
     done ;;
   logs)
     kind; exe=$(cat "$STATE/$dev.exe" 2>/dev/null) || die "install it first: sim.sh install $dev"
-    xcrun simctl spawn "$(udid)" log show --last "${3:-5}m" --style compact --predicate "process == \"$exe\"" 2>/dev/null \
+    # the app's own lines: not WebDriverAgent's (com.apple.dt.xctest) or the system's preference reads
+    xcrun simctl spawn "$(udid)" log show --last "${3:-5}m" --style compact \
+      --predicate "process == \"$exe\" AND NOT subsystem BEGINSWITH \"com.apple.dt\" AND NOT eventMessage BEGINSWITH \"Loading Preferences\"" 2>/dev/null \
       | tail -n 400 | sed -E 's/^(.{23} +E[a-z]* )/!! \1/' ;;
   crashes)
     d=$HOME/Library/Logs/DiagnosticReports

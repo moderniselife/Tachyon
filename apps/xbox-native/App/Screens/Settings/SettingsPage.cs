@@ -1,0 +1,319 @@
+using System;
+using System.ComponentModel;
+using System.Linq;
+using Tachyon.Core;
+using Tachyon.XboxNative.Design;
+using Tachyon.XboxNative.LibraryScreens;
+using Tachyon.XboxNative.RequestScreens;
+using Tachyon.XboxNative.Services;
+using Tachyon.XboxNative.Shell;
+using Tachyon.XboxNative.SignIn;
+using Windows.UI.Core;
+using Windows.UI.Text;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Navigation;
+
+namespace Tachyon.XboxNative.SettingsScreens
+{
+    /// <summary>
+    /// Settings (SettingsScreen in Android's SettingsScreen.kt): your taste, Discord, who is watching when Tachyon opens,
+    /// grown-ups only, volume, subtitles, the account (switch profile, sign out) and the server (address, status, change it).
+    /// Everything is a button the D-pad reaches in reading order; A presses, B goes back.
+    /// Plex and other history imports, YouTube sign-in, accent colour and profile PINs and rating limits are not here yet.
+    /// </summary>
+    public sealed class SettingsPage : Page
+    {
+        readonly ScrollViewer scroll = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle") };
+        readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };
+        readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();
+        SettingsVm vm;
+        bool focusedOnce;
+        bool rendering;
+
+        public SettingsPage()
+        {
+            scroll.Content = body;
+            Content = scroll;
+        }
+
+        protected override void OnNavigatedTo(NavigationEventArgs e)
+        {
+            Detach();
+            focusedOnce = false;
+            vm = new SettingsVm(AppSession.Api, AppSession.Store);
+            vm.PropertyChanged += OnVm;
+            AppSession.Store.Changed += OnStore;
+            Render();
+            _ = vm.StartAsync();
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            vm?.CancelDiscordCode();
+            Detach();
+        }
+
+        void Detach()
+        {
+            AppSession.Store.Changed -= OnStore;
+            if (vm != null) vm.PropertyChanged -= OnVm;
+        }
+
+        // the view model and the store report from any thread
+        void OnVm(object sender, PropertyChangedEventArgs e) => Refresh();
+        void OnStore() => Refresh();
+
+        void Refresh()
+        {
+            var _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, Render);
+        }
+
+        // ---- the page ----
+
+        void Render()
+        {
+            if (vm == null || rendering) return;
+            rendering = true;
+            try
+            {
+                var keep = focus.Current();
+                focus.Clear();
+                body.Children.Clear();
+                var settings = AppSession.Store.Current;
+
+                body.Children.Add(new TextBlock { Text = "Settings", Style = RequestUi.Res<Style>("PageTitleStyle"), Foreground = RequestUi.Res<Brush>("InkBrush"), Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0) });
+
+                Section("Your taste", s =>
+                {
+                    s.Children.Add(Note("The genres, shows and movies this profile loves. Discover on the Search page is built from them, on every device."));
+                    s.Children.Add(Button("taste", "Change your picks", () => ShellPage.Current.Go(SearchRoutes.Taste, SearchRoutes.TasteEdit), true));
+                });
+
+                if (vm.Discord != null) Section("Discord", BuildDiscord);
+
+                Section("Profiles", s =>
+                {
+                    var def = settings.Profiles.FirstOrDefault(p => p.IsDefault);
+                    var choice = SettingsVm.OpensIn(settings);
+                    s.Children.Add(Label("When Tachyon opens"));
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                    row.Children.Add(Chip("open:ask", "Ask who's watching", choice == "ask", () => _ = vm.OpensInAsync("ask", def?.Id)));
+                    row.Children.Add(Chip("open:last", "Last profile", choice == "last", () => _ = vm.OpensInAsync("last", def?.Id)));
+                    foreach (var p in settings.Profiles)
+                    {
+                        var id = p.Id;
+                        row.Children.Add(Chip("open:" + id, "Open as " + p.Name, choice == id, () => _ = vm.OpensInAsync(id, def?.Id)));
+                    }
+                    s.Children.Add(Scroller(row));
+                    s.Children.Add(Note(vm.Message ?? "Open as a profile is for every app on this account; the other two are for this device."));
+                    s.Children.Add(Toggle("kids", "Grown-ups only", "The kids' cartoons in this profile's history stop counting, and no children's titles are suggested here.",
+                        vm.Prefs?.NoKids == true, vm.Prefs != null, on => _ = vm.SetNoKidsAsync(on)));
+                });
+
+                Section("Playback", s =>
+                    s.Children.Add(Toggle("even", "Even out volume", "Turn loud titles down to a common level.", settings.EvenOutVolume, true, on => vm.SetEvenOutVolume(on))));
+
+                Section("Subtitles", s =>
+                {
+                    var lang = vm.SubtitleLanguage;
+                    s.Children.Add(Label("Subtitle language"));
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                    row.Children.Add(Chip("sub:none", "None", lang == "", () => _ = vm.SetSubtitleLanguageAsync(""), vm.Prefs != null));
+                    foreach (var l in SettingsVm.SubtitleLanguages)
+                    {
+                        var code = l.Code;
+                        row.Children.Add(Chip("sub:" + code, l.Name, lang == code, () => _ = vm.SetSubtitleLanguageAsync(code), vm.Prefs != null));
+                    }
+                    s.Children.Add(Scroller(row));
+                    s.Children.Add(Toggle("autosub", "Always show subtitles",
+                        lang.Length == 0 ? "Pick a language first." : "On for everything in this language. When a file has none, Tachyon downloads them as it starts.",
+                        vm.Prefs?.AutoSubtitles == true, vm.Prefs != null && lang.Length > 0, on => _ = vm.SetAutoSubtitlesAsync(on)));
+                });
+
+                Section("Account", s =>
+                {
+                    s.Children.Add(Note((settings.User?.Name ?? "Signed in") + "  ·  profile " + (settings.Profile?.Name ?? "-")));
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                    if (settings.Profiles.Count > 1)
+                        row.Children.Add(Button("switch", "Switch profile", () => ShellPage.Current.Go(RouteTable.Profiles, ProfilesPage.Switching), false));
+                    row.Children.Add(Button("signout", "Sign out", SignOutAsync, false));
+                    s.Children.Add(Pad(row));
+                });
+
+                Section("Server", s =>
+                {
+                    s.Children.Add(Note(settings.ServerUrl ?? ""));
+                    if (vm.StatusLoading) s.Children.Add(Note("Checking..."));
+                    else if (vm.StatusError != null) s.Children.Add(Note(vm.StatusError, true));
+                    else if (vm.Status != null)
+                    {
+                        var v = vm.Status;
+                        s.Children.Add(Note("Version " + v.Version + (v.MedianStartMs != null ? "  ·  median start " + v.MedianStartMs + " ms" : "")));
+                        foreach (var src in v.Sources)
+                            s.Children.Add(Note((src.Online ? "Online" : "Offline") + "  " + src.Name + (src.LatencyMs != null ? "  " + src.LatencyMs + " ms" : ""), !src.Online));
+                    }
+                    s.Children.Add(Pad(Button("server", "Change server", ChangeServerAsync, false)));
+                });
+
+                var meta = new TextBlock { Text = "Tachyon for Xbox " + AppVersion(), Style = RequestUi.Res<Style>("MetaStyle"), Margin = new Thickness(RequestUi.Gutter, 8, RequestUi.Gutter, 0), Opacity = 0.7 };
+                body.Children.Add(meta);
+
+                if (keep != null) { var idle = Dispatcher.RunIdleAsync(a => { if (!focus.Restore(keep)) focus.FocusFirst(); }); }
+                else if (!focusedOnce)
+                {
+                    focusedOnce = true;
+                    var idle = Dispatcher.RunIdleAsync(a => focus.FocusFirst());
+                }
+            }
+            finally { rendering = false; }
+        }
+
+        void BuildDiscord(StackPanel s)
+        {
+            var d = vm.Discord;
+            if (d.Linked)
+            {
+                s.Children.Add(Note("Linked. When you report a problem on Discord, the Tachyon helper can see your devices, what you played and how it went, and your reports, so it doesn't have to ask."));
+                s.Children.Add(Pad(Button("unlink", "Unlink Discord", () => _ = vm.UnlinkDiscordAsync(), false)));
+            }
+            else if (vm.Code != null)
+            {
+                s.Children.Add(new TextBlock
+                {
+                    Text = vm.Code.Code, FontFamily = new FontFamily("Consolas"), FontSize = 72, FontWeight = FontWeights.SemiBold,
+                    Foreground = RequestUi.Res<Brush>("InkBrush"), Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0),
+                    // spaced out so the letters are easy to read from the sofa
+                    CharacterSpacing = 300,
+                });
+                s.Children.Add(Note(SettingsVm.CodeHint(vm.Code)));
+                s.Children.Add(Pad(Button("cancelcode", "Cancel", () => vm.CancelDiscordCode(), false)));
+            }
+            else
+            {
+                s.Children.Add(Note("Link your Discord account so the Tachyon helper on Discord can look up your devices, plays and reports when you ask it for help. You can unlink any time."));
+                s.Children.Add(Pad(Button("link", "Link Discord", () => _ = vm.LinkDiscordAsync(), true)));
+                if (vm.DiscordError != null) s.Children.Add(Note(vm.DiscordError, true));
+            }
+        }
+
+        // ---- account and server ----
+
+        async void SignOutAsync()
+        {
+            if (!await TDialog.ConfirmAsync("Sign out?", "You'll need to sign in again to watch on this Xbox.", "Sign out", "Cancel")) return;
+            vm.SignOut();
+            EndSession();
+        }
+
+        async void ChangeServerAsync()
+        {
+            if (!await TDialog.ConfirmAsync("Change server?", "This signs you out and asks for a new server address.", "Change server", "Cancel")) return;
+            vm.ChangeServer();
+            EndSession();
+        }
+
+        /// <summary>The sign-in is gone: "Who's watching?" is asked again next time, and the sign-in screens take over.</summary>
+        static void EndSession()
+        {
+            AppSession.PickedThisLaunch = false;
+            AppSession.StartChecked = false;
+            ShellPage.Current.GoTop(RouteTable.Auth);
+        }
+
+        static string AppVersion()
+        {
+            try
+            {
+                var v = Windows.ApplicationModel.Package.Current.Id.Version;
+                return v.Major + "." + v.Minor + "." + v.Build;
+            }
+            catch (Exception) { return ""; }
+        }
+
+        // ---- the pieces ----
+
+        void Section(string title, Action<StackPanel> fill)
+        {
+            var card = new StackPanel { Spacing = 16 };
+            card.Children.Add(new TextBlock { Text = title, Style = RequestUi.Res<Style>("RowTitleStyle"), Foreground = RequestUi.Res<Brush>("InkBrush"), Margin = new Thickness(RequestUi.Gutter, 12, RequestUi.Gutter, 0) });
+            fill(card);
+            body.Children.Add(card);
+        }
+
+        static TextBlock Note(string text, bool error = false)
+        {
+            var t = RequestUi.Note(text);
+            t.MaxWidth = 1400;
+            t.HorizontalAlignment = HorizontalAlignment.Left;
+            if (error) t.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 138, 122));
+            return t;
+        }
+
+        static TextBlock Label(string text) => new TextBlock
+        {
+            Text = text, Style = RequestUi.Res<Style>("BodyStyle"), Foreground = RequestUi.Res<Brush>("InkBrush"), FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0),
+        };
+
+        static FrameworkElement Pad(FrameworkElement el)
+        {
+            el.Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0);
+            el.HorizontalAlignment = HorizontalAlignment.Left;
+            return el;
+        }
+
+        static FrameworkElement Scroller(StackPanel row)
+        {
+            var s = Chips.Scroller(row);
+            s.Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0);
+            return s;
+        }
+
+        Button Button(string key, string label, Action click, bool primary)
+        {
+            var b = RequestUi.Pill(label, click, primary);
+            focus.Reg(key, b);
+            b.HorizontalAlignment = HorizontalAlignment.Left;
+            if (primary) b.Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0);
+            return b;
+        }
+
+        ToggleButton Chip(string key, string label, bool on, Action click, bool enabled = true)
+        {
+            var c = Chips.Make(key, label, on, (s, e) =>
+            {
+                ((ToggleButton)s).IsChecked = on;   // the page redraws from what was saved, so a click doesn't flip it by itself
+                click();
+            });
+            c.IsEnabled = enabled;
+            focus.Reg(key, c);
+            return c;
+        }
+
+        /// <summary>A label and hint on the left and an On/Off button on the right (ToggleRow in Android's settings).</summary>
+        FrameworkElement Toggle(string key, string label, string hint, bool on, bool enabled, Action<bool> set)
+        {
+            var row = new Grid { Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0), ColumnSpacing = 32, MaxWidth = 1500, HorizontalAlignment = HorizontalAlignment.Left };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = label, Style = RequestUi.Res<Style>("BodyStyle"), Foreground = RequestUi.Res<Brush>("InkBrush"), FontWeight = FontWeights.SemiBold });
+            text.Children.Add(new TextBlock { Text = hint, Style = RequestUi.Res<Style>("MetaStyle"), TextWrapping = TextWrapping.WrapWholeWords });
+            row.Children.Add(text);
+            var b = new ToggleButton { Style = RequestUi.Res<Style>("TToggleStyle"), Content = on ? "On" : "Off", IsChecked = on, IsEnabled = enabled, MinWidth = 140, VerticalAlignment = VerticalAlignment.Center };
+            b.Click += (s, e) =>
+            {
+                b.IsChecked = on;
+                set(!on);
+            };
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, label + ", " + (on ? "on" : "off"));
+            focus.Reg(key, b);
+            Grid.SetColumn(b, 1);
+            row.Children.Add(b);
+            return row;
+        }
+    }
+}

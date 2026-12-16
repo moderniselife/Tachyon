@@ -250,13 +250,16 @@ namespace Tachyon.XboxNative.SignIn
 
         void OnCancelSwitch(object sender, RoutedEventArgs e)
         {
+            // inside the shell its own back list must follow (Settings opens this page to switch)
+            if (Shell.ShellPage.Current != null && Shell.ShellPage.Current.GoBack()) return;
             if (Frame.CanGoBack) Frame.GoBack();
         }
 
         void Finish()
         {
             AppSession.PickedThisLaunch = true;
-            if (switching && Frame.CanGoBack) Frame.GoBack();
+            // in the app (the shell is up) Continue opens Home again on the chosen profile, with the avatar updated
+            if (switching && Shell.ShellPage.Current == null && Frame.CanGoBack) Frame.GoBack();
             else AuthNav.Continue(Frame);
         }
     }

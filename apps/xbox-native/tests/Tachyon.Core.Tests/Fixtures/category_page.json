@@ -1,0 +1,6 @@
+{"id":"heist","name":"Heist","description":"Plans, crews, and one last job.","libraryCount":42,"requestCount":18,"only":null,
+ "narrow":[{"id":"90s","name":"90s","count":5}],
+ "items":[{"id":"m1","kind":"movie","title":"Heat","year":1995,"art":{"poster":"/api/v1/art/m1","bg":"#2B2B2E","ink":"#fff"}},{"id":"s1","kind":"show","title":"Money Heist"}],
+ "nextCursor":"c2",
+ "toRequest":[{"mediaType":"movie","tmdbId":7,"title":"Ocean's Eleven","poster":"/p","requested":false},{"mediaType":"tv","tmdbId":8,"title":"Lupin","requested":true}],
+ "somethingNew":1}

@@ -47,6 +47,11 @@ struct MainShell: View {
         .environment(\.tvBarHeight, barHeight)
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
+        .onChange(of: app.pushRoute) { _, r in
+            guard let r else { return }
+            path.append(r)
+            app.pushRoute = nil
+        }
         .onChange(of: app.requestedSection) { _, s in
             guard let s else { return }
             path = NavigationPath()

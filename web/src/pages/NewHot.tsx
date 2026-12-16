@@ -11,6 +11,7 @@ import { Menu } from '../components/Menu';
 import { TrailerModal } from '../components/TrailerModal';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
+import { ChipBar, ComingSoon, ForYou, useForYouChips } from './NewHotForYou';
 
 /** What a request's state looks like as a dot and a few words. */
 export function requestState(r: Pick<MediaRequest, 'status'>): { dot: string; label: string } {
@@ -109,8 +110,10 @@ export default function NewHot() {
   const { mode } = useSettings();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'requested' ? 'requested' : 'top';
+  const tab = (['top', 'soon', 'requested'] as const).find((t) => t === params.get('tab')) ?? 'foryou';
   const region = params.get('region') ?? undefined;
+  const chip = params.get('chip') ?? 'all';
+  const forYou = useForYouChips(chip, region);
   const { data } = useCharts(true, region);
   const reqs = useRequestsStatus();
   const charts = useMemo(() => (data?.charts ?? []).filter((c) => c.items.length > 0), [data]);
@@ -142,23 +145,28 @@ export default function NewHot() {
   return (
     <div className="newhot">
       <header className="nh-head">
-        <h1 className="page-title">New &amp; Hot</h1>
-        <div className="ttabs" role="tablist" aria-label="New and Hot">
-          <button type="button" role="tab" aria-selected={tab === 'top'} className="ttab focusable" onClick={() => set('tab', null)}>Top 10</button>
+        <div className="nh-titleline">
+          <h1 className="page-title">New &amp; Hot</h1>
+          {tab !== 'requested' && (data?.regions?.length ?? 0) > 1 && (
+            <Menu
+              heading="Country"
+              showHeading={false}
+              align="end"
+              items={(data?.regions ?? []).map((r) => ({ key: r.code, label: r.name, selected: r.code === data?.region, onSelect: () => set('region', r.code) }))}
+              button={({ props }) => <button type="button" className="nh-country focusable" {...props}>{regionName}<IconChevronDown size={14} /></button>}
+            />
+          )}
+        </div>
+        <div className="ttabs nh-tabs" role="tablist" aria-label="New and Hot">
+          <button type="button" role="tab" aria-selected={tab === 'foryou'} className="ttab focusable" onClick={() => set('tab', null)}>For you</button>
+          <button type="button" role="tab" aria-selected={tab === 'top'} className="ttab focusable" onClick={() => set('tab', 'top')}>Top 10</button>
+          <button type="button" role="tab" aria-selected={tab === 'soon'} className="ttab focusable" onClick={() => set('tab', 'soon')}>Coming soon</button>
           {reqs.data?.enabled && <button type="button" role="tab" aria-selected={tab === 'requested'} className="ttab focusable" onClick={() => set('tab', 'requested')}>Requested</button>}
         </div>
+        {(tab === 'foryou' || tab === 'soon') && <ChipBar data={forYou.data} chip={chip} onChip={(c) => set('chip', c === 'all' ? null : c)} />}
         {tab === 'top' && (
           <div className="nh-filters">
             <div className="nh-filter-line">
-              {(data?.regions?.length ?? 0) > 1 && (
-                <Menu
-                  heading="Country"
-                  showHeading={false}
-                  align="start"
-                  items={(data?.regions ?? []).map((r) => ({ key: r.code, label: r.name, selected: r.code === data?.region, onSelect: () => set('region', r.code) }))}
-                  button={({ props }) => <button type="button" className="ttab ttab-select focusable" {...props}>{regionName}<IconChevronDown size={14} /></button>}
-                />
-              )}
               {ofService.length > 1 && (
                 <span className="nh-kind">
                   <button type="button" className={`ttab focusable ${!films ? 'active' : ''}`} onClick={() => set('kind', null)}>Shows</button>
@@ -177,6 +185,10 @@ export default function NewHot() {
       </header>
       {tab === 'requested' ? (
         <RequestedList />
+      ) : tab === 'foryou' ? (
+        <ForYou chip={chip} region={region} />
+      ) : tab === 'soon' ? (
+        <ComingSoon chip={chip} region={region} />
       ) : !chart ? (
         <p className="empty">{data?.building ? 'Getting the charts…' : 'No charts yet. An admin can turn them on in Admin › Top 10 charts.'}</p>
       ) : (

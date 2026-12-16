@@ -24,16 +24,27 @@ struct HomeView: View {
                 if let data = home.value {
                     if let hero = data.hero {
                         HeroView(hero: hero)
+                            #if os(tvOS)
+                            .overlay(alignment: .topTrailing) { HomeChips().padding(.trailing, Metrics.gutter).padding(.top, 150) }
+                            #endif
                     } else {
                         Color.clear.frame(height: Metrics.pick(120, tv: 120))
                     }
-                    // One Top 10 (the server's country) under the hero; the rest are in New & Hot.
-                    if let top = (data.charts ?? []).first(where: { !$0.items.isEmpty }) {
-                        ChartRow(chart: top, seeAll: true)
-                    }
+                    // One Top 10 (the server's country) under the hero, or under Continue watching
+                    // when that comes first; the rest are in New & Hot.
+                    let top = (data.charts ?? []).first(where: { !$0.items.isEmpty })
+                    let firstRow = data.rows.first { !$0.items.isEmpty }?.id
+                    let chartAfter = firstRow == "continue" ? "continue" : nil
+                    if let top, chartAfter == nil { ChartRow(chart: top, seeAll: true) }
+                    // the mood tiles and the band follow the row they name (the first category row)
+                    let anchor = data.moods?.after ?? data.band?.after
+                    let anchored = anchor.map { a in data.rows.contains { $0.id == a && !$0.items.isEmpty } } ?? false
                     ForEach(data.rows) { row in
-                        if !row.items.isEmpty { MediaRow(row: row) }
+                        if !row.items.isEmpty { MediaRow(row: row, about: data.about?[row.id]) }
+                        if let top, row.id == chartAfter { ChartRow(chart: top, seeAll: true) }
+                        if anchored && row.id == anchor { homeExtras(data) }
                     }
+                    if !anchored { homeExtras(data) }
                     if data.hero == nil && data.rows.allSatisfy({ $0.items.isEmpty }) {
                         ErrorBanner(message: "Nothing to show yet. Add a library on the server and it will appear here.")
                     }
@@ -76,6 +87,12 @@ struct HomeView: View {
     private func reload() async {
         await home.run(app: app) { try await $0.home() }
     }
+
+    @ViewBuilder
+    private func homeExtras(_ data: HomeData) -> some View {
+        if let moods = data.moods { MoodTilesView(moods: moods) }
+        if let band = data.band { BandView(band: band) }
+    }
 }
 
 private struct HomeScrollKey: PreferenceKey {
@@ -84,23 +101,6 @@ private struct HomeScrollKey: PreferenceKey {
 }
 
 #if os(iOS)
-/// A word in Home's text tabs: white with a short bar under it when chosen.
-private struct HomeTabText: View {
-    let title: String
-    let selected: Bool
-
-    var body: some View {
-        Text(title)
-            .bodyText(15, weight: selected ? 600 : 500)
-            .foregroundStyle(selected ? Palette.ink : Palette.ink.opacity(0.72))
-            .frame(minHeight: 32)
-            .overlay(alignment: .bottom) {
-                if selected { Capsule().fill(Palette.ink).frame(height: 2).offset(y: 2) }
-            }
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-}
-
 struct HomeHeader: View {
     @Environment(AppModel.self) private var app
     @State private var showSettings = false
@@ -124,35 +124,9 @@ struct HomeHeader: View {
                 }
                 .accessibilityLabel("Account and settings")
             }
-            // All / Shows / Movies as plain words, and the other libraries (docs/design.md).
-            HStack(spacing: 20) {
-                HomeTabText(title: "All", selected: true)
-                if app.visibleSections.contains(.shows) {
-                    NavigationLink(value: Route.section(.shows)) { HomeTabText(title: "Shows", selected: false) }
-                }
-                if app.visibleSections.contains(.movies) {
-                    NavigationLink(value: Route.section(.movies)) { HomeTabText(title: "Movies", selected: false) }
-                }
-                let more = app.visibleSections.filter { [.anime, .music, .books, .photos, .youtube, .collections].contains($0) }
-                if !more.isEmpty || !app.otherLibraries.isEmpty {
-                    Menu {
-                        ForEach(more) { section in
-                            NavigationLink(value: Route.section(section)) { Label(section.title, systemImage: section.symbol) }
-                        }
-                        ForEach(app.otherLibraries) { lib in
-                            NavigationLink(value: Route.library(lib)) { Label(lib.name, systemImage: "tv") }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Categories")
-                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
-                        }
-                        .bodyText(15, weight: 500)
-                        .foregroundStyle(Palette.ink2)
-                        .frame(minHeight: 32)
-                    }
-                }
-            }
+            // All / Shows / Movies / Categories as frosted pills (the Categories sheet holds the rest).
+            ScrollView(.horizontal, showsIndicators: false) { HomeChips() }
+                .scrollClipDisabled()
             .buttonStyle(.plain)
         }
         .padding(.horizontal, Metrics.gutter)
@@ -189,18 +163,37 @@ struct HomeHeader: View {
 struct MediaRow: View {
     @Environment(AppModel.self) private var app
     let row: Row
+    /// What Home says about the row: a line under the title, the category it opens, card labels
+    /// and a title to request (after the third card).
+    var about: RowAbout? = nil
 
     /// Rows of things already started play straight away; the rest open the title page.
     private var playsDirectly: Bool { row.id == "continue" || row.id == "up-next" }
+    /// On a TV, category rows are wide stills (the design's TV Home).
+    private var landscape: Bool { row.style == .landscape || (Metrics.isTV && row.id.hasPrefix("category:")) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
-            SectionTitle(row.title).padding(.horizontal, Metrics.gutter)
+            VStack(alignment: .leading, spacing: Metrics.pick(3, tv: 6)) {
+                if let c = about?.category {
+                    NavigationLink(value: Route.category(c)) { RowTitleLink(title: row.title) }
+                        .buttonStyle(.plain)
+                } else {
+                    SectionTitle(row.title)
+                }
+                if let line = about?.subtitle {
+                    Text(line).bodyText(Metrics.pick(12.5, tv: 20)).foregroundStyle(Palette.ink.opacity(0.62))
+                }
+            }
+            .padding(.horizontal, Metrics.gutter)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
                     ForEach(Array(row.items.enumerated()), id: \.element.id) { i, item in
                         cell(item)
                             .impression(item.destinationId, surface: row.id, slot: i)
+                        if i == min(2, row.items.count - 1) && !landscape {
+                            ForEach(about?.requests ?? []) { RequestPosterCard(item: $0) }
+                        }
                     }
                 }
                 .padding(.horizontal, Metrics.gutter)
@@ -212,13 +205,18 @@ struct MediaRow: View {
 
     @ViewBuilder
     private func cell(_ item: MediaCard) -> some View {
-        let card = row.style == .landscape ? AnyView(LandscapeCard(card: item)) : AnyView(PosterCard(card: item))
+        let tag = about?.tags[item.id]
+        let card = landscape
+            ? AnyView(LandscapeCard(card: item))
+            : AnyView(PosterCard(card: item).overlay(alignment: .topLeading) {
+                if let tag { CardTag(text: tag).offset(y: Metrics.posterHeight - Metrics.pick(30, tv: 44)) }
+            })
         if playsDirectly && item.playable {
             Button { app.play(item.id) } label: { card }
-                .buttonStyle(FocusRingStyle(radius: row.style == .landscape ? Radius.landscape : Radius.poster))
+                .buttonStyle(FocusRingStyle(radius: landscape ? Radius.landscape : Radius.poster))
         } else {
             NavigationLink(value: Route.title(item.destinationId)) { card }
-                .buttonStyle(FocusRingStyle(radius: row.style == .landscape ? Radius.landscape : Radius.poster))
+                .buttonStyle(FocusRingStyle(radius: landscape ? Radius.landscape : Radius.poster))
         }
     }
 }

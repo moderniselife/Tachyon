@@ -21,6 +21,7 @@ import { handleTmdb } from './tmdb';
 import { handleSubtitles } from './subtitles';
 import { handleTrakt } from './trakt';
 import { handleHistoryImport } from './historyImport';
+import { handleCategories, homeExtras } from './categories';
 import { handleTaste } from './taste';
 
 function json(body: unknown, status = 200): Response {
@@ -71,6 +72,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (tmdb) return json(tmdb.body, tmdb.status);
   const trakt = handleTrakt(method, path, q, body);
   if (trakt) return trakt;
+  const cats = handleCategories(method, path, q);
+  if (cats) return cats;
   const history = handleHistoryImport(method, path, body);
   if (history) return history;
   const subs = handleSubtitles(method, path, q, body);
@@ -134,7 +137,9 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (method === 'GET' && path === '/home') {
     const h = db.home();
     h.rows.splice(1, 0, ...homeRows());
-    return json({ ...h, charts: mockCharts(null).charts });
+    const x = homeExtras(h.rows);
+    h.rows.splice(x.at, 0, ...(x.rows as typeof h.rows));
+    return json({ ...h, charts: mockCharts(null).charts, about: x.about, moods: x.moods, band: x.band });
   }
   if (method === 'GET' && path === '/charts') return json(mockCharts(q.get('region')));
   if (method === 'PUT' && (m = /^\/profiles\/([^/]+)\/default$/.exec(path))) {

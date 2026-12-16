@@ -66,6 +66,11 @@ struct MainShell: View {
         }
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
+        .onChange(of: app.pushRoute) { _, r in
+            guard let r else { return }
+            path(for: selection).wrappedValue.append(r)
+            app.pushRoute = nil
+        }
         .coverScreen(item: $bindable.offlinePlaying) { item in
             OfflinePlayerScreen(item: item)
                 .environment(app)

@@ -314,6 +314,17 @@ class ApiClient(
     suspend fun charts() = get("/charts", ChartsResponse.serializer()).charts
     /** A country's charts (the server's own when null), with the countries there are. */
     suspend fun chartsPage(region: String?) = get("/charts", ChartsResponse.serializer(), mapOf("region" to region))
+
+    /** kind: all, shows or movies. */
+    suspend fun categories(kind: String = "all") = get("/categories", CategoryGroups.serializer(), mapOf("kind" to kind)).groups
+
+    suspend fun category(id: String, kind: String = "all", with: String? = null, sort: String = "best", limit: Int = 24, cursor: String? = null) =
+        get("/categories/${java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")}", CategoryPage.serializer(),
+            mapOf("kind" to kind, "with" to with, "sort" to sort, "limit" to limit.toString(), "cursor" to cursor))
+
+    /** New & Hot's For you (days 7) or Coming soon (days 60), filtered by a chip. */
+    suspend fun newHot(chip: String = "all", region: String? = null, days: Int = 7) =
+        get("/new-hot", NewHotForYou.serializer(), mapOf("chip" to chip, "region" to region, "days" to days.toString()))
     /** What this profile put on its list that isn't here yet. */
     suspend fun wanted() = get("/wanted", WantedResponse.serializer()).items
     /** Puts a title on (or takes it off) the profile's list; the server tells them when it arrives. */

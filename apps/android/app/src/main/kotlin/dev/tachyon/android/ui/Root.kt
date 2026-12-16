@@ -122,9 +122,11 @@ private object Routes {
     const val LIBRARY = "library/{id}"
     const val TITLE = "title/{id}"
     const val TMDB = "tmdb/{media}/{id}"
+    const val CATEGORY = "category/{id}"
     const val PLAYER = "player/{id}?queue={queue}&file={file}"
     fun library(id: String) = "library/$id"
     fun title(id: String) = "title/$id"
+    fun category(id: String) = "category/" + android.net.Uri.encode(id)
     /** The full page for a title the library doesn't have; [media] is `movie` or `tv`. */
     fun tmdb(media: String, id: Long) = "tmdb/$media/$id"
     fun player(id: String, queue: String? = null, file: String? = null): String {
@@ -222,6 +224,18 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         joinCode?.let { code ->
             JoinPartyDialog(app, onJoin = { id -> joinCode = null; nav.navigate(Routes.player(id)) }, initialCode = code, onJoinLive = { ch -> joinCode = null; nav.navigate(Routes.liveplay(ch)) }) { joinCode = null }
         }
+        // The Categories sheet (from Home's chips); a pick opens that category's page.
+        var categories by remember { mutableStateOf(false) }
+        if (categories) CategorySheet(app, onPick = { id -> categories = false; nav.navigate(Routes.category(id)) }) { categories = false }
+        val showsLib = features.video.firstOrNull { it.kind == "shows" }
+        val moviesLib = features.video.firstOrNull { it.kind == "movies" }
+        val homeChips: @Composable () -> Unit = {
+            HomeChips(
+                showsLib?.let { l -> { nav.navigate(Routes.library(l.id)) } },
+                moviesLib?.let { l -> { nav.navigate(Routes.library(l.id)) } },
+                onCategories = { categories = true },
+            )
+        }
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
         NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
@@ -235,10 +249,18 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         HomeActions(
                             { nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) },
                             chartRow = { c -> ChartRow(c, chartActions, onSeeAll = { nav.navigate(Routes.NEWHOT) { launchSingleTop = true } }) },
+                            openCategory = { nav.navigate(Routes.category(it)) },
+                            openTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
+                            chips = homeChips,
                         ),
                         header,
                     )
                 }
+            }
+            composable(Routes.CATEGORY, idArg) { e ->
+                val id = e.arg("id")
+                val vm: CategoryVm = viewModel(key = "category-$id-${settings.profileId}", factory = VmFactory { CategoryVm(app, id) })
+                shell(Routes.category(id)) { _ -> CategoryScreen(vm, open) { media, tmdb -> nav.navigate(Routes.tmdb(media, tmdb)) } }
             }
             composable(Routes.LIBRARY, idArg) { e ->
                 val id = e.arg("id")

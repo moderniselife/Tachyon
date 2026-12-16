@@ -406,3 +406,222 @@ async fn onboarding_picks_shape_discover_and_ratings_stick() {
     assert_eq!(v["skipped"], true);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn categories_list_page_and_home_rows() {
+    let Some(t) = T::new().await else { return };
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    for i in 0..8 {
+        let mut m = meta(&["Comedy"], &[], 7.0 + i as f64 * 0.1);
+        m["runtimeMs"] = json!(5_040_000);
+        m["keywords"] = if i < 5 {
+            json!(["hilarious", "small town"])
+        } else {
+            json!(["hilarious"])
+        };
+        if i < 4 {
+            m["originCountry"] = json!(["GB"]);
+        }
+        movie(&t, lib, &format!("Funny {i}"), 2000 + i, 100 + i as i64, m).await;
+    }
+    for i in 0..4 {
+        let mut m = meta(&["Thriller"], &[], 7.5);
+        m["runtimeMs"] = json!(7_800_000);
+        m["keywords"] = json!(["suspenseful", "heist"]);
+        movie(&t, lib, &format!("Tense {i}"), 1985 + i, 200 + i as i64, m).await;
+    }
+
+    // the sheet: what this profile can see, by group, empty ones left out
+    let (s, v) = t.call("GET", "/categories", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let count = |v: &Value, id: &str| -> Option<i64> {
+        v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["items"].as_array().unwrap().iter())
+            .find(|c| c["id"] == id)
+            .and_then(|c| c["count"].as_i64())
+    };
+    assert_eq!(count(&v, "comedies"), Some(8), "{v}");
+    assert_eq!(count(&v, "thrillers"), Some(4));
+    assert_eq!(count(&v, "under-90"), Some(8));
+    assert_eq!(count(&v, "over-2-hours"), Some(4));
+    assert_eq!(count(&v, "britain"), Some(4));
+    assert_eq!(count(&v, "80s"), Some(4));
+    assert!(count(&v, "feel-good").unwrap() >= 8);
+    assert_eq!(count(&v, "horror"), None, "nothing to show");
+    let groups: Vec<&str> = v["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(groups[0], "Genres", "{groups:?}");
+    let (_, shows) = t.call("GET", "/categories?kind=shows", None).await;
+    assert_eq!(shows["groups"], json!([]), "no shows here");
+
+    // a category's page: what's here, best first, and the chips that narrow it
+    let (s, p) = t.call("GET", "/categories/under-90", None).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["name"], "Movies under 90 minutes");
+    assert_eq!(p["libraryCount"], 8);
+    assert_eq!(p["only"], "movies");
+    assert_eq!(p["items"].as_array().unwrap().len(), 8);
+    let narrow: Vec<&str> = p["narrow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        narrow.contains(&"small-towns") && narrow.contains(&"british"),
+        "{narrow:?}"
+    );
+    let (_, b) = t
+        .call("GET", "/categories/under-90?with=british", None)
+        .await;
+    assert_eq!(b["libraryCount"], 4);
+    let (_, page2) = t
+        .call("GET", "/categories/under-90?limit=5&cursor=5", None)
+        .await;
+    assert_eq!(page2["items"].as_array().unwrap().len(), 3);
+    assert_eq!(page2["nextCursor"], Value::Null);
+    let (s, _) = t.call("GET", "/categories/no-such-thing", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Home: category rows with a line saying why, and labels on their cards
+    let (s, h) = t.call("GET", "/home", None).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    let row = h["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "category:under-90")
+        .unwrap_or_else(|| panic!("{h}"));
+    assert_eq!(row["title"], "Movies under 90 minutes");
+    let about = &h["about"]["category:under-90"];
+    assert_eq!(about["subtitle"], "Short enough for a weeknight", "{about}");
+    assert_eq!(about["category"], "under-90");
+    let first = row["items"][0]["id"].as_str().unwrap();
+    assert_eq!(about["tags"][first], "84 min", "{about}");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn new_hot_for_you_coming_and_arrived() {
+    let Some(t) = T::new().await else { return };
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let film = movie(
+        &t,
+        lib,
+        "Fresh Film",
+        2026,
+        300,
+        meta(&["Comedy"], &[], 7.2),
+    )
+    .await;
+    // a show this profile watches, with an episode out tomorrow
+    let shows = t
+        .cat
+        .upsert_library("Shows", LibraryKind::Shows, &json!({}))
+        .await
+        .unwrap();
+    let show = t
+        .cat
+        .upsert_show(&NewTitle {
+            library_id: Some(shows),
+            tmdb_id: Some(400),
+            ..NewTitle::new("Mob Show")
+        })
+        .await
+        .unwrap();
+    let season = t
+        .cat
+        .upsert_season(show, 1, &NewTitle::new(""))
+        .await
+        .unwrap();
+    let ep = t
+        .cat
+        .upsert_episode(season, 1, &NewTitle::new("Pilot"))
+        .await
+        .unwrap();
+    let src = t
+        .cat
+        .upsert_source("s", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src, "s/mob.mkv", 1000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(f, ep).await.unwrap();
+    let tomorrow = (chrono::Utc::now() + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let mut m = meta(&["Crime", "Drama"], &[], 8.0);
+    m["nextAirDate"] = json!(tomorrow);
+    m["keywords"] = json!(["gangster"]);
+    m["originCountry"] = json!(["GB"]);
+    sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb WHERE id = $1")
+        .bind(show.0)
+        .bind(m)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (s, v) = t
+        .call("POST", &format!("/titles/{}/watched", ep.0), Some(json!({})))
+        .await;
+    assert!(s.is_success(), "{v}");
+
+    let (s, v) = t.call("GET", "/new-hot", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let chips: Vec<&str> = v["chips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(&chips[..4], &["all", "shows", "movies", "crime"]);
+    let coming = v["coming"].as_array().unwrap();
+    assert_eq!(coming.len(), 1, "{v}");
+    assert_eq!(coming[0]["title"], "Mob Show");
+    assert_eq!(coming[0]["date"], tomorrow.as_str());
+    assert_eq!(coming[0]["reason"], "You watched season 1");
+    assert_eq!(coming[0]["action"], "remind");
+    assert_eq!(
+        coming[0]["tags"],
+        "Gritty \u{00B7} Drama \u{00B7} Crime \u{00B7} British"
+    );
+    let arrived: Vec<&str> = v["arrived"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["card"]["id"].as_str().unwrap())
+        .collect();
+    assert!(arrived.contains(&film.0.to_string().as_str()), "{v}");
+    assert_eq!(v["arrived"][0]["tag"], "New");
+    assert!(v.get("top").is_none(), "charts are off");
+
+    // a chip filters everything
+    let (_, films) = t.call("GET", "/new-hot?chip=movies", None).await;
+    assert_eq!(films["coming"], json!([]));
+    assert_eq!(films["chip"], "movies");
+    let (_, crime) = t.call("GET", "/new-hot?chip=crime", None).await;
+    assert_eq!(crime["coming"].as_array().unwrap().len(), 1);
+    assert!(crime["arrived"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["card"]["id"] != film.0.to_string().as_str()));
+    t.finish().await;
+}

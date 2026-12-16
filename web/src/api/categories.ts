@@ -1,0 +1,141 @@
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { api } from './client';
+import type { ChartItem } from './charts';
+import type { RequestSuggestion } from './taste';
+import type { Art as ArtT, TitleCard } from './types';
+
+// Categories (docs/api.md "Categories and New & Hot"): the sheet, a page per category, the extra
+// things Home sends about its rows, and New & Hot's For you.
+
+export type CategoryKind = 'all' | 'shows' | 'movies';
+export type CategorySort = 'best' | 'newest' | 'added' | 'name';
+
+export interface CategoryRef {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface CategoryGroup {
+  id: string;
+  name: string;
+  items: CategoryRef[];
+}
+
+export interface CategoryPage {
+  id: string;
+  name: string;
+  description: string;
+  libraryCount: number;
+  requestCount?: number | null;
+  /** The category is one kind only: no All / Shows / Movies switch. */
+  only?: 'shows' | 'movies';
+  narrow: CategoryRef[];
+  items: TitleCard[];
+  nextCursor: string | null;
+  toRequest?: RequestSuggestion[];
+}
+
+/** What Home says about one of its rows (`about[row.id]`). */
+export interface RowAbout {
+  subtitle?: string;
+  category?: string;
+  /** Card id → a short label ("84 min", "New episodes"). */
+  tags?: Record<string, string>;
+  /** Shown after the third card, marked Request. */
+  requests?: RequestSuggestion[];
+}
+
+export interface MoodTile {
+  category: string;
+  name: string;
+  color: string;
+  art?: ArtT | null;
+}
+
+export interface Moods {
+  after: string;
+  title: string;
+  tiles: MoodTile[];
+}
+
+export interface Band {
+  after: string;
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  backdrop?: string | null;
+  items: TitleCard[];
+  details: Record<string, string>;
+}
+
+export const categoryHref = (id: string) => `/category/${encodeURIComponent(id)}`;
+
+export const useCategories = (kind: CategoryKind, enabled = true) =>
+  useQuery({
+    queryKey: ['categories', kind],
+    queryFn: ({ signal }) => api.get<{ groups: CategoryGroup[] }>('/categories', { kind }, signal),
+    enabled,
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  });
+
+export const useCategoryPage = (id: string, kind: CategoryKind, withChip: string | null, sort: CategorySort) =>
+  useInfiniteQuery({
+    queryKey: ['category', id, kind, withChip ?? '', sort],
+    queryFn: ({ pageParam, signal }) =>
+      // the first page is a screenful; "Show all" brings the rest 200 at a time
+      api.get<CategoryPage>(`/categories/${encodeURIComponent(id)}`, { kind, with: withChip ?? undefined, sort, limit: pageParam ? 200 : 24, cursor: pageParam ?? undefined }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    placeholderData: keepPreviousData,
+  });
+
+// ---- New & Hot: For you ----
+
+export interface Coming {
+  /** YYYY-MM-DD. */
+  date: string;
+  title: string;
+  reason: string;
+  tags: string;
+  backdrop: string | null;
+  titleId?: string;
+  mediaType: 'movie' | 'tv';
+  tmdbId: number | null;
+  action: 'remind' | 'listed' | 'request' | 'requested' | 'none';
+}
+
+export interface TopEntry {
+  rank: number;
+  item: ChartItem;
+  status: 'library' | 'requested' | 'none';
+  detail: string;
+}
+
+export interface NewHotForYou {
+  region: string;
+  regionName: string;
+  chips: { id: string; name: string }[];
+  chip: string;
+  coming: Coming[];
+  top?: { title: string; subtitle: string; items: TopEntry[] };
+  watching: { card: TitleCard; people: number }[];
+  arrived: { card: TitleCard; tag: string }[];
+}
+
+export const useNewHot = (chip: string, region: string | undefined, days: number, enabled = true) =>
+  useQuery({
+    queryKey: ['new-hot', chip, region ?? '', days],
+    queryFn: ({ signal }) => api.get<NewHotForYou>('/new-hot', { chip, region, days }, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+
+/** "THU" and "18" for a YYYY-MM-DD date, in the viewer's language. */
+export function dayParts(date: string): { dow: string; day: string } {
+  const [y, m, d] = date.split('-').map(Number);
+  const at = new Date(y, (m ?? 1) - 1, d ?? 1);
+  return { dow: at.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase().replace('.', ''), day: String(at.getDate()) };
+}

@@ -74,6 +74,7 @@
 .tp-backdrop { position: absolute; z-index: 0; top: calc(-1 * (var(--nav-top, 16px) + var(--nav-h, 60px) + 28px)); left: calc(-1 * var(--gutter)); right: calc(-1 * var(--gutter)); height: 78vh; overflow: hidden; pointer-events: none; }
 .tp-backdrop img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; opacity: 0; transition: opacity 900ms var(--ease); -webkit-mask-image: linear-gradient(180deg, #000 40%, transparent 100%); mask-image: linear-gradient(180deg, #000 40%, transparent 100%); }
 .tp-backdrop img.is-loaded { opacity: 0.9; }
+.tp-scrim { display: none; }
 .title-page { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 48px; align-items: start; }
 .tp-sheet { position: relative; z-index: 1; margin-top: max(220px, 34vh); padding: 40px; border-radius: var(--r-sheet); }
 .tp-sheet .tp-poster { margin-top: -120px; box-shadow: 0 30px 60px -24px rgba(0, 0, 0, 0.8), inset 0 0 0 1px rgba(255, 255, 255, 0.1); }

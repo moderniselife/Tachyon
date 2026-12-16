@@ -38,6 +38,10 @@ data class HomeActions(
     val openId: (String) -> Unit,
     /** Draws a streaming chart row (Top 10 on Netflix ...); none in previews. */
     val chartRow: (@Composable (dev.tachyon.android.data.Chart) -> Unit)? = null,
+    val openCategory: (String) -> Unit = {},
+    val openTmdb: (String, Long) -> Unit = { _, _ -> },
+    /** All / Shows / Movies / Categories: under the header on a phone, top right on a TV. */
+    val chips: (@Composable () -> Unit)? = null,
 )
 
 @Composable
@@ -56,6 +60,7 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         LazyColumn(Modifier.fillMaxSize().extendUp(inset), state = list, contentPadding = PaddingValues(top = if (data.hero == null) inset else 0.dp, bottom = if (tv) 32.dp else 120.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 4.dp else 22.dp)) {
             if (data.hero == null) item { header() }
+            if (data.hero == null) actions.chips?.let { chips -> item { Box(Modifier.padding(horizontal = pad)) { chips() } } }
             data.hero?.let { hero ->
                 item {
                     // Coming back up to the billboard's buttons, show all of it: bringing just the
@@ -71,27 +76,58 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
             if (data.hero == null && data.rows.isEmpty()) {
                 item { Text("Nothing here yet. Add a library on your server.", color = TColors.Muted, modifier = Modifier.padding(pad)) }
             }
-            // Continue watching (when there is one), then what's hot on the streaming services, then the rest
-            // One Top 10 (the server's country) under the billboard; the rest are in New & Hot.
+            // One Top 10 (the server's country) under the billboard, or under Continue watching when
+            // that comes first; the rest are in New & Hot. The mood tiles and the weekend band follow
+            // the row they name (the first category row).
             val chartRow = actions.chartRow
-            if (chartRow != null) items(data.charts.filter { it.items.isNotEmpty() }.take(1), key = { "chart-${it.id}" }) { chartRow(it) }
-            rowItems(data.rows, pad, tv, actions)
+            val top = data.charts.firstOrNull { it.items.isNotEmpty() }
+            val rows = data.rows.filter { it.items.isNotEmpty() }
+            val chartAfter = if (rows.firstOrNull()?.id == "continue") "continue" else null
+            if (chartRow != null && top != null && chartAfter == null) item(key = "chart-${top.id}") { chartRow(top) }
+            val anchor = data.moods?.after ?: data.band?.after
+            val anchored = anchor != null && rows.any { it.id == anchor }
+            rows.forEach { row ->
+                rowItems(listOf(row), pad, tv, actions, data.about[row.id])
+                if (chartRow != null && top != null && row.id == chartAfter) item(key = "chart-${top.id}") { chartRow(top) }
+                if (anchored && row.id == anchor) extras(data, actions)
+            }
+            if (!anchored) extras(data, actions)
         }
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<dev.tachyon.android.data.Row>, pad: androidx.compose.ui.unit.Dp, tv: Boolean, actions: HomeActions) {
+private fun androidx.compose.foundation.lazy.LazyListScope.extras(data: HomeData, actions: HomeActions) {
+    data.moods?.takeIf { it.tiles.isNotEmpty() }?.let { m -> item(key = "moods") { MoodTiles(m, actions.openCategory) } }
+    data.band?.takeIf { it.items.isNotEmpty() }?.let { b -> item(key = "band") { BandView(b, actions.open, actions.openCategory) } }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<dev.tachyon.android.data.Row>, pad: androidx.compose.ui.unit.Dp, tv: Boolean, actions: HomeActions, about: dev.tachyon.android.data.RowAbout? = null) {
             items(rows, key = { it.id }) { row ->
                 if (row.items.isNotEmpty()) {
-                    Section(row.title) {
+                    // On a TV, category rows are wide stills (the design's TV Home).
+                    val landscape = row.landscape || (tv && row.id.startsWith("category:"))
+                    val requestAt = if (landscape) -1 else minOf(2, row.items.size - 1)
+                    Section(row.title, onTitle = about?.category?.let { c -> { actions.openCategory(c) } }) {
+                        about?.subtitle?.let {
+                            Text(it, color = TColors.Text.copy(alpha = 0.62f), fontSize = if (tv) 15.sp else 12.5.sp, modifier = Modifier.padding(horizontal = pad).offset(y = (-6).dp))
+                        }
                         LazyRow(
                             Modifier.focusGroup(),
                             contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 12.dp),
                         ) {
                             itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->
-                                if (row.landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i)
-                                else PosterCard(c, { actions.open(c) }, surface = row.id, slot = i)
+                              Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i)
+                                else Box {
+                                    PosterCard(c, { actions.open(c) }, surface = row.id, slot = i)
+                                    about?.tags?.get(c.id)?.let { tag ->
+                                        // on the poster's bottom edge (the poster is 2:3 of the card's width)
+                                        CardTag(tag, Modifier.align(Alignment.TopStart).offset(y = (if (tv) 112.dp else 124.dp) * 1.5f - 32.dp))
+                                    }
+                                }
+                                if (i == requestAt) about?.requests?.forEach { r -> RequestPosterCard(r, actions.openTmdb) }
+                              }
                             }
                         }
                     }
@@ -163,6 +199,10 @@ private fun Billboard(hero: Hero, a: HomeActions, focus: FocusRequester?, header
                 TButton("More info", { a.openId(hero.id) })
             }
         }
-        Box(Modifier.align(Alignment.TopStart).padding(top = inset)) { header() }
+        Column(Modifier.align(Alignment.TopStart).padding(top = inset)) {
+            header()
+            if (!tv) a.chips?.let { chips -> Box(Modifier.padding(horizontal = pad, vertical = 4.dp)) { chips() } }
+        }
+        if (tv) a.chips?.let { chips -> Box(Modifier.align(Alignment.TopEnd).padding(end = pad, top = 24.dp)) { chips() } }
     }
 }

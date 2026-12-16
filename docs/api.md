@@ -62,7 +62,7 @@ interface EpisodeCard extends TitleCard {
 
 | Route | Returns |
 | --- | --- |
-| `GET /home` | `{hero: Hero \| null, rows: Row[]}` |
+| `GET /home` | `{hero: Hero \| null, rows: Row[], about?, moods?, band?}`: see "Categories" for the last three |
 | `GET /libraries` | `Library[]` |
 | `GET /libraries/{id}/titles?filter=&sort=` | paged `TitleCard[]` |
 | `GET /titles/{id}` | `TitleDetail` |
@@ -1218,6 +1218,22 @@ Per-profile Trakt.tv linking, scrobbling and sync. An admin creates a free API a
 Scrobbling: the progress and stop reports of both the Tachyon API (`/sessions/{id}/progress`, `/stop`) and the Jellyfin API (`Playing`, `Playing/Progress`, `Playing/Stopped`) become `/scrobble/start`, `pause` and `stop` for movies and episodes, with the progress percentage, identified by tmdb, imdb and tvdb ids (episodes by show ids plus season and episode numbers). Repeated progress reports while playing send nothing new. Events go into a queue and a background task sends them in order per profile; Trakt being down, slow or rate limiting (`429` with `Retry-After`) only delays them (backoff up to an hour, dropped after 10 tries or 24 hours) and never affects playback.
 
 Sync (on demand, and every 12 hours for each linked profile): Trakt's watched movies and episodes are marked watched here for titles in the library, matched by tmdb, imdb or tvdb id; what is watched here and missing on Trakt is sent with `/sync/history`; and, when `syncWatchlist` is on, the Trakt watchlist is added to the Tachyon watchlist. It is idempotent. `lastSync` is `{importedMovies, importedEpisodes, exportedMovies, exportedEpisodes, watchlistAdded, notInLibrary, skipped}` or `{error}`.
+
+## Categories and New & Hot
+
+Categories are ways into the library the way the big streaming services do it: genres, moods (from TMDB's tone keywords: "suspenseful", "hilarious"), where it was made, how long it is, decades and collections (book adaptations, true crime, hidden gems). Counts and items respect the profile's libraries and rating limit.
+
+| Route | What it does |
+|---|---|
+| `GET /categories?kind=all\|shows\|movies` | `{groups: [{id, name, items: [{id, name, count}]}]}`: Genres, Moods, Made in, How long you have, Collections. Empty categories are left out. |
+| `GET /categories/{id}?kind=&with=&sort=best\|newest\|added\|name&limit=&cursor=` | `{id, name, description, libraryCount, requestCount?, only?, narrow: [{id, name, count}], items: TitleCard[], nextCursor, toRequest?: RequestSuggestion[]}`. `with` is a `narrow` chip's id. `toRequest` (first page only, for profiles that may request) is what TMDB has in the category that the library doesn't, with `requestCount` its estimate of how many more. `only` is `shows` or `movies` when the category is one kind. |
+| `GET /new-hot?chip=&region=&days=` | New & Hot's For you: `{region, regionName, chips, chip, coming: [{date, title, reason, tags, backdrop, titleId?, mediaType, tmdbId?, action}], top?: {title, subtitle, items: [{rank, item: ChartItem, status, detail}]}, watching: [{card, people}], arrived: [{card, tag}]}`. `chip` is `all`, `shows`, `movies` or a genre chip from `chips`; it filters every part. `coming` looks `days` ahead (7, up to 60 for Coming soon): new episodes of shows the profile watches (action `remind` puts the show on My List, `listed` when it's there), what it requested arriving (`requested`) and films out soon like ones it finished (`request`). `top` merges the country's charts (the services' own Top 10s count double); `status` is `library`, `requested` or `none`. `watching` is what at least two profiles here played this week. `arrived` is what was added this week (`New`) and shows with new episodes (`New episodes`). |
+
+`GET /home` adds, after the recommendations, a row picked from the profile's taste (`category:{id}`) and four more category rows. Older apps show them as ordinary rows. Newer ones also read:
+
+- `about`: row id → `{subtitle?, category?, tags?, requests?}`. The line under the title, the category its title opens, card id → a short label ("84 min", "New episodes") and one title the library lacks, marked Request, to show after the third card.
+- `moods`: `{after, title, tiles: [{category, name, color, art}]}`. The "In the mood for something…" tiles, shown after the row `after`.
+- `band`: `{after, eyebrow, title, subtitle, category, backdrop, items: Card[], details}`. "Watch in one weekend", shown big after the mood tiles. `details` maps card id → "8 episodes · 7 h".
 
 ## Watch history from other services
 

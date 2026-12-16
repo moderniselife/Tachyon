@@ -1,0 +1,386 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package dev.tachyon.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.viewModelScope
+import coil3.compose.AsyncImage
+import dev.tachyon.android.AppContainer
+import dev.tachyon.android.data.Art
+import dev.tachyon.android.data.Band
+import dev.tachyon.android.data.CategoryGroup
+import dev.tachyon.android.data.CategoryPage
+import dev.tachyon.android.data.CategoryText
+import dev.tachyon.android.data.Load
+import dev.tachyon.android.data.Moods
+import dev.tachyon.android.data.RequestSuggestion
+import dev.tachyon.android.data.TitleCard
+import dev.tachyon.android.data.loading
+import dev.tachyon.android.util.Format
+import kotlinx.coroutines.launch
+
+// Categories (the approved Home / Categories / New & Hot design): Home's chips, the Categories
+// sheet, mood tiles, the weekend band, a title to request among a row's cards, and a category's page.
+
+/** A frosted pill (Home's All / Shows / Movies / Categories). */
+@Composable
+fun GlassPill(label: String, selected: Boolean = false, chevron: Boolean = false, onClick: () -> Unit) {
+    val tv = LocalIsTv.current
+    Row(
+        Modifier
+            .tvClickable(999f, tv, onClick)
+            .then(if (selected) Modifier.background(TColors.Text, CircleShape) else Modifier.glass(CircleShape, GlassWeight.Thin).border(0.5.dp, Color(0x2EFFFFFF), CircleShape))
+            .padding(horizontal = if (tv) 18.dp else 14.dp, vertical = if (tv) 9.dp else 7.dp)
+            .semantics { this.selected = selected },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, color = if (selected) TColors.Ground else TColors.Text, fontSize = if (tv) 16.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (chevron) Icon(TIcons.Down, contentDescription = null, tint = if (selected) TColors.Ground else TColors.Text, modifier = Modifier.size(if (tv) 15.dp else 13.dp))
+    }
+}
+
+/** All / Shows / Movies / Categories (a TV leaves out All: Home is where it is). */
+@Composable
+fun HomeChips(onShows: (() -> Unit)?, onMovies: (() -> Unit)?, onCategories: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    Row(modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!tv) GlassPill("All", selected = true) {}
+        onShows?.let { GlassPill("Shows", onClick = it) }
+        onMovies?.let { GlassPill("Movies", onClick = it) }
+        GlassPill("Categories", chevron = true, onClick = onCategories)
+    }
+}
+
+/** Every way into the library, grouped, with a box to find one. */
+@Composable
+fun CategorySheet(app: AppContainer, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val tv = LocalIsTv.current
+    var kind by remember { mutableStateOf("all") }
+    var find by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf<Load<List<CategoryGroup>>>(Load.Loading) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(kind, attempt) { state = loading { app.api.categories(kind) } }
+    val q = find.trim().lowercase()
+    val pad = if (tv) 64.dp else 20.dp
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF15161C)).statusBarsPadding().padding(top = if (tv) 40.dp else 12.dp)) {
+            Row(Modifier.padding(horizontal = pad).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Categories", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 34.sp else 24.sp, color = TColors.Text, modifier = Modifier.weight(1f).semantics { heading() })
+                if (!tv) Text("Done", color = TColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.tvClickable(8f, false, onDismiss).padding(12.dp))
+            }
+            Column(Modifier.padding(horizontal = pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!tv) TTextField(find, { find = it }, "Find a category: heist, '90s, Korean…")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
+                    listOf("all" to "Everything", "shows" to "Shows", "movies" to "Movies").forEach { (k, label) ->
+                        GlassPill(label, selected = kind == k) { kind = k }
+                    }
+                }
+            }
+            when (val s = state) {
+                is Load.Ok -> {
+                    val groups = s.value.mapNotNull { g ->
+                        val items = if (q.isEmpty()) g.items else g.items.filter { q in it.name.lowercase() }
+                        if (items.isEmpty()) null else g.copy(items = items)
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = pad, end = pad, bottom = 40.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 26.dp else 20.dp)) {
+                        if (groups.isEmpty()) item { Text(if (q.isEmpty()) "Nothing here yet." else "No category matches “$find”.", color = TColors.Ink2) }
+                        items(groups, key = { it.id }) { g ->
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(g.name, color = TColors.Text.copy(alpha = 0.62f), fontSize = if (tv) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                                FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    g.items.forEach { c ->
+                                        Row(
+                                            Modifier.tvClickable(999f, tv) { onPick(c.id) }
+                                                .background(Color(0x14FFFFFF), CircleShape).border(0.5.dp, Color(0x1AFFFFFF), CircleShape)
+                                                .padding(horizontal = if (tv) 18.dp else 13.dp, vertical = if (tv) 10.dp else 8.dp)
+                                                .semantics(mergeDescendants = true) { if (g.id != "moods") contentDescription = "${c.name}, ${c.count} titles" },
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(c.name, color = TColors.Text, fontSize = if (tv) 16.sp else 14.sp, fontWeight = FontWeight.Medium)
+                                            if (g.id != "moods") Text(CategoryText.shortCount(c.count), color = TColors.Text.copy(alpha = 0.55f), fontSize = if (tv) 13.sp else 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                is Load.Err -> ErrorView(s.message, { attempt++ })
+                Load.Loading -> Spinner()
+            }
+        }
+    }
+}
+
+/** "In the mood for something…": a tile per mood. Two columns on a phone, one row on a TV. */
+@Composable
+fun MoodTiles(moods: Moods, openCategory: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = if (tv) 48.dp else 20.dp
+    Section(moods.title) {
+        @Composable
+        fun tile(t: dev.tachyon.android.data.MoodTile, modifier: Modifier) {
+            Box(
+                modifier.height(if (tv) 96.dp else 64.dp).tvClickable(12f, tv) { openCategory(t.category) }
+                    .clip(RoundedCornerShape(12.dp)).background(Format.parseColor(t.color, TColors.Fill))
+                    .semantics(mergeDescendants = true) { contentDescription = t.name },
+            ) {
+                t.art?.let { art ->
+                    ArtBox(
+                        art, "", ArtKind.Poster,
+                        Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-14).dp).width(if (tv) 80.dp else 66.dp).aspectRatio(2f / 3f)
+                            .rotate(12f).shadow(9.dp, RoundedCornerShape(6.dp)).alpha(0.85f),
+                        corner = 6.dp, showTitleWhenEmpty = false,
+                    )
+                }
+                Text(
+                    t.name, color = TColors.Text, fontSize = if (tv) 18.sp else 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp, end = 60.dp),
+                )
+            }
+        }
+        if (tv) {
+            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(moods.tiles, key = { it.category }) { tile(it, Modifier.width(220.dp)) }
+            }
+        } else {
+            Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                moods.tiles.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { tile(it, Modifier.weight(1f)) }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A collection shown big: its own backdrop, a few titles, and the way into all of it. */
+@Composable
+fun BandView(band: Band, open: (TitleCard) -> Unit, openCategory: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = if (tv) 48.dp else 20.dp
+    val accent = LocalAccent.current
+    Box(Modifier.fillMaxWidth()) {
+        band.backdrop?.let { b ->
+            ArtBox(Art(backdrop = b), "", ArtKind.Backdrop, Modifier.matchParentSize().alpha(0.45f), corner = 0.dp, showTitleWhenEmpty = false)
+        }
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to TColors.Ground, 0.3f to TColors.Ground.copy(alpha = 0.5f), 0.75f to TColors.Ground.copy(alpha = 0.75f), 1f to TColors.Ground)))
+        Column(Modifier.padding(vertical = if (tv) 32.dp else 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(band.eyebrow, color = accent, fontSize = if (tv) 14.sp else 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(band.title, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 36.sp else 26.sp, color = TColors.Text, modifier = Modifier.semantics { heading() })
+                Text(band.subtitle, color = TColors.Text.copy(alpha = 0.72f), fontSize = if (tv) 16.sp else 13.sp)
+            }
+            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
+                items(band.items, key = { it.id }) { c ->
+                    val w = if (tv) 240.dp else 150.dp
+                    Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ArtBox(c.art, c.title, ArtKind.Thumb, Modifier.width(w).aspectRatio(16f / 9f).tvClickable(14f, tv) { open(c) }, corner = 14.dp, titleSize = 14)
+                        Text(c.title, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        band.details[c.id]?.let { Text(it, color = TColors.Text.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1) }
+                    }
+                }
+            }
+            Text(
+                "See the collection", color = TColors.Ground, fontSize = if (tv) 16.sp else 13.5.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = pad).tvClickable(999f, tv) { openCategory(band.category) }.background(TColors.Text, CircleShape).padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+/** A short label on a card ("84 min", "New episodes", "Request"). */
+@Composable
+fun CardTag(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text, color = TColors.Text, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        modifier = modifier.padding(6.dp).glass(CircleShape, GlassWeight.Thin).background(TColors.Ground.copy(alpha = 0.5f), CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
+    )
+}
+
+/** A title the server doesn't have, among a row's cards: its page, where it can be requested. */
+@Composable
+fun RequestPosterCard(item: RequestSuggestion, openTmdb: (String, Long) -> Unit) {
+    val tv = LocalIsTv.current
+    val w = if (tv) 112.dp else 124.dp
+    Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv) { openTmdb(item.mediaType, item.tmdbId) }.clip(RoundedCornerShape(14.dp)).background(TColors.Fill1)
+                .semantics(mergeDescendants = true) { contentDescription = "${item.title}, not on the server, ${if (item.requested) "requested" else "can be requested"}" },
+        ) {
+            item.poster?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+            CardTag(if (item.requested) "Requested" else "Request", Modifier.align(Alignment.BottomStart))
+        }
+        Text(item.title, color = TColors.Text, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+class CategoryVm(private val app: AppContainer, val id: String) : androidx.lifecycle.ViewModel() {
+    var page by mutableStateOf<Load<CategoryPage>>(Load.Loading); private set
+    var more by mutableStateOf<List<TitleCard>>(emptyList()); private set
+    var cursor by mutableStateOf<String?>(null); private set
+    var loadingMore by mutableStateOf(false); private set
+    var kind by mutableStateOf("all"); private set
+    var chip by mutableStateOf<String?>(null); private set
+    var sort by mutableStateOf("best"); private set
+    var asked by mutableStateOf<Set<String>>(emptySet()); private set
+
+    init { refresh() }
+
+    fun refresh() {
+        val (k, c, s) = Triple(kind, chip, sort)
+        viewModelScope.launch {
+            more = emptyList()
+            page = loading { app.api.category(id, k, c, s) }
+            cursor = (page as? Load.Ok)?.value?.nextCursor
+        }
+    }
+
+    fun pickKind(k: String) { kind = k; refresh() }
+    fun pickChip(c: String?) { chip = c; refresh() }
+    fun pickSort(s: String) { sort = s; refresh() }
+
+    fun loadMore() {
+        val c = cursor ?: return
+        if (loadingMore) return
+        loadingMore = true
+        viewModelScope.launch {
+            runCatching { app.api.category(id, kind, chip, sort, limit = 200, cursor = c) }.onSuccess {
+                more = more + it.items
+                cursor = it.nextCursor
+            }
+            loadingMore = false
+        }
+    }
+
+    fun request(r: RequestSuggestion) {
+        viewModelScope.launch {
+            runCatching { app.api.createRequest(r.mediaType, r.tmdbId) }.onSuccess { asked = asked + "${r.mediaType}-${r.tmdbId}" }
+        }
+    }
+}
+
+private val SORTS = listOf("best" to "Best rated", "newest" to "Newest", "added" to "Recently added", "name" to "A to Z")
+
+/** One category: what the library has, narrowed and sorted, and what it could ask for. */
+@Composable
+fun CategoryScreen(vm: CategoryVm, open: (TitleCard) -> Unit, openTmdb: (String, Long) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = if (tv) 48.dp else 20.dp
+    val inset = LocalTopInset.current
+    var sortMenu by remember { mutableStateOf(false) }
+    when (val s = vm.page) {
+        Load.Loading -> Spinner()
+        is Load.Err -> ErrorView(s.message, vm::refresh)
+        is Load.Ok -> {
+            val p = s.value
+            val items = p.items + vm.more
+            AmbientArt(items.firstOrNull { it.art.backdrop != null }?.art)
+            val columns = if (tv) 7 else 3
+            LazyVerticalGrid(
+                GridCells.Fixed(columns), Modifier.fillMaxSize().focusGroup(),
+                contentPadding = PaddingValues(start = pad, end = pad, top = inset + if (tv) 24.dp else 60.dp, bottom = if (tv) 40.dp else 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 14.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        Text(p.name, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 48.sp else 34.sp, lineHeight = if (tv) 50.sp else 36.sp, color = TColors.Text, modifier = Modifier.semantics { heading() })
+                        Text(CategoryText.pageLine(p), color = TColors.Text.copy(alpha = 0.75f), fontSize = if (tv) 17.sp else 14.sp, lineHeight = if (tv) 24.sp else 20.sp)
+                        Row(Modifier.fillMaxWidth().focusGroup(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (p.only == null) listOf("all" to "All", "shows" to "Shows", "movies" to "Movies").forEach { (k, label) -> Chip(label, vm.kind == k) { vm.pickKind(k) } }
+                            Spacer(Modifier.weight(1f))
+                            Box {
+                                Row(Modifier.tvClickable(8f, tv) { sortMenu = true }.padding(vertical = 6.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(SORTS.firstOrNull { it.first == vm.sort }?.second ?: "Best rated", color = TColors.Text.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Icon(TIcons.Down, contentDescription = null, tint = TColors.Ink2, modifier = Modifier.size(14.dp))
+                                }
+                                DropdownMenu(sortMenu, { sortMenu = false }) {
+                                    SORTS.forEach { (k, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { sortMenu = false; vm.pickSort(k) }) }
+                                }
+                            }
+                        }
+                        if (p.narrow.isNotEmpty()) {
+                            Text("Narrow it down", color = TColors.Text.copy(alpha = 0.62f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                p.narrow.forEach { n ->
+                                    val on = vm.chip == n.id
+                                    Text(
+                                        n.name, color = if (on) TColors.Ground else TColors.Text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.tvClickable(999f, tv) { vm.pickChip(if (on) null else n.id) }
+                                            .then(if (on) Modifier.background(TColors.Text, CircleShape) else Modifier.border(0.5.dp, Color(0x38FFFFFF), CircleShape))
+                                            .padding(horizontal = 12.dp, vertical = 7.dp).semantics { selected = on },
+                                    )
+                                }
+                            }
+                        }
+                        Text("In your library", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp))
+                        if (items.isEmpty()) Text("Nothing in your library fits${if (vm.chip == null) "" else " with that filter"} yet.", color = TColors.Ink2)
+                    }
+                }
+                items(items, key = { it.id }) { c -> PosterCard(c, { open(c) }, Modifier.fillMaxWidth()) }
+                if (vm.cursor != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TButton(if (vm.loadingMore) "Loading…" else if (p.libraryCount - items.size <= 200) "Show all ${p.libraryCount}" else "Show more", vm::loadMore)
+                    }
+                }
+                if (p.toRequest.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+                        Text("Not on the server yet", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+                        Text("Popular in this category: ask and it arrives on its own", color = TColors.Text.copy(alpha = 0.65f), fontSize = 12.5.sp)
+                        LazyRow(Modifier.focusGroup().padding(top = 4.dp), contentPadding = PaddingValues(vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(p.toRequest, key = { "${it.mediaType}-${it.tmdbId}" }) { r ->
+                                val w = if (tv) 140.dp else 112.dp
+                                val done = r.requested || "${r.mediaType}-${r.tmdbId}" in vm.asked
+                                Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv) { openTmdb(r.mediaType, r.tmdbId) }.clip(RoundedCornerShape(14.dp)).background(TColors.Fill1).alpha(0.88f)) {
+                                        r.poster?.let { AsyncImage(model = it, contentDescription = r.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+                                    }
+                                    Text(r.title, color = TColors.Text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    SmallPill(if (done) "Requested" else "Request", if (done) TIcons.Check else TIcons.Plus) { if (!done) vm.request(r) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

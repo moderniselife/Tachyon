@@ -1,0 +1,131 @@
+package dev.tachyon.android.data
+
+import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+
+// Categories (docs/api.md "Categories and New & Hot"): the sheet, a page per category, what Home
+// says about its rows, the mood tiles, the weekend band, and New & Hot's For you. Every field
+// has a default so older servers keep working.
+
+@Serializable
+data class CategoryRef(val id: String, val name: String = "", val count: Int = 0)
+
+@Serializable
+data class CategoryGroup(val id: String, val name: String = "", val items: List<CategoryRef> = emptyList())
+
+@Serializable
+data class CategoryGroups(val groups: List<CategoryGroup> = emptyList())
+
+@Serializable
+data class CategoryPage(
+    val id: String,
+    val name: String = "",
+    val description: String = "",
+    val libraryCount: Int = 0,
+    val requestCount: Int? = null,
+    /** "shows" or "movies" when the category is one kind (no All / Shows / Movies switch). */
+    val only: String? = null,
+    val narrow: List<CategoryRef> = emptyList(),
+    val items: List<TitleCard> = emptyList(),
+    val nextCursor: String? = null,
+    val toRequest: List<RequestSuggestion> = emptyList(),
+)
+
+/** What Home says about one of its rows (`HomeData.about[row.id]`). */
+@Serializable
+data class RowAbout(
+    val subtitle: String? = null,
+    val category: String? = null,
+    /** Card id → a short label ("84 min", "New episodes"). */
+    val tags: Map<String, String> = emptyMap(),
+    /** Shown after the third card, marked Request. */
+    val requests: List<RequestSuggestion> = emptyList(),
+)
+
+@Serializable
+data class MoodTile(val category: String, val name: String = "", val color: String = "#25262C", val art: Art? = null)
+
+@Serializable
+data class Moods(val after: String = "", val title: String = "", val tiles: List<MoodTile> = emptyList())
+
+/** A collection shown big ("Watch in one weekend"). */
+@Serializable
+data class Band(
+    val after: String = "",
+    val eyebrow: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val category: String = "",
+    val backdrop: String? = null,
+    val items: List<TitleCard> = emptyList(),
+    /** Card id → "8 episodes · 7 h". */
+    val details: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class NewHotChip(val id: String, val name: String = "")
+
+@Serializable
+data class ComingItem(
+    /** YYYY-MM-DD. */
+    val date: String = "",
+    val title: String = "",
+    val reason: String = "",
+    val tags: String = "",
+    val backdrop: String? = null,
+    val titleId: String? = null,
+    val mediaType: String = "movie",
+    val tmdbId: Long? = null,
+    /** remind, listed, request, requested or none. */
+    val action: String = "none",
+)
+
+@Serializable
+data class TopEntry(val rank: Int, val item: ChartItem, val status: String = "none", val detail: String = "")
+
+@Serializable
+data class TopList(val title: String = "", val subtitle: String = "", val items: List<TopEntry> = emptyList())
+
+@Serializable
+data class WatchingHere(val card: TitleCard, val people: Int = 0)
+
+@Serializable
+data class ArrivedItem(val card: TitleCard, val tag: String = "")
+
+@Serializable
+data class NewHotForYou(
+    val region: String = "",
+    val regionName: String = "",
+    val chips: List<NewHotChip> = emptyList(),
+    val chip: String = "all",
+    val coming: List<ComingItem> = emptyList(),
+    val top: TopList? = null,
+    val watching: List<WatchingHere> = emptyList(),
+    val arrived: List<ArrivedItem> = emptyList(),
+)
+
+object CategoryText {
+    /** "1.2K" for 1,234. */
+    fun shortCount(n: Int): String {
+        if (n < 1000) return n.toString()
+        val k = n / 1000.0
+        return if (k >= 10) "${Math.round(k)}K" else "${Math.round(k * 10) / 10.0}K"
+    }
+
+    /** "THU" and "18" for a YYYY-MM-DD date. */
+    fun dayParts(date: String): Pair<String, String> = try {
+        val d = LocalDate.parse(date)
+        d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase() to d.dayOfMonth.toString()
+    } catch (_: Exception) {
+        "" to ""
+    }
+
+    /** "Heist. 42 titles in your library, 18 more you can ask for." */
+    fun pageLine(p: CategoryPage): String {
+        val asks = p.requestCount ?: 0
+        val more = if (asks > 0 && p.toRequest.isNotEmpty()) ", $asks more you can ask for" else ""
+        return "${p.description} ${p.libraryCount} ${if (p.libraryCount == 1) "title" else "titles"} in your library$more.".trim()
+    }
+}

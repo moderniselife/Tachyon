@@ -82,7 +82,15 @@ data class Row(
 }
 
 @Serializable
-data class HomeData(val hero: Hero? = null, val rows: List<Row> = emptyList(), val charts: List<Chart> = emptyList())
+data class HomeData(
+    val hero: Hero? = null,
+    val rows: List<Row> = emptyList(),
+    val charts: List<Chart> = emptyList(),
+    /** Row id → what Home says about it (a line, a category, card labels, titles to request). */
+    val about: Map<String, RowAbout> = emptyMap(),
+    val moods: Moods? = null,
+    val band: Band? = null,
+)
 
 @Serializable
 data class Library(

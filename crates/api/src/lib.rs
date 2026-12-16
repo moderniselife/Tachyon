@@ -14,6 +14,7 @@ pub mod backdrop;
 pub mod badges;
 pub mod book_requests;
 pub mod canary;
+pub mod categories;
 pub mod chanhealth;
 mod channels;
 pub mod charts;
@@ -44,6 +45,7 @@ pub mod media_wanted;
 mod missing;
 pub mod music_discover;
 pub mod music_requests;
+pub mod newhot;
 pub mod notify;
 mod opensubs;
 pub mod parental;
@@ -379,6 +381,8 @@ where
         .merge(downloads::router())
         .merge(people::router())
         .merge(discover::router())
+        .merge(categories::router())
+        .merge(newhot::router())
         .merge(missing::router())
         .merge(preview::router())
         .merge(accounts::router())
@@ -901,6 +905,42 @@ async fn home(
             .or_else(|| home.rows.iter().position(|r| r.id == "continue"))
             .map_or(0, |i| i + 1);
         home.rows.insert(at, row);
+    }
+    // Categories: a row from the profile's taste, the mood tiles, "Watch in one weekend" and a few
+    // more category rows, after the recommendations and before the libraries' own rows. They
+    // leave out what the rows above them already show.
+    {
+        let at = home
+            .rows
+            .iter()
+            .rposition(|r| {
+                matches!(r.id.as_str(), "continue" | "top-picks" | "watchlist")
+                    || r.id.starts_with("for-you:")
+            })
+            .map_or(0, |i| i + 1);
+        let taken: std::collections::HashSet<i64> = home.rows[..at]
+            .iter()
+            .flat_map(|r| r.items.iter())
+            .filter_map(|c| match c {
+                dto::Card::Title(t) => t.id.parse().ok(),
+                dto::Card::Episode(_) => None,
+            })
+            .chain(home.hero.as_ref().and_then(|h| h.card.id.parse().ok()))
+            .collect();
+        let kid = q.max_age.is_some_and(|m| m <= 8);
+        let extras = match discover::signals(state.catalog.pool(), a.profile).await {
+            Ok(sig) => categories::home_extras(&state, &a, &q, &sig, &taken, kid).await,
+            Err(e) => Err(e),
+        };
+        match extras {
+            Ok(x) => {
+                home.rows.splice(at..at, x.rows);
+                home.about = x.about;
+                home.moods = x.moods;
+                home.band = x.band;
+            }
+            Err(e) => tracing::warn!("home categories: {e:?}"),
+        }
     }
     home.charts = charts
         .into_iter()

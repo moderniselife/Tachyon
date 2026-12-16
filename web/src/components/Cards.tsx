@@ -69,11 +69,12 @@ function WatchlistButton({ id }: { id: string }) {
 }
 
 /** 2:3 poster. `caption` adds name and meta underneath (library grid). */
-export function PosterCard({ item, caption = false, badge = true }: { item: TitleCard; caption?: boolean; badge?: boolean }) {
+export function PosterCard({ item, caption = false, badge = true, tag }: { item: TitleCard; caption?: boolean; badge?: boolean; tag?: string }) {
   return (
-    <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}`} data-title={item.kind === 'movie' || item.kind === 'show' ? item.id : undefined}>
+    <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}${tag ? `, ${tag}` : ''}`} data-title={item.kind === 'movie' || item.kind === 'show' ? item.id : undefined}>
       <Art art={item.art} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
-        {badge && item.badge && <Badge badge={item.badge} className="card-badge" />}
+        {badge && item.badge && !tag && <Badge badge={item.badge} className="card-badge" />}
+        {tag && <span className="card-tag" aria-hidden="true">{tag}</span>}
         {(item.kind === 'movie' || item.kind === 'show') && <WatchlistButton id={item.id} />}
         {item.progress != null && item.progress > 0 && item.progress < 1 && (
           <div className="pbar" aria-hidden="true">
@@ -115,7 +116,7 @@ export function PosterSkeleton({ caption = false }: { caption?: boolean }) {
 }
 
 /** Horizontally scrolling row with a heading. */
-export function Row({ title, id, children, className = '', href }: { title: string; id: string; children: ReactNode; className?: string; href?: string }) {
+export function Row({ title, id, children, className = '', href, subtitle }: { title: string; id: string; children: ReactNode; className?: string; href?: string; subtitle?: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const { mode } = useSettings();
   // what this row showed, and what happened with it (recommendations learn from it)
@@ -132,6 +133,7 @@ export function Row({ title, id, children, className = '', href }: { title: stri
       <h2 id={`row-${id}`} className="row-title">
         {href ? <Link to={href} className="row-title-link focusable">{title}<IconChevronRight size={16} /></Link> : title}
       </h2>
+      {subtitle && <p className="row-why">{subtitle}</p>}
       <div className="row-wrap">
         <div className="row-scroll" ref={scroller}>{children}</div>
         {mode === 'desktop' && (

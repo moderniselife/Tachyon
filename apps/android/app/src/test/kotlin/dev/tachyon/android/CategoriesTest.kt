@@ -1,0 +1,54 @@
+package dev.tachyon.android
+
+import dev.tachyon.android.data.CategoryPage
+import dev.tachyon.android.data.CategoryText
+import dev.tachyon.android.data.HomeData
+import dev.tachyon.android.data.NewHotForYou
+import dev.tachyon.android.data.TachyonJson
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CategoriesTest {
+    @Test
+    fun readsACategoryPageWithFieldsLeftOut() {
+        val p = TachyonJson.decodeFromString(
+            CategoryPage.serializer(),
+            """{"id":"heist","name":"Heist","description":"Crews and vaults.","libraryCount":42,"requestCount":18,"narrow":[{"id":"shows","name":"Shows","count":9}],"nextCursor":"24"}""",
+        )
+        assertEquals(9, p.narrow.first().count)
+        assertEquals(emptyList<Any>(), p.toRequest)
+        assertEquals("Crews and vaults. 42 titles in your library.", CategoryText.pageLine(p))
+    }
+
+    @Test
+    fun readsHomeExtrasAndOlderServers() {
+        val h = TachyonJson.decodeFromString(
+            HomeData.serializer(),
+            """{"rows":[],"about":{"category:short":{"subtitle":"Under 90 minutes","category":"short","tags":{"t1":"84 min"}}},"moods":{"after":"category:short","title":"In the mood for something…","tiles":[{"category":"cosy","name":"Cosy","color":"#2B3B2E"}]}}""",
+        )
+        assertEquals("84 min", h.about["category:short"]?.tags?.get("t1"))
+        assertEquals("cosy", h.moods?.tiles?.first()?.category)
+        assertNull(h.band)
+        assertEquals(emptyMap<String, Any>(), TachyonJson.decodeFromString(HomeData.serializer(), """{"rows":[]}""").about)
+    }
+
+    @Test
+    fun readsNewHotForYouAndDates() {
+        val n = TachyonJson.decodeFromString(
+            NewHotForYou.serializer(),
+            """{"region":"AU","chips":[{"id":"all","name":"Everything"}],"coming":[{"date":"2026-12-18","title":"Severance","reason":"You watched season 1","titleId":"t9","mediaType":"tv","tmdbId":95396,"action":"remind"}]}""",
+        )
+        assertEquals("remind", n.coming.first().action)
+        assertNull(n.top)
+        assertEquals("18", CategoryText.dayParts("2026-12-18").second)
+        assertEquals("" to "", CategoryText.dayParts("nope"))
+    }
+
+    @Test
+    fun shortCounts() {
+        assertEquals("999", CategoryText.shortCount(999))
+        assertEquals("1.2K", CategoryText.shortCount(1234))
+        assertEquals("13K", CategoryText.shortCount(12_600))
+    }
+}

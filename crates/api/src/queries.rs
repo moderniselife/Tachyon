@@ -1131,6 +1131,9 @@ impl Q<'_> {
             hero,
             rows,
             charts: vec![],
+            about: Default::default(),
+            moods: None,
+            band: None,
         })
     }
 

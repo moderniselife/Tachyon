@@ -1,0 +1,204 @@
+import Foundation
+
+// Categories (docs/api.md "Categories and New & Hot"): the sheet, a page per category, what Home
+// says about its rows (a line, a category, card labels, a title to request), the mood tiles,
+// the weekend band, and New & Hot's For you. Every field is read with decodeIfPresent where a
+// server could leave it out, so older servers keep working.
+
+public struct CategoryRef: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let count: Int
+}
+
+public struct CategoryGroup: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let items: [CategoryRef]
+
+    public init(id: String, name: String, items: [CategoryRef]) {
+        self.id = id
+        self.name = name
+        self.items = items
+    }
+}
+
+struct CategoryGroups: Decodable { let groups: [CategoryGroup] }
+
+public struct CategoryPage: Decodable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let libraryCount: Int
+    public let requestCount: Int?
+    /// "shows" or "movies" when the category is one kind (no All / Shows / Movies switch).
+    public let only: String?
+    public let narrow: [CategoryRef]
+    public let items: [TitleCard]
+    public let nextCursor: String?
+    public let toRequest: [RequestSuggestion]
+
+    enum CodingKeys: String, CodingKey { case id, name, description, libraryCount, requestCount, only, narrow, items, nextCursor, toRequest }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        libraryCount = try c.decodeIfPresent(Int.self, forKey: .libraryCount) ?? 0
+        requestCount = try c.decodeIfPresent(Int.self, forKey: .requestCount)
+        only = try c.decodeIfPresent(String.self, forKey: .only)
+        narrow = try c.decodeIfPresent([CategoryRef].self, forKey: .narrow) ?? []
+        items = try c.decodeIfPresent([TitleCard].self, forKey: .items) ?? []
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        toRequest = try c.decodeIfPresent([RequestSuggestion].self, forKey: .toRequest) ?? []
+    }
+}
+
+/// What Home says about one of its rows (`HomeData.about[row.id]`).
+public struct RowAbout: Decodable, Hashable, Sendable {
+    public let subtitle: String?
+    public let category: String?
+    /// Card id → a short label ("84 min", "New episodes").
+    public let tags: [String: String]
+    /// Shown after the third card, marked Request.
+    public let requests: [RequestSuggestion]
+
+    enum CodingKeys: String, CodingKey { case subtitle, category, tags, requests }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        category = try c.decodeIfPresent(String.self, forKey: .category)
+        tags = try c.decodeIfPresent([String: String].self, forKey: .tags) ?? [:]
+        requests = try c.decodeIfPresent([RequestSuggestion].self, forKey: .requests) ?? []
+    }
+}
+
+public struct MoodTile: Decodable, Hashable, Identifiable, Sendable {
+    public let category: String
+    public let name: String
+    /// #RRGGBB.
+    public let color: String
+    public let art: Art?
+    public var id: String { category }
+}
+
+public struct Moods: Decodable, Hashable, Sendable {
+    /// The row the tiles come after.
+    public let after: String
+    public let title: String
+    public let tiles: [MoodTile]
+}
+
+/// A collection shown big ("Watch in one weekend").
+public struct Band: Decodable, Hashable, Sendable {
+    public let after: String
+    public let eyebrow: String
+    public let title: String
+    public let subtitle: String
+    public let category: String
+    public let backdrop: String?
+    public let items: [TitleCard]
+    /// Card id → "8 episodes · 7 h".
+    public let details: [String: String]
+}
+
+// MARK: New & Hot: For you
+
+public struct NewHotChip: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+}
+
+public struct ComingItem: Decodable, Hashable, Identifiable, Sendable {
+    /// YYYY-MM-DD.
+    public let date: String
+    public let title: String
+    public let reason: String
+    public let tags: String
+    public let backdrop: String?
+    public let titleId: String?
+    public let mediaType: String
+    public let tmdbId: Int?
+    /// remind, listed, request, requested or none.
+    public let action: String
+    public var id: String { "\(date)-\(title)" }
+}
+
+public struct TopEntry: Decodable, Hashable, Identifiable, Sendable {
+    public let rank: Int
+    public let item: ChartItem
+    /// library, requested or none.
+    public let status: String
+    public let detail: String
+    public var id: String { "\(item.mediaType)-\(item.tmdbId)" }
+}
+
+public struct TopList: Decodable, Hashable, Sendable {
+    public let title: String
+    public let subtitle: String
+    public let items: [TopEntry]
+}
+
+public struct WatchingHere: Decodable, Hashable, Identifiable, Sendable {
+    public let card: TitleCard
+    public let people: Int
+    public var id: String { card.id }
+}
+
+public struct ArrivedItem: Decodable, Hashable, Identifiable, Sendable {
+    public let card: TitleCard
+    public let tag: String
+    public var id: String { card.id }
+}
+
+public struct NewHotForYou: Decodable, Hashable, Sendable {
+    public let region: String
+    public let regionName: String
+    public let chips: [NewHotChip]
+    public let chip: String
+    public let coming: [ComingItem]
+    public let top: TopList?
+    public let watching: [WatchingHere]
+    public let arrived: [ArrivedItem]
+}
+
+public enum CategoryText {
+    /// "1.2K" for 1,234.
+    public static func shortCount(_ n: Int) -> String {
+        if n < 1000 { return String(n) }
+        let k = Double(n) / 1000
+        return k >= 10 ? "\(Int(k.rounded()))K" : String(format: "%.1fK", (k * 10).rounded() / 10)
+    }
+
+    /// "THU" and "18" for a YYYY-MM-DD date.
+    public static func dayParts(_ date: String) -> (dow: String, day: String) {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        guard let d = f.date(from: date) else { return ("", "") }
+        let w = DateFormatter()
+        w.dateFormat = "EEE"
+        let cal = Calendar.current
+        return (w.string(from: d).uppercased(), String(cal.component(.day, from: d)))
+    }
+}
+
+public extension TachyonClient {
+    /// kind: all, shows or movies.
+    func categories(kind: String = "all") async throws -> [CategoryGroup] {
+        let r: CategoryGroups = try await get("/categories", query: ["kind": kind])
+        return r.groups
+    }
+
+    func category(_ id: String, kind: String = "all", with chip: String? = nil, sort: String = "best", limit: Int = 24, cursor: String? = nil) async throws -> CategoryPage {
+        try await get("/categories/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)",
+                      query: ["kind": kind, "with": chip, "sort": sort, "limit": String(limit), "cursor": cursor])
+    }
+
+    /// New & Hot's For you (days 7) or Coming soon (days 60), filtered by a chip.
+    func newHot(chip: String = "all", region: String? = nil, days: Int = 7) async throws -> NewHotForYou {
+        try await get("/new-hot", query: ["chip": chip, "region": region, "days": String(days)])
+    }
+}

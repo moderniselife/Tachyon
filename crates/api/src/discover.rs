@@ -102,7 +102,7 @@ fn kids_name(id: &str) -> Option<&'static str> {
     })
 }
 
-fn genre_index(id: &str) -> Option<usize> {
+pub(crate) fn genre_index(id: &str) -> Option<usize> {
     GENRES.iter().position(|g| g.0 == id)
 }
 
@@ -816,7 +816,7 @@ pub struct Scored {
 }
 
 /// Noise in [0, 1) from a title and the day's seed: the same all day, different tomorrow.
-fn noise(id: i64, seed: u64) -> f32 {
+pub(crate) fn noise(id: i64, seed: u64) -> f32 {
     let mut x = (id as u64) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -1496,7 +1496,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/titles/:id/not-interested", post(not_interested))
 }
 
-fn allowed_fn<'a>(q: &'a Q<'a>) -> impl Fn(&Item) -> bool + 'a {
+pub(crate) fn allowed_fn<'a>(q: &'a Q<'a>) -> impl Fn(&Item) -> bool + 'a {
     move |it: &Item| {
         q.allowed
             .as_ref()
@@ -1986,7 +1986,7 @@ pub fn trending_pick(
     best(false)
 }
 
-fn day_seed(profile: ProfileId) -> u64 {
+pub(crate) fn day_seed(profile: ProfileId) -> u64 {
     (Utc::now().timestamp() / 86_400) as u64
         ^ (profile.0 as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)
 }

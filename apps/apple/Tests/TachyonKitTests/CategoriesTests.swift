@@ -1,0 +1,44 @@
+import XCTest
+@testable import TachyonKit
+
+final class CategoriesTests: XCTestCase {
+    func testReadsACategoryPageWithFieldsLeftOut() throws {
+        let p = try JSONDecoder().decode(CategoryPage.self, from: Data("""
+        {"id":"heist","name":"Heist","libraryCount":42,"narrow":[{"id":"shows","name":"Shows","count":9}],"nextCursor":"24"}
+        """.utf8))
+        XCTAssertEqual(p.libraryCount, 42)
+        XCTAssertEqual(p.narrow.first?.count, 9)
+        XCTAssertEqual(p.items, [])
+        XCTAssertEqual(p.toRequest, [])
+        XCTAssertNil(p.only)
+        XCTAssertEqual(p.description, "")
+    }
+
+    func testReadsWhatHomeSaysAboutARow() throws {
+        let about = try JSONDecoder().decode([String: RowAbout].self, from: Data("""
+        {"category:short":{"subtitle":"Under 90 minutes","category":"short","tags":{"t1":"84 min"}},"for-you:1":{}}
+        """.utf8))
+        XCTAssertEqual(about["category:short"]?.tags["t1"], "84 min")
+        XCTAssertEqual(about["for-you:1"]?.requests, [])
+        XCTAssertNil(about["for-you:1"]?.category)
+    }
+
+    func testReadsNewHotForYou() throws {
+        let n = try JSONDecoder().decode(NewHotForYou.self, from: Data("""
+        {"region":"AU","regionName":"Australia","chips":[{"id":"all","name":"Everything"}],"chip":"all",
+         "coming":[{"date":"2026-12-18","title":"Severance","reason":"You watched season 1","tags":"Drama","backdrop":null,
+                    "titleId":"t9","mediaType":"tv","tmdbId":95396,"action":"remind"}],
+         "watching":[],"arrived":[]}
+        """.utf8))
+        XCTAssertEqual(n.coming.first?.action, "remind")
+        XCTAssertNil(n.top)
+        XCTAssertEqual(CategoryText.dayParts("2026-12-18").day, "18")
+        XCTAssertEqual(CategoryText.dayParts("not a date").day, "")
+    }
+
+    func testShortCounts() {
+        XCTAssertEqual(CategoryText.shortCount(999), "999")
+        XCTAssertEqual(CategoryText.shortCount(1234), "1.2K")
+        XCTAssertEqual(CategoryText.shortCount(12_600), "13K")
+    }
+}

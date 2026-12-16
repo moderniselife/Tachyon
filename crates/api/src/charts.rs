@@ -1556,6 +1556,26 @@ async fn current_in(
     })
 }
 
+/// The charts for the country asked for (else the caller's, else the server's), and which
+/// country that turned out to be.
+pub(crate) async fn for_region(
+    state: &ApiState,
+    a: &Authed,
+    headers: &axum::http::HeaderMap,
+    asked: Option<String>,
+) -> Result<(Vec<Chart>, String), ApiError> {
+    let asked = asked
+        .filter(|r| !r.trim().is_empty())
+        .or_else(|| connection_country(headers));
+    let charts = current_in(state, a, asked.as_deref()).await?;
+    let b = built().lock().unwrap();
+    let region = asked
+        .map(|r| r.to_uppercase())
+        .filter(|r| b.by_region.iter().any(|(c, _)| c == r))
+        .unwrap_or_else(|| b.region.clone());
+    Ok((charts, region))
+}
+
 #[derive(Deserialize)]
 struct ChartsQ {
     region: Option<String>,

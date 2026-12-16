@@ -1,5 +1,7 @@
 using Tachyon.XboxNative.Shell;
 using Windows.ApplicationModel.Activation;
+using Windows.ApplicationModel.Core;
+using Windows.UI;
 using Windows.UI.ViewManagement;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -25,13 +27,19 @@ namespace Tachyon.XboxNative
                 ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
                 ApplicationViewScaling.TrySetDisableLayoutScaling(true);
             }
-
-            if (!(Window.Current.Content is Frame frame))
+            else
             {
-                frame = new Frame();
-                Window.Current.Content = frame;
+                // On a PC the app draws under the title bar, like the other Tachyon apps; the window's
+                // own buttons stay, on a transparent bar.
+                CoreApplication.GetCurrentView().TitleBar.ExtendViewIntoTitleBar = true;
+                var bar = ApplicationView.GetForCurrentView().TitleBar;
+                bar.ButtonBackgroundColor = Colors.Transparent;
+                bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+                bar.ButtonForegroundColor = Colors.White;
             }
-            if (frame.Content == null) Router.Default.Navigate(frame, RouteTable.Home);
+
+            // The shell (top bar, page frame, back handling) is the window's content; screens open inside it.
+            if (!(Window.Current.Content is ShellPage)) Window.Current.Content = new ShellPage();
             Window.Current.Activate();
         }
     }

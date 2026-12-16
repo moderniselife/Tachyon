@@ -15,6 +15,9 @@ namespace Tachyon.XboxNative.Shell
 
         public bool IsRegistered(string route) => pages.ContainsKey(route);
 
+        /// <summary>The page type a route opens, or null when nobody has registered it yet.</summary>
+        public Type PageFor(string route) => route != null && pages.TryGetValue(route, out var page) ? page : null;
+
         /// <summary>Opens a route. A route nobody registered yet opens the "not ready yet" page.</summary>
         public void Navigate(Frame frame, string route, object parameter = null)
         {

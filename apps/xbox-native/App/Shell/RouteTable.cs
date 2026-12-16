@@ -1,3 +1,5 @@
+using Tachyon.Core.Design;
+
 namespace Tachyon.XboxNative.Shell
 {
     /// <summary>
@@ -7,24 +9,43 @@ namespace Tachyon.XboxNative.Shell
     /// </summary>
     public static partial class RouteTable
     {
-        public const string Auth = "auth";
-        public const string Home = "home";
-        public const string Title = "title";
-        public const string Library = "library";
-        public const string Player = "player";
-        public const string Live = "live";
-        public const string NewHot = "newhot";
-        public const string Requests = "requests";
-        public const string Music = "music";
-        public const string Photos = "photos";
-        public const string Books = "books";
-        public const string YouTube = "youtube";
-        public const string Settings = "settings";
+        // The names are shared with Core (NavRoutes) so the top bar's logic can be tested there.
+        public const string Auth = NavRoutes.Auth;
+        public const string Home = NavRoutes.Home;
+        public const string Title = NavRoutes.Title;
+        public const string Library = NavRoutes.Library;
+        public const string Player = NavRoutes.Player;
+        public const string Live = NavRoutes.Live;
+        public const string NewHot = NavRoutes.NewHot;
+        public const string Requests = NavRoutes.Requests;
+        public const string Music = NavRoutes.Music;
+        public const string Photos = NavRoutes.Photos;
+        public const string Books = NavRoutes.Books;
+        public const string YouTube = NavRoutes.YouTube;
+        public const string Settings = NavRoutes.Settings;
+        // Places the top bar and Browse open. A page is registered by the area that owns it.
+        public const string Search = NavRoutes.Search;
+        public const string Watchlist = NavRoutes.Watchlist;
+        public const string Collections = NavRoutes.Collections;
+        public const string Playlists = NavRoutes.Playlists;
+        public const string Recordings = NavRoutes.Recordings;
+        public const string Downloads = NavRoutes.Downloads;
+        public const string Profiles = NavRoutes.Profiles;
+        /// <summary>Watch together; the parameter is the party code.</summary>
+        public const string Party = NavRoutes.Party;
+        /// <summary>The Browse page (the shell's).</summary>
+        public const string Browse = NavRoutes.Browse;
+        /// <summary>The design gallery (debug builds only).</summary>
+        public const string Gallery = NavRoutes.Gallery;
 
         internal static void RegisterAll(Router r)
         {
             // The preview shell: the start page. The Home area replaces it with the real Home.
             r.Map<MainPage>(Home);
+            r.Map<BrowsePage>(Browse);
+#if DEBUG
+            r.Map<Design.GalleryPage>(Gallery);
+#endif
             RegisterAuth(r);
             RegisterHome(r);
             RegisterTitle(r);

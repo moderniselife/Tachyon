@@ -1,0 +1,26 @@
+<UserControl
+    x:Class="Tachyon.XboxNative.Design.ArtBox"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <Grid>
+        <!-- until the art arrives (or for a title with none): a dark card lit by the title's own colour, the name in white -->
+        <Border x:Name="Backdrop" />
+        <Image x:Name="Picture" Stretch="UniformToFill" Opacity="0" ImageOpened="OnImageOpened" ImageFailed="OnImageFailed">
+            <Image.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.24" />
+            </Image.OpacityTransition>
+        </Image>
+        <Grid x:Name="Scrim" Visibility="Collapsed">
+            <Grid.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#00000000" Offset="0" />
+                    <GradientStop Color="#99000000" Offset="1" />
+                </LinearGradientBrush>
+            </Grid.Background>
+        </Grid>
+        <TextBlock x:Name="NameText" Margin="20" VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                   FontWeight="Bold" Foreground="{StaticResource InkBrush}" MaxLines="4" TextTrimming="CharacterEllipsis"
+                   TextWrapping="WrapWholeWords" CharacterSpacing="-20" />
+    </Grid>
+</UserControl>

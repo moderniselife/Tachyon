@@ -1,0 +1,12 @@
+<UserControl
+    x:Class="Tachyon.XboxNative.Design.ErrorView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="32" Padding="64">
+        <TextBlock x:Name="MessageText" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}"
+                   TextAlignment="Center" MaxWidth="1000" HorizontalAlignment="Center" />
+        <Button x:Name="RetryButton" Style="{StaticResource PrimaryButtonStyle}" Content="Try again" HorizontalAlignment="Center"
+                Click="OnRetry" Visibility="Collapsed" />
+    </StackPanel>
+</UserControl>

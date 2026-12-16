@@ -26,6 +26,8 @@ namespace Tachyon.Core.Design
         public const string Settings = "settings";
         public const string Profiles = "profiles";
         public const string Party = "party";
+        /// <summary>One Home category's page (the "category" route of the Home area); it belongs to Home, not to Browse.</summary>
+        public const string Category = "category";
         public const string Title = "title";
         public const string Player = "player";
         public const string Auth = "auth";
@@ -118,7 +120,7 @@ namespace Tachyon.Core.Design
                 Label = "Browse",
                 Target = new NavTarget(NavRoutes.Browse),
                 Match = c => !ownRoutes.Contains(c.Route) && !own.Contains(c)
-                    && c.Route != NavRoutes.Title && c.Route != NavRoutes.Player && c.Route != NavRoutes.Profiles && c.Route != NavRoutes.Auth,
+                    && c.Route != NavRoutes.Category && c.Route != NavRoutes.Title && c.Route != NavRoutes.Player && c.Route != NavRoutes.Profiles && c.Route != NavRoutes.Auth,
             });
             return items;
         }

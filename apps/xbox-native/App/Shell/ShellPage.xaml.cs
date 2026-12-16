@@ -130,6 +130,7 @@ namespace Tachyon.XboxNative.Shell
         void SetCurrent(Entry entry)
         {
             current = entry;
+            chromeForced = true;   // a page that hid the bar must not keep it hidden for the next one (it asks again in its own OnNavigatedTo)
             Bar.Visibility = chromeForced && ShellNav.HasChrome(entry.Route) ? Visibility.Visible : Visibility.Collapsed;
             Ambient.SetArt(null); // the page that is coming sets its own
             UpdateBar();

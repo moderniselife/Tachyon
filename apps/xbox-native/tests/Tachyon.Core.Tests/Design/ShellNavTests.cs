@@ -49,6 +49,13 @@ namespace Tachyon.Core.Tests.Design
         }
 
         [Fact]
+        public void BrowseStaysDarkOnACategoryPage()
+        {
+            var bar = ShellNav.TopBar(Server());
+            Assert.DoesNotContain(bar, i => i.IsSelected(new NavTarget(NavRoutes.Category, "c1")));
+        }
+
+        [Fact]
         public void BrowseIsLitForPagesUnderIt()
         {
             var bar = ShellNav.TopBar(Server());

@@ -23,10 +23,12 @@ namespace Tachyon.Core
 
         /// <summary>POST /sessions/{id}/progress: where the picture is (sent every few seconds and on pause).</summary>
         public Task PlaybackProgressAsync(string sessionId, long positionMs, bool paused, CancellationToken ct = default(CancellationToken)) =>
+            IsLiveSession(sessionId) ? Task.CompletedTask : // a live channel has no place to save (Core/Areas/LiveTv)
             PlaybackSendRawAsync(HttpMethod.Post, "/sessions/" + Uri.EscapeDataString(sessionId) + "/progress", new ProgressBody { PositionMs = Math.Max(0, positionMs), Paused = paused }, QuickTimeout, ct);
 
         /// <summary>POST /sessions/{id}/stop: ends the session and saves the position.</summary>
         public Task PlaybackStopAsync(string sessionId, long positionMs, CancellationToken ct = default(CancellationToken)) =>
+            IsLiveSession(sessionId) ? LiveStopAsync(sessionId, ct) : // a live session gives its tuner back on its own route
             PlaybackSendRawAsync(HttpMethod.Post, "/sessions/" + Uri.EscapeDataString(sessionId) + "/stop", new StopBody { PositionMs = Math.Max(0, positionMs) }, QuickTimeout, ct);
 
         /// <summary>GET /titles/{id}/next: resume or next unwatched episode, or null.</summary>

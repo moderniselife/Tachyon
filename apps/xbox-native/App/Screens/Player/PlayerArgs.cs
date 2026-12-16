@@ -20,6 +20,8 @@ namespace Tachyon.XboxNative.Player
         public int? SubtitleIndex { get; set; }
         /// <summary>A playlist, collection or show to play through (exactly one source), instead of one title.</summary>
         public QueueRequest Queue { get; set; }
+        /// <summary>Tune in to this live channel instead (Live TV): no scrub bar, no resume, and leaving gives the tuner back.</summary>
+        public string ChannelId { get; set; }
         /// <summary>Join this watch party (its title and place) and stay in step with it.</summary>
         public string PartyCode { get; set; }
 

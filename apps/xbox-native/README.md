@@ -22,3 +22,11 @@ router, and one place per area (`App/Shell/RouteTable.cs`) where each screen reg
   Open screens with `ShellPage.Current.Go(route, parameter)`; the bar's places use `GoTop`.
 - The logic that can be tested (contrast, calm scrolling, colours, which places the bar shows) is in `Core/Design`.
 - Debug builds have a design gallery (Browse, last row) with every control, to compare with Android TV.
+
+## Live TV
+
+- `App/Screens/LiveTv/` the Live route (`RegisterLive`): channel list (search, networks, now and next, favourites) and the
+  guide grid (six hours, fixed channel names, the window follows the focus). A channel plays through the player route with
+  `PlayerArgs.ChannelId`; the player hides the scrub bar and seek buttons for it and gives the tuner back when it is left.
+- `Core/Areas/LiveTv/` the models, `ApiClient` calls (`/livetv/...`), the guide's time maths and the two view models.
+  A live session is stopped on `/livetv/sessions/{id}/stop` and never sends progress (`ApiClient.Playback.cs` checks).

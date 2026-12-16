@@ -108,7 +108,6 @@ namespace Tachyon.Core
             MissingMemberHandling = MissingMemberHandling.Ignore,
         };
 
-        internal static readonly TimeSpan PlayTimeout = TimeSpan.FromSeconds(120);   // the server opens the file first, which can be slow on a remote source
         internal static readonly TimeSpan QuickTimeout = TimeSpan.FromSeconds(20);
 
         internal async Task<T> PlaybackSendAsync<T>(HttpMethod method, string path, object body, TimeSpan timeout, CancellationToken ct)

@@ -42,3 +42,14 @@ final class CategoriesTests: XCTestCase {
         XCTAssertEqual(CategoryText.shortCount(12_600), "13K")
     }
 }
+
+final class PickRequestTests: XCTestCase {
+    func testKnowsWhatWasAlreadyRequested() throws {
+        let row = try JSONDecoder().decode(PickRequestRow.self, from: Data("""
+        {"id":"books-request-trending","title":"Trending to request","after":1,"items":[
+          {"kind":"book","id":"OL1W","title":"Atomic Habits","subtitle":"James Clear","image":null,"requested":"searching"},
+          {"kind":"book","id":"OL2W","title":"Dune"}]}
+        """.utf8))
+        XCTAssertEqual(row.items.map(\.requested), ["searching", nil])
+    }
+}

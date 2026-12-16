@@ -52,3 +52,14 @@ class CategoriesTest {
         assertEquals("13K", CategoryText.shortCount(12_600))
     }
 }
+
+class PickRequestTest {
+    @org.junit.Test
+    fun knowsWhatWasAlreadyRequested() {
+        val row = dev.tachyon.android.data.TachyonJson.decodeFromString(
+            dev.tachyon.android.data.PickRequestRow.serializer(),
+            """{"id":"r","title":"Trending to request","after":1,"items":[{"kind":"book","id":"OL1W","title":"Atomic Habits","requested":"searching"},{"kind":"book","id":"OL2W","title":"Dune"}]}""",
+        )
+        org.junit.Assert.assertEquals(listOf("searching", null), row.items.map { it.requested })
+    }
+}

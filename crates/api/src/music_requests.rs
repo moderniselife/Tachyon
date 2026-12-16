@@ -56,33 +56,51 @@ pub(crate) async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiE
             return Ok(v.clone());
         }
     }
-    {
-        let mut last = LAST.get_or_init(Default::default).lock().await;
-        if let Some(at) = *last {
-            let next = at + Duration::from_millis(1100);
-            if next > Instant::now() {
-                tokio::time::sleep_until(next).await;
-            }
-        }
-        *last = Some(Instant::now());
-    }
-    let res = reqwest::Client::builder()
+    // MusicBrainz answers 503 when it's busy or this address has asked too often (the music
+    // indexer shares the address): wait and ask again, a few times, before giving up.
+    let client = reqwest::Client::builder()
         .user_agent(UA)
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|e| ApiError::bad_gateway(&e.to_string()))?
-        .get(format!("{MB}{path}"))
-        .query(&[("fmt", "json")])
-        .query(query)
-        .send()
-        .await
-        .map_err(|e| ApiError::bad_gateway(&format!("MusicBrainz: {}", e.without_url())))?;
-    if !res.status().is_success() {
-        return Err(ApiError::bad_gateway(&format!(
-            "MusicBrainz answered {}",
-            res.status()
-        )));
-    }
+        .map_err(|e| ApiError::bad_gateway(&e.to_string()))?;
+    let mut tries = 0;
+    let res = loop {
+        {
+            let mut last = LAST.get_or_init(Default::default).lock().await;
+            if let Some(at) = *last {
+                let next = at + Duration::from_millis(1100);
+                if next > Instant::now() {
+                    tokio::time::sleep_until(next).await;
+                }
+            }
+            *last = Some(Instant::now());
+        }
+        let res = client
+            .get(format!("{MB}{path}"))
+            .query(&[("fmt", "json")])
+            .query(query)
+            .send()
+            .await
+            .map_err(|e| ApiError::bad_gateway(&format!("MusicBrainz: {}", e.without_url())))?;
+        let busy = matches!(res.status().as_u16(), 429 | 503);
+        if busy && tries < 3 {
+            tries += 1;
+            tokio::time::sleep(Duration::from_millis(1500 * (1 << tries))).await;
+            continue;
+        }
+        if busy {
+            return Err(ApiError::bad_gateway(
+                "MusicBrainz is busy right now. Try again in a minute.",
+            ));
+        }
+        if !res.status().is_success() {
+            return Err(ApiError::bad_gateway(&format!(
+                "MusicBrainz answered {}",
+                res.status()
+            )));
+        }
+        break res;
+    };
     let bytes = res
         .bytes()
         .await

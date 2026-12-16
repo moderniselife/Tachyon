@@ -2398,7 +2398,10 @@ async fn music_discover(
                 crate::media_wanted::artist_cards(&page.popular).await,
             ));
         }
-        crate::media_wanted::place(planned, out.len())
+        let mut placed = crate::media_wanted::place(planned, out.len());
+        crate::media_wanted::mark_requested(&c.pool, a.user, c.profile.0, &["artist"], &mut placed)
+            .await;
+        placed
     } else {
         vec![]
     };
@@ -2618,7 +2621,14 @@ async fn books_discover(
         for p in &mut planned {
             p.2.retain(|i| seen.insert(i.id.clone()));
         }
-        crate::media_wanted::place(planned, rows.len())
+        let mut placed = crate::media_wanted::place(planned, rows.len());
+        let kinds: &[&str] = match kind.as_deref() {
+            Some("audiobook") => &["audiobook"],
+            Some("ebook") => &["ebook"],
+            _ => &["audiobook", "ebook"],
+        };
+        crate::media_wanted::mark_requested(&c.pool, a.user, c.profile.0, kinds, &mut placed).await;
+        placed
     } else {
         vec![]
     };

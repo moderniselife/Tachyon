@@ -85,6 +85,9 @@ export interface WantedItem {
   title: string;
   subtitle?: string | null;
   image?: string | null;
+  /** This profile already asked for it: the request's status (pending, approved, searching, sent,
+   *  available, failed). Older servers leave it out. */
+  requested?: string | null;
 }
 
 /** A row of things to request, placed after the first `after` library rows. */

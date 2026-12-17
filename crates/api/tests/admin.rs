@@ -2150,3 +2150,47 @@ async fn discord_linking_by_code() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn apps_report_crashes_to_the_log() {
+    let mut t = t!();
+    t.setup_admin().await;
+    t.seed().await;
+    t.post_ok(
+        "/admin/users",
+        json!({"name": "viewer", "password": "green kettle 31"}),
+    )
+    .await;
+    let viewer = t.login("viewer", "green kettle 31").await;
+    let crash = json!({
+        "app": "xbox", "version": "1.0.0.0", "device": "Windows.Xbox", "screen": "player",
+        "error": "NullReferenceException: Object reference not set to an instance of an object.",
+        "details": "   at Tachyon.XboxNative.Player.PlayerPage.OnOpened()",
+    });
+    let (s, v) = t
+        .send(
+            "POST",
+            "/clients/crashes",
+            Some(crash.clone()),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    // signed in only, and it has to say what went wrong
+    let (s, _) = t
+        .send("POST", "/clients/crashes", Some(crash), None, &[])
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = t
+        .send(
+            "POST",
+            "/clients/crashes",
+            Some(json!({"app": "xbox", "error": "  "})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}

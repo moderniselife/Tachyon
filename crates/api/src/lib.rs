@@ -20,6 +20,7 @@ mod channels;
 pub mod charts;
 pub mod collections;
 pub mod copy;
+mod crashes;
 pub mod datamove;
 mod discord;
 pub mod discover;
@@ -364,6 +365,7 @@ where
         .merge(requests::router())
         .merge(notify::router())
         .merge(issues::router())
+        .merge(crashes::router())
         .merge(trakt::router())
         .merge(history_import::router())
         .merge(plexsync::router())

@@ -1331,3 +1331,12 @@ Like Plex Downloads: a profile asks for a movie or an episode in a quality, the 
 - **Queue.** Conversions run in the order asked, at most `download_transcodes` at a time (admin setting, default 1; 0 turns conversions off). They never take a slot from viewers: while live playback is using every transcode slot (`max_transcodes` plus remote workers) running conversions are paused (SIGSTOP) and none start, and they continue when a slot frees. Jobs interrupted by a restart start again.
 - **Space.** Finished files live under `<cache_dir>/downloads/` and are limited by `download_cache_gb` (admin setting, default 50). To make room for a new job the server deletes finished downloads nobody has fetched for 7 days, least recently used first (`expiresAt` is last fetch, or when it was ready, plus 7 days). If that is not enough the job fails with "the download cache is full". Originals take no space.
 - **Offline progress.** Watching a download offline is remembered on the device and posted later. The server keeps the newer of the report and its own record of that title (`at` against when the stored state last changed), so an old report from a second device never undoes a later watch; a clock running ahead is capped at the server's time. `played` marks it watched (and resets the position).
+
+## Crash reports
+
+When an app crashes it keeps what happened and sends it the next time it starts, signed in. The server
+writes it to its log (`GET /admin/logs?q=app%20crash`); nothing else is stored.
+
+| Route | |
+|---|---|
+| `POST /clients/crashes` | `{app, error, version?, device?, screen?, at?, details?}`: `app` is which app (`"xbox"`...), `error` one line (the error's type and message), `details` the stack trace and inner errors (cut at 8000 characters). `204`; `400` without an `error`; `429` after 20 reports an hour from one account. |

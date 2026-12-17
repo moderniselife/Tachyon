@@ -175,6 +175,17 @@ public enum CategoryText {
         return [kind, t.year.map(String.init)].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
+    /// The line under a category's name: "Crews and vaults. 6,311 in your library, 7,122 more you can ask for."
+    public static func pageLine(_ p: CategoryPage) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.locale = Locale(identifier: "en_US")
+        let n = { (i: Int) in f.string(from: NSNumber(value: i)) ?? String(i) }
+        let asks = p.requestCount ?? 0
+        let more = asks > 0 && !p.toRequest.isEmpty ? ", \(n(asks)) more you can ask for" : ""
+        return "\(p.description) \(n(p.libraryCount)) in your library\(more).".trimmingCharacters(in: .whitespaces)
+    }
+
     /// "1.2K" for 1,234.
     public static func shortCount(_ n: Int) -> String {
         if n < 1000 { return String(n) }

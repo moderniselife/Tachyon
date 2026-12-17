@@ -275,7 +275,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             composable(Routes.CATEGORY, idArg) { e ->
                 val id = e.arg("id")
                 val vm: CategoryVm = viewModel(key = "category-$id-${settings.profileId}", factory = VmFactory { CategoryVm(app, id) })
-                shell(Routes.category(id)) { _ -> CategoryScreen(vm, open) { media, tmdb -> nav.navigate(Routes.tmdb(media, tmdb)) } }
+                shell(Routes.category(id)) { _ -> CategoryScreen(vm, open, onBack = { nav.popBackStack() }) { media, tmdb -> nav.navigate(Routes.tmdb(media, tmdb)) } }
             }
             composable(Routes.LIBRARY, idArg) { e ->
                 val id = e.arg("id")

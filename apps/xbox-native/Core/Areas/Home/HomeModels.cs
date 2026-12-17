@@ -63,12 +63,12 @@ namespace Tachyon.Core
                 : (Math.Round(k * 10, MidpointRounding.AwayFromZero) / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + "K";
         }
 
-        /// <summary>"Heist. 42 titles in your library, 18 more you can ask for."</summary>
+        /// <summary>"Heist. 6,311 in your library, 7,122 more you can ask for." (the design's wording)</summary>
         public static string PageLine(CategoryPage p)
         {
             var asks = p.RequestCount ?? 0;
-            var more = asks > 0 && p.ToRequest.Count > 0 ? ", " + asks + " more you can ask for" : "";
-            return ((p.Description ?? "") + " " + p.LibraryCount + " " + (p.LibraryCount == 1 ? "title" : "titles") + " in your library" + more + ".").Trim();
+            var more = asks > 0 && p.ToRequest.Count > 0 ? ", " + asks.ToString("N0", CultureInfo.InvariantCulture) + " more you can ask for" : "";
+            return ((p.Description ?? "") + " " + p.LibraryCount.ToString("N0", CultureInfo.InvariantCulture) + " in your library" + more + ".").Trim();
         }
     }
 

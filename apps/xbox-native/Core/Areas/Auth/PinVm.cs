@@ -53,6 +53,10 @@ namespace Tachyon.Core
 
         public void Cancel() { Target = null; Digits = ""; Error = null; }
 
+        /// <summary>The server's wrong_pin code (older servers: a 403 saying "wrong PIN").</summary>
+        public static bool IsWrongPin(ApiException e) =>
+            e.Status == 403 && (e.Code == "wrong_pin" || string.Equals(e.Message?.Trim(), "wrong pin", StringComparison.OrdinalIgnoreCase));
+
         public async Task SubmitAsync()
         {
             var p = Target;
@@ -67,8 +71,10 @@ namespace Tachyon.Core
             catch (ApiException e)
             {
                 Digits = "";
-                Error = e.Status == 403
-                    ? (e.Code == "pin_required" ? "This profile needs its PIN" : "Wrong PIN, try again")
+                // the server's own words for any refusal; "Wrong PIN" only when the PIN really was wrong
+                Error = e.Code == "pin_required" ? "This profile needs its PIN"
+                    : IsWrongPin(e) ? "Wrong PIN, try again"
+                    : e.Status == 403 && !string.IsNullOrWhiteSpace(e.Message) ? char.ToUpperInvariant(e.Message[0]) + e.Message.Substring(1)
                     : Friendly.Message(e);
                 if (!p.HasPin) Target = null;
             }

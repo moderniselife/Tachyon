@@ -44,6 +44,10 @@ impl ApiError {
             "this profile needs its PIN",
         )
     }
+    /// The PIN given for a profile was wrong (apps show "Wrong PIN"; other refusals show their own message).
+    pub fn wrong_pin() -> Self {
+        Self::new(StatusCode::FORBIDDEN, "wrong_pin", "wrong PIN")
+    }
     /// The thing existed but is finished with (a cancelled transcode job).
     pub fn gone(m: &str) -> Self {
         Self::new(StatusCode::GONE, "gone", m)

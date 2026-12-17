@@ -1189,6 +1189,7 @@ async fn parental_limits_and_profile_pins() {
         )
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert_eq!(v["error"]["code"], "wrong_pin", "{v}");
     let (s, v) = t
         .call(
             "POST",

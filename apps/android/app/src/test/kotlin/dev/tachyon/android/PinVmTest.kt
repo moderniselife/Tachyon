@@ -72,6 +72,19 @@ class PinVmTest {
         assertTrue(vm.done); assertNull(vm.error)
     }
 
+    @Test fun wrongPinCodeIsWrongPin() {
+        failWith = ApiException(403, "wrong_pin", "wrong PIN")
+        val vm = vm(); vm.pick(locked); "0000".forEach(vm::digit); vm.submit()
+        assertEquals("Wrong PIN, try again", vm.error)
+    }
+
+    @Test fun otherRefusalsShowTheServersMessage() {
+        failWith = ApiException(403, "forbidden", "this account is look-only")
+        val vm = vm(); vm.pick(open)
+        assertEquals("This account is look-only", vm.error)
+        assertNull(vm.target)
+    }
+
     @Test fun pinRequiredCode() {
         failWith = ApiException(403, "pin_required", "this profile needs its PIN")
         val vm = vm(); vm.pick(locked); "1234".forEach(vm::digit); vm.submit()

@@ -202,7 +202,7 @@ async fn switch_profile(
         if !ok {
             st.login_limiter.failure(&key, &who, now);
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            return Err(ApiError::forbidden("wrong PIN"));
+            return Err(ApiError::wrong_pin());
         }
         st.login_limiter.success(&key, &who);
     }

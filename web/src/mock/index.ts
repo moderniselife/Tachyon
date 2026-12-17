@@ -86,7 +86,7 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (method === 'POST' && path === '/auth/profile') {
     const b = (body ?? {}) as { profileId?: string; pin?: string };
     // mock PIN for the 'Joe' profile is 1234
-    if (b.profileId === 'p1' && b.pin !== '1234') return json({ error: { code: 'forbidden', message: 'wrong PIN' } }, 403);
+    if (b.profileId === 'p1' && b.pin !== '1234') return json({ error: { code: 'wrong_pin', message: 'wrong PIN' } }, 403);
     return json({
       token: 'mock-token',
       user: { id: 'u1', name: 'joe', admin: true },

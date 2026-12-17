@@ -56,7 +56,13 @@ class PinVm(
                 throw e
             } catch (e: ApiException) {
                 digits = ""
-                error = if (e.status == 403) (if (e.code == "pin_required") "This profile needs its PIN" else "Wrong PIN, try again") else friendly(e)
+                error = when {
+                    e.code == "pin_required" -> "This profile needs its PIN"
+                    // the server's own words for any other refusal; "Wrong PIN" only when the PIN really was wrong
+                    isWrongPin(e) -> "Wrong PIN, try again"
+                    e.status == 403 -> e.message?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() } ?: friendly(e)
+                    else -> friendly(e)
+                }
                 if (!p.hasPin) target = null
             } catch (e: Exception) {
                 error = friendly(e)
@@ -65,5 +71,9 @@ class PinVm(
         }
     }
 
-    companion object { const val MIN_LEN = 4; const val MAX_LEN = 8 }
+    companion object {
+        const val MIN_LEN = 4; const val MAX_LEN = 8
+        /** The server's `wrong_pin` code (older servers: a 403 saying "wrong PIN"). */
+        fun isWrongPin(e: ApiException) = e.status == 403 && (e.code == "wrong_pin" || e.message?.trim().equals("wrong pin", ignoreCase = true))
+    }
 }

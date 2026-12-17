@@ -85,6 +85,27 @@ namespace Tachyon.Core.Tests
         }
 
         [Fact]
+        public async Task The_wrong_pin_code_says_wrong_pin()
+        {
+            failWith = new ApiException(403, "wrong_pin", "wrong PIN");
+            var vm = Vm();
+            await vm.PickAsync(Locked);
+            Type(vm, "0000");
+            await vm.SubmitAsync();
+            Assert.Equal("Wrong PIN, try again", vm.Error);
+        }
+
+        [Fact]
+        public async Task Another_refusal_shows_the_servers_own_message_not_wrong_pin()
+        {
+            failWith = new ApiException(403, "forbidden", "this account is look-only");
+            var vm = Vm();
+            await vm.PickAsync(Open);
+            Assert.Equal("This account is look-only", vm.Error);
+            Assert.Null(vm.Target);
+        }
+
+        [Fact]
         public async Task A_missing_pin_is_said_plainly()
         {
             failWith = new ApiException(403, "pin_required", "this profile needs its PIN");

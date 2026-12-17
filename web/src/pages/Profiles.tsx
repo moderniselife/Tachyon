@@ -6,7 +6,7 @@ import { markProfilePicked, useAuth } from '../lib/auth';
 import { useSpatialNav } from '../lib/useSpatialNav';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
-import { ApiError } from '../api/client';
+import { profileError } from '../lib/profileError';
 import { AUDIENCES } from '../lib/audience';
 
 export default function Profiles() {
@@ -37,7 +37,7 @@ export default function Profiles() {
       if (id !== profile?.id) await selectProfile(id, withPin);
       done();
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 403 ? 'That PIN is not right.' : 'Could not switch profile. Try again.');
+      setError(profileError(e));
       setPin('');
     } finally {
       setBusy(false);

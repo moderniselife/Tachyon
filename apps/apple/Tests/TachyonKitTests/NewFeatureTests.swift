@@ -200,6 +200,13 @@ final class PinFlowTests: XCTestCase {
         XCTAssertEqual(client.profileId, "p1")
     }
 
+    func testRefusalsShowTheServersOwnMessage() {
+        XCTAssertEqual(PinEntry.message(for: ApiError(status: 403, code: "wrong_pin", message: "wrong PIN")), "That PIN is not correct.")
+        XCTAssertEqual(PinEntry.message(for: ApiError(status: 403, code: "forbidden", message: "wrong PIN")), "That PIN is not correct.")
+        XCTAssertEqual(PinEntry.message(for: ApiError(status: 403, code: "pin_required", message: "this profile needs its PIN")), "This profile needs its PIN.")
+        XCTAssertEqual(PinEntry.message(for: ApiError(status: 403, code: "forbidden", message: "this account is look-only")), "This account is look-only")
+    }
+
     func testWrongPinLeavesTokenAlone() async throws {
         MockURLProtocol.handler = { _ in (403, #"{"error":{"code":"forbidden","message":"wrong pin"}}"#) }
         let store = MemoryTokenStore()

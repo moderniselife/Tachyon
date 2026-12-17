@@ -32,8 +32,16 @@ public struct PinEntry: Equatable, Sendable {
 
     /// A readable message for a failed profile switch.
     public static func message(for error: Error) -> String {
-        if let e = error as? ApiError, e.status == 403 { return "That PIN is not correct." }
-        return error.localizedDescription
+        guard let e = error as? ApiError else { return error.localizedDescription }
+        if e.code == "pin_required" { return "This profile needs its PIN." }
+        if isWrongPin(e) { return "That PIN is not correct." }
+        // any other refusal: the server's own words
+        return e.message.isEmpty ? e.localizedDescription : e.message.prefix(1).uppercased() + e.message.dropFirst()
+    }
+
+    /// The server's `wrong_pin` code (older servers: a 403 saying "wrong PIN").
+    public static func isWrongPin(_ e: ApiError) -> Bool {
+        e.status == 403 && (e.code == "wrong_pin" || e.message.trimmingCharacters(in: .whitespaces).lowercased() == "wrong pin")
     }
 }
 

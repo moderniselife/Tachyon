@@ -1,0 +1,16 @@
+using Tachyon.XboxNative.SettingsScreens;
+using Tachyon.XboxNative.SignIn;
+
+namespace Tachyon.XboxNative.Shell
+{
+    public static partial class RouteTable
+    {
+        // Settings (the top bar's place of that name). The profile picture in the bar and "Switch profile" in Settings open
+        // "profiles", the "Who's watching?" screen, so it is mapped here too (the Auth area's hook maps only the way in).
+        static partial void RegisterSettings(Router r)
+        {
+            r.Map<SettingsPage>(Settings);
+            r.Map<ProfilesPage>(Profiles);
+        }
+    }
+}

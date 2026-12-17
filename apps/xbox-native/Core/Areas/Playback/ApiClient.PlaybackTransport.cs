@@ -102,8 +102,10 @@ namespace Tachyon.Core
                 {
                     var token = PlaybackToken;
                     var profile = PlaybackProfileId;
-                    if (!string.IsNullOrEmpty(token)) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
-                    if (!string.IsNullOrEmpty(profile)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", profile);
+                    // Only the person's own server gets the token and profile (a subtitle address can name another host).
+                    var own = Tachyon.Core.Playback.MediaUrls.IsOwnServer(url, BaseUrl);
+                    if (own && !string.IsNullOrEmpty(token)) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+                    if (own && !string.IsNullOrEmpty(profile)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", profile);
                     req.Headers.TryAddWithoutValidation("X-Tachyon-Tz-Offset", TzOffsetMinutes().ToString(System.Globalization.CultureInfo.InvariantCulture));
                     req.Headers.TryAddWithoutValidation("Accept", "application/json");
                     if (method != HttpMethod.Get && method != HttpMethod.Delete)

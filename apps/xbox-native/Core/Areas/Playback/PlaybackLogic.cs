@@ -233,8 +233,24 @@ namespace Tachyon.Core.Playback
                 if (!Uri.TryCreate(b, url, out u)) return url;
             }
             var s = u.AbsoluteUri;
-            if (string.IsNullOrEmpty(token) || u.Query.IndexOf("token=", StringComparison.Ordinal) >= 0) return s;
+            // The sign-in token belongs to the person's own server: an address on another host or port never gets it.
+            if (string.IsNullOrEmpty(token) || !IsOwnServer(u, origin) || u.Query.IndexOf("token=", StringComparison.Ordinal) >= 0) return s;
             return s + (u.Query.Length > 0 ? "&" : "?") + "token=" + Uri.EscapeDataString(token);
+        }
+
+        /// <summary>True when the address is on the same host and port as the server (so the token may go with it).</summary>
+        public static bool IsOwnServer(string url, string origin)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url ?? "", UriKind.Absolute, out u)) return false;
+            return IsOwnServer(u, origin);
+        }
+
+        static bool IsOwnServer(Uri u, string origin)
+        {
+            Uri o;
+            if (!Uri.TryCreate((origin ?? "").Trim(), UriKind.Absolute, out o)) return false;
+            return string.Equals(o.Host, u.Host, StringComparison.OrdinalIgnoreCase) && o.Port == u.Port;
         }
 
         /// <summary>

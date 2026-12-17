@@ -1,5 +1,7 @@
 package dev.tachyon.android.data
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -77,16 +79,21 @@ class ApiClient(
         // can take longer than an ordinary request is allowed.
         val client = if (path.endsWith("/play")) http.newBuilder().readTimeout(PLAY_TIMEOUT_SECS, TimeUnit.SECONDS).build() else http
         val resp = client.newCall(req).await()
-        resp.use { r ->
-            val text = r.body?.string().orEmpty()
-            if (!r.isSuccessful) {
-                val err = runCatching { json.decodeFromString(ApiErrorEnvelope.serializer(), text).error }.getOrNull()
-                if (r.code == 401 && !path.startsWith("/auth/")) onUnauthorized()
-                throw ApiException(r.code, err?.code ?: "http_${r.code}", err?.message?.ifBlank { null } ?: r.message.ifBlank { "Request failed" }, err?.data?.profiles.orEmpty())
-            }
-            return decode(text)
+        // await() resumes on the caller's thread, often the main one; the body can still be
+        // arriving, and Android refuses network reads there (NetworkOnMainThreadException), so read
+        // and decode it on the IO threads
+        val (code, ok, message, text) = withContext(Dispatchers.IO) {
+            resp.use { r -> Reply(r.code, r.isSuccessful, r.message, r.body?.string().orEmpty()) }
         }
+        if (!ok) {
+            val err = runCatching { json.decodeFromString(ApiErrorEnvelope.serializer(), text).error }.getOrNull()
+            if (code == 401 && !path.startsWith("/auth/")) onUnauthorized()
+            throw ApiException(code, err?.code ?: "http_$code", err?.message?.ifBlank { null } ?: message.ifBlank { "Request failed" }, err?.data?.profiles.orEmpty())
+        }
+        return withContext(Dispatchers.Default) { decode(text) }
     }
+
+    private data class Reply(val code: Int, val ok: Boolean, val message: String, val text: String)
 
     private suspend fun <T> get(path: String, ser: KSerializer<T>, query: Map<String, String?> = emptyMap(), base: String? = null): T =
         call("GET", path, query, null, base) { json.decodeFromString(ser, it) }

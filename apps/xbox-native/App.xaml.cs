@@ -48,10 +48,19 @@ namespace Tachyon.XboxNative
             {
                 var shell = new ShellPage();
                 Window.Current.Content = shell;
-                // Sign-in comes first: the "auth" route asks for the server, the account and the profile
-                // as needed, then carries on to Home.
-                shell.GoTop(RouteTable.Auth);
-                WireSignIn(shell);
+                // Show the window before opening any screen. On an Xbox the launch screen (the comet) only
+                // goes once the app has drawn a frame, and with the sign-in screen (frosted glass and all)
+                // built before Activate it stayed up for good over a working app until you went Home and
+                // back. So the first frame is the bare shell, and sign-in opens on the next turn.
+                Window.Current.Activate();
+                var _ = shell.Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+                {
+                    // Sign-in comes first: the "auth" route asks for the server, the account and the profile
+                    // as needed, then carries on to Home.
+                    shell.GoTop(RouteTable.Auth);
+                    WireSignIn(shell);
+                });
+                return;
             }
             Window.Current.Activate();
         }

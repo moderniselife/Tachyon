@@ -55,8 +55,8 @@ namespace Tachyon.XboxNative.Shell
             var window = Window.Current;
             window.Dispatcher.AcceleratorKeyActivated += OnAcceleratorKey;
             window.CoreWindow.PointerPressed += OnPointerPressed;
-
-            GoTop(RouteTable.Home);
+            // No screen yet: the app opens sign-in, which goes on to Home (opening Home here built it, and
+            // started its server calls, before anyone had signed in).
         }
 
         /// <summary>What the server offers; the bar and Browse follow it. Safe to call again when it changes.</summary>

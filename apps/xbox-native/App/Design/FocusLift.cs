@@ -13,8 +13,8 @@ namespace Tachyon.XboxNative.Design
     /// The TV focus (Theme.kt focusRing, docs/design.md): the focused control springs up to 1.08 and a
     /// 3 px white outline fades in 5 px outside it. Switch it on with FocusLift.Enabled (the styles in
     /// Theme.xaml do). The outline is the element named "FocusOutline" in the control's template
-    /// (Margin -8, BorderThickness 3). With the mouse, hovering lifts a little and a click shows no
-    /// outline: it appears only for D-pad, gamepad and keyboard focus. With animations turned off
+    /// (Margin -8, BorderThickness 3). With the mouse, hovering lifts a little, shows the outline faintly and turns the pointer into a hand; a click shows no
+    /// outline of its own: it appears only for D-pad, gamepad and keyboard focus. With animations turned off
     /// in Windows the change is instant.
     /// </summary>
     public static class FocusLift
@@ -62,15 +62,33 @@ namespace Tachyon.XboxNative.Design
         static void OnPointerEntered(object sender, PointerRoutedEventArgs e)
         {
             var c = (Control)sender;
-            if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse || c.FocusState != FocusState.Unfocused || !c.IsEnabled) return;
+            if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse || !c.IsEnabled) return;
+            PcCursor(true);   // a hand over anything that can be clicked (PC only)
+            if (c.FocusState != FocusState.Unfocused) return;
             Scale(c, 1f + ((float)GetGrow(c) - 1f) / 2f);
+            Ring(c, 0.5f);    // hover shows the outline faintly, so a mouse user sees what a click will pick
         }
 
         static void OnPointerExited(object sender, PointerRoutedEventArgs e)
         {
             var c = (Control)sender;
-            if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse || c.FocusState != FocusState.Unfocused) return;
+            if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
+            PcCursor(false);
+            if (c.FocusState != FocusState.Unfocused) return;
             Scale(c, 1f);
+            Ring(c, 0f);
+        }
+
+        /// <summary>The pointer turns into a hand over a control and back to an arrow off it. Not on a console (no pointer there).</summary>
+        static void PcCursor(bool hand)
+        {
+            if (Shell.PcInput.IsXbox) return;
+            try
+            {
+                var window = Windows.UI.Core.CoreWindow.GetForCurrentThread();
+                if (window != null) window.PointerCursor = new Windows.UI.Core.CoreCursor(hand ? Windows.UI.Core.CoreCursorType.Hand : Windows.UI.Core.CoreCursorType.Arrow, 0);
+            }
+            catch (Exception) { /* no cursor to change */ }
         }
 
         static void OnSizeChanged(object sender, SizeChangedEventArgs e)

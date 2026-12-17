@@ -55,6 +55,7 @@ namespace Tachyon.XboxNative.Shell
             RegisterNewHot(r);
             RegisterMyList(r);
             RegisterRequests(r);
+            RegisterDownloads(r);
             RegisterMusic(r);
             RegisterPhotos(r);
             RegisterBooks(r);
@@ -72,6 +73,7 @@ namespace Tachyon.XboxNative.Shell
         static partial void RegisterNewHot(Router r);
         static partial void RegisterMyList(Router r);
         static partial void RegisterRequests(Router r);
+        static partial void RegisterDownloads(Router r);
         static partial void RegisterMusic(Router r);
         static partial void RegisterPhotos(Router r);
         static partial void RegisterBooks(Router r);

@@ -46,6 +46,9 @@ namespace Tachyon.XboxNative.Player
         bool gone;
         /// <summary>A live channel (Live TV): nothing to scrub, seek, resume or queue.</summary>
         bool IsLive { get { return args != null && !string.IsNullOrEmpty(args.ChannelId); } }
+        /// <summary>A finished download from this device: no play session on the server.</summary>
+        bool IsOffline { get { return args != null && !string.IsNullOrEmpty(args.OfflineJobId); } }
+        long lastOfflineSaveMs;
 
         // the layers over the video
         readonly Grid surface = new Grid { Background = new SolidColorBrush(Windows.UI.Colors.Transparent) };
@@ -120,7 +123,13 @@ namespace Tachyon.XboxNative.Player
             surface.DoubleTapped += OnSurfaceDoubleTapped;
             Root.PointerMoved += OnPointerMoved;
             KeyDown += OnKeyDown;
-            PreviewKeyDown += (s, e) => Poke();
+            PreviewKeyDown += (s, e) =>
+            {
+                Poke();
+                // on a PC the Space bar plays and pauses whatever has the focus (a focused button would take it)
+                if (engine != null && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible && restarting.Visibility != Visibility.Visible && PcInput.SpaceTogglesPlayback(e))
+                { engine.TogglePlayPause(); e.Handled = true; }
+            };
 
             chrome.BackClicked += Leave;
             chrome.PlayPauseClicked += () => { if (engine != null) engine.TogglePlayPause(); Poke(); };
@@ -184,6 +193,7 @@ namespace Tachyon.XboxNative.Player
             gone = true;
             tick.Stop();
             life.Cancel();
+            SaveOfflinePlace(true);
             LeavePartyQuietly();
             var eng = engine;
             engine = null;
@@ -201,6 +211,7 @@ namespace Tachyon.XboxNative.Player
         {
             try
             {
+                if (IsOffline) { await StartOfflineAsync(); return; }
                 if (IsLive)
                 {
                     lastTitleId = args.ChannelId;
@@ -235,6 +246,27 @@ namespace Tachyon.XboxNative.Player
                 if (prefs != null) preferredSubtitleLanguage = prefs.SubtitleLanguage;
             }
             catch (Exception) { /* Find subtitles just stays hidden */ }
+        }
+
+        /// <summary>Plays a finished download from the device's folder, where the viewer left off.</summary>
+        async Task StartOfflineAsync()
+        {
+            var store = DownloadScreens.OfflineHost.Controller.Store;
+            var item = store.Get(args.OfflineJobId);
+            if (item == null || store.FileOf(item) == null) { status.Show("This download is no longer on the device."); return; }
+            lastTitleId = item.TitleId;
+            var from = args.StartMs ?? (item.Played ? 0 : PlaybackLogic.ResumeAt(item.PositionMs, item.DurationMs));
+            await engine.OpenOfflineAsync(item, store, from);
+        }
+
+        /// <summary>Remembers the place in a download (every few seconds, and for good when leaving, which also sends it to the server when there is a network).</summary>
+        void SaveOfflinePlace(bool leaving)
+        {
+            if (!IsOffline || lastTitleId == null) return;
+            var dur = engine != null && engine.DurationMs > 0 ? (long?)engine.DurationMs : (lastItem != null ? lastItem.DurationMs : null);
+            var c = DownloadScreens.OfflineHost.Controller;
+            if (leaving) { var _ = c.WatchedAsync(lastTitleId, lastPos, dur); }
+            else c.Store.RecordProgress(lastTitleId, lastPos, DownloadLogic.Finished(lastPos, dur), DateTime.UtcNow);
         }
 
         void Leave()
@@ -278,7 +310,7 @@ namespace Tachyon.XboxNative.Player
             chrome.ShowNext = HasNextPage;
             chrome.Scrubber.Chapters = s.Chapters;
             SetTrickplay(s.Trickplay);
-            if (s.Trickplay == null && !IsLive) { var _ = LoadTrickplayAsync(s.Title.Id); }
+            if (s.Trickplay == null && !IsLive && !IsOffline) { var _ = LoadTrickplayAsync(s.Title.Id); }
             RefreshChips();
             UpdateNextCard();
             Poke();
@@ -314,6 +346,7 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone) return;
             lastPos = pos;
+            if (IsOffline && clock.ElapsedMilliseconds - lastOfflineSaveMs > 5000) { lastOfflineSaveMs = clock.ElapsedMilliseconds; SaveOfflinePlace(false); }
             if (controls.Visible) chrome.SetClock(pos, dur);
         }
 
@@ -403,14 +436,14 @@ namespace Tachyon.XboxNative.Player
             else UpdateNextCard();
 
             // stuck loading in the middle of a film: if the server has gone, that is why; else open it again from here
-            if (engine.State == PlayerState.Buffering && lastPos > 0)
+            if (!IsOffline && engine.State == PlayerState.Buffering && lastPos > 0)
             {
                 if (bufferingSinceMs == 0) bufferingSinceMs = now;
                 else if (!stallChecking && now - bufferingSinceMs > 10_000) { stallChecking = true; var _ = CheckStallAsync(); }
             }
             else bufferingSinceMs = 0;
 
-            if (now - lastNoticePollMs > 15_000 && !noticePolling) { lastNoticePollMs = now; noticePolling = true; var _ = PollNoticeAsync(); }
+            if (!IsOffline && now - lastNoticePollMs > 15_000 && !noticePolling) { lastNoticePollMs = now; noticePolling = true; var _ = PollNoticeAsync(); }
             if (restartAtUnix.HasValue)
                 restartBanner.Show(RestartText.Banner(RestartText.SecondsLeft(restartAtUnix.Value, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
             else restartBanner.Hide();
@@ -445,7 +478,8 @@ namespace Tachyon.XboxNative.Player
         {
             var at = lastPos;
             bool up;
-            try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
+            if (IsOffline) up = true;   // a file on this device: the server has nothing to do with it
+            else try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
             if (gone) return;
             if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
             status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.");
@@ -456,6 +490,7 @@ namespace Tachyon.XboxNative.Player
         {
             if (engine == null) return;
             if (IsLive) { await engine.OpenChannelAsync(args.ChannelId); return; }
+            if (IsOffline) { await StartOfflineAsync(); return; }
             var id = lastTitleId ?? args.TitleId;
             if (string.IsNullOrEmpty(id)) return;
             await engine.OpenAsync(id, new OpenOptions { StartMs = startMs });

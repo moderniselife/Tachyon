@@ -24,6 +24,8 @@ namespace Tachyon.XboxNative.Player
         public string ChannelId { get; set; }
         /// <summary>Join this watch party (its title and place) and stay in step with it.</summary>
         public string PartyCode { get; set; }
+        /// <summary>Play this finished download from the device (the Downloads screen): no server session, so it works with no network.</summary>
+        public string OfflineJobId { get; set; }
 
         /// <summary>The player's arguments for what a title page asked for: version, audio, subtitles, start and queue carry over.</summary>
         public static PlayerArgs From(TitlePlayRequest r)

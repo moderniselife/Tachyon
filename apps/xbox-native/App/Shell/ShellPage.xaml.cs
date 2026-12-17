@@ -49,6 +49,7 @@ namespace Tachyon.XboxNative.Shell
                 new NavigationThemeTransition { DefaultNavigationTransitionInfo = new EntranceNavigationTransitionInfo() },
             };
             BuildBar();
+            InstallPcInput();
 
             SystemNavigationManager.GetForCurrentView().BackRequested += (s, e) => { if (TryBack()) e.Handled = true; };
             var window = Window.Current;
@@ -134,6 +135,8 @@ namespace Tachyon.XboxNative.Shell
             Bar.Visibility = chromeForced && ShellNav.HasChrome(entry.Route) ? Visibility.Visible : Visibility.Collapsed;
             Ambient.SetArt(null); // the page that is coming sets its own
             UpdateBar();
+            UpdatePcBack();
+            DownloadScreens.OfflineHost.EnsureStarted();
             SystemNavigationManager.GetForCurrentView().AppViewBackButtonVisibility =
                 ContentFrame.CanGoBack || (current != null && current.Route != RouteTable.Home)
                     ? AppViewBackButtonVisibility.Visible : AppViewBackButtonVisibility.Collapsed;
@@ -218,7 +221,7 @@ namespace Tachyon.XboxNative.Shell
                 if (b.IsChecked == true && Bar.Visibility == Visibility.Visible) { b.Focus(FocusState.Programmatic); return; }
         }
 
-        // ---- Back: B, Esc, the mouse's back button, Alt+Left ---------------------------------------------
+        // ---- Back: B, Esc, Backspace, the mouse's right and back buttons, Alt+Left ---------------------------------------------
 
         /// <summary>One press can arrive as several events (the system's BackRequested and a key); only the first counts.</summary>
         bool TryBack()
@@ -239,12 +242,14 @@ namespace Tachyon.XboxNative.Shell
             if (key == VirtualKey.Escape && !(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() is TextBox)
                 && !(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() is PasswordBox)) wantsBack = true;
             if (key == VirtualKey.Left && e.EventType == CoreAcceleratorKeyEventType.SystemKeyDown) wantsBack = true; // Alt+Left
+            if (e.EventType == CoreAcceleratorKeyEventType.KeyDown && PcBackspaceBack(key)) wantsBack = true;
+            if (e.EventType == CoreAcceleratorKeyEventType.KeyDown && PcFullScreenKey(key)) { e.Handled = true; return; }
             if (wantsBack && TryBack()) e.Handled = true;
         }
 
         void OnPointerPressed(CoreWindow sender, PointerEventArgs e)
         {
-            if (e.CurrentPoint.Properties.IsXButton1Pressed && TryBack()) e.Handled = true;
+            if ((e.CurrentPoint.Properties.IsXButton1Pressed || PcRightClickBack(e)) && TryBack()) e.Handled = true;
         }
     }
 }

@@ -105,6 +105,7 @@
         <Setter Property="VerticalScrollMode" Value="Disabled" />
         <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
         <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="local:RowWheel.Enabled" Value="True" />
     </Style>
     <Style x:Key="PageScrollerStyle" TargetType="ScrollViewer">
         <Setter Property="VerticalScrollMode" Value="Enabled" />

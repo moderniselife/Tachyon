@@ -8,6 +8,9 @@ namespace Tachyon.Core
     {
         public event PropertyChangedEventHandler PropertyChanged;
 
+        /// <summary>Raises PropertyChanged for a value computed from others.</summary>
+        protected void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
         protected bool Set<T>(ref T field, T value, [CallerMemberName] string name = null)
         {
             if (Equals(field, value)) return false;

@@ -21,6 +21,8 @@ suspend fun <T> loading(block: suspend () -> T): Load<T> = try {
 } catch (e: kotlinx.coroutines.CancellationException) {
     throw e
 } catch (e: Exception) {
+    // the screen shows a short message; the log keeps what actually went wrong
+    android.util.Log.w("Tachyon", "load failed", e)
     Load.Err(friendly(e))
 }
 

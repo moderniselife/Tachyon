@@ -142,3 +142,10 @@ export function dayParts(date: string): { dow: string; day: string } {
   const at = new Date(y, (m ?? 1) - 1, d ?? 1);
   return { dow: at.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase().replace('.', ''), day: String(at.getDate()) };
 }
+
+/** The line under a category's name: "Crews and vaults. 6,311 in your library, 7,122 more you can ask for." */
+export function pageLine(p: { description: string; libraryCount: number; requestCount?: number | null; toRequest?: unknown[] | null }) {
+  const asks = p.requestCount ?? 0;
+  const more = asks > 0 && (p.toRequest?.length ?? 0) > 0 ? `, ${asks.toLocaleString('en-US')} more you can ask for` : '';
+  return `${p.description} ${p.libraryCount.toLocaleString('en-US')} in your library${more}.`.trim();
+}

@@ -104,6 +104,31 @@ private val show = TitleDetail(
     inWatchlist = true,
 )
 
+/** A category page as the design draws it: Crime, nine posters of many, three to ask for. */
+private class FixedCategory(tvShows: Boolean = false) : CategoryState {
+    override val page: Load<dev.tachyon.android.data.CategoryPage> = Load.Ok(dev.tachyon.android.data.CategoryPage(
+        id = "crime", name = "Crime", description = "Gangsters, detectives and the people who cross them.",
+        libraryCount = 96, requestCount = 41,
+        narrow = listOf("Heists", "Mob", "Detective", "True crime", "Courtroom", "Noir").map { dev.tachyon.android.data.CategoryRef(it.lowercase(), it) },
+        items = (1..24).map { card("c$it", "Crime title $it", if (it % 2 == 0) "show" else "movie") },
+        nextCursor = "24",
+        toRequest = (1..5).map { dev.tachyon.android.data.RequestSuggestion("movie", it.toLong(), "Wanted film $it", 2024, "/img/r$it/poster") },
+    ))
+    override val more = emptyList<TitleCard>()
+    override val cursor: String? = "24"
+    override val loadingMore = false
+    override val kind = "all"
+    override val chip: String? = null
+    override val sort = "best"
+    override val asked = emptySet<String>()
+    override fun refresh() {}
+    override fun pickKind(k: String) {}
+    override fun pickChip(c: String?) {}
+    override fun pickSort(s: String) {}
+    override fun loadMore() {}
+    override fun request(r: dev.tachyon.android.data.RequestSuggestion) {}
+}
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w412dp-h915dp-xxhdpi")
@@ -130,6 +155,14 @@ class ScreenshotTests {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Logo(); Avatar("Joe", 40.dp)
         }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h1560dp-xxhdpi") fun phoneCategory() = shoot("phone-category") {
+        CategoryScreen(FixedCategory(), {}, {}) { _, _ -> }
+    }
+
+    @Test @Config(qualifiers = "w1440dp-h1600dp-tvdpi") fun tvCategory() = shoot("tv-category", tv = true) {
+        CategoryScreen(FixedCategory(), {}, {}) { _, _ -> }
     }
 
     @Test fun phoneHome() = shoot("phone-home") { HomeContent(Load.Ok(home), {}, noop, phoneHeader) }
